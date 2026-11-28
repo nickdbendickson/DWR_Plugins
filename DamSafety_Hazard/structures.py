@@ -2445,8 +2445,10 @@ def _fill_missing_velocity(v):
     Filling with 0 biased the classification OPTIMISTICALLY: on the ACER depth-velocity curves
     a lower velocity is a less severe zone, so a structure whose deepest cells happened to lack
     velocity was read on the safe-looking side of the truth. The structure's own peak finite
-    velocity keeps the fill bounded by real data and leans conservative; with no finite velocity
-    anywhere (the raster does not cover this structure at all) it falls back to 0 - depth only.
+    velocity keeps the fill bounded by real data and leans conservative. With no finite velocity
+    anywhere, the array still falls back to 0 so the depth-only numbers can be reported, but
+    apply_type does not publish that zone for a habitable structure: unknown velocity is
+    probable loss of life (the Screening rule), not the chart at 0 ft/s.
     """
     finite = v[np.isfinite(v)]
     fill = float(finite.max()) if finite.size else 0.0
@@ -2850,6 +2852,23 @@ def apply_type(rec, one_d=False, near_ft=DEFAULT_NEAR_THRESHOLD_FT, borderline_h
             if rec.get("loc") and rec["loc"].get("zone"):
                 _x, _y, _ = rec["loc"]["zone"]
                 rec["loc"] = dict(rec["loc"], zone=(_x, _y, float(rec["zone"])))
+    # A velocity raster that covers none of the wet cells used to be zoned at 0 ft/s.
+    # That is a less severe ACER zone than the truth (a house under 5.97 ft, or a mobile
+    # home under 2.50 ft, stays Medium). Screening counts the same case potentially lethal
+    # (nd_hazard.structure_finding). Habitable structures follow that rule. 1D stays on the
+    # depth rule. An uninhabited building stays on the chart (Screening scores it Low).
+    if (not one_d and rec.get("vel_unknown") and rec.get("habitable") == "Yes"
+            and rec.get("max_depth") is not None and rec["max_depth"] > 0):
+        rec["zone"] = CLASS_HIGH
+        rec["zone_found"] = CLASS_HIGH
+        rec["zone_mobile"] = CLASS_HIGH
+        rec["near"] = ""
+        rec["near_raised"] = False
+        rec["margin_high"] = rec["margin_judg"] = None
+        rec["vel_hinge"] = None
+        if rec.get("loc") and rec["loc"].get("zone"):
+            _x, _y, _ = rec["loc"]["zone"]
+            rec["loc"] = dict(rec["loc"], zone=(_x, _y, float(CLASS_HIGH)))
     rec["outcome"] = structure_outcome(rec, one_d)
 
 
@@ -3273,7 +3292,8 @@ def evaluate_structures(structs, samplers, analysis_crs, transform_ctx, one_d=Fa
             vel_known = bool(vel_ok and np.isfinite(v).any())
             rec["vel_unknown"] = bool(vel_ok and not vel_known)
             if np.isnan(v).any() and vel_ok:
-                rec["vel_missing"] = True
+                if vel_known:
+                    rec["vel_missing"] = True
                 v = _fill_missing_velocity(v)
             if keep_cells:
                 rec["cells_xy"] = (np.array(xs, dtype=np.float64), np.array(ys, dtype=np.float64))
@@ -3281,7 +3301,7 @@ def evaluate_structures(structs, samplers, analysis_crs, transform_ctx, one_d=Fa
                 rec["_dv"] = (np.asarray(d, dtype=np.float32).copy(),
                               np.asarray(v, dtype=np.float32).copy() if vel_ok else None)
             rec["max_depth"] = float(d.max())
-            rec["max_vel"] = float(v.max()) if vel_ok else None
+            rec["max_vel"] = float(v.max()) if vel_known else None
             rec["arrival"] = float(np.nanmin(a)) if np.isfinite(a).any() else None
             # 2.18.52: an arrival raster that has no time at any of the structure's wet cells
             # (the Runner's arrival time is when the depth first EXCEEDS its arrival depth,
@@ -3674,7 +3694,11 @@ def structure_notes(rec):
         notes.append("velocity missing on some wet cells (filled with the structure's peak "
                      "velocity, else 0) - verify")
     if rec.get("vel_unknown"):
-        notes.append("velocity unknown at every wet cell - depth only, no DV - verify")
+        if rec.get("outcome") == OUT_PROBABLE and not rec.get("one_d"):
+            notes.append("velocity unknown at every wet cell - counted as probable loss of life "
+                         "(not the chart at velocity 0; borderline, ND 5.3) - verify")
+        else:
+            notes.append("velocity unknown at every wet cell - depth only, no DV - verify")
     note = velocity_hinge_text(rec)               # 2.25.0
     if note:
         notes.append(note)

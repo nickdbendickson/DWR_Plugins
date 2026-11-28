@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Hazard 2.25.11: unknown velocity on a habitable structure is probable loss of life.** A velocity raster that covers none of a structure's wet cells was zoned at 0 ft/s. That is a less severe ACER zone, so the dam came out Medium (a house under 5.97 ft, a mobile home under 2.50 ft) instead of High. Screening already counts that case potentially lethal. The class now follows Screening. A partial hole still uses the structure's own peak speed. 1D and uninhabited buildings are unchanged.
+
 - **Core 1.11.0 / Boann 6.11.0: the OpenCL backend stops copying the whole model state back every batch (no existing result changes).**
   - **What.** The old OpenCL path read every grid back from the GPU after each 64-step batch and kept three copies of each grid in memory (GPU buffer, host array, change-detection shadow). Now:
     - **An integrated GPU** (one that shares the computer's RAM: Intel Arc/Iris, AMD APUs, a CPU OpenCL such as PoCL; `CL_DEVICE_HOST_UNIFIED_MEMORY`) holds each grid **zero-copy** over a page-aligned host block (`CL_MEM_USE_HOST_PTR`), mapped while the host holds it and unmapped for the batch — exactly as the Metal backend uses Apple's shared storage. One copy of each grid, nothing copied across the bus. It verifies the driver really maps the buffer in place and otherwise falls back to the copy path with a log line.

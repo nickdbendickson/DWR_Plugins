@@ -113,15 +113,20 @@ def main():
         notes = "; ".join(ST.structure_notes(rec))
         assert ("filled with the structure's peak velocity, else 0) - verify" in notes), notes
         print("ok   NaN velocity filled with the structure's peak velocity (noted)")
-        # 3. velocity unknown at every wet cell: no DV, depth-only severity, said in Notes
+        # 3. velocity unknown at every wet cell: no DV. The ACER zone is not read at
+        #    velocity 0 (that published Medium). A habitable structure is probable loss of life.
         rec = _run(tmp, np.full((30, 30), NODATA))
         assert rec.get("vel_unknown") and rec["dv_max"] is None, (rec.get("vel_unknown"),
                                                                   rec["dv_max"])
+        assert rec["max_vel"] is None, rec["max_vel"]
+        assert rec["zone"] == ST.CLASS_HIGH and rec["outcome"] == ST.OUT_PROBABLE, (
+            rec.get("zone"), rec.get("outcome"))
         notes = "; ".join(ST.structure_notes(rec))
-        assert "velocity unknown at every wet cell - depth only, no DV - verify" in notes, notes
+        assert "counted as probable loss of life" in notes, notes
+        assert "depth only" not in notes, notes
         sev, why = CQ.flood_severity(rec["dv_max"], rec["max_depth"])
         assert "velocity unknown - no DV" in why, why
-        print("ok   velocity unknown: DV None, depth-only severity, noted")
+        print("ok   velocity unknown: DV None, zone High, noted")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("ALL OK")

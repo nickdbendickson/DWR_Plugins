@@ -218,6 +218,12 @@ def test_another_house_that_holds_the_class_gives_the_lighter_line():
 def test_no_flag_without_velocity_or_with_the_1d_rule():
     rec = _run(2.0, np.full((30, 30), NODATA))               # velocity unknown at every cell
     assert rec.get("vel_unknown") and rec["vel_hinge"] is None and rec["vel_p95"] is None
+    # 2 ft is below the house low line (2.94 ft) at v = 0, which used to publish economic
+    # loss (dam Medium). Unknown velocity is probable loss of life, matching Screening.
+    assert rec["zone"] == CLASS_HIGH and rec["outcome"] == ST.OUT_PROBABLE
+    assert rec["max_vel"] is None
+    nd, _tm = _classes([rec])
+    assert nd["cls"] == "High", nd["cls"]
     rec = _run(4.5, _one_fast_cell(), one_d=True)            # 1D: depth > 2 ft decides
     assert rec["outcome"] == ST.OUT_PROBABLE and rec["vel_hinge"] is None
     nd, tm = _classes([rec], one_d=True)
