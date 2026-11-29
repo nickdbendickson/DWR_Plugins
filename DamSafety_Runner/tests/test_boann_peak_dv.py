@@ -34,9 +34,9 @@ OLD_EXTS = ("max", "maxVc", "inittm", "maxtm", "mxe", "mass")
 SOLVERS = ("acc", "sgc", "fv", "fv2", "dg2", "subfv", "subli")
 # Result files a Boann release MEANT to move, so they are not held byte-identical to origin/main
 # while the change is on its branch (once it is on main the two trees agree again and this set
-# changes nothing). Boann 7.0.0: FV2 and DG2 apply friction once per step (every file moves);
-# sub-grid local inertial and sub-grid FV stamp arrival per fine pixel (only .inittm moves).
-MOVED = {"fv2": set(OLD_EXTS), "dg2": set(OLD_EXTS), "subli": {"inittm"}, "subfv": {"inittm"}}
+# changes nothing). Boann 8.0.0: the ACC family runs at CFL 0.6 when the deck names none (every
+# ACC, SGC and sub-grid local-inertial file moves).
+MOVED = {"acc": set(OLD_EXTS), "sgc": set(OLD_EXTS), "subli": set(OLD_EXTS)}
 # 3-decimal ASCII (deckio._write_asc): dv <= h*v plus half a count in each factor, plus one count
 ROUND = 0.0005
 

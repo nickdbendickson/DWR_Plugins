@@ -29,6 +29,13 @@ VERSION = "0.3.0"     # 0.3.0 (Boann 6.8.0): water-level (HFIX / HVAR) edge face
                       # acceleration boundary; a deck without one runs as before
 G = bl.G
 ALPHA = bl.ALPHA
+# Boann 8.0.0: the ACC family's Courant number when the deck names none (ACC, SGC, sub-grid local
+# inertial; FV1/FV2/DG2/sub-grid FV cap it lower in their kernels). LISFLOOD-FP 8.3's 0.7 (ALPHA)
+# goes unstable at grid scale where the flow is fast: on a 45 degree 8 m valley it built 11-15 ft,
+# 18-22 ft/s spikes (LISFLOOD-FP 8.3 the same), and on a straight 2 m strip 10.9 ft at a slope break
+# where FV1 gives 4.0 ft; 0.65 still spiked, 0.6 matched CFL 0.5 to 0.01 ft for 1.5-14 % more
+# steps. A deck's own "cfl 0.7" still runs LISFLOOD-FP's value.
+ACC_CFL = 0.6
 DRY_M = bl.DRY_M
 MAX_HFLOW = bl.MAX_HFLOW
 VEL_MIN_DEPTH_M = bl.VEL_MIN_DEPTH_M
@@ -134,9 +141,10 @@ class Deck:
         self.rain = bl._load("rainfall (.rain) file", bl.read_rain, path("rainfall")) \
             if "rainfall" in par else None
         self.solver = "fv1" if "fv1" in par else "acceleration"
-        # LISFLOOD-FP 8.3's ACC options: cfl (0.7), theta (1.0: Bates et al. 2010; the Runner's
-        # damped rerun writes 0.7) and the 2-D friction term (on unless "1Dfriction")
-        self.cfl = num("cfl", ALPHA)
+        # LISFLOOD-FP 8.3's ACC options: cfl (LISFLOOD-FP 0.7; Boann ACC_CFL 0.6 since 8.0.0), theta
+        # (1.0: Bates et al. 2010; the Runner's damped rerun writes 0.7) and the 2-D friction term
+        # (on unless "1Dfriction")
+        self.cfl = num("cfl", ACC_CFL)
         self.theta = num("theta", 1.0)
         if not (0.0 < self.cfl <= 1.0 and 0.0 < self.theta <= 1.0):
             raise EngineError("cfl and theta must be in (0, 1] (cfl {}, theta {})".format(

@@ -3184,6 +3184,11 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             kw["theta"] = float(st.user_theta)
         if getattr(st, "user_cfl", None) is not None:
             kw["cfl"] = float(st.user_cfl)
+        elif getattr(st, "lisflood_solver", lfmod.SOLVER_ACC) == lfmod.SOLVER_ACC and \
+                not lfmod.is_builtin(st.lisflood_exe) and not lfmod.is_gpu_any(st.lisflood_exe):
+            # 3.105.0: LISFLOOD-FP's own ACC exe runs at CFL 0.6, as Boann's ACC family does by
+            # its own default (Boann 8.0.0); LISFLOOD-FP 8.3 would take 0.7
+            kw["cfl"] = lfmod.ACC_CFL
         return kw
 
     # audit P2: the wall-clock record of every LISFLOOD-FP pass (report["lisflood_wall"]) and the
@@ -3343,7 +3348,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             eng_nm = lfmod.engine_name(st.lisflood_exe)
             pct = env.stats.get("checkerboard_pct")
             cfl_new = lfmod.checker_cfl(getattr(st, "user_cfl", None))
-            cfl_now = lst.cfl if lst.cfl is not None else lfmod.DEFAULT_CFL
+            cfl_now = lst.cfl if lst.cfl is not None else lfmod.acc_default_cfl(st.lisflood_exe)
             can_rerun = (not stability["on"] and getattr(st, "lisflood_stability_retry", True)
                          and not lfmod.is_gpu_shock(st.lisflood_exe)
                          and not lfmod.is_builtin(st.lisflood_exe)
