@@ -55,7 +55,9 @@ def main():
                    t.boann_opencl_solvers_match_cpu_build,
                    t.boann_opencl_subfv_matches_cpu_build,
                    t.boann_opencl_repeats_bit_for_bit,
-                   t.boann_opencl_tile_skip_is_inert):
+                   t.boann_opencl_tile_skip_is_inert,
+                   t.boann_opencl_fast_mode_within_tolerance,
+                   t.boann_opencl_full_profile_times_kernels_and_changes_nothing):
             try:
                 fn()
                 print("ok  ", fn.__name__)

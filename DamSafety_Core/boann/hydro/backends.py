@@ -525,7 +525,7 @@ class Profile:
         out = {"mode": "full" if self.full else "basic", "backend": self.b.kind,
                "batches": self.batches, "steps_dispatched": self.steps,
                "window_cell_steps": self.cell_steps, "grid_cells": self.grid_cells}
-        if self.b.kind == "metal":
+        if self.b.kind in ("metal", "opencl"):
             host = {"encode_s": r6(self.encode_s), "wait_s": r6(self.wait_s),
                     "encode_steps": self.encode_steps}
             if self.encode_steps:
@@ -539,8 +539,12 @@ class Profile:
                 # each batch's last chunk (an estimate; the whole window without the skip)
                 out["host"]["cell_updates_run"] = int(run)
                 out["host"]["run_share_of_window"] = round(run / float(self.cell_steps), 4)
-            tg = getattr(self.b, "tg", {})
-            out["threadgroup"] = {k: [int(v.width), int(v.height)] for k, v in tg.items()}
+            if self.b.kind == "metal":
+                tg = getattr(self.b, "tg", {})
+                out["threadgroup"] = {k: [int(v.width), int(v.height)] for k, v in tg.items()}
+            else:
+                loc = getattr(self.b, "local", None)
+                out["work_group"] = [int(loc[0]), int(loc[1])] if loc else "driver"
         else:
             out["host"] = {"run_s": r6(self.run_s)}
             if self.cell_steps and self.run_s > 0:
@@ -551,7 +555,7 @@ class Profile:
                 # dry-cell skip is on (the ACC solver)
                 out["host"]["cell_updates_run"] = int(run)
                 out["host"]["run_share_of_window"] = round(run / float(self.cell_steps), 4)
-        if self.full and self.b.kind == "metal":
+        if self.full and (self.b.kind == "metal" or (self.b.kind == "opencl" and self.kern)):
             gpu = {"gpu_s": r6(self.gpu_s), "driver_s": r6(self.driver_s),
                    "steps": self.gpu_steps}
             if self.gpu_steps:
