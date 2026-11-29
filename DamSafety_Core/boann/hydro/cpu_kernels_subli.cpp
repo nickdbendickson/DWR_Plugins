@@ -152,7 +152,6 @@ int mf_run_batch(void** b, const Params* pp, int nsteps) {
         mf_dispatch<k_scale_subli>(b, p, p.wc, p.wr);
         mf_dispatch<k_limit_subli>(b, p, p.wc + 1, p.wr + 1);
         mf_dispatch<k_cont_subli>(b, p, p.wc, p.wr);
-        mf_dispatch<k_speed_subli>(b, p, p.wc, p.wr);
         mf_dispatch<k_end_subli>(b, p, 1, 1);
     }
     return 0;
@@ -198,7 +197,6 @@ long long mf_run_batch_skip(void** b, const Params* pp, int nsteps, int chunk) {
             mf_dispatch_rows<k_scale_subli>(b, p, wr, lo.data(), hi.data(), cells);
             mf_dispatch_rows<k_limit_subli>(b, p, wr + 1u, flo.data(), fhi.data(), faces);
             mf_dispatch_rows<k_cont_subli>(b, p, wr, lo.data(), hi.data(), cells);
-            mf_dispatch_rows<k_speed_subli>(b, p, wr, lo.data(), hi.data(), cells);
             mf_dispatch<k_end_subli>(b, p, 1, 1);
         }
         run += (long long)cells * k;
@@ -239,7 +237,6 @@ long long mf_run_batch_tiles(void** b, const Params* pp, int nsteps, int chunk) 
         mf_dispatch<k_scale_subli>(b, p, p.wc, p.wr);
         mf_dispatch<k_limit_subli>(b, p, p.wc + 1, p.wr + 1);
         mf_dispatch<k_cont_subli>(b, p, p.wc, p.wr);
-        mf_dispatch<k_speed_subli>(b, p, p.wc, p.wr);
         mf_dispatch<k_end_subli>(b, p, 1, 1);
         run += (long long)cells;
     }

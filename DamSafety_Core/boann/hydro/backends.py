@@ -51,7 +51,7 @@ SGC_KERNEL_SOURCE = os.path.join(HERE, "kernels_sgc.metal")
 SGC_CPU_SOURCE = os.path.join(HERE, "cpu_kernels_sgc.cpp")
 
 S_WORDS = 32
-KERNELS = ("k_begin", "k_faces", "k_scale", "k_limit", "k_cont", "k_speed", "k_end",
+KERNELS = ("k_begin", "k_faces", "k_scale", "k_limit", "k_cont", "k_end",
            "k_tclear", "k_tseed", "k_tgrow")
 # The ACC kernels' dry-tile skip on the GPU (Runner 3.90.0, Boann 5.5.0; kernels.metal MF_TILE):
 # tiles of TILE x TILE cells, the state word that turns it on, and the switch. DAMSAFETY_MF_TILES=0
@@ -220,7 +220,7 @@ def _flood_plan(p):
     faces = (p.wc + 1, p.wr + 1, 1)
     cells = (p.wc, p.wr, 1)
     return [("k_begin", one), ("k_faces", faces), ("k_scale", cells), ("k_limit", faces),
-            ("k_cont", cells), ("k_speed", cells), ("k_end", one)]
+            ("k_cont", cells), ("k_end", one)]
 
 
 def _flood_tile_plan(p):

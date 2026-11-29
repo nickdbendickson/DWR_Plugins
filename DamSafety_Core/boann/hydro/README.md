@@ -34,7 +34,7 @@ name them and say so. Confirm a final hazard classification with a LISFLOOD-FP r
 
 | File | What it is |
 |---|---|
-| `kernels.metal` | The ACC scheme, as seven Metal compute kernels (one thread per cell or face). |
+| `kernels.metal` | The ACC scheme, as six Metal compute kernels (one thread per cell or face). |
 | `kernels_fv.metal` | The shock-capturing HLLC finite-volume scheme, as four Metal kernels. |
 | `mf_shim.h`, `cpu_kernels.cpp`, `cpu_kernels_fv.cpp` | The CPU build: the same `*.metal` kernels compiled as C++ (one core). |
 | `backends.py` | `MetalBackend` / `CpuBackend`, parameterised by a `Spec` (`FLOOD_SPEC` or `FV_SPEC`): one Metal/`ctypes` and one C++ build path, shared by both schemes. |
@@ -274,7 +274,7 @@ Kuiry (2024, *Water Resources Research* 60, e2023WR035334), with two departures 
 |---|---|
 | `subgrid.py` | Builds the per-cell and per-face tables from the fine DEM (shared with sub-grid FV). |
 | `subli_ref.py` | The float64 reference: states the scheme, the paper's equations and the departures. |
-| `kernels_subli.metal`, `cpu_kernels_subli.cpp` | The kernels (seven per step, plus three tile kernels, 30 buffers) and their CPU build. |
+| `kernels_subli.metal`, `cpu_kernels_subli.cpp` | The kernels (six per step, plus three tile kernels, 30 buffers) and their CPU build. |
 | `subli_backend.py` | The kernel's `Params`, buffer layout and dispatch plan (Runner only, not in Screening). |
 | `engine_subli.py` | The driver: reads an ordinary deck, runs on the wet window, writes fine rasters. |
 
@@ -370,7 +370,7 @@ land beside it inside the same cell. No per-sub-segment velocity. Not in Screeni
 
 ## Not done (phase 2 and later)
 
-- Speed: one command buffer per batch, seven dispatches per step encoded from Python; an
+- Speed: one command buffer per batch, six dispatches per step encoded from Python; an
   indirect command buffer or kernel fusion would cut the host cost on small grids.
 - The CPU build runs on several cores with OpenMP where the compiler has it (on a Mac, the
   performance cores only by default, Runner 3.89.0; `DAMSAFETY_MF_THREADS=N` picks N, 0 = every

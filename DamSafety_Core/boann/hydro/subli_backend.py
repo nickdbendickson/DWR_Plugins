@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SUBLI_KERNEL_SOURCE = os.path.join(HERE, "kernels_subli.metal")
 SUBLI_CPU_SOURCE = os.path.join(HERE, "cpu_kernels_subli.cpp")
 SUBLI_KERNELS = ("k_begin_subli", "k_faces_subli", "k_scale_subli", "k_limit_subli",
-                 "k_cont_subli", "k_speed_subli", "k_end_subli",
+                 "k_cont_subli", "k_end_subli",
                  "k_tclear_subli", "k_tseed_subli", "k_tgrow_subli")
 
 # Params.weighting (kernels_subli.metal MF_W_*)
@@ -72,7 +72,7 @@ def _subli_plan(p):
     faces = (p.wc + 1, p.wr + 1, 1)
     cells = (p.wc, p.wr, 1)
     return [("k_begin_subli", one), ("k_faces_subli", faces), ("k_scale_subli", cells),
-            ("k_limit_subli", faces), ("k_cont_subli", cells), ("k_speed_subli", cells),
+            ("k_limit_subli", faces), ("k_cont_subli", cells),
             ("k_end_subli", one)]
 
 
