@@ -265,7 +265,9 @@ from nd_breach_runner.core.metalflood import cli
 from nd_breach_runner.core.metalflood.cases import level_pool_lake
 for solver in ("acc", "fv"):
     folder = os.path.join(dest, solver)
-    par = level_pool_lake(folder, n=14, sim_s=30.0, free="", inflow_cms=0.0, h0=0.4)
+    # Boann 8.0.0 moved the ACC default CFL to 0.6; name one so main and this tree run the same deck
+    par = level_pool_lake(folder, n=14, sim_s=30.0, free="", inflow_cms=0.0, h0=0.4,
+                          extra=["cfl 0.7"])
     stats = cli.run(par, solver=solver, backend="cpu", quiet=True)
     open(os.path.join(folder, "batches.txt"), "w").write(str(stats["batches"]))
 print("old-ok")
@@ -280,7 +282,8 @@ print("old-ok")
         with _env(DAMSAFETY_MF_THREADS="1"):
             for solver in ("acc", "fv"):
                 folder = os.path.join(out, "new", solver)
-                par = level_pool_lake(folder, n=14, sim_s=30.0, free="", inflow_cms=0.0, h0=0.4)
+                par = level_pool_lake(folder, n=14, sim_s=30.0, free="", inflow_cms=0.0, h0=0.4,
+                                      extra=["cfl 0.7"])
                 stats = cli.run(par, solver=solver, backend="cpu", quiet=True)
                 assert "breach" not in stats
                 old_b = open(os.path.join(old, solver, "batches.txt")).read().strip()
