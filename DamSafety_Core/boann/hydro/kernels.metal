@@ -593,6 +593,23 @@ kernel void k_cont(MF_ARGS) {
                 arr[i] = th;
             }
         }
+        // the cell speed into its running maximum: LISFLOOD-FP's UpdateV, Vc = |(max |vx| of the
+        // two x faces, max |vy| of the two y faces)| from the face velocities the face kernel
+        // recorded, and depth x speed (Boann 7.1.0: was its own kernel after this one, k_speed;
+        // the same reads and writes, one dispatch fewer a step)
+        float vx = fmax(fabs(vxf[fx]), fabs(vxf[fx + 1u]));
+        float vy = fmax(fabs(vyf[i]), fabs(vyf[i + nx]));
+        float v = sqrt(vx * vx + vy * vy);
+        if (v > vmax[i]) {
+            vmax[i] = v;
+        }
+        if (hn > p.dry) {
+            float dv = hn * v;
+            uint j = mf_cells(p) + i;
+            if (dv > vmax[j]) {
+                vmax[j] = dv;
+            }
+        }
     }
     bool wet = hn > 0.0f;
     float hm = simd_max(hn);
@@ -617,36 +634,6 @@ kernel void k_cont(MF_ARGS) {
         if (cl > 0.0f) {
             atomic_fetch_add_explicit((device atomic_uint*)(st + S_CLIP),
                                       uint(cl / MF_FIX + 0.5f), memory_order_relaxed);
-        }
-    }
-}
-
-// every cell of the window: LISFLOOD-FP's UpdateV, Vc = |(max |vx| of its two x faces, max |vy|
-// of its two y faces)| from the face velocities k_faces recorded, into the running maximum.
-// (The FREE edge faces carry no velocity in LISFLOOD-FP either.)
-kernel void k_speed(MF_ARGS) {
-    device float* sf = (device float*)st;
-    float dt = sf[S_DT];
-    if (dt <= 0.0f || !mf_on(st, ton, gid.x, gid.y, p)) {
-        return;
-    }
-    uint nx = p.nx;
-    uint r = p.r0 + gid.y;
-    uint c = p.c0 + gid.x;
-    uint i = r * nx + c;
-    uint fx = r * (nx + 1u) + c;
-    float vx = fmax(fabs(vxf[fx]), fabs(vxf[fx + 1u]));
-    float vy = fmax(fabs(vyf[i]), fabs(vyf[i + nx]));
-    float v = sqrt(vx * vx + vy * vy);
-    if (v > vmax[i]) {
-        vmax[i] = v;
-    }
-    float hv = h[i];
-    if (hv > p.dry) {
-        float dv = hv * v;
-        uint j = mf_cells(p) + i;
-        if (dv > vmax[j]) {
-            vmax[j] = dv;
         }
     }
 }
