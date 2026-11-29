@@ -318,6 +318,22 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", full
         bk.close()
 
 
+def fine_arrival(arr, dem_fine, nyc, nxc, r):
+    """Fine-pixel arrival from the per-sub-cell slots: arr holds m = r*r times per coarse cell, slot k
+    the time the level first stood arrival depth over the cell's k-th lowest sub-cell. Each fine
+    pixel takes the slot of its own rank in its cell (np.sort order, ties broken as argsort's
+    stable order, so equal pixels share the same threshold and time)."""
+    m = r * r
+    blk = np.asarray(dem_fine)[:nyc * r, :nxc * r].reshape(nyc, r, nxc, r).transpose(0, 2, 1, 3)
+    blk = blk.reshape(nyc, nxc, m)
+    rank = np.empty((nyc, nxc, m), dtype=np.int64)
+    np.put_along_axis(rank, np.argsort(blk, axis=-1, kind="stable"),
+                      np.broadcast_to(np.arange(m), (nyc, nxc, m)), axis=-1)
+    slots = np.asarray(arr, dtype=np.float64).reshape(nyc, nxc, m)
+    fine = np.take_along_axis(slots, rank, axis=-1)
+    return fine.reshape(nyc, nxc, r, r).transpose(0, 2, 1, 3).reshape(nyc * r, nxc * r)
+
+
 def _run(d, bk, progress, cancel, say, full_grid=False):
     eng = Engine(d, bk)
     a = eng.a
@@ -440,8 +456,8 @@ def _run(d, bk, progress, cancel, say, full_grid=False):
     bl._write_asc(root + ".maxVc", np.where(valid, np.where(wetf, vmax_f, 0.0), NODATA),
                   xll, yll, dx)
     bl._write_asc(root + ".maxDV", np.where(valid, dv_f, NODATA), xll, yll, dx)
-    bl._write_asc(root + ".inittm", np.where(wetf, up(a["arr"]), NODATA), xll, yll, dx,
-                  fmt="%.4f")
+    bl._write_asc(root + ".inittm", np.where(wetf, fine_arrival(a["arr"], eng.dem_fine, nyc, nxc, r)
+                                             [:nyf, :nxf], NODATA), xll, yll, dx, fmt="%.4f")
     bl._write_asc(root + ".maxtm", np.where(wetf, up(a["tmax"]), NODATA), xll, yll, dx,
                   fmt="%.4f")
     bl._write_asc(root + ".mxe", np.where(wetf, d.z + fd_max, NODATA), xll, yll, dx)

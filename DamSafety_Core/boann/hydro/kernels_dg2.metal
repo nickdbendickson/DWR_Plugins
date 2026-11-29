@@ -205,6 +205,15 @@ inline float mf_minmod3(float a, float b, float c) {
     return mf_minmod(a, mf_minmod(b, c));
 }
 
+// one semi-implicit Manning retardation of the discharge q (tangential discharge qt) at depth h
+// over dt: q / (1 + g n^2 dt |u| / h^(4/3)), 0 velocity at or below MF_HVEL (the FV form, so a
+// uniform cell gives exactly what the element average gets).
+inline float mf_fric_q(float q, float qt, float h, float n2, float dt, float g) {
+    if (h <= MF_HVEL) { return q; }
+    float spd = sqrt(q * q + qt * qt) / h;
+    return q / (1.0f + g * n2 * dt * spd / pow(h, 4.0f / 3.0f));
+}
+
 // HLLC flux across a face, in the face-normal frame (identical to kernels_fv2.metal / kernels_fv.metal).
 inline F3 mf_hllc(float hL, float hnL, float htL, float hR, float hnR, float htR, float g) {
     F3 f;
@@ -841,15 +850,26 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
         nhu0 = 0.0f; nhv0 = 0.0f;
         nhx = 0.0f; nhux = 0.0f; nhvx = 0.0f;
         nhy = 0.0f; nhuy = 0.0f; nhvy = 0.0f;
-    } else {
-        float un = mf_vel(nhu0, nh0);
-        float vn = mf_vel(nhv0, nh0);
-        float spd = sqrt(un * un + vn * vn);
-        if (spd > 0.0f && nh0 > MF_HVEL) {       // semi-implicit Manning friction on the average
-            float cf = 1.0f + g * n2[i] * dt * spd / pow(nh0, 4.0f / 3.0f);
-            nhu0 /= cf;
-            nhv0 /= cf;
-        }
+    } else if (stage != 0u) {
+        // semi-implicit Manning friction ONCE per step (stage 1, on the blended U^{n+1}), applied
+        // piecewise-planar as LISFLOOD-FP 8.0 (Shaw et al. 2021, Eq. 12a-c): the average from the
+        // element-centre state, each discharge slope from the retarded discharges at its two
+        // Gauss points (w0 -/+ w1).  Before: both stages, average only, slopes never retarded.
+        float hcxm = fmax(0.0f, nh0 - nhx), hcxp = fmax(0.0f, nh0 + nhx);
+        float hcym = fmax(0.0f, nh0 - nhy), hcyp = fmax(0.0f, nh0 + nhy);
+        float qxa = mf_fric_q(nhu0, nhv0, nh0, n2[i], dt, g);
+        float qya = mf_fric_q(nhv0, nhu0, nh0, n2[i], dt, g);
+        float qxXm = mf_fric_q(nhu0 - nhux, nhv0 - nhvx, hcxm, n2[i], dt, g);
+        float qxXp = mf_fric_q(nhu0 + nhux, nhv0 + nhvx, hcxp, n2[i], dt, g);
+        float qyXm = mf_fric_q(nhv0 - nhvx, nhu0 - nhux, hcxm, n2[i], dt, g);
+        float qyXp = mf_fric_q(nhv0 + nhvx, nhu0 + nhux, hcxp, n2[i], dt, g);
+        float qxYm = mf_fric_q(nhu0 - nhuy, nhv0 - nhvy, hcym, n2[i], dt, g);
+        float qxYp = mf_fric_q(nhu0 + nhuy, nhv0 + nhvy, hcyp, n2[i], dt, g);
+        float qyYm = mf_fric_q(nhv0 - nhvy, nhu0 - nhuy, hcym, n2[i], dt, g);
+        float qyYp = mf_fric_q(nhv0 + nhvy, nhu0 + nhuy, hcyp, n2[i], dt, g);
+        nhu0 = qxa;  nhv0 = qya;
+        nhux = 0.5f * (qxXp - qxXm);  nhvx = 0.5f * (qyXp - qyXm);
+        nhuy = 0.5f * (qxYp - qxYm);  nhvy = 0.5f * (qyYp - qyYm);
     }
     if (ok[i] == 0) {
         nh0 = 0.0f; nhu0 = 0.0f; nhv0 = 0.0f;

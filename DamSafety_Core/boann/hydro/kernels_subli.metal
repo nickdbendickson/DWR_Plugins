@@ -606,8 +606,22 @@ kernel void k_cont_subli(MF_ARGS_SUBLI) {
                 hmax[i] = hn;
                 tmax[i] = th;
             }
-            if (hn > p.arr_depth && arr[i] == MF_NODATA) {
-                arr[i] = th;
+            // arrival per sub-cell (Boann 7.0.0): arr holds m slots per coarse cell, one per sorted
+            // sub-elevation; slot k is stamped when the level stands arr_depth over sub-cell k
+            // (s is relative to the cell's lowest sub-cell, as hn). Before, one slot per cell
+            // stamped every fine pixel when the LOWEST sub-cell got arr_depth, so a pixel higher
+            // up was marked as arriving before the water rose to it. Slots fill in order.
+            device const float* sc = s + (size_t)i * p.m;
+            device float* ac = arr + (size_t)i * p.m;
+            for (uint k = 0; k < p.m; ++k) {
+                if (ac[k] != MF_NODATA) {
+                    continue;
+                }
+                if (hn - sc[k] > p.arr_depth) {
+                    ac[k] = th;
+                } else {
+                    break;
+                }
             }
         }
     }

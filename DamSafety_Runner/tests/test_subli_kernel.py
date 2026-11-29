@@ -338,6 +338,41 @@ def _fine_valley(folder, extra=(), ny=118, nx=178, sim_s=1.5 * 3600.0, **kw):
                        extra=list(extra), **kw)
 
 
+
+@test
+def subli_arrival_is_per_fine_pixel():
+    """Boann 7.0.0: a fine pixel's arrival is when the level first stood the arrival depth over
+    THAT pixel, not over its coarse cell's lowest sub-cell. Within a coarse cell, a higher pixel
+    never arrives before a lower one; a pixel is stamped exactly when its own peak depth passed
+    the arrival depth; and banks arrive later than the channel bed in the same cell."""
+    _need_cpu_build()
+    d = tempfile.mkdtemp(prefix="subli_arr_")
+    try:
+        w = os.path.join(d, "w")
+        le.run_par(_fine_valley(w, ["subgrid 4", "inittm_depth 0.05"]), backend="cpu")
+        z = read_asc(os.path.join(w, "run.dem.asc"))
+        hmax, arr = _res(w, "max"), _res(w, "inittm")
+        ny, nx = (z.shape[0] // 4) * 4, (z.shape[1] // 4) * 4
+        valid = z != NODATA
+        stamped = arr != NODATA
+        # stamped exactly where the pixel's own peak depth passed the arrival depth (float slack)
+        clear = valid & ((hmax > 0.05 + 2e-3) | (hmax < 0.05 - 2e-3))
+        assert np.array_equal(stamped[clear], hmax[clear] > 0.05)
+        zb = z[:ny, :nx].reshape(ny // 4, 4, nx // 4, 4).transpose(0, 2, 1, 3).reshape(-1, 16)
+        ab = arr[:ny, :nx].reshape(ny // 4, 4, nx // 4, 4).transpose(0, 2, 1, 3).reshape(-1, 16)
+        spread = 0
+        for zc, ac in zip(zb, ab):
+            ok = (zc != NODATA) & (ac != NODATA)
+            if ok.sum() < 2:
+                continue
+            o = np.argsort(zc[ok], kind="stable")
+            t = ac[ok][o]
+            assert (np.diff(t) >= -1e-4).all(), (zc[ok][o], t)
+            spread += t[-1] - t[0] > 1e-3
+        assert spread > 20, spread
+    finally:
+        shutil.rmtree(d, True)
+
 @test
 def subli_engine_runs_a_fine_deck_on_coarse_cells():
     """A 5 m deck run on 20 m cells (r = 4): it conserves water, clips nothing, drains off the
