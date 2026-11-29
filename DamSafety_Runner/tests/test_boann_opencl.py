@@ -295,6 +295,60 @@ def boann_opencl_copy_modes_agree_with_a_breach():
         print("  {:<4} breach, copy modes identical: {}".format(solver, ", ".join(used)))
 
 
+@test
+def boann_opencl_fast_mode_within_tolerance():
+    """The opt-in fast mode (DAMSAFETY_MF_CL_FAST=1: the driver's own divide and square root):
+    ACC and FV1 still match the CPU build within the Metal GPU's tolerances, the device line says
+    so, and water is kept. (Its bits differ from the default build; that is the trade.)"""
+    _need_opencl()
+    d = tempfile.mkdtemp(prefix="boann_ocl_fast_")
+    try:
+        for solver in ("acc", "fv1"):
+            a = valley_deck(os.path.join(d, solver + "_cpu"))
+            b = valley_deck(os.path.join(d, solver + "_fast"))
+            sa = _run(solver, a, "cpu")
+            sb = _with_env({"DAMSAFETY_MF_CL_FAST": "1"}, lambda: _run(solver, b, "opencl"))
+            assert sb["backend"] == "opencl", sb.get("backend")
+            assert "fast divide/sqrt" in sb["device"], sb["device"]
+            w = _compare(os.path.dirname(a), os.path.dirname(b), sa, sb, solver + " fast")
+            if "mass_error_m3" in sb and "injected_m3" in sb:
+                assert abs(sb["mass_error_m3"]) < 1e-4 * max(sb["injected_m3"], 1.0), (solver, sb)
+            print("  {} fast mode vs CPU: worst {}".format(solver, w))
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def boann_opencl_full_profile_times_kernels_and_changes_nothing():
+    """The full profile on OpenCL (profiling events on each kernel of a batch's first steps and
+    one span over the rest): every result file byte for byte as without it, and the profile
+    names each kernel the solver runs with its GPU time (ACC, FV1)."""
+    _need_opencl_device()
+    d = tempfile.mkdtemp(prefix="boann_ocl_prof_")
+    try:
+        for solver in ("acc", "fv1"):
+            out = {}
+            for tag, val in (("off", None), ("on", "1")):
+                deck = valley_deck(os.path.join(d, solver + "_" + tag), saveint=1800.0,
+                                   sim_s=2 * 3600.0)
+                st = _with_env({"DAMSAFETY_MF_PROFILE": val},
+                               lambda dk=deck: _run(solver, dk, "opencl"))
+                out[tag] = (_result_files(os.path.dirname(deck)), st)
+            (fa, so), (fb, sn) = out["off"], out["on"]
+            assert sorted(fa) == sorted(fb), solver
+            for name in fa:
+                assert fa[name] == fb[name], (solver, name)
+            pr = sn["profile"]
+            assert pr["mode"] == "full" and so["profile"]["mode"] == "basic", (solver, pr["mode"])
+            names = [k["name"] for k in pr.get("kernels", [])]
+            assert names and all(k["calls"] > 0 for k in pr["kernels"]), (solver, pr)
+            assert pr["gpu"]["steps"] > 0 and pr["gpu"]["gpu_s"] > 0, (solver, pr["gpu"])
+            print("  {} profile: {} kernels timed, GPU {:.3f} s over {} steps".format(
+                solver, len(names), pr["gpu"]["gpu_s"], pr["gpu"]["steps"]))
+    finally:
+        shutil.rmtree(d, True)
+
+
 if __name__ == "__main__":
     for fn in (boann_opencl_translates_every_kernel_file,
                boann_opencl_solvers_match_cpu_build,
@@ -302,7 +356,9 @@ if __name__ == "__main__":
                boann_opencl_repeats_bit_for_bit,
                boann_opencl_tile_skip_is_inert,
                boann_opencl_copy_modes_agree,
-               boann_opencl_copy_modes_agree_with_a_breach):
+               boann_opencl_copy_modes_agree_with_a_breach,
+               boann_opencl_fast_mode_within_tolerance,
+               boann_opencl_full_profile_times_kernels_and_changes_nothing):
         try:
             fn()
             print("ok  ", fn.__name__)

@@ -30,7 +30,17 @@ shares host memory). DAMSAFETY_MF_CL_SYNC=full reads every grid back after every
 copies-on-demand path, as before; for checking). Neither changes a result.
 
 DAMSAFETY_MF_CL_DEVICE=N picks the N-th OpenCL device (as `boann.py devices` lists them);
-by default the first GPU, else the first device of any kind."""
+by default the first GPU, else the first device of any kind.
+
+DAMSAFETY_MF_CL_FAST=1 is the opt-in fast mode: the kernels build without
+-cl-fp32-correctly-rounded-divide-sqrt, so the driver's own divide and square root (a few ulp off
+IEEE) run instead. On an Intel Arc that is about a quarter faster for FV1. Results move by float
+round-off, within the tolerance the GPU is held to against the CPU build, but are no longer the
+same bits as the default build; the log's device line says "fast divide/sqrt". Off by default.
+
+The full profile (DAMSAFETY_MF_PROFILE=1, --profile) times each kernel on the GPU: the queue
+records OpenCL profiling events for the first steps of every batch (each kernel's start to end)
+and for the rest of the batch as one span. The same kernels run in the same order."""
 import ctypes
 import os
 import re
@@ -44,6 +54,7 @@ from . import backends as be
 HERE = os.path.dirname(os.path.abspath(__file__))
 OCL_SHIM = os.path.join(HERE, "ocl_shim.h")
 BUILD_OPTIONS = b"-cl-std=CL1.2 -cl-fp32-correctly-rounded-divide-sqrt"
+EXACT_DIVIDE_SQRT = b" -cl-fp32-correctly-rounded-divide-sqrt"
 
 # -- translation of a .metal file to OpenCL C ------------------------------------------------
 
@@ -115,6 +126,8 @@ CL_FALSE = 0
 ZC_ALIGN = 4096
 ZC_SIZE_ALIGN = 64
 CL_QUEUE_PROFILING_ENABLE = 1 << 1
+CL_PROFILING_COMMAND_START = 0x1282
+CL_PROFILING_COMMAND_END = 0x1283
 
 _c = ctypes
 _vp = _c.c_void_p
@@ -160,6 +173,8 @@ def _load():
         "clEnqueueNDRangeKernel": (_c.c_int, [_vp, _vp, _u32, _c.POINTER(_sz), _c.POINTER(_sz),
                                               _c.POINTER(_sz), _u32, _vp, _vp]),
         "clFinish": (_c.c_int, [_vp]),
+        "clGetEventProfilingInfo": (_c.c_int, [_vp, _u32, _sz, _vp, _c.POINTER(_sz)]),
+        "clReleaseEvent": (_c.c_int, [_vp]),
         "clReleaseMemObject": (_c.c_int, [_vp]),
         "clReleaseKernel": (_c.c_int, [_vp]),
         "clReleaseProgram": (_c.c_int, [_vp]),
@@ -328,6 +343,12 @@ def _work_group_wanted(cl, dev, cstd):
     return w, h
 
 
+def _fast_wanted():
+    """True for the opt-in fast mode (DAMSAFETY_MF_CL_FAST=1): the driver's own divide and square
+    root instead of the correctly rounded ones. Results move by round-off; off by default."""
+    return os.environ.get("DAMSAFETY_MF_CL_FAST", "").strip().lower() in ("1", "yes", "on", "true")
+
+
 def _zero_copy_wanted(cl, dev):
     """True when the grids should be zero-copy buffers over host memory: the device shares the
     host's memory (CL_DEVICE_HOST_UNIFIED_MEMORY: integrated graphics, a CPU OpenCL), or
@@ -385,7 +406,10 @@ class OpenCLBackend:
         devs = (_vp * 1)(dev)
         self.ctx = cl.clCreateContext(None, 1, devs, None, None, _c.byref(err))
         _check(err.value, "clCreateContext")
-        self.queue = cl.clCreateCommandQueue(self.ctx, dev, 0, _c.byref(err))
+        # the full profile reads each kernel's GPU time from profiling events
+        self._timed = be.profile_wanted()
+        self.queue = cl.clCreateCommandQueue(
+            self.ctx, dev, CL_QUEUE_PROFILING_ENABLE if self._timed else 0, _c.byref(err))
         _check(err.value, "clCreateCommandQueue")
         with open(spec.kernel_source, encoding="utf-8") as f:
             metal = f.read()
@@ -404,6 +428,9 @@ class OpenCLBackend:
         if self.subgroups:
             opts = opts.replace(b"-cl-std=CL1.2", b"-cl-std=" + self.subgroups.encode()) \
                 + b" -D MF_CL_SUBGROUPS=1"
+        self.fast = _fast_wanted()
+        if self.fast:
+            opts = opts.replace(EXACT_DIVIDE_SQRT, b"")
         extra = os.environ.get("DAMSAFETY_MF_CL_OPTIONS", "").strip()
         if extra:
             opts = opts + b" " + extra.encode()
@@ -440,6 +467,8 @@ class OpenCLBackend:
         self.local = _work_group_wanted(cl, dev, self.subgroups)
         if self.local:
             self.device += ", work-groups {}x{}".format(*self.local)
+        if self.fast:
+            self.device += ", fast divide/sqrt"
         if log:
             log("OpenCL GPU: {}".format(self.device))
 
@@ -632,6 +661,11 @@ class OpenCLBackend:
         lsz = None
         if self.local:
             lsz = (_sz * 2)(*self.local)
+        # full profile: an event on each kernel of the first steps, and on the first and last
+        # kernel of the rest of the batch (one span); no event otherwise
+        nsplit = min(nsteps, be.PROFILE_SPLIT_STEPS) if self._timed and prof.full else 0
+        timed = []                  # (kernel name, event, threads) of the first steps
+        span = [None, None]         # events of the rest's first and last kernel
         for s in range(nsteps):
             steps = (tplan if tiles and s % int(chunk) == 0 else []) + plan
             for name, (w, h, _d) in steps:
@@ -640,8 +674,22 @@ class OpenCLBackend:
                 gsz[0], gsz[1] = int(w), int(h)
                 # a one-thread dispatch keeps no work-group size (it has one work-item)
                 loc = lsz if lsz is not None and (gsz[0] > 1 or gsz[1] > 1) else None
+                ev = _vp() if nsplit and (s < nsplit or span[0] is None
+                                          or s == nsteps - 1) else None
                 _check(cl.clEnqueueNDRangeKernel(self.queue, self.kernels[name], 2, None, gsz,
-                                                 loc, 0, None, None), "run " + name)
+                                                 loc, 0, None,
+                                                 _c.byref(ev) if ev is not None else None),
+                       "run " + name)
+                if ev is None:
+                    continue
+                if s < nsplit:
+                    timed.append((name, ev, gsz[0] * gsz[1]))
+                elif span[0] is None:
+                    span[0] = ev
+                else:
+                    if span[1] is not None:
+                        cl.clReleaseEvent(span[1])
+                    span[1] = ev
         t1 = time.perf_counter()
         if self.zero_copy:
             self._map_all()
@@ -652,9 +700,30 @@ class OpenCLBackend:
         prof.encode_s += t1 - t0
         prof.encode_steps += nsteps
         prof.wait_s += t2 - t1
+        if nsplit:
+            for name, ev, threads in timed:
+                prof.add_kernel(name, self._event_seconds(ev, ev), threads)
+                cl.clReleaseEvent(ev)
+            if span[0] is not None:
+                prof.gpu_s += self._event_seconds(span[0], span[1] or span[0])
+                prof.gpu_steps += nsteps - nsplit
+                for ev in span:
+                    if ev is not None:
+                        cl.clReleaseEvent(ev)
+            prof.split_steps += nsplit
         self.cells_run += self._cells_marked(params, tiles) * nsteps
         prof.add_batch(params, nsteps)
         prof.look(params, nsteps)
+
+    def _event_seconds(self, first, last):
+        """GPU seconds from the start of one finished kernel's event to the end of another's."""
+        t = _c.c_uint64(0)
+        _check(self.cl.clGetEventProfilingInfo(first, CL_PROFILING_COMMAND_START, 8,
+                                               _c.byref(t), None), "event start")
+        a = t.value
+        _check(self.cl.clGetEventProfilingInfo(last, CL_PROFILING_COMMAND_END, 8,
+                                               _c.byref(t), None), "event end")
+        return max(t.value - a, 0) * 1e-9
 
     def _cells_marked(self, params, tiles):
         wr, wc = int(getattr(params, "wr", 0)), int(getattr(params, "wc", 0))
