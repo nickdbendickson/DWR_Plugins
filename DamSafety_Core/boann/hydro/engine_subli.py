@@ -318,6 +318,9 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", full
         bk.close()
 
 
+fine_arrival = sg.fine_arrival   # moved to subgrid.py (sub-grid FV uses it too)
+
+
 def _run(d, bk, progress, cancel, say, full_grid=False):
     eng = Engine(d, bk)
     a = eng.a
@@ -440,8 +443,8 @@ def _run(d, bk, progress, cancel, say, full_grid=False):
     bl._write_asc(root + ".maxVc", np.where(valid, np.where(wetf, vmax_f, 0.0), NODATA),
                   xll, yll, dx)
     bl._write_asc(root + ".maxDV", np.where(valid, dv_f, NODATA), xll, yll, dx)
-    bl._write_asc(root + ".inittm", np.where(wetf, up(a["arr"]), NODATA), xll, yll, dx,
-                  fmt="%.4f")
+    bl._write_asc(root + ".inittm", np.where(wetf, fine_arrival(a["arr"], eng.dem_fine, nyc, nxc, r)
+                                             [:nyf, :nxf], NODATA), xll, yll, dx, fmt="%.4f")
     bl._write_asc(root + ".maxtm", np.where(wetf, up(a["tmax"]), NODATA), xll, yll, dx,
                   fmt="%.4f")
     bl._write_asc(root + ".mxe", np.where(wetf, d.z + fd_max, NODATA), xll, yll, dx)

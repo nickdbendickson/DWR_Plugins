@@ -1630,7 +1630,11 @@ def metalflood_fv2_has_no_velocity_spikes():
         assert (v[2][m] > 5.0).sum() <= (v[1][m] > 5.0).sum() + 2, ((v[2][m] > 5.0).sum(),
                                                                      (v[1][m] > 5.0).sum())
         wet = m & (h[1] > 0.01)
-        assert np.abs(h[2] - h[1])[wet].mean() < 0.05, np.abs(h[2] - h[1])[wet].mean()
+        # Boann 7.0.0: with friction once per step (it was ~1.5x) FV2 sits 7 cm below FV1 on this
+        # 20 m deck of grid-scale bumps, as DG2 does (FV2 - DG2 3 cm, ACC 16 cm below FV1): FV1's
+        # hydrostatic reconstruction loses bed force over each bump, so FV1 is the deep one here.
+        # The 5 cm bound fitted the over-damped FV2; a spiky FV2 still fails 10 cm.
+        assert np.abs(h[2] - h[1])[wet].mean() < 0.10, np.abs(h[2] - h[1])[wet].mean()
     finally:
         shutil.rmtree(d, True)
 
