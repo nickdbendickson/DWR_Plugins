@@ -280,7 +280,7 @@ def _run(d, bk, progress, cancel, say):
     cells = eng.nyc * eng.nxc
     vmax_f = up(a["vmax"][:cells].reshape(eng.nyc, eng.nxc).astype(np.float64))
     dv_c = a["vmax"][cells:].reshape(eng.nyc, eng.nxc).astype(np.float64)
-    arr_f = up(a["arr"].reshape(eng.nyc, eng.nxc).astype(np.float64))
+    arr_f = sg.fine_arrival(a["arr"], eng.dem_fine, eng.nyc, eng.nxc, r)[:nyf, :nxf]   # per fine pixel (7.0.0)
     tmax_f = up(a["tmax"].reshape(eng.nyc, eng.nxc).astype(np.float64))
     wetf = fd_max > DRY_M
     dv_f = np.minimum(up(dv_c), fd_max * vmax_f)
@@ -288,7 +288,7 @@ def _run(d, bk, progress, cancel, say):
     bl._write_asc(root + ".max", np.where(valid, fd_max, NODATA), xll, yll, dx)
     bl._write_asc(root + ".maxVc", np.where(valid, vmax_f, NODATA), xll, yll, dx)
     bl._write_asc(root + ".maxDV", np.where(valid, dv_f, NODATA), xll, yll, dx)
-    bl._write_asc(root + ".inittm", np.where(valid, arr_f, NODATA), xll, yll, dx, fmt="%.4f")
+    bl._write_asc(root + ".inittm", np.where(valid & wetf, arr_f, NODATA), xll, yll, dx, fmt="%.4f")
     bl._write_asc(root + ".maxtm", np.where(valid & wetf, tmax_f, NODATA), xll, yll, dx, fmt="%.4f")
     bl._write_asc(root + ".mxe", np.where(valid & wetf, d.z + fd_max, NODATA), xll, yll, dx)
 

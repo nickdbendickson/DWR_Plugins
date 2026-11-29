@@ -208,8 +208,10 @@ inline float mf_minmod3(float a, float b, float c) {
 // one semi-implicit Manning retardation of the discharge q (tangential discharge qt) at depth h
 // over dt: q / (1 + g n^2 dt |u| / h^(4/3)), 0 velocity at or below MF_HVEL (the FV form, so a
 // uniform cell gives exactly what the element average gets).
-inline float mf_fric_q(float q, float qt, float h, float n2, float dt, float g) {
-    if (h <= MF_HVEL) { return q; }
+// gauss = true at a Gauss point: a point whose clamped depth is at or below MF_HVEL carries no
+// discharge (as the depth clip), so a thin front edge keeps no unretarded discharge slope.
+inline float mf_fric_q(float q, float qt, float h, float n2, float dt, float g, bool gauss) {
+    if (h <= MF_HVEL) { return gauss ? 0.0f : q; }
     float spd = sqrt(q * q + qt * qt) / h;
     return q / (1.0f + g * n2 * dt * spd / pow(h, 4.0f / 3.0f));
 }
@@ -857,16 +859,16 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
         // Gauss points (w0 -/+ w1).  Before: both stages, average only, slopes never retarded.
         float hcxm = fmax(0.0f, nh0 - nhx), hcxp = fmax(0.0f, nh0 + nhx);
         float hcym = fmax(0.0f, nh0 - nhy), hcyp = fmax(0.0f, nh0 + nhy);
-        float qxa = mf_fric_q(nhu0, nhv0, nh0, n2[i], dt, g);
-        float qya = mf_fric_q(nhv0, nhu0, nh0, n2[i], dt, g);
-        float qxXm = mf_fric_q(nhu0 - nhux, nhv0 - nhvx, hcxm, n2[i], dt, g);
-        float qxXp = mf_fric_q(nhu0 + nhux, nhv0 + nhvx, hcxp, n2[i], dt, g);
-        float qyXm = mf_fric_q(nhv0 - nhvx, nhu0 - nhux, hcxm, n2[i], dt, g);
-        float qyXp = mf_fric_q(nhv0 + nhvx, nhu0 + nhux, hcxp, n2[i], dt, g);
-        float qxYm = mf_fric_q(nhu0 - nhuy, nhv0 - nhvy, hcym, n2[i], dt, g);
-        float qxYp = mf_fric_q(nhu0 + nhuy, nhv0 + nhvy, hcyp, n2[i], dt, g);
-        float qyYm = mf_fric_q(nhv0 - nhvy, nhu0 - nhuy, hcym, n2[i], dt, g);
-        float qyYp = mf_fric_q(nhv0 + nhvy, nhu0 + nhuy, hcyp, n2[i], dt, g);
+        float qxa = mf_fric_q(nhu0, nhv0, nh0, n2[i], dt, g, false);
+        float qya = mf_fric_q(nhv0, nhu0, nh0, n2[i], dt, g, false);
+        float qxXm = mf_fric_q(nhu0 - nhux, nhv0 - nhvx, hcxm, n2[i], dt, g, true);
+        float qxXp = mf_fric_q(nhu0 + nhux, nhv0 + nhvx, hcxp, n2[i], dt, g, true);
+        float qyXm = mf_fric_q(nhv0 - nhvx, nhu0 - nhux, hcxm, n2[i], dt, g, true);
+        float qyXp = mf_fric_q(nhv0 + nhvx, nhu0 + nhux, hcxp, n2[i], dt, g, true);
+        float qxYm = mf_fric_q(nhu0 - nhuy, nhv0 - nhvy, hcym, n2[i], dt, g, true);
+        float qxYp = mf_fric_q(nhu0 + nhuy, nhv0 + nhvy, hcyp, n2[i], dt, g, true);
+        float qyYm = mf_fric_q(nhv0 - nhvy, nhu0 - nhuy, hcym, n2[i], dt, g, true);
+        float qyYp = mf_fric_q(nhv0 + nhvy, nhu0 + nhuy, hcyp, n2[i], dt, g, true);
         nhu0 = qxa;  nhv0 = qya;
         nhux = 0.5f * (qxXp - qxXm);  nhvx = 0.5f * (qyXp - qyXm);
         nhuy = 0.5f * (qxYp - qxYm);  nhvy = 0.5f * (qyYp - qyYm);

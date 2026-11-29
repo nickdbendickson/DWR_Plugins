@@ -611,9 +611,10 @@ kernel void k_cont_subli(MF_ARGS_SUBLI) {
             // (s is relative to the cell's lowest sub-cell, as hn). Before, one slot per cell
             // stamped every fine pixel when the LOWEST sub-cell got arr_depth, so a pixel higher
             // up was marked as arriving before the water rose to it. Slots fill in order.
+            // Slots fill in order, so a stamped top slot means the cell is done (O(1) once wet).
             device const float* sc = s + (size_t)i * p.m;
             device float* ac = arr + (size_t)i * p.m;
-            for (uint k = 0; k < p.m; ++k) {
+            for (uint k = 0; k < p.m && ac[p.m - 1u] == MF_NODATA; ++k) {
                 if (ac[k] != MF_NODATA) {
                     continue;
                 }

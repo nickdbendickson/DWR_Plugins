@@ -339,17 +339,12 @@ def _fine_valley(folder, extra=(), ny=118, nx=178, sim_s=1.5 * 3600.0, **kw):
 
 
 
-@test
-def subli_arrival_is_per_fine_pixel():
-    """Boann 7.0.0: a fine pixel's arrival is when the level first stood the arrival depth over
-    THAT pixel, not over its coarse cell's lowest sub-cell. Within a coarse cell, a higher pixel
-    never arrives before a lower one; a pixel is stamped exactly when its own peak depth passed
-    the arrival depth; and banks arrive later than the channel bed in the same cell."""
+def _arrival_is_per_fine_pixel(run_par):
     _need_cpu_build()
-    d = tempfile.mkdtemp(prefix="subli_arr_")
+    d = tempfile.mkdtemp(prefix="subgrid_arr_")
     try:
         w = os.path.join(d, "w")
-        le.run_par(_fine_valley(w, ["subgrid 4", "inittm_depth 0.05"]), backend="cpu")
+        run_par(_fine_valley(w, ["subgrid 4", "inittm_depth 0.05"]), backend="cpu")
         z = read_asc(os.path.join(w, "run.dem.asc"))
         hmax, arr = _res(w, "max"), _res(w, "inittm")
         ny, nx = (z.shape[0] // 4) * 4, (z.shape[1] // 4) * 4
@@ -372,6 +367,22 @@ def subli_arrival_is_per_fine_pixel():
         assert spread > 20, spread
     finally:
         shutil.rmtree(d, True)
+
+
+@test
+def subli_arrival_is_per_fine_pixel():
+    """Boann 7.0.0: a fine pixel's arrival is when the level first stood the arrival depth over
+    THAT pixel, not over its coarse cell's lowest sub-cell. Within a coarse cell, a higher pixel
+    never arrives before a lower one; a pixel is stamped exactly when its own peak depth passed
+    the arrival depth; and banks arrive later than the channel bed in the same cell."""
+    _arrival_is_per_fine_pixel(le.run_par)
+
+
+@test
+def subfv_arrival_is_per_fine_pixel():
+    """Boann 7.0.0: sub-grid FV stamps arrival per fine pixel too (the same m slots per cell)."""
+    from nd_breach_runner.core.metalflood import engine_subfv as fe
+    _arrival_is_per_fine_pixel(fe.run_par)
 
 @test
 def subli_engine_runs_a_fine_deck_on_coarse_cells():

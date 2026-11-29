@@ -511,7 +511,20 @@ kernel void k_cont_subfv(MF_ARGS_SUBFV) {
     }
     if (h > p.dry) {
         if (h > hmax[i]) { hmax[i] = h; tmax[i] = th; }
-        if (h > p.arr_depth && arr[i] == MF_NODATA) arr[i] = th;
+        // arrival per sub-cell (Boann 7.0.0), as kernels_subli.metal: arr holds m slots per coarse
+        // cell, one per sorted sub-elevation (sc ascending, absolute); slot k is stamped when the
+        // level stands arr_depth over sub-cell k. Slots fill in order; a stamped top slot = done.
+        device float* ac = arr + (size_t)i * p.m;
+        for (uint k = 0; k < p.m && ac[p.m - 1u] == MF_NODATA; ++k) {
+            if (ac[k] != MF_NODATA) {
+                continue;
+            }
+            if (etaN - sc[k] > p.arr_depth) {
+                ac[k] = th;
+            } else {
+                break;
+            }
+        }
     }
     if (vmagn > vmax[i]) vmax[i] = vmagn;
     if (h > p.dry) {
