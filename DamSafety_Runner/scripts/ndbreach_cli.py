@@ -248,7 +248,7 @@ MODEL_KEYS = {
     # also held to how fast each breach inflow cell pushes water out. Boann ACC (gpu) and sub-grid
     # local inertial (gpu-subli) only; off by default (the step is LISFLOOD-FP 8.3's).
     "source_cfl": ("user_source_cfl", ("bool",)),
-    # 3.108.0: when the ACC fast-flow check flags a Boann ACC (gpu) or sub-grid local-inertial
+    # 3.112.0: when the ACC fast-flow check flags a Boann ACC (gpu) or sub-grid local-inertial
     # (gpu-subli) run - fast, steep flow, where ACC holds too little water and arrives early -
     # run the dam again with Boann FV1 on steep_fv1_cell_m cells (4 m; the run's own cell when
     # that is coarser) and keep that run as the record. Off by default.

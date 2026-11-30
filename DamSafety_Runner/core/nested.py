@@ -189,7 +189,7 @@ def run_nested(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=None,
 
     base = copy.copy(st)
     base.grid_refine = False          # 3.15.0: every run of this tool keeps its own cell
-    base.steep_fv1 = False            # 3.108.0: and its own engine
+    base.steep_fv1 = False            # 3.112.0: and its own engine
     base.tier = workflow.TIER_LISFLOOD
     base.keep_arrays = True
     base.animation = False

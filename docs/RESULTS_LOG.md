@@ -4,7 +4,7 @@ Absaraka = DWR-2801. Unless noted, these runs used the old trusted baseline sett
 
 ## Soukup: ACC under-stores the steep ravine; FV1 at 4 m against FV1 at 2 m (added 2026-11-30)
 
-Source: Nick's PC (DESKTOP-1HFP7IE, Intel Arc 140T), `C:\New folder\soukup\runs\compare_F.txt` and `soukup\ravine_test\analysis_all.txt` / `analysis_coarse.txt`. Soukup Dam DWR-2653, USGS 3DEP 1 m lidar, Boann 8.0.0. Basis of Runner 3.106.0 (fast-flow warning) and 3.108.0 (`steep_fv1`).
+Source: Nick's PC (DESKTOP-1HFP7IE, Intel Arc 140T), `C:\New folder\soukup\runs\compare_F.txt` and `soukup\ravine_test\analysis_all.txt` / `analysis_coarse.txt`. Soukup Dam DWR-2653, USGS 3DEP 1 m lidar, Boann 8.0.0. Basis of Runner 3.106.0 (fast-flow warning) and 3.112.0 (`steep_fv1`).
 
 **Cause of the early ACC arrivals: no momentum advection in the steep, winding ravine.** Real-lidar window from the dam to about 3 mi, 2 m cells, 6 h, real breach inflow:
 
@@ -34,7 +34,7 @@ Area wetter than 0.1 ft, whole domain: B24 2,037 ac, F 2,116 ac (+4%), A 1,893, 
 **QA notes (engineering):**
 - B24 is the reference for Soukup EAP timing. F is 2–7% early on the 5–10 mi plain, on the safe side for warning time; A, D and E are 23–39% early at 9–10 mi.
 - One site. FV1 at 4 m against 2 m is not checked on another dam, and cells coarser than 4 m were not run.
-- The fast-flow check (Runner 3.106.0) is calibrated on this site and synthetic ravines only. How often it fires on ordinary dams is unknown, which is why `steep_fv1` (3.108.0) is off by default.
+- The fast-flow check (Runner 3.106.0) is calibrated on this site and synthetic ravines only. How often it fires on ordinary dams is unknown, which is why `steep_fv1` (3.112.0) is off by default.
 
 ## Soukup Boann round 3: FV2/DG2 friction fix, ACC CFL 0.6, sub-grid arrival (added 2026-11-29)
 

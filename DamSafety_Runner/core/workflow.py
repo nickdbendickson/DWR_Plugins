@@ -289,7 +289,7 @@ class RunSettings:
         self.grid_refine = True
         self.grid_refine_cell_m = GRID_REFINE_CELL_M
         self.grid_check_cell_m = GRID_CHECK_CELL_M
-        # 3.108.0: when the finished run's ACC fast-flow check is flagged (lisflood.fast_flow_check)
+        # 3.112.0: when the finished run's ACC fast-flow check is flagged (lisflood.fast_flow_check)
         # and the engine is Boann ACC or sub-grid local inertial, run the dam again with Boann FV1
         # on steep_fv1_cell_m cells (the run's own cell when that is coarser) and keep THAT as the
         # record (_steep_fv1_rerun). Off by default; NDBREACH_STEEP_FV1=on turns it on for every
@@ -574,13 +574,13 @@ class RunSettings:
             elif k in _WALL_KEYS and not v:
                 continue                 # audit P2: automatic - the report stays as before
             elif k == "steep_fv1" and not v:
-                continue                 # 3.108.0: off - the report stays as before
+                continue                 # 3.112.0: off - the report stays as before
             elif k == "steep_fv1_cell_m" and (not getattr(self, "steep_fv1", False)
                                               or v == lfmod.STEEP_FV1_CELL_M):
-                continue                 # 3.108.0: off or the default cell - as before
+                continue                 # 3.112.0: off or the default cell - as before
             elif k == "seed_plan":
                 if v is None:
-                    continue             # 3.108.0: not a steep-site FV1 run - as before
+                    continue             # 3.112.0: not a steep-site FV1 run - as before
                 d[k] = {"bounds": [float(x) for x in v["bounds"]],
                         "sim_time": float(v["sim_time"])}
             else:
@@ -741,7 +741,7 @@ def key_settings(st):
     for k in ("crest_burn_http", "crest_burn_download", "crest_burn_data_folder",
               "grid_refine", "grid_refine_cell_m", "grid_check_cell_m", *_WALL_KEYS):
         d.pop(k, None)
-    # 3.108.0: likewise the steep-site switch never changes one run (the FV1 run carries its own
+    # 3.112.0: likewise the steep-site switch never changes one run (the FV1 run carries its own
     # engine, cell and seed_plan, and seed_plan stays in ITS key)
     for k in ("steep_fv1", "steep_fv1_cell_m"):
         d.pop(k, None)
@@ -2220,7 +2220,7 @@ STEEP_FV1_MARKER = "steep_fv1.json"     # in the model folder: the FV1 run of a 
 
 
 def steep_fv1_wanted(st):
-    """3.108.0: True when a flagged ACC fast-flow check sends this run to Boann FV1
+    """3.112.0: True when a flagged ACC fast-flow check sends this run to Boann FV1
     (_steep_fv1_rerun): the setting is on, the engine is Boann ACC or sub-grid local inertial
     with the ACC solver and no sub-grid channels, and the run is not a fixed-plan case
     (sensitivity, nested, convergence), a near-dam refine run or already the FV1 run."""
@@ -2318,7 +2318,7 @@ def _steep_fv1_resume(key, dam, dam_xy, st, terrain_src, writer, out_folder, inf
 
 def _steep_fv1_rerun(res, key, dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy,
                      progress, log, cancel):
-    """3.108.0: when the finished run's ACC fast-flow check is flagged (report["acc_fast_flow"],
+    """3.112.0: when the finished run's ACC fast-flow check is flagged (report["acc_fast_flow"],
     lisflood.fast_flow_check) and steep_fv1_wanted(st), the dam is run again with Boann FV1 on
     st.steep_fv1_cell_m cells (the run's own cell when that is coarser): the run a user would
     get by choosing gpu-fv and that cell, except that it starts on the first run's domain and
@@ -2382,7 +2382,7 @@ def _run_dam_claimed(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy
                      progress=None, log=None, cancel=None):
     """One breach run for the record: _run_dam_refined (the run, and its automatic finer grid),
     then, when the setting is on and the ACC fast-flow check flags it, the same dam on Boann FV1
-    (_steep_fv1_rerun, 3.108.0)."""
+    (_steep_fv1_rerun, 3.112.0)."""
     log = log or (lambda m: None)
     if not steep_fv1_wanted(st):
         return _run_dam_refined(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy,
@@ -2544,7 +2544,7 @@ def _amend_report(res, entry, texts):
 
 def _amend_report_key(res, key, entry, texts, summary_line=None):
     """Add report[key] (and summary[key] = summary_line, when given) and the notes to a finished
-    run's report files (3.108.0: the body of _amend_report, shared with the steep-site FV1 run)."""
+    run's report files (3.112.0: the body of _amend_report, shared with the steep-site FV1 run)."""
     res.warnings = list(res.warnings or []) + texts
     if res.summary is not None and summary_line is not None:
         res.summary[key] = summary_line
@@ -3143,7 +3143,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         direction = terrain.flow_direction(path)
         bounds = terrain.path_bounds(path + [dam_xy], W, snap=cs)
         if getattr(st, "seed_plan", None):
-            # 3.108.0: a steep-site FV1 run starts on the first run's domain, snapped out to
+            # 3.112.0: a steep-site FV1 run starts on the first run's domain, snapped out to
             # this run's cell; the growth loop below may still move its edges
             _sb = st.seed_plan["bounds"]
             bounds = (math.floor(min(bounds[0], _sb[0]) / cs) * cs,
@@ -3272,7 +3272,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     duration_s = max(hy.duration_s, hy_nb.duration_s if hy_nb is not None else 0.0)
     sim_time = plan["sim_time"] if plan is not None else _auto_sim_time(duration_s, bounds, st)
     if plan is None and getattr(st, "seed_plan", None):
-        # 3.108.0: and on the first run's clock at least (FV1 arrives later than ACC, so the
+        # 3.112.0: and on the first run's clock at least (FV1 arrives later than ACC, so the
         # spread rule may lengthen it again)
         sim_time = max(sim_time, float(st.seed_plan["sim_time"]))
     width = hy.params.get("avg_breach_width_ft")

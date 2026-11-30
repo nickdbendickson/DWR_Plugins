@@ -229,7 +229,7 @@ def fast_flow_warning(info):
                                     info["median_froude"], STEEP_FV1_CELL_M))
 
 
-# 3.108.0: where a flagged run is sent. Soukup Dam (DWR-2653), whole domain, 24 h, real 3DEP
+# 3.112.0: where a flagged run is sent. Soukup Dam (DWR-2653), whole domain, 24 h, real 3DEP
 # lidar: Boann FV1 on 4 m cells against FV1 on 2 m cells arrived within 0.01 h over the first
 # 5 mi and 0.1-0.7 h EARLY on the 5-10 mi plain (the ACC family: 4-7 h early at 9-10 mi), wet
 # area +4 %, in 61 min against 914. On the 3 mi ravine window FV1 at 4 m held 981,000 m3 at 2 h

@@ -804,7 +804,7 @@ def run_small_model(exe, workdir, tier="lisflood", anuga_python="", threads=0, t
         anuga_python=anuga_python, threads=threads, products=products,
         anuga_fine_area_m2=800.0, anuga_coarse_area_m2=3000.0, anuga_near_field_mi=0.3,
         eap_map="svg",      # v3.2.0: the self-test checks the preview is drawn
-        steep_fv1=False)    # 3.108.0: the self-test checks the engine it was given
+        steep_fv1=False)    # 3.112.0: the self-test checks the engine it was given
     out = os.path.join(workdir, "SELFTEST_" + ("anuga" if tier != "lisflood" else "lisflood"))
     return workflow.run_dam(small_dam(), dam_xy or (0.0, 0.0), st, terrain, writer, out, None,
                             progress, log, cancel)

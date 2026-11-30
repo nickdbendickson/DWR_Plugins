@@ -3130,6 +3130,19 @@ class _Report(object):
         for pat in ("probabilistic*", "monte_carlo*", "montecarlo*", "uncertainty*"):
             for ext in (".md", ".csv"):
                 prob += self.files.glob(pat + ext, "", MODEL_DIR, "Sensitivity")
+        # 3.110.0: the EAP uncertainty bands table of a probabilistic study
+        bands = self.files.find("EAP_Uncertainty_Bands.csv", "Probabilistic", "")
+        if bands:
+            self.sub("EAP uncertainty bands")
+            self.note("From {}. P10 / P50 / P90: cell-by-cell percentiles over the Monte Carlo "
+                      "runs; P90 pairs the deep water with the early arrival (the conservative "
+                      "band). The last column says whether the arrival times are FV1-confirmed."
+                      .format(os.path.relpath(bands, os.path.dirname(self.folder))))
+            try:
+                self.csv_table(bands, caption="EAP uncertainty bands", drop_empty=True)
+            except Exception as e:
+                self.res.warnings.append("{}: {}".format(os.path.basename(bands), e))
+            wrote = True
         if prob:
             self.sub("Probabilistic and uncertainty results")
             for p in prob:
