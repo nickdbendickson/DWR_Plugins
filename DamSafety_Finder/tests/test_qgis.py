@@ -114,7 +114,7 @@ class Tools(tf.Runs):
 
     def test_build_water_mosaic_tool(self):
         import numpy as np
-        from osgeo import gdal, ogr
+        from osgeo import ogr
         cx, cy = tf.X0 + 150.0, tf.Y0 + 150.0
         wx, wy = np.meshgrid(np.arange(cx - 20, cx + 20, 1.0), np.arange(cy - 20, cy + 20, 1.0))
         x = wx.ravel(); y = wy.ravel()
