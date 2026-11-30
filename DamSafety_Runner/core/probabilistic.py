@@ -1052,6 +1052,7 @@ def run_probabilistic(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_x
     workflow.require_breach(st, "The probabilistic analysis")          # 3.19.0
     base_st = copy.copy(st)
     base_st.grid_refine = False          # 3.15.0: every run of this tool keeps its own cell
+    base_st.steep_fv1 = False            # 3.112.0: and its own engine
     base_st.keep_arrays = False
     if st.tier != workflow.TIER_LISFLOOD:
         out.warnings.append("The probabilistic runs use LISFLOOD-FP only; the base run was "
