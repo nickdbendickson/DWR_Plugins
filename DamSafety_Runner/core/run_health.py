@@ -14,10 +14,10 @@ Checks (each skipped when the report does not carry what it needs):
   terrain       warn when the last domain's DEM coverage is under 98 %.
   velocity      warn when the flood engine wrote no velocity.
   engine        warn for the built-in numpy engine (not LISFLOOD-FP); pass, with its name, otherwise.
-  volume balance  (3.109.0) ANUGA's water in the domain at the end over what was supplied (start
+  volume balance  (3.111.0) ANUGA's water in the domain at the end over what was supplied (start
                 water + hydrograph): fail over 1.02 (the mesh made water: DWR-3034 1.51x, an edge
                 leak 4.15x), warn over 1.005 (anuga_model.VOLUME_CHECK_LIMIT).
-  edge depth    (3.109.0) the deepest water on the model edge, last flood model pass and ANUGA,
+  edge depth    (3.111.0) the deepest water on the model edge, last flood model pass and ANUGA,
                 against the run's edge tolerance (default 1 ft): warn over it (the extent may
                 be limited by the model's edge).
 The overall status is the worst check. `flags` lists the checks a reviewer must clear before the
@@ -29,7 +29,7 @@ RANK = {"pass": 0, "warn": 1, "fail": 2}
 MASS_FAIL_PCT = 1.0
 MASS_WARN_PCT = 0.5
 COVERAGE_WARN = 0.98
-VOLUME_FAIL_RATIO = 1.02        # 3.109.0
+VOLUME_FAIL_RATIO = 1.02        # 3.111.0
 VOLUME_WARN_RATIO = 1.005       # = anuga_model.VOLUME_CHECK_LIMIT
 EDGE_TOL_FT = 1.0               # = workflow.RunSettings.edge_tolerance_ft's default
 SUBMITTAL_CHECKS = ("mass balance", "volume balance", "edge depth", "extent")
@@ -122,7 +122,7 @@ def assess(rep):
         else:
             add("engine", "pass", (rep.get("flood_engine_short") or eng.split(" (")[0]))
 
-    # 3.109.0: ANUGA's volume ratio and the edge depth (were only in the warnings list)
+    # 3.111.0: ANUGA's volume ratio and the edge depth (were only in the warnings list)
     ratio = anuga_volume_ratio(rep)
     if ratio is not None:
         st = "fail" if ratio > VOLUME_FAIL_RATIO else "warn" if ratio > VOLUME_WARN_RATIO else "pass"
@@ -150,7 +150,7 @@ def assess(rep):
 
 
 def flags_of(h):
-    """The submittal flags of a health dict (recomputed for a pre-3.109.0 one without them)."""
+    """The submittal flags of a health dict (recomputed for a pre-3.111.0 one without them)."""
     if not h:
         return []
     if "flags" in h:
@@ -160,7 +160,7 @@ def flags_of(h):
 
 
 def banner_lines(h):
-    """3.109.0: the prominent warning under the health card in run_report.md, [] when no
+    """3.111.0: the prominent warning under the health card in run_report.md, [] when no
     submittal check is off. A fail says the run is not reliable as it stands; a warn asks for a
     check. Each line names the check and what it found."""
     flags = flags_of(h)

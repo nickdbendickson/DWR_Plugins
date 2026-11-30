@@ -50,7 +50,7 @@ def run_health_skips_what_the_report_lacks():
     assert h["status"] == "pass" and h["checks"] == [] and rh.card_line(h) == ""
     assert h["flags"] == [] and h["volume_ratio"] is None and h["max_edge_depth_ft"] is None
     assert rh.banner_lines(h) == []
-    # a pre-3.109.0 health dict (no flags) still gives its flags
+    # a pre-3.111.0 health dict (no flags) still gives its flags
     assert rh.flags_of({"status": "fail", "checks": [
         {"name": "extent", "status": "fail", "text": "cut off"},
         {"name": "engine", "status": "warn", "text": "built-in"}]}) == ["extent"]
@@ -64,8 +64,8 @@ def _anuga(ratio=None, edge_ft=0.2, **stats):
 
 
 @test
-def run_health_v31090_anuga_volume_balance():
-    """3.109.0: ANUGA's in-domain / supplied ratio is a health check: fail over 1.02 (DWR-3034's
+def run_health_v31110_anuga_volume_balance():
+    """3.111.0: ANUGA's in-domain / supplied ratio is a health check: fail over 1.02 (DWR-3034's
     1.51x, an edge leak's 4.15x), warn over 1.005, and a fail is a submittal flag."""
     h = rh.assess(_rep(anuga_runs=_anuga(1.001)))
     assert _st(h, "volume balance") == "pass" and h["flags"] == [] and h["status"] == "pass"
@@ -85,8 +85,8 @@ def run_health_v31090_anuga_volume_balance():
 
 
 @test
-def run_health_v31090_edge_depth():
-    """3.109.0: the deepest water on the model edge (last flood model pass, ANUGA) against the
+def run_health_v31110_edge_depth():
+    """3.111.0: the deepest water on the model edge (last flood model pass, ANUGA) against the
     edge tolerance (settings edge_tolerance_ft, 1 ft by default) is a warn-level submittal flag."""
     runs = [{"dem_coverage": 1.0, "stats": {"max_volume_error_pct": 0.01},
              "edge_max_depth_ft": {"N": 0.1, "S": 0.4, "E": 0.0, "W": 0.2}}]
@@ -106,8 +106,8 @@ def run_health_v31090_edge_depth():
 
 
 @test
-def run_health_v31090_report_banner_and_manifest_flag():
-    """3.109.0: run_report.md carries the banner under the health card, and the manifest's extra
+def run_health_v31110_report_banner_and_manifest_flag():
+    """3.111.0: run_report.md carries the banner under the health card, and the manifest's extra
     block carries run_health (status, flags, volume ratio, edge depth)."""
     from nd_breach_runner.core import workflow
     rep = _rep(anuga_runs=_anuga(1.51), settings={})

@@ -5747,7 +5747,7 @@ def _manifest_extra(report, summary, warnings):
     """The manifest's "extra" block. v3.4.0 adds the near-dam refine and the DEM conditioning
     (buildings) so the manifest says what the rasters were made with."""
     extra = {"warnings": len(warnings), "final_model": summary["final_model"]}
-    h = report.get("health") or run_health.assess(report)    # 3.109.0: the submittal flags
+    h = report.get("health") or run_health.assess(report)    # 3.111.0: the submittal flags
     extra["run_health"] = {"status": h.get("status"), "flags": run_health.flags_of(h),
                            "volume_ratio": h.get("volume_ratio"),
                            "max_edge_depth_ft": h.get("max_edge_depth_ft")}
@@ -5840,7 +5840,7 @@ def render_report(r):
     _card = run_health.card_line(r.get("health") or run_health.assess(r))
     if _card:
         lines += [_card, ""]
-    # 3.109.0: a run whose volume balance, edge depth, mass balance or extent is off gets a
+    # 3.111.0: a run whose volume balance, edge depth, mass balance or extent is off gets a
     # warning a reviewer cannot miss (the manifest's extra.run_health carries the same flags)
     _banner = run_health.banner_lines(r.get("health") or run_health.assess(r))
     if _banner:

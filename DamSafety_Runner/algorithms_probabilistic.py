@@ -48,7 +48,19 @@ class ProbabilisticAlgorithm(SensitivityAlgorithm):
                 "'Baseline \u2026' rasters are referenced, not copied), listed in "
                 "Probabilistic/Runs/index.json. ND Dam Hazard's class probability tool "
                 "classifies these folders. The log estimates the disk space.\n\n"
-                "It takes N + 1 model runs; the log gives an estimate after the base run. An "
+                "EAP uncertainty bands (3.110.0, on by default): "
+                "Probabilistic/EAP_Bands/P10, P50 and P90, each with 'Depth (Max).tif', "
+                "'Velocity (Max).tif' and 'Arrival Time.tif' for ND Dam Hazard, plus "
+                "EAP_Uncertainty_Bands.csv (extent, structures, roads, rail, first arrival at a "
+                "structure, hazard class per band when Classify is on) and the band extents and "
+                "arrival zones as polygons. P90 pairs the 90th percentile depth with the 10th "
+                "percentile (early) arrival: the conservative band for an EAP. Each band says "
+                "whether its arrival times are FV1-confirmed: yes when the study ran Boann FV1, "
+                "FV2 or DG2 (or LISFLOOD-FP FV2 / MWDG2); for ACC-family engines the 'FV1 check' "
+                "option (on by default) adds one Boann FV1 run of the central breach and "
+                "compares its arrival with the P50 band (ACC arrives early on steep, winding "
+                "reaches).\n\n"
+                "It takes N + 1 model runs (N + 2 with the FV1 check); the log gives an estimate after the base run. An "
                 "interrupted study continues: runs already finished for the same samples are "
                 "not run again. Use a coarser cell size for a first look.")
 
@@ -72,6 +84,15 @@ class ProbabilisticAlgorithm(SensitivityAlgorithm):
         self._bool("PROB_RUN_RASTERS", "Write each run's rasters for the class probability",
                    False, help="Probabilistic/Runs/run_NNN: depth, velocity, arrival and "
                    "run.json, for DamSafety Hazard's class probability tool; takes disk space.")
+        self._bool("PROB_EAP_BANDS", "Write the EAP uncertainty bands (P10 / P50 / P90 depth, "
+                   "extent, arrival and class)", True)
+        self._bool("PROB_FV1_CHECK", "FV1 check of the band arrivals (one extra Boann FV1 run "
+                   "when the study's engine is ACC-family)", True,
+                   help="ACC leaves out momentum advection and arrives early on steep, winding "
+                   "reaches; the EAP timing uses FV1. Skipped when the study already runs FV1, "
+                   "FV2 or DG2.")
+        self._num("PROB_FV1_CELL", "FV1 check cell size (m; 0 = the study's model cell)", 0.0,
+                  minimum=0.0, advanced=True)
         self._bool("CLASSIFY", "Classify every run with the ND hazard classification plugin",
                    False, advanced=True)
         self._text("CLASS_ALG", "Classification algorithm ID (empty = ndhazard:classify)",
@@ -82,6 +103,7 @@ class ProbabilisticAlgorithm(SensitivityAlgorithm):
         self.addOutput(QgsProcessingOutputFile("PROB_SUMMARY", "Probabilistic_Summary.csv"))
         self.addOutput(QgsProcessingOutputFile("PROB_REPORT", "Probabilistic report (HTML)"))
         self.addOutput(QgsProcessingOutputFolder("PROB_FOLDER", "Probabilistic folder"))
+        self.addOutput(QgsProcessingOutputFile("PROB_EAP_BANDS_CSV", "EAP_Uncertainty_Bands.csv"))
 
     def _dist_text(self, parameters, name, context):
         """A parameter left out (a script) takes its default; an empty one means 'not
@@ -90,6 +112,12 @@ class ProbabilisticAlgorithm(SensitivityAlgorithm):
         if v is None or (hasattr(v, "isNull") and v.isNull()):
             return (self.parameterAsString(parameters, name, context) or "").strip()
         return self._str(parameters, name, context)
+
+    def _bool_or(self, parameters, name, context, default):
+        """A parameter left out (an older script or saved model) takes its default."""
+        if parameters.get(name) is None:
+            return default
+        return self.parameterAsBool(parameters, name, context)
 
     def spec_from_params(self, parameters, context):
         try:
@@ -127,7 +155,10 @@ class ProbabilisticAlgorithm(SensitivityAlgorithm):
                 self.parameterAsInt(parameters, "PROB_N", context),
                 self.parameterAsInt(parameters, "PROB_SEED", context), thresholds,
                 fb.progress, fb.log, fb.cancel, classify,
-                run_rasters=self.parameterAsBool(parameters, "PROB_RUN_RASTERS", context))
+                run_rasters=self.parameterAsBool(parameters, "PROB_RUN_RASTERS", context),
+                eap_bands=self._bool_or(parameters, "PROB_EAP_BANDS", context, True),
+                fv1_check=self._bool_or(parameters, "PROB_FV1_CHECK", context, True),
+                fv1_cell_m=self.parameterAsDouble(parameters, "PROB_FV1_CELL", context) or None)
         except Cancelled:
             raise QgsProcessingException("Cancelled (finished runs are kept; run again with "
                                          "the same seed and N to continue)")
@@ -139,12 +170,16 @@ class ProbabilisticAlgorithm(SensitivityAlgorithm):
             feedback.pushInfo(f)
         for n, p in out.rasters.items():
             self.load(context, p, "{} {}".format(dam.dam_id, n[:-4]))
+        if out.eap_bands_csv:
+            feedback.pushInfo("EAP uncertainty bands: {} (arrivals FV1-confirmed: {})".format(
+                out.eap_bands_csv, out.eap_fv1_confirmed))
         if out.runs_index:
             feedback.pushInfo("Per-run folders for ND Dam Hazard's class probability: {} "
                               "(index: {})".format(out.runs_folder, out.runs_index))
         base = out.base
         return {"PROB_RUNS": out.runs_csv, "PROB_SUMMARY": out.summary_csv,
-                "PROB_REPORT": out.report_html, "PROB_FOLDER": out.folder, "FOLDER": folder,
+                "PROB_REPORT": out.report_html, "PROB_FOLDER": out.folder,
+                "PROB_EAP_BANDS_CSV": out.eap_bands_csv, "FOLDER": folder,
                 "REPORT": base.report_md if base else "",
                 "REPORT_HTML": base.report_html if base else "", "DEPTH": "", "VELOCITY": "",
                 "ARRIVAL": "", "WSE": "", "EAP_MAP": ""}
