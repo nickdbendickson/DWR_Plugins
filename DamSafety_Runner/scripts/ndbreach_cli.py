@@ -211,6 +211,8 @@ MODEL_KEYS = {
     "qa_basemap": ("qa_basemap", ("enum", ("auto", "imagery", "hillshade"))),
     "qa_basemap_labels": ("qa_basemap_labels", ("bool",)),
     "reservoir_carve": ("reservoir_carve", ("enum", ("off", "auto", "on"))),
+    "reservoir_bed": ("reservoir_bed", ("enum", ("bowl", "valley"))),          # 3.113.0
+    "reservoir_water": ("reservoir_water", ("path",)),
     "max_iterations": ("max_iterations", ("int", 1, None)),
     "sim_time_hr": ("sim_time_hr", ("num", 0.0, None)),
     "threads": ("threads", ("int", 0, None)),
@@ -530,7 +532,11 @@ TEMPLATE = {
                  "qa_basemap: auto | imagery | hillshade (under the QA maps: the aerial photo, "
                  "else the hillshade; default auto); qa_basemap_labels: street / town labels. "
                  "reservoir_carve: off | auto | on (carve the reservoir bottom from the storage "
-                 "curve where the LiDAR shows a water surface; default off). write_peak_dv: "
+                 "curve where the LiDAR shows a water surface; default off). reservoir_bed: "
+                 "bowl | valley (the carved bed: the shoreline-distance bowl, or a thalweg to "
+                 "the dam invert with spline sections; valley turns the carve on; default "
+                 "bowl); reservoir_water: the LiDAR class-9 water raster or polygons for the "
+                 "shoreline (default: the DEM's flat water). write_peak_dv: "
                  "write 'D x V (Max).tif' (ft2/s) from Boann's peak depth x velocity (total "
                  "water depth times speed at one moment, not depth above the arrival depth, "
                  "and not shifted by the breach-initiation time); default "
@@ -547,6 +553,7 @@ TEMPLATE = {
         "initial_length_mi": 5.0, "half_width_mi": 1.0,
         "expand_step_mi": 3.0, "max_extent_mi": 20.0, "qa_maps": "inflow+depth",
         "qa_basemap": "auto", "qa_basemap_labels": True, "reservoir_carve": "off",
+        "reservoir_bed": "bowl", "reservoir_water": None,
         "write_peak_dv": False, "breach_in_terrain": False,
         "max_iterations": 6, "sim_time_hr": None,
         "threads": 0, "lisflood_exe": None, "anuga_python": None,

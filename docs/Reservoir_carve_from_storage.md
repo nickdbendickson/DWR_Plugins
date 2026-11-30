@@ -75,3 +75,65 @@ On a grid read through the run's terrain (work CRS, metres; cell about 2 m, at m
 Downstream flat water (also DWR-3161: the toe ground is the same water sheet) is a separate
 problem: nothing downstream is carved. The HEC-RAS breach-bottom-vs-toe and relief checks
 still apply after the carve.
+
+## Valley bed (Runner 3.113.0, opt-in)
+
+`RESERVOIR_BED` (tool parameter, advanced; CLI `model.reservoir_bed`; `RunSettings.reservoir_bed`;
+environment `NDBREACH_RESERVOIR_BED`) = `bowl` (default: everything above) | `valley`. Valley
+with the carve Off turns the carve On. `RESERVOIR_WATER` (CLI `model.reservoir_water`,
+`NDBREACH_RESERVOIR_WATER`) names the LiDAR water, ASPRS class 9: Finder's `water_count.vrt`
+(a cell is water where the count is above 0) or a polygon file. Without it, the DEM's flat water
+sheet is the shoreline (a 3DEP hydro-flattened DEM draws that sheet from the class-9
+breaklines).
+
+`core/reservoir_bed.py`:
+
+1. **Thalweg.** The water cells next to the dam are the seeds. The entry is the far water cell
+   (at least 60 % of the way along the lake from the dam) beside the lowest dry ground: where
+   the inflow channel comes in. The thalweg is the least-cost path through the water from the
+   entry to the dam with cost `1 / (distance to shore / dx + 1)`, so it keeps to the middle.
+2. **Thalweg profile.** The upstream channel's bed and slope are fitted to the lowest ground in
+   rings 30-400 m from the entry (more than two cells from the water), slope clamped to
+   0.0001-0.05. The profile is a monotone cubic from the dam invert (the curve's bottom, or the
+   breach bottom when higher) to the entry bed, both ends at the channel's slope
+   (Fritsch-Carlson limit 3).
+3. **Sections.** Each water cell: `r = Ds / (Ds + Dt)` (distance to the shore over the shore +
+   thalweg distance; the dam is not shore), and `p(r)` a monotone cubic with `p(0) = 0` at the
+   bank's slope above the water (gradient of the dry rim nearest the cell, clamped 0.5) and
+   `p(1) = 1`, flat across the thalweg.
+4. **Scale.** `z' = min(z, max(floor, face, z - k (z - z_thalweg) p(r)^q))`, with `z` the ground
+   (or water surface) the LiDAR saw at the cell. `q = 1` and `k`
+   (0-4) by bisection so the volume at the top of dam is the curve's; when `k = 4` is short, `q`
+   (0.15-1, fuller sections) by bisection; when that is still short, the shortfall warning.
+
+5. **Whole pool.** When the bed under the water alone cannot hold the storage (a small water
+   sheet in a big pool), the bed is fitted over the whole pool footprint instead and kept if it
+   is closer; `valley_pool_note` says so.
+
+Water masks: `RESERVOIR_WATER` may list several masks separated by `;;`; they are tried in
+order (the first that gives a usable sheet wins). For valley a flat sheet covering at least 5 %
+of the footprint counts (the bowl keeps its 25 % rule).
+
+**Target** (`plan_carve(..., target=...)`, used by DamIT for U.S. dams; DWR runs leave it unset
+and scale to the dam's storage at the top of dam): a storage `acft` either at the top of dam
+(`at = "top"`) or below the LiDAR water surface (`at = "water"`), with its `source`, an optional
+user stage-storage `curve` reported beside the fit, and the NID normal / maximum storage, surface
+area and height for the red flags.
+
+**Red flags** (`reservoir_carve.red_flags`, run warnings `Reservoir bed: CHECK: ...`, shown under
+the table): the storage needs water deeper than the dam height (the bed cannot reach it within
+the dam height); the water area is more than 30 % off the given surface area (compared at the
+water surface when the area is at the normal pool, else at the top of dam); the normal storage
+is above the maximum. The 30 % is a first guess, not tuned.
+
+Report: `reservoir_carve.bed_method`, `shoreline_from`, `valley` (entry, upstream slope,
+thalweg length and ends, whether it falls all the way to the dam, k, q, the thalweg as x/y),
+and for any applied carve `stage_storage`: the fitted curve beside the storage curve and the
+DEM as flown at ten levels from the floor to the top of dam plus the water surface. run_report.md
+shows it as the "Reservoir bed" table under the health banner, and the health card's
+"reservoir storage" check warns (and flags for a submittal) when the bed misses the curve at
+the top of dam by more than 2 %.
+
+Sources: Liu et al. (2020), Water Resources Research (valley continuation, 48 channel-type
+reservoirs); Bastidas Pacheco and Rivas (2023), J. Hydrologic Engineering 28(12) (conditioned
+cubic spline).

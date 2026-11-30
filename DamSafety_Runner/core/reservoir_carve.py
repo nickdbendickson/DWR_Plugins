@@ -225,11 +225,24 @@ def _bowl(z, C, t, z_w, floor, s, p, face):
 
 
 def plan_carve(grid, dam, dam_xy, downstream, mode=MODE_ON, crest_line=None, clip=None,
-               radius_m=None):
+               radius_m=None, method=None, water_mask=None, water_source=None, target=None,
+               water_order=None, carve_whole_pool=False):
     """The carve on `grid` (elevations in metres, work CRS). Returns a dict:
     applied (bool), why, carved (Grid or None), depth (Grid or None) and `report` (what
-    run_report.json records)."""
+    run_report.json records). 3.113.0: `method` "bowl" (default, as 3.10.20) or "valley"
+    (core/reservoir_bed.py); `water_mask` (bool on the grid: the LiDAR class-9 water) sets the
+    shoreline in place of the DEM's flat sheet, `water_source` names it in the report; a list
+    of (mask, source) pairs is tried in order. `water_order` WATER_DEM_FIRST keeps the DEM's
+    flat sheet when it has one and takes the masks only without it (DamIT: 3DEP
+    hydro-flattened water, else NHD, else Global Surface Water). `target` (dict, optional):
+    {"acft": storage, "at": "top" | "water", "source": text, "curve": [[elev_ft, acft], ...]}
+    replaces the storage curve's volume at the top of dam as what the bed is scaled to ("water":
+    the volume below the water surface, e.g. a normal storage); its curve, when given, is the
+    one the fitted curve is reported beside. `carve_whole_pool`: lower the whole pool, not
+    only the water sheet (the valley bed's second try when the sheet cannot hold the storage)."""
+    from . import reservoir_bed as rbed
     mode = normalize(mode)
+    method = rbed.normalize_method(method)
     cv = Curve(dam)
     a = grid.dx * grid.dx
     top = cv.top
@@ -256,11 +269,39 @@ def plan_carve(grid, dam, dam_xy, downstream, mode=MODE_ON, crest_line=None, cli
     floor_dem = float(np.nanmin(z[F]))
     v0, a0 = dem_volume(z, F, a, top), dem_area(z, F, a, top)
     W, z_w, frac = flat_water(z, F)
+    wsrc = "the DEM's flat water sheet"
+    masks = _mask_list(water_mask, water_source)                    # 3.113.0: class-9 water
+    if masks and not (water_order == WATER_DEM_FIRST and W is not None):
+        notes = []
+        for m, msrc in masks:
+            Wm = np.asarray(m, bool) & F & np.isfinite(z)
+            if Wm.sum() >= rbed.MIN_WATER_CELLS:
+                W, z_w, frac = Wm, float(np.median(z[Wm])), float(Wm.sum()) / float(F.sum())
+                wsrc = msrc
+                break
+            notes.append("{} has {} cells in the footprint".format(msrc, int(Wm.sum())))
+        else:
+            rep["water_mask_note"] = "; ".join(notes) + ("; the DEM's flat water sheet was used"
+                                                         if W is not None else "")
+        if notes and wsrc != "the DEM's flat water sheet":
+            rep["water_mask_note"] = "; ".join(notes)
+    at_water_tgt = isinstance(target, dict) and target.get("at") == "water"
+    if (method == rbed.METHOD_VALLEY or at_water_tgt) and W is None:
+        # the valley bed is dug under the water, however small a share of the pool it is
+        # (Absaraka: a 25 ac sheet in a 143 ac pool), and a storage given below the water
+        # surface needs the water; otherwise the bowl keeps its quarter rule
+        W2, z2, f2 = flat_water(z, F, min_frac=rbed.FLAT_MIN_FRAC)
+        if W2 is not None:
+            W, z_w, frac = W2, z2, f2
+    rep["method"] = None
+    rep["bed_method"] = method
+    rep["shoreline_from"] = wsrc
     rep["before"] = {"volume_top_acft": round(v0 / ACFT, 1), "area_top_ac": round(a0 / ACRE, 2),
                      "floor_ft": round(floor_dem / FT, 2),
                      "volume_ratio": round(v0 / cv.vt, 3), "area_ratio": round(a0 / cv.area(top), 3),
                      "depth_frac": round((top - floor_dem) / H, 3)}
     rep["flat_water"] = {"found": W is not None, "share_of_footprint": round(frac, 3),
+                         "source": wsrc,
                          "surface_ft": None if z_w is None else round(z_w / FT, 2),
                          "area_ac": None if W is None else round(W.sum() * a / ACRE, 2)}
     problem = [k for k, bad in (("volume", v0 < AUTO_VOL_RATIO * cv.vt),
@@ -276,18 +317,37 @@ def plan_carve(grid, dam, dam_xy, downstream, mode=MODE_ON, crest_line=None, cli
             "no flat water surface in the reservoir" if W is None else
             "volume, area and floor agree with the storage curve"))
         return out
-    if v0 >= cv.vt * (1.0 - VOL_TOL):
+    tgt = target if isinstance(target, dict) and _num(target.get("acft")) else None
+    goal = float(tgt["acft"]) * ACFT if tgt else cv.vt
+    at_water = bool(tgt and tgt.get("at") == "water")
+    if not at_water and v0 >= goal * (1.0 - VOL_TOL):
         out["why"] = rep["why"] = ("the DEM already holds {:,.0f} of the curve's {:,.0f} acre-ft "
-                                   "at the top of dam".format(v0 / ACFT, cv.vt / ACFT))
+                                   "at the top of dam".format(v0 / ACFT, goal / ACFT))
         return out
     floor = cv.bottom
     bb = getattr(dam, "breach_bottom_ft", None)
     if bb is not None and float(bb) * FT > floor:
         floor = float(bb) * FT
-    C = W if W is not None else F
+    C = F if (carve_whole_pool or W is None) else W
     zw = z_w if z_w is not None else float(np.nanmedian(z[F]))
     if zw - floor <= 0.05:
         out["why"] = rep["why"] = "the water surface is not above the floor"
+        return out
+    level = zw if at_water else top            # 3.113.0: the bed is scaled at this level
+    if tgt:
+        rep["target"] = {"acft": round(goal / ACFT, 1),
+                         "at": "water" if at_water else "top",
+                         "elev_ft": round(level / FT, 2),
+                         "source": str(tgt.get("source") or "given")}
+        for k in ("normal_acft", "max_acft", "area_ac", "height_ft", "notes"):
+            if tgt.get(k) not in (None, ""):
+                rep["target"][k] = tgt[k]
+        if _curve_table(tgt.get("curve")) is not None:
+            rep["target"]["curve_given"] = True
+    if at_water and dem_volume(z, F, a, level) >= goal * (1.0 - VOL_TOL):
+        out["why"] = rep["why"] = ("the DEM already holds {:,.0f} of the target's {:,.0f} acre-ft "
+                                   "below the water surface".format(
+                                       dem_volume(z, F, a, level) / ACFT, goal / ACFT))
         return out
     # distance from the shoreline (the dam side is not shoreline: deepest water at the dam)
     X, Y = np.meshgrid(grid.x_centers(), grid.y_centers())
@@ -306,38 +366,46 @@ def plan_carve(grid, dam, dam_xy, downstream, mode=MODE_ON, crest_line=None, cli
     us = float(getattr(dam, "us_slope_h", None) or US_SLOPE_DEFAULT)
     cw = float(getattr(dam, "crest_width_ft", None) or CREST_WIDTH_DEFAULT_FT) * FT
     face = top - np.clip(-along - 0.5 * cw, 0.0, None) / us
-    vol = lambda zz: dem_volume(zz, F, a, top)
+    vol = lambda zz: dem_volume(zz, F, a, level)
     s, p = 1.0, None
-    vmax = vol(_bowl(z, C, t, zw, floor, 1.0, P_MIN, face))
-    vmin_p = vol(_bowl(z, C, t, zw, floor, 1.0, P_MAX, face))
-    if vmax < cv.vt * (1.0 - VOL_TOL):
-        p, how = P_MIN, "footprint too small: the steepest bowl (p {:g}) to the floor".format(P_MIN)
-    elif vmin_p > cv.vt:
-        p = P_FALLBACK
-        lo, hi = 0.0, 1.0
-        for _ in range(60):
-            s = 0.5 * (lo + hi)
-            if vol(_bowl(z, C, t, zw, floor, s, p, face)) > cv.vt:
-                hi = s
-            else:
-                lo = s
-        s = 0.5 * (lo + hi)
-        how = "depth scale by bisection (p {:g})".format(p)
+    valley = None
+    if method == rbed.METHOD_VALLEY:
+        valley = _valley(z, C, F, grid, zw, floor, face, damside, dam_xy, crest_line, goal, vol,
+                         X, Y, rep)
+    if valley is not None:
+        zc, how = valley
     else:
-        lo, hi = math.log(P_MIN), math.log(P_MAX)
-        for _ in range(60):
-            mid = 0.5 * (lo + hi)
-            if vol(_bowl(z, C, t, zw, floor, 1.0, math.exp(mid), face)) > cv.vt:
-                lo = mid
-            else:
-                hi = mid
-        p = math.exp(0.5 * (lo + hi))
-        how = "power by bisection, bowl to the floor"
-    zc = _bowl(z, C, t, zw, floor, s, p, face)
+        vmax = vol(_bowl(z, C, t, zw, floor, 1.0, P_MIN, face))
+        vmin_p = vol(_bowl(z, C, t, zw, floor, 1.0, P_MAX, face))
+        if vmax < goal * (1.0 - VOL_TOL):
+            p, how = P_MIN, "footprint too small: the steepest bowl (p {:g}) to the floor".format(P_MIN)
+        elif vmin_p > goal:
+            p = P_FALLBACK
+            lo, hi = 0.0, 1.0
+            for _ in range(60):
+                s = 0.5 * (lo + hi)
+                if vol(_bowl(z, C, t, zw, floor, s, p, face)) > goal:
+                    hi = s
+                else:
+                    lo = s
+            s = 0.5 * (lo + hi)
+            how = "depth scale by bisection (p {:g})".format(p)
+        else:
+            lo, hi = math.log(P_MIN), math.log(P_MAX)
+            for _ in range(60):
+                mid = 0.5 * (lo + hi)
+                if vol(_bowl(z, C, t, zw, floor, 1.0, math.exp(mid), face)) > goal:
+                    lo = mid
+                else:
+                    hi = mid
+            p = math.exp(0.5 * (lo + hi))
+            how = "power by bisection, bowl to the floor"
+        zc = _bowl(z, C, t, zw, floor, s, p, face)
     depth = np.where(np.isfinite(z), z - zc, 0.0)
     depth = np.where(depth > 1e-6, depth, 0.0)
     v1 = vol(zc)
-    err = (v1 - cv.vt) / cv.vt
+    err = (v1 - goal) / goal
+    v1_top = dem_volume(zc, F, a, top)
     rows = []
     levels = [cv.bottom + f * H for f in (0.25, 0.5, 0.75)] + [zw, top]
     for e in sorted(set(round(x, 4) for x in levels)):
@@ -354,16 +422,23 @@ def plan_carve(grid, dam, dam_xy, downstream, mode=MODE_ON, crest_line=None, cli
     rep.update({
         "applied": True, "why": ("auto: flat water and " + ", ".join(problem) + " below the curve"
                                  if mode == MODE_AUTO else "on"),
-        "method": ("bowl under the LiDAR water surface: z = z_w - s (z_w - floor) t^p, t = "
-                   "distance from the shoreline / its largest value; {}; the shoreline and the "
-                   "upstream face of the dam ({:g}H:1V) unchanged".format(how, us)),
-        "power_p": round(float(p), 4), "scale_s": round(float(s), 4),
+        "method": (("valley bed under the water ({}): a thalweg from the inflow channel to the "
+                    "dam invert (monotone cubic at the channel's slope) and monotone cubic "
+                    "sections from the shoreline (at the bank's slope) to the thalweg; {}; the "
+                    "shoreline and the upstream face of the dam ({:g}H:1V) unchanged".format(
+                        wsrc, how, us)) if valley is not None else
+                   ("bowl under the LiDAR water surface: z = z_w - s (z_w - floor) t^p, t = "
+                    "distance from the shoreline / its largest value; {}; the shoreline and the "
+                    "upstream face of the dam ({:g}H:1V) unchanged".format(how, us))),
+        "bed_method": rbed.METHOD_VALLEY if valley is not None else rbed.METHOD_BOWL,
+        "power_p": round(float(p), 4) if p is not None else None,
+        "scale_s": round(float(s), 4) if valley is None else None,
         "water_surface_ft": round(zw / FT, 2), "floor_ft": round(floor / FT, 2),
         "carve_area_ac": round(float(np.count_nonzero(depth > 0)) * a / ACRE, 2),
         "max_carve_depth_ft": round(float(depth.max()) / FT, 2),
         "lowest_carved_ft": round(float(np.nanmin(zc[F])) / FT, 2),
         "carved_volume_acft": round(float(depth.sum()) * a / ACFT, 1),
-        "after": {"volume_top_acft": round(v1 / ACFT, 1),
+        "after": {"volume_top_acft": round(v1_top / ACFT, 1),
                   "area_top_ac": round(dem_area(zc, F, a, top) / ACRE, 2),
                   "floor_ft": round(float(np.nanmin(zc[F])) / FT, 2),
                   "volume_error_pct": round(100.0 * err, 2)},
@@ -373,10 +448,182 @@ def plan_carve(grid, dam, dam_xy, downstream, mode=MODE_ON, crest_line=None, cli
         "shoreline_cells_unchanged": int(np.count_nonzero(shore & (depth == 0))),
         "cells_lowered_outside_footprint": int(np.count_nonzero((depth > 0) & ~F)),
     })
+    if tgt:
+        rep["after"]["volume_target_acft"] = round(v1 / ACFT, 1)
+    rep["stage_storage"] = stage_storage(z, zc, F, a, cv, floor, zw,
+                                         (tgt or {}).get("curve"))        # 3.113.0
+    rep["red_flags"] = red_flags(rep, dam, tgt)
+    if valley is not None and not carve_whole_pool and C is not F and \
+            not rep["volume_within_tolerance"]:
+        # 3.113.0: the water sheet cannot hold the storage (Soukup: a 17.6 ac sheet against a
+        # 173 ac-ft gap, which is the DEM against the curve, not water the LiDAR missed): the
+        # valley bed is lowered across the whole pool instead
+        again = plan_carve(grid, dam, dam_xy, downstream, mode, crest_line, clip, radius_m,
+                           method, water_mask, water_source, target, water_order, True)
+        ra = again["report"]
+        e2 = (ra.get("after") or {}).get("volume_error_pct")
+        if again["applied"] and e2 is not None and abs(e2) < abs(100.0 * err):
+            ra["valley_pool_note"] = (
+                "the water sheet ({:,.1f} ac) could hold {:+.1f}% of the storage it was scaled "
+                "to; the bed was lowered across the whole pool".format(
+                    rep["flat_water"].get("area_ac") or 0.0, 100.0 * err))
+            ra["red_flags"] = red_flags(ra, dam, tgt)
+            ra["note"] = carve_warning(ra)
+            return again
     rep["note"] = carve_warning(rep)
     out.update(applied=True, why=rep["why"], carved=grid.like(np.where(np.isfinite(z), zc, np.nan)),
                depth=grid.like(depth, nodata=-9999.0))
     out["masks"] = {"footprint": F, "carve": C}
+    return out
+
+
+def _valley(z, C, F, grid, zw, floor, face, damside, dam_xy, crest_line, goal, vol, X, Y, rep):
+    """3.113.0: (carved elevations, how) for the valley bed (core/reservoir_bed.py) scaled to
+    the curve's volume at the top of dam, or None (rep["valley"]["why"]) when the water cannot
+    carry a thalweg, and the bowl is used instead."""
+    from . import reservoir_bed as rbed
+    dx = grid.dx
+    near = np.hypot(X - dam_xy[0], Y - dam_xy[1]) <= max(4.0 * dx, 40.0)
+    if crest_line is not None and len(crest_line) >= 2:
+        near |= _line_mask(X, Y, crest_line, max(3.0 * dx, 20.0))
+    seed = (rbed._rim(damside) | near) & C
+    bed, info = rbed.unit_bed(z, C, F, dx, zw, floor, seed, shore_inside=damside)
+    if bed is None:
+        rep["valley"] = {"applied": False, "why": info}
+        rep["valley_fallback"] = "valley bed not built ({}): the bowl was used".format(info)
+        return None
+    target = goal
+    k, q = None, 1.0
+    if vol(rbed.apply(z, C, zw, floor, face, bed, rbed.K_MAX, 1.0)) < target * (1.0 - VOL_TOL):
+        # even the deepest bed (flat on the floor where it can be) is short: fuller sections
+        k = rbed.K_MAX
+        if vol(rbed.apply(z, C, zw, floor, face, bed, k, rbed.Q_MIN)) < target:
+            q = rbed.Q_MIN
+            how = ("footprint too small: the deepest, fullest valley bed (k {:g}, q {:g})"
+                   .format(k, q))
+        else:
+            lo, hi = math.log(rbed.Q_MIN), 0.0
+            for _ in range(50):
+                mid = 0.5 * (lo + hi)
+                if vol(rbed.apply(z, C, zw, floor, face, bed, k, math.exp(mid))) > target:
+                    lo = mid
+                else:
+                    hi = mid
+            q = math.exp(0.5 * (lo + hi))
+            how = "depth scale at its ceiling (k {:g}), section fullness q by bisection".format(k)
+    else:
+        lo, hi = 0.0, rbed.K_MAX
+        for _ in range(60):
+            k = 0.5 * (lo + hi)
+            if vol(rbed.apply(z, C, zw, floor, face, bed, k, 1.0)) > target:
+                hi = k
+            else:
+                lo = k
+        k = 0.5 * (lo + hi)
+        how = "depth scale k by bisection"
+    zc = rbed.apply(z, C, zw, floor, face, bed, k, q)
+    pr, pc = bed["path"]
+    zt = zc[pr, pc]
+    info.update({"applied": True, "depth_scale_k": round(float(k), 4),
+                 "section_fullness_q": round(float(q), 4),
+                 "thalweg_dam_end_ft": round(float(zt[-1]) / FT, 2),
+                 "thalweg_entry_end_ft": round(float(zt[0]) / FT, 2),
+                 # the cells the dam's upstream face holds up are left out
+                 "thalweg_drains_to_dam": bool(np.all(np.diff(zt[zt < face[pr, pc] - 0.01])
+                                                      <= 1e-6)),
+                 "thalweg_xy": [[round(float(X[r, c]), 1), round(float(Y[r, c]), 1)]
+                                for r, c in info.pop("thalweg_path_rc", [])],
+                 "entry_bed_ft": round(info.pop("entry_bed_m") / FT, 2)})
+    info.pop("entry_rc", None)
+    rep["valley"] = info
+    return zc, how
+
+
+STAGE_ROWS = 10
+
+
+def stage_storage(z, zc, F, a, cv, floor, zw, curve=None):
+    """3.113.0: the fitted elevation-storage curve beside the storage curve the run uses (DWR's
+    storage and area at the top of dam through breach.Reservoir, or `curve`: [[elev_ft, acft],
+    ...] a user's stage-storage table) and the DEM as flown, at STAGE_ROWS levels from the floor
+    to the top of dam plus the water surface."""
+    lv = [floor + (cv.top - floor) * i / float(STAGE_ROWS) for i in range(1, STAGE_ROWS + 1)]
+    table = _curve_table(curve)
+    rows = []
+    for e in sorted(set(round(x, 4) for x in lv + [zw])):
+        tv = cv.volume(e) if table is None else float(
+            np.interp(e / FT, table[0], table[1], left=0.0)) * ACFT
+        fv = dem_volume(zc, F, a, e)
+        rows.append({"elev_ft": round(e / FT, 2),
+                     "curve_acft": round(tv / ACFT, 1),
+                     "fitted_acft": round(fv / ACFT, 1),
+                     "dem_acft": round(dem_volume(z, F, a, e) / ACFT, 1),
+                     "fitted_vs_curve_pct": round(100.0 * (fv - tv) / tv, 1) if tv > 0 else None,
+                     "curve_area_ac": round(cv.area(e) / ACRE, 2),
+                     "fitted_area_ac": round(dem_area(zc, F, a, e) / ACRE, 2)})
+    return rows
+
+
+WATER_MASK_FIRST, WATER_DEM_FIRST = "mask_first", "dem_first"
+AREA_FLAG_FRAC = 0.30          # 3.113.0: the pool's area against the dam's surface area
+
+
+def _num(v):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) and x > 0 else None
+
+
+def _mask_list(water_mask, water_source=None):
+    """[(bool array, source text), ...] from one mask or a list of (mask, source) pairs."""
+    if water_mask is None:
+        return []
+    if isinstance(water_mask, (list, tuple)) and water_mask and isinstance(water_mask[0], tuple):
+        return [(m, src or "a water mask") for m, src in water_mask if m is not None]
+    return [(water_mask, water_source or "the LiDAR water mask (ASPRS class 9)")]
+
+
+def _curve_table(curve):
+    """(elevations ft, storages ac-ft) sorted by elevation, or None."""
+    try:
+        pts = sorted((float(e), float(v)) for e, v in (curve or ()))
+    except (TypeError, ValueError):
+        return None
+    if len(pts) < 2:
+        return None
+    return np.array([p[0] for p in pts]), np.array([p[1] for p in pts])
+
+
+def red_flags(rep, dam, tgt=None):
+    """3.113.0: what makes a fitted bed doubtful, in words (the run health card and the
+    'Reservoir bed' table name them): the storage needs water deeper than the dam (the bed
+    cannot hold it above the floor), the pool's area at the top of dam is more than 30 % off
+    the dam's surface area, a normal storage above the maximum."""
+    out = []
+    if not rep.get("volume_within_tolerance"):
+        f = rep.get("after") or {}
+        out.append("the bed holds {:+.1f}% of the storage it was scaled to: the storage needs "
+                   "water deeper than the dam height ({:.1f} ft), or a larger pool".format(
+                       f.get("volume_error_pct") or 0.0, float(dam.dam_height_ft)))
+    sa = _num(getattr(dam, "surface_area_top_ac", None))
+    tsa = _num((tgt or {}).get("area_ac"))
+    at_water = (tgt or {}).get("at") == "water" or (tgt or {}).get("area_at") == "water"
+    # the target's area is at its own level (NID: the normal pool, so the water sheet)
+    ref, where = (tsa, "the water surface") if (tsa and at_water) else \
+        ((tsa or sa), "the top of dam")
+    pa = ((rep.get("flat_water") or {}).get("area_ac") if where == "the water surface"
+          else (rep.get("after") or {}).get("area_top_ac"))
+    if ref and pa:
+        d = (pa - ref) / ref
+        if abs(d) > AREA_FLAG_FRAC:
+            out.append("the pool covers {:,.1f} ac at {} against a surface area of "
+                       "{:,.1f} ac ({:+.0f}%)".format(pa, where, ref, 100.0 * d))
+    nv, mv = _num((tgt or {}).get("normal_acft")), _num((tgt or {}).get("max_acft"))
+    if nv and mv and nv > mv:
+        out.append("the normal storage ({:,.0f} ac-ft) is above the maximum storage ({:,.0f} "
+                   "ac-ft)".format(nv, mv))
     return out
 
 
@@ -626,7 +873,13 @@ def run_hook(st, dam, dam_xy, inflow_xy, terrain_src, raw_terrain, model_dir, re
     report['reservoir_carve'], and return (terrain_src, raw_terrain) wrapped in CarvedTerrain
     when the carve was applied (else unchanged). Never stops the run on its own failure."""
     log = log or (lambda m: None)
+    from . import reservoir_bed as rbed
     mode = normalize(getattr(st, "reservoir_carve", DEFAULT_MODE))
+    method = rbed.normalize_method(getattr(st, "reservoir_bed", rbed.DEFAULT_METHOD))
+    if mode == MODE_OFF and method == rbed.METHOD_VALLEY:
+        # 3.113.0: asking for the valley bed is asking for a carve
+        mode = MODE_ON
+        log("Reservoir bed: valley (thalweg + conditioned spline); the reservoir carve is on.")
     if mode == MODE_OFF:
         return terrain_src, raw_terrain
     try:
@@ -664,15 +917,30 @@ def run_hook(st, dam, dam_xy, inflow_xy, terrain_src, raw_terrain, model_dir, re
                               dam_xy[0] + rad + 2 * cell, dam_xy[1] + rad + 2 * cell), cell)
         if crs_wkt and not g.crs_wkt:
             g.crs_wkt = crs_wkt
+        wmask, wsrc, wnote = water_mask_on(g, getattr(st, "reservoir_water", None),
+                                           g.crs_wkt or crs_wkt)
+        if wnote:
+            log(wnote)
         res = plan_carve(g, dam, dam_xy, downstream, mode,
-                         crest_line=getattr(dam, "crest_line_xy", None), radius_m=rad)
+                         crest_line=getattr(dam, "crest_line_xy", None), radius_m=rad,
+                         method=method, water_mask=wmask, water_source=wsrc,
+                         target=getattr(st, "reservoir_target", None),
+                         water_order=getattr(st, "reservoir_water_order", None))
         rep = res["report"]
+        if wnote:
+            rep["water_mask_read"] = wnote
         rep["downstream_how"] = how
         if side.get("side_conflict"):
             rep["side_conflict"] = side["side_conflict"]
         if inflow_xy is not None:
             v = (inflow_xy[0] - dam_xy[0], inflow_xy[1] - dam_xy[1])
             rep["inflow_on_downstream_side"] = bool(v[0] * downstream[0] + v[1] * downstream[1] > 0)
+        if rep.get("valley_fallback"):
+            warnings.append("Reservoir bed: " + rep["valley_fallback"] + ".")
+            log(warnings[-1])
+        for f in rep.get("red_flags") or ():
+            warnings.append("Reservoir bed: CHECK: " + f + ".")
+            log(warnings[-1])
         report[REPORT_KEY] = rep
         if not res["applied"]:
             log("Reservoir carve ({}) not applied: {}".format(mode, res["why"]))
@@ -711,6 +979,60 @@ def run_hook(st, dam, dam_xy, inflow_xy, terrain_src, raw_terrain, model_dir, re
                         .format(type(e).__name__, e))
         log(warnings[-1])
     return terrain_src, raw_terrain
+
+
+def water_mask_on(grid, setting=None, crs_wkt=None, environ=None):
+    """3.113.0: (bool array or None, source text, note) - the LiDAR water (ASPRS class 9) on
+    `grid` from RunSettings.reservoir_water, else NDBREACH_RESERVOIR_WATER: a raster (Finder's
+    water_count.vrt / .tif: a cell is water where the count is above 0) or a vector file of
+    water polygons. None (and a note when a file was named but not read) otherwise; the carve
+    then takes the DEM's flat water sheet. Never raises."""
+    from . import reservoir_bed as rbed
+    env = os.environ if environ is None else environ
+    path = setting if setting not in (None, "") else env.get(rbed.ENV_WATER, "")
+    paths = [p.strip() for p in str(path or "").split(";;") if p.strip()]
+    if not paths:
+        return None, None, ""
+    got, notes = [], []
+    for path in paths:                       # several (";;"): tried in this order
+        try:
+            if not crs_wkt:
+                raise ValueError("the grid has no CRS")
+            if path.lower().split("|")[0].endswith((".tif", ".tiff", ".vrt", ".img")):
+                m = _raster_water(grid, path, crs_wkt)
+            else:
+                from . import report_metrics as rm
+                m = rm.rasterize_file(grid, path, crs_wkt)
+            src = ("the LiDAR water mask {} (ASPRS class 9)".format(os.path.basename(path))
+                   if len(paths) == 1 else "the water mask {}".format(os.path.basename(path)))
+            got.append((m, src))
+            notes.append("Reservoir water from {}: {:,} water cells on the carve grid.".format(
+                os.path.basename(path), int(np.count_nonzero(m))))
+        except Exception as e:                # noqa: BLE001 - falls back to the flat sheet
+            notes.append("Reservoir water mask {} not read ({}: {}); the DEM's flat water "
+                         "sheet sets the shoreline.".format(path, type(e).__name__, e))
+    if not got:
+        return None, None, " ".join(notes)
+    if len(paths) == 1:
+        return got[0][0], got[0][1], " ".join(notes)
+    return got, None, " ".join(notes)
+
+
+def _raster_water(grid, path, crs_wkt):
+    """A water raster (count of class-9 points, or 0/1) warped onto `grid`: True where > 0."""
+    from osgeo import gdal, osr
+    from ..damsuite import gdalsafe as GS
+    srs = osr.SpatialReference()
+    srs.SetFromUserInput(crs_wkt)
+    xmin, ymin, xmax, ymax = grid.bounds
+    from .warp_opts import no_vshift
+    opts = gdal.WarpOptions(**no_vshift(gdal, dict(
+        format="MEM", dstSRS=srs.ExportToWkt(), outputBounds=(xmin, ymin, xmax, ymax),
+        width=grid.nx, height=grid.ny, resampleAlg="max", dstNodata=0.0,
+        outputType=gdal.GDT_Float32)))
+    w = GS.checked(gdal.Warp("", path, options=opts), "warping {}".format(path))
+    a = w.GetRasterBand(1).ReadAsArray().astype(np.float64)
+    return np.isfinite(a) & (a > 0)
 
 
 def wrap_sources(terrain_src, raw_terrain, depth):

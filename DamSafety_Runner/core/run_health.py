@@ -20,6 +20,10 @@ Checks (each skipped when the report does not carry what it needs):
   edge depth    (3.111.0) the deepest water on the model edge, last flood model pass and ANUGA,
                 against the run's edge tolerance (default 1 ft): warn over it (the extent may
                 be limited by the model's edge).
+  reservoir storage  (3.113.0) a carved reservoir bed (core/reservoir_carve.py, bowl or valley):
+                its volume at the top of dam against the storage curve's: pass within 2 %, warn
+                otherwise (the footprint cannot hold the curve). reservoir_lines() puts the fitted
+                elevation-storage curve beside the curve under the banner in run_report.md.
 The overall status is the worst check. `flags` lists the checks a reviewer must clear before the
 run goes into a submittal (mass balance, volume balance, edge depth, extent that are not pass);
 banner_lines() turns them into the warning at the top of run_report.md and the manifest records
@@ -32,7 +36,9 @@ COVERAGE_WARN = 0.98
 VOLUME_FAIL_RATIO = 1.02        # 3.111.0
 VOLUME_WARN_RATIO = 1.005       # = anuga_model.VOLUME_CHECK_LIMIT
 EDGE_TOL_FT = 1.0               # = workflow.RunSettings.edge_tolerance_ft's default
-SUBMITTAL_CHECKS = ("mass balance", "volume balance", "edge depth", "extent")
+SUBMITTAL_CHECKS = ("mass balance", "volume balance", "edge depth", "extent",
+                    "reservoir storage")
+RESERVOIR_TOL_PCT = 2.0         # 3.113.0: = reservoir_carve.VOL_TOL
 
 
 def _last_run(rep):
@@ -139,6 +145,28 @@ def assess(rep):
         else:
             add("edge depth", "pass", "{} on the model edge".format(txt))
 
+    rc = rep.get("reservoir_carve")
+    if isinstance(rc, dict) and rc.get("applied"):
+        err = (rc.get("after") or {}).get("volume_error_pct")
+        err = float(err) if isinstance(err, (int, float)) and not isinstance(err, bool) else None
+        if err is not None:
+            flags = [str(f) for f in rc.get("red_flags") or ()]
+            tg = rc.get("target") or {}
+            if tg:
+                txt = "{} bed holds {:,.0f} of the {} {:,.0f} ac-ft at the {} ({:+.1f}%)".format(
+                    _bed_name(rc), _num((rc.get("after") or {}).get("volume_target_acft")) or 0.0,
+                    tg.get("source") or "target", _num(tg.get("acft")) or 0.0,
+                    "water surface" if tg.get("at") == "water" else "top of dam", err)
+            else:
+                txt = ("{} bed holds {:,.0f} of the storage curve's {:,.0f} ac-ft at the top of "
+                       "dam ({:+.1f}%)".format(_bed_name(rc), _num((rc.get("after") or {}).get(
+                           "volume_top_acft")) or 0.0, _num((rc.get("curve") or {}).get(
+                               "storage_top_acft")) or 0.0, err))
+            if flags:
+                txt += "; CHECK: " + "; ".join(flags)
+            add("reservoir storage", "pass" if abs(err) <= RESERVOIR_TOL_PCT and not flags
+                else "warn", txt)
+
     status = "pass"
     for c in checks:
         if RANK[c["status"]] > RANK[status]:
@@ -175,6 +203,57 @@ def banner_lines(h):
     out = [head, ">"]
     for c in bad:
         out.append("> - {} {}: {}".format(c["name"], c["status"].upper(), c["text"]))
+    return out
+
+
+def _bed_name(rc):
+    return "valley" if rc.get("bed_method") == "valley" else "bowl"
+
+
+def reservoir_lines(rep):
+    """3.113.0: the carved reservoir's fitted elevation-storage curve beside the storage curve
+    the run uses (DWR's storage and area at the top of dam) and the DEM as flown, for
+    run_report.md under the banner. [] when the run carved no bed."""
+    rc = (rep or {}).get("reservoir_carve")
+    if not isinstance(rc, dict) or not rc.get("applied") or not rc.get("stage_storage"):
+        return []
+    cv = rc.get("curve") or {}
+    out = ["### Reservoir bed ({}, estimated)".format(_bed_name(rc)), "",
+           "Shoreline from {}; water surface {} ft, floor {} ft. The storage curve is the "
+           "dam's storage ({:,.0f} ac-ft) and area ({:,.1f} ac) at the top of dam, "
+           "{}.".format(rc.get("shoreline_from") or "the DEM's flat water sheet",
+                        rc.get("water_surface_ft"), rc.get("floor_ft"),
+                        cv.get("storage_top_acft") or 0.0, cv.get("area_top_ac") or 0.0,
+                        "V = Vt ((z - bottom) / H)^m, m {}".format(cv.get("exponent_m"))), ""]
+    tg = rc.get("target") or {}
+    if tg:
+        out += ["Scaled to: {} {:,.1f} ac-ft {} ({} ft){}.".format(
+            tg.get("source") or "target", tg.get("acft") or 0.0,
+            "below the water surface" if tg.get("at") == "water" else "at the top of dam",
+            tg.get("elev_ft"), "; " + "; ".join(str(n) for n in tg.get("notes"))
+            if tg.get("notes") else ""), ""]
+    for f in rc.get("red_flags") or ():
+        out += ["**CHECK:** {}.".format(f), ""]
+    v = rc.get("valley") or {}
+    if v.get("applied"):
+        out += ["Valley bed: thalweg {:,.0f} m from the inflow channel (bed {} ft, slope {:.4f}) "
+                "to the dam ({} ft){}; depth scale k {}, section fullness q {}.".format(
+                    v.get("thalweg_length_m") or 0.0, v.get("entry_bed_ft"),
+                    v.get("upstream_slope") or 0.0, v.get("thalweg_dam_end_ft"),
+                    "" if v.get("thalweg_drains_to_dam") else " (does NOT fall all the way)",
+                    v.get("depth_scale_k"), v.get("section_fullness_q")), ""]
+    if rc.get("valley_pool_note"):
+        out += [rc["valley_pool_note"][:1].upper() + rc["valley_pool_note"][1:] + ".", ""]
+    elif rc.get("valley_fallback"):
+        out += [rc["valley_fallback"][:1].upper() + rc["valley_fallback"][1:] + ".", ""]
+    out += ["| Elevation (ft) | {} (ac-ft) | Fitted bed (ac-ft) | Fitted vs curve | "
+            "DEM as flown (ac-ft) |".format("Stage-storage table" if tg.get("curve_given")
+                                            else "Storage curve"), "|---|---|---|---|---|"]
+    for r in rc["stage_storage"]:
+        pct = r.get("fitted_vs_curve_pct")
+        out.append("| {} | {:,.1f} | {:,.1f} | {} | {:,.1f} |".format(
+            r.get("elev_ft"), r.get("curve_acft") or 0.0, r.get("fitted_acft") or 0.0,
+            "-" if pct is None else "{:+.1f}%".format(pct), r.get("dem_acft") or 0.0))
     return out
 
 

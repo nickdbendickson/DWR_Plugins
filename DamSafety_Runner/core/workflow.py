@@ -166,6 +166,11 @@ def _carve_default():
     return reservoir_carve.env_mode()
 
 
+def _bed_default():
+    from . import reservoir_bed
+    return reservoir_bed.env_method()
+
+
 class RunSettings:
     # 3.39.0 / 3.88.0: the Courant number and ACC theta a user sets (the run tool's CFL / THETA,
     # the CLI's model.cfl / model.theta); None = each engine's own. Class attributes on purpose:
@@ -437,6 +442,13 @@ class RunSettings:
         # LiDAR shows a water surface (core/reservoir_carve.py): "off" (default) | "auto" |
         # "on"; NDBREACH_RESERVOIR_CARVE overrides the default
         self.reservoir_carve = _carve_default()
+        # 3.113.0: the bed the carve builds (core/reservoir_bed.py): "bowl" (default, the
+        # 3.10.20 shoreline-distance bowl) | "valley" (thalweg to the dam invert + conditioned
+        # spline; turns an "off" carve on). NDBREACH_RESERVOIR_BED overrides the default.
+        # reservoir_water: the LiDAR class-9 water (Finder's water_count raster or polygons)
+        # for the shoreline; empty = NDBREACH_RESERVOIR_WATER, else the DEM's flat water sheet
+        self.reservoir_bed = _bed_default()
+        self.reservoir_water = None
         # v3.10.22: HEC-RAS 2D computation points: "grid" (default) | "gmsh" (optional; falls
         # back to the grid without gmsh; core/hecras_seeds.py)
         self.hecras_mesh_seeds = "grid"
@@ -557,6 +569,9 @@ class RunSettings:
                 continue                 # v3.10.70: off - the report stays as before
             elif k == "reservoir_carve" and v in ("off", None, ""):
                 continue                 # v3.10.20: off - the report stays as before
+            elif (k == "reservoir_bed" and v in ("bowl", None, "")) or \
+                    (k == "reservoir_water" and not v):
+                continue                 # 3.113.0: the defaults - the report stays as before
             elif k == "write_peak_dv" and not v:
                 continue                 # off: the report stays as before (the raster is optional)
             elif k == "breach_in_terrain" and not v:
@@ -6074,6 +6089,9 @@ def render_report(r):
     _banner = run_health.banner_lines(r.get("health") or run_health.assess(r))
     if _banner:
         lines += _banner + [""]
+    _bed = run_health.reservoir_lines(r)           # 3.113.0: fitted curve beside the curve
+    if _bed:
+        lines += _bed + [""]
     lines += ["## Result", "",
              "| | |", "|---|---|",
              "| Scenario | {} |".format(SCENARIO_TEXT.get(s.get("scenario"), "sunny day")),
