@@ -73,8 +73,29 @@ STEP_STATE_W, STEP_BTN_W = 110, 270
 PRIMARY_STYLE = "QPushButton { font-weight: bold; padding: 6px 12px; }"
 
 
+def _busy_cursor():
+    """Show the wait cursor; returns the function that restores it (nothing happens where Qt has no cursor)."""
+    try:
+        from qgis.PyQt.QtWidgets import QApplication
+        QApplication.setOverrideCursor(getattr(Qt, "WaitCursor", None) or Qt.CursorShape.WaitCursor)
+    except Exception:                              # noqa - the test mock, or no QApplication
+        return lambda: None
+
+    def restore():
+        try:
+            QApplication.restoreOverrideCursor()
+        except Exception:                          # noqa
+            pass
+    return restore
+
+
 class QgisEnv(pf.Env):
     """The preflight's environment inside QGIS: project layers as well as files."""
+
+    # 0.66.0: the window checks on the GUI thread, so it asks the USGS 3DEP service twice (QGIS held about 20 s at
+    # most), not the three times of tools 15 and 17 (45 s)
+    timeouts = (6.0, 12.0)
+    retry_waits = (2.0,)
 
     def __init__(self, read_layer):
         self._read_layer = read_layer
@@ -1296,7 +1317,16 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         include = tuple(k for k in wf.CHAIN_OPTIONAL if k in (S.get("chain") or []))
         if steps is None and work and os.path.isdir(work):
             steps = wf.chain_plan(work, S, include)
-        checks = pf.run_checks(work, S, steps=steps, env=QgisEnv(self._read_layer))
+        busy = _busy_cursor()
+        try:
+            try:                                   # 0.66.0: the 3DEP check can take up to 20 s: say so first
+                self.preflight_label.setText("Check: running (asks the USGS 3DEP service, up to about 20 s)\u2026")
+                self.preflight_label.repaint()
+            except Exception:                      # noqa - a label that cannot repaint never stops the check
+                pass
+            checks = pf.run_checks(work, S, steps=steps, env=QgisEnv(self._read_layer))
+        finally:
+            busy()
         self.last_checks = checks
         lines = pf.report_lines(checks)
         self.preflight_text.setPlainText("\n".join(lines))

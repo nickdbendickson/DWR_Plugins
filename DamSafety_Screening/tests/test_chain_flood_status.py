@@ -11,12 +11,18 @@ import _gpkg  # noqa: E402
 base = tempfile.mkdtemp(prefix="chainflood_")
 
 
-def sim_layer(work, statuses):
+NET = "3DEP request failed: HTTP Error 502: Bad Gateway"          # step 7's note for a download failure
+
+
+def sim_layer(work, statuses, notes=None):
+    """step 7's layer: one dam per status, DWR-0, DWR-1 ...; notes = their sim_notes (default: a FAILED dam
+    failed on the terrain download, the case a re-run can change)."""
     p = wf.path(work, "7", "OUT")
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    rows = [(("Point", (float(i), 0.0)), {"dam_id": "DWR-{}".format(i), "sim_status": st})
-            for i, st in enumerate(statuses)]
-    _gpkg.write(p, {"sims": ("Point", [("dam_id", "TEXT"), ("sim_status", "TEXT")], rows)})
+    notes = notes or [NET if st == "FAILED" else "" for st in statuses]
+    rows = [(("Point", (float(i), 0.0)), {"dam_id": "DWR-{}".format(i), "sim_status": st, "sim_notes": n})
+            for i, (st, n) in enumerate(zip(statuses, notes))]
+    _gpkg.write(p, {"sims": ("Point", [("dam_id", "TEXT"), ("sim_status", "TEXT"), ("sim_notes", "TEXT")], rows)})
 
 
 try:
@@ -28,7 +34,23 @@ try:
     sim_layer(w, ["ok", "FAILED", "triage"])
     msg = wf.flood_problem(w)
     assert "1 of 3" in msg and "DWR-1" in msg, msg
-    assert wf.failed_floods(w) == ["DWR-1"]
+    assert wf.failed_floods(w) == ["DWR-1"] == wf.failed_floods(w, retry_only=True)
+    # 0.66.0: only a failure a new run can change re-runs step 7: the download, a lost connection, a stop
+    for note in ("dam DWR-1: 3DEP request failed: <urlopen error [Errno 8] nodename nor servname provided, or not known>",
+                 "no answer from the USGS 3DEP service for DWR-1: check the internet connection",
+                 "3DEP request failed: The read operation timed out"):
+        sim_layer(w, ["ok", "FAILED"], ["", note])
+        assert wf.failed_floods(w, retry_only=True) == ["DWR-1"], note
+    sim_layer(w, ["ok", "cancelled"], ["", "cancelled"])
+    assert wf.failed_floods(w, retry_only=True) == ["DWR-1"]
+    for note in ("no td hydrograph (tool 5 skipped this dam)", "Boann exceeded 120 min",
+                 "less than half of the terrain clip has data", "LISFLOOD-FP executable not found",
+                 "the service refused the request (error 400: Invalid bbox)",
+                 "the service refused the request (HTTP 403 Forbidden)", ""):
+        sim_layer(w, ["ok", "FAILED"], ["", note])
+        assert wf.failed_floods(w) == ["DWR-1"] and wf.failed_floods(w, retry_only=True) == [], note
+        rows = {k: st for k, _t, st, _n in wf.statuses(w, {})}
+        assert rows["7"] != "stale", (note, rows["7"])
     sim_layer(w, ["triage", "noflood"])
     assert "flooded none" in wf.flood_problem(w)
     assert wf.failed_floods(w) == []                                        # left out on purpose: not re-run
@@ -69,7 +91,7 @@ try:
     # after it are planned too; they run when step 7's new layer changes their inputs, by the manifests,
     # which these stand-in outputs do not have); it fails again here, so the chain is not OK either
     rows = {k: (st, note) for k, _t, st, note in wf.statuses(w2, own)}
-    assert rows["7"][0] == "stale" and "DWR-1" in rows["7"][1], rows["7"]
+    assert rows["7"][0] == "stale" and "DWR-1" in rows["7"][1] and "download" in rows["7"][1], rows["7"]
     assert "7" in wf.chain_plan(w2, own) and "8" in wf.chain_plan(w2, own), wf.chain_plan(w2, own)
     ch = wf.Chain(w2, lambda: own, (), start)
     ch.begin()
@@ -84,6 +106,17 @@ try:
     ch = wf.Chain(w2, lambda: own, (), start)
     ch.begin()
     assert ch.ok and ch.ran == [], (ch.ran, ch.result)
+
+    # a failure a new run cannot change (no hydrograph): step 7 is not run again, the chain still ends failed
+    w2 = os.path.join(base, "w4")
+    os.makedirs(w2)
+    statuses["v"] = ["ok", "FAILED"]
+    ch = wf.Chain(w2, lambda: own, (), start)
+    ch.begin()
+    sim_layer(w2, ["ok", "FAILED"], ["", "no td hydrograph (tool 5 skipped this dam)"])
+    ch = wf.Chain(w2, lambda: own, (), start)
+    ch.begin()
+    assert not ch.ok and ch.ran == [] and "failed or was skipped" in ch.result, (ch.ran, ch.result)
 
     # every dam left out: the chain stops right after step 7
     w2 = os.path.join(base, "w3")

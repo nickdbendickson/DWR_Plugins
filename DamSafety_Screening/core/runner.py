@@ -350,6 +350,8 @@ def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None
                         try:
                             o["terrain_fetch"](case, radius)
                         except Exception as ex:
+                            if cancel is not None and cancel():
+                                raise Cancelled("cancelled")    # 0.66.0: a stop is not a failed refill
                             notes.append("depth held up by a hole in the terrain ({})".format(ex))
                             break
                         continue
@@ -392,6 +394,8 @@ def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None
     except Exception as e:  # keep the batch going
         notes.extend(res.pop("attempt_notes", []))
         notes.append(str(e))
+        if cancel is not None and cancel():
+            res["status"] = "cancelled"   # 0.66.0: e.g. terrain.Cancelled from a 3DEP wait: a stop, not a failure
     res["run_s"] = time.time() - t_start
     return res
 

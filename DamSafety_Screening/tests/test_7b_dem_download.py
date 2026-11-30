@@ -297,7 +297,7 @@ class CancelFb(QgsProcessingFeedback):
     def isCanceled(self): return True
 
 
-def fake_fetch3(extent, cell, out_dir, stem, log=None, progress=None, max_px=None):
+def fake_fetch3(extent, cell, out_dir, stem, log=None, progress=None, max_px=None, **kw):
     progress(0, 4)
     raise AssertionError("must not get here")
 

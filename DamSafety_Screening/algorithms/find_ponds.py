@@ -13,6 +13,7 @@ of routing a flood.
 """
 import math
 import os
+import re
 import time
 import zlib
 
@@ -305,6 +306,17 @@ class FindPonds(UnitAlgorithm):
                                             SRC_POINT, optional=True))
 
     # ------------------------------------------------------------------ terrain --
+    def _fetch_opts(self):
+        """0.66.0: the 3DEP download's log (its waits for a busy service) and cancel, from processAlgorithm."""
+        fb = getattr(self, "_feedback", None)
+        if fb is None:
+            return {}
+
+        def log(msg):                                 # the waits and failures, not "3DEP tile 1 of 1" per water body
+            if not re.match(r"3DEP tile \d+ of \d+ for ", msg):
+                fb.pushInfo(msg)
+        return {"log": log, "cancel": fb.isCanceled}
+
     def _dem_window(self, ext, cell, pid, src, tmp):
         """(array in m with NaN for no data, geotransform) on a grid of `cell` over `ext`."""
         n = int(round((ext[2] - ext[0]) / cell))
@@ -322,7 +334,7 @@ class FindPonds(UnitAlgorithm):
         elif self._vrt:
             source = self._vrt
         else:
-            tiles = terrain.fetch_3dep(ext, cell, tmp, "p{}".format(pid))
+            tiles = terrain.fetch_3dep(ext, cell, tmp, "p{}".format(pid), **self._fetch_opts())
             source = tiles
         try:
             # 0.17.35: averaged from the full-resolution cells, never the source's overviews
@@ -354,7 +366,7 @@ class FindPonds(UnitAlgorithm):
                 resampleAlg="bilinear", outputType=gdal.GDT_Float32, dstNodata=-9999,
                 creationOptions=["COMPRESS=DEFLATE"]))), "clipping the DEM")
         else:
-            tiles = terrain.fetch_3dep(ext, clip_cell, tmp, "c{}".format(pid))
+            tiles = terrain.fetch_3dep(ext, clip_cell, tmp, "c{}".format(pid), **self._fetch_opts())
             try:
                 GS.checked(gdal.Warp(dst, tiles, dstNodata=-9999, creationOptions=["COMPRESS=DEFLATE"]),
                            "mosaicking the 3DEP tiles")
@@ -368,6 +380,7 @@ class FindPonds(UnitAlgorithm):
 
     # --------------------------------------------------------------------- run --
     def processAlgorithm(self, params, context, feedback):
+        self._feedback = feedback                   # 0.66.0: _fetch_opts
         wbs = self.parameterAsSource(params, "WB", context)
         S = lambda k: self.parameterAsString(params, k, context) or None
         D = lambda k: self.parameterAsDouble(params, k, context)

@@ -290,17 +290,21 @@ class TerrainCache(UnitAlgorithm):
                                              "terrain is downloaded from USGS 3DEP instead".format(dam_id))
                         try:
                             tiles = terrain.fetch_3dep(ext, cell, os.path.join(out, "_tmp"), f"d{dam_id}",
-                                                       log=feedback.pushInfo)
+                                                       log=feedback.pushInfo, cancel=feedback.isCanceled)
                             os.remove(dst)
                             GS.checked(gdal.Warp(dst, tiles, dstNodata=-9999,
                                                  creationOptions=["COMPRESS=DEFLATE"]), "mosaicking the 3DEP tiles")
                             for t in tiles: os.remove(t)
+                        except terrain.Cancelled:
+                            if os.path.exists(dst):
+                                os.remove(dst)          # 0.66.0: a stop is not a failure: the next run asks 3DEP again
+                            raise
                         except Exception as e2:                          # noqa
                             feedback.reportError("dam {}: USGS 3DEP download for the hole failed ({}); "
                                                  "the local clip is kept".format(dam_id, e2))
                 else:
                     tiles = terrain.fetch_3dep(ext, cell, os.path.join(out, "_tmp"), f"d{dam_id}",
-                                               log=feedback.pushInfo)
+                                               log=feedback.pushInfo, cancel=feedback.isCanceled)
                     GS.checked(gdal.Warp(dst, tiles, dstNodata=-9999,
                                          creationOptions=["COMPRESS=DEFLATE"]), "mosaicking the 3DEP tiles")
                     for t in tiles: os.remove(t)

@@ -452,7 +452,10 @@ class TerrainLoader:
         return x0 <= ext[0] + 1 and y0 <= ext[1] + 1 and x1 >= ext[2] - 1 and y1 >= ext[3] - 1
 
     def load(self, dam_id, center, half, cell, streams=(), protect_lines=(), roads=None,
-             condition=True):
+             condition=True, log=None, cancel=None):
+        """The conditioned terrain over the box of `half` around `center`. `log` and `cancel` go to the 3DEP
+        download (its waits for a busy service are logged and can be stopped); tool 7 passes the dam's own log
+        list, because this runs on a pool thread where the tool's feedback must not be touched."""
         x0 = np.floor((center[0] - half) / cell) * cell
         y0 = np.floor((center[1] - half) / cell) * cell
         n = int(np.ceil(2 * half / cell))
@@ -461,7 +464,8 @@ class TerrainLoader:
         if src is None or not self._covers(src, ext):
             if self.source == "3dep":
                 tmp = os.path.join(self.tmpdir or self.demdir, "_3dep")
-                src_list = terrain.fetch_3dep(ext, max(cell, 1.0), tmp, f"x{dam_id}_{int(half)}")
+                src_list = terrain.fetch_3dep(ext, max(cell, 1.0), tmp, f"x{dam_id}_{int(half)}",
+                                              log=log, cancel=cancel)
                 src = GS.checked(gdal.BuildVRT("", src_list), "mosaicking the 3DEP tiles")
             elif self.vrt:
                 src = self.vrt

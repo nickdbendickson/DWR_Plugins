@@ -416,11 +416,12 @@ def statuses(work, settings):
         if done:
             changed = changed_inputs(work, key)
             moved = results_moved(work, key)
-            failed = failed_floods(work) if key == "7" else []
+            failed = failed_floods(work, retry_only=True) if key == "7" else []
             if failed:
                 state = "stale"
-                notes.insert(0, "the flood failed for {} dam(s) ({}{}): run it again".format(
-                    len(failed), ", ".join(failed[:6]), " ..." if len(failed) > 6 else ""))
+                notes.insert(0, "the flood failed on the terrain download, or was stopped, for {} dam(s) ({}{}): "
+                                "run it again".format(len(failed), ", ".join(failed[:6]),
+                                                      " ..." if len(failed) > 6 else ""))
             elif moved:
                 state = "stale"
                 notes.insert(0, moved)
@@ -1321,9 +1322,9 @@ SIM_FLOODED = ("ok", "cached")
 SIM_LEFT_OUT = ("triage", "noflood", "excluded", "flagged")   # left out on purpose (tool 6, flags)
 
 
-def sim_status_counts(work):
-    """{sim_status: [dam ids]} from step 7's output layer, or None when it cannot be read (no
-    file, not a GeoPackage, no sim_status field). Pure sqlite3: the chain runs off the main thread."""
+def sim_rows(work):
+    """[(sim_status, dam id, sim_notes)] from step 7's output layer, or None when it cannot be read (no file, not a
+    GeoPackage, no sim_status field). Pure sqlite3: the chain runs off the main thread."""
     p = path(work, "7", "OUT") if work else ""
     if not p or not os.path.isfile(p) or os.path.getsize(p) == 0:
         return None
@@ -1338,12 +1339,11 @@ def sim_status_counts(work):
             if "sim_status" not in cols:
                 continue
             idc = next((c for c in ("dam_id", "DAM_ID", "damid") if c in cols), None)
-            q = 'SELECT sim_status, {} FROM "{}"'.format('"{}"'.format(idc) if idc else "NULL",
-                                                          table.replace('"', '""'))
-            out = {}
-            for st, did in con.execute(q):
-                out.setdefault(str(st or "FAILED"), []).append(str(did) if did is not None else "?")
-            return out
+            q = 'SELECT sim_status, {}, {} FROM "{}"'.format('"{}"'.format(idc) if idc else "NULL",
+                                                              '"sim_notes"' if "sim_notes" in cols else "NULL",
+                                                              table.replace('"', '""'))
+            return [(str(st or "FAILED"), str(did) if did is not None else "?", str(notes or ""))
+                    for st, did, notes in con.execute(q)]
         return None
     except sqlite3.Error:
         return None
@@ -1351,17 +1351,49 @@ def sim_status_counts(work):
         con.close()
 
 
+def sim_status_counts(work):
+    """{sim_status: [dam ids]} from step 7's output layer, or None when it cannot be read (no
+    file, not a GeoPackage, no sim_status field)."""
+    rows = sim_rows(work)
+    if rows is None:
+        return None
+    out = {}
+    for st, did, _notes in rows:
+        out.setdefault(st, []).append(did)
+    return out
+
+
 def _not_flooded(counts):
     """{sim_status: [dam ids]} of the dams step 7 failed or skipped by mistake (not left out on purpose)."""
     return {k: v for k, v in (counts or {}).items() if k not in SIM_FLOODED + SIM_LEFT_OUT}
 
 
-def failed_floods(work):
-    """Sorted ids of the dams whose flood failed in step 7's layer ([] when none, or no readable layer).
-    0.66.0 (installer test 2026-11-30): such a step 7 shows out of date, so a run in order runs it again
-    (its flooded dams come back from their cached results); before, the layer on disk made step 7 count
-    as done and the chain ended with the same failure every time."""
-    return sorted(i for v in _not_flooded(sim_status_counts(work)).values() for i in v)
+#: 0.66.0: sim_notes of a failure that the same run can get past later: the terrain download (core/terrain.py
+#: "3DEP request failed: ...", the service's own words, a lost connection; core/errors.py's plain wording). A
+#: missing hydrograph or breach point, the time limit, a terrain clip without data or an engine error fails the
+#: same way every time, so it does not make step 7 run again (the chain still ends as failed and names it).
+RETRY_NOTES = ("3DEP request failed", "USGS 3DEP service", "3DEP download", "urlopen error", "timed out",
+               "Bad Gateway", "Service Unavailable", "Gateway Time", "Gateway Timeout", "Connection reset",
+               "Connection aborted", "Connection refused", "Remote end closed", "RemoteDisconnected",
+               "Temporary failure in name resolution", "nodename nor servname", "Name or service not known",
+               "Network is unreachable", "getaddrinfo failed")
+
+
+def failed_floods(work, retry_only=False):
+    """Sorted ids of the dams whose flood failed in step 7's layer ([] when none, or no readable layer). With
+    retry_only, only those a new run of step 7 can change: cancelled, or failed on the terrain download
+    (RETRY_NOTES).
+    0.66.0 (installer test 2026-11-30): those make step 7 show out of date, so a run in order runs it again
+    (its flooded dams come back from their cached results); before, the layer on disk made step 7 count as
+    done and the chain ended with the same failure every time."""
+    out = []
+    for st, did, notes in sim_rows(work) or ():
+        if st in SIM_FLOODED + SIM_LEFT_OUT:
+            continue
+        if retry_only and st != "cancelled" and not any(k.lower() in notes.lower() for k in RETRY_NOTES):
+            continue
+        out.append(did)
+    return sorted(out)
 
 
 def flood_problem(work):

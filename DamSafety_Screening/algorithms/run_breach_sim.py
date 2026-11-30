@@ -132,6 +132,105 @@ BUILDINGS = ["Not represented (bare terrain)", "Raise the DEM at building footpr
 BASE_KEYS = ("base_depth", "base_vel", "incr_depth")                 # extra rasters when BASELINE is on
 
 
+#: 0.66.0: what a successful flood knew beyond its rasters, kept beside them as <dam>_<scen>_sim.json, so a dam that
+#: comes back 'cached' (a re-run of step 7, e.g. the chain re-running it for another dam's failed flood) keeps its
+#: terrain-edge flag, cascade, notes, run times and clip radius instead of a blank row (steps 8 and 10 read them).
+SIM_META_KEYS = ("edge_flag", "cascade", "sim_s", "run_s", "radius_m", "attempts", "dv_kind", "reservoir_in_grid",
+                 "buildings", "baseline_cfs", "corridor_hw_m",
+                 "buildings_text", "cascade_text", "n_cascade")      # the last three: carried from an earlier layer
+_TOOL_NOTES = ("US rasters", "US raster write failed", "polygon write failed")   # written again by each run
+
+
+def _sim_meta_path(outdir, dam_id, scen):
+    return os.path.join(outdir, "{}_{}_sim.json".format(dam_id, scen))
+
+
+def _jsonable(o):
+    if hasattr(o, "item"):                   # numpy scalars
+        return o.item()
+    if hasattr(o, "tolist"):
+        return o.tolist()
+    return str(o)
+
+
+def write_sim_meta(path, r):
+    """Keep SIM_META_KEYS and the run's own notes of a flooded dam beside its rasters (never raises)."""
+    try:
+        import json
+        meta = {k: r.get(k) for k in SIM_META_KEYS if r.get(k) is not None}
+        meta["notes"] = [n for n in r.get("notes") or [] if not str(n).startswith(_TOOL_NOTES)]
+        tmp = path + ".part"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(meta, fh, default=_jsonable)
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001 - the rasters are the result; this only helps a later re-run
+        pass
+
+
+def read_sim_meta(path):
+    """The dict write_sim_meta kept, or {} (no file: rasters made before 0.66.0)."""
+    try:
+        import json
+        with open(path, encoding="utf-8") as fh:
+            meta = json.load(fh)
+        return meta if isinstance(meta, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def previous_sim_rows(dest, scen):
+    """{dam_id: what step 7's earlier layer at `dest` said about a dam it flooded (sim_status ok / cached) in
+    scenario `scen`}, as the keys a worker result carries, for 'cached' dams whose rasters have no
+    <dam>_<scen>_sim.json (made before 0.66.0). {} when there is no such GeoPackage. Pure sqlite3, read before
+    the new layer replaces the file."""
+    import sqlite3
+    path = str(dest or "").split("|")[0]
+    if not path.lower().endswith(".gpkg") or not os.path.isfile(path):
+        return {}
+    out = {}
+    try:
+        con = sqlite3.connect("file:{}?mode=ro".format(path), uri=True)
+    except sqlite3.Error:
+        return {}
+    try:
+        for (table,) in con.execute("SELECT table_name FROM gpkg_contents WHERE data_type = 'features'").fetchall():
+            q = '"{}"'.format(table.replace('"', '""'))
+            cols = [c[1] for c in con.execute("PRAGMA table_info({})".format(q))]
+            if not {"dam_id", "sim_status"} <= set(cols):
+                continue
+            want = [c for c in ("dam_id", "sim_status", "scenario", "edge_flag", "sim_h", "sim_run_s", "dv_kind",
+                                "attempts", "radius_m", "res_in_grid", "buildings", "n_cascade", "cascade",
+                                "sim_notes") if c in cols]
+            for row in con.execute("SELECT {} FROM {}".format(", ".join('"{}"'.format(c) for c in want), q)):
+                v = dict(zip(want, row))
+                if str(v.get("sim_status")) not in ("ok", "cached") or (v.get("scenario") or scen) != scen:
+                    continue
+                r = {}
+                if v.get("edge_flag") in ("YES", "no"):
+                    r["edge_flag"] = v["edge_flag"] == "YES"
+                if v.get("sim_h"):
+                    r["sim_s"] = float(v["sim_h"]) * 3600.0
+                for src, dst in (("sim_run_s", "run_s"), ("dv_kind", "dv_kind"), ("attempts", "attempts"),
+                                 ("radius_m", "radius_m")):
+                    if v.get(src) not in (None, ""):
+                        r[dst] = v[src]
+                if v.get("res_in_grid") in ("yes", "no"):
+                    r["reservoir_in_grid"] = v["res_in_grid"] == "yes"
+                if v.get("buildings"):
+                    r["buildings_text"] = v["buildings"]
+                if v.get("cascade"):
+                    r["cascade_text"], r["n_cascade"] = v["cascade"], v.get("n_cascade")
+                r["notes"] = [n for n in str(v.get("sim_notes") or "").split("; ")
+                              if n and not n.startswith(_TOOL_NOTES)]
+                out[str(v["dam_id"])] = r
+            break
+    except sqlite3.Error:
+        return {}
+    finally:
+        con.close()
+    return out
+
+
 def _polys_near(source, xy, radius):
     """Exterior rings (EPSG:5070 point lists) of the polygon features of `source` within
     `radius` of xy; point / line features are skipped.  QGIS objects: main thread only."""
@@ -538,6 +637,9 @@ class RunBreachSim(UnitAlgorithm):
             lid = None
 
         fields, put = cm.extend_fields(dams.fields(), NEW_FIELDS)
+        out_def = params.get("OUT")
+        out_def = getattr(getattr(out_def, "sink", None), "staticValue", lambda: out_def)()
+        earlier = previous_sim_rows(out_def if isinstance(out_def, str) else "", scen)   # 0.66.0, before the sink
         sink, dest = self.parameterAsSink(params, "OUT", context, fields, dams.wkbType(),
                                           dams.sourceCrs())
 
@@ -687,6 +789,15 @@ class RunBreachSim(UnitAlgorithm):
             need = MAIN + (BASE_KEYS if baseline else ())
             if all(os.path.exists(pth[k]) for k in need):
                 out = {"dam_id": dam_id, "status": "cached", "notes": [], "cascade": [], "base_run": False}
+                # 0.66.0: what the run that made these rasters knew (else the earlier layer's row for this dam)
+                meta_p = _sim_meta_path(outdir, dam_id, scen)
+                meta = read_sim_meta(meta_p)
+                if not meta and earlier.get(dam_id):
+                    meta = earlier[dam_id]
+                    write_sim_meta(meta_p, meta)     # rasters made before 0.66.0: keep the carry beside them
+                out.update(meta or {})
+                out["notes"] = list(out.get("notes") or [])
+                out["cascade"] = list(out.get("cascade") or [])
                 for k in MAIN:
                     out[k if k != "arrive" else "arrive_h"], out["gt"] = cm.read_tif(pth[k])
                 out["cell_m"] = abs(out["gt"][1])
@@ -710,8 +821,10 @@ class RunBreachSim(UnitAlgorithm):
             else:
                 dem_cell = 1.0
 
+            logs = []                       # feedback is only touched on the main thread
             def load_dem(center, half, c):
-                return loader.load(dam_id, center, half, c, rec["_streams"], rec["_protect"], rec["_roads"])
+                return loader.load(dam_id, center, half, c, rec["_streams"], rec["_protect"], rec["_roads"],
+                                   log=logs.append, cancel=feedback.isCanceled)
 
             def load_man(gt, shape):
                 if nlcd_src is None:
@@ -726,11 +839,10 @@ class RunBreachSim(UnitAlgorithm):
                     raise RuntimeError("cached clips only; no 3DEP refill")
                 loader.load(case["dam_id"], case["breach_xy"], radius, cell,
                             case.get("_streams") or (), case.get("_protect") or (),
-                            case.get("_roads"))
+                            case.get("_roads"), log=logs.append, cancel=feedback.isCanceled)
             o = dict(opts, radius_m=r0, radius_max_m=rmax if tsrc != "cache" else r0, dem_cell=dem_cell,
                      bld_polys=rec.get("_bld"),
                      terrain_fetch=terrain_fetch if tsrc != "cache" else None)
-            logs = []                       # feedback is only touched on the main thread
             r = rn.simulate(rec, load_dem, load_man, o, log=logs.append,
                             cancel=feedback.isCanceled)
             r["log"] = logs
@@ -743,6 +855,7 @@ class RunBreachSim(UnitAlgorithm):
                     for k in BASE_KEYS:
                         if r.get(k) is not None:
                             cm.write_tif(pth[k], r[k], r["gt"])
+                write_sim_meta(_sim_meta_path(outdir, dam_id, scen), r)
                 try:
                     _write_flood_polygons(outdir, dam_id, scen, r)
                 except Exception as exc:
@@ -771,7 +884,7 @@ class RunBreachSim(UnitAlgorithm):
             counts[st] = counts.get(st, 0) + 1
             put(a, "scenario", scen); put(a, "sim_status", st)
             put(a, "sim_engine", engine if st in ("ok", "cached") else None)
-            notes = list(r.get("notes") or [])
+            notes = list(dict.fromkeys(r.get("notes") or []))   # 0.66.0: a cached dam may repeat one
             carried = " ".join(str(get(f, k) or "") for k in (
                 "stor_notes", "status", "source", "brch_notes"))
             if PROPOSED_PHRASE in carried and PROPOSED_PHRASE not in " ".join(notes):
@@ -790,7 +903,8 @@ class RunBreachSim(UnitAlgorithm):
                 cw = clip_edge_warning(edge, tsrc)
                 if cw:
                     feedback.pushWarning("dam {}: {}".format(rec["dam_id"], cw))
-                    notes.append(cw)
+                    if cw not in notes:
+                        notes.append(cw)
                     put(a, "sim_notes", "; ".join(notes))
                 put(a, "max_depth_m", float(np.max(depth))); put(a, "max_vel_ms", float(np.max(vel)))
                 put(a, "max_dv_m2s", float(np.max(dv)))
@@ -812,12 +926,15 @@ class RunBreachSim(UnitAlgorithm):
                     put(a, "base_run", "no")
                 b_ = r.get("buildings")
                 put(a, "buildings", (f"{b_['mode']}: {b_['cells']} cells" if b_ and b_["mode"] != "none"
-                                     else "none") if st == "ok" else None)
+                                     else "none") if st == "ok" or b_ else r.get("buildings_text"))
                 cas = r.get("cascade") or []
-                put(a, "n_cascade", len(cas))
-                put(a, "cascade", "; ".join(
-                    f"{c['dam_id']} overtopped {c['depth_over_crest_m']:.2f} m at "
-                    f"{(c['arrival_h'] or 0):.2f} h{' (breached)' if c['breached'] else ''}" for c in cas))
+                if not cas and r.get("cascade_text"):           # 0.66.0: a cached dam, from the earlier layer
+                    put(a, "n_cascade", r.get("n_cascade")); put(a, "cascade", r["cascade_text"])
+                else:
+                    put(a, "n_cascade", len(cas))
+                    put(a, "cascade", "; ".join(
+                        f"{c['dam_id']} overtopped {c['depth_over_crest_m']:.2f} m at "
+                        f"{(c['arrival_h'] or 0):.2f} h{' (breached)' if c['breached'] else ''}" for c in cas))
             elif st == "FAILED":
                 feedback.reportError(f"dam {rec['dam_id']}: {'; '.join(r.get('notes') or [])}")
             o = QgsFeature(fields); o.setGeometry(f.geometry()); o.setAttributes(a)

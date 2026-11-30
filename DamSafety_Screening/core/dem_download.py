@@ -277,7 +277,11 @@ def download(extent, cell_m, out_dir, stem, feedback=None, scope=0):
         feedback.setProgress(int(80 * i / max(total, 1)))
         feedback.pushInfo("3DEP tile {} of {}".format(i + 1, total))
 
-    paths = terrain.fetch_3dep(extent, cell_m, out_dir, stem, log=log, progress=tick)
+    try:
+        paths = terrain.fetch_3dep(extent, cell_m, out_dir, stem, log=log, progress=tick,
+                                   cancel=getattr(feedback, "isCanceled", None))   # 0.66.0: stops a wait too
+    except terrain.Cancelled as e:
+        raise Cancelled(str(e))
     if feedback is not None:
         feedback.setProgress(85)
         feedback.pushInfo("mosaicking {} tiles".format(len(paths)))

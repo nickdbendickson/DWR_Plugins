@@ -609,7 +609,8 @@ class Triage(UnitAlgorithm):
                 st = [x for _, arrs in cm.lines_near(streams, xy, BASIN_HALF_M) for x in arrs] if streams else []
                 pr = [x for _, arrs in cm.lines_near(damlines, xy, BASIN_HALF_M) for x in arrs] if damlines else []
                 pr += cm.protect_near(keep, xy, BASIN_HALF_M)
-                win, wgt = terr["loader"].load(dam_id, xy, BASIN_HALF_M, cell, streams=st, protect_lines=pr)
+                win, wgt = terr["loader"].load(dam_id, xy, BASIN_HALF_M, cell, streams=st, protect_lines=pr,
+                                               log=feedback.pushInfo, cancel=feedback.isCanceled)
             except Exception as e:                             # noqa  (not proven: needs 2D)
                 terr["fails"] += 1
                 feedback.pushInfo("Corridor terrain for dam {}: {}".format(dam_id, er.plain(e, dam_id, "6")))
