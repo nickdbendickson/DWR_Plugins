@@ -2,6 +2,40 @@
 
 Absaraka = DWR-2801. Unless noted, these runs used the old trusted baseline settings with NDBREACH_DEM_RESAMPLE=average. Source: `/workspace/dwr_test/pr12_15_progress.md` on the shared box.
 
+## Soukup: ACC under-stores the steep ravine; FV1 at 4 m against FV1 at 2 m (added 2026-11-30)
+
+Source: Nick's PC (DESKTOP-1HFP7IE, Intel Arc 140T), `C:\New folder\soukup\runs\compare_F.txt` and `soukup\ravine_test\analysis_all.txt` / `analysis_coarse.txt`. Soukup Dam DWR-2653, USGS 3DEP 1 m lidar, Boann 8.0.0. Basis of Runner 3.106.0 (fast-flow warning) and 3.112.0 (`steep_fv1`).
+
+**Cause of the early ACC arrivals: no momentum advection in the steep, winding ravine.** Real-lidar window from the dam to about 3 mi, 2 m cells, 6 h, real breach inflow:
+
+| Solver (2 m) | Acres wet over 0.1 ft | Water in ravine at 2 h (m³) | Arrival, mi 2.5–3 (h) |
+|---|---|---|---|
+| DG2 | 471 | 978,000 | 1.84 |
+| FV2 | 468 | 970,000 | 1.83 |
+| FV1 | 470 | 980,000 | 1.83 |
+| ACC (CFL 0.6) | 387 | 813,000 | 1.71 |
+
+Same window, coarser or cheaper runs: FV1 at 4 m 469 ac / 981,000 m³ / 1.82 h in 141 s; FV2 at 4 m 480 ac / 975,000 m³ in 450 s; sub-grid FV r4 440 ac / 943,000 m³ / 1.76 h in 73 s; ACC at 2 m in 379 s; ACC at 4 m 396 ac / 825,000 m³ in 54 s (the same deficit, so not a grid effect). Grok round 4 test 1 (synthetic ravine, 4 m): ACC / FV1 peak ravine volume 0.75 with bends and drops, 0.75 with bends only, 0.95 with drops only; ACC at CFL 0.3 changes it by 0.07%.
+
+**Whole domain, 24 h: run F (FV1, true 4 m) against B24 (FV1, true 2 m).** Median arrival (h) by mile band, cells wet in every run. A = sub-grid local inertial r4 on 2 m, D = r2, E = plain ACC at 2 m (CFL 0.5 rerun).
+
+| Miles | B24 | F | F − B24 | A | D | E |
+|---|---|---|---|---|---|---|
+| 2–3 | 1.84 | 1.83 | −0.01 | 1.63 | 1.66 | 1.68 |
+| 4–5 | 2.72 | 2.71 | −0.01 | 2.32 | 2.38 | 2.43 |
+| 5–6 | 4.39 | 4.29 | −0.10 | 3.26 | 3.53 | 3.68 |
+| 6–7 | 7.09 | 6.61 | −0.48 | 4.41 | 5.46 | 5.99 |
+| 7–8 | 9.96 | 9.28 | −0.68 | 5.66 | 7.40 | 8.22 |
+| 8–9 | 12.23 | 11.84 | −0.39 | 7.40 | 9.09 | 9.99 |
+| 9–10 | 17.55 | 17.22 | −0.33 | 10.63 | 12.40 | 13.59 |
+
+Area wetter than 0.1 ft, whole domain: B24 2,037 ac, F 2,116 ac (+4%), A 1,893, D 1,931, E 1,936. F's flood run took 61 min (87 with the maps) against 914 min for B24, which ran on an earlier build; volume error 12 m³ of 1.37 million m³.
+
+**QA notes (engineering):**
+- B24 is the reference for Soukup EAP timing. F is 2–7% early on the 5–10 mi plain, on the safe side for warning time; A, D and E are 23–39% early at 9–10 mi.
+- One site. FV1 at 4 m against 2 m is not checked on another dam, and cells coarser than 4 m were not run.
+- The fast-flow check (Runner 3.106.0) is calibrated on this site and synthetic ravines only. How often it fires on ordinary dams is unknown, which is why `steep_fv1` (3.112.0) is off by default.
+
 ## Soukup Boann round 3: FV2/DG2 friction fix, ACC CFL 0.6, sub-grid arrival (added 2026-11-29)
 
 Source: `/workspace/soukup_round3_20261129/grok-round3.md` (Grok Bot, 2026-11-29; kit times in CST). Compared real Boann on CPU, main `7b95425` (Boann 6.13.0, #549) vs the fix branch later released as Boann 7.0.0 in **#550** (merged 9:29 AM MST as `91051773`). Arrival is the earliest 0.1 ft in the cross-section. The CPU build reproduced the Mac M2 Pro baseline to 3 decimals on the 8 m strip (mile 5: FV1 / FV2-main 2.039 / 2.237 h; mile 10: 4.119 / 4.776 h).
