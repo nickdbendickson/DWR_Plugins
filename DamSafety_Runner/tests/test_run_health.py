@@ -86,7 +86,7 @@ def run_health_v31090_anuga_volume_balance():
 
 @test
 def run_health_v31090_edge_depth():
-    """3.109.0: the deepest water on the model edge (last LISFLOOD-FP pass, ANUGA) against the
+    """3.109.0: the deepest water on the model edge (last flood model pass, ANUGA) against the
     edge tolerance (settings edge_tolerance_ft, 1 ft by default) is a warn-level submittal flag."""
     runs = [{"dem_coverage": 1.0, "stats": {"max_volume_error_pct": 0.01},
              "edge_max_depth_ft": {"N": 0.1, "S": 0.4, "E": 0.0, "W": 0.2}}]
@@ -96,7 +96,7 @@ def run_health_v31090_edge_depth():
     h = rh.assess(_rep(lisflood_runs=runs))
     assert _st(h, "edge depth") == "warn" and h["flags"] == ["edge depth"] and h["status"] == "warn"
     b = rh.banner_lines(h)
-    assert b[0].startswith("> **CHECK BEFORE ANY SUBMITTAL.**") and "LISFLOOD-FP 2.50 ft" in b[-1]
+    assert b[0].startswith("> **CHECK BEFORE ANY SUBMITTAL.**") and "flood model 2.50 ft" in b[-1]
     h = rh.assess(_rep(lisflood_runs=runs, settings={"edge_tolerance_ft": 3.0}))
     assert _st(h, "edge depth") == "pass"
     runs[0]["edge_max_depth_ft"]["S"] = 0.4

@@ -17,7 +17,7 @@ Checks (each skipped when the report does not carry what it needs):
   volume balance  (3.109.0) ANUGA's water in the domain at the end over what was supplied (start
                 water + hydrograph): fail over 1.02 (the mesh made water: DWR-3034 1.51x, an edge
                 leak 4.15x), warn over 1.005 (anuga_model.VOLUME_CHECK_LIMIT).
-  edge depth    (3.109.0) the deepest water on the model edge, last LISFLOOD-FP pass and ANUGA,
+  edge depth    (3.109.0) the deepest water on the model edge, last flood model pass and ANUGA,
                 against the run's edge tolerance (default 1 ft): warn over it (the extent may
                 be limited by the model's edge).
 The overall status is the worst check. `flags` lists the checks a reviewer must clear before the
@@ -58,13 +58,14 @@ def anuga_volume_ratio(rep):
 
 
 def edge_depths_ft(rep):
-    """{"LISFLOOD-FP": ft, "ANUGA": ft}: the deepest water on the model edge of the last pass of
-    each (missing when the report does not carry it)."""
+    """{"flood model": ft, "ANUGA": ft}: the deepest water on the model edge of the last flood
+    model pass (LISFLOOD-FP, Boann or the built-in engine: not named, so a built-in run's report
+    never says LISFLOOD-FP) and of ANUGA (missing when the report does not carry it)."""
     out = {}
     last = _last_run(rep)
     ed = [v for v in (last.get("edge_max_depth_ft") or {}).values() if _num(v) is not None]
     if ed:
-        out["LISFLOOD-FP"] = max(ed)
+        out["flood model"] = max(ed)
     runs = rep.get("anuga_runs") or []
     if runs and isinstance(runs[-1], dict):
         e = _num((runs[-1].get("stats") or {}).get("max_edge_depth_ft"))
