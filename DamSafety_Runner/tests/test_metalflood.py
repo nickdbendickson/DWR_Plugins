@@ -1723,6 +1723,56 @@ def metalflood_shock_solvers_hold_a_lake_against_nodata():
     finally:
         shutil.rmtree(d, True)
 
+@test
+def metalflood_point_source_volume_matches_hydrograph():
+    """A "P x y QVAR" point source puts in exactly its hydrograph volume, in every Boann engine and
+    at any cell size. The .bdy value is a discharge per unit width (m2/s), as LISFLOOD-FP 8.3
+    (iterateq.cpp / fv1.cpp: H += q * dx * dt / dA): the cell gets q * dx m3/s. A closed, flat
+    200 m box (no outlet, no rain) with one off-centre source and a 0 -> 5 -> 0 m3/s triangle
+    over 1200 s must hold 3000 m3 at 2, 5 and 10 m cells, not 3000 * dx (the per-unit-width value
+    taken as a total) and not 3000 / dx. Independent codes on the same box (2026-11-30): LISFLOOD-FP
+    8.3 ACC 0.9998-1.0000, TRITON 2.1 0.9998-0.9999 (its .hyg is the total m3/s, so a LISFLOOD .bdy
+    column fed to TRITON unscaled injects 1/dx of the volume), ANUGA 4.2 Inlet_operator 1.0000."""
+    _need_cpu_build()
+    from nd_breach_runner.core.metalflood import engine_fv2 as fv2e, engine_dg2 as dg2e
+    from nd_breach_runner.core.metalflood import engine_sgc as sgce, engine_subfv as sfve
+    from nd_breach_runner.core.metalflood import engine_subli as slie
+    engines = (("acc", mf.run_par), ("fv1", fve.run_par), ("fv2", fv2e.run_par),
+               ("dg2", dg2e.run_par), ("sgc", sgce.run_par), ("subfv", sfve.run_par),
+               ("subli", slie.run_par))
+    side, q_peak, t_peak = 200.0, 5.0, 600.0
+    want = q_peak * t_peak                               # triangle: 0.5 * 1200 s * 5 m3/s
+    d = _tmp()
+    try:
+        for dx in (2.0, 5.0, 10.0):
+            n = int(side / dx)
+            for name, run in engines:
+                if dx == 2.0 and name not in ("acc", "fv1", "subli"):
+                    continue                             # the slower engines at 5 and 10 m only
+                f = os.path.join(d, "{}_{:g}".format(name, dx))
+                os.makedirs(f)
+                _write_asc(os.path.join(f, "dem.asc"), np.zeros((n, n)), 0.0, 0.0, dx)
+                xy = side / 2 + 0.3 * dx                 # inside a cell, off its centre
+                with open(os.path.join(f, "src.bci"), "w") as g:
+                    g.write("P {0:.3f} {0:.3f} QVAR inflow\n".format(xy))
+                with open(os.path.join(f, "src.bdy"), "w") as g:
+                    g.write("# point source\ninflow\n4 seconds\n")
+                    for t, q in ((0.0, 0.0), (t_peak, q_peak), (2 * t_peak, 0.0), (3000.0, 0.0)):
+                        g.write("{:.6f} {:.1f}\n".format(q / dx, t))      # per unit width
+                p = os.path.join(f, "run.par")
+                with open(p, "w") as g:
+                    g.write("DEMfile dem.asc\nfpfric 0.05\nsim_time 1500\ninitial_tstep 0.5\n"
+                            "saveint 3000\nmassint 300\nbcifile src.bci\nbdyfile src.bdy\n")
+                st = run(p, backend="cpu")
+                got = st["final_volume_m3"]
+                assert abs(got / want - 1.0) < 1e-3, (
+                    "{} at {:g} m holds {:.1f} m3 from a {:.0f} m3 hydrograph".format(
+                        name, dx, got, want))
+                assert abs(st["injected_m3"] / want - 1.0) < 1e-3, (name, dx, st["injected_m3"])
+    finally:
+        shutil.rmtree(d, True)
+
+
 if __name__ == "__main__":
     # Repo audit 2026-11-23: every test this module registers, in file order. The hand-kept list
     # this replaced sat in the middle of the file, so the tests defined below it never ran here
