@@ -875,6 +875,16 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             "reservoir is a LiDAR water surface (Off = the DEM as it is; Auto = only when the "
             "DEM's pool holds far less than the storage curve; the source DEM is never changed)",
             list(reservoir_carve.LABELS), defaultValue=0, optional=True)))
+        from .core import reservoir_bed                                     # 3.113.0
+        self.addParameter(set_advanced(QgsProcessingParameterEnum(
+            "RESERVOIR_BED", "Reservoir bed under the water (Bowl = the 3.10.20 carve; Valley = "
+            "a thalweg from the inflow channel down to the dam invert and spline sections from "
+            "the banks, scaled to the storage curve at the top of dam; Valley turns the carve on)",
+            list(reservoir_bed.METHOD_LABELS), defaultValue=0, optional=True)))
+        self._file("RESERVOIR_WATER", "LiDAR water (ASPRS class 9) for the reservoir shoreline: "
+                   "Finder's water_count raster or water polygons (empty = "
+                   "NDBREACH_RESERVOIR_WATER, else the DEM's flat water sheet)",
+                   optional=True, advanced=True)
         # v3.10.27 (#91): reporting only - masked cells stay in the model
         self._file("WATER_MASK", "Water-body mask for the run report only (polygons of existing "
                    "lakes and ponds; the report gives the area and velocity figures with and "
@@ -1377,6 +1387,15 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             from .core import reservoir_carve
             st.reservoir_carve = reservoir_carve.normalize(
                 int(self.parameterAsEnum(parameters, "RESERVOIR_CARVE", context)))
+        if self.parameterDefinition("RESERVOIR_BED") is not None and \
+                parameters.get("RESERVOIR_BED") not in (None, ""):            # 3.113.0
+            from .core import reservoir_bed
+            st.reservoir_bed = reservoir_bed.normalize_method(
+                int(self.parameterAsEnum(parameters, "RESERVOIR_BED", context)))
+        if self.parameterDefinition("RESERVOIR_WATER") is not None and \
+                parameters.get("RESERVOIR_WATER") not in (None, ""):
+            st.reservoir_water = self.parameterAsFile(parameters, "RESERVOIR_WATER",
+                                                      context) or None
         if (self.parameterDefinition("HECRAS_GMSH") is not None and parameters.get(
                 "HECRAS_GMSH") not in (None, "") and self.parameterAsBool(
                 parameters, "HECRAS_GMSH", context)):                       # v3.10.22
