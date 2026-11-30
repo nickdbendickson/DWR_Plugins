@@ -180,6 +180,53 @@ def acc_default_cfl(exe):
     """The CFL an ACC-family run of `exe` takes when the .par names none: ACC_CFL, except the
     built-in numpy engine, which has its own fixed step (and ignores cfl)."""
     return DEFAULT_CFL if is_builtin(exe) else ACC_CFL
+# 3.106.0: fast-flow check on a finished ACC-family run. ACC (local inertial) leaves out momentum
+# advection, so where the flow runs fast through a steep, winding channel it does not bank water up
+# at bends and below drops: it holds less water in the channel and sends the flood on early. Soukup
+# Dam (DWR 2653, 2 m lidar ravine, 6 h): ACC stored 17 % less water and wetted 18 % less ground than
+# FV1, DG2 and FV2 (which agree to about 1 %), and arrived 1-4 h early on the plain downstream.
+# The check looks at the main flow path - the FAST_FLOW_TOP_PCT % of wet cells (peak depth >=
+# FAST_FLOW_MIN_DEPTH_M) with the largest peak unit discharge (peak speed x peak depth) - and the
+# share of them whose peak Froude number (peak speed / sqrt(g x peak depth)) is FAST_FLOW_FROUDE or
+# more. Calibration: a synthetic steep winding ravine (4 m and 8 m, ACC 0.4 h early by mile 5) gives
+# 59-96 %; a straight 1 % / 0.25 % strip, where ACC matches FV1, gives 0-14 % even with 20 cm bed
+# roughness. Over FAST_FLOW_SHARE the run is flagged (a warning; nothing is rerun).
+FAST_FLOW_TOP_PCT = 2.0
+FAST_FLOW_MIN_DEPTH_M = 0.3
+FAST_FLOW_FROUDE = 0.8
+FAST_FLOW_SHARE = 0.25
+FAST_FLOW_MIN_CELLS = 50
+
+
+def fast_flow_check(depth_m, speed_ms):
+    """The ACC fast-flow measure of a run's peak depth (m) and peak speed (m/s) grids: {"share",
+    "cells", "median_froude", "flagged"}, or None when too few cells are wet to judge."""
+    h = np.asarray(depth_m, dtype=np.float64)
+    v = np.asarray(speed_ms, dtype=np.float64)
+    ok = np.isfinite(h) & np.isfinite(v) & (h >= FAST_FLOW_MIN_DEPTH_M)
+    if ok.sum() < FAST_FLOW_MIN_CELLS * 100.0 / FAST_FLOW_TOP_PCT:
+        return None
+    q = np.where(ok, v * h, -1.0)
+    cut = np.percentile(q[ok], 100.0 - FAST_FLOW_TOP_PCT)
+    top = ok & (q >= cut)
+    if top.sum() < FAST_FLOW_MIN_CELLS:
+        return None
+    fr = v[top] / np.sqrt(9.81 * h[top])
+    share = float(np.mean(fr >= FAST_FLOW_FROUDE))
+    return {"share": round(share, 3), "cells": int(top.sum()),
+            "median_froude": round(float(np.median(fr)), 2), "flagged": share > FAST_FLOW_SHARE}
+
+
+def fast_flow_warning(info):
+    """The report line for a flagged fast-flow check."""
+    return ("ACC fast-flow check: {:.0f} % of the main flow path peaks at a Froude number of {:g} "
+            "or more (median {:.2f}). ACC (local inertial) leaves out momentum advection, so in "
+            "fast, steep, winding reaches it holds too little water in the channel and the flood "
+            "arrives early downstream (Soukup Dam: 17 % less water held in the ravine, 1-4 h early "
+            "on the plain). Depth class is usually close; for arrival times (EAP) rerun with FV1 or "
+            "DG2.".format(100.0 * info["share"], FAST_FLOW_FROUDE, info["median_froude"]))
+
+
 STABILITY_KIND_MASS = "mass_balance"
 STABILITY_KIND_CHECKER = "checkerboard"
 

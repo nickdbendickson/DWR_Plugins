@@ -4182,6 +4182,24 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if vmsg not in warnings:
             warnings.append(vmsg)
             log(vmsg)
+    # 3.106.0: ACC fast-flow check (lisflood.fast_flow_check): an ACC-family run whose main flow
+    # path runs at a high Froude number holds too little water there and arrives early downstream
+    if (not no_velocity and final_env is lf_env
+            and getattr(st, "lisflood_solver", lfmod.SOLVER_ACC) == lfmod.SOLVER_ACC
+            and not lfmod.is_gpu_shock(st.lisflood_exe)):
+        try:
+            ff = lfmod.fast_flow_check(getattr(final_env.depth, "data", final_env.depth),
+                                       getattr(final_env.velocity, "data", final_env.velocity))
+        except (ValueError, TypeError) as e:
+            ff = None
+            log("ACC fast-flow check skipped: {}".format(e))
+        if ff is not None:
+            report["acc_fast_flow"] = ff
+            if ff["flagged"]:
+                fmsg = lfmod.fast_flow_warning(ff)
+                if fmsg not in warnings:
+                    warnings.append(fmsg)
+                    log(fmsg)
     if getattr(st, "refine_near", False):
         from . import refine as refmod
         decision = refmod.decide(st, final_model, st.receptors, st.structures, dam_xy)
