@@ -6,6 +6,7 @@ areas ~1.5x at ND latitudes).
 """
 import os
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -14,6 +15,24 @@ EXPORT_URL = ("https://elevation.nationalmap.gov/arcgis/rest/services/"
 MAX_PX = 8000          # service maxImageWidth / maxImageHeight
 TARGET_EPSG = 5070
 SPLIT_MIN_PX = 1000    # a failed tile this large is asked for as four quarters
+#: 0.66.0 (installer test 2026-11-30, Absaraka on a Mac): seconds to wait before each retry of a tile. The service
+#: answered HTTP 502 for longer than the old three tries over about 12 s, and step 7 failed the dam. Now a busy or
+#: failing service (5xx, 429, a failed name lookup, a timeout, a dropped connection, an answer that is not a TIFF) is tried 5 times over
+#: about 2.5 minutes. A request the service refuses as such (any other 4xx) is not retried.
+RETRY_WAITS = (5, 15, 45, 90)
+#: The shorter waits for each quarter of a tile that failed (fetch_3dep): the whole tile already waited.
+QUARTER_WAITS = (5, 15, 45)
+
+
+def _sleep(secs):
+    time.sleep(secs)    # looked up at each call, so a test's time.sleep stand-in is used
+
+
+def _retryable(err):
+    """False for an HTTP answer that says the request itself is wrong (4xx other than 408 and 429)."""
+    if isinstance(err, urllib.error.HTTPError):
+        return err.code >= 500 or err.code in (408, 429)
+    return True
 
 
 def _quarters(extent):
@@ -47,8 +66,11 @@ def tile_extents(xmin, ymin, xmax, ymax, cell, max_px=None):
         x += step
 
 
-def fetch_3dep_tile(extent, cell, out_path, retries=3, timeout=120):
-    """Download one GeoTIFF tile (float32, metres) in EPSG:5070."""
+def fetch_3dep_tile(extent, cell, out_path, retries=None, timeout=120, waits=None, log=None):
+    """Download one GeoTIFF tile (float32, metres) in EPSG:5070.
+
+    A busy or failing service is tried again after each of `waits` seconds (default RETRY_WAITS);
+    `retries`, when given, is the number of tries in all (the old argument)."""
     xmin, ymin, xmax, ymax = extent
     w = int(round((xmax - xmin) / cell))
     h = int(round((ymax - ymin) / cell))
@@ -61,8 +83,11 @@ def fetch_3dep_tile(extent, cell, out_path, retries=3, timeout=120):
         "size": f"{w},{h}", "interpolation": "RSP_BilinearInterpolation",
     }
     url = EXPORT_URL + "?" + urllib.parse.urlencode(params)
+    waits = tuple(RETRY_WAITS if waits is None else waits)
+    if retries is not None:
+        waits = (waits + (waits[-1:] or (5,)) * retries)[:max(int(retries) - 1, 0)]
     last = None
-    for attempt in range(retries):
+    for attempt in range(len(waits) + 1):
         try:
             with urllib.request.urlopen(url, timeout=timeout) as r:
                 data = r.read()
@@ -73,7 +98,12 @@ def fetch_3dep_tile(extent, cell, out_path, retries=3, timeout=120):
             return out_path
         except Exception as e:  # noqa: BLE001
             last = e
-            time.sleep(2 * (attempt + 1))
+            if attempt >= len(waits) or not _retryable(e):
+                break
+            if log:
+                log("3DEP did not answer ({}); trying again in {} s (try {} of {})".format(
+                    e, waits[attempt], attempt + 2, len(waits) + 1))
+            _sleep(waits[attempt])
     raise IOError(f"3DEP request failed: {last}")
 
 
@@ -89,7 +119,7 @@ def fetch_3dep(extent, cell, out_dir, stem, max_px=None, log=None, progress=None
             log("3DEP tile {} of {} for {}".format(i + 1, len(tiles), stem))
         p = os.path.join(out_dir, f"{stem}_t{i}.tif")
         try:
-            paths.append(fetch_3dep_tile(ext, cell, p))
+            paths.append(fetch_3dep_tile(ext, cell, p, log=log))
         except IOError as err:
             w = int(round((ext[2] - ext[0]) / cell))
             h = int(round((ext[3] - ext[1]) / cell))
@@ -99,7 +129,7 @@ def fetch_3dep(extent, cell, out_dir, stem, max_px=None, log=None, progress=None
                 log("3DEP tile {} failed ({}); requesting four quarters".format(i + 1, err))
             for q, qext in enumerate(_quarters(ext)):
                 qp = os.path.join(out_dir, "{}_t{}q{}.tif".format(stem, i, q))
-                paths.append(fetch_3dep_tile(qext, cell, qp))
+                paths.append(fetch_3dep_tile(qext, cell, qp, waits=QUARTER_WAITS, log=log))
     return paths
 
 

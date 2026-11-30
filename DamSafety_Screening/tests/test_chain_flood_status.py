@@ -28,8 +28,10 @@ try:
     sim_layer(w, ["ok", "FAILED", "triage"])
     msg = wf.flood_problem(w)
     assert "1 of 3" in msg and "DWR-1" in msg, msg
+    assert wf.failed_floods(w) == ["DWR-1"]
     sim_layer(w, ["triage", "noflood"])
     assert "flooded none" in wf.flood_problem(w)
+    assert wf.failed_floods(w) == []                                        # left out on purpose: not re-run
     with open(wf.path(w, "7", "OUT"), "w") as fh:                           # not a GeoPackage
         fh.write("x")
     assert wf.sim_status_counts(w) is None and wf.flood_problem(w) == ""
@@ -63,10 +65,25 @@ try:
     ch = wf.Chain(w2, lambda: own, (), start)
     ch.begin()
     assert not ch.ok and "8" in ch.ran and "1 of 2" in ch.result and "DWR-1" in ch.result, (ch.ran, ch.result)
-    # nothing left to run, but the old step 7 layer still has a failure: not OK either
+    # 0.66.0: the old step 7 layer still has a failure, so step 7 is out of date and runs again (the steps
+    # after it are planned too; they run when step 7's new layer changes their inputs, by the manifests,
+    # which these stand-in outputs do not have); it fails again here, so the chain is not OK either
+    rows = {k: (st, note) for k, _t, st, note in wf.statuses(w2, own)}
+    assert rows["7"][0] == "stale" and "DWR-1" in rows["7"][1], rows["7"]
+    assert "7" in wf.chain_plan(w2, own) and "8" in wf.chain_plan(w2, own), wf.chain_plan(w2, own)
     ch = wf.Chain(w2, lambda: own, (), start)
     ch.begin()
-    assert not ch.ok and ch.ran == [] and "failed or was skipped" in ch.result, ch.result
+    assert not ch.ok and ch.ran[0] == "7" and "failed or was skipped" in ch.result, (ch.ran, ch.result)
+    # this time every dam floods: the chain re-runs step 7 and the steps after it, and ends OK
+    statuses["v"] = ["ok", "cached"]
+    ch = wf.Chain(w2, lambda: own, (), start)
+    ch.begin()
+    assert ch.ok and ch.ran[0] == "7", (ch.ran, ch.result)
+    assert wf.failed_floods(w2) == [] and "7" not in wf.chain_plan(w2, own)
+    # and the next chain has nothing to run
+    ch = wf.Chain(w2, lambda: own, (), start)
+    ch.begin()
+    assert ch.ok and ch.ran == [], (ch.ran, ch.result)
 
     # every dam left out: the chain stops right after step 7
     w2 = os.path.join(base, "w3")
@@ -75,6 +92,8 @@ try:
     ch = wf.Chain(w2, lambda: own, (), start)
     ch.begin()
     assert not ch.ok and ch.ran[-1] == "7" and "flooded none" in ch.result, (ch.ran, ch.result)
+    rows = {k: st for k, _t, st, _n in wf.statuses(w2, own)}
+    assert rows["7"] == "done", rows["7"]                                  # nothing failed: not out of date
     print("OK")
 finally:
     shutil.rmtree(base, ignore_errors=True)

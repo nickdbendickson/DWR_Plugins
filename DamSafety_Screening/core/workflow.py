@@ -416,7 +416,12 @@ def statuses(work, settings):
         if done:
             changed = changed_inputs(work, key)
             moved = results_moved(work, key)
-            if moved:
+            failed = failed_floods(work) if key == "7" else []
+            if failed:
+                state = "stale"
+                notes.insert(0, "the flood failed for {} dam(s) ({}{}): run it again".format(
+                    len(failed), ", ".join(failed[:6]), " ..." if len(failed) > 6 else ""))
+            elif moved:
                 state = "stale"
                 notes.insert(0, moved)
             elif changed is not None:                            # 0.11: by content (manifest)
@@ -1346,6 +1351,19 @@ def sim_status_counts(work):
         con.close()
 
 
+def _not_flooded(counts):
+    """{sim_status: [dam ids]} of the dams step 7 failed or skipped by mistake (not left out on purpose)."""
+    return {k: v for k, v in (counts or {}).items() if k not in SIM_FLOODED + SIM_LEFT_OUT}
+
+
+def failed_floods(work):
+    """Sorted ids of the dams whose flood failed in step 7's layer ([] when none, or no readable layer).
+    0.66.0 (installer test 2026-11-30): such a step 7 shows out of date, so a run in order runs it again
+    (its flooded dams come back from their cached results); before, the layer on disk made step 7 count
+    as done and the chain ended with the same failure every time."""
+    return sorted(i for v in _not_flooded(sim_status_counts(work)).values() for i in v)
+
+
 def flood_problem(work):
     """'' when step 7 flooded every dam it was meant to; else what went wrong. 0.20.4 (install
     test 2026-11-18): the chain said OK when step 7 failed for dams (or skipped them for a missing
@@ -1355,7 +1373,7 @@ def flood_problem(work):
         return ""
     total = sum(len(v) for v in counts.values())
     flooded = sum(len(counts.get(k, ())) for k in SIM_FLOODED)
-    bad = {k: v for k, v in counts.items() if k not in SIM_FLOODED + SIM_LEFT_OUT}
+    bad = _not_flooded(counts)
     nbad = sum(len(v) for v in bad.values())
     if nbad:
         ids = sorted(i for v in bad.values() for i in v)
