@@ -293,7 +293,8 @@ Runner* menu.
   envelope rasters and a "does the spread change the answer" flag.
 - *Probabilistic (Monte Carlo) run*: Latin-hypercube draws of width, time, Manning's n and
   method; percentile and probability-of-flooding rasters; resumable; optionally each run's
-  rasters for ND Dam Hazard's class probability.
+  rasters for ND Dam Hazard's class probability; EAP uncertainty bands (P10 / P50 / P90
+  depth, extent, arrival and class, with an FV1 check of the arrival times).
 - *Cascade failure of dams in a chain*.
 - *Estimate the run time*, *Breach hydrograph only*.
 - *Rainfall to PMF inflow hydrograph*: your storm depth and distribution, SCS curve number or
@@ -643,6 +644,22 @@ by unit tests on synthetic grids and by runs of the workflow with the LISFLOOD-F
   storage and dam point parameters are now optional for this reason; a run without them and
   without a dam.json that has them stops with a message. Sensitivity cases and Monte Carlo
   runs do not write dam.json.
+- **EAP uncertainty bands** (*Probabilistic (Monte Carlo) run*, on by default, 3.110.0). Three
+  EAP-ready flood maps from the spread over the runs: **P10** (10th percentile depth and
+  velocity, 90th percentile arrival), **P50** and **P90** (90th percentile depth with the 10th
+  percentile, early, arrival: the conservative band for an EAP). Each is a cell-by-cell
+  percentile, not one physical run. `Probabilistic/EAP_Bands/<band>/` holds `Depth (Max).tif`,
+  `Velocity (Max).tif`, `Arrival Time.tif` (ND Dam Hazard classifies the folder) and
+  `band.json`; `Probabilistic/EAP_Uncertainty_Bands.csv` gives per band the extent, acres over
+  1 and 3 ft, structures, road and rail, the first and median arrival at a flooded structure
+  and the hazard class (with *Classify*); `EAP_Uncertainty_Bands.gpkg` (and GeoJSON in
+  `EAP_Bands/`) holds the band extents and arrival zones. **Arrival FV1-confirmed**: yes when
+  the study ran Boann FV1, FV2 or DG2 (or LISFLOOD-FP FV2 / MWDG2). ACC-family schemes leave
+  out momentum advection and arrive early on steep, winding reaches (Soukup Dam), so for an
+  ACC-family study the *FV1 check* (on by default) adds one Boann FV1 run of the central
+  breach at the study's model cell and compares its arrival with the P50 band cell by cell
+  (confirmed when 80 % of the cells agree within 0.25 h or 15 %); `Arrival FV1 check (hr).tif`
+  and `Arrival FV1 minus P50 (hr).tif` show where they differ.
 - **Per-run rasters for the class probability** (*Probabilistic (Monte Carlo) run*, option
   *Write each run's rasters for the class probability*, off by default). Every finished run
   also gets `Probabilistic/Runs/run_NNN/` with `Depth (Max).tif` (ft), `Velocity (Max).tif`
