@@ -57,8 +57,10 @@ def metalflood_cpu_build_matches_builtin_engine():
     _need_cpu_build()
     d = _tmp()
     try:
-        a = valley_deck(os.path.join(d, "a"), pond=False, extra=["1Dfriction"])
-        b = valley_deck(os.path.join(d, "b"), pond=False, extra=["1Dfriction"])
+        # Boann 8.0.0 runs at CFL 0.6 unless the deck names one; the built-in engine is
+        # LISFLOOD-FP's 0.7 and ignores the keyword, so the pair names 0.7
+        a = valley_deck(os.path.join(d, "a"), pond=False, extra=["1Dfriction", "cfl 0.7"])
+        b = valley_deck(os.path.join(d, "b"), pond=False, extra=["1Dfriction", "cfl 0.7"])
         sa = bl.run_par(a)
         sb = mf.run_par(b, backend="cpu")
         assert sb["backend"] == "cpu"
@@ -132,14 +134,15 @@ def metalflood_reads_lisflood_acc_options():
         deck = mfe.Deck(valley_deck(d, extra=["theta 0.7", "cfl 0.5"]))
         assert (deck.theta, deck.cfl, deck.fric2d) == (0.7, 0.5, True)
         deck = mfe.Deck(valley_deck(d, extra=["1Dfriction"]))
-        assert (deck.theta, deck.cfl, deck.fric2d) == (1.0, mfe.ALPHA, False)
+        assert (deck.theta, deck.cfl, deck.fric2d) == (1.0, mfe.ACC_CFL, False)
         bad = valley_deck(d, extra=["theta 1.5"])
         try:
             mfe.Deck(bad)
             assert False, "theta 1.5 accepted"
         except mf.EngineError:
             pass
-        s1 = mf.run_par(valley_deck(os.path.join(d, "a"), sim_s=1800.0), backend="cpu")
+        s1 = mf.run_par(valley_deck(os.path.join(d, "a"), sim_s=1800.0, extra=["cfl 0.7"]),
+                        backend="cpu")
         s2 = mf.run_par(valley_deck(os.path.join(d, "b"), sim_s=1800.0, extra=["cfl 0.5"]),
                         backend="cpu")
         assert s2["steps"] > 1.3 * s1["steps"], (s1["steps"], s2["steps"])
@@ -324,7 +327,7 @@ def metalflood_diagnostic_cases_match_serial_oracle():
             hc = _res(os.path.join(d, name + "c"), "max")
             return so, sc, ho, hc
 
-        one_d = ["1Dfriction"]
+        one_d = ["1Dfriction", "cfl 0.7"]        # the oracle's LISFLOOD-FP CFL (Boann 8.0.0: 0.6)
         so, sc, ho, hc = pair("still", lambda f: level_pool_lake(
             f, n=24, sim_s=300.0, free="", inflow_cms=0.0, h0=1.25, extra=one_d))
         assert np.abs(ho - hc).max() <= 0.001, np.abs(ho - hc).max()
@@ -1302,7 +1305,7 @@ def metalflood_sgc_matches_the_float64_reference():
         r = sgr.SGCRef(z, w, D, 0.035, 0.06, dx)
         r.set_h(np.where(w > 0, -D, 0.0))
         srcarr = np.zeros((ny, nx)); srcarr[8, 0] = q
-        r.run(srcarr, T=T, dt0=1.0, cfl=bl.ALPHA)
+        r.run(srcarr, T=T, dt0=1.0, cfl=mfe.ACC_CFL)
         diff = np.abs(hk - r.h).max()
         assert diff < 5e-3, "engine vs reference max |dh| = {:.3e} m".format(diff)
     finally:
@@ -1373,7 +1376,7 @@ def metalflood_sgc_free_edge_drains_and_matches_reference():
         r = sgr.SGCRef(z, w, D, 0.035, 0.06, dx, free_mask=sgr.FREE_E)
         r.set_h(np.where(w > 0, -D, 0.0))
         srcarr = np.zeros((ny, nx)); srcarr[6, 0] = q
-        r.run(srcarr, T=T, dt0=1.0, cfl=bl.ALPHA)
+        r.run(srcarr, T=T, dt0=1.0, cfl=mfe.ACC_CFL)
         diff = np.abs(hk - r.h).max()
         assert diff < 1e-2, "engine vs reference (FREE edge) max |dh| = {:.3e} m".format(diff)
     finally:

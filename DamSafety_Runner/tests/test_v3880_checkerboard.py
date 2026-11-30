@@ -188,12 +188,25 @@ def _marker(folder):
     return os.path.join(folder, "_breach_model", "lisflood", "stable_settings.json")
 
 
+# Runner 3.105.0 (Boann 8.0.0): with no CFL of the user's, an ACC run of LISFLOOD-FP's own exe
+# gets "cfl 0.6" (lisflood.ACC_CFL) in its .par; the checkerboard re-run still goes to 0.5.
+@test
+def v3105_acc_default_cfl_is_0_6_for_every_local_inertial_engine():
+    from nd_breach_runner.core import lisflood as lf
+    from nd_breach_runner.core.metalflood import engine as mfe
+    assert lf.ACC_CFL == mfe.ACC_CFL == 0.6 and lf.DEFAULT_CFL == 0.7
+    assert lf.acc_default_cfl(lf.BUILTIN_EXE) == 0.7
+    for exe in ("/x/lisflood", lf.GPU_EXE, lf.GPU_SGC_EXE, lf.GPU_SUBLI_EXE):
+        assert lf.acc_default_cfl(exe) == 0.6, exe
+    assert lf.checker_cfl() == 0.5 < lf.ACC_CFL
+
+
 @test
 def v3880_a_sound_run_is_not_changed():
     d = _tmp()
     try:
         r, calls = _run(d, _settings(max_iterations=2), rough_pct=0.0)
-        assert calls and all(c[1:] == (1.0, None) for c in calls), calls
+        assert calls and all(c[1:] == (1.0, 0.6) for c in calls), calls
         assert "lisflood_stability" not in r and "lisflood_checkerboard" not in r
         assert not any("checkerboard" in w for w in r["warnings"])
         assert not os.path.exists(_marker(d))
@@ -208,7 +221,7 @@ def v3880_a_checkerboarded_run_is_run_again_with_cfl_only():
     try:
         r, calls = _run(d, _settings(max_iterations=3), long_flood=True)
         # the first run, then the same run again with CFL 0.5 and theta untouched
-        assert calls[0][1:] == (1.0, None) and calls[1][1:] == (1.0, 0.5), calls[:2]
+        assert calls[0][1:] == (1.0, 0.6) and calls[1][1:] == (1.0, 0.5), calls[:2]
         assert calls[0][0] == calls[1][0] == "lisflood"
         # every later run of the dam keeps it (the extended domain: no second default run)
         assert len(calls) >= 3 and all(c[1:] == (1.0, 0.5) for c in calls[1:]), calls
@@ -236,7 +249,7 @@ def v3880_the_users_theta_is_kept_and_a_small_cfl_is_not_raised():
     try:
         st = _settings(max_iterations=1, user_theta=0.9)
         r, calls = _run(d, st)
-        assert calls == [("lisflood", 0.9, None), ("lisflood", 0.9, 0.5)], calls
+        assert calls == [("lisflood", 0.9, 0.6), ("lisflood", 0.9, 0.5)], calls
     finally:
         shutil.rmtree(d, ignore_errors=True)
     d = _tmp()
@@ -255,7 +268,7 @@ def v3880_no_rerun_where_it_cannot_help_but_the_run_is_flagged():
     d = _tmp()
     try:
         r, calls = _run(d, _settings(max_iterations=1, lisflood_stability_retry=False))
-        assert calls == [("lisflood", 1.0, None)], calls
+        assert calls == [("lisflood", 1.0, 0.6)], calls
         assert "lisflood_stability" not in r
         assert r["lisflood_checkerboard"] == {"run": "lisflood", "pct": 2.0, "cells": 1000}
         w = [x for x in r["warnings"] if "is a checkerboard" in x]
@@ -289,7 +302,7 @@ def v3880_still_rough_after_the_rerun_is_reported_not_hidden_and_never_loops():
     d = _tmp()
     try:
         r, calls = _run(d, _settings(max_iterations=1), rough_until_cfl=None)
-        assert calls == [("lisflood", 1.0, None), ("lisflood", 1.0, 0.5)], calls
+        assert calls == [("lisflood", 1.0, 0.6), ("lisflood", 1.0, 0.5)], calls
         ev = r["lisflood_stability"]["events"][0]
         assert ev["stable_checkerboard_pct"] == 2.0
         assert any("2.00% now" in x for x in r["warnings"])
@@ -303,7 +316,7 @@ def v3880_still_rough_after_the_rerun_is_reported_not_hidden_and_never_loops():
     try:
         r, calls = _run(d, _settings(max_iterations=3), rough_until_cfl=None, long_flood=True)
         assert len(calls) >= 3, calls
-        assert calls[0][1:] == (1.0, None) and all(c[1:] == (1.0, 0.5) for c in calls[1:])
+        assert calls[0][1:] == (1.0, 0.6) and all(c[1:] == (1.0, 0.5) for c in calls[1:])
         assert len(r["lisflood_stability"]["events"]) == 1
         assert sum("is a checkerboard" in x for x in r["warnings"]) == 1, r["warnings"]
     finally:
@@ -318,7 +331,7 @@ def v3880_a_lost_mass_balance_still_gets_the_full_stable_settings():
     d = _tmp()
     try:
         r, calls = _run(d, _settings(max_iterations=1), mass_bad_at=1)
-        assert calls == [("lisflood", 1.0, None), ("lisflood", 0.7, 0.5)], calls
+        assert calls == [("lisflood", 1.0, 0.6), ("lisflood", 0.7, 0.5)], calls
         ls = r["lisflood_stability"]
         assert ls["kind"] == lf.STABILITY_KIND_MASS and ls["theta"] == 0.7 and ls["cfl"] == 0.5
         assert any("lost its mass balance" in x for x in r["warnings"])
@@ -332,7 +345,7 @@ def v3880_a_lost_mass_balance_still_gets_the_full_stable_settings():
     d = _tmp()
     try:
         r, calls = _run(d, _settings(max_iterations=3), mass_bad_at=3, long_flood=True)
-        assert calls[:2] == [("lisflood", 1.0, None), ("lisflood", 1.0, 0.5)], calls
+        assert calls[:2] == [("lisflood", 1.0, 0.6), ("lisflood", 1.0, 0.5)], calls
         assert len(calls) >= 4 and calls[2][1:] == (1.0, 0.5) and calls[3][1:] == (0.7, 0.5), calls
         assert all(c[1:] == (0.7, 0.5) for c in calls[3:]), calls
         ls = r["lisflood_stability"]

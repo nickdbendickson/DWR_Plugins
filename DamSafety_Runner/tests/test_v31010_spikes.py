@@ -183,7 +183,7 @@ def v31010_a_run_with_a_spike_is_flagged_not_rerun():
     d = _tmp()
     try:
         r, calls = _run(d, _settings(max_iterations=1), spike_cells=1)
-        assert calls == [("lisflood", 1.0, None)], calls          # nothing run again
+        assert calls == [("lisflood", 1.0, 0.6)], calls           # nothing run again (3.105.0: CFL 0.6)
         assert "lisflood_stability" not in r and "lisflood_checkerboard" not in r
         assert r["lisflood_spikes"] == {"run": "lisflood", "cells": 1,
                                         "where_x_y_jump_ft": [[500.0, 12.5, 11.2]]}, r

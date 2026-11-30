@@ -167,7 +167,19 @@ CHECKER_RETRY_PCT = 0.05
 CHECKER_MIN_CELLS = 200
 CHECKER_MIN_ROUGH = 10
 CHECKER_CFL = STABLE_CFL
-DEFAULT_CFL = 0.7           # LISFLOOD-FP's own (and Boann ACC's) when the .par names none
+DEFAULT_CFL = 0.7           # LISFLOOD-FP's own when the .par names none
+# 3.105.0 (Boann 8.0.0): the Courant number of every local-inertial (ACC-family) run when the user
+# set none. Boann's ACC, SGC and sub-grid local-inertial engines default to it themselves
+# (engine.ACC_CFL); LISFLOOD-FP's own ACC exe gets "cfl 0.6" written into its .par. At 0.7 the ACC
+# step goes unstable at grid scale where the flow is fast (45 degree valley: 11-15 ft, 18-22 ft/s
+# spikes in LISFLOOD-FP 8.3 and Boann alike); 0.6 matches CFL 0.5 there for 1.5-14 % more steps.
+ACC_CFL = 0.6
+
+
+def acc_default_cfl(exe):
+    """The CFL an ACC-family run of `exe` takes when the .par names none: ACC_CFL, except the
+    built-in numpy engine, which has its own fixed step (and ignores cfl)."""
+    return DEFAULT_CFL if is_builtin(exe) else ACC_CFL
 STABILITY_KIND_MASS = "mass_balance"
 STABILITY_KIND_CHECKER = "checkerboard"
 

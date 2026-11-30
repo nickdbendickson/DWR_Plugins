@@ -121,8 +121,10 @@ def v3151_a_run_that_balances_is_not_changed():
     d = _tmp()
     try:
         r, calls = _run(d, _settings(max_iterations=2), bad_error_pct=0.1)
-        assert calls and all(c[1] == 1.0 and c[2] is None for c in calls), calls
-        assert all(not any(l.startswith(("theta", "cfl")) for l in c[3]) for c in calls)
+        assert calls and all(c[1] == 1.0 and c[2] == 0.6 for c in calls), calls
+        # 3.105.0: the .par names cfl 0.6 (the ACC default) and no theta
+        assert all(not any(l.startswith("theta") for l in c[3]) and "cfl 0.600" in c[3]
+                   for c in calls)
         assert "lisflood_stability" not in r
         assert not any("lost its mass balance" in w for w in r["warnings"])
         assert os.path.isdir(os.path.join(d, "_breach_model", "lisflood"))
@@ -138,7 +140,7 @@ def v3151_a_run_that_makes_water_is_run_again_with_stable_settings():
     try:
         r, calls = _run(d, _settings(max_iterations=2))
         # the first run, then the same run again with theta 0.7 / cfl 0.5
-        assert calls[0][1:3] == (1.0, None) and calls[1][1:3] == (0.7, 0.5), calls[:2]
+        assert calls[0][1:3] == (1.0, 0.6) and calls[1][1:3] == (0.7, 0.5), calls[:2]
         assert calls[0][0] == calls[1][0] == "lisflood"
         assert "theta 0.700" in calls[1][3] and "cfl 0.500" in calls[1][3]
         # every later run of the dam starts with them (no second default run)
