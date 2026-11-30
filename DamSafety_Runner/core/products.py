@@ -11,6 +11,8 @@ arrow - is a preview, written as `EAP Inundation Map (preview).svg` (up to 3.1.x
 `EAP Inundation Map.svg`, still read by the Word report) and by default only when ND Dam
 Hazard is not installed (setting "EAP map": EAP_CHOICES).
 """
+import collections
+import hashlib
 import html
 import json
 import math
@@ -18,7 +20,6 @@ import os
 
 import numpy as np
 
-from . import conditioning as cond
 from .units import FT, MILE, CFS, ARRIVAL_DEPTH_FT
 
 # v3.2.0: one EAP map - ND Dam Hazard's map book; this tool's SVG is a preview
@@ -86,8 +87,15 @@ def _trace_rings(mask):
     for r, c in zip(*np.nonzero(lf)):
         add((r + 1, c), (r, c))
     rings = []
+    # the next ring starts at the first corner (in the order the edges were added) that still has
+    # an edge out; next(iter(nxt)) found the same corner but walked every deleted slot each time
+    # (quadratic: minutes on a few million edges)
+    order = list(nxt)
+    k0 = 0
     while nxt:
-        start = next(iter(nxt))
+        while order[k0] not in nxt:
+            k0 += 1
+        start = order[k0]
         ring = [start]
         cur = start
         prev_dir = None
@@ -160,7 +168,82 @@ def _simplify_ring(pts, tol):
 
 def _area(ring):
     x, y = ring[:, 0], ring[:, 1]
-    return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+    # np.roll(v, -1) without its overhead (the same array, so the same sum)
+    yn = np.concatenate((y[1:], y[:1]))
+    xn = np.concatenate((x[1:], x[:1]))
+    return 0.5 * float(np.sum(x * yn - xn * y))
+
+
+def _point_in_ring(px, py, edges):
+    """conditioning.points_in_polygon for one point, the edges taken all at once: the same
+    even-odd ray cast with the same arithmetic per edge (edge i runs from vertex i - 1).
+    edges: _ring_edges(ring)."""
+    xi, yi, xj, yj = edges
+    cross = (yi > py) != (yj > py)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xint = (xj - xi) * (py - yi) / (yj - yi) + xi
+    return bool(np.count_nonzero(cross & (px < xint)) & 1)
+
+
+def _ring_edges(ring):
+    xi, yi = ring[:, 0], ring[:, 1]
+    return xi, yi, np.concatenate((xi[-1:], xi[:-1])), np.concatenate((yi[-1:], yi[:-1]))
+
+
+def _assign_holes(outers, holes, nb=128):
+    """Each hole to the smallest outer ring (outers sorted by area) that contains its first
+    point, as before; an outer whose bounding box leaves the point out cannot contain it and is
+    not tested (Runner 3.107.0: the test was every outer against every hole, one Python step per
+    vertex, hours on a 1 m sub-grid run). The boxes are kept in an nb x nb bucket grid over the
+    outers' extent, so a hole looks only at the outers whose box reaches its bucket."""
+    if not holes or not outers:
+        return
+    box = np.array([[o[0][:, 0].min(), o[0][:, 0].max(), o[0][:, 1].min(), o[0][:, 1].max()]
+                    for o in outers])
+    x0, x1 = box[:, 0].min(), box[:, 1].max()
+    y0, y1 = box[:, 2].min(), box[:, 3].max()
+    sx = nb / max(x1 - x0, 1e-9)
+    sy = nb / max(y1 - y0, 1e-9)
+
+    def bx(v):
+        return np.clip(((v - x0) * sx).astype(np.int64), 0, nb - 1)
+
+    def by(v):
+        return np.clip(((v - y0) * sy).astype(np.int64), 0, nb - 1)
+
+    c0, c1, r0, r1 = bx(box[:, 0]), bx(box[:, 1]), by(box[:, 2]), by(box[:, 3])
+    buckets = {}
+    for k in range(len(outers)):          # ascending k, so each bucket's list stays sorted
+        for r in range(r0[k], r1[k] + 1):
+            for c in range(c0[k], c1[k] + 1):
+                buckets.setdefault(r * nb + c, []).append(k)
+    edges = {}
+    for h, _a in holes:
+        px, py = h[0]
+        if not (x0 <= px <= x1 and y0 <= py <= y1):
+            continue
+        for k in buckets.get(int(by(np.float64(py))) * nb + int(bx(np.float64(px))), ()):
+            if not (box[k, 0] <= px <= box[k, 1] and box[k, 2] <= py <= box[k, 3]):
+                continue
+            e = edges.get(k)
+            if e is None:
+                e = edges[k] = _ring_edges(outers[k][0])
+            if _point_in_ring(px, py, e):
+                outers[k][2].append(h)
+                break
+
+
+# mask_polygons keeps its last answers: a run traces the same mask more than once (the pass
+# checkpoint's extent and arrival zones, then the final products' on the same grid), which at 1 m
+# is hours of the same work. Keyed by the mask's bytes, the grid and the options; held up to
+# _POLY_CACHE_POINTS vertices in all, the oldest dropped first. The polygons are shared: callers
+# only read them.
+_POLY_CACHE = collections.OrderedDict()
+_POLY_CACHE_POINTS = 20_000_000
+
+
+def _poly_points(polys):
+    return sum(len(o) + sum(len(h) for h in hs) for o, hs in polys)
 
 
 def mask_polygons(grid, mask, min_cells=4, simplify=0.7):
@@ -170,6 +253,23 @@ def mask_polygons(grid, mask, min_cells=4, simplify=0.7):
     mask = np.asarray(mask, dtype=bool)
     if not mask.any():
         return []
+    key = (mask.shape, float(grid.dx), float(grid.x0), float(grid.y0), float(min_cells),
+           float(simplify), hashlib.blake2b(np.packbits(mask).tobytes(), digest_size=20).digest())
+    hit = _POLY_CACHE.get(key)
+    if hit is not None:
+        _POLY_CACHE.move_to_end(key)
+        return hit[0]
+    out = _mask_polygons(grid, mask, min_cells, simplify)
+    n = _poly_points(out)
+    if n <= _POLY_CACHE_POINTS:
+        _POLY_CACHE[key] = (out, n)
+        total = sum(v[1] for v in _POLY_CACHE.values())
+        while total > _POLY_CACHE_POINTS and len(_POLY_CACHE) > 1:
+            total -= _POLY_CACHE.popitem(last=False)[1][1]
+    return out
+
+
+def _mask_polygons(grid, mask, min_cells, simplify):
     rings = _trace_rings(mask)
     outers, holes = [], []
     dx = grid.dx
@@ -186,12 +286,7 @@ def mask_polygons(grid, mask, min_cells=4, simplify=0.7):
         else:
             holes.append((xy, abs(area)))
     outers.sort(key=lambda o: o[1])
-    for h, _a in holes:
-        p = h[0]
-        for o in outers:                  # smallest outer ring that contains the hole
-            if cond.points_in_polygon([p[0]], [p[1]], o[0])[0]:
-                o[2].append(h)
-                break
+    _assign_holes(outers, holes)
     out = []
     for xy, _a, hs in outers:
         out.append((np.vstack([xy, xy[:1]]), [np.vstack([h, h[:1]]) for h in hs]))
