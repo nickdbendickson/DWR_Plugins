@@ -2233,9 +2233,11 @@ def steep_fv1_wanted(st):
 
 
 def _steep_fv1_key(dam, dam_xy, st, inflow_xy):
-    """What the first (ACC) run of a dam is known by in STEEP_FV1_MARKER."""
-    return _hash(brmod.dam_to_dict(dam) if dam is not None else None, dam_xy, key_settings(st),
-                 inflow_xy)
+    """What the first (ACC) run of a dam is known by in STEEP_FV1_MARKER. It is taken before the
+    run starts, so from the settings as they were given (the checkpoint key of _run_dam_once is
+    taken later, after the bridge and invert checks have had their say)."""
+    given = key_settings(st)
+    return _hash(brmod.dam_to_dict(dam) if dam is not None else None, dam_xy, given, inflow_xy)
 
 
 def _steep_fv1_settings(st, seed, cell_m, resume=False):
