@@ -183,10 +183,13 @@ class ProposeDam(UnitAlgorithm):
             if not path or not os.path.exists(path):
                 raise QgsProcessingException("Give the single DEM raster.")
             return path
-        return terrain.fetch_3dep(ext, cell, tmp, stem)
+        fb = getattr(self, "_feedback", None)          # 0.66.0: the waits for a busy 3DEP are logged and can be stopped
+        return terrain.fetch_3dep(ext, cell, tmp, stem, log=fb.pushInfo if fb else None,
+                                  cancel=fb.isCanceled if fb else None)
 
     def processAlgorithm(self, params, context, feedback):
         self._mosaics, self._log = {}, feedback.pushInfo     # finding 3.2: _source's local mosaics
+        self._feedback = feedback
         lines = self.parameterAsSource(params, "LINE", context)
         if lines is None:
             raise QgsProcessingException("Draw the crest line first.")

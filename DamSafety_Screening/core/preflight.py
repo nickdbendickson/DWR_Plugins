@@ -130,19 +130,39 @@ class Env(object):
         except sqlite3.Error:
             return None
 
+    #: 0.66.0 (installer test 2026-11-30): seconds each try waits for an answer. One 6 s timeout on a connection
+    #: that came and went stopped the whole run; the service is now asked up to three times, the later tries
+    #: waiting longer, with a short pause between them. An HTTP 4xx answer is final.
+    timeouts = (6.0, 12.0, 20.0)
+    retry_waits = (2.0, 5.0)
+
+    def _sleep(self, secs):
+        time.sleep(secs)
+
     def url_ok(self, url):
         import urllib.request
         import urllib.error
-        t0 = time.time()
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "nd-dam-screening-preflight"})
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                code = getattr(r, "status", 200)
-            return (code < 400), "answered in {:.1f} s (HTTP {})".format(time.time() - t0, code)
-        except urllib.error.HTTPError as e:
-            return False, "HTTP {}".format(e.code)
-        except Exception as e:                                   # noqa - URLError, socket timeout
-            return False, "{}".format(getattr(e, "reason", None) or e)
+        timeouts = tuple(self.timeouts) or (self.timeout,)
+        detail = ""
+        for n, timeout in enumerate(timeouts):
+            t0 = time.time()
+            again = " (try {} of {})".format(n + 1, len(timeouts)) if n else ""
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "nd-dam-screening-preflight"})
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    code = getattr(r, "status", 200)
+                if code < 500:
+                    return (code < 400), "answered in {:.1f} s (HTTP {}){}".format(time.time() - t0, code, again)
+                detail = "HTTP {}".format(code)
+            except urllib.error.HTTPError as e:
+                detail = "HTTP {}".format(e.code)
+                if e.code < 500 and e.code not in (408, 429):
+                    return False, detail
+            except Exception as e:                               # noqa - URLError, socket timeout
+                detail = "{}".format(getattr(e, "reason", None) or e)
+            if n + 1 < len(timeouts):
+                self._sleep(self.retry_waits[min(n, len(self.retry_waits) - 1)] if self.retry_waits else 0)
+        return False, "{} ({} tries)".format(detail, len(timeouts)) if len(timeouts) > 1 else detail
 
     def plugin_version(self, key):
         try:
