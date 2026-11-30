@@ -135,8 +135,8 @@ def v31120_flagged_run_is_repeated_with_fv1_at_4_m_for_the_record():
     rep = json.load(open(res.report_json))
     e = rep["steep_fv1"]
     assert e["first_cell_m"] == 2.0 and e["record_cell_m"] == 4.0
-    assert e["first_engine"] == lf.engine_name(lf.GPU_SUBLI_EXE)
-    assert e["record_engine"] == lf.engine_name(lf.GPU_FV_EXE)
+    assert e["first_engine"] == "Boann sub-grid local inertial"
+    assert e["record_engine"] == "Boann FV1"
     assert e["trigger"]["share"] == 0.62 and e["first_report"] == "acc_2m_run_report.json"
     assert e["first_flooded_acres_over_arrival_depth"] == 410.0
     assert e["record_flooded_acres_over_arrival_depth"] == 520.0
@@ -155,7 +155,8 @@ def v31120_a_coarser_run_keeps_its_own_cell():
                         grid_refine=False)
     res, _out = _run(st, once)
     assert [c["cell"] for c in calls] == [10.0, 10.0] and lf.is_gpu_fv(calls[1]["exe"])
-    assert json.load(open(res.report_json))["steep_fv1"]["record_cell_m"] == 10.0
+    e = json.load(open(res.report_json))["steep_fv1"]
+    assert e["record_cell_m"] == 10.0 and e["first_engine"] == "Boann ACC"
     once, calls = _fake_runs(True)
     st = wf.RunSettings(steep_fv1=True, steep_fv1_cell_m=6.0, cell_size_m=2.0,
                         lisflood_exe=lf.GPU_EXE)

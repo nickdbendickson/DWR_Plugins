@@ -2267,15 +2267,15 @@ def _steep_fv1_text(entry):
     return ("FV1 used automatically: the {} run on {:g} m cells showed fast, steep flow on its "
             "main flow path ({:.0f} % of it peaks at a Froude number of {:g} or more), where ACC "
             "(local inertial) holds too little water and arrives early downstream. The dam was "
-            "run again with Boann FV1 (shock-capturing) on {:g} m cells and THAT run is the "
-            "record ({:,.0f} ac over the arrival depth against {:,.0f} ac). The first run's "
+            "run again with Boann FV1 (shock-capturing, gpu-fv) on {:g} m cells and THAT run is "
+            "the record ({:,.0f} ac over the arrival depth against {:,.0f} ac). The first run's "
             "report is kept as {}. Turn this off with the steep_fv1 setting.".format(
                 entry.get("first_engine", "ACC"), entry.get("first_cell_m", 0.0),
                 100.0 * float(tr.get("share", 0.0)), lfmod.FAST_FLOW_FROUDE,
                 entry.get("record_cell_m", 0.0),
                 entry.get("record_flooded_acres_over_arrival_depth") or 0,
                 entry.get("first_flooded_acres_over_arrival_depth") or 0,
-                "model/" + entry["first_report"] if entry.get("first_report")
+                MODEL_FOLDER + "/" + entry["first_report"] if entry.get("first_report")
                 else "(not kept: it could not be copied)"))
 
 
@@ -2324,7 +2324,7 @@ def _steep_fv1_rerun(res, key, dam, dam_xy, st, terrain_src, writer, out_folder,
     get by choosing gpu-fv and that cell, except that it starts on the first run's domain and
     clock - both may still grow, since FV1 holds more water in the steep reach and arrives later. That run replaces the first run's rasters in
     the dam folder as the record; the first run's report is kept as
-    model/acc_<cell>m_run_report.json. An FV1 run that fails leaves the first run as the record,
+    <model folder>/acc_<cell>m_run_report.json. An FV1 run that fails leaves the first run as the record,
     with a warning."""
     if getattr(res, "plan", None) is None:
         return res
@@ -2341,9 +2341,10 @@ def _steep_fv1_rerun(res, key, dam, dam_xy, st, terrain_src, writer, out_folder,
         shutil.copyfile(res.report_json, first_json)
     except Exception:                                              # noqa
         first_json = ""
-    entry = {"trigger": ff, "first_engine": lfmod.engine_name(st.lisflood_exe),
-             "first_cell_m": cs, "record_engine": lfmod.engine_name(lfmod.GPU_FV_EXE),
-             "record_cell_m": cell,
+    entry = {"trigger": ff,
+             "first_engine": ("Boann ACC" if lfmod.is_gpu(st.lisflood_exe)
+                              else "Boann sub-grid local inertial"),
+             "first_cell_m": cs, "record_engine": "Boann FV1", "record_cell_m": cell,
              "first_report": os.path.basename(first_json) if first_json else "",
              "first_flooded_acres_over_arrival_depth":
                  (res.summary or {}).get("flooded_acres_over_arrival_depth")}
