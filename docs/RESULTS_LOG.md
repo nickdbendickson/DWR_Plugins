@@ -2,6 +2,45 @@
 
 Absaraka = DWR-2801. Unless noted, these runs used the old trusted baseline settings with NDBREACH_DEM_RESAMPLE=average. Source: `/workspace/dwr_test/pr12_15_progress.md` on the shared box.
 
+## Soukup Boann round 3: FV2/DG2 friction fix, ACC CFL 0.6, sub-grid arrival (added 2026-11-29)
+
+Source: `/workspace/soukup_round3_20261129/grok-round3.md` (Grok Bot, 2026-11-29; kit times in CST). Compared real Boann on CPU, main `7b95425` (Boann 6.13.0, #549) vs the fix branch later released as Boann 7.0.0 in **#550** (merged 9:29 AM MST as `91051773`). Arrival is the earliest 0.1 ft in the cross-section. The CPU build reproduced the Mac M2 Pro baseline to 3 decimals on the 8 m strip (mile 5: FV1 / FV2-main 2.039 / 2.237 h; mile 10: 4.119 / 4.776 h).
+
+**DG2 friction fix: within 0.1 h of FV1 at every mile.** Largest gap +0.065 h at mile 14; ≤ +0.025 h through mile 10. Main was +0.080 to +1.044 h (the report's prose rounded this to +0.08 to +1.04 h). Peak speed is within 0.8–3.1% of FV1 except mile 5 (+11% in the prose; table 5.25 vs 4.72 ft/s, ratio 1.112). Peak depth is within 0.03 ft through mile 13.
+
+**FV2 friction fix: within 0.1 h of FV1 only through mile 10.** It removes 86–93% of the lag. Miles 11–14 stay outside the 0.1 h band: **+0.109 / +0.131 / +0.156 / +0.184 h** (the report's and the round-4 brief's "0.11 to 0.18 h" is this range, rounded). At mile 14, FV1 6.178 h, FV2 fix 6.362 h. The leftover lag grows about 0.02–0.03 h per mile on the 0.25% plain. Plain speeds match FV1 within 1%, so this is not leftover double friction. DG2, which uses the same once-per-step friction, does not show it. Cause not identified (unverified); more likely FV2's front treatment (reconstruction/limiter at the 0.1 ft front) than the friction. This is the lead for Soukup round 4 Test 3.
+
+8 m strip, 12 h, arrival (h) vs FV1 (`work/runs/stations_boann.csv`):
+
+| mile | FV1 | DG2 fix | DG2 fix − FV1 | FV2 fix | FV2 fix − FV1 | within 0.1 h? |
+|---|---|---|---|---|---|---|
+| 1 | 0.823 | 0.845 | +0.022 | 0.868 | +0.044 | both |
+| 2 | 1.219 | 1.225 | +0.007 | 1.247 | +0.028 | both |
+| 3 | 1.524 | 1.527 | +0.003 | 1.548 | +0.024 | both |
+| 4 | 1.790 | 1.790 | +0.001 | 1.812 | +0.023 | both |
+| 5 | 2.039 | 2.038 | −0.000 | 2.065 | +0.027 | both |
+| 6 | 2.389 | 2.394 | +0.005 | 2.426 | +0.037 | both |
+| 7 | 2.787 | 2.796 | +0.009 | 2.835 | +0.048 | both |
+| 8 | 3.210 | 3.223 | +0.013 | 3.269 | +0.060 | both |
+| 9 | 3.655 | 3.674 | +0.018 | 3.729 | +0.074 | both |
+| 10 | 4.119 | 4.144 | +0.025 | 4.209 | +0.090 | both |
+| 11 | 4.603 | 4.636 | +0.033 | 4.712 | +0.109 | DG2 only |
+| 12 | 5.108 | 5.150 | +0.042 | 5.239 | +0.131 | DG2 only |
+| 13 | 5.633 | 5.686 | +0.053 | 5.789 | +0.156 | DG2 only |
+| 14 | 6.178 | 6.243 | +0.065 | 6.362 | +0.184 | DG2 only |
+
+**CFL 0.6 is the ACC default as of #552** (merged as `01113cb`; the default is set in commit `74d3243`, Boann 8.0.0 / Core 1.16.0 / Runner 3.105.0). Round 3 found that the previous default, CFL 0.7, on the 45° 8 m valley is a grid-scale instability of the explicit step, not a physical bore (checkerboard 0.08–0.16 m; peak depths 11.28 / 14.82 / 13.14 ft and speeds 19.87 / 21.11 / 21.66 ft/s at miles 2–4, against FV1 2.97 / 2.96 / 2.94 ft and 5.92 / 5.90 / 5.88 ft/s). CFL 0.6 was stable and matched CFL 0.5 to 0.01 ft at miles 1–6 for +1.5% steps (7,783 vs 7,665). CFL 0.65 still spiked at mile 4 (7.33 ft, 11.92 ft/s; the prose rounded the speed to 11.9 ft/s). The same instability showed mildly at 0° and on the strip at CFL 0.7. Theta 0.7 alone at CFL 0.7 made it worse (6.85–7.26 ft at miles 1–4). The round 3 report recommended this default.
+
+**Sub-grid arrival fix: confirmed correct.** On the 2 m strip, r 4, 8 h: the lowest pixel matches main exactly (all 81,195 coarse cells whose lowest pixel has an arrival in both runs are bit-identical). Higher pixels arrive later, never earlier (count 0 earlier). The hydraulics are unchanged: identical steps (16,649), cell_steps, mass error (0.904 m³), and a byte-identical `run.max`. The 904 pixels stamped only in main are correct behaviour: they peaked at 0.0010–0.0300 m (median 0.014 m), above the 1 mm wet threshold but below the 0.1 ft (0.0305 m) arrival depth; the fix leaves them NODATA. Code review of `kernels_subli.metal` 609–626, `engine_subli.py` 321–335 and 459–460 agreed. Round 3 also noted that `engine_subfv.py:283` still had the old per-cell stamp; #550's follow-up applied the same per-pixel fix there.
+
+**QA notes (engineering):**
+- The FV2 leftover lag on the plain (miles 11–14) is physically odd if friction was the only defect: speeds already match FV1 within 1%, and DG2 with the same friction change does not lag. Cause still open.
+- DG2 fix peak speed at mile 5 (the slope break) is +11% while depth matches FV1 exactly (3.98 ft). Other miles are 0.8–3.1%.
+- Mile 14 is the pond against the closed end wall (peak time = end of run). Depth there measures how much water has arrived by 12 h, not a front property: FV1 4.29 ft, DG2 fix 3.71 ft, FV2 fix 3.30 ft, FV2 main 2.17 ft. That is consistent with the remaining arrival lag, not a separate depth bug.
+- ACC at CFL 0.7 (and CFL 0.65 at 45°) produced unphysical checkerboard deepening; the 0.6 default addresses it on these decks. Round 4 Test 4 is the independent check.
+- Mass error is unchanged in practice: FV2 1.202 → 1.750 m³, DG2 8.177 → 9.525 m³ (the prose rounded these to 1.20 / 1.75 and 8.18 / 9.53), against 1.374 million m³ injected (≤ 7e-6). No clipping (`clipped_m3` 0).
+- In the kit, a kernel comment already said "Boann 7.0.0" while `version.py` still read 6.13.0 (a known follow-up; released as 7.0.0 in #550).
+
 ## DWR dam lines in batch runs, dam point check Move by default: Runner 3.20.13 (added 2026-11-17)
 From Runner 3.20.13 the batch tool, `ndbreach_cli.py batch` and the chain use each dam's DWR dam line (DAM_LINES, else the offline pack's `DWR_dam_lines`, matched by structure id) as its dam line, with the dam point at the line's centre (`dam_line` in `run_report.json`, `Dam_Line` in the batch summary), and the dam point check's default is Move (it also moves a point on the embankment but off its centre to the centre). A batch dam with a DWR line now runs as with DAM_LINES: its top of dam, crest raise, inflow, breach and flood can differ from an earlier batch run. On the batch of 44 (41 placed marks; 2 m 3DEP tiles) the modelled point is a median 28 m from Nick's mark (80th percentile 73 m, max 168 m; as 3.20.12 ran them 146 m / 269 m / 584 m). The chain reruns the Runner stage of a dam finished by an earlier Runner once on a resume (its fingerprint has the placement rule). To compare with a result in this log, set USE_DWR_LINES off (or `NDBREACH_DWR_LINES=off`) and DAM_POINT_CHECK to Warn only, and rerun finished dams (`--redo`; SKIP_DONE off in the batch tool).
 
