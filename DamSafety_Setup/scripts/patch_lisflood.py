@@ -143,7 +143,7 @@ def main(src):
         print("patched  {} ({} place{})".format(rel, n, "" if n == 1 else "s"))
     if not ok:
         print("\nSome edits could not be applied. The source may be a different LISFLOOD-FP "
-              "version; see scripts/lisflood-nd-breach.patch for the intended changes.")
+              "version; this script's EDITS list is the authoritative set of intended changes.")
         return 1
     return 0
 
