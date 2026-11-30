@@ -3,6 +3,8 @@
 Builds on SensitivityAlgorithm (same dam, terrain, scenario and flow-path
 parameters). Register it with `PROBABILISTIC_ALGORITHMS` (see the end of the
 file), e.g. at the end of algorithms.py next to TOOL_ALGORITHMS."""
+import os
+
 from qgis.core import QgsProcessingException, QgsProcessingOutputFile, QgsProcessingOutputFolder
 
 from .algorithms import RunDamAlgorithm, SensitivityAlgorithm, _Feedback, _floats
@@ -169,7 +171,9 @@ class ProbabilisticAlgorithm(SensitivityAlgorithm):
         for f in out.flags:
             feedback.pushInfo(f)
         for n, p in out.rasters.items():
-            self.load(context, p, "{} {}".format(dam.dam_id, n[:-4]))
+            # 3.110.0: the FV1 check rasters are keyed "EAP_Bands/<name>": the layer gets the name
+            self.load(context, p, "{} {}".format(dam.dam_id, os.path.splitext(
+                os.path.basename(n))[0]))
         if out.eap_bands_csv:
             feedback.pushInfo("EAP uncertainty bands: {} (arrivals FV1-confirmed: {})".format(
                 out.eap_bands_csv, out.eap_fv1_confirmed))

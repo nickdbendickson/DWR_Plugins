@@ -510,7 +510,16 @@ def probabilistic_algorithm_end_to_end_through_the_fake_harness():
         for n in ("Probability Depth at least 0.5 ft.tif", "Probability Depth at least 2 ft.tif",
                   "Depth P50 (ft).tif", "Arrival P10 (hr).tif", "Velocity P90 (ft-s).tif"):
             assert os.path.exists(os.path.join(r["PROB_FOLDER"], n)), n
-        assert len([p for p in ctx.loaded if "Probabilistic" in p]) == 7, ctx.loaded
+        # 7 study rasters, plus (3.110.0) the FV1 check's arrival and its difference from the
+        # P50 band: the tool runs the FV1 check by default and this study's engine is ACC
+        loaded = [p for p in ctx.loaded if "Probabilistic" in p]
+        assert len(loaded) == 9, ctx.loaded
+        assert sum("EAP_Bands" in p and "FV1" in p for p in loaded) == 2, loaded
+        assert os.path.exists(r["PROB_EAP_BANDS_CSV"])
+        bands = list(csv.DictReader(open(r["PROB_EAP_BANDS_CSV"])))
+        assert [b["band"] for b in bands] == ["P10", "P50", "P90"], bands
+        assert bands[0]["arrival_fv1_confirmed"].startswith(("yes (FV1 check)", "no (FV1 check")), \
+            bands
         assert os.path.exists(r["PROB_SUMMARY"]) and os.path.exists(r["PROB_REPORT"])
         assert any(m.startswith("Breach width: uniform") for m in fb.info), fb.info
         assert any("should take about" in m for m in fb.info), fb.info
