@@ -106,8 +106,12 @@ def arrival_basis(st):
         return {"scheme": s, "confirmed": True,
                 "note": "the study ran {}, a shock-capturing scheme".format(s)}
     if lfmod.is_gpu_subfv(exe):
-        s = "Boann sub-grid FV"
-    elif lfmod.is_gpu_subli(exe):
+        return {"scheme": "Boann sub-grid FV", "confirmed": False,
+                "note": "Boann sub-grid FV is shock-capturing but runs on coarse cells (the DEM "
+                        "cell times the sub-grid factor) and keeps its arrival on the coarse cell, "
+                        "so its arrival times are not full-resolution FV1. Use FV1 arrival times "
+                        "for the EAP"}
+    if lfmod.is_gpu_subli(exe):
         s = "Boann sub-grid local inertial (ACC)"
     elif lfmod.is_gpu_sgc(exe):
         s = "Boann sub-grid channels (ACC)"
@@ -170,22 +174,27 @@ def resample_nearest(src_grid, src, dst_grid):
 
 def compare_fv1(p50_arrival, p50_extent, fv1_arrival, tol_hr=TOL_HR, tol_frac=TOL_FRAC):
     """Cell-by-cell comparison of the P50 band arrival with the FV1 check arrival (hours) over
-    the P50 band extent: {"cells", "within_share", "median_fv1_minus_p50_hr",
-    "p90_abs_diff_hr", "fv1_only_cells", "confirmed"}; None when too few cells compare."""
+    the P50 band extent. Every P50 cell with an arrival counts: one the FV1 run never reaches
+    counts as NOT within the tolerance (a slower or smaller FV1 flood must not confirm the
+    study). Returns {"cells" (P50 cells with an arrival), "both_cells", "p50_only_cells",
+    "fv1_reach_share", "within_share", "median_fv1_minus_p50_hr", "p90_abs_diff_hr",
+    "tol_hr", "tol_frac", "confirmed"}; None when too few cells compare. The median and P90
+    differences are over the cells both reach."""
     a = np.asarray(p50_arrival, dtype=np.float64)
     f = np.asarray(fv1_arrival, dtype=np.float64)
     ext = np.asarray(p50_extent, dtype=bool)
-    both = ext & np.isfinite(a) & np.isfinite(f)
-    n = int(both.sum())
-    if n < MIN_COMPARE_CELLS:
+    cells = ext & np.isfinite(a)
+    both = cells & np.isfinite(f)
+    n, nb = int(cells.sum()), int(both.sum())
+    if nb < MIN_COMPARE_CELLS:
         return None
     d = f[both] - a[both]
     tol = np.maximum(tol_hr, tol_frac * np.abs(f[both]))
-    within = float(np.mean(np.abs(d) <= tol))
-    return {"cells": n, "within_share": round(within, 3),
+    within = float(np.sum(np.abs(d) <= tol)) / float(n)
+    return {"cells": n, "both_cells": nb, "p50_only_cells": n - nb,
+            "fv1_reach_share": round(nb / float(n), 3), "within_share": round(within, 3),
             "median_fv1_minus_p50_hr": round(float(np.median(d)), 3),
             "p90_abs_diff_hr": round(float(np.percentile(np.abs(d), 90)), 3),
-            "fv1_only_cells": int((np.isfinite(f) & ~np.isfinite(a) & ext).sum()),
             "tol_hr": tol_hr, "tol_frac": tol_frac,
             "confirmed": within >= CONFIRM_SHARE}
 
@@ -198,17 +207,37 @@ def fv1_text(cmp_):
            "FV1 arrives later than the study (the study is early, conservative for warning "
            "time)" if med > 0 else "FV1 arrives earlier than the study (the study is LATE: not "
            "conservative for warning time)")
-    return ("{:.0%} of {:,} cells within {:g} h or {:.0%} of the FV1 time; median FV1 minus P50 "
-            "{:+.2f} h ({}); 90th percentile difference {:.2f} h".format(
-                cmp_["within_share"], cmp_["cells"], cmp_["tol_hr"], cmp_["tol_frac"], med, way,
-                cmp_["p90_abs_diff_hr"]))
+    txt = ("{:.0%} of the {:,} P50 band cells within {:g} h or {:.0%} of the FV1 time; median "
+           "FV1 minus P50 {:+.2f} h ({}); 90th percentile difference {:.2f} h".format(
+               cmp_["within_share"], cmp_["cells"], cmp_["tol_hr"], cmp_["tol_frac"], med, way,
+               cmp_["p90_abs_diff_hr"]))
+    if cmp_.get("p50_only_cells"):
+        txt += "; the FV1 run never reaches {:,} of them ({:.0%})".format(
+            cmp_["p50_only_cells"], 1.0 - cmp_["fv1_reach_share"])
+    return txt
 
 
 # ----------------------------------------------------------------------------------------
 # the bands
 # ----------------------------------------------------------------------------------------
-def band_arrays(stats, name, arrival_m):
-    """SI arrays (m, m/s, hours; NaN = dry / not reached) of one band from blockwise_stats."""
+def clear_outputs(prob_folder):
+    """Remove an earlier study's band products (table, GeoPackage, EAP_Bands folder), so a
+    rerun with the bands off, or one that finishes no run, leaves no stale band behind (the
+    Word report picks the table up)."""
+    import shutil
+    for name in (CSV_NAME, GPKG_NAME):
+        try:
+            os.remove(os.path.join(prob_folder, name))
+        except OSError:
+            pass
+    shutil.rmtree(os.path.join(prob_folder, FOLDER), ignore_errors=True)
+
+
+def band_arrays(stats, name, arrival_m, no_velocity=False):
+    """SI arrays (m, m/s, hours; NaN = dry / not reached) of one band from blockwise_stats.
+    no_velocity: no run wrote a velocity (a build with no .maxVc): the band velocity is all
+    NaN, so its raster is left out and a Hazard classification refuses instead of reading the
+    zeros the percentile of 'dry = 0' gives."""
     _n, _m, dq, aq = next(b for b in BANDS if b[0] == name)
     d = np.asarray(stats["depth"][dq], dtype=np.float32)
     v = np.asarray(stats["velocity_q"][dq], dtype=np.float32)
@@ -216,7 +245,8 @@ def band_arrays(stats, name, arrival_m):
     wet = np.isfinite(d) & (d > 1e-4)
     ext = np.isfinite(d) & (d >= np.float32(arrival_m))
     return {"depth": np.where(wet, d, np.nan).astype(np.float32),
-            "velocity": np.where(wet & np.isfinite(v), v, np.nan).astype(np.float32),
+            "velocity": (np.full(d.shape, np.nan, np.float32) if no_velocity else
+                         np.where(wet & np.isfinite(v), v, np.nan).astype(np.float32)),
             "arrival": np.where(ext, a, np.nan).astype(np.float32)}, ext
 
 
@@ -239,7 +269,8 @@ def _r(v, nd=1):
     return "" if v is None else round(float(v), nd)
 
 
-def write_bands(out, st, dam, grid, writer, stats, classify=None, fv1=None, log=None):
+def write_bands(out, st, dam, grid, writer, stats, classify=None, fv1=None, log=None,
+                no_velocity=False):
     """Write the three bands (rasters, band.json, table, polygons); returns the band rows.
     `out` is the ProbabilisticResult (gets eap_* attributes). `fv1` is None or
     {"arrival": hours array on grid, "cell_m", "folder"} from the FV1 check run."""
@@ -253,7 +284,7 @@ def write_bands(out, st, dam, grid, writer, stats, classify=None, fv1=None, log=
     crs = getattr(writer, "work_srs", None)
     band_arrays_by = {}
     for name, meaning, dq, aq in BANDS:
-        arrays, ext = band_arrays(stats, name, arrival_m)
+        arrays, ext = band_arrays(stats, name, arrival_m, no_velocity)
         band_arrays_by[name] = (arrays, ext)
         bf = os.path.join(folder, name)
         from . import probabilistic as probmod
@@ -303,6 +334,8 @@ def write_bands(out, st, dam, grid, writer, stats, classify=None, fv1=None, log=
                                         "hours_after_breach": float(h)}))
     # FV1 confirmation
     fv1_cmp = None
+    out.eap_fv1_ran = bool(fv1 is not None and fv1.get("arrival") is not None)
+    out.eap_fv1_clock_short = bool(fv1 and fv1.get("clock_too_short"))
     if basis["confirmed"]:
         conf = "yes (study engine)"
     elif fv1 is not None and fv1.get("arrival") is not None:
@@ -316,6 +349,8 @@ def write_bands(out, st, dam, grid, writer, stats, classify=None, fv1=None, log=
         p = os.path.join(folder, FV1_DIFF_NAME)
         writer(grid.like(diff, np.nan), p)
         out.rasters[os.path.join(FOLDER, FV1_DIFF_NAME)] = p
+        if fv1_cmp is not None:
+            fv1_cmp["clock_too_short"] = out.eap_fv1_clock_short
         if fv1_cmp is None:
             conf = "no (FV1 check: too few cells to compare)"
         elif fv1_cmp["confirmed"]:
@@ -419,10 +454,19 @@ def report_md(out, st):
     elif cls:
         md.append("- The hazard class is {} in every band.".format(cls[0]))
     md.append("- Arrival basis: {}.".format(basis["note"].rstrip(".")))
-    if out.eap_fv1 is not None:
+    if getattr(out, "eap_fv1_ran", False) and out.eap_fv1 is None:
+        md.append("- FV1 check (one Boann FV1 run of the central breach, {:g} m cells): {}. "
+                  "Verdict: {}. Check the FV1 run in {} and the P50 band before using these "
+                  "times in an EAP.".format(getattr(out, "eap_fv1_cell_m", 0) or 0,
+                                            fv1_text(None), out.eap_fv1_confirmed, FV1_FOLDER))
+    elif out.eap_fv1 is not None:
         md.append("- FV1 check (one Boann FV1 run of the central breach, {:g} m cells): {}. "
                   "Verdict: {}.".format(getattr(out, "eap_fv1_cell_m", 0) or 0,
                                         fv1_text(out.eap_fv1), out.eap_fv1_confirmed))
+        if out.eap_fv1.get("clock_too_short"):
+            md.append("- The FV1 run was still spreading at the end of the study's clock, so it "
+                      "may not reach the far end of the P50 band: rerun the study with a longer "
+                      "simulation duration before reading a 'no' here as ACC being early.")
         if out.eap_fv1["median_fv1_minus_p50_hr"] > SAME_HR and not out.eap_fv1["confirmed"]:
             md.append("- The study's arrivals are EARLIER than FV1. For the EAP timing table "
                       "use the FV1 check arrival ({}) or rerun the study with FV1; the "

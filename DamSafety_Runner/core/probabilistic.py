@@ -538,11 +538,13 @@ def percentile_sorted(s, k, q):
 
 
 def block_stats(depth, velocity, arrival, thresholds_m, depth_q=DEPTH_Q,
-                velocity_q=VELOCITY_Q, arrival_q=ARRIVAL_Q, min_reached=MIN_REACHED):
+                velocity_q=VELOCITY_Q, arrival_q=ARRIVAL_Q, min_reached=MIN_REACHED,
+                band_q=False):
     """Statistics over runs for one block. Inputs are (runs, rows, cols), SI, NaN
     where dry (depth, velocity) or not reached (arrival). Dry counts as depth and
     velocity 0; the arrival percentile is over the runs that reach the cell and
-    NaN where fewer than `min_reached` of the runs do."""
+    NaN where fewer than `min_reached` of the runs do. band_q (3.110.0): also the EAP bands'
+    velocity and arrival percentiles (BAND_Q) under "velocity_q" / "arrival_q"."""
     n = depth.shape[0]
     d = np.where(np.isfinite(depth), depth, 0.0).astype(np.float32)
     out = {"prob": [(d >= np.float32(t)).sum(axis=0) / float(n) for t in thresholds_m]}
@@ -552,18 +554,19 @@ def block_stats(depth, velocity, arrival, thresholds_m, depth_q=DEPTH_Q,
     del ds
     v = np.sort(np.where(np.isfinite(velocity), velocity, 0.0).astype(np.float32), axis=0)
     out["velocity"] = percentile_sorted(v, full, velocity_q)
-    # 3.110.0: the EAP bands' velocity and arrival percentiles
-    out["velocity_q"] = {q: (out["velocity"] if q == velocity_q else
-                             percentile_sorted(v, full, q)) for q in BAND_Q}
+    if band_q:              # 3.110.0: the EAP bands' velocity percentiles
+        out["velocity_q"] = {q: (out["velocity"] if q == velocity_q else
+                                 percentile_sorted(v, full, q)) for q in BAND_Q}
     del v
     a = np.asarray(arrival, dtype=np.float32)
     k = np.isfinite(a).sum(axis=0)
     a_s = np.sort(a, axis=0)
     gate = k >= min_reached * n - 1e-9
     out["arrival"] = np.where(gate, percentile_sorted(a_s, k, arrival_q), np.nan)
-    out["arrival_q"] = {q: (out["arrival"] if q == arrival_q else
-                            np.where(gate, percentile_sorted(a_s, k, q), np.nan))
-                        for q in BAND_Q}
+    if band_q:
+        out["arrival_q"] = {q: (out["arrival"] if q == arrival_q else
+                                np.where(gate, percentile_sorted(a_s, k, q), np.nan))
+                            for q in BAND_Q}
     out["reached"] = k
     return out
 
@@ -581,9 +584,13 @@ def blockwise_stats(depth, velocity, arrival, shape, thresholds_m, block_rows=No
     res = {"prob": [np.zeros(shape, f32) for _t in thresholds_m],
            "depth": {q: np.full(shape, np.nan, f32) for q in dq},
            "velocity": np.full(shape, np.nan, f32), "arrival": np.full(shape, np.nan, f32),
-           "reached": np.zeros(shape, np.int32),
-           "velocity_q": {q: np.full(shape, np.nan, f32) for q in BAND_Q},
-           "arrival_q": {q: np.full(shape, np.nan, f32) for q in BAND_Q}}
+           "reached": np.zeros(shape, np.int32)}
+    if kw.get("band_q"):        # 3.110.0: the main products' percentiles are shared, not copied
+        vq, aq = kw.get("velocity_q", VELOCITY_Q), kw.get("arrival_q", ARRIVAL_Q)
+        res["velocity_q"] = {q: (res["velocity"] if q == vq else np.full(shape, np.nan, f32))
+                             for q in BAND_Q}
+        res["arrival_q"] = {q: (res["arrival"] if q == aq else np.full(shape, np.nan, f32))
+                            for q in BAND_Q}
     for r0 in range(0, ny, block_rows):
         r1 = min(ny, r0 + block_rows)
         st = lambda arrs: np.stack([np.asarray(a[r0:r1], dtype=np.float32) for a in arrs])
@@ -595,8 +602,9 @@ def blockwise_stats(depth, velocity, arrival, shape, thresholds_m, block_rows=No
         for key in ("velocity", "arrival", "reached"):
             res[key][r0:r1] = b[key]
         for key in ("velocity_q", "arrival_q"):
-            for q in BAND_Q:
-                res[key][q][r0:r1] = b[key][q]
+            for q in (BAND_Q if key in res else ()):
+                if res[key][q] is not res[key[:-2]]:
+                    res[key][q][r0:r1] = b[key][q]
     return res
 
 
@@ -640,6 +648,8 @@ class ProbabilisticResult:
         self.eap_fv1_cell_m = None
         self.eap_fv1_error = ""
         self.eap_fast_flow = None
+        self.eap_fv1_ran = False
+        self.eap_fv1_clock_short = False
 
 
 RUN_FIELDS = ["run", "status", "resumed", "method", "width_factor", "time_factor", "n_factor",
@@ -1234,11 +1244,8 @@ def run_probabilistic(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_x
     out.rows = rows
 
     # --- 3.110.0: FV1 check of the arrival times (ACC-family studies) ---------------------
-    fv1 = None
     out.eap_fast_flow = rep.get("acc_fast_flow")
-    if eap_bands and fv1_check and eapmod.needs_fv1_check(st):
-        fv1 = _fv1_check(out, dam, dam_xy, st, terrain_src, writer, inflow_xy, params, plan,
-                         grid, common, fv1_cell_m, log, cancel)
+    eapmod.clear_outputs(out.folder)      # a band product never outlives the study that made it
 
     # --- statistics -----------------------------------------------------------------------
     progress(95, "statistics over the runs")
@@ -1256,6 +1263,10 @@ def run_probabilistic(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_x
         out.warnings.append("No run finished; nothing to summarise.")
         write_outputs(out, st, dam, grid, None, thresholds_ft, rep, plan, t_study)
         return out
+    fv1 = None
+    if eap_bands and fv1_check and eapmod.needs_fv1_check(st):
+        fv1 = _fv1_check(out, dam, dam_xy, st, terrain_src, writer, inflow_xy, params, plan,
+                         grid, common, fv1_cell_m, log, cancel)
     tags = ["run_{:03d}".format(r["run"]) for r in ok_rows]
     stacks = {k: [np.load(_npy(out.work_folder, t, k), mmap_mode="r") for t in tags]
               for k in KINDS}
@@ -1264,7 +1275,7 @@ def run_probabilistic(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_x
     # Hazard classification of it refuses rather than reading the zeros the percentile would give.
     ens_no_velocity = not any(np.isfinite(np.asarray(s)).any() for s in stacks["velocity"])
     stats = blockwise_stats(stacks["depth"], stacks["velocity"], stacks["arrival"], shape,
-                            [t * FT for t in thresholds_ft])
+                            [t * FT for t in thresholds_ft], band_q=bool(eap_bands))
     # per-run receptor counts from the stored arrays (so resumed runs count the same way)
     if st.receptors is not None and len(st.receptors):
         for j, row in enumerate(ok_rows):
@@ -1308,7 +1319,8 @@ def run_probabilistic(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_x
     _put(out, writer, grid, names[("arrival", ARRIVAL_Q)], stats["arrival"])
     if eap_bands:
         progress(97, "EAP uncertainty bands")
-        eapmod.write_bands(out, st, dam, grid, writer, stats, classify, fv1, log)
+        eapmod.write_bands(out, st, dam, grid, writer, stats, classify, fv1, log,
+                           no_velocity=ens_no_velocity)
     write_outputs(out, st, dam, grid, stats, thresholds_ft, rep, plan, t_study)
     progress(100, "done")
     return out
@@ -1333,7 +1345,8 @@ def _fv1_check(out, dam, dam_xy, st, terrain_src, writer, inflow_xy, params, pla
             a = np.load(npy)
             if a.shape == shape:
                 log("FV1 check: reusing the finished FV1 run ({}).".format(npy))
-                return {"arrival": a, "cell_m": cell}
+                return {"arrival": a, "cell_m": cell,
+                        "clock_too_short": bool(_read_json(meta).get("clock_too_short"))}
         except (OSError, ValueError):
             pass
     log("=== FV1 check: one Boann FV1 run of the central breach (base parameters) at {:g} m "
@@ -1343,8 +1356,11 @@ def _fv1_check(out, dam, dam_xy, st, terrain_src, writer, inflow_xy, params, pla
         cst = eapmod.fv1_settings(_settings_for(st, smp, params, plan, False), cell)
         r = workflow.run_dam(dam, dam_xy, cst, terrain_src, writer, folder, inflow_xy,
                              lambda p, m="": None, log, cancel)
-    except (brmod.BreachInputError, lfmod.ModelError) as e:
-        out.eap_fv1_error = str(e)[:200]
+    except lfmod.Cancelled:
+        raise
+    except Exception as e:          # an extra check: a GPU / backend error must not lose the study
+        out.eap_fv1_error = "{}: {}".format(type(e).__name__, str(e)[:200]) if not isinstance(
+            e, (brmod.BreachInputError, lfmod.ModelError)) else str(e)[:200]
         out.warnings.append("FV1 check failed: {}. The band arrivals are not FV1-confirmed."
                             .format(out.eap_fv1_error))
         return {"error": out.eap_fv1_error}
@@ -1354,11 +1370,13 @@ def _fv1_check(out, dam, dam_xy, st, terrain_src, writer, inflow_xy, params, pla
                             "FV1-confirmed.")
         return {"error": out.eap_fv1_error}
     a = eapmod.resample_nearest(r.grid, r.final_si["arrival"], grid)
+    short = any("end of the fixed clock" in w for w in (r.warnings or []))
     np.save(npy, a)
     _write_json(meta, {"key": key, "cell_m": cell, "engine": lfmod.engine_label(cst.lisflood_exe),
+                       "clock_too_short": short,
                        "created": datetime.datetime.now().isoformat(timespec="seconds")})
     _drop_raw_results(folder)
-    return {"arrival": a, "cell_m": cell}
+    return {"arrival": a, "cell_m": cell, "clock_too_short": short}
 
 
 def _put(out, writer, grid, name, a):
@@ -1708,6 +1726,7 @@ def _write_manifest(out, st, dam, thresholds_ft, rep, plan, t_study):
          "eap_bands": {"bands": out.eap_bands, "arrival_basis": out.eap_basis,
                        "fv1_check": out.eap_fv1, "fv1_cell_m": out.eap_fv1_cell_m,
                        "fv1_error": out.eap_fv1_error,
+                       "fv1_ran": out.eap_fv1_ran,
                        "arrival_fv1_confirmed": out.eap_fv1_confirmed,
                        "base_acc_fast_flow": out.eap_fast_flow} if out.eap_bands else None,
          "flags": out.flags, "warnings": out.warnings}

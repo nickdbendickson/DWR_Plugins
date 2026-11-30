@@ -38,7 +38,10 @@ def eap_band_statistics_match_numpy_and_keep_the_old_keys():
     pm = _pm()
     d, v, a = _stack()
     n = d.shape[0]
-    r = pm.block_stats(d, v, a, [0.3048])
+    assert "velocity_q" not in pm.block_stats(d, v, a, [0.3048])     # only when asked
+    assert "arrival_q" not in pm.blockwise_stats(list(d), list(v), list(a), d.shape[1:],
+                                                 [0.3048])
+    r = pm.block_stats(d, v, a, [0.3048], band_q=True)
     k = np.isfinite(a).sum(axis=0)
     gate = k >= 0.1 * n
     for q in (10.0, 50.0, 90.0):
@@ -56,7 +59,10 @@ def eap_band_statistics_match_numpy_and_keep_the_old_keys():
     assert np.all(r["arrival_q"][10.0][ok] <= r["arrival_q"][50.0][ok] + 1e-6)
     assert np.all(r["arrival_q"][50.0][ok] <= r["arrival_q"][90.0][ok] + 1e-6)
     # blockwise == one block
-    b = pm.blockwise_stats(list(d), list(v), list(a), d.shape[1:], [0.3048], block_rows=2)
+    b = pm.blockwise_stats(list(d), list(v), list(a), d.shape[1:], [0.3048], block_rows=2,
+                           band_q=True)
+    # the main products are shared with the bands, not copied (memory on a large domain)
+    assert b["velocity_q"][90.0] is b["velocity"] and b["arrival_q"][10.0] is b["arrival"]
     for q in (10.0, 50.0, 90.0):
         assert np.allclose(b["velocity_q"][q], r["velocity_q"][q], equal_nan=True)
         assert np.allclose(b["arrival_q"][q], r["arrival_q"][q], equal_nan=True)
@@ -83,6 +89,9 @@ def eap_arrival_basis_names_the_schemes_that_confirm_arrivals():
                 "/opt/lisflood"):
         b = basis(exe)
         assert not b["confirmed"] and "FV1" in b["note"], (exe, b)
+    # sub-grid FV is shock-capturing, on coarse cells: not called ACC-family
+    assert "coarse" in basis(lf.GPU_SUBFV_EXE)["note"]
+    assert "ACC-family" not in basis(lf.GPU_SUBFV_EXE)["note"]
     assert basis("/opt/lisflood", lf.SOLVER_FV2)["confirmed"]
     assert basis("/opt/lisflood", lf.SOLVER_MWDG2)["confirmed"]
     # the FV1 check's cell: the coarse model cell for the sub-grid engines
@@ -111,6 +120,14 @@ def eap_fv1_comparison_and_nearest_resampling():
     assert "LATE" not in em.fv1_text(c) and "early" in em.fv1_text(c)
     c = em.compare_fv1(p50, ext, p50 - 1.5)
     assert not c["confirmed"] and "LATE" in em.fv1_text(c)
+    # P50 cells the FV1 run never reaches count against it (a slower or cut-off FV1 flood
+    # must not confirm the study): FV1 reaches 3 of 10 rows, all on time -> 30 %, not confirmed
+    part = np.where(np.arange(10)[:, None] < 3, p50, np.nan)
+    c = em.compare_fv1(p50, ext, part)
+    assert not c["confirmed"] and c["within_share"] == 0.3 and c["p50_only_cells"] == 70
+    assert c["fv1_reach_share"] == 0.3 and "never reaches 70" in em.fv1_text(c)
+    nine = np.where(np.arange(10)[:, None] < 9, p50, np.nan)
+    assert em.compare_fv1(p50, ext, nine)["confirmed"]          # 90 % >= 80 %
     small = np.zeros((10, 10), bool)
     small[0, :5] = True
     assert em.compare_fv1(p50, small, p50) is None
@@ -163,7 +180,7 @@ def eap_bands_write_three_bands_with_class_receptors_and_fv1_verdict():
     a = np.where(np.isfinite(d) & (d >= 0.3048),
                  (np.arange(nx)[None, None, :] * 0.1) * (1.5 - np.arange(n)[:, None, None] / n),
                  np.nan).astype(np.float32)
-    stats = pm.blockwise_stats(list(d), list(v), list(a), (ny, nx), [0.3048])
+    stats = pm.blockwise_stats(list(d), list(v), list(a), (ny, nx), [0.3048], band_q=True)
     grid = Grid(np.zeros((ny, nx)), 0.0, 120.0, 10.0)
     rec = impacts.Receptors()
     rec.add_points([[55.0, 55.0], [155.0, 55.0], [255.0, 5.0]], ids=["a", "b", "c"])
@@ -232,6 +249,62 @@ def eap_bands_write_three_bands_with_class_receptors_and_fv1_verdict():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+@test
+def eap_bands_leave_out_velocity_when_no_run_wrote_one_and_clear_stale_outputs():
+    em, pm = _em(), _pm()
+    from nd_breach_runner.core.grid import Grid
+    from nd_breach_runner.tests.synthetic import npy_writer
+    n, ny, nx = 6, 8, 20
+    d = np.full((n, ny, nx), 1.0, np.float32)
+    v = np.full((n, ny, nx), np.nan, np.float32)            # a build with no .maxVc
+    a = np.tile(np.arange(nx, dtype=np.float32) * 0.1, (n, ny, 1))
+    stats = pm.blockwise_stats(list(d), list(v), list(a), (ny, nx), [0.3048], band_q=True)
+    grid = Grid(np.zeros((ny, nx)), 0.0, 80.0, 10.0)
+    tmp = tempfile.mkdtemp()
+    try:
+        seen = []
+
+        def classify(folder):
+            seen.append(sorted(os.listdir(folder)))
+            return "Low"
+        out = _Out(tmp)
+        em.write_bands(out, _settings(), _dam(), grid, npy_writer, stats, classify,
+                       no_velocity=True)
+        for b in ("P10", "P50", "P90"):
+            names = os.listdir(os.path.join(tmp, em.FOLDER, b))
+            assert not any(x.startswith("Velocity") for x in names), names
+            assert any(x.startswith("Depth") for x in names), names
+        # with velocity, the raster is there
+        out2 = _Out(tempfile.mkdtemp(dir=tmp))
+        em.write_bands(out2, _settings(), _dam(), grid, npy_writer, stats)
+        assert any(x.startswith("Velocity") for x in os.listdir(
+            os.path.join(out2.folder, em.FOLDER, "P50")))
+        # an FV1 run that reached too little to compare: the report says so, not "rerun"
+        out3 = _Out(tempfile.mkdtemp(dir=tmp))
+        few = np.full((ny, nx), np.nan, np.float32)
+        few[0, :3] = 0.1
+        em.write_bands(out3, _settings(), _dam(), grid, npy_writer, stats,
+                       fv1={"arrival": few, "cell_m": 10.0})
+        md = "\n".join(em.report_md(out3, _settings()))
+        assert out3.eap_fv1_confirmed == "no (FV1 check: too few cells to compare)"
+        assert "too few cells" in md and "Rerun with the FV1 check on" not in md
+        # an FV1 run cut off by the clock is called out
+        out4 = _Out(tempfile.mkdtemp(dir=tmp))
+        em.write_bands(out4, _settings(), _dam(), grid, npy_writer, stats,
+                       fv1={"arrival": stats["arrival_q"][50.0], "cell_m": 10.0,
+                            "clock_too_short": True})
+        assert "still spreading" in "\n".join(em.report_md(out4, _settings()))
+        # clear_outputs removes the table, GeoPackage and band folders
+        open(os.path.join(tmp, em.GPKG_NAME), "w").write("x")
+        assert os.path.exists(os.path.join(tmp, em.CSV_NAME))
+        em.clear_outputs(tmp)
+        assert not os.path.exists(os.path.join(tmp, em.CSV_NAME))
+        assert not os.path.exists(os.path.join(tmp, em.GPKG_NAME))
+        assert not os.path.exists(os.path.join(tmp, em.FOLDER))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def workflow_name(kind):
     from nd_breach_runner.core import workflow
     return os.path.splitext(workflow.FINAL_NAMES[kind])[0] + ".npy"
@@ -268,5 +341,10 @@ def eap_bands_from_a_builtin_study_with_the_fv1_check():
                              os.path.join(d, "T1"), n=3, seed=7, log=logs2.append,
                              fv1_check=True)
         assert any("reusing the finished FV1 run" in m for m in logs2), logs2
+        r3 = pm.run_probabilistic(_dam(), (0.0, 0.0), st, SyntheticTerrain(), npy_writer,
+                                  os.path.join(d, "T1"), n=3, seed=7, eap_bands=False)
+        assert not os.path.exists(os.path.join(r3.folder, em.CSV_NAME))
+        assert not os.path.exists(os.path.join(r3.folder, em.FOLDER))
+        assert json.load(open(r3.manifest))["eap_bands"] is None
     finally:
         shutil.rmtree(d, ignore_errors=True)
