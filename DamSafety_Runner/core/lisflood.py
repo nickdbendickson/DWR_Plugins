@@ -223,8 +223,26 @@ def fast_flow_warning(info):
             "or more (median {:.2f}). ACC (local inertial) leaves out momentum advection, so in "
             "fast, steep, winding reaches it holds too little water in the channel and the flood "
             "arrives early downstream (Soukup Dam: 17 % less water held in the ravine, 1-4 h early "
-            "on the plain). Depth class is usually close; for arrival times (EAP) rerun with FV1 or "
-            "DG2.".format(100.0 * info["share"], FAST_FLOW_FROUDE, info["median_froude"]))
+            "on the plain). Depth class is usually close; for arrival times (EAP) rerun with Boann "
+            "FV1 (gpu-fv) on a {:g} m cell, or with DG2. The steep_fv1 setting makes that FV1 run "
+            "automatically.".format(100.0 * info["share"], FAST_FLOW_FROUDE,
+                                    info["median_froude"], STEEP_FV1_CELL_M))
+
+
+# 3.108.0: where a flagged run is sent. Soukup Dam (DWR-2653), whole domain, 24 h, real 3DEP
+# lidar: Boann FV1 on 4 m cells against FV1 on 2 m cells arrived within 0.01 h over the first
+# 5 mi and 0.1-0.7 h EARLY on the 5-10 mi plain (the ACC family: 4-7 h early at 9-10 mi), wet
+# area +4 %, in 61 min against 914. On the 3 mi ravine window FV1 at 4 m held 981,000 m3 at 2 h
+# against DG2 at 2 m's 978,000 (ACC at 2 m: 813,000). Coarser than 4 m was not tested.
+STEEP_FV1_CELL_M = 4.0
+
+
+def steep_fv1_engine(exe):
+    """The engine a flagged fast-flow run is repeated on - Boann FV1 (GPU_FV_EXE) - or None when
+    exe is not one of Boann's ACC engines without channels (ACC, sub-grid local inertial). The
+    built-in engine and LISFLOOD-FP have no FV1 that writes a velocity and an arrival time, and
+    FV1 has no sub-grid channels, so those runs keep the warning alone."""
+    return GPU_FV_EXE if (is_gpu(exe) or is_gpu_subli(exe)) else None
 
 
 STABILITY_KIND_MASS = "mass_balance"
