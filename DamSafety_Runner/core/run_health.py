@@ -14,17 +14,63 @@ Checks (each skipped when the report does not carry what it needs):
   terrain       warn when the last domain's DEM coverage is under 98 %.
   velocity      warn when the flood engine wrote no velocity.
   engine        warn for the built-in numpy engine (not LISFLOOD-FP); pass, with its name, otherwise.
-The overall status is the worst check. Pure Python (stdlib only)."""
+  volume balance  (3.109.0) ANUGA's water in the domain at the end over what was supplied (start
+                water + hydrograph): fail over 1.02 (the mesh made water: DWR-3034 1.51x, an edge
+                leak 4.15x), warn over 1.005 (anuga_model.VOLUME_CHECK_LIMIT).
+  edge depth    (3.109.0) the deepest water on the model edge, last LISFLOOD-FP pass and ANUGA,
+                against the run's edge tolerance (default 1 ft): warn over it (the extent may
+                be limited by the model's edge).
+The overall status is the worst check. `flags` lists the checks a reviewer must clear before the
+run goes into a submittal (mass balance, volume balance, edge depth, extent that are not pass);
+banner_lines() turns them into the warning at the top of run_report.md and the manifest records
+them (workflow._manifest_extra). Pure Python (stdlib only)."""
 
 RANK = {"pass": 0, "warn": 1, "fail": 2}
 MASS_FAIL_PCT = 1.0
 MASS_WARN_PCT = 0.5
 COVERAGE_WARN = 0.98
+VOLUME_FAIL_RATIO = 1.02        # 3.109.0
+VOLUME_WARN_RATIO = 1.005       # = anuga_model.VOLUME_CHECK_LIMIT
+EDGE_TOL_FT = 1.0               # = workflow.RunSettings.edge_tolerance_ft's default
+SUBMITTAL_CHECKS = ("mass balance", "volume balance", "edge depth", "extent")
 
 
 def _last_run(rep):
     runs = rep.get("lisflood_runs") or []
     return runs[-1] if runs and isinstance(runs[-1], dict) else {}
+
+
+def _num(x):
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and x == x else None
+
+
+def anuga_volume_ratio(rep):
+    """ANUGA's last pass: water in the domain at the end over the water supplied, or None."""
+    runs = rep.get("anuga_runs") or []
+    stats = (runs[-1].get("stats") or {}) if runs and isinstance(runs[-1], dict) else {}
+    vb = stats.get("volume_balance") or {}
+    r = _num(vb.get("ratio"))
+    if r is not None:
+        return r
+    vin = _num(stats.get("volume_in_domain_m3"))
+    sup = (_num(stats.get("initial_volume_m3")) or 0.0) + (_num(stats.get("injected_m3")) or 0.0)
+    return vin / sup if vin is not None and sup > 0 else None
+
+
+def edge_depths_ft(rep):
+    """{"LISFLOOD-FP": ft, "ANUGA": ft}: the deepest water on the model edge of the last pass of
+    each (missing when the report does not carry it)."""
+    out = {}
+    last = _last_run(rep)
+    ed = [v for v in (last.get("edge_max_depth_ft") or {}).values() if _num(v) is not None]
+    if ed:
+        out["LISFLOOD-FP"] = max(ed)
+    runs = rep.get("anuga_runs") or []
+    if runs and isinstance(runs[-1], dict):
+        e = _num((runs[-1].get("stats") or {}).get("max_edge_depth_ft"))
+        if e is not None:
+            out["ANUGA"] = e
+    return out
 
 
 def assess(rep):
@@ -75,11 +121,60 @@ def assess(rep):
         else:
             add("engine", "pass", (rep.get("flood_engine_short") or eng.split(" (")[0]))
 
+    # 3.109.0: ANUGA's volume ratio and the edge depth (were only in the warnings list)
+    ratio = anuga_volume_ratio(rep)
+    if ratio is not None:
+        st = "fail" if ratio > VOLUME_FAIL_RATIO else "warn" if ratio > VOLUME_WARN_RATIO else "pass"
+        add("volume balance", st, "ANUGA ends with {:.3f}x the water supplied".format(ratio))
+
+    tol = _num((rep.get("settings") or {}).get("edge_tolerance_ft"))
+    tol = EDGE_TOL_FT if tol is None else tol
+    edges = edge_depths_ft(rep)
+    if edges:
+        worst = max(edges.values())
+        txt = ", ".join("{} {:.2f} ft".format(k, v) for k, v in sorted(edges.items()))
+        if worst > tol:
+            add("edge depth", "warn", "{} on the model edge (tolerance {:g} ft)".format(txt, tol))
+        else:
+            add("edge depth", "pass", "{} on the model edge".format(txt))
+
     status = "pass"
     for c in checks:
         if RANK[c["status"]] > RANK[status]:
             status = c["status"]
-    return {"status": status, "checks": checks}
+    flags = [c["name"] for c in checks if c["name"] in SUBMITTAL_CHECKS and c["status"] != "pass"]
+    return {"status": status, "checks": checks, "flags": flags,
+            "volume_ratio": round(ratio, 4) if ratio is not None else None,
+            "max_edge_depth_ft": round(max(edges.values()), 2) if edges else None}
+
+
+def flags_of(h):
+    """The submittal flags of a health dict (recomputed for a pre-3.109.0 one without them)."""
+    if not h:
+        return []
+    if "flags" in h:
+        return list(h["flags"])
+    return [c["name"] for c in h.get("checks") or []
+            if c.get("name") in SUBMITTAL_CHECKS and c.get("status") != "pass"]
+
+
+def banner_lines(h):
+    """3.109.0: the prominent warning under the health card in run_report.md, [] when no
+    submittal check is off. A fail says the run is not reliable as it stands; a warn asks for a
+    check. Each line names the check and what it found."""
+    flags = flags_of(h)
+    if not flags:
+        return []
+    bad = [c for c in h.get("checks") or [] if c.get("name") in flags]
+    failed = any(c.get("status") == "fail" for c in bad)
+    head = ("> **WARNING - NOT RELIABLE FOR A SUBMITTAL AS IT STANDS.** "
+            if failed else "> **CHECK BEFORE ANY SUBMITTAL.** ")
+    head += ("A run check that a submittal depends on failed; fix the model and run it again."
+             if failed else "A run check that a submittal depends on needs a reviewer's look.")
+    out = [head, ">"]
+    for c in bad:
+        out.append("> - {} {}: {}".format(c["name"], c["status"].upper(), c["text"]))
+    return out
 
 
 def card_line(h):

@@ -30,6 +30,11 @@ def test_success_writes_the_suite_key_the_runner_reads():
     assert "NDBREACH_LISFLOOD_EXE" not in SRC, "not the provider's own ProcessingConfig key"
 
 
+def test_refresh_shows_the_selfcheck_line():
+    i = SRC.find("def refresh(self):")
+    assert 0 < i and "selfcheck_line()" in SRC[i:i + 800]
+
+
 def test_windows_disables_with_why():
     tree = ast.parse(SRC)
     names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
@@ -67,6 +72,17 @@ def test_finished_text():
         assert sd._process_state_text(0, True) == "Finished (exit code 0)."
         assert sd._process_state_text(1, True) == "Finished (exit code 1)."
         assert "crashed" in sd._process_state_text(0, False)
+        # Setup 1.3.0: the dock shows the shared code's self-check
+        assert sd.selfcheck_line(lambda: [], "9.9.9") == \
+            "Shared code self-check: intact (damsuite 9.9.9)"
+        bad = sd.selfcheck_line(lambda: ["changed: units.py"], "9.9.9")
+        assert "1 problem (damsuite 9.9.9): changed: units.py" in bad and "Reinstall" in bad
+        many = sd.selfcheck_line(lambda: ["missing: m{}.py".format(i) for i in range(8)], "1")
+        assert "8 problems" in many and "and 3 more" in many and "m5.py" not in many
+
+        def boom():
+            raise OSError("disk")
+        assert "could not run (disk)" in sd.selfcheck_line(boom, "1")
     finally:
         sys.modules.pop("DamSafety_Setup.status_dock", None)
         for k, v in saved.items():

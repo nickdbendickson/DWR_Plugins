@@ -37,6 +37,27 @@ def _is_windows():
     return os.name == "nt" or sys.platform.startswith("win")
 
 
+def selfcheck_line(check=None, version=None):
+    """Setup 1.3.0: one dock line for the shared code's self-check (damsuite.selfcheck(): the
+    DamSafety Core package's files against its FILES.json). Every plugin already writes a failed
+    check to the QGIS message log at start-up (log_selfcheck); the dock shows the result where a
+    user looks. `check` / `version` are for tests; by default the installed DamSafety Core's."""
+    try:
+        if check is None or version is None:
+            from . import damsuite as _ds
+            check = check or _ds.selfcheck
+            version = version or _ds.SUITE_VERSION
+        problems = check()
+    except Exception as e:                              # noqa: BLE001 - a dock line, never a crash
+        return "Shared code self-check: could not run ({}). Reinstall DamSafety Core.".format(e)
+    if not problems:
+        return "Shared code self-check: intact (damsuite {})".format(version)
+    shown = "; ".join(problems[:5]) + ("; and {} more".format(len(problems) - 5)
+                                       if len(problems) > 5 else "")
+    return ("Shared code self-check: {} problem{} (damsuite {}): {}. Reinstall the DamSafety "
+            "Core plugin.".format(len(problems), "" if len(problems) == 1 else "s", version, shown))
+
+
 def _process_state_text(exit_code, exit_status_normal):
     """One line for the log when a build script ends."""
     if not exit_status_normal:
@@ -101,6 +122,7 @@ class SuiteStatusDock(QDockWidget):
             "LISFLOOD-FP: " + (get("lisflood_exe") or "not set"),
             "ANUGA python: " + (get("anuga_python") or "optional, not set"),
             "Settings: " + (get("settings_file") or "built-in starting values"),
+            selfcheck_line(),
         ]
         self.rows.setText("\n".join(lines))
 
