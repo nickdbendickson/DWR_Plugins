@@ -1679,7 +1679,7 @@ class Lidar(unittest.TestCase):
 
     def test_laz_is_refused_by_the_pure_reader(self):
         from ..core import lidar as li
-        import tempfile, os, struct
+        import tempfile, os
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "t.laz")
             write_las(p, [0.0], [0.0], [9])

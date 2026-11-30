@@ -1905,11 +1905,11 @@ class Cards(unittest.TestCase):
         # imagery, 4 neighbouring cards): only those cards lack the year; every card beyond the
         # gap is still asked and read (as Finder 0.6.0 did), and no card says 'not asked'
         from unittest import mock
-        import urllib.error
         asked = []
 
         def svc(url, timeout=None):
             asked.append(url)
+            import urllib.error
             import urllib.parse
             q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
             x0, _y0, x1, _y1 = (float(v) for v in q["bbox"][0].split(","))
