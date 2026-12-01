@@ -2,6 +2,73 @@
 
 Absaraka = DWR-2801. Unless noted, these runs used the old trusted baseline settings with NDBREACH_DEM_RESAMPLE=average. Source: `/workspace/dwr_test/pr12_15_progress.md` on the shared box.
 
+## Soukup Boann round 4: ACC under-stores on bends; advection fix tested; FV2 lag; CFL 0.6 margin (added 2026-12-01)
+
+Source: `/workspace/soukup_round4_20261129/grok-round4.md` (Grok Bot; the kit finished `### exit 0` at 12:57 AM CST on 2026-12-01). Supplement zip: `/workspace/soukup_round4_20261129/results_for_claude_round4.zip`. Kit: Boann 8.0.0, DWR_Plugins `4a020cdd` (the CFL 0.6 branch later merged as **#552**, `01113cb`). Nick approved three changes to the planned runs: DG2 only on `ravine_bd` (`ravine_b` DG2 was stopped at 2.5 h); `ravine_bd` FV2 was stopped at about 3.3 h (Nov 30, 8 AM CST); real-deck FV2 was skipped. `BIG=1` was not set. Times below are CST (UTC−6); box and kit logs are UTC. Arrival is the earliest 0.1 ft.
+
+This is the CPU-kit follow-up to the 2026-11-30 PC entry above it and to Soukup round 3 (#554, merged as `0a5296f` at 10:31 PM CST on 2026-11-29). The ACC default of CFL 0.6 is already **#552** (default set in `74d3243`, Boann 8.0.0 / Core 1.16.0 / Runner 3.105.0). The advection term tested here is open **#569** (Boann 8.1.0 / Runner 3.115.0, head `d82cda74`) and is **not merged**. **#570** (Boann 8.0.1 / Runner 3.114.0, CFL 0.6 follow-ups: resume key, workbook warning, help text) does not change these test numbers.
+
+**Test 1 (synthetic 4 m ravine, 6 h): the bends cause the under-store; the drops don't.** Peak ravine volume / FV1 is 0.745 on `ravine_bd` (bends and drops) and 0.746 on `ravine_b` (bends only), but 0.949 on straight `ravine_d` (drops only). DG2 sides with FV1 (0.918). ACC at CFL 0.3 changes storage by 0.07%, so the deficit comes from the scheme, not the time step. Peak outflow is 0.0 m³/s on every run (no water leaves the 12 km deck in 6 h).
+
+| deck | run | ravine wet ac | median peak ft | peak ravine vol m³ (at h) | vol / FV1 | steps | volume error m³ |
+|---|---|---|---|---|---|---|---|
+| ravine_bd | ACC | 402 | 0.63 | 774,313 (1.5) | 0.745 | 40,943 | 4.37 |
+| ravine_bd | ACC CFL 0.3 | 402 | 0.63 | 773,758 (1.5) | 0.744 | 81,891 | 35.37 |
+| ravine_bd | DG2 | 537 | 0.97 | 954,186 (2.0) | 0.918 | 112,754 | -1.80 |
+| ravine_bd | FV1 | 548 | 1.10 | 1,039,337 (2.0) | 1 | 82,143 | -1.21 |
+| ravine_b | ACC | 370 | 0.56 | 740,472 (1.5) | 0.746 | 40,433 | 4.23 |
+| ravine_b | FV1 | 514 | 1.07 | 992,984 (2.0) | 1 | 73,694 | -0.38 |
+| ravine_d | ACC | 175 | 2.17 | 507,824 (1.5) | 0.949 | 39,928 | 5.04 |
+| ravine_d | FV1 | 62 | 7.78 | 535,290 (1.5) | 1 | 67,456 | -1.08 |
+
+Arrival minus FV1 on `ravine_bd`, miles 1–7 (h): ACC −0.04 / −0.11 / −0.21 / −0.33 / −0.41 / −0.41 / −0.40 (absolute ACC 0.72 / 1.05 / 1.31 / 1.58 / 2.21 / 2.87 / 3.53; raw mi 3 / 7 = 1.3060 / 3.5257 h). DG2 is 0.01–0.13 h ahead of FV1. On `ravine_d`, ACC matches FV1 within 0.04 h. `ravine_bd` FV2 and `ravine_b` DG2 were only partial (no per-mile arrival); no DG2 on `ravine_d`.
+
+**Test 2 (real lidar, 2 m, dam toe to 3.5 mi, 6 h): the same mechanism, a smaller peak deficit.** ACC, ACC CFL 0.3 and FV1 finished; FV2 was skipped and DG2 was not run. Peak ravine volume / FV1 is 0.929 at the 1.5 h snapshot (658,199 / 708,339 m³), then 0.84 at 2 h (532,138 / 634,330) and 0.74–0.79 at 2.5–3 h, because ACC drains faster. Wet area 0.83 (228 / 276 ac) and peak outflow 1.22 (232.8 / 191.6 m³/s) match the PC pattern (0.82 and 1.18). Median peak depth does not: ACC is deeper here (2.07 vs 1.77 ft, ratio 1.17), while the PC had ACC shallower (1.80 vs 2.17 ft). Arrival leads FV1 by 0.01 h at 0.25 mi, growing to 0.14 h at 3.5 mi (PC at 2.5–3 mi: 1.71 vs 1.84 h, 0.13 h). The wet-area deficit opens at the toe (band ratio 0.69 at 0.25 mi, 0.69 again at 2.5 mi, 0.80–0.93 elsewhere). CFL 0.3 is 0.9996 of ACC's storage, with the same wet area, arrivals within 0.001 h, and identical outflow, at twice the steps.
+
+**Fix (tested on `ravine_bd` only): a limited convective-acceleration term, off by default, brings ACC onto FV1.** Conclusion: ACC under-stores because it leaves out advection, not because FV1 over-stores. Open **#569**, not merged.
+
+| ravine_bd (4 m, 6 h, CFL 0.6) | ACC | ACC + advection 1 | ACC + froudemax 1 | DG2 | FV1 |
+|---|---|---|---|---|---|
+| ravine wet ac | 402 | 593 | 404 | 537 | 548 |
+| median peak ft | 0.63 | 1.12 | 0.64 | 0.97 | 1.10 |
+| peak ravine vol m³ | 774,313 | 1,023,085 | 780,138 | 954,186 | 1,039,337 |
+| vol / FV1 | 0.745 | 0.984 | 0.751 | 0.918 | 1 |
+| steps | 40,943 | 46,653 (+13.9%) | 40,914 | 112,754 | 82,143 |
+| volume error m³ (`stats.json`) | +4.37 | -1.51 | +4.38 | -1.80 | -1.21 |
+
+Arrival with the fix is within 0.05 h of FV1 through mile 5, then late (+0.10 / +0.17 h at miles 6 / 7). It holds more than FV1 after the peak (935,000 vs 796,000 m³ at 2.5 h) and is 2.2 ft deeper at mile 3. Stable at CFL 0.6 for the full 6 h. The Froude cap does nothing. Metal and OpenCL were not compiled (SWE A1). Only `ravine_bd` was tested.
+
+**Test 3 (8 m strip, 12 h): the FV2 leftover lag is in the reconstruction, and no variant closes it.** FV2 at mile 14 is still 6.362 h (+0.184 h vs FV1 6.178 h), unchanged from the #550 fix into Boann 8.0.0.
+
+| variant | steps | volume error m³ | arrival − FV1 at mi 10 / 11 / 12 / 13 / 14 (h) | within 0.1 h at mi 11–14? |
+|---|---|---|---|---|
+| FV1 (absolute) | 57,758 | +4.48 | 4.119 / 4.603 / 5.108 / 5.633 / 6.178 | — |
+| FV2 (8.0.0) | 56,413 | +1.75 | +0.090 / +0.109 / +0.131 / +0.156 / +0.184 | no |
+| hvel4, hvel3 | 56,413 | +3.53, +3.41 | same as FV2 to 3 decimals | no |
+| vanleer | 56,440 | +4.63 | +0.091 / +0.110 / +0.132 / +0.157 / +0.185 | no |
+| mc | 56,450 | +4.82 | +0.092 / +0.111 / +0.133 / +0.157 / +0.186 | no |
+| first (every slope 0) | 58,070 | -22.60 | −0.039 / −0.047 / −0.055 / −0.064 / −0.075 | yes (0.075 h *ahead* at mi 14) |
+
+`first` is slightly fast, not slow, so the RK2 stepping and once-per-step friction are not the lag. A dry-neighbour limiter fix (fv2_wd) does not close it (light 20 m test: arrival changes by at most 0.001 h) and adds 58 m³ of clipping. The lag scales with dx (+0.489 h at 20 m vs +0.184 h at 8 m at mile 14). Revised cause (unverified): first-order face bed under a reconstructed eta (`kernels_fv2.metal` :538–541). Not recommended to merge fv2_wetdry.
+
+**Test 4 (ACC CFL sweep): 0.6 is stable on both decks that were run; the margin above 0.6 is less than 0.05 on the 45° valley.** On the 2 m strip, 0.65 is also clean and only 0.7 spikes at the slope break (13.92 ft, 24.10 ft/s at mile 5). On the 4 m 45° valley, 0.65 already spikes at miles 4–5 (6.28 / 11.99 ft, 11.24 / 20.42 ft/s). That repeats round 3. `valley_45_dx2` was not run.
+
+| deck | CFL 0.5 | 0.6 | 0.65 | 0.7 |
+|---|---|---|---|---|
+| `strip_00_dx2` (2 m, 4 h) | stable (matches 0.6) | stable (41,014 steps vs FV1 69,454) | stable | spike at mi 5 |
+| `valley_45_dx4` (4 m, 4 h; stations 1–5) | stable | stable (19,330 steps vs FV1 30,775) | spike at mi 4–5 | spike at mi 2–4 |
+
+**QA notes (engineering), including Test 1 flags still relevant:**
+- **`ravine_d` ACC is odd, not under-storing:** 2.82 times FV1's wet area at 0.28 of its median depth, with 25.5 ft / 36.3 ft/s at mile 3 against FV1's 7.8 ft / 11.6 ft/s in the channel (unverified local spikes at the drops; no CFL 0.3 run on that deck). Arrivals still match within 0.04 h.
+- **Volume error at CFL 0.3 is a bias, not random round-off.** On the 4 m decks it ends at +35.37 m³ vs +4.37 at CFL 0.6 (2.6e-5 of 1.374 million m³ injected; does not touch storage or arrival) and is positive in every interval after the inflow ends (30 of 30, at both 2 m and 4 m). On the 2 m real deck the same sign pattern appears, but the size is only +0.54 m³ (4e-7 of injected), because that deck drains through a FREE edge. Suggested cause (untested): float32 `h += dt * net flux / dx²`. CFL 0.3 does not change storage, but on `ravine_bd` mile-3 peak speed is 21.3 ft/s vs 19.5 at CFL 0.6.
+- **ACC peak speed is not like-for-like with FV1** (ACC `maxVc` is face q/hf; FV1 is cell speed). Even at stable CFL 0.5, ACC speeds at miles 3–5 are 12–31% above FV1 on the Test 4 decks, with depths within 0.1 ft.
+- **Median peak depth on the 2 m real deck is the opposite of the PC:** ACC deeper (1.17) here, shallower on the PC (1.80 vs 2.17 ft). Unverified: narrower ACC footprint dropping shallow fringe cells.
+- **The 2 m real-deck peak deficit (0.93) is smaller than the 4 m synthetic bends (0.75).** This is a different deck, not a grid-refinement of the same deck. No 2 m synthetic ravine was run.
+- **`first` does not land exactly on FV1** (0.075 h ahead at mile 14) and has the worst mass error (−22.6 m³, 1.6e-5 of injected; unexplained). The fv2_wd light test adds 58 m³ of clipping.
+- **Advection-fix overshoot** after the peak (late by 0.10 / 0.17 h at miles 6 / 7; 2.2 ft too deep at mile 3). Only `ravine_bd` was tested; Metal and OpenCL were not compiled.
+- **Packing bug (Q1):** the kit zip's `stations_boann.csv` was last written at 8:00 AM CST on Nov 30 (Test 1 only), because `analyze_boann.py` crashes on the real deck (`KeyError: 'angle'`) and `pack()` hides the error. Test 3–4 station tables were rebuilt for the supplement zip. The kit's `store_boann.md` "final Verror" is the last 5-min interval, not the run total.
+- Missing runs: no full `ravine_bd` FV2, no full `ravine_b` DG2, no `ravine_d` DG2, no real-deck FV2 or DG2, no `valley_45_dx2`.
+
 ## Soukup: ACC under-stores the steep ravine; FV1 at 4 m against FV1 at 2 m (added 2026-11-30)
 
 Source: Nick's PC (DESKTOP-1HFP7IE, Intel Arc 140T), `C:\New folder\soukup\runs\compare_F.txt` and `soukup\ravine_test\analysis_all.txt` / `analysis_coarse.txt`. Soukup Dam DWR-2653, USGS 3DEP 1 m lidar, Boann 8.0.0. Basis of Runner 3.106.0 (fast-flow warning) and 3.112.0 (`steep_fv1`).
