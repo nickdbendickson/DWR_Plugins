@@ -193,6 +193,34 @@ def _writable(folder):
         return False, str(e)
 
 
+def _dem_reachable(path):
+    """(ok, detail): open the DEM with GDAL and, for a VRT, confirm its source tiles exist. 0.68.0 (installer test
+    2026-12-01, iMac): a .vrt whose tiles were on an unmounted drive still existed as a file, so counting files said
+    'OK' while every pixel read as NoData and the screening then failed deep in the chain."""
+    try:
+        from osgeo import gdal
+    except Exception:                                            # noqa
+        return True, "(GDAL not available to open the DEM here)"
+    try:
+        ds = gdal.Open(path)
+    except Exception as e:                                       # noqa
+        return False, "GDAL could not open {} ({})".format(os.path.basename(path), e)
+    if ds is None:
+        return False, "GDAL could not open {}".format(os.path.basename(path))
+    missing = []
+    try:
+        for f in (ds.GetFileList() or [])[1:]:                   # a VRT lists its source tiles here
+            if not os.path.exists(f):
+                missing.append(f)
+    except Exception:                                            # noqa
+        pass
+    ds = None
+    if missing:
+        return False, "{} of its source tiles are not on disk, e.g. {} (is the drive mounted?)".format(
+            len(missing), os.path.basename(missing[0]))
+    return True, ""
+
+
 def only_ids_count(S):
     """How many dams settings['only_ids'] names (comma separated, as tool
     1's ONLY_IDS reads them; 0 = no filter)."""
@@ -301,18 +329,30 @@ def run_checks(work, settings, steps=None, env=None, n_dams=None):
         local = int(S.get("terrain_source") or 0) == 1 or ("7" in steps and int(S.get("larger_clips") or 0) == 2
                                                            and not any(k in steps for k in ("2", "16")))
         if local:
-            folder = (S.get("local_dem") or "").strip()
+            ref = (S.get("local_dem") or "").strip()
             tiles = []
-            if folder and os.path.isdir(folder):
+            dem_path = None
+            if ref and os.path.isfile(ref):
+                dem_path, tiles = ref, [ref]        # local_dem set straight to a DEM or a .vrt
+            elif ref and os.path.isdir(ref):
                 try:
                     from . import terrain
-                    tiles = terrain.list_local_tiles(folder)
+                    tiles = terrain.list_local_tiles(ref)
                 except Exception:                                # noqa
-                    tiles = [f for f in os.listdir(folder) if f.lower().endswith((".tif", ".tiff", ".img", ".vrt"))]
-            if tiles:
-                out.append(check(OK, "Local LiDAR DEM", "{} tile(s) in {}".format(len(tiles), folder)))
+                    tiles = [os.path.join(ref, f) for f in os.listdir(ref)
+                             if f.lower().endswith((".tif", ".tiff", ".img", ".vrt"))]
+                if tiles:
+                    dem_path = next((t for t in tiles if t.lower().endswith(".vrt")), tiles[0])
+            if dem_path:
+                reachable, why = _dem_reachable(dem_path)
+                if reachable:
+                    out.append(check(OK, "Local LiDAR DEM", "{} tile(s) in {}".format(len(tiles), ref)))
+                else:
+                    out.append(check(FAIL, "Local LiDAR DEM", why,
+                                     "Mount the drive that holds the DEM, or point 'Local DEM folder' at a reachable "
+                                     "folder of .tif / .img tiles, or use 3DEP."))
             else:
-                out.append(check(FAIL, "Local LiDAR DEM", "no DEM tiles in {}".format(folder or "(no folder)"),
+                out.append(check(FAIL, "Local LiDAR DEM", "no DEM tiles in {}".format(ref or "(no folder)"),
                                  "Point 'Local DEM folder' at the folder of .tif / .img tiles, or use 3DEP."))
         else:
             ok, detail = env.url_ok(THREEDEP_URL)
