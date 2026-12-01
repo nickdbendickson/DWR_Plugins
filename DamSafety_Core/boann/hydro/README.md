@@ -248,10 +248,14 @@ first-order upwind, with the face's own share implicit:
 
 `q_xup` is the next face upstream along the flow axis and `q_yup` the next parallel face upstream
 across it (`mf_adv_x` / `mf_adv_y` in `kernels.metal`). Without the push this is a weighted mean of
-the face's and the upstream discharges, so it cannot create momentum or run away at any step. A
-face under 1 cm deep, or on a bed step larger than half its flow depth (at a drop the face depth is
-the depth over the lip, not the jet's), carries none, and a neighbour face like that drops its
-direction's term. The time step stays LISFLOOD-FP's. Off, nothing changes (every result file
+the face's and the upstream discharges, so it cannot create momentum or run away at any step. Each
+face carries a weight from two linear ramps, by depth (1 at 1.5 cm, 0 at 0.5 cm) and by bed step
+against its flow depth (1 at a quarter, 0 at three quarters; at a drop the face depth is the depth
+over the lip, not the jet's); a term carries the weights of both its faces, and edge and NoData
+faces have none. Ramps rather than on / off switches: with switches a face hovering at a
+threshold flipped the whole term on float round-off, so a 1e-6 change of inflow, or the OpenCL
+build on PoCL, moved single cells by about 3 cm; with the ramps that sensitivity is plain ACC's,
+and an Intel Arc 140T matches the CPU build to microns. The time step stays LISFLOOD-FP's. Off, nothing changes (every result file
 byte-identical).
 
 Synthetic ravines of the round 4 outside review (6 km ravine, 40 m channel cut 3 m into a 500 m
@@ -269,7 +273,8 @@ area 577 ac (ACC 402, FV1 548), median peak depth 0.89 ft (0.63, 1.10), arrival 
 (1.31, 1.51) and at mile 7 3.84 h (3.53, 3.92), peak speed at mile 2 11.6 ft/s (16.1, 8.3), for 5 %
 more steps than ACC (FV1 takes twice as many). On the straight deck with drops it removes ACC's
 overspill below the drops (wetted area 70 ac against ACC 175 and FV1 62; no cells over 5 m deep,
-ACC had 7,794). Mass error at 6 h under 1 m3.
+ACC had 7,794; cells over 8 m/s 264, ACC 8,104). Mass error at 6 h under 15 m3. The ramps
+give the same volumes and arrival times as the first version's switches on all three decks.
 
 Rejected on the same decks: an explicit conservative flux form, `d(q u)/dx + d(q v)/dy` (matched
 FV1's volume, 1.03, but built 15 m depths and 100+ m/s spikes on the ravine floor), and a step held

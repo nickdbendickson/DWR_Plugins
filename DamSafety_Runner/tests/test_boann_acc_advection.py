@@ -124,10 +124,11 @@ def runner_acc_advection_writes_advection_for_boann_acc_only():
 
 
 def _parity(backend):
-    """The backend against the CPU build on the meander deck, with and without the term. Float
-    order differs between the devices, and on this steep 10 m deck a few cells at the front take
-    it up to a few cm (PoCL: 2.7 cm on a 3.7 m peak), so: 99 % of the wet cells within 1 cm, none
-    over 3 cm. The plain ACC run's drift is printed beside it for the record."""
+    """The backend against the CPU build on the meander deck, with and without the term: the
+    Metal GPU's tolerance, 1 cm. (With on / off switches instead of the ramps a face hovering at a
+    threshold flipped the term on float round-off and PoCL was 2.7 cm off at one cell; with the
+    ramps an Intel Arc 140T matched the CPU build to microns.) The plain run's drift is printed
+    beside it for the record."""
     _need_cpu_build()
     d = tempfile.mkdtemp()
     try:
@@ -144,8 +145,8 @@ def _parity(backend):
                 backend, tag, sa["steps"], sb["steps"], diff.max(), p99))
             if keys:
                 assert abs(sa["steps"] - sb["steps"]) <= max(2, sa["steps"] // 1000), (sa["steps"], sb["steps"])
-                assert p99 < 0.01, p99
-                assert diff.max() < 0.03, diff.max()
+                assert p99 < 0.002, p99
+                assert diff.max() < 0.01, diff.max()
                 assert abs(sb["mass_error_m3"]) < 1e-4 * sb["injected_m3"], sb["mass_error_m3"]
     finally:
         shutil.rmtree(d, True)

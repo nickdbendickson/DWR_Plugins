@@ -323,22 +323,36 @@ inline float mf_src_dt(float dt, float qs, float hs, float dx, float alpha, floa
 // across it (by the sign of v); likewise for a y face. Without the pressure push it is a weighted
 // mean of q and the upstream discharges, so it cannot create momentum or run away at any step
 // (an explicit conservative form spiked on the ravine floor: 15 m depths, 100+ m/s). Guards:
-//   - a face shallower than MF_ADV_H or on a bed step (MF_ADV_STEP, mf_adv_hx) carries no
-//     advection, and a neighbour face that is shallower, a step, an edge face or off the grid
-//     drops that direction's term (no momentum is carried in from a wet / dry front, a wall, a
-//     drop or a point source);
+//   - each face carries a weight w in [0, 1], the product of two linear ramps: depth, 0 at
+//     MF_ADV_H0 (0.5 cm) to 1 at MF_ADV_H1 (1.5 cm), and bed step |dz| / h_f, 1 at MF_ADV_S0
+//     (0.25) to 0 at MF_ADV_S1 (0.75); an edge face, a face beside NoData and one off the grid
+//     have w = 0. A term carries the weights of both its faces (cx -> w w_up cx), so no momentum
+//     comes in from a wet / dry front, a wall, a drop or a point source. Ramps, not on / off
+//     switches (8.1.0 as first reviewed): with a switch a face hovering at the threshold flipped
+//     the whole term on float round-off, so a 1e-6 change of inflow (or another device) moved
+//     single cells by ~3 cm; with the ramps that sensitivity is plain ACC's;
 //   - the step stays LISFLOOD-FP's, cfl dx / sqrt(g h_max).
-#define MF_ADV_H 0.01f            // m: shallower faces carry no advection
-#define MF_ADV_STEP 0.5f          // a face whose bed step is over this share of its flow depth
-                                  // carries none either (see mf_adv_hx)
+#define MF_ADV_H0 0.005f          // m: depth ramp, weight 0 at or below ...
+#define MF_ADV_H1 0.015f          // ... 1 at or above
+#define MF_ADV_S0 0.25f           // bed step / flow depth: weight 1 at or below ...
+#define MF_ADV_S1 0.75f           // ... 0 at or above (at a drop the face's flow depth is the
+                                  // depth over the lip, not the jet's)
 
-// depth on x face (row r, face column c) / y face (face row r, column c) for the advection term:
-// the face's flow depth (as mf_face, capped at maxhflow); 0 for an edge face, a face beside NoData
-// and a step face - one whose bed step |z_r - z_l| is more than MF_ADV_STEP of its flow depth (at a
-// drop the face's flow depth is the depth over the lip, not the jet's; there the update is plain
-// ACC's)
-inline float mf_adv_hx(uint r, uint c, device const float* z, device const float* h,
-                       device const uchar* ok, constant Params& p) {
+// the advection weight of a face with flow depth hf (capped at maxhflow) on bed step dz
+inline float mf_adv_w(float hf, float dz) {
+    if (!(hf > MF_ADV_H0)) {
+        return 0.0f;
+    }
+    float wd = fmin((hf - MF_ADV_H0) / (MF_ADV_H1 - MF_ADV_H0), 1.0f);
+    float ws = fmin(fmax((MF_ADV_S1 * hf - fabs(dz)) / ((MF_ADV_S1 - MF_ADV_S0) * hf), 0.0f), 1.0f);
+    return wd * ws;
+}
+
+// x face (row r, face column c) / y face (face row r, column c): its weight, and its flow depth in
+// *hf; 0 for an edge face, a face beside NoData or off the grid
+inline float mf_adv_wx(uint r, uint c, device const float* z, device const float* h,
+                       device const uchar* ok, constant Params& p, thread float* hf) {
+    *hf = 0.0f;
     if (c == 0u || c >= p.nx || r >= p.ny) {
         return 0.0f;
     }
@@ -346,12 +360,13 @@ inline float mf_adv_hx(uint r, uint c, device const float* z, device const float
     if (ok[l] == 0 || ok[l + 1u] == 0) {
         return 0.0f;
     }
-    float hf = fmin(fmax(z[l] + h[l], z[l + 1u] + h[l + 1u]) - fmax(z[l], z[l + 1u]), p.maxhflow);
-    return fabs(z[l + 1u] - z[l]) > MF_ADV_STEP * hf ? 0.0f : hf;
+    *hf = fmin(fmax(z[l] + h[l], z[l + 1u] + h[l + 1u]) - fmax(z[l], z[l + 1u]), p.maxhflow);
+    return mf_adv_w(*hf, z[l + 1u] - z[l]);
 }
 
-inline float mf_adv_hy(uint r, uint c, device const float* z, device const float* h,
-                       device const uchar* ok, constant Params& p) {
+inline float mf_adv_wy(uint r, uint c, device const float* z, device const float* h,
+                       device const uchar* ok, constant Params& p, thread float* hf) {
+    *hf = 0.0f;
     if (r == 0u || r >= p.ny || c >= p.nx) {
         return 0.0f;
     }
@@ -360,33 +375,37 @@ inline float mf_adv_hy(uint r, uint c, device const float* z, device const float
     if (ok[u] == 0 || ok[d] == 0) {
         return 0.0f;
     }
-    float hf = fmin(fmax(z[u] + h[u], z[d] + h[d]) - fmax(z[u], z[d]), p.maxhflow);
-    return fabs(z[d] - z[u]) > MF_ADV_STEP * hf ? 0.0f : hf;
+    *hf = fmin(fmax(z[u] + h[u], z[d] + h[d]) - fmax(z[u], z[d]), p.maxhflow);
+    return mf_adv_w(*hf, z[d] - z[u]);
 }
 
 // The advection of interior x face (r, c) (1 <= c <= nx - 1) with last discharge q: returns
-// cx q_xup + cy q_yup (the numerator's share) and writes cx + cy to *den
+// cx q_xup + cy q_yup (the numerator's share, weights folded in) and writes cx + cy to *den
 inline float mf_adv_x(uint r, uint c, float q, float qperp, float dt, device const float* z,
                       device const float* h, device const uchar* ok, device const float* qxo,
                       constant Params& p, thread float* den) {
     *den = 0.0f;
-    float hf = mf_adv_hx(r, c, z, h, ok, p);
-    if (!(hf > MF_ADV_H) || q == 0.0f) {
+    float hf = 0.0f;
+    float hn = 0.0f;
+    float w0 = mf_adv_wx(r, c, z, h, ok, p, &hf);
+    if (!(w0 > 0.0f) || q == 0.0f) {
         return 0.0f;
     }
     uint w = p.nx + 1u;
-    float k = dt / (hf * p.dx);
+    float k = w0 * dt / (hf * p.dx);
     float num = 0.0f;
     uint cn = q > 0.0f ? c - 1u : c + 1u;           // along x, upwind by the sign of u
-    if (mf_adv_hx(r, cn, z, h, ok, p) > MF_ADV_H) {
-        float cx = fabs(q) * k;
+    float wn = mf_adv_wx(r, cn, z, h, ok, p, &hn);
+    if (wn > 0.0f) {
+        float cx = wn * fabs(q) * k;
         num += cx * qxo[r * w + cn];
         *den += cx;
     }
     if (qperp != 0.0f && (qperp > 0.0f ? r > 0u : r + 1u < p.ny)) {   // across, by the sign of v
         uint rn = qperp > 0.0f ? r - 1u : r + 1u;
-        if (mf_adv_hx(rn, c, z, h, ok, p) > MF_ADV_H) {
-            float cy = fabs(qperp) * k;
+        wn = mf_adv_wx(rn, c, z, h, ok, p, &hn);
+        if (wn > 0.0f) {
+            float cy = wn * fabs(qperp) * k;
             num += cy * qxo[rn * w + c];
             *den += cy;
         }
@@ -399,23 +418,27 @@ inline float mf_adv_y(uint r, uint c, float q, float qperp, float dt, device con
                       device const float* h, device const uchar* ok, device const float* qyo,
                       constant Params& p, thread float* den) {
     *den = 0.0f;
-    float hf = mf_adv_hy(r, c, z, h, ok, p);
-    if (!(hf > MF_ADV_H) || q == 0.0f) {
+    float hf = 0.0f;
+    float hn = 0.0f;
+    float w0 = mf_adv_wy(r, c, z, h, ok, p, &hf);
+    if (!(w0 > 0.0f) || q == 0.0f) {
         return 0.0f;
     }
     uint nx = p.nx;
-    float k = dt / (hf * p.dx);
+    float k = w0 * dt / (hf * p.dx);
     float num = 0.0f;
     uint rn = q > 0.0f ? r - 1u : r + 1u;           // along y, upwind by the sign of v
-    if (mf_adv_hy(rn, c, z, h, ok, p) > MF_ADV_H) {
-        float cy = fabs(q) * k;
+    float wn = mf_adv_wy(rn, c, z, h, ok, p, &hn);
+    if (wn > 0.0f) {
+        float cy = wn * fabs(q) * k;
         num += cy * qyo[rn * nx + c];
         *den += cy;
     }
     if (qperp != 0.0f && (qperp > 0.0f ? c > 0u : c + 1u < nx)) {    // across, by the sign of u
         uint cn = qperp > 0.0f ? c - 1u : c + 1u;
-        if (mf_adv_hy(r, cn, z, h, ok, p) > MF_ADV_H) {
-            float cx = fabs(qperp) * k;
+        wn = mf_adv_wy(r, cn, z, h, ok, p, &hn);
+        if (wn > 0.0f) {
+            float cx = wn * fabs(qperp) * k;
             num += cx * qyo[r * nx + cn];
             *den += cx;
         }
