@@ -21,8 +21,16 @@ Logic
      direction ("terrain trace", low confidence, to be verified).
 """
 import math
+import re
 
 import numpy as np
+
+# The Runner's dwr_lines.sid_key, copied here so tool 4 does not import the Runner.
+# 2645 / '02645' / 'DWR-2645' -> '2645'. FIND-3BCA9743 (also POND / XING / WATER) is kept.
+_FINDER_ID = re.compile(r"^[A-Z]+-[0-9A-F]{8}$")
+_DWR_NUM = re.compile(r"^\s*DWR[-_ ]?0*(\d+)\s*$", re.I)
+LINE_ID_FIELDS = ("structure_id", "structure_", "structureid", "struct_id", "dwr_structure_id",
+                  "dwr_struct", "dwr_structure", "dwr_id", "find_id", "finder_id")
 
 
 # ---------------------------------------------------------------- geometry
@@ -70,6 +78,59 @@ def resample(v, step):
 def bearing(dx, dy):
     """Compass bearing (deg clockwise from north) of a vector."""
     return math.degrees(math.atan2(dx, dy)) % 360.0
+
+
+def structure_key(v):
+    """Structure id key. Same results as DamSafety Runner dwr_lines.sid_key."""
+    if v is None:
+        return ""
+    if hasattr(v, "isNull") and v.isNull():
+        return ""
+    if isinstance(v, float):
+        if v != v:
+            return ""
+        v = int(v) if v == int(v) else v
+    s = str(v).strip()
+    if not s or s.upper() in ("NULL", "NONE", "NAN"):
+        return ""
+    s = s.split(".")[0] if re.match(r"^\d+(\.0*)?$", s) else s
+    if s.isdigit():
+        return s.lstrip("0") or "0"
+    m = _DWR_NUM.match(s)
+    if m:
+        return m.group(1).lstrip("0") or "0"
+    u = s.upper()
+    return u if _FINDER_ID.match(u) else ""
+
+
+def id_fields_present(names, preferred=""):
+    """Id fields to read on a dam-line layer: the tool's field first, then LINE_ID_FIELDS.
+    Case-insensitive, so find_id is indexed when the chosen field is structure_id."""
+    low = {}
+    for n in names or ():
+        low.setdefault(str(n).lower(), str(n))
+    out = []
+    pref = str(preferred or "").strip()
+    if pref:
+        hit = low.get(pref.lower())
+        if hit:
+            out.append(hit)
+    for f in LINE_ID_FIELDS:
+        hit = low.get(f)
+        if hit and hit not in out:
+            out.append(hit)
+    return out
+
+
+def line_structure_keys(values):
+    """Unique structure keys of one line's id values, in field order."""
+    out, seen = [], set()
+    for v in values:
+        k = structure_key(v)
+        if k and k not in seen:
+            seen.add(k)
+            out.append(k)
+    return out
 
 
 def axis_direction(v, step=5.0):

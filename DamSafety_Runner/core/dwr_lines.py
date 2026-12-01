@@ -65,7 +65,7 @@ JOIN_M = 2.0               # parts of one structure whose ends meet this close a
 LAYER_RADIUS_M = 2000.0    # a DAM_LINES layer is read this far round the dam
 
 SID_FIELDS = ("structure_id", "structure_", "structureid", "struct_id", "dwr_structure_id",
-              "dwr_struct", "dwr_structure", "dwr_id")
+              "dwr_struct", "dwr_structure", "dwr_id", "find_id", "finder_id")
 NID_FIELDS = ("nidid", "nid_id", "national_id", "national_i", "federal_id")
 SWITCH_FIELDS = ("use_dwr_line", "use_dwr_li", "use_dwr_lines")
 OFF_WORDS = ("0", "no", "n", "false", "f", "off", "none", "skip")
@@ -128,13 +128,26 @@ def dwr_number(dam_id):
     return (m.group(1).lstrip("0") or "0") if m else ""
 
 
+_FINDER_ID = re.compile(r"^[A-Z]+-[0-9A-F]{8}$")
+
+
 def sid_key(v):
     """The structure id key of a value, the same on the dam side (structure_ids) and on the
     line side (LineIndex, find_in_lines, the batch's CREST_LINE, the NID table): 2645, '2645',
-    2645.0, '02645', 'DWR-2645' -> '2645'; '' for a blank value or one that is no structure id
-    (3.20.13 review: a lines layer whose id field holds 'DWR-3034' matches dam 3034)."""
+    2645.0, '02645', 'DWR-2645' -> '2645'; a Finder id 'FIND-3BCA9743' (also POND / XING /
+    WATER, and the field finder_id) is kept as that token; '' for a blank value or one that
+    is no structure id (3.20.13 review: a lines layer whose id field holds 'DWR-3034' matches
+    dam 3034)."""
     s = norm_id(v)
-    return s if s.isdigit() else dwr_number(s)
+    if s.isdigit():
+        return s
+    d = dwr_number(s)
+    if d:
+        return d
+    u = s.upper()
+    if _FINDER_ID.match(u):
+        return u
+    return ""
 
 
 def id_field_of(names):
@@ -203,6 +216,7 @@ def structure_ids(dam_id, attrs=None, rec=None, field=None, nid_lookup=None):
     v, k = _get(attrs, SID_FIELDS)
     add(v, "field {}".format(k))
     add(dwr_number(dam_id), "dam ID {}".format(dam_id))
+    add(dam_id, "dam ID {}".format(dam_id))   # a Finder candidate whose dam id is FIND-XXXXXXXX
     if rec is not None:
         try:
             add(rec.get("dwr_structure_id"), "dam.json dwr_structure_id")

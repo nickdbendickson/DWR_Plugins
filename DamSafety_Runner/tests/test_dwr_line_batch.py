@@ -912,12 +912,27 @@ def dwr_lines_dwr_text_ids_on_the_line_side():
     DAM_LINES layer); the id field is chosen by SID_FIELDS priority, never by set order."""
     from nd_breach_runner.tests import fake_qgis as fq
     for v, want in ((2645, "2645"), ("02645", "2645"), (2645.0, "2645"), ("DWR-2645", "2645"),
-                    ("dwr_02645", "2645"), ("", ""), (None, ""), ("A12", "")):
+                    ("dwr_02645", "2645"), ("", ""), (None, ""), ("A12", ""),
+                    ("FIND-3BCA9743", "FIND-3BCA9743"), ("find-3bca9743", "FIND-3BCA9743")):
         assert DL.sid_key(v) == want, (v, want)
     ids = DL.structure_ids("DWR-2645", {})
     line, info = DL.find_in_lines([(np.asarray(LINE_2645), {"dwr_id": "DWR-2645"})], "dwr_id",
                                   ids, (0.0, 0.0))
     assert line is not None and info["used"], info
+    # a Finder crest line keyed find_id matches the candidate, not the nearer other line
+    fid = "FIND-3BCA9743"
+    own = [(0.0, 0.0), (80.0, 0.0)]
+    nearer_other = [(-2.0, 0.0), (-2.0, 40.0)]
+    fids = DL.structure_ids(fid, {})
+    assert any(s == fid for s, _h in fids), fids
+    line, info = DL.find_in_lines(
+        [(np.asarray(nearer_other), {"find_id": "FIND-AAAAAAAA"}),
+         (np.asarray(own), {"finder_id": "find-3bca9743"})],
+        "finder_id", fids, (0.0, 1.0))
+    assert info["used"] and info["structure_id"] == fid, info
+    assert info["matched_by"].startswith("dam ID"), info
+    assert DL.id_field_of(["name", "find_id"]) == "find_id"
+    assert DL.id_field_of(["finder_id", "structure_id"]) == "structure_id"
     # the field priority (the CLI's GeoJSON properties came as a set)
     assert DL.id_field_of(["dwr_id", "structure_id"]) == "structure_id"
     assert DL.id_field_of({"DWR_ID", "name"}) == "DWR_ID" and DL.id_field_of(["x"]) == ""
