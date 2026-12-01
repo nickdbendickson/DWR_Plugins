@@ -332,9 +332,16 @@ def reservoir_carve_hecras_site_checks_see_the_carved_reservoir():
                 json.dump(rep, f)
         save()
         opts = {"allow_bad_site": True, "breach_cut": False}
-        r0 = hm.build_model(tmp, out_folder=os.path.join(tmp, "m0"), options=opts)
+        # 3.116.0: the export carves the HEC terrain itself (reservoir in 2D); off, the
+        # flat-water reservoir still fails the storage check
+        r0 = hm.build_model(tmp, out_folder=os.path.join(tmp, "m0"),
+                            options=dict(opts, reservoir_carve_hec="off"))
         p0 = [p for p in r0["notes"] if "SITE CHECK OVERRIDDEN" in p and "never lower" in p]
         assert p0, "the flat-water reservoir should fail the storage check"
+        rh = hm.build_model(tmp, out_folder=os.path.join(tmp, "mh"), options=opts)
+        assert any(n.startswith("Reservoir bed carved to the storage curve")
+                   for n in rh["notes"]), rh["notes"]
+        assert not [p for p in rh["notes"] if "SITE CHECK OVERRIDDEN" in p and "never lower" in p]
         rc.run_hook(workflow.RunSettings(reservoir_carve="auto"), dam, (X0, Y0), (X0 + 80, Y0),
                     gdal_io.GdalTerrain(dem, "EPSG:26914", gdal_io.Z_METERS), None, md, rep, [],
                     downstream=(1.0, 0.0), crs_wkt="EPSG:26914")
@@ -342,6 +349,8 @@ def reservoir_carve_hecras_site_checks_see_the_carved_reservoir():
         save()
         r1 = hm.build_model(tmp, out_folder=os.path.join(tmp, "m1"), options=opts)
         assert any("Reservoir bottom carved" in n for n in r1["notes"]), r1["notes"]
+        assert not any(n.startswith("Reservoir bed carved to the storage curve")
+                       for n in r1["notes"]), "carved twice"
         assert not [p for p in r1["notes"] if "SITE CHECK OVERRIDDEN" in p and "never lower" in p]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

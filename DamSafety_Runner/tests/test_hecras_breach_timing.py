@@ -97,24 +97,31 @@ def hecras_timing_sunny_day_breach_starts_after_the_warm_up():
         base = _build(d, breach_start="wse")         # 3.10.20's plan: trigger 0.01 below
         assert _lines(os.path.join(d, "model", base["model"].name + ".p01"),
                       "Breach Start=")[0].startswith("Breach Start=True,")
+        # 3.116.0 (Nick 2026-12-01: "The breach needs to occur at 0, after the warmup"): the
+        # breach at 0:00; the 2D warm-up runs before t = 0
         r = _build(d)
         m, info = r["model"], r["info"]
         p01 = os.path.join(d, "model", m.name + ".p01")
-        assert _lines(p01, "Breach Start=") == ["Breach Start=False,,01JAN2000,0015,False,,,0"]
-        assert info["breach_start"]["mode"] == "time" and info["breach_start"]["start_hr"] == 0.25
-        # the window grows by the warm-up; the pool starts where it did (top of dam)
-        assert abs(info["sim_hours"] - base["info"]["sim_hours"] - 0.25) < 1e-9
+        assert _lines(p01, "Breach Start=") == ["Breach Start=False,,01JAN2000,0000,False,,,0"]
+        assert info["breach_start"]["mode"] == "time" and info["breach_start"]["start_hr"] == 0.0
+        assert info["breach_start"]["ic_time_hr"] == 0.5
+        assert _lines(p01, "UNET D2 TotalICTime=") == ["UNET D2 TotalICTime=0.5"] * 2
+        # the window is the run's; the pool starts where it did (top of dam)
+        assert abs(info["sim_hours"] - base["info"]["sim_hours"]) < 1e-9
         assert abs(m.initial_wse - base["model"].initial_wse) < 1e-9
         assert base["info"]["breach_start"]["mode"] == "wse"
         for k in ("g01", "u01", "p01"):
             assert p0.unknown_keywords(r["paths"][k]) == set(), k
         txt = open(r["paths"]["readme"], encoding="utf-8").read()
-        assert "| Breach start | at 0.25 h (set time) | sunny day" in txt, txt
-        # no warm-up: a set time of 0
-        r0 = _build(d, breach_warmup_hr=0.0)
+        assert "| Breach start | at 0 h (set time) | sunny day: the breach starts at 0:00" in \
+            txt, txt
+        # a later start on request (3.10.22's 0.25 h): the window grows by it
+        r0 = _build(d, breach_warmup_hr=0.25)
         assert _lines(os.path.join(d, "model", m.name + ".p01"), "Breach Start=") == \
-            ["Breach Start=False,,01JAN2000,0000,False,,,0"]
-        assert abs(r0["info"]["sim_hours"] - base["info"]["sim_hours"]) < 1e-9
+            ["Breach Start=False,,01JAN2000,0015,False,,,0"]
+        assert abs(r0["info"]["sim_hours"] - base["info"]["sim_hours"] - 0.25) < 1e-9
+        txt = open(r0["paths"]["readme"], encoding="utf-8").read()
+        assert "| Breach start | at 0.25 h (set time) | sunny day" in txt, txt
         for bad in ({"breach_start": "soon"}, {"breach_warmup_hr": 7.0}):
             try:
                 _build(d, **bad)
@@ -161,7 +168,9 @@ def hecras_timing_spillway_notch_and_warm_up_inflow():
     try:
         p0._run(d, dam_json_len_ft=1500.0)
         top_ft = p0.TOP_M / 0.3048
-        r = _build(d, spillway_crest_ft=top_ft - 3.0, spillway_width_ft=100.0)
+        # 3.116.0: the hold is the storage area's, with a breach after a set time
+        sa = {"reservoir": "storage_area", "breach_warmup_hr": 0.25}
+        r = _build(d, spillway_crest_ft=top_ft - 3.0, spillway_width_ft=100.0, **sa)
         m, sp = r["model"], r["info"]["spillway"]
         s1, s2 = sp["stations"]
         assert abs(s2 - s1 - 100.0) < 0.2 and abs(sp["crest"] - round(top_ft - 3.0, 2)) < 0.011
@@ -183,8 +192,25 @@ def hecras_timing_spillway_notch_and_warm_up_inflow():
         assert len(vals) == n and vals[:4] == [round(hold, 2)] * 4 and set(vals[4:]) == {0.0}
         assert "| Spillway | 100 ft notch at" in open(r["paths"]["readme"], encoding="utf-8").read()
         # no hold without a warm-up, and none when asked not to
-        r2 = _build(d, spillway_crest_ft=top_ft - 3.0, spillway_width_ft=100.0, warmup_hold=False)
+        r2 = _build(d, spillway_crest_ft=top_ft - 3.0, spillway_width_ft=100.0, warmup_hold=False,
+                    **sa)
         assert "warmup_inflow" not in r2["info"]["spillway"] and r2["model"].inflow is None
+        # 3.116.0: none with the breach at 0:00, nor with the reservoir in the 2D area (no
+        # inflow to it); the notch is in the 2D-to-2D dam connection's weir
+        for kw in ({"reservoir": "storage_area"}, {"breach_warmup_hr": 0.25}, {}):
+            r2 = _build(d, spillway_crest_ft=top_ft - 3.0, spillway_width_ft=100.0, **kw)
+            assert "warmup_inflow" not in r2["info"]["spillway"] and r2["model"].inflow is None
+            # 3.116.0: a notch below the starting pool turns the default warm-up off in either
+            # layout (Absaraka: 103 acre-ft made in the 2D area through its notch in 0.5 h)
+            assert r2["model"].ic_time_hr == 0.0, kw
+            assert any(n.startswith("2D warm-up off") and "below the starting pool" in n
+                       for n in r2["notes"]) or kw.get("reservoir") == "storage_area", kw
+        assert (round(s1, 2), sp["crest"]) in r2["model"].weir
+        # ... unless one is asked for
+        r2 = _build(d, spillway_crest_ft=top_ft - 3.0, spillway_width_ft=100.0,
+                    solver={"ic_time_hr": 0.5})
+        assert r2["model"].ic_time_hr == 0.5
+        assert not any(n.startswith("2D warm-up off") for n in r2["notes"])
         # a crest at or above the top of dam is not a spillway
         r3 = _build(d, spillway_crest_ft=top_ft + 1.0, spillway_width_ft=100.0)
         assert r3["info"]["spillway"] is None
@@ -192,6 +218,7 @@ def hecras_timing_spillway_notch_and_warm_up_inflow():
         # without spillway data nothing changes in the weir
         r4 = _build(d)
         assert r4["info"]["spillway"] is None and min(e for _, e in r4["model"].weir) >= top_ft - 0.01
+        assert r4["model"].ic_time_hr == 0.5          # no notch: the 2D warm-up stays
     finally:
         shutil.rmtree(d)
 
@@ -208,18 +235,19 @@ def hecras_timing_tolerances_default_unchanged_and_tight():
         r = _build(d)
         p01 = os.path.join(d, "model", r["model"].name + ".p01")
         # 3.10.20's tolerances; since 3.10.85 the iteration cap is the solver setting max_iter
-        # (default 40, HEC-RAS's maximum) instead of 20 (default) / 30 (tight)
+        # (3.116.0: default 20, HEC's own; 40 from 3.10.85 to 3.115.0) instead of 20
+        # (default) / 30 (tight)
         assert _lines(p01, *keys) == ["UNET ZTol= 0.02 ", "UNET ZSATol= 0.02 ",
                                       "UNET D2 Z Tol= 0.01 ", "UNET D2 Volume Tol= 0.01 ",
-                                      "UNET D2 Max Iterations= 40 "] * 1 + \
-            ["UNET D2 Z Tol= 0.01 ", "UNET D2 Volume Tol= 0.01 ", "UNET D2 Max Iterations= 40 "]
-        assert "UNET MxIter= 40 " in _lines(p01, "UNET MxIter=")
+                                      "UNET D2 Max Iterations= 20 "] * 1 + \
+            ["UNET D2 Z Tol= 0.01 ", "UNET D2 Volume Tol= 0.01 ", "UNET D2 Max Iterations= 20 "]
+        assert "UNET MxIter= 20 " in _lines(p01, "UNET MxIter=")
         r = _build(d, tolerances="tight")
         assert _lines(p01, *keys) == ["UNET ZTol= 0.01 ", "UNET ZSATol= 0.01 ",
                                       "UNET D2 Z Tol= 0.005 ", "UNET D2 Volume Tol= 0.005 ",
-                                      "UNET D2 Max Iterations= 40 ",
+                                      "UNET D2 Max Iterations= 20 ",
                                       "UNET D2 Z Tol= 0.005 ", "UNET D2 Volume Tol= 0.005 ",
-                                      "UNET D2 Max Iterations= 40 "]
+                                      "UNET D2 Max Iterations= 20 "]
         # the pre-3.10.85 count is one setting away
         assert r["info"]["tolerances"]["name"] == "tight"
         _build(d, tolerances="tight", solver={"max_iter": 30})
@@ -249,7 +277,8 @@ def hecras_timing_plugin_hydrograph_on_the_hec_breach():
         pr, b = r["info"]["plugin_reference"], r["model"].breach
         assert pr["method"] == "piping" and abs(pr["bottom_ft"] - b["bottom_elev"]) < 0.011
         assert abs(pr["formation_hr"] - b["formation_hr"]) < 1e-9
-        assert abs(pr["peak_hr_in_plan"] - pr["peak_hr_after_breach"] - 0.25) < 1e-9
+        # 3.116.0: the breach starts at 0:00, so the plan's times are the plugin's
+        assert abs(pr["peak_hr_in_plan"] - pr["peak_hr_after_breach"]) < 1e-9
         assert r["info"]["site"]["breach_bottom_raised_ft"] > 0
         assert pr["peak_cfs"] < pr["run_peak_cfs"], pr
         # with the run's own bottom and width the plugin's routing gives the run's peak back
@@ -264,13 +293,14 @@ def hecras_timing_plugin_hydrograph_on_the_hec_breach():
         csv = os.path.join(p["folder"], hp.REFERENCE, hp.REFERENCE_ON_HEC_BREACH)
         rows = [ln.split(",") for ln in open(csv, encoding="utf-8").read().splitlines()[2:]]
         q = [float(x[2]) for x in rows]
-        assert abs(max(q) - pr["peak_cfs"]) < 0.11 and float(rows[0][1]) == 0.25
+        assert abs(max(q) - pr["peak_cfs"]) < 0.11 and float(rows[0][1]) == 0.0
         man = json.load(open(os.path.join(p["folder"], hp.MANIFEST)))
-        assert man["breach_start"]["start_hr"] == 0.25 and man["failure_mode_in_plan"] == \
+        assert man["breach_start"]["start_hr"] == 0.0 and man["failure_mode_in_plan"] == \
             "piping" and man["plugin_reference"]["peak_cfs"] == pr["peak_cfs"]
         assert man["tolerances"]["name"] == "default" and man["mesh_seeds"]["used"] == "grid"
         win = open(os.path.join(p["folder"], hp.README), encoding="utf-8").read()
-        assert "breaches the dam at 0.25 h (a set time" in win
+        assert "breaches the dam at 0:00, after a 0.5 h 2D warm-up" in win, win
+        assert "2D area 'Downstream' with the reservoir in it" in win
     finally:
         shutil.rmtree(d)
 

@@ -10,7 +10,7 @@ middle, end) and marked "sampled": it catches edits and replacements, not every 
 change. Its size and modification time are recorded beside it, as for every file. Nothing here
 needs QGIS or GDAL; their versions are recorded when importable.
 
-3.116.0 (manifest_version 2, Nick 2026-12-01): every input .vrt also records the files it lists
+3.118.0 (manifest_version 2, Nick 2026-12-01): every input .vrt also records the files it lists
 ("tiles", nested .vrt followed, `vrt_sources`) so a changed tile is caught; the software block
 names the Runner, DamSafety Core, PROJ, the OS, the flood engine (name, path, version) and the
 git commit of a checkout; `effective` holds the settings that decided the flood (engine, cell,
@@ -32,9 +32,9 @@ import sys
 FULL_HASH_LIMIT = 2 * 1024 ** 3
 PIECE = 8 * 1024 ** 2
 MANIFEST_NAME = "run_manifest.json"
-PREVIOUS_NAME = "run_manifest.previous.json"   # 3.116.0: the last manifest a failed run replaced
+PREVIOUS_NAME = "run_manifest.previous.json"   # 3.118.0: the last manifest a failed run replaced
 MANIFEST_VERSION = 2
-# 3.116.0: at most this many bytes of .vrt tiles are hashed per manifest (a statewide mosaic
+# 3.118.0: at most this many bytes of .vrt tiles are hashed per manifest (a statewide mosaic
 # can list hundreds of GB); the rest record size and modification time only ("hash_skipped")
 TILE_HASH_BUDGET = 20 * 1024 ** 3
 VRT_MAX_DEPTH = 4
@@ -294,7 +294,7 @@ def software_versions(exe="", anuga_python=""):
     import numpy as np
     v = {"python": sys.version.split()[0], "platform": platform.platform(),
          "numpy": np.__version__}
-    # 3.116.0: the suite's own versions, PROJ, the OS and a checkout's commit
+    # 3.118.0: the suite's own versions, PROJ, the OS and a checkout's commit
     for k, f in (("runner", lambda: _metadata_version_of(_PLUGIN_DIR)), ("core", core_version),
                  ("proj", proj_version), ("os", os_info), ("git", git_info)):
         try:
@@ -355,7 +355,7 @@ def build_manifest(tool_version, settings, dam, dam_xy, inflow_point, hydrograph
                    input_files=None, outputs=None, exe="", anuga_python="", extra=None,
                    started=None, effective=None):
     """A manifest dict. `input_files` {label: path} and `outputs` {label: path}. `effective`
-    (3.116.0): the settings that decided the flood, as workflow._manifest_effective makes it."""
+    (3.118.0): the settings that decided the flood, as workflow._manifest_effective makes it."""
     m = {"manifest_version": MANIFEST_VERSION,
          "tool": tool_version,
          "created": _now(),
@@ -424,7 +424,7 @@ def update_manifest(path, change):
 
 def write_failure_manifest(path, tool_version, settings, dam, dam_xy, input_files, exe,
                            anuga_python, run, effective=None):
-    """3.116.0: the manifest of a run that did not finish (run["status"] "failed" or
+    """3.118.0: the manifest of a run that did not finish (run["status"] "failed" or
     "cancelled"): software, settings, inputs and how it ended; no outputs. A manifest an earlier
     run left at `path` is kept as PREVIOUS_NAME beside it. Returns the path or None; never
     raises."""

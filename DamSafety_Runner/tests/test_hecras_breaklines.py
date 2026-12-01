@@ -209,8 +209,9 @@ def hecras_breaklines_written_and_built_into_the_grid():
         txt = open(g, encoding="latin-1").read()
         assert "Conn CellSize Min={}".format(hm.num(0.5 * cell, 2)) in txt
         assert re.search(r"Conn CellSize Max=.*\r?\nConn Near Repeats=1", txt)
-        # the order in the file: storage areas, breaklines, then the dam connection
-        assert txt.index("Storage Area Is2D=0") < txt.index("BreakLine Name=") < \
+        # the order in the file: storage areas (3.116.0: the 2D area only, the reservoir is in
+        # it), breaklines, then the dam connection
+        assert txt.index("Storage Area Is2D=-1") < txt.index("BreakLine Name=") < \
             txt.index("Connection=")
         pts = ts._g01_points(g)
         assert len(pts) == info["cells"] == info["breaklines"]["points"]
