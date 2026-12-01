@@ -926,20 +926,46 @@ kernel void k_tclear_fv2(MF_ARGS_FV2) {
     }
 }
 
-kernel void k_tseed_fv2(MF_ARGS_FV2) {
-    if (gid.x >= p.wc || gid.y >= p.wr) {
-        return;
-    }
-    uint nx = p.nx;
-    uint ntx = (p.wc + MF_TILE - 1u) / MF_TILE;
-    uint tile = (gid.y / MF_TILE) * ntx + gid.x / MF_TILE;
-    if (st[S_TILES] != 2u || ton[tile] != 0u) {
-        uint i = (p.r0 + gid.y) * nx + (p.c0 + gid.x);
-        if (h[i] != 0.0f || hu[i] != 0.0f || hv[i] != 0.0f) {
-            atomic_fetch_max_explicit((device atomic_uint*)(tseed + tile),
-                                      1u, memory_order_relaxed);
+// mark the tiles of a SIMD group's seeds (Boann 8.1.1). k_tseed used to do one atomic per wet
+// cell, so every wet cell of a 16 x 16 tile hit the same word: on an Intel Arc that serialised
+// k_tseed to ~28% of ACC's GPU time though it runs once per 8 steps. A SIMD group (a subgroup on
+// OpenCL; one thread in the CPU build) spans one or two tiles in the usual shapes (16 x 8 on an
+// Arc, 32 wide on Apple), so its first thread marks the lowest and highest tile it touches and
+// only a lane in a third tile (a narrow edge group that wraps rows) does its own atomic. The tile
+// map is the same: a tile is marked if and only if one of its cells is a seed.
+inline void mf_mark_tile_fv2(device uint* tseed, uint tile, uint seed) {
+    uint lo = simd_min(tile);
+    uint hi = simd_max(tile);
+    uint slo = simd_max(tile == lo ? seed : 0u);
+    uint shi = simd_max(tile == hi ? seed : 0u);
+    if (simd_is_first()) {
+        if (slo != 0u) {
+            atomic_fetch_max_explicit((device atomic_uint*)(tseed + lo), 1u, memory_order_relaxed);
+        }
+        if (shi != 0u && hi != lo) {
+            atomic_fetch_max_explicit((device atomic_uint*)(tseed + hi), 1u, memory_order_relaxed);
         }
     }
+    if (seed != 0u && tile != lo && tile != hi) {
+        atomic_fetch_max_explicit((device atomic_uint*)(tseed + tile), 1u, memory_order_relaxed);
+    }
+}
+
+kernel void k_tseed_fv2(MF_ARGS_FV2) {
+    // no early return: every thread of a SIMD group takes part in mf_mark_tile_fv2 (the grid is the
+    // window, so this is only a guard)
+    bool inw = gid.x < p.wc && gid.y < p.wr;
+    uint nx = p.nx;
+    uint ntx = (p.wc + MF_TILE - 1u) / MF_TILE;
+    uint tile = inw ? (gid.y / MF_TILE) * ntx + gid.x / MF_TILE : 0u;
+    uint seed = 0u;
+    if (inw && (st[S_TILES] != 2u || ton[tile] != 0u)) {
+        uint i = (p.r0 + gid.y) * nx + (p.c0 + gid.x);
+        if (h[i] != 0.0f || hu[i] != 0.0f || hv[i] != 0.0f) {
+            seed = 1u;
+        }
+    }
+    mf_mark_tile_fv2(tseed, tile, seed);
     if (gid.x == 0u && gid.y == 0u) {
         for (uint k = 0; k < p.n_src; ++k) {
             uint sr = s_cell[k] / nx;
