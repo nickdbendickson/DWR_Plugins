@@ -1319,12 +1319,21 @@ def hecras_crest_offcrest_build_model_your_dam_line_reframes_the_pool():
     try:
         _site(d, P=(0.0, 30.0), skew=60.0, pool_ft=6.0)
         line = [(p0.X0 - 250.0, p0.Y0), (p0.X0 + 250.0, p0.Y0)]
+        # the storage-area layout (3.116.0: the reservoir is in the 2D area by default)
         r = hm.build_model(d, out_folder=os.path.join(d, "out"), options={
-            "allow_bad_site": True, "dam_line_xy": line, "dam_line_crs": "EPSG:26914"})
+            "allow_bad_site": True, "dam_line_xy": line, "dam_line_crs": "EPSG:26914",
+            "reservoir": "storage_area"})
         assert r["info"]["dam_axis"]["source"] == "your dam line", r["info"]["dam_axis"]
         m = r["model"]
         ov = poly(m.perimeter).Intersection(poly(m.reservoir)).GetArea() * 0.3048 ** 2 / 4046.86
         assert ov < 0.5, ov
+        # 3.116.0: with the reservoir in the 2D area, the outline is inside it
+        r2 = hm.build_model(d, out_folder=os.path.join(d, "out2"), options={
+            "allow_bad_site": True, "dam_line_xy": line, "dam_line_crs": "EPSG:26914"})
+        m2 = r2["model"]
+        if m2.reservoir_mode == "2d":
+            rp = poly(m2.reservoir)
+            assert poly(m2.perimeter).Intersection(rp).GetArea() > 0.99 * rp.GetArea()
         res = _local(r, m.reservoir)
         assert res[:, 1].min() > -10.0, res[:, 1].min()          # the pool is upstream
         # V5: the dam point moves to its nearest point on the line (not the nearest vertex)

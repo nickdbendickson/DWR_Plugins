@@ -70,7 +70,8 @@ def _mesh(folder, half_w=300.0, top=400.0, bottom=-3000.0):
 def hecras_solver_settings_defaults_env_option_and_bad_values():
     s = hs.settings({}, environ={})
     assert {k: s[k] for k in hs.DEFAULTS} == hs.DEFAULTS
-    assert s["max_iter"] == 40 and s["dt_mode"] == "cap" and s["dt_s"] == 3.0
+    # 3.116.0: HEC's default 20 iterations (40 from 3.10.85 to 3.115.0)
+    assert s["max_iter"] == 20 and s["dt_mode"] == "cap" and s["dt_s"] == 3.0
     assert s["d1d2_maxiter"] == 3 and s["conn_spacing"] is None and s["outflow"] == "auto"
     assert set(s["_source"].values()) == {"default"}
     assert sorted(hs.ENV.values()) == sorted("NDBREACH_HECRAS_" + k.upper() for k in hs.DEFAULTS)
@@ -235,8 +236,8 @@ def hecras_solver_plan_lines_default_and_env():
         out = os.path.join(d, "model")
         r = hm.build_model(d, out_folder=out, options={})
         f = _files(out, r)
-        assert _lines(f[".p01"], "UNET MxIter=") == ["UNET MxIter= 40 "]
-        assert _lines(f[".p01"], "UNET D2 Max Iterations=") == ["UNET D2 Max Iterations= 40 "] * 2
+        assert _lines(f[".p01"], "UNET MxIter=") == ["UNET MxIter= 20 "]
+        assert _lines(f[".p01"], "UNET D2 Max Iterations=") == ["UNET D2 Max Iterations= 20 "] * 2
         assert _lines(f[".p01"], "UNET D1D2 MaxIter=") == ["UNET D1D2 MaxIter= 3 "]
         ci = _lines(f[".p01"], "Computation Interval=")
         assert ci == ["Computation Interval=3SEC"], ci          # synthetic Courant step 4 s
@@ -263,8 +264,8 @@ def hecras_solver_plan_lines_default_and_env():
         assert bp == ["Breach Progression= 11 "], bp
         info = r["info"]["solver"]
         assert info["d2_cores"] == want and "cells" in info["cores_how"], info
-        assert info["settings"]["max_iter"] == 40 and "capped at 3SEC" in info["time_step_how"]
-        assert ["max_iter", 20, 40] in info["changed_from_previous"]
+        assert info["settings"]["max_iter"] == 20 and "capped at 3SEC" in info["time_step_how"]
+        assert not [c for c in info["changed_from_previous"] if c[0] == "max_iter"]
         for p in f.values():
             assert p0.unknown_keywords(p) == set(), (p, p0.unknown_keywords(p))
         rd = open(os.path.join(out, "README_HECRAS.md")).read()
