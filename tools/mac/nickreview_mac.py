@@ -64,7 +64,11 @@ import sys
 import time
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
+
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _REPO not in sys.path:
+    sys.path.insert(0, _REPO)
+from DamSafety_Core.damsuite.safe_xml import ET  # noqa: E402
 
 MILE = 1609.344
 # Box path -> folder name inside --data (the copy_to column of the data lists)
