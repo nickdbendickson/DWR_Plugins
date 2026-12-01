@@ -97,7 +97,7 @@ def boann_acc_advection_holds_more_water_in_bends():
 
 @test
 def runner_acc_advection_writes_advection_for_boann_acc_only():
-    """Runner 3.114.0: model.acc_advection (CLI) / RunSettings.user_acc_advection ->
+    """Runner 3.115.0: model.acc_advection (CLI) / RunSettings.user_acc_advection ->
     LisfloodSettings acc_advection -> 'advection' in the .par of Boann's ACC engine only
     (LISFLOOD-FP itself and the other engines never get the keyword); off by default."""
     from nd_breach_runner.core import lisflood as lf, workflow

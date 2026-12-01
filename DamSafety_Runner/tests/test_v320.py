@@ -136,7 +136,7 @@ def stoprule_defaults_are_nd_dam_hazards_termination_defaults():
         "user_subgrid_upwind",
         # 3.104.0: Boann's inflow-aware time step stays out of the key while it is off
         "user_source_cfl",
-        # 3.114.0: Boann's ACC advection term stays out of the key while it is off
+        # 3.115.0: Boann's ACC advection term stays out of the key while it is off
         "user_acc_advection") and not k.startswith("class_stop")
         and k not in workflow._REFINE_KEYS}          # refine_lines (ANUGA, 3.0) stays
     assert workflow.key_settings(st) == old

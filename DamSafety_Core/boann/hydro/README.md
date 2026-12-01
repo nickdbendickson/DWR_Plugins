@@ -233,7 +233,7 @@ match the converged flood. On a shallow plain fed by one large source cell the b
 about twice the steps of plain CFL 0.7 (`tests/test_boann_source_cfl.py`: 500 m3/s into one 10 m
 cell; the source cell 2.2 m against 1.93 m converged and 5.0 m plain, every other cell to the mm).
 
-## The advection term (`advection`, Runner 3.114.0, Boann 8.1.0)
+## The advection term (`advection`, Runner 3.115.0, Boann 8.1.0)
 
 Opt-in, for ACC only: `advection` in the `.par` (the Runner's CLI `model.acc_advection`, written
 only for Boann ACC). LISFLOOD-FP's local-inertial scheme leaves the advection (convective
@@ -387,7 +387,7 @@ meandering test valley (0.9 km, slope 0.004, 250 m3/s peak), where that run is o
   | plain ACC, 10 m cells, `cfl 0.5` | 9.5 min | +0.34 / 0.95 | | | | |
   | sub-grid, 20 m cells (r = 2) | 5.0 min | +0.30 / 0.95 | 0.036 | 0.085 | 0.200 | 99.8 % |
   | sub-grid, 40 m cells (r = 4) | 2.5 min | +0.08 / 0.97 | 0.157 | 0.410 | 0.823 | 97.5 % |
-  | plain ACC, 10 m cells, default `cfl` 0.7 | 18.1 min | +8.11 / 10.61 | 3.022 | 20.9 | 43.2 | 84.9 % |
+  | plain ACC, 10 m cells, `cfl` 0.7 (LISFLOOD-FP's default; Boann's before 8.0.0, now 0.6) | 18.1 min | +8.11 / 10.61 | 3.022 | 20.9 | 43.2 | 84.9 % |
 
   So on a real dam break the coarse run gives the fine run's flood: 1 cm in the median cell at
   r = 2 in half the time, 5 cm at r = 4 in a quarter. The Metal kernels equal their CPU build on
