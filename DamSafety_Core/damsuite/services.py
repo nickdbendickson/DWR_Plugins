@@ -49,7 +49,7 @@ import os
 import re
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
+from .safe_xml import ET
 
 from . import netproxy
 
