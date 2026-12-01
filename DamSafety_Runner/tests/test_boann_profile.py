@@ -11,6 +11,8 @@ bench --profile). It measures; it must change nothing.
 - boann_profile_changes_no_result_on_the_gpu (Metal only): the same on the Apple GPU, where the
   full profile runs the first steps of each batch one kernel per command buffer; every kernel
   of the step is timed.
+- boann_profile_kernel_shares_weight_each_kernel_by_its_runs: a tile redraw kernel that runs
+  every 8th step but is timed in every sample does not get a sampled-sum share (Boann 8.1.1).
 - boann_threadgroup_size_changes_no_grid (Metal only): DAMSAFETY_MF_TG moves no depth, velocity
   or arrival time."""
 import filecmp
@@ -295,6 +297,50 @@ def boann_profile_changes_no_result_on_the_gpu():
         assert len(ran) >= len(SOLVERS) - 1, ran
     finally:
         shutil.rmtree(d, True)
+
+
+@test
+def boann_profile_kernel_shares_weight_each_kernel_by_its_runs():
+    plan = [("k_faces", (10, 10, 1)), ("k_cont", (10, 10, 1)), ("k_end", (1, 1, 1))]
+    tplan = [("k_tseed", (10, 10, 1))]
+    assert mfb.plan_runs(plan, tplan, 64, 8, True) == {
+        "k_tseed": 8, "k_faces": 64, "k_cont": 64, "k_end": 64}
+    assert mfb.plan_runs(plan, tplan, 5, 8, True)["k_tseed"] == 1
+    assert "k_tseed" not in mfb.plan_runs(plan, tplan, 64, 8, False)
+
+    class _B:
+        kind = "opencl"
+        local = None
+
+    old = os.environ.get(mfb.PROFILE_ENV)
+    os.environ[mfb.PROFILE_ENV] = "1"
+    try:
+        pr = mfb.Profile(_B())
+    finally:
+        if old is None:
+            os.environ.pop(mfb.PROFILE_ENV, None)
+        else:
+            os.environ[mfb.PROFILE_ENV] = old
+    pr.full = True
+    # one batch of 64 steps, two of them timed: the redraw (40 us) once, the grid kernels twice
+    pr.add_kernel("k_tseed", 40e-6, 100)
+    for _ in range(2):
+        pr.add_kernel("k_faces", 20e-6, 100)
+        pr.add_kernel("k_cont", 60e-6, 100)
+        pr.add_kernel("k_end", 2e-6, 1)
+    pr.add_runs(mfb.plan_runs(plan, tplan, 64, 8, True))
+    rep = pr.report()
+    sh = {k["name"]: k["share"] for k in rep["kernels"]}
+    assert rep["kernel_shares"] == "runs", rep
+    # whole run: tseed 8 x 40 = 320 us; faces 64 x 20 = 1280; cont 64 x 60 = 3840; end 128
+    tot = 320.0 + 1280.0 + 3840.0 + 128.0
+    for k, us in (("k_tseed", 320.0), ("k_faces", 1280.0), ("k_cont", 3840.0), ("k_end", 128.0)):
+        assert abs(sh[k] - us / tot) < 1e-3, (k, sh)
+    # the sampled sums alone would have given the redraw 40 / 204 = 20%
+    assert sh["k_tseed"] < 0.07, sh
+    assert abs(sum(sh.values()) - 1.0) < 1e-3, sh
+    runs = {k["name"]: k["runs"] for k in rep["kernels"]}
+    assert runs == {"k_tseed": 8, "k_faces": 64, "k_cont": 64, "k_end": 64}, runs
 
 
 @test

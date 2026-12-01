@@ -174,8 +174,10 @@ def profile_lines(stats):
             if "mcups_window" in gpu else ""))
     kern = pr.get("kernels") or []
     if kern:
-        lines.append("  GPU time by kernel (from the first {} steps of each batch, one kernel "
-                     "per command buffer):".format((pr.get("split") or {}).get("steps_per_batch", 0)))
+        lines.append("  GPU time by kernel (timed on the first {} steps of each batch; shares "
+                     "{}):".format((pr.get("split") or {}).get("steps_per_batch", 0),
+                                   "weighted by each kernel's calls over the whole run"
+                                   if pr.get("kernel_shares") == "runs" else "as sampled"))
         lines.append("    {:<18s} {:>10s} {:>8s}   {:>10s} {:>6s} {:>12s}".format(
             "", "us a call", "share", "net us", "share", "threads"))
         for k in kern:
