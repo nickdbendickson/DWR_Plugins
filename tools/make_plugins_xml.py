@@ -17,7 +17,7 @@ to the gh-pages branch by .github/workflows/release.yml).
 is not replaced by a new one, so a release of one plugin does not drop the others. The index is
 written with the fields QGIS's plugin installer reads (name, version, description, about,
 qgis_minimum_version, qgis_maximum_version, homepage, file_name, icon, author_name, download_url,
-update_date, experimental, deprecated, tracker, repository, tags, supports_qt6). Pure stdlib."""
+update_date, experimental, deprecated, tracker, repository, tags, supports_qt6). Parses a merged plugins.xml through damsuite.safe_xml."""
 import argparse
 import configparser
 import datetime
@@ -25,7 +25,11 @@ import os
 import re
 import sys
 import zipfile
-import xml.etree.ElementTree as ET
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+from DamSafety_Core.damsuite.safe_xml import ET  # noqa: E402
 
 RELEASE_URL = "https://github.com/nickdbendickson/DWR_Plugins/releases/download/{tag}/{zip}"
 ZIP_RE = re.compile(r"^(DamSafety_[A-Za-z]+)_(\d+\.\d+\.\d+)\.zip$")

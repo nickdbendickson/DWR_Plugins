@@ -5,7 +5,7 @@ JUDGMENT ZONE #F9F4A3, LOW DANGER ZONE #C4E0AD (2.18.51).
 GDAL's XLSX driver writes values only, so after export_layer_to_formats writes a table that has
 a zone column (ACER_Zone_Label, Danger_Zone) this adds three solid fills to xl/styles.xml and
 points those cells at them. Values and every other cell are untouched; a workbook it cannot read
-is left as it was. Standard library only.
+is left as it was. XML is parsed through damsuite.safe_xml.
 
     fill_zone_cells(path) -> number of cells filled
 """
@@ -14,7 +14,7 @@ import re
 import shutil
 import tempfile
 import zipfile
-from xml.etree import ElementTree as ET
+from .damsuite.safe_xml import ET
 
 # REG_05.2026 Fig. 5.1 / 5.2 fills by ACER class (1 high, 2 judgment, 3 low); the same colours
 # as styles/acer_zones.qml (tests/test_zone_colors_reg05.py)

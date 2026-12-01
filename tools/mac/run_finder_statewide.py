@@ -217,7 +217,11 @@ import time
 import traceback
 import types
 import warnings
-import xml.etree.ElementTree as ET
+
+_REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _REPO not in sys.path:
+    sys.path.insert(0, _REPO)
+from DamSafety_Core.damsuite.safe_xml import ET  # noqa: E402
 
 sys.dont_write_bytecode = True          # never leave .pyc files in the plugins folder
 warnings.filterwarnings("ignore", category=FutureWarning)   # GDAL's note about its exception mode (not switched)

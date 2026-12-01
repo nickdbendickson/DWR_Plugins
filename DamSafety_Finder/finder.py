@@ -2280,7 +2280,7 @@ def _data_px(path, depth=0, missing=None):
     whole = [(0.0, 0.0, nx, ny, str(path))]
     if ds.GetDriver().ShortName != "VRT" or depth > 8:
         return whole
-    import xml.etree.ElementTree as ET
+    from DamSafety_Core.damsuite.safe_xml import ET
     band = ET.fromstring(ds.GetMetadata("xml:VRT")[0]).find("VRTRasterBand")
     srcs = [el for el in (band if band is not None else []) if el.find("SourceFilename") is not None]
     if not srcs:

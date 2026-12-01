@@ -19,7 +19,7 @@ import hashlib
 import json
 import math
 import os
-import xml.etree.ElementTree as ET
+from ..damsuite.safe_xml import ET
 
 import numpy as np
 
