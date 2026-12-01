@@ -25,8 +25,9 @@ Rules (REG_05.2026 Section 5.2, as used by the ND Dam Hazard plugin)
           overtopped Interstate or road with AADT > 2,000 [5.2.1.2]
           inundated passenger line or freight line with >= 10 trains/day [5.2.1.3]
   Medium  habitable structure in the judgment zone, by rule [5.2.1.1]; habitable structure
-          inundated to any degree [5.2.2]; overtopped US / State highway
-          or road with AADT 500 - 2,000 [5.2.1.2]; any other inundated railroad [5.2.1.3]
+          inundated to any degree [5.2.2]; overtopped US / State highway,
+          a road with AADT 500 - 2,000, or a public road with no count
+          (assumed Medium; verify traffic) [5.2.1.2]; any other inundated railroad [5.2.1.3]
   Low     none of the above
 """
 import csv
@@ -677,7 +678,9 @@ def roads(grid, bounds, roads_path, counts_path, crown=None, crown_note="", chec
             elif aadt is not None:
                 cls, why = "Low", "AADT {:,} < 500".format(aadt)
             else:
-                cls, why = "Low", "no NDDOT count on this road - verify traffic"
+                # Same rule as Hazard linear.nd_road_class and the Runner: a public road
+                # with no count is Medium. Publishing Low under-classed the dam.
+                cls, why = "Medium", "no AADT found - assumed Medium for a public road (verify traffic)"
             st.update({"road": name or "(unnamed)", "road_class": rc, "aadt": aadt,
                        "aadt_year": stn["year"] if stn else None, "station": stn["id"] if stn else None,
                        "station_ft": round(sd * grid.unit_ft) if stn else None,
