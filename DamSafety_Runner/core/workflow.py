@@ -2268,8 +2268,56 @@ def run_dam(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=None,
     The same thread may claim a folder it holds (refine, sensitivity, nested). See _run_dam_claimed."""
     from . import runlock
     with runlock.claim(out_folder, "Runner flood run"):
-        return _run_dam_claimed(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy,
-                                progress, log, cancel)
+        t0 = time.time()
+        started = datetime.datetime.now().isoformat(timespec="seconds")
+        try:
+            res = _run_dam_claimed(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy,
+                                   progress, log, cancel)
+        except BaseException as e:
+            _manifest_run_end(out_folder, dam, dam_xy, st, t0, started, error=e)
+            raise
+        _manifest_run_end(out_folder, dam, dam_xy, st, t0, started, res=res)
+        return res
+
+
+def _manifest_run_end(out_folder, dam, dam_xy, st, t0, started, res=None, error=None):
+    """3.115.0: how the run ended, in run_manifest.json (provenance.run_block: start, end, wall
+    time, status). A finished run stamps the manifest it wrote; a run that failed or was
+    cancelled stamps the manifest it wrote itself, else writes one with no outputs (the
+    previous manifest kept as provenance.PREVIOUS_NAME). Never raises: the manifest is an extra."""
+    try:
+        from . import provenance
+        path = os.path.join(out_folder, MODEL_FOLDER, provenance.MANIFEST_NAME)
+        if error is None:
+            mp = getattr(res, "manifest", None) or ""
+            if mp and os.path.isfile(mp):
+                provenance.stamp_run(mp, provenance.run_block(started, t0, provenance.RUN_OK))
+            return
+        cancelled = isinstance(error, (lfmod.Cancelled, KeyboardInterrupt))
+        run = provenance.run_block(
+            started, t0, provenance.RUN_CANCELLED if cancelled else provenance.RUN_FAILED,
+            error="{}: {}".format(type(error).__name__, error))
+        try:
+            mine = os.path.getmtime(path) >= t0       # written by this run (steep FV1, refine)
+        except OSError:
+            mine = False
+        if mine:
+            provenance.stamp_run(path, run)
+            return
+        if not os.path.isdir(os.path.dirname(path)):
+            return                                   # the run stopped before it made its folder
+        settings = None
+        try:
+            settings = st.as_dict()
+        except Exception:                                        # noqa
+            pass
+        provenance.write_failure_manifest(
+            path, "ND Dam Breach Runner " + VERSION, settings,
+            brmod.dam_to_dict(dam) if dam is not None else None, dam_xy,
+            getattr(st, "input_files", None), getattr(st, "lisflood_exe", ""),
+            getattr(st, "anuga_python", ""), run, effective=_manifest_effective({}, {}, st))
+    except Exception:                                            # noqa - never fail a run here
+        pass
 
 
 STEEP_FV1_MARKER = "steep_fv1.json"     # in the model folder: the FV1 run of a flagged dam
@@ -4851,7 +4899,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                        ("incremental ", res.increment),
                                        ("", {"hydrograph": res.hydrograph_csv})),
             st.lisflood_exe, st.anuga_python, started=report["run_started"],
-            extra=_manifest_extra(report, summary, warnings))
+            extra=_manifest_extra(report, summary, warnings),
+            effective=_manifest_effective(report, summary, st))
         res.manifest = provenance.write_manifest(os.path.join(model_dir, provenance.MANIFEST_NAME),
                                                  man)
     except Exception as e:      # the manifest is an extra; never lose the run for it
@@ -6070,6 +6119,55 @@ def _manifest_extra(report, summary, warnings):
     return extra
 
 
+def _manifest_effective(report, summary, st):
+    """3.115.0: the manifest's "effective" block - the settings that decided the flood as the run
+    used them (after the tool, the settings workbook and the defaults): engine, solver, cell,
+    Manning n, the CFL used (the last LISFLOOD-FP / Boann pass's acc_cfl, else engine_key's),
+    starting pool and breach. The full settings stay in "settings". Never raises."""
+    eff = {}
+    try:
+        sett = report.get("settings") or {}
+        g = lambda k, dflt=None: sett.get(k, getattr(st, k, dflt))   # noqa: E731
+        exe = g("lisflood_exe", "")
+        runs = report.get("lisflood_runs") or []
+        stats = (runs[-1].get("stats") if runs and isinstance(runs[-1], dict) else None) or {}
+        ek = engine_key(st)
+        eff = {"engine": report.get("flood_engine_short") or lfmod.engine_name(exe),
+               "engine_label": report.get("flood_engine"),
+               "engine_exe": exe or None,
+               "final_model": (summary or {}).get("final_model"),
+               "lisflood_solver": g("lisflood_solver"),
+               "solver": stats.get("solver"),
+               "scenario": report.get("scenario", g("scenario")),
+               "cell_size_m": stats.get("cell_size_m") or g("cell_size_m"),
+               "manning_n": g("manning_n"),
+               "acc_cfl": stats.get("acc_cfl", ek.get("flood_cfl")),
+               "acc_cfl_default": stats.get("acc_cfl_default",
+                                            getattr(st, "user_cfl", None) is None
+                                            if "flood_cfl" in ek else None),
+               "acc_theta": stats.get("acc_theta"),
+               "boann_version": ek.get("boann_version"),
+               "passes": len(runs),
+               "anuga_runs": len(report.get("anuga_runs") or []) or None}
+        dam = report.get("dam") or {}
+        eff["start_pool"] = {"rule": dam.get("start_wse_rule") or "top of dam",
+                             "below_top_ft": dam.get("start_below_top_ft"),
+                             "top_of_dam_ft": dam.get("top_of_dam_ft")}
+        hy = report.get("hydrograph")
+        if hy:
+            eff["breach"] = dict(hy)
+        try:
+            from ..damsuite import settings as _DS
+            wb = _DS.current_path()
+            if wb:
+                eff["settings_workbook"] = wb
+        except Exception:                                        # noqa
+            pass
+    except Exception as e:                                       # noqa - a record, never a stop
+        eff["error"] = "{}: {}".format(type(e).__name__, e)
+    return eff
+
+
 def _json_default(o):
     if isinstance(o, (np.floating, np.integer)):
         return o.item()
@@ -6573,6 +6671,64 @@ def run_hecras_stage(folder, res, writer, st, dam_xy, log, engine=None, unattend
     No default wall-clock limit is added (the 3.10.48 decision stands)."""
     if engine is None:
         from . import hecras_engine as engine
+    t0, started = time.time(), datetime.datetime.now().isoformat(timespec="seconds")
+    try:
+        hr = _run_hecras_stage(folder, res, writer, st, dam_xy, log, engine, unattended, cancel)
+    except BaseException as e:
+        _manifest_hecras(res, engine, t0, started, None, e)
+        raise
+    _manifest_hecras(res, engine, t0, started, hr, None)
+    return hr
+
+
+def _manifest_hecras(res, engine, t0, started, hr, error):
+    """3.115.0: the HEC-RAS 2D stage in run_manifest.json: "stages"."hecras_2d" (start, end,
+    wall time, status, the project, the plan HDF and Ras.exe with SHA-256) and the final rasters
+    it replaced re-hashed in "outputs" (they kept their names, so the screening pass's hashes
+    no longer match them). Never raises."""
+    mp = getattr(res, "manifest", "") or ""
+    if not mp or not os.path.isfile(mp):
+        return
+    from . import provenance
+    if error is None:
+        status = provenance.RUN_OK
+    elif isinstance(error, (lfmod.Cancelled, KeyboardInterrupt)):
+        status = provenance.RUN_CANCELLED
+    else:
+        status = provenance.RUN_FAILED
+    stage = provenance.run_block(started, t0, status,
+                                 None if error is None else "{}: {}".format(
+                                     type(error).__name__, error))
+    try:
+        d = engine.detect() if hasattr(engine, "detect") else {}
+        if d.get("ras_exe"):
+            stage["ras_exe"] = dict(path=d["ras_exe"], **provenance.file_digest(d["ras_exe"]))
+        if d.get("wine"):
+            stage["wine"] = d["wine"]
+    except Exception:                                            # noqa
+        pass
+    if hr:
+        stage["project"] = hr.get("project")
+        if hr.get("hdf"):
+            stage["hdf"] = dict(path=hr["hdf"], **provenance.file_digest(hr["hdf"]))
+
+    def change(m):
+        m.setdefault("stages", {})["hecras_2d"] = stage
+        if not hr:
+            return
+        outs = m.setdefault("outputs", {})
+        by_path = {os.path.normcase(os.path.abspath(r["path"])): k for k, r in outs.items()
+                   if isinstance(r, dict) and r.get("path")}
+        for kind, p in (hr.get("final") or {}).items():
+            if not p or not os.path.exists(p):
+                continue
+            label = by_path.get(os.path.normcase(os.path.abspath(p)), "HEC-RAS " + kind)
+            outs[label] = dict(path=p, **provenance.file_digest(p))
+            outs[label]["from"] = "HEC-RAS 2D stage"
+    provenance.update_manifest(mp, change)
+
+
+def _run_hecras_stage(folder, res, writer, st, dam_xy, log, engine, unattended, cancel):
     kw = {"cancel": cancel} if cancel is not None else {}
     # Boann may have written a peak depth x velocity raster into res.final. HEC-RAS does not
     # produce one, so the stage is handed the finals without it: run_stage keeps a
