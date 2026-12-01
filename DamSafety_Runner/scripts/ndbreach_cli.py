@@ -242,8 +242,9 @@ MODEL_KEYS = {
     # (Devi & Kuiry 2024 Eq. 7-8). Off unless set; it reads deep on reaches that cross the grid.
     "subgrid_upwind": ("user_subgrid_upwind", ("bool",)),
     # 3.88.0: the flood solver's Courant number and the ACC scheme's theta (the run tool's CFL and
-    # THETA). Left out = each engine's own (CFL 0.7 and theta 1 for ACC). A smaller CFL is a
-    # smaller time step: the cure for a run whose peak water surface checkerboards.
+    # THETA). Left out = each engine's own (CFL 0.6 for the ACC family since 3.105.0 / Boann 8.0.0,
+    # theta 1 for ACC). A smaller CFL is a smaller time step: the cure for a run whose peak water
+    # surface checkerboards.
     "cfl": ("user_cfl", ("num", 0.05, 1.0)),
     "theta": ("user_theta", ("num", 0.05, 1.0)),
     # 3.104.0: Boann's inflow-aware time step (Boann 6.13.0; "sourcecfl" in the .par): the step is

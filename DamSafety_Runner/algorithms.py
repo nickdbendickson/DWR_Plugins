@@ -1134,11 +1134,12 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         # each engine's stable default. Both reach LISFLOOD-FP and Boann through the .par; every
         # Boann solver caps the Courant number at its own stability ceiling, and a run that loses
         # its mass balance still falls back to the stable settings regardless of what is set here.
+        # 3.114.0: the ACC-family default is 0.6 since 3.105.0 / Boann 8.0.0 (was "~0.7")
         self._num("CFL", "Courant number for the flood solver (empty = each engine's stable "
-                  "default: ~0.7 ACC and sub-grid channels, 0.45 shock-capturing, 1/3 "
-                  "discontinuous Galerkin). Lower = more robust and slower; the engine caps it "
-                  "at its own stability limit.", optional=True, minimum=0.05, maximum=1.0,
-                  advanced=True)
+                  "default: 0.6 ACC, sub-grid channels and sub-grid local inertial, 0.45 "
+                  "shock-capturing, 1/3 discontinuous Galerkin). Lower = more robust and slower; "
+                  "the engine caps it at its own stability limit.", optional=True, minimum=0.05,
+                  maximum=1.0, advanced=True)
         self._num("THETA", "Momentum weighting theta for the local-inertial solver (ACC / "
                   "sub-grid channels; empty = 1.0, LISFLOOD-FP's default). 0.7 adds the "
                   "de Almeida et al. 2012 numerical diffusion that steadies a flashy inflow. "
@@ -1284,7 +1285,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             return "auto-detected: the {} path is not a file".format(w)
         return source(lf_set, exe, True), source(an_set, py, False), problems
 
-    def run_settings(self, parameters, context, method=None, need_models=True):
+    def run_settings(self, parameters, context, method=None, need_models=True, feedback=None):
         g = lambda n: self.parameterAsDouble(parameters, n, context)
         exe = self.find_lisflood(parameters, context)
         py = self.find_anuga(parameters, context)
@@ -1461,9 +1462,42 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                 parameters.get("ELEV_DATUM") not in (None, ""):               # 3.12.0
             st.elev_datum = ELEV_DATUMS[min(len(ELEV_DATUMS) - 1, max(0, self.parameterAsEnum(
                 parameters, "ELEV_DATUM", context)))][0]
+        self._cfl_workbook_warning(st, feedback)
         self._inputs = {}
         st.input_files = self._inputs        # filled as the inputs are read; see _record
         return st
+
+    def _cfl_workbook_warning(self, st, feedback=None):
+        """3.114.0: warn (run log and the QGIS message log, never an error) when the suite settings
+        workbook set this tool's CFL to lisflood.WORKBOOK_CFL_WARN or more and the run is ACC
+        family: the workbook overrides the 0.6 default. Returns the warning or None; never raises."""
+        try:
+            from .core import lisflood as _lf
+            try:
+                from .damsuite import settings as _DS
+                wb = _DS.current_path()
+            except Exception:                                    # noqa
+                wb = ""
+            note = _lf.workbook_cfl_warning(
+                getattr(self, "_nd_applied", None), getattr(st, "user_cfl", None),
+                getattr(st, "lisflood_exe", None),
+                getattr(st, "lisflood_solver", _lf.SOLVER_ACC), wb)
+        except Exception:                                        # noqa - a hint, never a stop
+            return None
+        self._cfl_note = note
+        if not note:
+            return None
+        try:
+            from .suite_settings_tools import _log_warning
+            _log_warning(note)
+        except Exception:                                        # noqa
+            pass
+        if feedback is not None:
+            try:
+                (getattr(feedback, "pushWarning", None) or feedback.pushInfo)("Check: " + note)
+            except Exception:                                    # noqa
+                pass
+        return note
 
     def _record(self, label, path):
         """Remember an input file for the run manifest (hashes are taken at the end of the run)."""
@@ -2255,7 +2289,7 @@ class RunDamAlgorithm(_Base):
     def prepare(self, parameters, context, feedback):
         """(dam, st, src, writer, dam_xy, inflow_xy, folder) for one dam."""
         dam = self.dam_from_params(parameters, context)
-        st = self.run_settings(parameters, context)
+        st = self.run_settings(parameters, context, feedback=feedback)
         dem = self.parameterAsRasterLayer(parameters, "DEM", context)
         pt = self.dam_point(parameters, context, dem.crs())
         src, writer, to_work, work = self.gis(parameters, context, dem.crs(), pt)
@@ -3042,7 +3076,7 @@ class BatchAlgorithm(_Base):
             raise QgsProcessingException("No dams layer")
         base_st = self.run_settings(parameters, context,
                                     METHODS[self.parameterAsEnum(parameters, "METHOD",
-                                                                 context)][0])
+                                                                 context)][0], feedback=feedback)
         scen_i = self.parameterAsEnum(parameters, "SCENARIO", context)
         fld = self._mapping(parameters, context, src_layer, feedback)
         if not fld.get("F_ID"):
@@ -3358,7 +3392,8 @@ class CascadeAlgorithm(_Base):
         if src_layer is None:
             raise QgsProcessingException("No dams layer")
         st = self.run_settings(parameters, context,
-                               METHODS[self.parameterAsEnum(parameters, "METHOD", context)][0])
+                               METHODS[self.parameterAsEnum(parameters, "METHOD", context)][0],
+                               feedback=feedback)
         st.scenario = workflow.SCENARIO_SUNNY
         names = qio.field_names(src_layer)
         auto, _how = nd_data.suggest_fields(names)
