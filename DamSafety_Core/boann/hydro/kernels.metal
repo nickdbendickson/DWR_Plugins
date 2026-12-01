@@ -113,6 +113,9 @@ struct Params {
                           // (Boann 6.8.0; 0 = none, and nothing below reads them)
     uint src_cfl;         // 1: inflow-aware time step ("sourcecfl" in the .par; Boann 6.13.0):
                           // see mf_src_dt. 0 (default): the step is LISFLOOD-FP 8.3's
+    uint advect;          // 1: the advection (convective acceleration) term in the face update
+                          // ("advection" in the .par; Boann 8.1.0): see mf_adv_x. 0 (default):
+                          // LISFLOOD-FP 8.3's local-inertial update, which leaves it out
 };
 inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
 
@@ -192,7 +195,8 @@ inline float mf_wl_q(float q0, float lev, float zc, float hc, float n2c, bool ok
 // and after it along the flow axis (q-centred scheme, used when theta < 1), qperp the mean of
 // the four crossing faces around it (friction from the 2-D discharge vector when fric2d)
 inline float mf_face(float q, float qup, float qdn, float qperp, float zl, float hl, float zr,
-                     float hr, bool wet_ok, float n2f, float dt, constant Params& p) {
+                     float hr, bool wet_ok, float n2f, float dt, float anum, float aden,
+                     constant Params& p) {
     float hf = fmax(zl + hl, zr + hr) - fmax(zl, zr);
     if (!wet_ok || !(hf > p.dry)) {
         return 0.0f;
@@ -202,6 +206,10 @@ inline float mf_face(float q, float qup, float qdn, float qperp, float zl, float
     float qv = p.fric2d != 0u ? sqrt(q * q + qperp * qperp) : fabs(q);
     float den = 1.0f + p.g * dt * n2f * qv / pow(hf, 7.0f / 3.0f);
     float push = p.g * hf * dt * ds;
+    if (p.advect != 0u) {       // advection (mf_adv_x / mf_adv_y): upstream discharges in, own share
+        push -= anum;           // implicit
+        den += aden;
+    }
     if (p.theta < 1.0f) {
         float qc = (p.theta * q + 0.5f * (1.0f - p.theta) * (qup + qdn) - push) / den;
         // LISFLOOD-FP: where the centred value flows uphill, the semi-implicit one is used
@@ -297,6 +305,122 @@ inline float mf_src_dt(float dt, float qs, float hs, float dx, float alpha, floa
     float hc = pow(q * q / g, 1.0f / 3.0f);
     float h = fmax(hs, hc);
     return fmin(dt, alpha * dx / (q / h + sqrt(g * h)));
+}
+
+
+// -- advection (convective acceleration), opt-in: "advection" in the .par (Boann 8.1.0) ---------
+// LISFLOOD-FP's local-inertial scheme drops the advection terms of the momentum equation (Bates
+// et al. 2010). That is safe on a slow floodplain but not in a steep winding ravine: there the full
+// shallow-water codes (FV1, DG2) carry momentum round each bend, bank water up on the outside and
+// slow the flow, while ACC runs about twice as fast and holds ~25 % less water (Soukup, DWR-2653;
+// synthetic bends-and-drops ravine, ACC 0.75 of FV1's peak ravine volume).
+// With p.advect the face update carries last step's discharge with the flow, u dq/dx + v dq/dy
+// (advective form), first-order upwind on the staggered grid, with the face's own share implicit:
+//   q_new = (q + cx q_xup + cy q_yup - g h_f dt dS) / (1 + cx + cy + friction),
+//   cx = |u| dt / dx, cy = |v| dt / dx,
+// u = q / h_f, v the mean of the four crossing faces over h_f, q_xup the discharge on the next
+// face upstream along the flow axis (by the sign of u) and q_yup on the next parallel face upstream
+// across it (by the sign of v); likewise for a y face. Without the pressure push it is a weighted
+// mean of q and the upstream discharges, so it cannot create momentum or run away at any step
+// (an explicit conservative form spiked on the ravine floor: 15 m depths, 100+ m/s). Guards:
+//   - a face shallower than MF_ADV_H or on a bed step (MF_ADV_STEP, mf_adv_hx) carries no
+//     advection, and a neighbour face that is shallower, a step, an edge face or off the grid
+//     drops that direction's term (no momentum is carried in from a wet / dry front, a wall, a
+//     drop or a point source);
+//   - the step stays LISFLOOD-FP's, cfl dx / sqrt(g h_max).
+#define MF_ADV_H 0.01f            // m: shallower faces carry no advection
+#define MF_ADV_STEP 0.5f          // a face whose bed step is over this share of its flow depth
+                                  // carries none either (see mf_adv_hx)
+
+// depth on x face (row r, face column c) / y face (face row r, column c) for the advection term:
+// the face's flow depth (as mf_face, capped at maxhflow); 0 for an edge face, a face beside NoData
+// and a step face - one whose bed step |z_r - z_l| is more than MF_ADV_STEP of its flow depth (at a
+// drop the face's flow depth is the depth over the lip, not the jet's; there the update is plain
+// ACC's)
+inline float mf_adv_hx(uint r, uint c, device const float* z, device const float* h,
+                       device const uchar* ok, constant Params& p) {
+    if (c == 0u || c >= p.nx || r >= p.ny) {
+        return 0.0f;
+    }
+    uint l = r * p.nx + c - 1u;
+    if (ok[l] == 0 || ok[l + 1u] == 0) {
+        return 0.0f;
+    }
+    float hf = fmin(fmax(z[l] + h[l], z[l + 1u] + h[l + 1u]) - fmax(z[l], z[l + 1u]), p.maxhflow);
+    return fabs(z[l + 1u] - z[l]) > MF_ADV_STEP * hf ? 0.0f : hf;
+}
+
+inline float mf_adv_hy(uint r, uint c, device const float* z, device const float* h,
+                       device const uchar* ok, constant Params& p) {
+    if (r == 0u || r >= p.ny || c >= p.nx) {
+        return 0.0f;
+    }
+    uint u = (r - 1u) * p.nx + c;
+    uint d = u + p.nx;
+    if (ok[u] == 0 || ok[d] == 0) {
+        return 0.0f;
+    }
+    float hf = fmin(fmax(z[u] + h[u], z[d] + h[d]) - fmax(z[u], z[d]), p.maxhflow);
+    return fabs(z[d] - z[u]) > MF_ADV_STEP * hf ? 0.0f : hf;
+}
+
+// The advection of interior x face (r, c) (1 <= c <= nx - 1) with last discharge q: returns
+// cx q_xup + cy q_yup (the numerator's share) and writes cx + cy to *den
+inline float mf_adv_x(uint r, uint c, float q, float qperp, float dt, device const float* z,
+                      device const float* h, device const uchar* ok, device const float* qxo,
+                      constant Params& p, thread float* den) {
+    *den = 0.0f;
+    float hf = mf_adv_hx(r, c, z, h, ok, p);
+    if (!(hf > MF_ADV_H) || q == 0.0f) {
+        return 0.0f;
+    }
+    uint w = p.nx + 1u;
+    float k = dt / (hf * p.dx);
+    float num = 0.0f;
+    uint cn = q > 0.0f ? c - 1u : c + 1u;           // along x, upwind by the sign of u
+    if (mf_adv_hx(r, cn, z, h, ok, p) > MF_ADV_H) {
+        float cx = fabs(q) * k;
+        num += cx * qxo[r * w + cn];
+        *den += cx;
+    }
+    if (qperp != 0.0f && (qperp > 0.0f ? r > 0u : r + 1u < p.ny)) {   // across, by the sign of v
+        uint rn = qperp > 0.0f ? r - 1u : r + 1u;
+        if (mf_adv_hx(rn, c, z, h, ok, p) > MF_ADV_H) {
+            float cy = fabs(qperp) * k;
+            num += cy * qxo[rn * w + c];
+            *den += cy;
+        }
+    }
+    return num;
+}
+
+// the same for interior y face (r, c) (1 <= r <= ny - 1); qperp the mean of the crossing x faces
+inline float mf_adv_y(uint r, uint c, float q, float qperp, float dt, device const float* z,
+                      device const float* h, device const uchar* ok, device const float* qyo,
+                      constant Params& p, thread float* den) {
+    *den = 0.0f;
+    float hf = mf_adv_hy(r, c, z, h, ok, p);
+    if (!(hf > MF_ADV_H) || q == 0.0f) {
+        return 0.0f;
+    }
+    uint nx = p.nx;
+    float k = dt / (hf * p.dx);
+    float num = 0.0f;
+    uint rn = q > 0.0f ? r - 1u : r + 1u;           // along y, upwind by the sign of v
+    if (mf_adv_hy(rn, c, z, h, ok, p) > MF_ADV_H) {
+        float cy = fabs(q) * k;
+        num += cy * qyo[rn * nx + c];
+        *den += cy;
+    }
+    if (qperp != 0.0f && (qperp > 0.0f ? c > 0u : c + 1u < nx)) {    // across, by the sign of u
+        uint cn = qperp > 0.0f ? c - 1u : c + 1u;
+        if (mf_adv_hy(r, cn, z, h, ok, p) > MF_ADV_H) {
+            float cx = fabs(qperp) * k;
+            num += cx * qyo[r * nx + cn];
+            *den += cx;
+        }
+    }
+    return num;
 }
 
 // -- kernels --------------------------------------------------------------------------------
@@ -409,8 +533,11 @@ kernel void k_faces(MF_ARGS) {
                 qdn = q0;
             }
             float qperp = 0.25f * (qyo[l] + qyo[rr] + qyo[l + nx] + qyo[rr + nx]);
+            float aden = 0.0f;
+            float anum = p.advect != 0u
+                ? mf_adv_x(r, c, q0, qperp, dt, z, h, ok, qxo, p, &aden) : 0.0f;
             q = mf_face(q0, qup, qdn, qperp, z[l], h[l], z[rr], h[rr],
-                        ok[l] != 0 && ok[rr] != 0, 0.5f * (n2[l] + n2[rr]), dt, p);
+                        ok[l] != 0 && ok[rr] != 0, 0.5f * (n2[l] + n2[rr]), dt, anum, aden, p);
             v = mf_vface(q, z[l], h[l], z[rr], h[rr], p);
         }
         qx[f] = q;
@@ -452,8 +579,11 @@ kernel void k_faces(MF_ARGS) {
             uint fu = (r - 1u) * (nx + 1u) + c;
             uint fd = r * (nx + 1u) + c;
             float qperp = 0.25f * (qxo[fu] + qxo[fu + 1u] + qxo[fd] + qxo[fd + 1u]);
+            float aden = 0.0f;
+            float anum = p.advect != 0u
+                ? mf_adv_y(r, c, q0, qperp, dt, z, h, ok, qyo, p, &aden) : 0.0f;
             q = mf_face(q0, qup, qdn, qperp, z[u], h[u], z[d], h[d],
-                        ok[u] != 0 && ok[d] != 0, 0.5f * (n2[u] + n2[d]), dt, p);
+                        ok[u] != 0 && ok[d] != 0, 0.5f * (n2[u] + n2[d]), dt, anum, aden, p);
             v = mf_vface(q, z[u], h[u], z[d], h[d], p);
         }
         qy[f] = q;

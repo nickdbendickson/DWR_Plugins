@@ -233,6 +233,49 @@ match the converged flood. On a shallow plain fed by one large source cell the b
 about twice the steps of plain CFL 0.7 (`tests/test_boann_source_cfl.py`: 500 m3/s into one 10 m
 cell; the source cell 2.2 m against 1.93 m converged and 5.0 m plain, every other cell to the mm).
 
+## The advection term (`advection`, Runner 3.114.0, Boann 8.1.0)
+
+Opt-in, for ACC only: `advection` in the `.par` (the Runner's CLI `model.acc_advection`, written
+only for Boann ACC). LISFLOOD-FP's local-inertial scheme leaves the advection (convective
+acceleration) terms out of the momentum equation. That is safe on a slow floodplain, but in a
+steep winding ravine ACC then runs about twice as fast as FV1 and holds a quarter to a third less
+water: it follows the local surface slope round each bend instead of carrying momentum into the
+outside bank. With `advection` each face update also carries last step's discharge with the flow,
+first-order upwind, with the face's own share implicit:
+
+    q_new = (q + cx q_xup + cy q_yup - g h_f dt dS) / (1 + cx + cy + friction)
+    cx = |u| dt / dx,   cy = |v| dt / dx,   u = q / h_f,   v = (mean of the 4 crossing faces) / h_f
+
+`q_xup` is the next face upstream along the flow axis and `q_yup` the next parallel face upstream
+across it (`mf_adv_x` / `mf_adv_y` in `kernels.metal`). Without the push this is a weighted mean of
+the face's and the upstream discharges, so it cannot create momentum or run away at any step. A
+face under 1 cm deep, or on a bed step larger than half its flow depth (at a drop the face depth is
+the depth over the lip, not the jet's), carries none, and a neighbour face like that drops its
+direction's term. The time step stays LISFLOOD-FP's. Off, nothing changes (every result file
+byte-identical).
+
+Synthetic ravines of the round 4 outside review (6 km ravine, 40 m channel cut 3 m into a 500 m
+floor, then a 6 km plain; 4 m cells, 6 h, the Soukup breach hydrograph, n 0.05; CPU build,
+2026-12-01). Peak water volume in the ravine against FV1:
+
+| Deck | ACC | ACC + `advection` |
+|---|---|---|
+| Bends (about 50 m radius) and 2 m drops | 0.75 | 0.90 |
+| Bends, smooth slope | 0.75 | 0.90 |
+| Straight, 2 m drops | 0.95 | 0.97 |
+
+On the bends-and-drops deck the term also brings the front and the depths back toward FV1: wetted
+area 577 ac (ACC 402, FV1 548), median peak depth 0.89 ft (0.63, 1.10), arrival at mile 3 1.42 h
+(1.31, 1.51) and at mile 7 3.84 h (3.53, 3.92), peak speed at mile 2 11.6 ft/s (16.1, 8.3), for 5 %
+more steps than ACC (FV1 takes twice as many). On the straight deck with drops it removes ACC's
+overspill below the drops (wetted area 70 ac against ACC 175 and FV1 62; no cells over 5 m deep,
+ACC had 7,794). Mass error at 6 h under 1 m3.
+
+Rejected on the same decks: an explicit conservative flux form, `d(q u)/dx + d(q v)/dy` (matched
+FV1's volume, 1.03, but built 15 m depths and 100+ m/s spikes on the ravine floor), and a step held
+to `max(|V| + sqrt(g h))` (about 3x the steps). The sub-grid local-inertial engine has no
+advection term.
+
 ## Checks (cloud, CPU build of the kernels, 2026-11-18)
 
 | Case | vs LISFLOOD-FP 8.3 (same deck) | Built-in numpy engine, same deck |

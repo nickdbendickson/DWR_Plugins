@@ -16,6 +16,7 @@ on:
       - "DamSafety_Core/boann/**"
       - "DamSafety_Runner/tests/test_boann_opencl.py"
       - "DamSafety_Runner/tests/test_boann_source_cfl.py"
+      - "DamSafety_Runner/tests/test_boann_acc_advection.py"
       - ".github/workflows/opencl-engine.yml"
 
 permissions:
@@ -57,6 +58,10 @@ jobs:
         env:
           DAMSAFETY_MF_CL_OPTIONS: "-cl-opt-disable"
         run: python -m nd_breach_runner.tests.test_boann_source_cfl
+      - name: ACC advection term (advection; OpenCL == CPU build)
+        env:
+          DAMSAFETY_MF_CL_OPTIONS: "-cl-opt-disable"
+        run: python -m nd_breach_runner.tests.test_boann_acc_advection
       - name: The check a GPU computer runs (small valley; PoCL is a CPU, so the times mean nothing)
         env:
           DAMSAFETY_MF_CL_OPTIONS: "-cl-opt-disable"
