@@ -1,4 +1,4 @@
-"""3.115.0: run_manifest.json completed (Nick, 2026-12-01). No model runs: LISFLOOD-FP and HEC-RAS
+"""3.116.0: run_manifest.json completed (Nick, 2026-12-01). No model runs: LISFLOOD-FP and HEC-RAS
 are stubbed, and nothing here starts a program.
 
 * Every input .vrt records the files it lists (tiles, nested .vrt followed); verify_manifest
@@ -20,7 +20,7 @@ from nd_breach_runner.tests.test_v320 import _dam, _settings, fake_models
 
 
 def _tmp():
-    return tempfile.mkdtemp(prefix="ndbr_v3115_")
+    return tempfile.mkdtemp(prefix="ndbr_v3116_")
 
 
 def _write(path, data):
@@ -38,7 +38,7 @@ def _vrt(path, sources):
 
 
 @test
-def test_v3115_vrt_tiles_are_listed_hashed_and_verified():
+def test_v3116_vrt_tiles_are_listed_hashed_and_verified():
     from nd_breach_runner.core import provenance as pv
     d = _tmp()
     try:
@@ -74,7 +74,7 @@ def test_v3115_vrt_tiles_are_listed_hashed_and_verified():
 
 
 @test
-def test_v3115_tiles_past_the_budget_keep_size_and_date():
+def test_v3116_tiles_past_the_budget_keep_size_and_date():
     from nd_breach_runner.core import provenance as pv
     d = _tmp()
     try:
@@ -100,7 +100,7 @@ def test_v3115_tiles_past_the_budget_keep_size_and_date():
 
 
 @test
-def test_v3115_software_block_names_versions_engine_and_commit():
+def test_v3116_software_block_names_versions_engine_and_commit():
     from nd_breach_runner.core import provenance as pv
     from nd_breach_runner.core import workflow as wf
     from nd_breach_runner.core import lisflood as lf
@@ -135,7 +135,7 @@ def test_v3115_software_block_names_versions_engine_and_commit():
 
 
 @test
-def test_v3115_exe_version_only_asks_lisflood_and_never_raises():
+def test_v3116_exe_version_only_asks_lisflood_and_never_raises():
     from nd_breach_runner.core import provenance as pv
     d = _tmp()
     try:
@@ -166,7 +166,7 @@ def test_v3115_exe_version_only_asks_lisflood_and_never_raises():
 
 
 @test
-def test_v3115_failure_manifest_keeps_the_previous_and_verify_says_so():
+def test_v3116_failure_manifest_keeps_the_previous_and_verify_says_so():
     from nd_breach_runner.core import provenance as pv
     d = _tmp()
     try:
@@ -193,7 +193,7 @@ def test_v3115_failure_manifest_keeps_the_previous_and_verify_says_so():
 
 
 @test
-def test_v3115_a_run_records_effective_settings_versions_and_how_it_ended():
+def test_v3116_a_run_records_effective_settings_versions_and_how_it_ended():
     from nd_breach_runner.core import provenance as pv
     from nd_breach_runner.core import workflow as wf
     from nd_breach_runner.tests.synthetic import SyntheticTerrain, npy_writer
@@ -232,7 +232,7 @@ def test_v3115_a_run_records_effective_settings_versions_and_how_it_ended():
 
 
 @test
-def test_v3115_a_failed_or_cancelled_run_still_writes_its_manifest():
+def test_v3116_a_failed_or_cancelled_run_still_writes_its_manifest():
     from nd_breach_runner.core import lisflood as lf
     from nd_breach_runner.core import provenance as pv
     from nd_breach_runner.core import workflow as wf
@@ -286,7 +286,7 @@ def test_v3115_a_failed_or_cancelled_run_still_writes_its_manifest():
 
 
 @test
-def test_v3115_hecras_stage_is_recorded_and_its_rasters_rehashed():
+def test_v3116_hecras_stage_is_recorded_and_its_rasters_rehashed():
     from nd_breach_runner.core import provenance as pv
     from nd_breach_runner.core import workflow as wf
     d = _tmp()
@@ -345,7 +345,7 @@ def test_v3115_hecras_stage_is_recorded_and_its_rasters_rehashed():
 
 
 @test
-def test_v3115_hecras_package_names_the_run_manifest():
+def test_v3116_hecras_package_names_the_run_manifest():
     from nd_breach_runner.core import hecras_package as hp
     from nd_breach_runner.core import provenance as pv
     d = _tmp()

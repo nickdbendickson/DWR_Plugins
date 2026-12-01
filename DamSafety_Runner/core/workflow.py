@@ -400,6 +400,9 @@ class RunSettings:
         # 3.104.0: Boann's inflow-aware time step ("sourcecfl"; ACC and sub-grid local inertial
         # only), off by default. The CLI sets it from model.source_cfl.
         self.user_source_cfl = False
+        # 3.115.0: Boann's ACC advection term ("advection"; Boann ACC (gpu) only), off by
+        # default. The CLI sets it from model.acc_advection.
+        self.user_acc_advection = False
         # 3.35.0: closed depressions (potholes) of the model DEM start this share (0-1) full,
         # each to the one flat level that holds that share of its volume (core/pothole_fill.py,
         # 4-connected like the engines' faces). 0 = dry, the default (no change); 1 = full to the
@@ -732,6 +735,9 @@ def key_settings(st):
     # 3.104.0: likewise the inflow-aware time step, off unless asked for
     if not getattr(st, "user_source_cfl", False):
         d.pop("user_source_cfl", None)
+    # 3.115.0: likewise the ACC advection term, off unless asked for
+    if not getattr(st, "user_acc_advection", False):
+        d.pop("user_acc_advection", None)
     # 3.35.0: dry potholes (the default) stay out of the key, so earlier checkpoints resume
     if not getattr(st, "pothole_start_fill", 0.0):
         d.pop("pothole_start_fill", None)
@@ -2281,7 +2287,7 @@ def run_dam(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=None,
 
 
 def _manifest_run_end(out_folder, dam, dam_xy, st, t0, started, res=None, error=None):
-    """3.115.0: how the run ended, in run_manifest.json (provenance.run_block: start, end, wall
+    """3.116.0: how the run ended, in run_manifest.json (provenance.run_block: start, end, wall
     time, status). A finished run stamps the manifest it wrote; a run that failed or was
     cancelled stamps the manifest it wrote itself, else writes one with no outputs (the
     previous manifest kept as provenance.PREVIOUS_NAME). Never raises: the manifest is an extra."""
@@ -2366,6 +2372,7 @@ def _steep_fv1_settings(st, seed, cell_m, resume=False):
     st2.user_subgrid_r = None
     st2.user_subgrid_upwind = False
     st2.user_source_cfl = False
+    st2.user_acc_advection = False
     st2.lisflood_rate = None
     return st2
 
@@ -3509,6 +3516,9 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         # 3.104.0: the inflow-aware step is not a stability fallback knob: it rides every pass
         if getattr(st, "user_source_cfl", False):
             kw["source_cfl"] = True
+        # 3.115.0: so is the ACC advection term (a scheme choice, on every pass)
+        if getattr(st, "user_acc_advection", False):
+            kw["acc_advection"] = True
         if stability["on"] and stability["kind"] == lfmod.STABILITY_KIND_CHECKER and \
                 getattr(st, "lisflood_solver", lfmod.SOLVER_ACC) == lfmod.SOLVER_ACC:
             # 3.88.0: a checkerboarded run is cured by the smaller time step alone; theta stays
@@ -6120,7 +6130,7 @@ def _manifest_extra(report, summary, warnings):
 
 
 def _manifest_effective(report, summary, st):
-    """3.115.0: the manifest's "effective" block - the settings that decided the flood as the run
+    """3.116.0: the manifest's "effective" block - the settings that decided the flood as the run
     used them (after the tool, the settings workbook and the defaults): engine, solver, cell,
     Manning n, the CFL used (the last LISFLOOD-FP / Boann pass's acc_cfl, else engine_key's),
     starting pool and breach. The full settings stay in "settings". Never raises."""
@@ -6682,7 +6692,7 @@ def run_hecras_stage(folder, res, writer, st, dam_xy, log, engine=None, unattend
 
 
 def _manifest_hecras(res, engine, t0, started, hr, error):
-    """3.115.0: the HEC-RAS 2D stage in run_manifest.json: "stages"."hecras_2d" (start, end,
+    """3.116.0: the HEC-RAS 2D stage in run_manifest.json: "stages"."hecras_2d" (start, end,
     wall time, status, the project, the plan HDF and Ras.exe with SHA-256) and the final rasters
     it replaced re-hashed in "outputs" (they kept their names, so the screening pass's hashes
     no longer match them). Never raises."""
