@@ -5,8 +5,8 @@ Uses the inertial ("acceleration") floodplain solver on a raster, with the
 breach hydrograph as a point source just downstream of the dam and free
 (uniform-flow) outflow on all four domain edges.
 
-Arrival time needs the `inittm_depth` keyword added by the patch shipped
-with this plugin (scripts/lisflood-nd-breach.patch). Without it LISFLOOD-FP
+Arrival time needs the `inittm_depth` keyword added by scripts/patch_lisflood.py,
+the patch the release workflow applies. Without it LISFLOOD-FP
 ignores the keyword and records arrival at its internal wet/dry depth (about
 1 mm); `check_lisflood()` tells the two apart."""
 import math

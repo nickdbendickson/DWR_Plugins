@@ -26,11 +26,9 @@ start-up (`DamSafety_Core/damsuite/versions.py`) and says what it needs.
 
 ## Installing
 
-**No release has been tagged yet**, so there is nothing to download from the QGIS plugin
-repository or from GitHub Releases (routes 3 and 4 below). Until the first `v*` tag, use route 1
-or 2. All routes give the same plugin folders.
+**GitHub Release [`v2026.11.27.3`](https://github.com/nickdbendickson/DWR_Plugins/releases/tag/v2026.11.27.3) (2026-11-27) is what routes 3 and 4 install.** Its Runner zip is 3.103.0, and its LISFLOOD-FP binaries were built from Zenodo record 13121119 with `DamSafety_Runner/scripts/patch_lisflood.py`. Main is newer than that zip (Runner 3.113.0), so a current checkout is route 1.
 
-**1. Build the zips from a checkout (works today, any OS with git and Python 3).**
+**1. Build the zips from a checkout (current main, any OS with git and Python 3).**
 
     git clone <the URL of this repository>
     cd <the folder it made>
@@ -45,7 +43,7 @@ under *First run*, step 3 (or use the Mac installer, which builds it).
 QGIS 3.34 in its own profile, ANUGA, LISFLOOD-FP built on the Mac from the official 8.3 source
 with the Runner's patch, and the plugin zips (`tools/mac/README_MAC.md`).
 
-**3. QGIS plugin repository (after the first release: updates then show up in the Plugin Manager).**
+**3. QGIS plugin repository (the Plugin Manager installs the latest `v*` release, not main).**
 In QGIS: *Plugins → Manage and Install Plugins… → Settings → Add…*, name it `DamSafety` and give
 the URL
 
@@ -54,14 +52,15 @@ the URL
 Tick *Show also experimental plugins* (Runner, Screening, PMP, Hazard Lite and Finder are marked
 experimental), then install the plugins from the *All* / *Not installed* list in the order above.
 The index is written by the release workflow (`.github/workflows/release.yml`) at every `v*` tag
-and points at the zips of that GitHub Release. It exists once the first release has run and the
-repository owner has turned GitHub Pages on, once: *Settings → Pages → Build and deployment →
-Deploy from a branch → `gh-pages` / root* (docs/CI.md, "Release"). Until then the URL answers
-"not found".
+and points at the zips of that GitHub Release. The latest tag is `v2026.11.27.3`. The page
+answers once the repository owner has turned GitHub Pages on: *Settings → Pages → Build and deployment →
+Deploy from a branch → `gh-pages` / root* (docs/CI.md, "Release"). Until Pages is on, the URL
+answers "not found" and route 4 is the download.
 
-**4. Release zips (after the first release).** Download `DamSafety_<Plugin>_<version>.zip` for
+**4. Release zips.** Download `DamSafety_<Plugin>_<version>.zip` for
 each plugin from [GitHub Releases](https://github.com/nickdbendickson/DWR_Plugins/releases)
-(check the file against `SHA256SUMS`), then *Install from ZIP* as in route 1. The Runner zip of a
+(check the file against `SHA256SUMS`), then *Install from ZIP* as in route 1. The latest
+release is `v2026.11.27.3` (Runner 3.103.0). Main is ahead of that zip. The Runner zip of a
 release carries the patched LISFLOOD-FP binary for Windows, Linux x64 and Apple Silicon.
 
 ## First run

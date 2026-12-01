@@ -30,7 +30,8 @@ about 80,600 lines in DamSafety_Hazard. Only GDAL / OGR and numpy, so `core.run(
   kept as an option, off by default. An overtopped Interstate or road with AADT > 2,000
   [5.2.1.2]. An inundated passenger line, or a freight line with 10 or more trains/day [5.2.1.3].
 - **Medium**: a habitable structure in the judgment zone, by rule [5.2.1.1]; a habitable structure inundated to any degree (>= 0.1 ft) [5.2.2]; an overtopped US or State
-  highway, or a road with AADT 500 to 2,000 [5.2.1.2]; any other inundated railroad [5.2.1.3].
+  highway, a road with AADT 500 to 2,000, or a public road with no NDDOT count (assumed Medium;
+  verify traffic) [5.2.1.2]; any other inundated railroad [5.2.1.3].
 - **Low**: none of these.
 
 A structure's zone comes from its peak depth with the peak velocity over its wet cells (depth >= 0.1 ft),
