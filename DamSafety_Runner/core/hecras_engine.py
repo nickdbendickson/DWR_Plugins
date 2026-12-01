@@ -812,9 +812,10 @@ def write_project(dam_folder, out_folder=None, options=None, inflow_mode=None,
             "({}); the breach model at the dam was asked for explicitly.".format("; ".join(sp)))
     if inflow_mode == "breach":
         b = res["model"].breach or {}
-        log("HEC-RAS inflow: dam breach in the plan (SA/2D connection, trigger water surface "
-            "{}); the reservoir starts at {}.".format(b.get("trigger_wse"),
-                                                       res["model"].initial_wse))
+        log("HEC-RAS inflow: dam breach in the plan ({} connection, trigger water surface "
+            "{}); the reservoir starts at {}.".format(
+                "2D-to-2D" if getattr(res["model"], "reservoir_mode", "") == "2d" else "SA/2D",
+                b.get("trigger_wse"), res["model"].initial_wse))
         _write_engine_json(res, inflow_mode, None, None)
         return res
     m, info, paths = res["model"], res["info"], res["paths"]

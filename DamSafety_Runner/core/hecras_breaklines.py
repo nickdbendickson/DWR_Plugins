@@ -266,9 +266,12 @@ def _poly_points(line, st):
     return p[k] + t * (st - c[k])[:, None], t
 
 
-def plan(perimeter, cell, dam_line, downstream, breach=None, path=None, spacing=None):
+def plan(perimeter, cell, dam_line, downstream, breach=None, path=None, spacing=None,
+         two_sided=False):
     """The breaklines of the model. dam_line (A, B), or a polyline from A to B (v3.10.22, the
-    crest): the dam connection; downstream: unit vector into the 2D area at the breach;
+    crest): the dam connection; two_sided (3.116.0, the reservoir in the 2D area): the dam
+    line is inside the 2D area and its row of points is a pair across it, half a spacing each
+    side, as a breakline's; downstream: unit vector into the 2D area at the breach;
     breach: (centre on the dam line, half width of the cut, cut
     length[, half the breach bottom width, default the cut's]) or None; path: the run's flow path or None; spacing: {'dam', 'breach', 'channel'}
     near spacings (default GRID_NEAR_FRAC x cell). Returns {'dam': {...} or None, 'lines':
@@ -280,7 +283,8 @@ def plan(perimeter, cell, dam_line, downstream, breach=None, path=None, spacing=
     A, B = dline[0], dline[-1]
     d = np.asarray(downstream, float)
     d = d / (np.hypot(*d) or 1.0)
-    out = {"dam": {"line": dline.tolist(), "near": sp["dam"], "far": cell},
+    out = {"dam": {"line": dline.tolist(), "near": sp["dam"], "far": cell,
+                   "two_sided": bool(two_sided)},
            "lines": [], "skipped": []}
     ab = (B - A) / (np.hypot(*(B - A)) or 1.0)
     cut_len = 0.0
@@ -456,6 +460,11 @@ def enforce(points, perimeter, bl):
         q, tq = _poly_points(dl, tt)
         nq = sgn * np.column_stack([-tq[:, 1], tq[:, 0]])
         row = q + nq * 0.5 * ss[:, None]
+        if dam.get("two_sided"):
+            # 3.116.0: a dam line inside the 2D area (the reservoir in it): the pair across
+            # the line, so the faces between them lie on it (Soukup run3: pairs 18.75 ft each
+            # side of the crest, 37.5 ft apart along it)
+            row = np.vstack([row, q - nq * 0.5 * ss[:, None]])
         items.append((dl, s, float(ss.min()), row))
     for ln in bl.get("lines", []):
         if ln.get("kind") == "channel" and bl.get("strip"):
@@ -1024,10 +1033,12 @@ BREACH_CELL_TOL = 0.01      # model units: a cell may sit this much above the in
 BREACH_STATION_TOL = 0.5    # a face end this close to a bottom corner counts as fronting it
 
 
-def connection_cells(points, perimeter, conn_line, step=0.1):
+def connection_cells(points, perimeter, conn_line, step=0.1, face_side=None):
     """The cells that front a connection on the 2D area's perimeter: the line sampled every
     `step` (stations from its first point), each sample moved a hair into the 2D area, and the
-    nearest point (Voronoi). Returns [(cell index, station from, station to)] in order."""
+    nearest point (Voronoi). Returns [(cell index, station from, station to)] in order.
+    3.116.0: face_side +1 / -1 takes the cells on the left / right of the line (looking from
+    its first point), for a connection inside the 2D area that has cells on both sides."""
     from scipy.spatial import cKDTree
     pts = np.asarray(points, float).reshape(-1, 2)
     ln = np.asarray(conn_line, float).reshape(-1, 2)
@@ -1046,7 +1057,9 @@ def connection_cells(points, perimeter, conn_line, step=0.1):
     eps = 1e-3 * max(step, 1e-6)
     mid = len(st) // 2
     probe = xy[mid] + n[mid] * 10 * eps
-    if not inside(np.array([probe[0]]), np.array([probe[1]]), per)[0]:
+    if face_side is not None:
+        n = n if face_side > 0 else -n
+    elif not inside(np.array([probe[0]]), np.array([probe[1]]), per)[0]:
         n = -n
     own = cKDTree(pts).query(xy + n * eps)[1]
     out = []
@@ -1137,7 +1150,7 @@ def station_of(line, xy):
 
 def breach_cell_check(points, perimeter, conn_line, bottom_lo, bottom_hi, invert, raster,
                       top=None, side_slope=None, tol=BREACH_CELL_TOL,
-                      station_tol=BREACH_STATION_TOL, step=0.1):
+                      station_tol=BREACH_STATION_TOL, step=0.1, face_side=None):
     """HEC-RAS's 'weir breach lower than the cells they are connected to', before HEC-RAS: the
     cells whose connection face overlaps the final breach bottom (stations bottom_lo..bottom_hi,
     a face that ends within station_tol of a corner counts too, as HEC-RAS may give the corner to
@@ -1147,7 +1160,7 @@ def breach_cell_check(points, perimeter, conn_line, bottom_lo, bottom_hi, invert
     Returns {'ok', 'invert', 'reach', 'cells': [{'cell', 'from', 'to', 'min_elev', 'breach_z',
     'above', 'part'}], 'bad' (bottom cells above the invert), 'worst_above', 'side_warn'}."""
     lo, hi = float(min(bottom_lo, bottom_hi)), float(max(bottom_lo, bottom_hi))
-    runs = connection_cells(points, perimeter, conn_line, step)
+    runs = connection_cells(points, perimeter, conn_line, step, face_side=face_side)
     slo, shi = lo, hi
     if top is not None and side_slope:
         w = float(side_slope) * max(0.0, float(top) - float(invert))
