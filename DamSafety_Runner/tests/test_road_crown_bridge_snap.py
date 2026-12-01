@@ -201,7 +201,8 @@ def bridge_snap_runs_in_the_runner_before_the_inverts_are_read():
     src = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "core",
                             "workflow.py"), encoding="utf-8").read()
     i = src.index("bridge_snap.check_run(")
-    assert i < src.index("reconcile_inverts(st.structures") < src.index("key_settings(st),")
+    # 3.114.0: the checkpoint key is built by run_key_parts (key_settings plus the engine part)
+    assert i < src.index("reconcile_inverts(st.structures") < src.index("_parts = run_key_parts(")
     assert 'report["bridge_snap"]' in src and "bridge_snap.report_lines(" in src
 
 
