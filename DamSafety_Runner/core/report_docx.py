@@ -34,9 +34,10 @@ import shutil
 import struct
 import subprocess
 import tempfile
-import xml.etree.ElementTree as ET
 import zipfile
 from xml.sax.saxutils import escape as _sax_escape
+
+from ..damsuite.safe_xml import ET
 
 EMU_PER_IN = 914400
 TWIPS_PER_IN = 1440

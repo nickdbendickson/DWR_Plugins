@@ -9,10 +9,12 @@ every value before any work and returns ``{key: value}`` plus ``"_source": {key:
 "env" | "default"}``.
 
 key                 variable                           default  before 3.10.85
-max_iter            NDBREACH_HECRAS_MAX_ITER           40       20 (tight: 30)
+max_iter            NDBREACH_HECRAS_MAX_ITER           20       20 (tight: 30)
                     2D 'UNET D2 Max Iterations' (both D2 blocks) and the 1D/storage-area
                     'UNET MxIter'. 40 is the most HEC-RAS accepts (its 2D editor takes 0-40),
-                    so 50 cannot be written; 1-40 allowed.
+                    so 50 cannot be written; 1-40 allowed. 3.116.0: back to HEC's default 20
+                    (40 from 3.10.85 to 3.115.0): the Soukup runs on HEC-RAS 6.6 (2026-12-01)
+                    converged at 20 with 2 capped steps in 4 h and 0.05 % volume error.
 dt_mode             NDBREACH_HECRAS_DT_MODE            cap      courant
                     'cap': Computation Interval = the Courant estimate (Courant x cell /
                     velocity) but never above dt_s, and the adaptive step may double only while
@@ -101,7 +103,7 @@ ANUGA_MESH_CSV = os.path.join("anuga", "mesh_boundary.csv")
 OUTFLOW_NAME = "Outflow {}"     # the extra normal-depth lines: Outflow 1, Outflow 2, ...
 MAX_OUTFLOW_LINES = 20
 
-DEFAULTS = {"max_iter": 40, "dt_mode": "cap", "dt_s": 3.0, "d1d2_maxiter": 3,
+DEFAULTS = {"max_iter": 20, "dt_mode": "cap", "dt_s": 3.0, "d1d2_maxiter": 3,
             "conn_spacing": None, "dam_weir_coef": 2.6, "struct_weir_coef": 2.6,
             "culvert_ke_pipe": 0.5, "culvert_ke_box": 0.4, "culvert_exit_loss": 1.0,
             "outflow": "auto", "outflow_min_cells": 1.0, "anuga_mesh": "",

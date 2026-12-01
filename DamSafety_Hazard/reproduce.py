@@ -63,7 +63,7 @@ import re
 import shutil
 import time
 import zipfile
-import xml.etree.ElementTree as ET
+from .damsuite.safe_xml import ET
 
 from . import history as HIS
 from .constants import PLUGIN_NAME, PLUGIN_VERSION, SUBDIR_QA, LIFELINE_SOURCES, lifeline_names

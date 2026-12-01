@@ -251,6 +251,10 @@ MODEL_KEYS = {
     # also held to how fast each breach inflow cell pushes water out. Boann ACC (gpu) and sub-grid
     # local inertial (gpu-subli) only; off by default (the step is LISFLOOD-FP 8.3's).
     "source_cfl": ("user_source_cfl", ("bool",)),
+    # 3.115.0: Boann's ACC advection term (Boann 8.1.0; "advection" in the .par): adds the
+    # convective acceleration the local-inertial scheme leaves out, so ACC holds water in a steep
+    # winding ravine as FV1 does. Boann ACC (gpu) only; off by default.
+    "acc_advection": ("user_acc_advection", ("bool",)),
     # 3.112.0: when the ACC fast-flow check flags a Boann ACC (gpu) or sub-grid local-inertial
     # (gpu-subli) run - fast, steep flow, where ACC holds too little water and arrives early -
     # run the dam again with Boann FV1 on steep_fv1_cell_m cells (4 m; the run's own cell when

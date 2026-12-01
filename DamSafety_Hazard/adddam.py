@@ -35,7 +35,7 @@ import re
 import shutil
 import tempfile
 import uuid
-import xml.etree.ElementTree as ET
+from .damsuite.safe_xml import ET
 
 from . import damfolder as DF
 

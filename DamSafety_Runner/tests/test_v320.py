@@ -135,7 +135,9 @@ def stoprule_defaults_are_nd_dam_hazards_termination_defaults():
         # 3.79.0: the sub-grid local-inertial flux weighting stays out of the key while it is off
         "user_subgrid_upwind",
         # 3.104.0: Boann's inflow-aware time step stays out of the key while it is off
-        "user_source_cfl") and not k.startswith("class_stop")
+        "user_source_cfl",
+        # 3.115.0: Boann's ACC advection term stays out of the key while it is off
+        "user_acc_advection") and not k.startswith("class_stop")
         and k not in workflow._REFINE_KEYS}          # refine_lines (ANUGA, 3.0) stays
     assert workflow.key_settings(st) == old
     assert "refine_near" in workflow.key_settings(workflow.RunSettings(refine_near=True))

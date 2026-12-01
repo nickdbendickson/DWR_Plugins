@@ -122,6 +122,7 @@ struct Params {
                           // each step (FV1 only; matches the ACC engine). Was pad4.
     uint n_wl;            // water-level (HFIX / HVAR) edge faces, s_cell / s_series [n_src ..)
     uint src_cfl;         // unused (the ACC engine's inflow-aware step; keeps the layout)
+    uint advect;          // unused (the ACC engine's advection term, Boann 8.1.0; keeps the layout)
 };
 
 // Buffer layout for the FV scheme (its own order, 0..25; Params at 26). tseed and ton are the

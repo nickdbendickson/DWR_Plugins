@@ -24,7 +24,7 @@ read() build a 50-million-row table and freeze QGIS.
 """
 import re
 import zipfile
-from xml.etree import ElementTree as ET
+from .safe_xml import ET
 from xml.sax.saxutils import escape
 
 NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
