@@ -101,11 +101,20 @@ def _run(folder, inflow_xy=(X0, Y0 - 60.0), dam=None, dam_json_len_ft=None):
     return dem
 
 
+# 3.116.0: keywords no HEC example project uses but HEC-RAS 6.6 reads: the 2D initial-condition
+# points of the reservoir-in-2D model (Soukup run3 on HEC-RAS 6.6, 2026-12-01: HEC-RAS copied
+# the point to /Geometry/IC Points of the .g01.hdf and .p01.hdf and started the pool at its
+# level)
+EXTRA_KEYWORDS = {"g": {"IC Point Name", "IC Point Position"}, "u": {"IC Point Elev"}}
+
+
 def _keywords():
     with open(KW_FILE, encoding="utf-8") as f:
         d = json.load(f)
-    return ({e: set(v) for e, v in d["keywords"].items()},
-            {e: set(v) for e, v in d["flags"].items()})
+    kw = {e: set(v) for e, v in d["keywords"].items()}
+    for e, v in EXTRA_KEYWORDS.items():
+        kw[e] = kw.get(e, set()) | v
+    return (kw, {e: set(v) for e, v in d["flags"].items()})
 
 
 def unknown_keywords(path):
@@ -236,7 +245,9 @@ def test_hecras_p0_build_model_on_a_synthetic_run():
         cs = m.breach["center_station"]
         assert 0 < cs < info["dam_line"]
         g = open(os.path.join(out, m.name + ".g01")).read()
-        assert "Storage Area Is2D=-1" in g and "Connection Up SA=Reservoir" in g
+        # 3.116.0: the reservoir is in the 2D area; the dam a 2D-to-2D connection
+        assert "Storage Area Is2D=-1" in g and "Connection Up SA=Downstream" in g
+        assert "Storage Area=Reservoir" not in g and "IC Point Name=" in g
         assert "Breach Geom=" in open(os.path.join(out, m.name + ".p01")).read()
     finally:
         t = None            # Windows cannot remove a file this test still has open
@@ -303,9 +314,16 @@ def test_hecras_p0_dam_line_trimmed_to_dam_json_length():
         assert abs(L - 1500.0) < 1.0 and abs(info["dam_line"] - 1500.0) < 1.0, (L, info)
         assert any("dam.json dam_length_ft" in n for n in r["notes"]), r["notes"]
         assert 0.0 <= m.weir[0][0] and m.weir[-1][0] <= 1500.0 + 1e-6
-        # the connection ends are perimeter vertices
+        # the connection ends are perimeter vertices with the reservoir as a storage area
+        # (3.116.0: inside the 2D area with the reservoir in it)
         per = np.asarray(m.perimeter)
-        for p in (m.conn_line[0], m.conn_line[-1]):
+        from nd_breach_runner.core import hecras_breaklines as hbl
+        ends = np.asarray([m.conn_line[0], m.conn_line[-1]], float)
+        assert hbl.inside(ends[:, 0], ends[:, 1], per).all()
+        rs = hm.build_model(d, out_folder=os.path.join(d, "sa"),
+                            options={"dam_axis": "straight", "reservoir": "storage_area"})
+        per = np.asarray(rs["model"].perimeter)
+        for p in (rs["model"].conn_line[0], rs["model"].conn_line[-1]):
             assert np.hypot(*(per - np.asarray(p)).T).min() < 1e-3
         # centred on the dam point: X0 in the model CRS is the middle of the line
         mid = np.mean([m.conn_line[0], m.conn_line[-1]], axis=0)
@@ -554,8 +572,10 @@ def test_hecras_p0_auto_mode_falls_back_to_the_breach_model():
         u = open(r["paths"]["u01"], newline="").read()
         p = open(r["paths"]["p01"], newline="").read()
         m = r["model"]
-        assert "Initial Storage Elev={},{}".format(hm.name16(hm.SA_NAME),
-                                                   m.initial_wse) in u, u[:300]
+        # 3.116.0: the reservoir is in the 2D area, filled by an IC point
+        assert m.reservoir_mode == "2d", m.reservoir_mode
+        assert "IC Point Elev={},{}".format(hm.IC_POINT_NAME,
+                                            hm.num(m.initial_wse, 3)) in u, u[:300]
         assert abs(m.initial_wse - TOP_M / 0.3048) < 0.01         # sunny day: top of dam
         b = m.breach
         assert "Breach Loc=" in p and "Breach Geom=" in p
