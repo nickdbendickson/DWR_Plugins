@@ -772,6 +772,47 @@ def key_settings(st):
     return d
 
 
+def engine_key(st):
+    """3.114.0: what the flood engine itself brings to a run that key_settings cannot see, for the
+    checkpoint key: {"flood_cfl"} the Courant number an ACC-family run uses (the user's, else the
+    engine's default, lisflood.acc_default_cfl - 0.6 since Runner 3.105.0 / Boann 8.0.0, 0.7
+    before), and {"boann_version"} for every Boann engine. A checkpoint written before 3.114.0
+    has neither, so after a change of the default (or of Boann) it no longer matches: RESUME
+    starts the dam over instead of reusing results made at the old default. {} for the built-in
+    engine and LISFLOOD-FP's FV2 / MWDG2 solvers, whose earlier checkpoints still resume."""
+    exe = getattr(st, "lisflood_exe", None)
+    solver = getattr(st, "lisflood_solver", lfmod.SOLVER_ACC)
+    k = {}
+    if lfmod.is_acc_family(exe, solver):
+        uc = getattr(st, "user_cfl", None)
+        k["flood_cfl"] = float(uc) if uc is not None else lfmod.acc_default_cfl(exe)
+    if lfmod.is_gpu_any(exe):
+        k["boann_version"] = lfmod.boann_version()
+    return k
+
+
+def run_key_parts(dam, dam_xy, st, hydro_summary, inflow_xy):
+    """The parts _hash turns into a dam's checkpoint key: the dam, its point, key_settings, the
+    hydrograph, the inflow point and (3.114.0, only when it says something) engine_key."""
+    parts = [brmod.dam_to_dict(dam) if dam is not None else None, dam_xy, key_settings(st),
+             hydro_summary, inflow_xy]
+    ek = engine_key(st)
+    if ek:
+        parts.append(ek)
+    return parts
+
+
+def _saved_checkpoint_key(model_dir):
+    """The key in the dam's checkpoint (STATE_FILE), or None when there is none or it cannot be
+    read; never raises."""
+    try:
+        with open(os.path.join(model_dir, STATE_FILE), encoding="utf-8") as f:
+            v = json.load(f).get("key")
+        return v if isinstance(v, str) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 _REFINE_KEYS = ("refine_near", "refine_dist_mi", "refine_cell_m")
 # 3.10.38: ANUGA checkpoint settings and their defaults (automatic). They do not change the flood:
 # left out of the run key and, at these values, of the settings in run_report.
@@ -2252,7 +2293,9 @@ def _steep_fv1_key(dam, dam_xy, st, inflow_xy):
     run starts, so from the settings as they were given (the checkpoint key of _run_dam_once is
     taken later, after the bridge and invert checks have had their say)."""
     given = key_settings(st)
-    return _hash(brmod.dam_to_dict(dam) if dam is not None else None, dam_xy, given, inflow_xy)
+    ek = engine_key(st)                     # 3.114.0: the engine's CFL and Boann version too
+    return _hash(brmod.dam_to_dict(dam) if dam is not None else None, dam_xy, given, inflow_xy,
+                 *([ek] if ek else []))
 
 
 def _steep_fv1_settings(st, seed, cell_m, resume=False):
@@ -3067,12 +3110,21 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         " after initiation (breach at {:.2f} h of the flood)".format(t_ref_hr)
         if flood_mode and not no_breach else "", hy.volume_m3 / ACFT))
 
-    state = _State(model_dir, _hash(brmod.dam_to_dict(dam), dam_xy, key_settings(st),
-                                    hy.summary(), inflow_xy), st.resume)
+    # 3.114.0: the key also names the engine's CFL and Boann's version (engine_key), so a
+    # checkpoint made at the pre-3.105.0 default (CFL 0.7) is not resumed
+    _parts = run_key_parts(dam, dam_xy, st, hy.summary(), inflow_xy)
+    state = _State(model_dir, _hash(*_parts), st.resume)
     if st.resume and state.resumed:
         log("Resuming from the checkpoint in {}".format(model_dir))
     elif st.resume:
-        log("No matching checkpoint (nothing saved, or the settings changed): starting over.")
+        _old = _saved_checkpoint_key(model_dir)
+        if _old is not None and len(_parts) > 5 and _old == _hash(*_parts[:5]):
+            log("The checkpoint in {} was made before Runner 3.114.0, without the flood engine's "
+                "CFL and Boann version in its key ({}); it may have run at the old default CFL "
+                "0.7, so it is not reused: starting over.".format(
+                    model_dir, ", ".join("{} {}".format(k, v) for k, v in _parts[5].items())))
+        else:
+            log("No matching checkpoint (nothing saved, or the settings changed): starting over.")
     _detached_anuga_check(model_dir, state.key, log)       # 3.12.2
 
     # --- inflow point -------------------------------------------------------------

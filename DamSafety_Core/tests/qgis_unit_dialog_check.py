@@ -17,7 +17,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, "/usr/share/qgis/python/plugins")
 
 from qgis.core import (QgsApplication, QgsProcessingAlgorithm, QgsProcessingParameterNumber,
-                       QgsProcessingContext, QgsProcessingFeedback, QgsProcessingProvider)
+                       QgsProcessingContext, QgsProcessingProvider)
 
 app = QgsApplication([], True)
 app.initQgis()

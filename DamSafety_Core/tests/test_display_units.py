@@ -234,7 +234,7 @@ def test_write_si_csvs_in_a_folder_and_of_a_tools_results(tmp_path=None):
         run = os.path.join(tmp, "run")
         a = _csv(os.path.join(run, "a.csv"), [["x_ft"], ["1"]])
         _csv(os.path.join(run, "b.csv"), [["name"], ["n"]])
-        deep = _csv(os.path.join(run, "inputs", "pmf.csv"), [["q_cfs"], ["100"]])
+        _csv(os.path.join(run, "inputs", "pmf.csv"), [["q_cfs"], ["100"]])
         made = DU.write_si_csvs_in(run, "si")
         assert made == [os.path.join(run, "SI_units", "a.csv")], made
         assert not os.path.exists(os.path.join(run, "inputs", "SI_units"))

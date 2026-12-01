@@ -5,8 +5,8 @@ Uses the inertial ("acceleration") floodplain solver on a raster, with the
 breach hydrograph as a point source just downstream of the dam and free
 (uniform-flow) outflow on all four domain edges.
 
-Arrival time needs the `inittm_depth` keyword added by the patch shipped
-with this plugin (scripts/lisflood-nd-breach.patch). Without it LISFLOOD-FP
+Arrival time needs the `inittm_depth` keyword added by scripts/patch_lisflood.py,
+the patch the release workflow applies. Without it LISFLOOD-FP
 ignores the keyword and records arrival at its internal wet/dry depth (about
 1 mm); `check_lisflood()` tells the two apart."""
 import math
@@ -180,6 +180,80 @@ def acc_default_cfl(exe):
     """The CFL an ACC-family run of `exe` takes when the .par names none: ACC_CFL, except the
     built-in numpy engine, which has its own fixed step (and ignores cfl)."""
     return DEFAULT_CFL if is_builtin(exe) else ACC_CFL
+
+
+def is_acc_family(exe, solver=None):
+    """3.114.0: True for the runs whose Courant number defaults to ACC_CFL: Boann ACC, Boann
+    sub-grid channels (SGC), Boann sub-grid local inertial, and LISFLOOD-FP's own exe on its ACC
+    solver (with or without its sub-grid channels). False for the built-in engine (its own fixed
+    step), Boann's shock-capturing engines (FV1, FV2, DG2, sub-grid FV: their kernels cap the CFL
+    lower) and LISFLOOD-FP's FV2 / MWDG2 solvers."""
+    if not exe or is_builtin(exe):
+        return False
+    if (solver or SOLVER_ACC) != SOLVER_ACC:
+        return False
+    if is_gpu_any(exe):
+        return is_gpu(exe) or is_gpu_sgc(exe) or is_gpu_subli(exe)
+    return True
+
+
+def run_cfl(st):
+    """3.114.0: the Courant number a run of LisfloodSettings `st` uses - its own (written to the
+    .par) when set, else ACC_CFL for an ACC-family engine, which then takes it as its own default
+    (Boann 8.0.0) - for the run's stats. None for every other run without a CFL of its own (the
+    built-in engine, LISFLOOD-FP FV2 / MWDG2; a Boann shock-capturing engine caps its own)."""
+    solver = getattr(st, "solver", SOLVER_ACC)
+    if solver != SOLVER_ACC:
+        return None
+    cfl = getattr(st, "cfl", None)
+    if cfl is not None:
+        return float(cfl)
+    return acc_default_cfl(st.exe) if is_acc_family(getattr(st, "exe", None), solver) else None
+
+
+def boann_version():
+    """Boann's version (hydro/version.BOANN_VERSION); "" when it cannot be read."""
+    try:
+        from .metalflood.version import BOANN_VERSION
+        return str(BOANN_VERSION)
+    except Exception:                                            # noqa - a key part, never fatal
+        return ""
+
+
+# 3.114.0: a settings workbook (damsuite.settings) that sets the run tool's CFL at or over this, on
+# an ACC-family engine, is pointed out in the run log: it overrides the 0.6 default (ACC_CFL), most
+# likely from a workbook saved before Runner 3.105.0 / Boann 8.0.0. 0.65 still spiked in the tests
+# behind 3.105.0. A warning only; the workbook's value is used.
+WORKBOOK_CFL_WARN = 0.65
+
+
+def workbook_cfl_warning(applied, user_cfl, exe, solver=None, workbook=""):
+    """The run-log warning when the settings workbook set this tool's CFL (`applied`: the
+    [(parameter, value)] the workbook set, suite_settings_tools.apply_file_defaults) to
+    WORKBOOK_CFL_WARN or more, the run still uses that value (`user_cfl`) and the engine is ACC
+    family (is_acc_family). None otherwise."""
+    wb = None
+    for key, value in applied or ():
+        if key == "CFL":
+            try:
+                wb = float(value)
+            except (TypeError, ValueError):
+                wb = None
+    if wb is None or user_cfl is None or wb < WORKBOOK_CFL_WARN:
+        return None
+    try:
+        if abs(float(user_cfl) - wb) > 1e-9:
+            return None                                # the dialog's own value, not the workbook's
+    except (TypeError, ValueError):
+        return None
+    if not is_acc_family(exe, solver):
+        return None
+    return ("The suite settings workbook{} sets the flood solver's CFL to {:g}, which overrides "
+            "the ACC-family default of {:g} (ACC, sub-grid channels and sub-grid local inertial, "
+            "since Runner 3.105.0 / Boann 8.0.0). At 0.65 and above the ACC step was seen to go "
+            "unstable where the flow is fast. If the workbook was saved before 3.105.0, clear its "
+            "CFL row (empty = the engine's default); if you meant {:g}, nothing needs to change."
+            ).format(" ({})".format(workbook) if workbook else "", wb, ACC_CFL, wb)
 # 3.106.0: fast-flow check on a finished ACC-family run. ACC (local inertial) leaves out momentum
 # advection, so where the flow runs fast through a steep, winding channel it does not bank water up
 # at bends and below drops: it holds less water in the channel and sends the flood on early. Soukup
@@ -396,8 +470,9 @@ def wall_limit_s(max_wall_s=None, cells=None, sim_time_s=None, cell_m=None, rate
 
 def dt_collapse_s(cell_m, cfl=None):
     """The time step below which a run is flagged: the CFL step of `cell_m` with
-    DT_COLLAPSE_DEPTH_M of water (cfl: the run's, else LISFLOOD-FP's own 0.7)."""
-    c = float(cfl) if cfl else 0.7
+    DT_COLLAPSE_DEPTH_M of water (cfl: the run's, run_cfl(); else DEFAULT_CFL, LISFLOOD-FP's own
+    when the .par names none - its FV2 / MWDG2 solvers; an ACC run always names one since 3.105.0)."""
+    c = float(cfl) if cfl else DEFAULT_CFL
     return c * float(cell_m) / math.sqrt(G_M_S2 * DT_COLLAPSE_DEPTH_M)
 
 
@@ -849,8 +924,10 @@ class LisfloodSettings:
                                  SOLVER_SHORT.get(solver, solver)))
         # 3.16.0: "limitslopes" for FV2 / MWDG2 (ignored by the other solvers)
         self.limit_slopes = bool(limit_slopes)
-        # 3.15.1: ACC theta (1.0 = LISFLOOD-FP's own, nothing written) and cfl (None = LISFLOOD-FP's
-        # own 0.7, nothing written); STABLE_THETA / STABLE_CFL for a run that lost its balance
+        # 3.15.1: ACC theta (1.0 = LISFLOOD-FP's own, nothing written) and cfl (None = nothing
+        # written: the engine's own default, ACC_CFL 0.6 for Boann's ACC family since Boann 8.0.0;
+        # the Runner writes cfl 0.6 for LISFLOOD-FP's ACC); STABLE_THETA / STABLE_CFL for a run
+        # that lost its balance
         self.theta = float(theta)
         if not 0.0 < self.theta <= 1.0:
             raise ModelError("ACC theta must be in (0, 1], got {}".format(self.theta))
@@ -1476,7 +1553,7 @@ def _run(workdir, par, st, progress=None, cancel=None, log=None, name="run"):
     limit_s = wall_limit_s(getattr(st, "max_wall_s", 0.0), ncells, st.sim_time_s, cell_m,
                            getattr(st, "rate", None))
     st.wall_limit_used = limit_s
-    collapse_s = dt_collapse_s(cell_m, getattr(st, "cfl", None)) if cell_m else None
+    collapse_s = dt_collapse_s(cell_m, run_cfl(st)) if cell_m else None
     st.dt_collapsed = None
     if log:
         log("LISFLOOD-FP wall-clock limit for this run: {:.1f} h{}".format(
@@ -1535,7 +1612,7 @@ def _run(workdir, par, st, progress=None, cancel=None, log=None, name="run"):
                         "the ACC stable settings (theta {:g}, CFL {:g}) or a coarser cell "
                         "usually cure it.".format(
                             row["tstep_s"], tt / 3600.0, cell_m, DT_COLLAPSE_DEPTH_M,
-                            float(getattr(st, "cfl", None) or 0.7), limit_s / 3600.0,
+                            float(run_cfl(st) or DEFAULT_CFL), limit_s / 3600.0,
                             STABLE_THETA, STABLE_CFL))
     with open(log_path, errors="replace", encoding="utf-8") as f:
         logtxt = f.read()
@@ -1685,7 +1762,10 @@ def read_results(workdir, dem, st, hydrograph, name="run"):
         "dv_written": dv_written,
         "solver": SOLVER_SHORT.get(getattr(st, "solver", SOLVER_ACC), getattr(st, "solver", "")),
         "acc_theta": getattr(st, "theta", 1.0) if st.solver == SOLVER_ACC else None,
-        "acc_cfl": getattr(st, "cfl", None) if st.solver == SOLVER_ACC else None,
+        # 3.114.0: the CFL the run used, also when the engine took its own default (ACC_CFL;
+        # was None then); acc_cfl_default says it was not written into the .par by the user
+        "acc_cfl": run_cfl(st),
+        "acc_cfl_default": (getattr(st, "cfl", None) is None and run_cfl(st) is not None),
         "checkerboard_pct": chk_pct, "checkerboard_cells": chk_n,
         "checkerboard_rough_cells": chk_rough,
         # 3.101.0: [x, y, jump ft] of the largest spikes, on the DEM's coordinates
