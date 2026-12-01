@@ -15,6 +15,7 @@ assert not hz.is_interstate("US Hwy 2") and not hz.is_interstate("Main St")
 assert not hz.is_interstate("Interstate Ave") and not hz.is_interstate("Interstate Blvd")
 assert not hz.is_interstate("N Interstate Avenue")
 assert hz.is_interstate("BUS Interstate 94") and hz.road_level(100, "BUS Interstate 94") == "High"
+assert hz.is_interstate("Interstate")
 assert hz.road_level(100, "Interstate Ave") == "Low"
 # a missing, NaN, zero or negative AADT is UNKNOWN (assumed Medium by default), never Low
 for bad in (None, float("nan"), 0, -3, "", "n/a"):

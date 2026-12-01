@@ -37,7 +37,8 @@ def highway_floor_route_texts():
     assert nh.us_state_highway_from_text("primary_link", osm=True)
     assert not nh.us_state_highway_from_text("secondary", osm=True)
     # an interstate is its own (High) rule, never a US / State highway
-    for t in ("I-94", "Interstate 94", "I", "I 94", "I94", "IH-29", "BUS Interstate 94"):
+    for t in ("I-94", "Interstate 94", "I", "I 94", "I94", "IH-29", "BUS Interstate 94",
+              "Interstate"):
         assert nh.interstate_from_text(t) and not nh.us_state_highway_from_text(t), t
     for t in ("Interstate Ave", "Interstate Blvd", "N Interstate Avenue"):
         assert not nh.interstate_from_text(t), t
