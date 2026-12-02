@@ -15,7 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.8"
+VERSION = "0.1.9"   # 0.1.9: holds the last hydrograph value; maxVc is the limited face speed
 
 G = 9.81
 H_DRY = 1e-4
@@ -201,7 +201,7 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
         nonlocal vol_in
         q_now = 0.0
         for j, i, (ts, vals) in sources:
-            q = _q_at(ts, vals, tt)                        # m2/s, per unit width; 0 past the last time
+            q = _q_at(ts, vals, tt)                        # m2/s, per unit width; last value held
             h[j, i] += q * dx * step_dt / (dx * dy)     # * cell size, as LISFLOOD QVAR
             vol_in += q * dx * step_dt
             q_now += q * dx
@@ -338,7 +338,10 @@ def _face_q(q, hf, q_tilde, adv, slope, n_face, qmag, dt, adv_c=0.0):
 
 
 def _face_speed(q, hf):
-    """LISFLOOD-FP's recorded face velocity: discharge over the flow depth, before limiting."""
+    """Recorded face velocity: discharge over the flow depth.
+
+    The caller passes the discharge that survived the positivity limiter.
+    """
     hf_c = np.minimum(hf, deckio.MAX_HFLOW)
     out = np.zeros(q.shape, dtype=np.float64)
     ok = (q != 0.0) & (hf_c > 0.0)
