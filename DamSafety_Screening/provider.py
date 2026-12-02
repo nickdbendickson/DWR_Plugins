@@ -98,8 +98,9 @@ for _cls in ALGORITHMS:
 
 class NDDamProvider(QgsProcessingProvider):
     def loadAlgorithms(self):
+        from .damsuite.help_link import add_guided
         for cls in ALGORITHMS:
-            self.addAlgorithm(cls())
+            add_guided(self, cls)
 
     def id(self):
         return "nddam"

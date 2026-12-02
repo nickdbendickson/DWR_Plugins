@@ -1,4 +1,4 @@
-ND Dam Hazard Classification Helper - Version 2.25.11
+ND Dam Hazard Classification Helper - Version 2.26.1
 =====================================================
 
 WHAT IT DOES

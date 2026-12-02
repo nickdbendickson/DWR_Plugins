@@ -84,7 +84,8 @@ class Provider(QgsProcessingProvider):
         return "DamSafety Hazard Lite"
 
     def loadAlgorithms(self):
-        self.addAlgorithm(Classify())
+        from DamSafety_Core.damsuite.help_link import add_guided
+        add_guided(self, Classify)
 
 
 class Plugin:
