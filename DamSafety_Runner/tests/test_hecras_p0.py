@@ -300,31 +300,44 @@ def test_hecras_p0_dam_line_trimmed_to_dam_json_length():
         _run(d, dam_json_len_ft=1500.0)
         # v3.10.22: along the crest (the default) the connection is the dam length measured
         # along the crest (within 1 %: the breach span is straightened)
-        rc = hm.build_model(d, out_folder=os.path.join(d, "crest"))
+        rc = hm.build_model(d, out_folder=os.path.join(d, "crest"),
+                            options={"reservoir": "storage_area"})
         cl = np.asarray(rc["model"].conn_line, float)
         Lc = float(np.hypot(*np.diff(cl, axis=0).T).sum())
         assert rc["info"]["dam_axis"]["used"] == "crest", rc["info"]["dam_axis"]
         assert abs(Lc - 1500.0) < 15.0 and abs(rc["info"]["dam_line"] - Lc) < 1.0, (Lc, rc["info"])
         assert any("dam.json dam_length_ft" in n for n in rc["notes"]), rc["notes"]
+        # 3.120.0: with the reservoir in the 2D area (the default) the dam is that long and the
+        # connection runs on past it to high ground at both ends
+        r2d = hm.build_model(d, out_folder=os.path.join(d, "crest2d"))
+        seal = r2d["info"]["reservoir"]["seal"]
+        cl2 = np.asarray(r2d["model"].conn_line, float)
+        L2 = float(np.hypot(*np.diff(cl2, axis=0).T).sum())
+        assert abs(seal["dam_line"] - 1500.0) < 15.0 and seal["high_ground"] == [True, True]
+        assert abs(L2 - seal["connection"]) < 1.0 and abs(r2d["info"]["dam_line"] - L2) < 1.0
+        assert abs(L2 - (seal["dam_line"] + seal["past_start"] + seal["past_end"])) < 15.0, seal
         # the straight line: the dam length exactly
         r = hm.build_model(d, out_folder=os.path.join(d, "model"),
-                           options={"dam_axis": "straight"})
+                           options={"dam_axis": "straight", "reservoir": "storage_area"})
         m, info = r["model"], r["info"]
         L = float(np.hypot(*np.subtract(m.conn_line[-1], m.conn_line[0])))
         assert abs(L - 1500.0) < 1.0 and abs(info["dam_line"] - 1500.0) < 1.0, (L, info)
         assert any("dam.json dam_length_ft" in n for n in r["notes"]), r["notes"]
         assert 0.0 <= m.weir[0][0] and m.weir[-1][0] <= 1500.0 + 1e-6
         # the connection ends are perimeter vertices with the reservoir as a storage area
-        # (3.116.0: inside the 2D area with the reservoir in it)
         per = np.asarray(m.perimeter)
-        from nd_breach_runner.core import hecras_breaklines as hbl
-        ends = np.asarray([m.conn_line[0], m.conn_line[-1]], float)
-        assert hbl.inside(ends[:, 0], ends[:, 1], per).all()
-        rs = hm.build_model(d, out_folder=os.path.join(d, "sa"),
-                            options={"dam_axis": "straight", "reservoir": "storage_area"})
-        per = np.asarray(rs["model"].perimeter)
-        for p in (rs["model"].conn_line[0], rs["model"].conn_line[-1]):
+        for p in (m.conn_line[0], m.conn_line[-1]):
             assert np.hypot(*(per - np.asarray(p)).T).min() < 1e-3
+        # (3.116.0: inside the 2D area with the reservoir in it; 3.120.0: the dam 1,500 ft,
+        # the breach on it, the line run on past it)
+        rs = hm.build_model(d, out_folder=os.path.join(d, "s2d"), options={"dam_axis": "straight"})
+        from nd_breach_runner.core import hecras_breaklines as hbl
+        ms, seal = rs["model"], rs["info"]["reservoir"]["seal"]
+        ends = np.asarray([ms.conn_line[0], ms.conn_line[-1]], float)
+        assert hbl.inside(ends[:, 0], ends[:, 1], np.asarray(ms.perimeter)).all()
+        assert abs(seal["dam_line"] - 1500.0) < 1.0, seal
+        st = rs["info"]["breach"]["center_station"]
+        assert seal["past_start"] <= st <= seal["past_start"] + 1500.0, (st, seal)
         # centred on the dam point: X0 in the model CRS is the middle of the line
         mid = np.mean([m.conn_line[0], m.conn_line[-1]], axis=0)
         from osgeo import osr
@@ -337,7 +350,7 @@ def test_hecras_p0_dam_line_trimmed_to_dam_json_length():
         assert np.hypot(mid[0] - px, mid[1] - py) < 60.0, (mid, px, py)
         # an option overrides dam.json; the run's crest length beats dam.json
         r2 = hm.build_model(d, out_folder=os.path.join(d, "m2"), options={"dam_length_ft": 900})
-        assert abs(r2["info"]["dam_line"] - 900.0) < 1.0
+        assert abs(r2["info"]["reservoir"]["seal"]["dam_line"] - 900.0) < 1.0
         assert hm.dam_length_ft(_dam(crest_length_ft=700.0), d) == (700.0,
                                                                      "the run's crest length")
     finally:
@@ -354,7 +367,20 @@ def test_hecras_p0_package_and_zip():
     try:
         _run(d)
         when = datetime.date(2026, 10, 18)
+        rp = os.path.join(d, hecras.MODEL_FOLDER, hecras.RUN_REPORT_JSON)
+        before = open(rp, "rb").read()
         p = hp.build_package(d, when=when)
+        # 3.120.0: a package export leaves the source run's run_report.json as it is (Soukup
+        # 2026-12-01: an export to another folder rewrote run F's report); build_model alone
+        # still records its checks there, and record_run=True asks for it in a package
+        assert open(rp, "rb").read() == before
+        r = hm.build_model(d, out_folder=os.path.join(d, "bm"))
+        rec = json.load(open(rp, encoding="utf-8"))
+        assert rec["hecras_dam_line"]["folder"] == r["folder"], rec.get("hecras_dam_line")
+        open(rp, "wb").write(before)
+        hp.build_package(d, out_root=os.path.join(d, "pk"), when=when, make_zip=False,
+                         options={"record_run": True})
+        assert "hecras_mesh_seeds" in json.load(open(rp, encoding="utf-8"))
         assert p["folder"] == os.path.join(d, "_breach_model", "hecras", "SYN-1_20261018")
         assert p["zip"] == p["folder"] + ".zip" and zipfile.is_zipfile(p["zip"])
         names = zipfile.ZipFile(p["zip"]).namelist()
