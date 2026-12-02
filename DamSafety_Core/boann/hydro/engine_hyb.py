@@ -15,7 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.9"   # 0.1.9: holds the last hydrograph value; maxVc is the limited face speed
+VERSION = "0.1.10"  # 0.1.10: a negative inflow stops at a dry cell. It does not dig a hole.
 
 G = 9.81
 H_DRY = 1e-4
@@ -200,11 +200,19 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     def add_sources(tt, step_dt):
         nonlocal vol_in
         q_now = 0.0
+        cell = dx * dy
         for j, i, (ts, vals) in sources:
             q = _q_at(ts, vals, tt)                        # m2/s, per unit width; last value held
-            h[j, i] += q * dx * step_dt / (dx * dy)     # * cell size, as LISFLOOD QVAR
-            vol_in += q * dx * step_dt
-            q_now += q * dx
+            dh = q * step_dt / dy                          # * cell width / cell area, as LISFLOOD QVAR
+            # A negative ordinate can only take the water still in the cell. Leaving the
+            # hole for the next step's max(0, h) deleted that deficit after vol_in had
+            # already kept the full extraction, so the grid gained the difference.
+            if h[j, i] + dh < 0.0:
+                dh = -h[j, i]
+            h[j, i] += dh
+            taken = dh * cell
+            vol_in += taken
+            q_now += taken / step_dt if step_dt > 0.0 else 0.0
         return q_now
 
     while t < sim_time - 1e-9:
