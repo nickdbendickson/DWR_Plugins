@@ -1,6 +1,6 @@
 """Boann's command line: run a LISFLOOD-FP-style deck with any Boann solver, no QGIS needed.
 
-    boann run DECK.par [--solver acc|sgc|fv|fv2|dg2|subfv|subli|cos] [--backend auto|metal|cpu]
+    boann run DECK.par [--solver acc|sgc|fv|fv2|dg2|subfv|subli|cos|cop|coh] [--backend auto|metal|cpu]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
     boann check          which device a run would use here (Apple GPU, shipped CPU build, compiler)
     boann solvers        the solvers and the Runner engine words that pick each
@@ -54,8 +54,12 @@ SOLVERS = (
     ("subli", "engine_subli", "sub-grid local inertial (coarse ACC with fine sub-cells, after "
      "Devi & Kuiry 2024; 'subgrid <r>' in the .par, default 4; 'upwind' for the paper's flux "
      "weighting)", ("gpu-subli", "subli")),
-    ("cos", "engine_cos", "local inertial with Sridharan adaptive-θ (2020); first scaffolding",
+    ("cos", "engine_cos", "local inertial with Sridharan adaptive-θ (2020)",
      ("gpu-cos", "cos")),
+    ("cop", "engine_cop", "local inertial + partial / damped convective inertia",
+     ("gpu-cop", "cop")),
+    ("coh", "engine_coh", "hybrid adaptive-θ + damped convective",
+     ("gpu-coh", "coh")),
 )
 _KEYS = {k: k for k, _m, _d, _w in SOLVERS}
 for _k, _m, _d, _words in SOLVERS:
@@ -263,8 +267,8 @@ def _parser():
     r = sub.add_parser("run", help="run a .par deck")
     r.add_argument("par", help="the LISFLOOD-FP .par file (paths in it are relative to its folder)")
     r.add_argument("--solver", "-s", default="acc",
-                   help="acc (default), sgc, fv, fv2, dg2, subfv, subli or cos; the Runner's words "
-                        "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-sgc, gpu-subfv, gpu-subli, gpu-cos) work too")
+                   help="acc (default), sgc, fv, fv2, dg2, subfv, subli, cos, cop or coh; the Runner's words "
+                        "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-sgc, gpu-subfv, gpu-subli, gpu-cos, gpu-cop, gpu-coh) work too")
     r.add_argument("--backend", "-b", default=os.environ.get("DAMSAFETY_MF_BACKEND") or "auto",
                    choices=("auto", "metal", "cpu", "opencl"),
                    help="auto (Apple GPU when there is one, else the CPU build), metal, cpu, or opencl "
