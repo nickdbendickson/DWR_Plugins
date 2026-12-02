@@ -15,7 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 
 G = 9.81
 H_DRY = 1e-4
@@ -25,6 +25,30 @@ FR_LOW = 0.25
 FR_HIGH = 0.75
 VEL_CAP = 30.0          # hard numerical ceiling (m/s), not a Froude limiter
 VEL_MIN_DEPTH_M = deckio.VEL_MIN_DEPTH_M
+
+
+def _refuse_unsupported(par, wd):
+    """Stop rather than publish a depth that dropped part of the deck.
+
+    Same rule as the other non-ACC engines: rainfall, an in-terrain breach file,
+    and HFIX/HVAR stage lines are not in this solver.
+    """
+    if "rainfall" in par:
+        raise deckio.EngineError(
+            "the .par file asks for rainfall ('rainfall'), which Boann's HYB engine "
+            "does not add yet; run it with Boann ACC (acceleration) or LISFLOOD-FP")
+    if "breachfile" in par:
+        raise deckio.EngineError(
+            "the .par file has a breachfile, which Boann's HYB engine does not lower "
+            "into the bed. Use the ACC engine or a shock-capturing engine (FV1, FV2 or DG2).")
+    bci = par.get("bcifile") or par.get("bci")
+    if not bci:
+        return
+    levels = deckio.read_bci_levels(os.path.join(wd, bci))
+    if any(kind in ("HFIX", "HVAR") for _s, _a, _b, kind, _p in levels):
+        raise deckio.EngineError(
+            "the .bci file holds a water-level boundary (HFIX or HVAR), which Boann's HYB "
+            "engine does not support yet. Use Boann ACC, FV1, FV2 or DG2, or LISFLOOD-FP.")
 
 
 def _num(par, key, default):
@@ -43,6 +67,7 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     t0 = time.time()
     par = deckio.read_par(par_path)
     wd = os.path.dirname(os.path.abspath(par_path))
+    _refuse_unsupported(par, wd)
 
     dem_path = os.path.join(wd, par.get("demfile") or par.get("DEMfile") or "")
     if not dem_path or not os.path.isfile(dem_path):
@@ -87,7 +112,11 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
 
     sim_time = _num(par, "sim_time", _num(par, "simtime", 3600.0))
     massint = _num(par, "massint", 0.0)
+    saveint = _num(par, "saveint", sim_time + 10.0)
     dt_max = _num(par, "initial_tstep", 10.0)
+    root = os.path.join(wd, str(par.get("dirroot", "results")),
+                        str(par.get("resroot", "run")))
+    os.makedirs(os.path.dirname(root), exist_ok=True)
 
     sources = []
     free = set()
@@ -109,12 +138,40 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     t = 0.0
     steps = 0
     next_mass = massint if massint > 0 else sim_time + 1
+    snap_k = 0
+    next_snap = 0.0 if saveint <= sim_time else None
     vol_in = 0.0
     vol_out = 0.0
     vol0 = float(np.sum(h) * dx * dy)
     mass_err = 0.0
+    last_dt = dt_max
+    min_dt = dt_max
+    qin = qout = 0.0
+    mass_f = open(root + ".mass", "w")
+    mass_f.write("Time         Tstep      MinTstep   NumTsteps    Area         Vol         "
+                 "Qin         Hds        Qout          Qerror         Verror       "
+                 "Rain-Inf+Evap\n")
+    last_verr = 0.0
+
+    def _mass_line(tt):
+        nonlocal last_verr
+        vol = float(np.sum(h) * dx * dy)
+        verr = (vol + vol_out) - (vol0 + vol_in)
+        area = float(((h > H_DRY) & valid).sum()) * dx * dy
+        mass_f.write("{:<12.3f} {:<10.4f} {:<10.4f} {:<12d} {:<12.1f} {:<12.3f} {:<12.4f} "
+                     "{:<10.4f} {:<13.4f} {:<14.6f} {:<12.4f} {:<12.4f}\n".format(
+                         tt, last_dt, min_dt if steps else last_dt, steps, area, vol, qin,
+                         0.0, qout, 0.0, verr - last_verr, 0.0))
+        last_verr = verr
+        mass_f.flush()
+
+    _mass_line(0.0)
 
     while t < sim_time - 1e-9:
+        if next_snap is not None and t >= next_snap - 1e-9:
+            deckio._write_asc("{}-{:04d}.wd".format(root, snap_k), h, xll, yll, dx)
+            snap_k += 1
+            next_snap = snap_k * saveint if snap_k * saveint <= sim_time + 1e-9 else None
         wet = (h > H_DRY) & valid
         if not np.any(wet):
             dt = min(dt_max, sim_time - t)
@@ -128,14 +185,23 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
             dt = min(dt, dt_max, sim_time - t)
             if dt <= 0.0:
                 break
+        if next_snap is not None:
+            dt = min(dt, max(next_snap - t, 1e-6))
+        if massint > 0:
+            dt = min(dt, max(next_mass - t, 1e-6))
 
+        qin = 0.0
         for j, i, (ts, vals) in sources:
             q = float(np.interp(t, ts, vals))          # m2/s, per unit width
             h[j, i] += q * dx * dt / (dx * dy)         # * cell size, as LISFLOOD QVAR
             vol_in += q * dx * dt
+            qin += q * dx
 
         qx, qy, h, q_out = _step(h, z, n, valid, qx, qy, dx, dy, dt, free)
         vol_out += q_out
+        qout = q_out / dt if dt > 0.0 else 0.0
+        last_dt = dt
+        min_dt = min(min_dt, dt)
         h = np.where(valid, h, 0.0)
 
         deep = h >= VEL_MIN_DEPTH_M
@@ -156,16 +222,13 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
         if progress and steps % 50 == 0:
             progress(t, sim_time)
         if t >= next_mass:
-            vol = float(np.sum(h) * dx * dy)
-            mass_err = (vol + vol_out) - (vol0 + vol_in)
+            _mass_line(t)
             next_mass += massint
 
+    _mass_line(t)
+    mass_f.close()
     vol = float(np.sum(h) * dx * dy)
     mass_err = (vol + vol_out) - (vol0 + vol_in)
-
-    root = os.path.join(wd, str(par.get("dirroot", "results")),
-                        str(par.get("resroot", "run")))
-    os.makedirs(os.path.dirname(root), exist_ok=True)
     deckio._write_asc(root + ".max", h_max, xll, yll, dx)
     deckio._write_asc(root + ".maxVc", vel_max, xll, yll, dx)
     deckio._write_asc(root + ".maxDV", hv_max, xll, yll, dx)
