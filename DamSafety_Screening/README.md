@@ -5,6 +5,13 @@ compute a breach hydrograph, run a 2D flood simulation, and suggest a hazard cla
 the ND Dam Safety Standards policy (Sec. 5). **Output is for prioritising reviews. The
 official classification is the Department's.**
 
+## Installing
+
+Use the suite installer (on a Mac, `tools/mac/install_dwr_suite_mac.sh` in the DWR_Plugins
+repository) or *Install from ZIP*. Screening is experimental, like the rest of the suite, so it
+does not appear in the Plugin Manager browse list unless *Show also experimental plugins* is
+ticked. The installer enables it directly. Install DamSafety Core first.
+
 ## New in 0.15.0 (ND dam suite release set: ND Dam Hazard 2.16.0, ND Dam Breach Runner 3.8.0)
 
 The downstream trace sizes the clip before a flood is run. If the valley leaves the
