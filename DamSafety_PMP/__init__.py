@@ -22,6 +22,9 @@ class _MissingCore(object):
 
 def classFactory(iface):
     try:
+        # The plugin module imports without Core (its Core import is swallowed). Ask first,
+        # or the missing Core shows up later as a raw error inside initGui.
+        import DamSafety_Core.damsuite  # noqa: F401
         from .plugin import NDPMPPlugin
         return NDPMPPlugin(iface)
     except ImportError as exc:
