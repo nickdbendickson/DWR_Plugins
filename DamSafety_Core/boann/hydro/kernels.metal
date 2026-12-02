@@ -1,5 +1,5 @@
-// DamSafety flood engine kernels (part 1/3) — adaptive-θ flag added for COS.
-// Full file continues in subsequent commits.
+// DamSafety flood engine kernels — adaptive-θ support for COS.
+// Complete file is being assembled in chunks.
 
 #ifndef MF_CPU
 #include <metal_stdlib>
@@ -33,7 +33,41 @@ struct Params {
     uint n_wl;
     uint src_cfl;
     uint advect;
-    uint adaptive;        // 1 = COS adaptive-θ (Sridharan et al. 2020)
+    uint adaptive;        // 1 = COS adaptive-θ (Sridharan et al. 2020); 0 = constant p.theta
 };
+inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
 
-// mf_face will use p.adaptive in the next chunk
+inline float mf_face(float q, float qup, float qdn, float qperp, float zl, float hl, float zr,
+                     float hr, bool wet_ok, float n2f, float dt, float anum, float aden,
+                     constant Params& p) {
+    float hf = fmax(zl + hl, zr + hr) - fmax(zl, zr);
+    if (!wet_ok || !(hf > p.dry)) {
+        return 0.0f;
+    }
+    hf = fmin(hf, p.maxhflow);
+    float ds = ((zr - zl) + (hr - hl)) / p.dx;
+    float qv = p.fric2d != 0u ? sqrt(q * q + qperp * qperp) : fabs(q);
+    float den = 1.0f + p.g * dt * n2f * qv / pow(hf, 7.0f / 3.0f);
+    float push = p.g * hf * dt * ds;
+    if (p.advect != 0u) {
+        push -= anum;
+        den += aden;
+    }
+    float theta = p.theta;
+    if (p.adaptive != 0u) {
+        // Sridharan-style adaptive θ (COS)
+        float u = fabs(q) / fmax(hf, p.dry);
+        float c = sqrt(p.g * hf);
+        float cfl_local = fmin(u, c) * dt / p.dx;
+        theta = fmax(0.0f, 1.0f - cfl_local);
+    }
+    if (theta < 1.0f) {
+        float qc = (theta * q + 0.5f * (1.0f - theta) * (qup + qdn) - push) / den;
+        if (!(qc * ds > 0.0f)) {
+            return qc;
+        }
+    }
+    return (q - push) / den;
+}
+
+// Remaining kernels and helpers follow in the next chunk.
