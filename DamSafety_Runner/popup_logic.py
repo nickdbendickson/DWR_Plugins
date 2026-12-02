@@ -94,7 +94,13 @@ WITH_DEM = frozenset({"conditiondem", "animation"})
 DEFAULT_SETTINGS = {"dams_folder": "", "dam_id": "", "dem": "", "settings_file": "",
                     "grid_m": 10.0, "simh": 12.0, "simmax": 96.0, "force_anuga": False, "length_mi": 4.0, "half_width_mi": 1.0,
                     "reservoir_carve": "off", "hecras_gmsh": False,
-                    "hecras_dam_axis": "crest"}
+                    "hecras_dam_axis": "crest",
+                    # 3.125.0: the window's flood engine (algorithms.FLOOD_ENGINES index). 1 is
+                    # Boann, fast. A saved project that names an index keeps it. The quick first
+                    # try does not set this; the window sends it, so the first run does not
+                    # depend on LISFLOOD-FP being installed.
+                    "engine": 1,
+                    "scenario": 0}
 CARVE_CHOICES = ("off", "auto", "on")   # core/reservoir_carve.MODES, the RESERVOIR_CARVE enum
 # 3.12.0: the ELEV_DATUM enum (algorithms.ELEV_DATUMS): the source datum of the dam elevations
 ELEV_DATUM_CHOICES = ("auto", "NAVD88", "NGVD29", "local")
@@ -114,6 +120,30 @@ def dam_point_check_choice(value):
     if v in ("0", "false", "no", "none"):
         return "off"
     return v if v in DAM_POINT_CHECK_CHOICES else DAM_POINT_CHECK_DEFAULT
+
+
+def engine_note(index, cell_m=None):
+    """One line under the window's engine box. Index 7 is Recommended (auto) and says what
+    this computer would run. Index 1 is the starting choice, Boann fast."""
+    try:
+        i = int(index)
+    except (TypeError, ValueError):
+        i = 1
+    if i == 7:
+        try:
+            from .core import lisflood as lf
+            from .core import nd_data
+            _exe, why = lf.choose_auto(nd_data.detect_lisflood() or "", cell_m)
+            return why
+        except Exception as e:                                   # noqa
+            return "Recommended (auto) could not be checked ({})".format(e)
+    if i == 1:
+        return ("Boann, fast (ACC): no separate install. It runs on a Mac GPU or on the CPU. "
+                "Recommended (auto) picks Boann on a Mac with an Apple GPU, otherwise "
+                "LISFLOOD-FP when that is installed, otherwise Boann on the CPU.")
+    return ""
+
+
 ELEV_DATUM_TIP = ("The datum of the dam elevations (top of dam, normal / PMF pool, spillway "
                   "rating, breach bottom). The DEM is NAVD88. Auto: the datum dam.json or the "
                   "inventory states; NGVD29 when none is stated (converted to NAVD88 with "
@@ -595,8 +625,28 @@ def defaults(alg, dams_folder, dam_id, settings=None):
         put("DAM_FOLDER", folder)
     if alg == "rundam":
         put("CELL", float(S["grid_m"] if S.get("grid_m") is not None else 10.0))
-        put("DURATION_HR", float(S["simh"] if S.get("simh") is not None else 12.0))
+        simh = float(S["simh"] if S.get("simh") is not None else 12.0)
+        scen = int(S.get("scenario") or 0)
+        # A flood left on the window's 12 h starting value takes an automatic clock, which
+        # covers the breach hydrograph. A number the user set (the quick first try's 6 h
+        # included) is sent as given; the run stops if that clock ends before the breach.
+        if scen and simh == float(DEFAULT_SETTINGS["simh"]):
+            put("DURATION_HR", 0.0)
+        else:
+            put("DURATION_HR", simh)
         put("DURATION_MAX_HR", float(S["simmax"] if S.get("simmax") is not None else 96.0))
+        eng = S.get("engine")
+        if eng is None:
+            eng = DEFAULT_SETTINGS["engine"]
+        p["FLOOD_ENGINE"] = int(eng)
+        if scen:
+            p["SCENARIO"] = scen
+        if scen and (S.get("inflow_csv") or "").strip():
+            p["INFLOW_CSV"] = S["inflow_csv"].strip()
+        if scen and (S.get("spillway_csv") or "").strip():
+            p["SPILLWAY_CSV"] = S["spillway_csv"].strip()
+        if scen and S.get("normal_pool_ft") not in (None, ""):
+            p["NORMAL_POOL_FT"] = float(S["normal_pool_ft"])
         if S.get("force_anuga"):
             p["FORCE_ANUGA"] = True
             p["TIER"] = 1

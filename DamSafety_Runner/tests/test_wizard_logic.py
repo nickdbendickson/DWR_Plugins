@@ -102,6 +102,8 @@ def wizard_builds_the_tool_parameters():
     assert p["DEM"] == "dem_1" and p["DEM_Z"] == wl.Z_IDS.index("meters")
     assert p["METHOD"] == 0 and p["SCENARIO"] == 0 and p["TIER"] == 0 and p["CELL"] == 10.0
     assert p["MANNING"] == 0.05 and p["DAMS_FOLDER"] == "/tmp/dams"
+    assert p["FLOOD_ENGINE"] == 1
+    assert wl.build_rundam_params(valid_answers(engine=0))["FLOOD_ENGINE"] == 0
     for k in ("INFLOW_CSV", "SPILLWAY_CSV", "TRIGGER", "MANNING_RASTER", "NLCD_RASTER", "PMF_FT"):
         assert k not in p, k                                  # not asked: the tool's default
     f = wl.build_rundam_params(valid_answers(
@@ -236,8 +238,10 @@ def wizard_validates_the_model_page():
     e, w = _msgs("model", valid_answers(cell_m=3.0))
     assert e == "" and "under 5 m" in w
     e, _w = _msgs("model", valid_answers(tier="lisflood+anuga"),
-                  models={"lisflood": False, "anuga": False})
-    assert "LISFLOOD-FP was not found" in e and "ANUGA Python environment" in e
+                  models={"lisflood": False, "anuga": False, "boann": False})
+    assert "No engine can run" in e and "ANUGA Python environment" in e
+    e, w = _msgs("model", valid_answers(), models={"lisflood": False})
+    assert e == "" and "uses Boann" in w
     e, _w = _msgs("model", valid_answers(), models={"lisflood": True, "anuga": False})
     assert e == ""
     try:
