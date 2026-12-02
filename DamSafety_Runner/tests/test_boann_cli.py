@@ -162,3 +162,19 @@ def boann_version_is_in_the_run_manifest():
         assert b["engine_version"], b
     assert "boann" not in provenance.software_versions("/opt/lisflood/lisflood")
     assert "boann" not in provenance.software_versions(lf.BUILTIN_EXE)
+
+
+@test
+def boann_nit_refuses_and_face_flags_default_off():
+    """8.2.1: NIT must not publish an ACC depth under its name, and a plain Params
+    leaves the COA/COC/COH switches off (ACC's face update)."""
+    from nd_breach_runner.core.metalflood.deckio import EngineError
+    from nd_breach_runner.core.metalflood import engine_nit
+    p = mfb.Params()
+    assert (p.adaptive, p.convective, p.hybrid, p.advect) == (0, 0, 0, 0)
+    try:
+        engine_nit.run_par("no-such.par")
+    except EngineError as e:
+        assert "not implemented" in str(e)
+    else:
+        raise AssertionError("NIT ran")

@@ -1,12 +1,13 @@
-"""Boann COH: hybrid adaptive-θ + damped convective.
+"""Boann COH: Sridharan adaptive θ and the damped convective term together.
 
-The shared packing path in engine.py sets Params.hybrid = 1 when the solver key is 'coh'.
-mf_face then applies both the Sridharan adaptive θ and the damped convective term.
+run_par asks the shared ACC engine to set Params.hybrid = 1 (and both switches
+that mf_face reads). ACC leaves them at 0.
 """
 from . import engine as acc_engine
 
 NAME = "Boann COH (hybrid adaptive-θ + damped convective)"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 def run_par(par_path, **kw):
+    kw["hybrid"] = 1
     return acc_engine.run_par(par_path, **kw)

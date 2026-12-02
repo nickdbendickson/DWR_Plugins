@@ -89,6 +89,9 @@ struct Params {
                           // with them, so 0 here; the word keeps Params the size backends.Params is
     uint src_cfl;         // unused (the ACC engine's inflow-aware step; keeps the layout)
     uint advect;          // unused (the ACC engine's advection term, Boann 8.1.0; keeps the layout)
+    uint adaptive;        // unused (COA; 0). Keeps Params the size backends.Params is
+    uint convective;      // unused (COC; 0)
+    uint hybrid;          // unused (COH; 0)
 };
 
 // 0..29 data buffers, Params at 30 (31 slots, the Metal argument-table cap). The channel/floodplain

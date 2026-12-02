@@ -72,7 +72,7 @@ def boann_acc_advection_is_read_and_off_by_default():
         assert not mfe.Deck(_deck(os.path.join(d, "a"), ())).advection
         assert mfe.Deck(_deck(os.path.join(d, "b"), ("advection",))).advection
         assert mfb.Params().advect == 0
-        assert ctypes.sizeof(mfb.Params) == 108      # 8.1.0 advect after 6.13.0 src_cfl
+        assert ctypes.sizeof(mfb.Params) == 120      # 8.1.0 advect, 8.2.1 adaptive/convective/hybrid
     finally:
         shutil.rmtree(d, True)
 
