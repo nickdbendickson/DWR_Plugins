@@ -17,7 +17,8 @@ from .core import handoff as ho
 from .core import settings_groups as SG
 from .damsuite import settings as DS
 from .tool_dialog import exec_tool_dialog
-from .dialog_consts import TITLE, PRESETS_DIR, HINT_STYLE
+from .tokens import TOKENS
+from .dialog_consts import TITLE, PRESETS_DIR
 
 
 class SettingsTabMixin(object):
@@ -221,7 +222,7 @@ class SettingsTabMixin(object):
                                 "minutes, at 1 m hours. "
                                 "ND DWR LiDAR: DEM_Imagine .img in UTM metres; ASCII_Grids_ft in State Plane feet, converted.")
         self.dem_facts.setWordWrap(True)
-        self.dem_facts.setStyleSheet(HINT_STYLE)
+        self.dem_facts.setStyleSheet("color: {};".format(TOKENS["muted"]))
         grid.addWidget(self.dem_facts, 2, 0, 1, 3)
         off = QPushButton("Download offline layers for this county…")
         off.setToolTip("County dropdown above. Writes dams, flowlines, waterbodies, roads, rail, structures, and address points to a GeoPackage.")

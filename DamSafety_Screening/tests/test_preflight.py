@@ -52,6 +52,9 @@ t = by_title(checks)
 assert t["Work folder"]["status"] == pf.OK and t["Disk space"]["status"] in (pf.OK, pf.WARN)
 assert t["USGS 3DEP service"]["status"] == pf.OK and net.calls == 1
 assert t["ND DWR dams"]["status"] == pf.FAIL and "Override inputs" in t["ND DWR dams"]["fix"]
+assert "step 0" in t["ND DWR dams"]["fix"] and "does not bring those" in t["ND DWR dams"]["fix"]
+assert "DWR dams and dam lines" not in t["Roads"]["fix"]
+assert "Download offline layers for this county" in t["Roads"]["fix"]
 assert t["Flood engine"]["detail"].startswith("Boann") and t["Flood engine"]["status"] == pf.OK
 assert t["Settings file"]["status"] == pf.OK
 assert not pf.ready(checks) and pf.summary(checks).startswith("not ready: ND DWR dams")
@@ -79,12 +82,23 @@ _d = None
 assert by_title(pf.run_checks(W, S2, env=Net()))["Local LiDAR DEM"]["status"] == pf.OK
 
 # ---- LISFLOOD chosen without an executable -> FAIL; with -> OK; too many workers -> WARN
-S3 = dict(S, engine=0, exe="", workers=999)
-t = by_title(pf.run_checks(W, S3, env=Net()))
-assert t["LISFLOOD-FP"]["status"] == pf.FAIL and t["Dams at the same time"]["status"] == pf.WARN
-exe = os.path.join(W, "lisflood.exe")
-open(exe, "w").close()
-assert by_title(pf.run_checks(W, dict(S3, exe=exe, workers=1), env=Net()))["LISFLOOD-FP"]["status"] == pf.OK
+# The check calls the flood's own search. That search is stubbed here so a lisflood already
+# installed on this computer does not decide the result; test_audit_fixes covers the search.
+import nd_dam_screening.algorithms.run_breach_sim as _rb
+_real_find = _rb._find_lisflood
+def _fake_find(exe, log=None):
+    return exe if exe and os.path.isfile(exe) else ""
+_rb._find_lisflood = _fake_find
+try:
+    S3 = dict(S, engine=0, exe="", workers=999)
+    t = by_title(pf.run_checks(W, S3, env=Net()))
+    assert t["LISFLOOD-FP"]["status"] == pf.FAIL and t["Dams at the same time"]["status"] == pf.WARN
+    assert "NDBREACH_LISFLOOD" in t["LISFLOOD-FP"]["fix"]
+    exe = os.path.join(W, "lisflood.exe")
+    open(exe, "w").close()
+    assert by_title(pf.run_checks(W, dict(S3, exe=exe, workers=1), env=Net()))["LISFLOOD-FP"]["status"] == pf.OK
+finally:
+    _rb._find_lisflood = _real_find
 
 # ---- layers from GeoPackages: fields, geometry, the dam-line join
 dwr = _gpkg.write(os.path.join(W, "dwr.gpkg"), {"dams": ("Point", [("structure_", "INTEGER"), ("dam_name", "TEXT"),
@@ -160,7 +174,6 @@ assert b._params["CORRW_FT"].defaultValue == 3000 and [k for k, _p in b._nd_refu
 assert b._params["ENGINE"].defaultValue == RunBreachSim()._params.get("ENGINE", b._params["ENGINE"]).defaultValue or True
 # Nick 2026-12-02: tools 7, 9 and 12 start on Boann (ENGINE 4). The 2026-11-09
 # LISFLOOD-FP ACC default is retired. Tool 14 (the self-test) still passes the built-in engine.
->>>>>> origin/run-setup/boann-default
 from nd_dam_screening.algorithms.sensitivity import Sensitivity  # noqa: E402
 from nd_dam_screening.algorithms.estimate_runtime import EstimateRuntime  # noqa: E402
 for _cls in (RunBreachSim, Sensitivity, EstimateRuntime):
