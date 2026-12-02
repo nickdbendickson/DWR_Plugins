@@ -2,14 +2,10 @@
 
 Ground-up staggered-grid solver. On low-Fr faces it behaves like a classic
 local-inertial (de Almeida-style) update; when the local Froude number is high
-it blends in a first-order upwind convective acceleration term. Designed for
-dam-breach near-field accuracy without forcing a full Riemann solver on every
-face of a wide floodplain.
+it blends in a first-order upwind convective acceleration term.
 
-Not derived from the ACC engine. Opt-in only. Results are not interchangeable
-with ACC or the HLLC FV solver.
-
-Kernel is vectorized NumPy (no Python cell loops).
+Not derived from the ACC engine. Opt-in only. Pure NumPy (no GPU kernel).
+Results are not interchangeable with ACC or the HLLC FV solver.
 """
 import os
 import time
@@ -19,7 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 
 G = 9.81
 H_DRY = 1e-4
@@ -28,7 +24,14 @@ THETA = 0.7
 FR_LOW = 0.25
 FR_HIGH = 0.75
 VEL_CAP = 30.0          # hard numerical ceiling (m/s), not a Froude limiter
-ARRIVAL_THRESH = 0.15
+VEL_MIN_DEPTH_M = deckio.VEL_MIN_DEPTH_M
+
+
+def _num(par, key, default):
+    v = par.get(key)
+    if v is None or v is True:
+        return default
+    return float(v)
 
 
 def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
@@ -41,116 +44,128 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     par = deckio.read_par(par_path)
     wd = os.path.dirname(os.path.abspath(par_path))
 
-    dem_path = os.path.join(wd, par.get("demfile") or par.get("DEMfile"))
+    dem_path = os.path.join(wd, par.get("demfile") or par.get("DEMfile") or "")
     if not dem_path or not os.path.isfile(dem_path):
         raise deckio.EngineError("DEM file not found for HYB solver")
 
     z, xll, yll, dx, nodata = deckio._read_asc(dem_path)
     ny, nx = z.shape
     dy = dx
+    valid = np.isfinite(z) & ~np.isclose(z, nodata, rtol=0.0, atol=1e-4)
+    z = np.where(valid, z, 0.0)
 
-    # optional Manning
-    n = np.full((ny, nx), 0.03, dtype=np.float64)
+    n_def = _num(par, "fpfric", 0.05)
+    n = np.full((ny, nx), n_def, dtype=np.float64)
     nfile = par.get("manningfile") or par.get("nfile")
     if nfile:
         npth = os.path.join(wd, nfile)
         if os.path.isfile(npth):
-            n_arr, *_ = deckio._read_asc(npth, shape=(ny, nx))
-            n = np.where(np.isfinite(n_arr), n_arr, n)
+            n_arr, *_rest, n_nodata = deckio._read_asc(npth, shape=(ny, nx))
+            good = np.isfinite(n_arr) & ~np.isclose(n_arr, n_nodata, rtol=0.0, atol=1e-4)
+            n = np.where(good, n_arr, n)
 
-    # initial depth (zero unless a start file is present)
     h = np.zeros((ny, nx), dtype=np.float64)
     start = par.get("startfile") or par.get("start")
     if start:
         sp = os.path.join(wd, start)
         if os.path.isfile(sp):
-            h_arr, *_ = deckio._read_asc(sp, shape=(ny, nx))
-            h = np.where(np.isfinite(h_arr), np.maximum(h_arr, 0.0), 0.0)
+            h_arr, *_rest, h_nodata = deckio._read_asc(sp, shape=(ny, nx))
+            good = np.isfinite(h_arr) & ~np.isclose(h_arr, h_nodata, rtol=0.0, atol=1e-4)
+            h = np.where(good, np.maximum(h_arr, 0.0), 0.0)
+    h = np.where(valid, h, 0.0)
 
-    # face discharges
     qx = np.zeros((ny, nx + 1), dtype=np.float64)
     qy = np.zeros((ny + 1, nx), dtype=np.float64)
 
-    # outputs
     h_max = np.zeros_like(h)
     wse_max = np.full_like(h, nodata)
     vel_max = np.zeros_like(h)
     hv_max = np.zeros_like(h)
     t_arrival = np.full_like(h, -1.0)
+    arr_depth = _num(par, "inittm_depth", 0.0)
+    arr_thresh = max(arr_depth, H_DRY)
 
-    sim_time = float(par.get("sim_time") or par.get("simtime") or 3600.0)
-    saveint = float(par.get("saveint") or 0.0)
-    massint = float(par.get("massint") or 0.0)
+    sim_time = _num(par, "sim_time", _num(par, "simtime", 3600.0))
+    massint = _num(par, "massint", 0.0)
+    dt_max = _num(par, "initial_tstep", 10.0)
 
-    # simple point sources from .bci / .bdy (QVAR only, for now)
     sources = []
+    free = set()
     bci = par.get("bcifile") or par.get("bci")
     bdy = par.get("bdyfile") or par.get("bdy")
     if bci and bdy:
-        pts, _free = deckio.read_bci(os.path.join(wd, bci))
+        pts, free = deckio.read_bci(os.path.join(wd, bci))
         series = deckio.read_bdy(os.path.join(wd, bdy))
+        ytop = yll + ny * dy
         for x, y, name in pts:
-            if name in series:
-                i = int(round((x - xll) / dx))
-                j = int(round((y - yll) / dy))
-                if 0 <= i < nx and 0 <= j < ny:
-                    sources.append((j, i, series[name]))
+            if name not in series:
+                continue
+            # ASC row 0 is the north row (same index as builtin_lisflood).
+            i = int(np.floor((x - xll) / dx))
+            j = int(np.floor((ytop - y) / dy))
+            if 0 <= i < nx and 0 <= j < ny and valid[j, i]:
+                sources.append((j, i, series[name]))
 
     t = 0.0
     steps = 0
-    next_save = saveint if saveint > 0 else sim_time + 1
     next_mass = massint if massint > 0 else sim_time + 1
-    mass_err = 0.0
+    vol_in = 0.0
+    vol_out = 0.0
     vol0 = float(np.sum(h) * dx * dy)
+    mass_err = 0.0
 
     while t < sim_time - 1e-9:
-        h_max_now = float(np.max(h))
-        if h_max_now <= H_DRY:
-            dt = min(1.0, sim_time - t)
+        wet = (h > H_DRY) & valid
+        if not np.any(wet):
+            dt = min(dt_max, sim_time - t)
         else:
-            u = 0.5 * (qx[:, :-1] + qx[:, 1:]) / np.maximum(h, H_DRY)
-            v = 0.5 * (qy[:-1, :] + qy[1:, :]) / np.maximum(h, H_DRY)
-            c = np.sqrt(G * np.maximum(h, H_DRY))
-            dtx = ALPHA * dx / (np.abs(u) + c + 1e-9)
-            dty = ALPHA * dy / (np.abs(v) + c + 1e-9)
-            dt = float(np.min(np.minimum(dtx, dty)))
-            dt = min(dt, sim_time - t, 10.0)
+            hc = np.maximum(h, H_DRY)
+            u = np.where(wet, 0.5 * (qx[:, :-1] + qx[:, 1:]) / hc, 0.0)
+            v = np.where(wet, 0.5 * (qy[:-1, :] + qy[1:, :]) / hc, 0.0)
+            c = np.sqrt(G * np.where(wet, h, 0.0))
+            speed = np.abs(u) + np.abs(v) + c
+            dt = ALPHA * dx / float(max(speed.max(), 1e-9))
+            dt = min(dt, dt_max, sim_time - t)
+            if dt <= 0.0:
+                break
 
         for j, i, (ts, vals) in sources:
-            q = float(np.interp(t, ts, vals))
-            h[j, i] += q * dt / (dx * dy)
+            q = float(np.interp(t, ts, vals))          # m2/s, per unit width
+            h[j, i] += q * dx * dt / (dx * dy)         # * cell size, as LISFLOOD QVAR
+            vol_in += q * dx * dt
 
-        qx, qy, h = _step(h, z, n, qx, qy, dx, dy, dt)
+        qx, qy, h, q_out = _step(h, z, n, valid, qx, qy, dx, dy, dt, free)
+        vol_out += q_out
+        h = np.where(valid, h, 0.0)
 
-        wet = h > H_DRY
+        deep = h >= VEL_MIN_DEPTH_M
         h_max = np.maximum(h_max, h)
-        wse = z + h
-        wse_max = np.where(wet, np.maximum(wse_max, wse), wse_max)
-        u = 0.5 * (qx[:, :-1] + qx[:, 1:]) / np.maximum(h, H_DRY)
-        v = 0.5 * (qy[:-1, :] + qy[1:, :]) / np.maximum(h, H_DRY)
+        wse = np.where(valid, z + h, nodata)
+        wet_now = h > H_DRY
+        wse_max = np.where(wet_now, np.maximum(wse_max, wse), wse_max)
+        u = np.where(deep, 0.5 * (qx[:, :-1] + qx[:, 1:]) / np.maximum(h, H_DRY), 0.0)
+        v = np.where(deep, 0.5 * (qy[:-1, :] + qy[1:, :]) / np.maximum(h, H_DRY), 0.0)
         vel = np.hypot(u, v)
         vel_max = np.maximum(vel_max, vel)
-        hv_max = np.maximum(hv_max, h * vel)
-        new_arr = (t_arrival < 0) & (h >= ARRIVAL_THRESH)
+        hv_max = np.maximum(hv_max, np.where(deep, h * vel, 0.0))
+        new_arr = (t_arrival < 0) & (h >= arr_thresh)
         t_arrival[new_arr] = t
 
         t += dt
         steps += 1
-
         if progress and steps % 50 == 0:
             progress(t, sim_time)
-
-        if t >= next_save:
-            next_save += saveint
         if t >= next_mass:
             vol = float(np.sum(h) * dx * dy)
-            mass_err = vol - vol0
+            mass_err = (vol + vol_out) - (vol0 + vol_in)
             next_mass += massint
+
+    vol = float(np.sum(h) * dx * dy)
+    mass_err = (vol + vol_out) - (vol0 + vol_in)
 
     root = os.path.join(wd, str(par.get("dirroot", "results")),
                         str(par.get("resroot", "run")))
     os.makedirs(os.path.dirname(root), exist_ok=True)
-
     deckio._write_asc(root + ".max", h_max, xll, yll, dx)
     deckio._write_asc(root + ".maxVc", vel_max, xll, yll, dx)
     deckio._write_asc(root + ".maxDV", hv_max, xll, yll, dx)
@@ -162,7 +177,6 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     wall = time.time() - t0
     if log:
         log("HYB solver finished: {} steps in {:.1f} s".format(steps, wall))
-
     return {
         "steps": steps,
         "wall_s": wall,
@@ -171,128 +185,120 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     }
 
 
-def _step(h, z, n, qx, qy, dx, dy, dt):
-    """Vectorized HYB momentum + continuity step."""
-    eta = z + h
+def _face_q(q, hf, q_tilde, adv, slope, n_face, qmag, dt):
+    """Semi-implicit local-inertial update with optional convective term."""
+    dry = hf <= H_DRY
+    hf_s = np.maximum(hf, H_DRY)
+    denom = 1.0 + G * dt * (n_face ** 2) * qmag / (hf_s ** (7.0 / 3.0))
+    q_new = (q_tilde - dt * (adv + G * hf * slope)) / denom
+    q_new = np.clip(q_new, -VEL_CAP * hf_s, VEL_CAP * hf_s)
+    return np.where(dry, 0.0, q_new)
+
+
+def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
+    """One HYB step. Returns (qx, qy, h, volume that left through FREE edges)."""
+    eta = np.where(valid, z + h, z)
     ny, nx = h.shape
 
-    # ----- X-momentum (faces between i-1 and i) -----
-    # Interior faces: columns 1..nx-1 of qx (shape ny, nx+1)
-    wse_l = eta[:, :-1]          # left cell
-    wse_r = eta[:, 1:]           # right cell
-    z_l = z[:, :-1]
-    z_r = z[:, 1:]
-    hf_x = np.maximum(wse_l, wse_r) - np.maximum(z_l, z_r)
-    dry_x = hf_x <= H_DRY
-
-    qx_c = qx[:, 1:-1]           # interior faces
-    u = np.where(dry_x[:, 1:], 0.0, qx_c / np.maximum(hf_x[:, 1:], H_DRY))
-
-    # 4-point qy average for friction (simplified isotropic)
-    qy_avg = 0.25 * (
-        np.pad(qy[:-1, :], ((0, 0), (1, 1)), mode="edge")[:, 1:-1] +
-        np.pad(qy[1:, :], ((0, 0), (1, 1)), mode="edge")[:, 1:-1] +
-        np.pad(qy[:-1, :], ((0, 0), (0, 2)), mode="edge")[:, 1:-1] +
-        np.pad(qy[1:, :], ((0, 0), (0, 2)), mode="edge")[:, 1:-1]
-    )
-    v = np.where(dry_x[:, 1:], 0.0, qy_avg / np.maximum(hf_x[:, 1:], H_DRY))
-    q_mag = np.hypot(qx_c, qy_avg)
-    fr = np.hypot(u, v) / np.sqrt(G * np.maximum(hf_x[:, 1:], H_DRY))
+    # -- x faces between columns i and i+1 (qx columns 1..nx-1) --
+    eta_l, eta_r = eta[:, :-1], eta[:, 1:]
+    z_l, z_r = z[:, :-1], z[:, 1:]
+    hf_x = np.maximum(eta_l, eta_r) - np.maximum(z_l, z_r)
+    hf_x = np.where(valid[:, :-1] & valid[:, 1:], hf_x, 0.0)
+    qx_c = qx[:, 1:-1]
+    hf_s = np.maximum(hf_x, H_DRY)
+    u = np.where(hf_x > H_DRY, qx_c / hf_s, 0.0)
+    qy_avg = 0.25 * (qy[:-1, :-1] + qy[1:, :-1] + qy[:-1, 1:] + qy[1:, 1:])
+    v = np.where(hf_x > H_DRY, qy_avg / hf_s, 0.0)
+    fr = np.hypot(u, v) / np.sqrt(G * hf_s)
     beta = np.clip((fr - FR_LOW) / (FR_HIGH - FR_LOW), 0.0, 1.0)
 
-    # Upwind convective (simplified first-order; zero on dry neighbors)
-    Ax = np.zeros_like(qx_c)
-    # normal
-    u_pos = u >= 0
-    # left neighbor (i-1 face)
-    hf_m = np.maximum(eta[:, :-2], wse_l[:, 1:]) - np.maximum(z[:, :-2], z_l[:, 1:])
-    u_m = np.where(hf_m > H_DRY, qx[:, :-2] / np.maximum(hf_m, H_DRY), 0.0)
-    Ax = np.where(u_pos[:, 1:], (u[:, 1:] * qx_c - u_m * qx[:, :-2]) / dx, Ax)
-    # right neighbor
-    hf_p = np.maximum(wse_r[:, :-1], eta[:, 2:]) - np.maximum(z_r[:, :-1], z[:, 2:])
-    u_p = np.where(hf_p > H_DRY, qx[:, 2:] / np.maximum(hf_p, H_DRY), 0.0)
-    Ax = np.where(~u_pos[:, 1:], (u_p * qx[:, 2:] - u[:, 1:] * qx_c) / dx, Ax)
+    uq = u * qx_c
+    uq_pad = np.pad(uq, ((0, 0), (1, 1)))
+    ax = np.where(u >= 0.0,
+                  (uq_pad[:, 1:-1] - uq_pad[:, :-2]) / dx,
+                  (uq_pad[:, 2:] - uq_pad[:, 1:-1]) / dx)
+    tqx = v * qx_c
+    tqx_n = np.vstack((np.zeros((1, tqx.shape[1])), tqx[:-1]))
+    tqx_s = np.vstack((tqx[1:], np.zeros((1, tqx.shape[1]))))
+    ax = ax + np.where(v >= 0.0, (tqx - tqx_n) / dy, (tqx_s - tqx) / dy)
+    ax = np.where(beta > 0.0, ax, 0.0)
 
-    theta_eff = THETA + beta * (1.0 - THETA)
-    qx_tilde = theta_eff * qx_c + 0.5 * (1.0 - theta_eff) * (
-        np.pad(qx[:, :-1], ((0, 0), (1, 0)), mode="edge")[:, 1:] +
-        np.pad(qx[:, 1:], ((0, 0), (0, 1)), mode="edge")[:, :-1]
-    )
-    slope_x = (wse_r - wse_l) / dx
-    n_face_x = 0.5 * (n[:, :-1] + n[:, 1:])
-    denom_x = 1.0 + G * dt * (n_face_x[:, 1:] ** 2) * q_mag / (
-        np.maximum(hf_x[:, 1:], H_DRY) ** (7.0 / 3.0))
-    qx_new = (qx_tilde - dt * (beta * Ax + G * np.maximum(hf_x[:, 1:], 0.0) * slope_x[:, 1:])) / denom_x
-    qx_new = np.clip(qx_new, -VEL_CAP * np.maximum(hf_x[:, 1:], 0.0),
-                     VEL_CAP * np.maximum(hf_x[:, 1:], 0.0))
-    qx_new = np.where(dry_x[:, 1:], 0.0, qx_new)
+    theta = THETA + beta * (1.0 - THETA)
+    qx_tilde = theta * qx_c + 0.5 * (1.0 - theta) * (qx[:, :-2] + qx[:, 2:])
+    slope_x = (eta_r - eta_l) / dx
+    n_x = 0.5 * (n[:, :-1] + n[:, 1:])
+    qmag_x = np.hypot(qx_c, qy_avg)
+    qx_new = _face_q(qx_c, hf_x, qx_tilde, beta * ax, slope_x, n_x, qmag_x, dt)
 
     qx_next = np.zeros_like(qx)
     qx_next[:, 1:-1] = qx_new
 
-    # ----- Y-momentum (symmetric) -----
-    wse_b = eta[:-1, :]
-    wse_t = eta[1:, :]
-    z_b = z[:-1, :]
-    z_t = z[1:, :]
-    hf_y = np.maximum(wse_b, wse_t) - np.maximum(z_b, z_t)
-    dry_y = hf_y <= H_DRY
-
+    # -- y faces between rows j and j+1 (qy rows 1..ny-1). +qy flows south. --
+    eta_n, eta_s = eta[:-1, :], eta[1:, :]
+    z_n, z_s = z[:-1, :], z[1:, :]
+    hf_y = np.maximum(eta_n, eta_s) - np.maximum(z_n, z_s)
+    hf_y = np.where(valid[:-1, :] & valid[1:, :], hf_y, 0.0)
     qy_c = qy[1:-1, :]
-    v = np.where(dry_y[1:, :], 0.0, qy_c / np.maximum(hf_y[1:, :], H_DRY))
+    hf_s = np.maximum(hf_y, H_DRY)
+    v = np.where(hf_y > H_DRY, qy_c / hf_s, 0.0)
+    qx_avg = 0.25 * (qx[:-1, :-1] + qx[:-1, 1:] + qx[1:, :-1] + qx[1:, 1:])
+    u = np.where(hf_y > H_DRY, qx_avg / hf_s, 0.0)
+    fr = np.hypot(u, v) / np.sqrt(G * hf_s)
+    beta = np.clip((fr - FR_LOW) / (FR_HIGH - FR_LOW), 0.0, 1.0)
 
-    qx_avg = 0.25 * (
-        np.pad(qx[:, :-1], ((1, 1), (0, 0)), mode="edge")[1:-1, :] +
-        np.pad(qx[:, 1:], ((1, 1), (0, 0)), mode="edge")[1:-1, :] +
-        np.pad(qx[:, :-1], ((0, 2), (0, 0)), mode="edge")[1:-1, :] +
-        np.pad(qx[:, 1:], ((0, 2), (0, 0)), mode="edge")[1:-1, :]
-    )
-    u = np.where(dry_y[1:, :], 0.0, qx_avg / np.maximum(hf_y[1:, :], H_DRY))
-    q_mag_y = np.hypot(qx_avg, qy_c)
-    fr_y = np.hypot(u, v) / np.sqrt(G * np.maximum(hf_y[1:, :], H_DRY))
-    beta_y = np.clip((fr_y - FR_LOW) / (FR_HIGH - FR_LOW), 0.0, 1.0)
+    vq = v * qy_c
+    vq_pad = np.pad(vq, ((1, 1), (0, 0)))
+    ay = np.where(v >= 0.0,
+                  (vq_pad[1:-1, :] - vq_pad[:-2, :]) / dy,
+                  (vq_pad[2:, :] - vq_pad[1:-1, :]) / dy)
+    tqy = u * qy_c
+    tqy_w = np.hstack((np.zeros((tqy.shape[0], 1)), tqy[:, :-1]))
+    tqy_e = np.hstack((tqy[:, 1:], np.zeros((tqy.shape[0], 1))))
+    ay = ay + np.where(u >= 0.0, (tqy - tqy_w) / dx, (tqy_e - tqy) / dx)
+    ay = np.where(beta > 0.0, ay, 0.0)
 
-    Ay = np.zeros_like(qy_c)
-    v_pos = v >= 0
-    hf_m_y = np.maximum(eta[:-2, :], wse_b[1:, :]) - np.maximum(z[:-2, :], z_b[1:, :])
-    v_m = np.where(hf_m_y > H_DRY, qy[:-2, :] / np.maximum(hf_m_y, H_DRY), 0.0)
-    Ay = np.where(v_pos[1:, :], (v[1:, :] * qy_c - v_m * qy[:-2, :]) / dy, Ay)
-    hf_p_y = np.maximum(wse_t[:-1, :], eta[2:, :]) - np.maximum(z_t[:-1, :], z[2:, :])
-    v_p = np.where(hf_p_y > H_DRY, qy[2:, :] / np.maximum(hf_p_y, H_DRY), 0.0)
-    Ay = np.where(~v_pos[1:, :], (v_p * qy[2:, :] - v[1:, :] * qy_c) / dy, Ay)
-
-    theta_eff_y = THETA + beta_y * (1.0 - THETA)
-    qy_tilde = theta_eff_y * qy_c + 0.5 * (1.0 - theta_eff_y) * (
-        np.pad(qy[:-1, :], ((1, 0), (0, 0)), mode="edge")[1:, :] +
-        np.pad(qy[1:, :], ((0, 1), (0, 0)), mode="edge")[:-1, :]
-    )
-    slope_y = (wse_t - wse_b) / dy
-    n_face_y = 0.5 * (n[:-1, :] + n[1:, :])
-    denom_y = 1.0 + G * dt * (n_face_y[1:, :] ** 2) * q_mag_y / (
-        np.maximum(hf_y[1:, :], H_DRY) ** (7.0 / 3.0))
-    qy_new = (qy_tilde - dt * (beta_y * Ay + G * np.maximum(hf_y[1:, :], 0.0) * slope_y[1:, :])) / denom_y
-    qy_new = np.clip(qy_new, -VEL_CAP * np.maximum(hf_y[1:, :], 0.0),
-                     VEL_CAP * np.maximum(hf_y[1:, :], 0.0))
-    qy_new = np.where(dry_y[1:, :], 0.0, qy_new)
+    theta = THETA + beta * (1.0 - THETA)
+    qy_tilde = theta * qy_c + 0.5 * (1.0 - theta) * (qy[:-2, :] + qy[2:, :])
+    slope_y = (eta_s - eta_n) / dy
+    n_y = 0.5 * (n[:-1, :] + n[1:, :])
+    qmag_y = np.hypot(qx_avg, qy_c)
+    qy_new = _face_q(qy_c, hf_y, qy_tilde, beta * ay, slope_y, n_y, qmag_y, dt)
 
     qy_next = np.zeros_like(qy)
     qy_next[1:-1, :] = qy_new
 
-    # ----- Flux limiter (positivity) -----
-    out_l = np.maximum(-qx_next[:, :-1], 0.0) / dx
-    out_r = np.maximum(qx_next[:, 1:], 0.0) / dx
-    out_b = np.maximum(-qy_next[:-1, :], 0.0) / dy
-    out_t = np.maximum(qy_next[1:, :], 0.0) / dy
-    tot_out = dt * (out_l + out_r + out_b + out_t)
-    scale = np.where((tot_out > h) & (tot_out > 1e-12), h / tot_out, 1.0)
+    # FREE: pass the adjacent interior flux through the boundary face.
+    if "E" in free and nx >= 2:
+        qx_next[:, -1] = qx_next[:, -2]
+    if "W" in free and nx >= 2:
+        qx_next[:, 0] = qx_next[:, 1]
+    if "S" in free and ny >= 2:
+        qy_next[-1, :] = qy_next[-2, :]
+    if "N" in free and ny >= 2:
+        qy_next[0, :] = qy_next[1, :]
 
-    qx_next[:, :-1] = np.where(qx_next[:, :-1] < 0, qx_next[:, :-1] * scale, qx_next[:, :-1])
-    qx_next[:, 1:] = np.where(qx_next[:, 1:] > 0, qx_next[:, 1:] * scale, qx_next[:, 1:])
-    qy_next[:-1, :] = np.where(qy_next[:-1, :] < 0, qy_next[:-1, :] * scale, qy_next[:-1, :])
-    qy_next[1:, :] = np.where(qy_next[1:, :] > 0, qy_next[1:, :] * scale, qy_next[1:, :])
+    # Positivity: scale each cell's outgoing faces by the water it already holds.
+    out_w = np.maximum(-qx_next[:, :-1], 0.0) / dx
+    out_e = np.maximum(qx_next[:, 1:], 0.0) / dx
+    out_n = np.maximum(-qy_next[:-1, :], 0.0) / dy
+    out_s = np.maximum(qy_next[1:, :], 0.0) / dy
+    tot_out = dt * (out_w + out_e + out_n + out_s)
+    scale = np.ones_like(h)
+    hot = (tot_out > h) & (tot_out > 1e-12)
+    np.divide(h, tot_out, out=scale, where=hot)
+    qx_next[:, :-1] = np.where(qx_next[:, :-1] < 0.0, qx_next[:, :-1] * scale, qx_next[:, :-1])
+    qx_next[:, 1:] = np.where(qx_next[:, 1:] > 0.0, qx_next[:, 1:] * scale, qx_next[:, 1:])
+    qy_next[:-1, :] = np.where(qy_next[:-1, :] < 0.0, qy_next[:-1, :] * scale, qy_next[:-1, :])
+    qy_next[1:, :] = np.where(qy_next[1:, :] > 0.0, qy_next[1:, :] * scale, qy_next[1:, :])
 
-    # ----- Continuity -----
-    div_q = (qx_next[:, 1:] - qx_next[:, :-1]) / dx + (qy_next[1:, :] - qy_next[:-1, :]) / dy
-    h_new = np.maximum(0.0, h - dt * div_q)
+    div = ((qx_next[:, 1:] - qx_next[:, :-1]) / dx
+           + (qy_next[1:, :] - qy_next[:-1, :]) / dy)
+    h_new = np.maximum(0.0, h - dt * div)
+    h_new = np.where(valid, h_new, 0.0)
 
-    return qx_next, qy_next, h_new
+    q_out = (float(np.maximum(qx_next[:, -1], 0.0).sum()) * dy
+             + float(np.maximum(-qx_next[:, 0], 0.0).sum()) * dy
+             + float(np.maximum(qy_next[-1, :], 0.0).sum()) * dx
+             + float(np.maximum(-qy_next[0, :], 0.0).sum()) * dx) * dt
+    return qx_next, qy_next, h_new, q_out
