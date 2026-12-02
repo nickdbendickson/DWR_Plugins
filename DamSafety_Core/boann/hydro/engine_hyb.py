@@ -15,7 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 
 G = 9.81
 H_DRY = 1e-4
@@ -102,13 +102,16 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     qx = np.zeros((ny, nx + 1), dtype=np.float64)
     qy = np.zeros((ny + 1, nx), dtype=np.float64)
 
-    h_max = np.zeros_like(h)
+    h_max = h.copy()
     wse_max = np.full_like(h, nodata)
     vel_max = np.zeros_like(h)
     hv_max = np.zeros_like(h)
     t_arrival = np.full_like(h, -1.0)
+    t_max = np.full_like(h, nodata)
     arr_depth = _num(par, "inittm_depth", 0.0)
     arr_thresh = max(arr_depth, H_DRY)
+    already = valid & (h >= arr_thresh)
+    t_arrival[already] = 0.0
 
     sim_time = _num(par, "sim_time", _num(par, "simtime", 3600.0))
     massint = _num(par, "massint", 0.0)
@@ -166,6 +169,17 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
         mass_f.flush()
 
     _mass_line(0.0)
+    physical = "physicalinflow" in par
+
+    def add_sources(tt, step_dt):
+        nonlocal vol_in
+        q_now = 0.0
+        for j, i, (ts, vals) in sources:
+            q = float(np.interp(tt, ts, vals))          # m2/s, per unit width
+            h[j, i] += q * dx * step_dt / (dx * dy)     # * cell size, as LISFLOOD QVAR
+            vol_in += q * dx * step_dt
+            q_now += q * dx
+        return q_now
 
     while t < sim_time - 1e-9:
         if next_snap is not None and t >= next_snap - 1e-9:
@@ -190,14 +204,13 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
         if massint > 0:
             dt = min(dt, max(next_mass - t, 1e-6))
 
-        qin = 0.0
-        for j, i, (ts, vals) in sources:
-            q = float(np.interp(t, ts, vals))          # m2/s, per unit width
-            h[j, i] += q * dx * dt / (dx * dy)         # * cell size, as LISFLOOD QVAR
-            vol_in += q * dx * dt
-            qin += q * dx
+        # Default is LISFLOOD's order: the limiter does not see this step's inflow
+        # (physicalinflow puts it in before the step, which lowers the source cell).
+        qin = add_sources(t, dt) if physical else 0.0
 
         qx, qy, h, q_out = _step(h, z, n, valid, qx, qy, dx, dy, dt, free)
+        if not physical:
+            qin = add_sources(t, dt)
         vol_out += q_out
         qout = q_out / dt if dt > 0.0 else 0.0
         last_dt = dt
@@ -205,6 +218,8 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
         h = np.where(valid, h, 0.0)
 
         deep = h >= VEL_MIN_DEPTH_M
+        deeper = h > h_max
+        t_max[deeper] = (t + dt) / 3600.0
         h_max = np.maximum(h_max, h)
         wse = np.where(valid, z + h, nodata)
         wet_now = h > H_DRY
@@ -215,7 +230,7 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
         vel_max = np.maximum(vel_max, vel)
         hv_max = np.maximum(hv_max, np.where(deep, h * vel, 0.0))
         new_arr = (t_arrival < 0) & (h >= arr_thresh)
-        t_arrival[new_arr] = t
+        t_arrival[new_arr] = (t + dt) / 3600.0
 
         t += dt
         steps += 1
@@ -232,8 +247,10 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     deckio._write_asc(root + ".max", h_max, xll, yll, dx)
     deckio._write_asc(root + ".maxVc", vel_max, xll, yll, dx)
     deckio._write_asc(root + ".maxDV", hv_max, xll, yll, dx)
-    deckio._write_asc(root + ".inittm", np.where(t_arrival >= 0, t_arrival, nodata),
-                      xll, yll, dx)
+    deckio._write_asc(root + ".inittm", np.where(valid & (t_arrival >= 0), t_arrival, nodata),
+                      xll, yll, dx, fmt="%.4f")
+    deckio._write_asc(root + ".maxtm", np.where(valid & (h_max > 0) & (t_max > nodata / 2), t_max,
+                                                nodata), xll, yll, dx, fmt="%.4f")
     deckio._write_asc(root + ".mxe", np.where(wse_max > nodata / 2, wse_max, nodata),
                       xll, yll, dx)
 
@@ -249,13 +266,32 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
 
 
 def _face_q(q, hf, q_tilde, adv, slope, n_face, qmag, dt):
-    """Semi-implicit local-inertial update with optional convective term."""
+    """Semi-implicit local-inertial update with optional convective term.
+
+    The depth in the pressure term and in friction is capped at MaxHflow (10 m),
+    as LISFLOOD-FP does. The stored depth is not.
+    """
     dry = hf <= H_DRY
-    hf_s = np.maximum(hf, H_DRY)
+    hf_m = np.minimum(np.maximum(hf, 0.0), deckio.MAX_HFLOW)
+    hf_s = np.maximum(hf_m, H_DRY)
     denom = 1.0 + G * dt * (n_face ** 2) * qmag / (hf_s ** (7.0 / 3.0))
-    q_new = (q_tilde - dt * (adv + G * hf * slope)) / denom
-    q_new = np.clip(q_new, -VEL_CAP * hf_s, VEL_CAP * hf_s)
+    q_new = (q_tilde - dt * (adv + G * hf_m * slope)) / denom
+    hf_cap = np.maximum(hf, H_DRY)
+    q_new = np.clip(q_new, -VEL_CAP * hf_cap, VEL_CAP * hf_cap)
     return np.where(dry, 0.0, q_new)
+
+
+def _free_out(q0, hc, etac, etain, nc, okc, dist, dt):
+    """Outward discharge on a FREE edge (positive). Always leaves the domain.
+
+    LISFLOOD-FP's acceleration edge with no slope given: the previous discharge
+    and the water-surface slope to the inner neighbour are both taken as positive.
+    """
+    q0 = np.abs(q0)
+    hs = np.where(hc > deckio.DRY_M, np.minimum(hc, deckio.MAX_HFLOW), 1.0)
+    q = (q0 + G * dt * hs * np.abs(etac - etain) / dist) / (
+        1.0 + G * dt * (nc ** 2) * q0 / hs ** (7.0 / 3.0))
+    return np.where((hc > deckio.DRY_M) & okc, q, 0.0)
 
 
 def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
@@ -331,15 +367,19 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
     qy_next = np.zeros_like(qy)
     qy_next[1:-1, :] = qy_new
 
-    # FREE: pass the adjacent interior flux through the boundary face.
-    if "E" in free and nx >= 2:
-        qx_next[:, -1] = qx_next[:, -2]
-    if "W" in free and nx >= 2:
-        qx_next[:, 0] = qx_next[:, 1]
-    if "S" in free and ny >= 2:
-        qy_next[-1, :] = qy_next[-2, :]
-    if "N" in free and ny >= 2:
-        qy_next[0, :] = qy_next[1, :]
+    # FREE: outward only. A copied interior flux can point back in and add water.
+    if nx >= 2 and "E" in free:
+        qx_next[:, -1] = _free_out(qx[:, -1], h[:, -1], eta[:, -1], eta[:, -2],
+                                   n[:, -1], valid[:, -1], dx, dt)
+    if nx >= 2 and "W" in free:
+        qx_next[:, 0] = -_free_out(qx[:, 0], h[:, 0], eta[:, 0], eta[:, 1],
+                                   n[:, 0], valid[:, 0], dx, dt)
+    if ny >= 2 and "S" in free:
+        qy_next[-1, :] = _free_out(qy[-1, :], h[-1, :], eta[-1, :], eta[-2, :],
+                                   n[-1, :], valid[-1, :], dy, dt)
+    if ny >= 2 and "N" in free:
+        qy_next[0, :] = -_free_out(qy[0, :], h[0, :], eta[0, :], eta[1, :],
+                                   n[0, :], valid[0, :], dy, dt)
 
     # Positivity: scale each cell's outgoing faces by the water it already holds.
     out_w = np.maximum(-qx_next[:, :-1], 0.0) / dx
