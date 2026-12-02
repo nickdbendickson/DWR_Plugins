@@ -225,7 +225,8 @@ class SettingsTabMixin(object):
         self.dem_facts.setStyleSheet("color: {};".format(TOKENS["muted"]))
         grid.addWidget(self.dem_facts, 2, 0, 1, 3)
         off = QPushButton("Download offline layers for this county…")
-        off.setToolTip("County dropdown above. Writes dams, flowlines, waterbodies, roads, rail, structures, and address points to a GeoPackage.")
+        off.setToolTip("County above, or Around a dam in the tool. Writes NID layers plus "
+                       "DWR dams and dam lines from the DWR MapService, then fills the suite folder.")
         off.clicked.connect(self._open_offline_layers)
         grid.addWidget(off, 3, 0, 1, 3)
         grid.setColumnStretch(1, 1)
@@ -332,10 +333,20 @@ class SettingsTabMixin(object):
         folder = self.work_edit.text().strip() or os.path.expanduser("~")
         out = os.path.join(folder, "{}_offline.gpkg".format(county.replace(" ", "_")))
         self._log("Offline layers: county {} -> {}".format(county, out))
-        exec_tool_dialog(processing, "nddam:downloadlayers", {
+        results = exec_tool_dialog(processing, "nddam:downloadlayers", {
             "COUNTY": names.index(county) if county in names else 0,
             "OUT": out,
         }, parent=self)
+        saved = ""
+        if isinstance(results, dict):
+            saved = str(results.get("OUT") or "")
+        if not saved or not os.path.isfile(saved):
+            saved = out if os.path.isfile(out) else ""
+        if saved and hasattr(self, "suite_edit"):
+            folder = os.path.dirname(os.path.abspath(saved))
+            self.suite_edit.setText(folder)
+            self.suite_folder = folder
+            self._fill_suite_edit()
 
     def _build_settings_tab(self):
         from . import suite_settings as SS

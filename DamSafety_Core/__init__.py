@@ -49,6 +49,11 @@ class CorePlugin(object):
             self.iface.addPluginToMenu(MENU, self.defaults_action)
         except Exception:                               # noqa: BLE001 - a library never blocks QGIS
             self.action = None
+        try:
+            from .ui import suite_home
+            suite_home.schedule_menu_order(self.iface)
+        except Exception:                               # noqa: BLE001
+            pass
 
     def unload(self):
         for a in (self.action, self.defaults_action):

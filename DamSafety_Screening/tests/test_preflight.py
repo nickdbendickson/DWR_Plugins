@@ -52,7 +52,9 @@ t = by_title(checks)
 assert t["Work folder"]["status"] == pf.OK and t["Disk space"]["status"] in (pf.OK, pf.WARN)
 assert t["USGS 3DEP service"]["status"] == pf.OK and net.calls == 1
 assert t["ND DWR dams"]["status"] == pf.FAIL and "Override inputs" in t["ND DWR dams"]["fix"]
-assert "step 0" in t["ND DWR dams"]["fix"] and "does not bring those" in t["ND DWR dams"]["fix"]
+assert "step 0" in t["ND DWR dams"]["fix"] and "DWR MapService" in t["ND DWR dams"]["fix"]
+assert "does not bring those" not in t["ND DWR dams"]["fix"]
+assert "Download offline layers for this county" in t["ND DWR dams"]["fix"]
 assert "DWR dams and dam lines" not in t["Roads"]["fix"]
 assert "Download offline layers for this county" in t["Roads"]["fix"]
 assert t["Flood engine"]["detail"].startswith("Boann") and t["Flood engine"]["status"] == pf.OK
@@ -118,6 +120,46 @@ t = by_title(pf.run_checks(W, S4, env=Net()))
 assert t["ND DWR dams"]["status"] == pf.OK and "3 feature(s)" in t["ND DWR dams"]["detail"] and "EPSG:5070" in t["ND DWR dams"]["detail"]
 assert "DWR export fields" not in t                                  # all standard names present
 assert t["DWR dam lines"]["status"] == pf.OK
+
+# MapService SpatiaLite names are not the truncated export. That is not a warning.
+ms = _gpkg.write(os.path.join(W, "dwr_ms.gpkg"), {"dwr_dams": ("Point", [
+    ("structure_id", "INTEGER"), ("dam_name", "TEXT"), ("hazard_class", "TEXT"),
+    ("max_dam_height", "REAL")],
+    [(("Point", (0.0, 0.0)), {"structure_id": 1, "dam_name": "A", "hazard_class": "Low",
+                              "max_dam_height": 12.0})])})
+assert "DWR export fields" not in by_title(pf.run_checks(W, dict(S, dwr=ms), env=Net()))
+partial = _gpkg.write(os.path.join(W, "dwr_part.gpkg"), {"dwr_dams": ("Point", [
+    ("structure_id", "INTEGER"), ("dam_name", "TEXT")],
+    [(("Point", (0.0, 0.0)), {"structure_id": 1, "dam_name": "A"})])})
+assert "DWR export fields" in by_title(pf.run_checks(W, dict(S, dwr=partial), env=Net()))
+
+# a shapefile Setup's scan accepts, which sqlite cannot open
+shp = os.path.join(W, "dwr_dams.shp")
+_shp_head = bytearray(100)
+_shp_head[0:4] = (9994).to_bytes(4, "big")
+_shp_head[24:28] = (50).to_bytes(4, "big")
+_shp_head[28:32] = (1000).to_bytes(4, "little")
+_shp_head[32:36] = (1).to_bytes(4, "little")
+open(shp, "wb").write(_shp_head)
+_fields = (b"structure_", b"dam_name")
+_hlen = 32 + 32 * len(_fields) + 1
+_dbf = bytearray(_hlen)
+_dbf[0] = 3
+_dbf[4:8] = (2).to_bytes(4, "little")
+_dbf[8:10] = _hlen.to_bytes(2, "little")
+_dbf[10:12] = (1).to_bytes(2, "little")
+for _i, _name in enumerate(_fields):
+    _at = 32 + 32 * _i
+    _dbf[_at:_at + len(_name)] = _name
+    _dbf[_at + 11] = ord("C")
+    _dbf[_at + 16] = 20
+_dbf[_hlen - 1] = 0x0D
+open(os.path.splitext(shp)[0] + ".dbf", "wb").write(_dbf)
+open(os.path.splitext(shp)[0] + ".prj", "w").write('GEOGCS["GCS_WGS_1984",AUTHORITY["EPSG","4326"]]')
+_info = Net().layer_info(shp)
+assert _info["geometry"] == "point" and _info["count"] == 2 and _info["crs"] == "EPSG:4326"
+assert _info["fields"] == ["structure_", "dam_name"]
+assert Net().layer_info(os.path.join(W, "not-a-layer.txt")) is None
 assert t["Dams without a dam line"]["status"] == pf.WARN and "1 of 3" in t["Dams without a dam line"]["detail"]
 assert t["Water bodies"]["status"] == pf.WARN and "geometry is point" in t["Water bodies"]["detail"]
 assert t["Structures"]["status"] == pf.WARN and "occ_cls" in t["Structures"]["detail"]

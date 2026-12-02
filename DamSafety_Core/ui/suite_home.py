@@ -655,6 +655,120 @@ def _suite_menu_actions(iface):
     return out
 
 
+def _label(action):
+    """Menu text without the accelerator mark or the ellipsis."""
+    try:
+        text = action.text() or ""
+    except Exception:                                            # noqa
+        text = ""
+    return text.replace("&", "").replace("\u2026", "").replace("...", "").strip().lower()
+
+
+def _menu_rank(action):
+    """Work order for Plugins > Dam safety. Hazard Lite is ranked before Classify, because
+    its label also contains the word class. Anything else keeps its relative place at the end."""
+    name = ""
+    try:
+        name = action.objectName() or ""
+    except Exception:                                            # noqa
+        pass
+    text = _label(action)
+    menu_title = ""
+    try:
+        menu = action.menu()
+        if menu is not None:
+            menu_title = (menu.title() or "").replace("&", "").strip().lower()
+    except Exception:                                            # noqa
+        menu_title = ""
+    if name == "DamSafetySetupStartAction" or text.startswith("start here"):
+        return 10
+    if name == "NDSuiteHome" or text.startswith("dam suite home"):
+        return 20
+    if name == "NDDamScreeningAction" or text.startswith("screen a county"):
+        return 30
+    if name == "NDBreachRunnerAction" or text.startswith("run a dam"):
+        return 40
+    if name == "DamSafetyHazardLiteAction" or "hazard lite" in text:
+        return 70
+    if name == "NDDamHazardHelperAction" or text == "classify" or text.startswith("classify "):
+        return 45
+    if name == "DamSafetyDataMenu" or menu_title == "data" or text == "data":
+        return 50
+    if name == "DamSafetyStreamStatsAction" or "streamstats" in text:
+        return 60
+    if name == "NDSuiteSettings" or text.startswith("suite settings"):
+        return 80
+    if name == "DamSafetySharedDefaultsAction" or text.startswith("shared defaults"):
+        return 81
+    if name == "DamSafetySetupConfigAction" or text.startswith("suite setup"):
+        return 82
+    if name == "DamSafetySetupStatusDockAction" or "status dock" in text:
+        return 83
+    if name == "DamSafetyCoreAboutAction" or text.startswith("about"):
+        return 90
+    return 100
+
+
+def _dam_safety_menu(iface):
+    """The Plugins > Dam safety menu, or None on a test double that has no real QMenu."""
+    try:
+        from qgis.PyQt.QtWidgets import QMenu
+        for menu in iface.pluginMenu().findChildren(QMenu):
+            if menu.title().replace("&", "").strip() == SUITE_MENU:
+                return menu
+    except Exception:                                            # noqa
+        return None
+    return None
+
+
+def order_suite_menu(iface):
+    """Put Plugins > Dam safety in work order. No-op when the menu is not a real QMenu."""
+    menu = _dam_safety_menu(iface)
+    if menu is None:
+        return
+    try:
+        actions = list(menu.actions())
+    except Exception:                                            # noqa
+        return
+    ordered = sorted(actions, key=_menu_rank)
+    if ordered == actions:
+        return
+    try:
+        for action in list(actions):
+            menu.removeAction(action)
+        for action in ordered:
+            menu.addAction(action)
+    except Exception:                                            # noqa
+        return
+
+
+def schedule_menu_order(iface):
+    """Reorder once the other plugins have added their entries (plugin load is synchronous;
+    the timer runs after it returns to the event loop)."""
+    if iface is None:
+        return
+    try:
+        from qgis.PyQt.QtCore import QTimer
+        QTimer.singleShot(0, lambda i=iface: order_suite_menu(i))
+    except Exception:                                            # noqa
+        return
+
+
+def _pin_home_toolbar(iface, action):
+    """One toolbar button for Dam suite home. Data keeps its own update button."""
+    if action is None or getattr(action, "_nd_toolbar", False):
+        return
+    try:
+        action.setToolTip("Open Dam suite home")
+    except Exception:                                            # noqa
+        pass
+    try:
+        iface.addToolBarIcon(action)
+        action._nd_toolbar = True
+    except Exception:                                            # noqa
+        pass
+
+
 def add_home_action(plugin, iface):
     """The one "Dam suite home…" entry of Plugins > Dam safety, added by whichever of the three
     plugins loads first (2026-11-08: until then no menu and no window opened the home at all).
@@ -663,12 +777,15 @@ def add_home_action(plugin, iface):
     for a in getattr(plugin, "suite_actions", None) or []:       # this plugin added it already
         try:
             if a.objectName() == name:
+                schedule_menu_order(iface)
                 return None
         except Exception:                                        # noqa
             pass
     action = add_suite_action(iface, label, name, plugin.run_home)
     if action is not None:
         plugin.suite_actions.append(action)
+        _pin_home_toolbar(iface, action)
+    schedule_menu_order(iface)
     return action
 
 
@@ -696,6 +813,12 @@ def add_suite_action(iface, label, object_name, slot):
 
 def remove_suite_actions(iface, actions):
     for a in actions or []:
+        try:
+            if getattr(a, "_nd_toolbar", False):
+                iface.removeToolBarIcon(a)
+                a._nd_toolbar = False
+        except Exception:                                        # noqa
+            pass
         try:
             iface.removePluginMenu(SUITE_MENU, a)
         except Exception:                                        # noqa

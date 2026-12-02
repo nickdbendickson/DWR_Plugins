@@ -104,17 +104,114 @@ def _to_gpkg(geojson_path, gpkg, layer_name):
     ds = None                                     # close: flush the GeoPackage
 
 
-def download_county(gpkg, county="Eddy", feedback=None):
+def box_around(lon, lat, miles):
+    """A lon/lat box around a point. `miles` is the half-width (5 miles reaches about 5 miles
+    north, south, east and west)."""
+    import math
+    miles = max(float(miles), 0.1)
+    dlat = miles / 69.0
+    dlon = miles / (69.0 * max(0.2, math.cos(math.radians(float(lat)))))
+    return (float(lon) - dlon, float(lat) - dlat, float(lon) + dlon, float(lat) + dlat)
+
+
+# DWR MapService (mapservice.dwr.nd.gov). SpatiaLite keeps the full field names
+# (structure_id, dam_name), which the suite folder match needs. Shapefile names are cut at 10.
+DWR_MAP_LAYERS = (
+    ("dwr_dams", "Dams", "dams"),
+    ("dwr_dam_lines", "Damsline", "damsline"),
+)
+
+
+def _dwr_sqlite(qlay, bbox, dest):
+    """One DWR MapService layer for `bbox` (west, south, east, north), as an extracted sqlite."""
+    import urllib.parse
+    import urllib.request
+    import zipfile
+    try:
+        from ..damsuite.packengine import DWR_DOWNLOAD_URL, dwr_request
+    except ImportError:
+        from damsuite.packengine import DWR_DOWNLOAD_URL, dwr_request
+    data = urllib.parse.urlencode(dwr_request(qlay, bbox, "spat")).encode()
+    req = urllib.request.Request(DWR_DOWNLOAD_URL, data=data,
+                                 headers={"User-Agent": "nd-dam-offline"})
+    with urllib.request.urlopen(req, timeout=180) as resp:
+        raw = resp.read()
+    if not raw.startswith(b"PK"):
+        raise RuntimeError("the DWR MapService sent no file for {} ({} bytes)".format(
+            qlay, len(raw)))
+    os.makedirs(dest, exist_ok=True)
+    zpath = os.path.join(dest, qlay + ".zip")
+    with open(zpath, "wb") as handle:
+        handle.write(raw)
+    with zipfile.ZipFile(zpath) as zf:
+        name = next((n for n in zf.namelist()
+                     if n.lower().endswith(".sqlite") and ".." not in n.replace("\\", "/")
+                     and not n.startswith("/") and not n.startswith("\\")), None)
+        if not name:
+            raise RuntimeError("{} holds no SpatiaLite file".format(qlay))
+        zf.extract(name, dest)
+    return os.path.join(dest, name)
+
+
+def _sqlite_to_gpkg(sqlite_path, table, gpkg, layer_name):
+    """Copy one SpatiaLite table into the county GeoPackage. Needs GDAL (QGIS has it)."""
+    from osgeo import gdal
+    exists = os.path.exists(gpkg) and os.path.getsize(gpkg) > 0
+    options = gdal.VectorTranslateOptions(
+        format="GPKG",
+        layerName=layer_name,
+        layers=[table],
+        dstSRS="EPSG:4326",
+        accessMode="append" if exists else "overwrite",
+    )
+    gdal.ErrorReset()
+    ds = gdal.VectorTranslate(gpkg, sqlite_path, options=options)
+    if ds is None:
+        raise RuntimeError("GDAL could not write {}: {}".format(
+            layer_name, gdal.GetLastErrorMsg() or "unknown error"))
+    ds = None
+
+
+def add_dwr_mapservice(gpkg, bbox, dest, feedback=None, notes=None):
+    """DWR dams and dam lines for this box, from the DWR MapService, into the county package.
+
+    A layer that fails is noted. The other county layers are left as they are.
+    """
+    notes = notes if notes is not None else []
+    for i, (layer_name, qlay, table) in enumerate(DWR_MAP_LAYERS):
+        if feedback is not None:
+            feedback.pushInfo("downloading DWR {} from the DWR MapService".format(qlay))
+        try:
+            sqlite_path = _dwr_sqlite(qlay, bbox, os.path.join(dest, qlay))
+            _sqlite_to_gpkg(sqlite_path, table, gpkg, layer_name)
+            notes.append("{}: DWR MapService".format(layer_name))
+            if feedback is not None:
+                feedback.pushInfo("{}: written from the DWR MapService".format(layer_name))
+        except Exception as exc:
+            notes.append("{}: {}".format(layer_name, exc))
+            if feedback is not None:
+                feedback.reportError("{}: {}".format(layer_name, exc))
+    return notes
+
+
+def download_county(gpkg, county="Eddy", feedback=None, bbox=None):
     """Write one GeoPackage of the vector layers for a county, plus the server list."""
-    key = county
-    bbox = COUNTIES.get(key)
     if bbox is None:
-        for name, box in COUNTIES.items():
-            if name.lower() == str(county).lower():
-                key, bbox = name, box
-                break
-    if bbox is None:
-        raise ValueError("no box for county {}; known: {}".format(county, ", ".join(sorted(COUNTIES))))
+        key = county
+        bbox = COUNTIES.get(key)
+        if bbox is None:
+            for name, box in COUNTIES.items():
+                if name.lower() == str(county).lower():
+                    key, bbox = name, box
+                    break
+        if bbox is None:
+            raise ValueError("no box for county {}; known: {}".format(
+                county, ", ".join(sorted(COUNTIES))))
+    else:
+        bbox = tuple(float(v) for v in bbox)
+        if len(bbox) != 4:
+            raise ValueError("bbox must be west, south, east, north")
+        key = county or "around a dam"
     os.makedirs(os.path.dirname(os.path.abspath(gpkg)) or ".", exist_ok=True)
     if os.path.exists(gpkg):
         os.remove(gpkg)
@@ -145,6 +242,7 @@ def download_county(gpkg, county="Eddy", feedback=None):
             notes.append("{}: {}".format(src["layer"], e))
             if feedback is not None:
                 feedback.reportError("{}: {}".format(src["layer"], e))
+    add_dwr_mapservice(gpkg, bbox, tmp, feedback, notes)
     if feedback is not None:
         feedback.setProgress(100)
     side = write_servers(gpkg)
