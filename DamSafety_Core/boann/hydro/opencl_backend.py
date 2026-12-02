@@ -661,10 +661,17 @@ class OpenCLBackend:
         lsz = None
         if self.local:
             lsz = (_sz * 2)(*self.local)
-        # full profile: an event on each kernel of the first steps, and on the first and last
-        # kernel of the rest of the batch (one span); no event otherwise
+        # full profile: an event on each kernel of the timed steps, and on the first and last
+        # of the other kernels of the batch (one span); no event otherwise
         nsplit = min(nsteps, be.PROFILE_SPLIT_STEPS) if self._timed and prof.full else 0
-        timed = []                  # (kernel name, event, threads) of the first steps
+        # the timed steps start at the batch's second tile redraw when the batch is long enough
+        # (Boann 8.1.1): step 0 runs right after the grids are unmapped, so its kernels pay the
+        # cache warm-up (an Arc: k_tseed 132 us a call there against 41 us over a whole run);
+        # step `chunk` still holds a redraw, so every kernel is timed. The span then covers
+        # the whole batch, the timed steps included.
+        s0 = int(chunk) if nsplit and tiles and nsteps > int(chunk) + nsplit else (
+            1 if nsplit and not tiles and nsteps > 1 + nsplit else 0)
+        timed = []                  # (kernel name, event, threads) of the timed steps
         span = [None, None]         # events of the rest's first and last kernel
         for s in range(nsteps):
             steps = (tplan if tiles and s % int(chunk) == 0 else []) + plan
@@ -674,7 +681,8 @@ class OpenCLBackend:
                 gsz[0], gsz[1] = int(w), int(h)
                 # a one-thread dispatch keeps no work-group size (it has one work-item)
                 loc = lsz if lsz is not None and (gsz[0] > 1 or gsz[1] > 1) else None
-                ev = _vp() if nsplit and (s < nsplit or span[0] is None
+                sampled = s0 <= s < s0 + nsplit
+                ev = _vp() if nsplit and (sampled or span[0] is None
                                           or s == nsteps - 1) else None
                 _check(cl.clEnqueueNDRangeKernel(self.queue, self.kernels[name], 2, None, gsz,
                                                  loc, 0, None,
@@ -682,7 +690,7 @@ class OpenCLBackend:
                        "run " + name)
                 if ev is None:
                     continue
-                if s < nsplit:
+                if sampled:
                     timed.append((name, ev, gsz[0] * gsz[1]))
                 elif span[0] is None:
                     span[0] = ev
@@ -701,12 +709,13 @@ class OpenCLBackend:
         prof.encode_steps += nsteps
         prof.wait_s += t2 - t1
         if nsplit:
+            prof.add_runs(be.plan_runs(plan, tplan, nsteps, chunk, tiles))
             for name, ev, threads in timed:
                 prof.add_kernel(name, self._event_seconds(ev, ev), threads)
                 cl.clReleaseEvent(ev)
             if span[0] is not None:
                 prof.gpu_s += self._event_seconds(span[0], span[1] or span[0])
-                prof.gpu_steps += nsteps - nsplit
+                prof.gpu_steps += nsteps if s0 else nsteps - nsplit
                 for ev in span:
                     if ev is not None:
                         cl.clReleaseEvent(ev)
