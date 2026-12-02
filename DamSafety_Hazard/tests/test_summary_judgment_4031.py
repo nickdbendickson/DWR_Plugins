@@ -19,12 +19,17 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from qgis.core import QgsApplication  # noqa: E402
+from qgis.core import (  # noqa: E402
+    QgsApplication, QgsCoordinateReferenceSystem, QgsCoordinateTransformContext, QgsGeometry,
+    QgsPointXY,
+)
 _app = QgsApplication.instance() or QgsApplication([], True)
 _app.setPrefixPath(os.environ.get("QGIS_PREFIX_PATH", "/home/box/miniforge3/envs/qgis334"), True)
 _app.initQgis()
 
 from DamSafety_Hazard import classification as CL  # noqa: E402
+from DamSafety_Hazard import facilities as FAC  # noqa: E402
+from DamSafety_Hazard import facility_review as FR  # noqa: E402
 from DamSafety_Hazard import formfill as FF  # noqa: E402
 from DamSafety_Hazard.constants import CLASS_JUDGMENT, ND_HIGH, ND_MEDIUM  # noqa: E402
 from DamSafety_Hazard.structures import OUT_JUDGMENT, OUT_ECONOMIC, OUT_DRY  # noqa: E402
@@ -150,7 +155,90 @@ def test_formfill_reads_both(lines):
     print("ok formfill: TM11_WITHOUT_JUDGMENT and ND_WITHOUT_JUDGMENT")
 
 
+def _nd():
+    return {"cls": "Low", "judgment": [], "criteria": [], "reasons": [], "struct_items": 0}
+
+
+def test_dismissed_dam_drops_from_5_3c():
+    """Feature 1 (desk hookup): a dismissed, wet dam in series must drop out of
+    the ND REG 5.3(c) dams-in-series count and judgment, exactly as the subject
+    dam does - the flag funnels through facilities.flooded()."""
+    recs = [{"kind": FAC.KIND_DAM, "id": 1, "nid": "ND00001", "name": "Upstream A",
+             "hazard": "High"},
+            {"kind": FAC.KIND_DAM, "id": 2, "nid": "ND00002", "name": "Upstream B",
+             "hazard": "Significant"}]
+    ev = {1: {"depth": 3.0}, 2: {"depth": 2.0}}
+    base = {"facility_records": recs, "fac_eval": ev, "dams_evaluated": True}
+
+    nd = _nd()
+    CL.facility_criteria(nd, base, {})
+    row = [c for c in nd["criteria"] if c["section"] == "5.3(c)"][0]
+    assert row["found"].startswith("2 "), row                 # both counted before dismissal
+    assert any("other dam(s) in the inundated area" in j for j in nd["judgment"])
+
+    # the desk dismissed Upstream B; mark_dismissed_dams mirrors the subject flag
+    n = FAC.mark_dismissed_dams(recs, {"ND00002"})
+    assert n == 1 and recs[1].get("dismissed")
+    nd2 = _nd()
+    CL.facility_criteria(nd2, dict(base), {})
+    row2 = [c for c in nd2["criteria"] if c["section"] == "5.3(c)"][0]
+    assert row2["found"].startswith("1 "), row2               # dismissed dam no longer counted
+    joined = "\n".join(nd2["judgment"])
+    assert "Upstream B" not in joined, joined                 # dropped from the judgment list
+    assert "1 other dam(s) in the inundated area" in joined, joined
+    print("ok dismissed wet dam drops from the 5.3(c) count and judgment")
+
+
+def test_washed_out_distinct_judgment_no_class_change():
+    """Feature 2 (Option 1 only): 'Overtopped: washed out' is a distinct state.
+    apply_facility_decisions sets washed_out/overtopped; classification adds a
+    distinct washed-out judgment line and does NOT change the class."""
+    acrs = QgsCoordinateReferenceSystem("EPSG:32614")
+    ctx = QgsCoordinateTransformContext()
+    x, y = 500000.0, 5000000.0
+    rec = {"kind": FAC.KIND_CROSSING, "id": 1, "name": "Bridge 1", "category": "Road bridge",
+           "struct_no": "X1", "crosses": "Creek", "adt": 1000, "source": "NBI",
+           "geom": QgsGeometry.fromPointXY(QgsPointXY(x, y))}
+    res = {"roads": [], "rails": [], "facility_records": [rec]}
+
+    store = FR.FacilityReviewStore(os.path.join(tempfile.gettempdir(), "no_such_review.csv"))
+    store.rows.append({"Kind": "Crossing", "Name": "Bridge 1",
+                       "Decision": FR.DEC_OVERTOPPED_WASHED, "Value": "", "Note": "",
+                       "X": "{:.3f}".format(x), "Y": "{:.3f}".format(y),
+                       "CRS": acrs.authid()})
+    summary, _lines = FR.apply_facility_decisions(res, store, acrs, ctx)
+    assert summary["counts"].get("crossing_washed") == 1, summary["counts"]
+    new = res["facility_records"][0]
+    assert new.get("washed_out") == "Yes" and new.get("overtopped") == "Yes", new
+
+    nd = _nd()
+    res["fac_eval"] = {1: {"depth": 2.0}}
+    res["crossings_evaluated"] = True
+    CL.facility_criteria(nd, res, {})
+    assert nd["cls"] == "Low", nd["cls"]                      # Option 1: NO class change
+    washed = [j for j in nd["judgment"] if "confirmed washed out" in j]
+    overt = [j for j in nd["judgment"] if "overtopped or washed" in j]
+    assert len(washed) == 1, nd["judgment"]                  # the distinct washed-out line
+    assert len(overt) == 1, nd["judgment"]                   # separate from the general line
+    print("ok washed-out crossing -> distinct judgment line, no class change")
+
+
+def test_washed_decision_code_and_backcompat():
+    """'Overtopped: washed out' and its shorthands map to the washed decision;
+    old 'Overtopped: yes' files still read as plain overtopped (no regression)."""
+    assert FR.decision_code("Overtopped: washed out") == FR.DEC_OVERTOPPED_WASHED
+    assert FR.decision_code("washed out") == FR.DEC_OVERTOPPED_WASHED
+    assert FR.decision_code("washed") == FR.DEC_OVERTOPPED_WASHED
+    assert FR.decision_code("Overtopped: yes") == FR.DEC_OVERTOPPED_YES
+    assert FR.decision_code("Overtopped: no") == FR.DEC_OVERTOPPED_NO
+    assert FR.DEC_OVERTOPPED_WASHED in FR.ALLOWED[FR.KIND_CROSSING]
+    print("ok washed-out decision code + Overtopped: yes back-compat")
+
+
 if __name__ == "__main__":
+    test_dismissed_dam_drops_from_5_3c()
+    test_washed_out_distinct_judgment_no_class_change()
+    test_washed_decision_code_and_backcompat()
     test_no_borderline_no_5_3f()
     test_borderline_cites_5_3f()
     test_borderline_not_moved_no_5_3f()

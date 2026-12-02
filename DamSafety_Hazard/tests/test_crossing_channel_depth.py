@@ -117,8 +117,9 @@ def main():
         lyr = FAC.facilities_layer(recs, FAC.KIND_CROSSING, ev, None, None, acrs, "x")
         names = [f.name() for f in lyr.fields()]
         check("layer: new fields after Source",
-              names[-4:] == ["Source", "Channel_Depth_1m_ft", "Channel_Bed_ft", "Channel_Basis"],
-              names[-4:])
+              names[-5:] == ["Source", "Channel_Depth_1m_ft", "Channel_Bed_ft", "Channel_Basis",
+                             "Washed_Out"],
+              names[-5:])
         rows = {f["Structure"]: f for f in lyr.getFeatures()}
         check("layer: ford row 13.12 ft channel, 2.62 ft grid, Flooded Yes",
               abs(rows["Ford"]["Channel_Depth_1m_ft"] - 13.12) < 0.01

@@ -35,6 +35,9 @@ Effects (apply_facility_decisions, before the classification):
     automatic values are kept in *_auto keys;
   * Set category (lifeline): category and lifeline flag replaced;
   * Overtopped: yes (crossing): recorded on the item (and in its Basis);
+  * Overtopped: washed out (crossing): a distinct state (washed_out = "Yes",
+    overtopped = "Yes"); classification gives it its own judgment line but no
+    class change (Option 1);
   * Confirmed / Note: recorded, nothing changes.
 The automatic records are never changed: an overridden item is a copy,
 and the automatic lists are kept in res["facility_review_auto"] so that
@@ -87,12 +90,14 @@ DEC_SET_AADT = "Set AADT"
 DEC_SET_TRAINS = "Set trains per day"
 DEC_OVERTOPPED_YES = "Overtopped: yes"
 DEC_OVERTOPPED_NO = "Overtopped: no"
+DEC_OVERTOPPED_WASHED = "Overtopped: washed out"
 DEC_SET_CATEGORY = "Set category"
 DEC_NOTE = "Note"
 ALLOWED = {
     KIND_ROAD: (DEC_CONFIRMED, DEC_EXCLUDED, DEC_SET_AADT, DEC_NOTE),
     KIND_RAIL: (DEC_CONFIRMED, DEC_EXCLUDED, DEC_SET_TRAINS, DEC_NOTE),
-    KIND_CROSSING: (DEC_CONFIRMED, DEC_EXCLUDED, DEC_OVERTOPPED_YES, DEC_OVERTOPPED_NO, DEC_NOTE),
+    KIND_CROSSING: (DEC_CONFIRMED, DEC_EXCLUDED, DEC_OVERTOPPED_YES, DEC_OVERTOPPED_WASHED,
+                    DEC_OVERTOPPED_NO, DEC_NOTE),
     KIND_LIFELINE: (DEC_CONFIRMED, DEC_EXCLUDED, DEC_SET_CATEGORY, DEC_NOTE),
 }
 VALUE_DECISION = {KIND_ROAD: DEC_SET_AADT, KIND_RAIL: DEC_SET_TRAINS,
@@ -181,6 +186,8 @@ def decision_code(text):
     if t.startswith("not overtopped") or t.startswith("overtopped no") or \
             t in ("overtopped n", "no overtopping"):
         return DEC_OVERTOPPED_NO
+    if t.startswith("overtopped washed") or t.startswith("washed"):
+        return DEC_OVERTOPPED_WASHED
     if t.startswith("overtopped yes") or t in ("overtopped y", "overtopped"):
         return DEC_OVERTOPPED_YES
     if t.startswith("confirm") or t.startswith("automatic result is correct") or \
@@ -716,6 +723,18 @@ def _crossing_overtopped(rec, dec):
     return new
 
 
+def _crossing_washed(rec, dec):
+    """A crossing the engineer confirmed washed out: a distinct state (its own
+    classification judgment line), still overtopped for anything that keys on
+    that flag. Models _crossing_overtopped."""
+    new = dict(rec)
+    new["washed_out"] = "Yes"
+    new["overtopped"] = "Yes"
+    new["basis"] = "washed out - confirmed by engineer review{}; {}".format(
+        _who(dec), rec.get("basis") or "")
+    return new
+
+
 _COUNT_TEXT = (
     ("road_excluded", "{} road stretch(es) excluded"),
     ("road_aadt", "{} AADT set"),
@@ -724,6 +743,7 @@ _COUNT_TEXT = (
     ("crossing_not_overtopped", "{} bridge(s) / crossing(s) not overtopped"),
     ("crossing_excluded", "{} bridge(s) / crossing(s) excluded"),
     ("crossing_overtopped", "{} bridge(s) / crossing(s) confirmed overtopped"),
+    ("crossing_washed", "{} bridge(s) / crossing(s) confirmed washed out"),
     ("lifeline_excluded", "{} lifeline facilit(ies) excluded (not a lifeline)"),
     ("lifeline_category", "{} lifeline categor(ies) set"),
     ("confirmed", "{} automatic result(s) confirmed"),
@@ -839,6 +859,10 @@ def apply_facility_decisions(res, store, analysis_crs, transform_ctx, occupancy=
             count("crossing_overtopped")
             new = _crossing_overtopped(rec, dec)
             text = "Overtopped - confirmed" + _who(dec)
+        elif d == DEC_OVERTOPPED_WASHED:
+            count("crossing_washed")
+            new = _crossing_washed(rec, dec)
+            text = "Washed out - confirmed" + _who(dec)
         if new is not None and new is not rec:
             summary["changed"].append({"kind": kind, "key": key, "rec": new, "auto": rec,
                                        "decision": d,
