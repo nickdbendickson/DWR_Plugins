@@ -236,9 +236,13 @@ def build_package(dam_folder, out_root=None, dt_min=hecras.DEFAULT_STEP_MIN, crs
         report = json.load(f)
     folder = package_folder(dam_folder, dam.dam_id, out_root, when)
     os.makedirs(folder)
+    # 3.120.0: the package keeps its checks in its own manifest and README; the source run's
+    # run_report.json is left as it is (record_run=True records them there too)
+    bopts = dict(options or {})
+    bopts.setdefault("record_run", False)
     try:
         r = hm.build_model(dam_folder, out_folder=folder, dem_path=dem_path, crs=crs,
-                           options=options, log=log, progress=progress)
+                           options=bopts, log=log, progress=progress)
     except Exception:
         # leave no half package behind
         import shutil

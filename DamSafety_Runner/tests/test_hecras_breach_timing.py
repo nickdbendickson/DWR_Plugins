@@ -205,7 +205,12 @@ def hecras_timing_spillway_notch_and_warm_up_inflow():
             assert r2["model"].ic_time_hr == 0.0, kw
             assert any(n.startswith("2D warm-up off") and "below the starting pool" in n
                        for n in r2["notes"]) or kw.get("reservoir") == "storage_area", kw
-        assert (round(s1, 2), sp["crest"]) in r2["model"].weir
+        # 3.120.0: on the dam itself, the dam line's run-on pieces past its ends before it
+        seal = r2["info"]["reservoir"]["seal"]
+        t1, t2 = r2["info"]["spillway"]["stations"]
+        assert abs((t1 - seal["past_start"]) - s1) < 0.02, (t1, s1, seal)
+        assert any(abs(a - t1) < 0.06 and b == sp["crest"] for a, b in r2["model"].weir)
+        assert seal["past_start"] <= t1 < t2 <= seal["past_start"] + seal["dam_line"] + 1e-6
         # ... unless one is asked for
         r2 = _build(d, spillway_crest_ft=top_ft - 3.0, spillway_width_ft=100.0,
                     solver={"ic_time_hr": 0.5})
