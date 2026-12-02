@@ -4203,13 +4203,13 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
                                           sc + half_t - seal_s0, st_u,
                                           margin=min(cell, max(0.0, 0.1 * dam_len_core)))
             if ss_ is not None:
-                ss_ = (ss_[0] + seal_s0, ss_[1] + seal_s0)
+                ss_ = (round(ss_[0] + seal_s0, 2), round(ss_[1] + seal_s0, 2))
             if ss_ is None:
                 notes.append("Spillway not added: {}.".format(why_))
             else:
                 weir = add_spillway_notch(weir, ss_[0], ss_[1], crest_u)
                 spill_info = {"crest": round(crest_u, 2), "width": round(width_u, 2),
-                              "stations": [round(ss_[0], 1), round(ss_[1], 1)],
+                              "stations": [round(ss_[0], 2), round(ss_[1], 2)],
                               "source": sp[3], "as": "notch in the dam connection's weir",
                               "weir_coef": units.weir_coef(SPILLWAY_WEIR_COEF)}
                 notes.append("Spillway: a {:,.0f} {u} notch at {:.2f} {u} in the dam weir, "
