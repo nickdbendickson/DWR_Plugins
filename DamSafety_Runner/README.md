@@ -747,11 +747,13 @@ by unit tests on synthetic grids and by runs of the workflow with the LISFLOOD-F
 
 ### 1. The plugin
 
-From the DamSafety plugin repository (`https://nickdbendickson.github.io/DWR_Plugins/plugins.xml`,
-*Plugins > Manage and Install Plugins > Settings > Add…*, experimental plugins shown), or
-*Install from ZIP* with `DamSafety_Runner_<version>.zip` from the GitHub Release
-(https://github.com/nickdbendickson/DWR_Plugins/releases). The repository README has the
-install order of the whole suite.
+Use the suite installer (on a Mac, `tools/mac/install_dwr_suite_mac.sh`) or *Install from ZIP*
+with `DamSafety_Runner_<version>.zip` from the GitHub Release
+(https://github.com/nickdbendickson/DWR_Plugins/releases). Both install and enable the plugin.
+The Plugin Manager browse list does not show it unless *Show also experimental plugins* is ticked:
+every DamSafety plugin is experimental, and the Runner will not appear without that tick. The
+repository README has the install order of the whole suite. The feed, if you still add it, is
+`https://nickdbendickson.github.io/DWR_Plugins/plugins.xml`.
 
 ### 2. LISFLOOD-FP (required)
 

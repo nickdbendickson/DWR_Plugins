@@ -43,14 +43,21 @@ under *First run*, step 3 (or use the Mac installer, which builds it).
 QGIS 3.34 in its own profile, ANUGA, LISFLOOD-FP built on the Mac from the official 8.3 source
 with the Runner's patch, and the plugin zips (`tools/mac/README_MAC.md`).
 
-**3. QGIS plugin repository (the Plugin Manager installs the latest `v*` release, not main).**
+**The install path is the suite installer, not the Plugin Manager list.** On a Mac that is
+`tools/mac/install_dwr_suite_mac.sh` (route 2). On any computer, *Install from ZIP* (routes 1 and 4)
+installs and enables each plugin directly. Every plugin in the suite is marked experimental, so none
+of them, including the Runner and Screening, appear in the Plugin Manager browse list unless
+*Show also experimental plugins* is ticked. Do not send a user there to find the suite.
+
+**3. QGIS plugin repository (optional; the Plugin Manager installs the latest `v*` release, not main).**
 In QGIS: *Plugins → Manage and Install Plugins… → Settings → Add…*, name it `DamSafety` and give
 the URL
 
     https://nickdbendickson.github.io/DWR_Plugins/plugins.xml
 
-Tick *Show also experimental plugins* (Runner, Screening, PMP, Hazard Lite and Finder are marked
-experimental), then install the plugins from the *All* / *Not installed* list in the order above.
+Tick *Show also experimental plugins* or the list stays empty: Core, Setup, Data, Hazard, Runner,
+Screening, PMP, Hazard Lite and Finder are all experimental. The Runner and Screening will not
+appear without that tick. Then install from the *All* / *Not installed* list in the order above.
 The index is written by the release workflow (`.github/workflows/release.yml`) at every `v*` tag
 and points at the zips of that GitHub Release. The latest tag is `v2026.11.27.3`. The page
 answers once the repository owner has turned GitHub Pages on: *Settings → Pages → Build and deployment →
