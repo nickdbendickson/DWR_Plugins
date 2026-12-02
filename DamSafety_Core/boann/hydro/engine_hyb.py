@@ -15,7 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 
 G = 9.81
 H_DRY = 1e-4
@@ -183,7 +183,7 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
         nonlocal vol_in
         q_now = 0.0
         for j, i, (ts, vals) in sources:
-            q = float(np.interp(tt, ts, vals))          # m2/s, per unit width
+            q = _q_at(ts, vals, tt)                        # m2/s, per unit width; 0 past the last time
             h[j, i] += q * dx * step_dt / (dx * dy)     # * cell size, as LISFLOOD QVAR
             vol_in += q * dx * step_dt
             q_now += q * dx
@@ -211,10 +211,16 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
             dt = min(dt, max(next_snap - t, 1e-6))
         if massint > 0:
             dt = min(dt, max(next_mass - t, 1e-6))
+        # Stay inside each series until its last time. A longer step has its
+        # sample after the end, and the rest of the inflow would be dropped.
+        for _j, _i, (ts, _vals) in sources:
+            if ts[-1] > t:
+                dt = min(dt, max(ts[-1] - t, 1e-6))
         # A dry domain would otherwise take initial_tstep and dump the inflow into one cell.
+        # The estimate uses the same time the source will be added at (the middle of the step).
         src_speed = 0.0
         for j, i, (ts, vals) in sources:
-            qabs = abs(float(np.interp(t, ts, vals)))
+            qabs = abs(_q_at(ts, vals, t + 0.5 * dt))
             if qabs > 0.0:
                 src_speed = max(src_speed, qabs / max(float(h[j, i]), H_DRY))
         if src_speed > 0.0:
@@ -222,29 +228,26 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
 
         # Default is LISFLOOD's order: the limiter does not see this step's inflow
         # (physicalinflow puts it in before the step, which lowers the source cell).
-        qin = add_sources(t, dt) if physical else 0.0
+        qin = add_sources(t + 0.5 * dt, dt) if physical else 0.0
 
         qx, qy, h, q_out = _step(h, z, n, valid, qx, qy, dx, dy, dt, free)
         if not physical:
-            qin = add_sources(t, dt)
+            qin = add_sources(t + 0.5 * dt, dt)
         vol_out += q_out
         qout = q_out / dt if dt > 0.0 else 0.0
         last_dt = dt
         min_dt = min(min_dt, dt)
         h = np.where(valid, h, 0.0)
 
-        deep = h >= VEL_MIN_DEPTH_M
         deeper = h > h_max
         t_max[deeper] = (t + dt) / 3600.0
         h_max = np.maximum(h_max, h)
         wse = np.where(valid, z + h, nodata)
         wet_now = h > H_DRY
         wse_max = np.where(wet_now, np.maximum(wse_max, wse), wse_max)
-        u = np.where(deep, 0.5 * (qx[:, :-1] + qx[:, 1:]) / np.maximum(h, H_DRY), 0.0)
-        v = np.where(deep, 0.5 * (qy[:-1, :] + qy[1:, :]) / np.maximum(h, H_DRY), 0.0)
-        vel = np.hypot(u, v)
+        vel = np.where(valid, _cell_speed(h, z, qx, qy), 0.0)
         vel_max = np.maximum(vel_max, vel)
-        hv_max = np.maximum(hv_max, np.where(deep, h * vel, 0.0))
+        hv_max = np.maximum(hv_max, np.where(h >= VEL_MIN_DEPTH_M, h * vel, 0.0))
         new_arr = (t_arrival < 0) & (h >= arr_thresh)
         t_arrival[new_arr] = (t + dt) / 3600.0
 
@@ -279,6 +282,39 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
         "mass_error_m3": mass_err,
         "cells": int(ny * nx),
     }
+
+
+def _q_at(ts, vals, tt):
+    """Per-unit-width discharge at tt. Nothing once tt is past the last time."""
+    if tt > ts[-1]:
+        return 0.0
+    return float(np.interp(tt, ts, vals))
+
+
+def _cell_speed(h, z, qx, qy):
+    """Largest face speed in the cell (m/s), the same reduction the built-in engine writes.
+
+    Interior faces use |q| / h_face. Boundary faces use |q| / h_cell. A face shallower
+    than 1 cm contributes nothing, so a thin film cannot publish a large velocity.
+    """
+    eta = z + h
+    ux = np.zeros_like(qx)
+    hf = np.maximum(eta[:, 1:], eta[:, :-1]) - np.maximum(z[:, 1:], z[:, :-1])
+    ux[:, 1:-1] = np.where(hf > VEL_MIN_DEPTH_M,
+                           np.abs(qx[:, 1:-1]) / np.maximum(hf, VEL_MIN_DEPTH_M), 0.0)
+    ux[:, 0] = np.where(h[:, 0] > VEL_MIN_DEPTH_M,
+                        np.abs(qx[:, 0]) / np.maximum(h[:, 0], VEL_MIN_DEPTH_M), 0.0)
+    ux[:, -1] = np.where(h[:, -1] > VEL_MIN_DEPTH_M,
+                         np.abs(qx[:, -1]) / np.maximum(h[:, -1], VEL_MIN_DEPTH_M), 0.0)
+    uy = np.zeros_like(qy)
+    hf = np.maximum(eta[1:, :], eta[:-1, :]) - np.maximum(z[1:, :], z[:-1, :])
+    uy[1:-1, :] = np.where(hf > VEL_MIN_DEPTH_M,
+                           np.abs(qy[1:-1, :]) / np.maximum(hf, VEL_MIN_DEPTH_M), 0.0)
+    uy[0, :] = np.where(h[0, :] > VEL_MIN_DEPTH_M,
+                        np.abs(qy[0, :]) / np.maximum(h[0, :], VEL_MIN_DEPTH_M), 0.0)
+    uy[-1, :] = np.where(h[-1, :] > VEL_MIN_DEPTH_M,
+                         np.abs(qy[-1, :]) / np.maximum(h[-1, :], VEL_MIN_DEPTH_M), 0.0)
+    return np.hypot(np.maximum(ux[:, 1:], ux[:, :-1]), np.maximum(uy[1:, :], uy[:-1, :]))
 
 
 def _face_q(q, hf, q_tilde, adv, slope, n_face, qmag, dt, adv_c=0.0):
