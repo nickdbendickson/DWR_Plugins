@@ -356,6 +356,20 @@ PROFILE_ENV = "DAMSAFETY_MF_PROFILE"
 # kernel's GPU time can be read (Apple GPUs sample counters at pass boundaries only); the rest of
 # the batch is one command buffer, as without the profile. Same dispatches in the same order.
 PROFILE_SPLIT_STEPS = 2
+
+
+def plan_runs(plan, tile_plan, nsteps, chunk, tiles):
+    """How many times each kernel of a batch runs: the step plan every step, the tile redraw
+    every chunk steps from step 0 (Boann 8.1.1, profile weighting). {kernel name: calls}."""
+    runs = {}
+    n = int(nsteps)
+    redraws = -(-n // int(chunk)) if tiles and chunk else 0
+    for name, _grid in tile_plan or []:
+        if redraws:
+            runs[name] = runs.get(name, 0) + redraws
+    for name, _grid in plan:
+        runs[name] = runs.get(name, 0) + n
+    return runs
 # full profile: the wet-share look after a batch is skipped while it has cost more than this share
 # of the time spent running batches
 PROFILE_WET_BUDGET = 0.02
@@ -463,6 +477,7 @@ class Profile:
         self.gpu_steps = 0
         self.kern = {}                 # Metal, full: kernel -> [gpu seconds, calls, threads]
         self.kern_order = []
+        self.runs = {}                 # full: kernel -> calls over the whole run (plan_runs)
         self.wet_s = 0.0
         self.wet_n = 0
         self.wet_w = 0                 # steps the wet look stands for
@@ -485,6 +500,10 @@ class Profile:
         k[0] += gpu_s
         k[1] += 1
         k[2] += int(threads)
+
+    def add_runs(self, runs):
+        for k, v in runs.items():
+            self.runs[k] = self.runs.get(k, 0) + int(v)
 
     def look(self, params, nsteps):
         """Full profile: the wet shares of the window the batch just ran, kept inside a small
@@ -566,7 +585,6 @@ class Profile:
                 cells = self.cell_steps * (self.gpu_steps / float(self.steps))
                 gpu["mcups_window"] = round(cells / self.gpu_s / 1e6, 3)
             out["gpu"] = gpu
-            tot = sum(v[0] for v in self.kern.values())
             # A command buffer costs the GPU a fixed time whatever it holds, and on a small
             # window that is most of a one-kernel buffer's time. The floor is the cheapest
             # one-thread kernel's time a call (it does next to nothing); a kernel's net time
@@ -577,15 +595,25 @@ class Profile:
             one = {k: bool(v[1]) and v[2] == v[1] for k, v in self.kern.items()}
             floor = min([per[k] for k in per if one[k]] or [0.0])
             net = {k: max(per[k] - floor, 0.0) for k in per}
-            net_tot = sum(net[k] for k in net if not one[k])
+            # Shares are weighted by how often each kernel runs over the whole run (Boann
+            # 8.1.1): the sampled steps hold a tile redraw (every 8th step) in every sample, so
+            # the raw sampled sums made the redraw kernels look ~4x as costly as they are (an
+            # Arc whole-run trace: k_tseed 2.5% of ACC's GPU time, not the 28% sampled). A
+            # backend that does not count its runs keeps the sampled weights.
+            w = {k: (self.runs.get(k, 0) if self.runs else self.kern[k][1]) for k in per}
+            est = {k: per[k] * w[k] for k in per}
+            tot = sum(est.values())
+            net_tot = sum(net[k] * w[k] for k in net if not one[k])
             out["kernels"] = [{"name": k, "gpu_s": r6(self.kern[k][0]),
-                               "share": round(self.kern[k][0] / tot, 4) if tot > 0 else 0.0,
+                               "share": round(est[k] / tot, 4) if tot > 0 else 0.0,
                                "net_us_per_call": round(1e6 * net[k], 3),
-                               "net_share": round(net[k] / net_tot, 4)
+                               "net_share": round(net[k] * w[k] / net_tot, 4)
                                if net_tot > 0 and not one[k] else 0.0,
                                "calls": self.kern[k][1],
+                               "runs": int(w[k]),
                                "threads_per_call": int(self.kern[k][2] / max(self.kern[k][1], 1))}
                               for k in self.kern_order]
+            out["kernel_shares"] = "runs" if self.runs else "sampled"
             out["kernel_floor_us"] = round(1e6 * floor, 3)
             out["split"] = {"steps": self.split_steps, "steps_per_batch": PROFILE_SPLIT_STEPS,
                             "host_s": r6(self.split_s)}
@@ -1211,6 +1239,7 @@ class MetalBackend:
             prof.split_steps += nsplit
             prof.wait_s += t3 - t2
             if prof.full:
+                prof.add_runs(plan_runs(plan, tplan, nsteps, chunk, tiles))
                 for name, grid, cb in split:
                     g = self._gpu_seconds(cb)
                     if g:
