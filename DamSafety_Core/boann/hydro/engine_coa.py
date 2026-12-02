@@ -1,7 +1,7 @@
 """Boann COA: local-inertial with Sridharan-style adaptive weighting factor θ.
 
-When this solver is selected the shared packing path in engine.py must set
-Params.adaptive = 1. mf_face then computes θ from the local Courant number.
+The shared packing path in engine.py sets Params.adaptive = 1 when the solver key is 'coa'.
+mf_face then computes θ from the local Courant number.
 """
 from . import engine as acc_engine
 

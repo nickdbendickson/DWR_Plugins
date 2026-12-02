@@ -1,7 +1,7 @@
 """Boann COC: local-inertial + partial / damped convective inertia.
 
-When this solver is selected the shared packing path in engine.py must set
-Params.convective = 1. mf_face then adds a depth-ramped first-order upwind convective term.
+The shared packing path in engine.py sets Params.convective = 1 when the solver key is 'coc'.
+mf_face then adds a depth-ramped first-order upwind convective term.
 """
 from . import engine as acc_engine
 
