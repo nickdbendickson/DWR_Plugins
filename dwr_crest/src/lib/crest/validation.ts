@@ -1,5 +1,5 @@
 /**
- * Validation harness: how well a fast Crest flood layer matches a model run (Nick, 2026-11-01).
+ * Validation harness: how well a fast Crest flood layer matches a model run (PierreD, 2026-11-01).
  *
  * The reference is an imported model run (the ND Dam Breach Runner's LISFLOOD-FP rasters, or DSS-WISE), read the
  * way the Results step reads it (raster.ts: a retained depth / velocity / arrival grid in the run's CRS). The

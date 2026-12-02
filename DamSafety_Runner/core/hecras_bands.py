@@ -1,5 +1,5 @@
 """3.10.76: bands of small cells along roads, rail, structures and other breaklines in the
-HEC-RAS computation points (Nick: "Roads, rivers, bridges, culverts and breaklines should
+HEC-RAS computation points (PierreD: "Roads, rivers, bridges, culverts and breaklines should
 have 3 rows of 20ft grid in hec ras alongside both sides").
 
 Each banded line gets, on both sides, `rows` rows of points `s` apart (default 3 rows of
@@ -35,7 +35,7 @@ band_classes / NDBREACH_BAND_CLASSES ('road,rail,structure,breakline'; also 'cha
 run's flow path), band_extent / NDBREACH_BAND_EXTENT ('wet' | 'all'), band_wet_pad_ft /
 NDBREACH_BAND_WET_PAD_FT (500), band_lines / NDBREACH_BAND_LINES (vector file(s) of more
 breaklines, separated by ';;', class 'breakline'). Off reproduces the points of 3.10.75.
-The 2 rows x 50 ft option Nick compared: NDBREACH_BAND_CELL_FT=50, NDBREACH_BAND_ROWS=2.
+The 2 rows x 50 ft option PierreD compared: NDBREACH_BAND_CELL_FT=50, NDBREACH_BAND_ROWS=2.
 """
 import math
 import os

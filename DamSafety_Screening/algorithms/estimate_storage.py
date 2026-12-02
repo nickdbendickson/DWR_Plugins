@@ -106,7 +106,7 @@ class EstimateStorage(UnitAlgorithm):
         self.addParameter(QgsProcessingParameterEnum(
             self.STORAGE_CHOICE, "Storage to use", list(storage.STORAGE_CHOICES),
             defaultValue=storage.STORAGE_MAX))
-        # 0.17.56 (Nick 2026-10-28): the crest is read at mid-crest of the dam's line (its
+        # 0.17.56 (PierreD 2026-10-28): the crest is read at mid-crest of the dam's line (its
         # midpoint by length, the highest DEM point across it +-25 m), not the 98th percentile
         # near the dam point; dams without a line keep the old read (logged)
         self.addParameter(QgsProcessingParameterFeatureSource(

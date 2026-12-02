@@ -1,7 +1,7 @@
 /**
  * Settings: the shared defaults every dam tool starts from (settings.ts), opened from the header.
  *
- * "How would you open and change the settings?" (Nick, 2026-11-13): here, or in QGIS (Plugins > Dam safety > Shared
+ * "How would you open and change the settings?" (PierreD, 2026-11-13): here, or in QGIS (Plugins > Dam safety > Shared
  * defaults), or by editing the file by hand. All three read and write the same defaults.json. In the desktop window
  * Save writes that file; on the web the values are kept in this browser and move as a file (Open / Save settings file).
  */

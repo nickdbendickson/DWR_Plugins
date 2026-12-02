@@ -1,4 +1,4 @@
-"""3.13.6: the engineer's class of record - review.json in the dam folder (Nick, 2026-11-01).
+"""3.13.6: the engineer's class of record - review.json in the dam folder (PierreD, 2026-11-01).
 
 review.json is written ONLY by sign_off_review(), an explicit engineer sign-off. No run,
 rerun, classify or dock code calls it (tests/test_review_record.py checks every plugin's code

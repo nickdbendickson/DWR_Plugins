@@ -79,7 +79,7 @@ def classify_nd(structs, roads, rails, judgment_as_probable=False, one_d=False,
     False (no structure layer was given or downloaded) shows the structure rows as
     "not evaluated" instead of "not met" and marks the class incomplete.
 
-    2.22.0 (Nick, 10/30/2026): a habitable structure in the ACER judgment zone makes
+    2.22.0 (PierreD, 10/30/2026): a habitable structure in the ACER judgment zone makes
     the dam MEDIUM by rule - not probable loss of life, not a provisional High.
     `judgment_as_probable` True is the old conservative option (judgment zone counted
     as probable loss of life, HIGH); it is kept as a non-default option.
@@ -804,7 +804,7 @@ def velocity_hinge_judgment(nd, tm11, structs, roads, rails, near_ft=None,
 
 
 def ms_rule_judgment(nd, tm11, structs, roads, rails, clip_fn=None, **kw):
-    """2.18.54 review 2/3 (Docs & QA should-fix; Nick): when the 300 ft no-building rule
+    """2.18.54 review 2/3 (Docs & QA should-fix; PierreD): when the 300 ft no-building rule
     dropped or kept lone 911 points, a judgment item says how many and the imagery dates
     used (NAIP 2025 flight dates, or the assumed fallback and why); every point it dropped
     that is wet in a High or Judgment zone is named, with the ND / TM 11 class and LIJ it

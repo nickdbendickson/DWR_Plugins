@@ -488,7 +488,7 @@ OSM_PLACE_RADIUS_FT = {"city": 10560.0, "town": 5280.0, "village": 2640.0,
 # USGS National Hydrography Dataset flowlines (large scale) - the fallback of the 3DHP
 # flowlines in the Suite data and servers list (damsuite.services) and the ND pack build
 NHD_FLOWLINE_URL = ("https://hydro.nationalmap.gov/arcgis/rest/services/nhd/MapServer/6")
-# 2.22.6 (audit 2026-11-03, Nick: "3DHP"): the channel centerline of the travel-time table
+# 2.22.6 (audit 2026-11-03, PierreD: "3DHP"): the channel centerline of the travel-time table
 # (when none is given) and the run's flowlines come from the USGS 3D Hydrography Program
 # (3DHP) service, as the nd Hazard Helper 1.19.0; each feature also gets the NHD properties
 # gnis_name, ftype ... (damsuite.hydro3dhp)

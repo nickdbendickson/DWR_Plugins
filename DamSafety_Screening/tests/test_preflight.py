@@ -157,7 +157,7 @@ b = ST.settings_aware(RunBreachSim, "7")()
 b.initAlgorithm()
 assert b._params["CORRW_FT"].defaultValue == 3000 and [k for k, _p in b._nd_refused] == ["ENGINE"]
 assert b._params["ENGINE"].defaultValue == RunBreachSim()._params.get("ENGINE", b._params["ENGINE"]).defaultValue or True
-# Nick 2026-11-09: tools 7, 9 and 12 keep LISFLOOD-FP ACC (ENGINE 0) as the toolbox default; the
+# PierreD 2026-11-09: tools 7, 9 and 12 keep LISFLOOD-FP ACC (ENGINE 0) as the toolbox default; the
 # window (core/workflow) and tool 14 pass the built-in engine (2) themselves.
 from nd_dam_screening.algorithms.sensitivity import Sensitivity  # noqa: E402
 from nd_dam_screening.algorithms.estimate_runtime import EstimateRuntime  # noqa: E402

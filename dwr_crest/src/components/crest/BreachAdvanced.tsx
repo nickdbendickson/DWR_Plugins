@@ -1,7 +1,7 @@
 /**
  * Breach step, "Advanced": the starting pool and the Manning's n of this record.
  *
- * Presets (Nick, 2026-11-13): the pool at the top of dam and a piping failure, changeable when wanted. A new record
+ * Presets (PierreD, 2026-11-13): the pool at the top of dam and a piping failure, changeable when wanted. A new record
  * takes its presets from the shared defaults (Settings); what is set here belongs to the record and travels with its
  * dam.json and desk file. Where the record differs from the shared defaults is said in plain words below the fields.
  */

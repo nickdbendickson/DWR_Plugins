@@ -159,13 +159,13 @@ TOLERANCES = {"default": {"ztol": 0.02, "zsatol": 0.02, "d2_ztol": 0.01, "d2_vol
                         "d2_maxiter": 30}}
 # v3.10.22: sunny day: the breach starts at a set time after a short quiet warm-up (the pool at
 # its starting level), not by a trigger level a hundredth below the starting pool.
-# 3.116.0 (Nick 2026-12-01: "The breach needs to occur at 0, after the warmup"): the breach
+# 3.116.0 (PierreD 2026-12-01: "The breach needs to occur at 0, after the warmup"): the breach
 # starts at model time 0:00; the 2D warm-up (hecras_solver ic_time_hr, 'UNET D2 TotalICTime')
 # runs before t = 0, so HEC-RAS's times and the plugin's line up. breach_warmup_hr still sets
 # a later start.
 BREACH_WARMUP_HR = 0.0
 BREACH_START_MODES = ("time", "wse")
-# 3.116.0 (Nick 2026-12-01, Soukup run3 on HEC-RAS 6.6): the reservoir inside the 2D area
+# 3.116.0 (PierreD 2026-12-01, Soukup run3 on HEC-RAS 6.6): the reservoir inside the 2D area
 # ('2d': its terrain, carved to the storage curve where the DEM holds less, an IC point at the
 # starting pool, the dam a 2D-to-2D connection on the crest) or the old storage area
 # ('storage_area', SA/2D connection). '2d' is used for the sunny-day breach model; a flood run
@@ -1039,7 +1039,7 @@ def breach_values(dam, params, units, crest_length_u):
         tf = p.get("rise_time_hr") or 1.0
         notes.append("The breach method gives no formation time; {:.2f} h (the plugin's "
                      "hydrograph rise) was used.".format(tf))
-    # 3.16.1 (Nick, 2026-11-06): piping unless the run says overtopping (TR-60, a user
+    # 3.16.1 (PierreD, 2026-11-06): piping unless the run says overtopping (TR-60, a user
     # hydrograph and older runs give no failure mode); Froehlich (2008) values fill the gaps
     mode = str(p.get("failure_mode") or "piping").lower()
     piping = mode == "piping"
@@ -3724,7 +3724,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
         notes.append(carve_note)
         log(carve_note)
     # 3.116.0: with the reservoir in the 2D area, its bed is carved to the storage curve where
-    # the DEM holds less (Nick 2026-12-01). 3.120.0: after the pool's outline below
+    # the DEM holds less (PierreD 2026-12-01). 3.120.0: after the pool's outline below
     hec_carve = None
     # the terrain at a coarser cell for the layout (at most about 20 million cells), and at
     # its own cell around the dam for the weir profile
@@ -5712,7 +5712,7 @@ def breach_start_row(b, info, L):
         if info["scenario"] == "flood":
             how = "the run's breach initiation in the flood record"
         elif st <= 0:
-            # 3.116.0 (Nick 2026-12-01): the breach at 0:00, after the warm-up
+            # 3.116.0 (PierreD 2026-12-01): the breach at 0:00, after the warm-up
             how = ("sunny day: the breach starts at 0:00{}; the plugin's times and HEC-RAS's "
                    "line up".format(", after a {:g} h 2D warm-up that HEC-RAS runs before t = 0 "
                                     "('UNET D2 TotalICTime')".format(ic) if ic > 0 else ""))

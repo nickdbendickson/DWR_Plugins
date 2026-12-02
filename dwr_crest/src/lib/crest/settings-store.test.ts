@@ -9,7 +9,7 @@ type Reply = { path?: string; text?: string | null; saved?: string; error?: stri
 const g = globalThis as { window?: unknown };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-function bridge(path = "/home/nick/DamSafety/defaults.json") {
+function bridge(path = "/home/pierred/DamSafety/defaults.json") {
   const written: string[] = [];
   const api = {
     get_defaults: async (): Promise<Reply> => ({ path, text: null }),

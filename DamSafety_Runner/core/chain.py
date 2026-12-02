@@ -405,7 +405,7 @@ def stage_inputs(stage, values, cv):
     if stage == "runner":
         # 3.20.13: the dam point placement rules (each dam's DWR dam line, the dam point check
         # moving by default). A dam finished by an earlier Runner is run again once on a
-        # resume, so Nick's kit picks up the DWR line without --redo; with the DWR lines off
+        # resume, so PierreD's kit picks up the DWR line without --redo; with the DWR lines off
         # (NDBREACH_DWR_LINES=off, or the batch's USE_DWR_LINES row false) only the dam point
         # check override is in the term, and only when it is set (NDBREACH_DAM_POINT_CHECK or
         # DAM_POINT_CHECK): unset, the fingerprint is the one an earlier Runner recorded. When

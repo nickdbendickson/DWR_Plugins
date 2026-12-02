@@ -3,7 +3,7 @@ files, translated to OpenCL C, on a GPU that is not Apple's (Intel Arc, AMD, NVI
 
 - the translation of every engine's kernel file runs (no OpenCL needed);
 - where an OpenCL device is here (CI: PoCL, a CPU OpenCL, .github/workflows/opencl-engine.yml;
-  Nick's Arc PC), each solver on OpenCL against the CPU build with the tolerances the Metal GPU is
+  PierreD's Arc PC), each solver on OpenCL against the CPU build with the tolerances the Metal GPU is
   held to (test_metalflood.metalflood_gpu_matches_cpu_build and the FV2 / DG2 twins), two OpenCL
   runs bit for bit, and the dry-tile skip on == off bit for bit on OpenCL.
 

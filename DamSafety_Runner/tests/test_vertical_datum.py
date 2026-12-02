@@ -170,7 +170,7 @@ def test_vdatum_window_line():
 
 
 # --- 3.12.1 / damsuite 1.18.1: local (assumed) datums: elevations taken from the DEM ---------------
-# Nick 2026-10-28: "be assumed ngvd29, if elevation is 100 or similar, they would be local and
+# PierreD 2026-10-28: "be assumed ngvd29, if elevation is 100 or similar, they would be local and
 # would have to take actual elevations from dem"
 DEM_CREST = 1072.60          # ft NAVD88, a DEM crest near DWR-2801
 
@@ -268,7 +268,7 @@ def test_vdatum_local_not_applied_on_a_dem_in_the_wrong_units():
         rec, changed = vdrun.apply_local(dam, st, dem_ft, tie_ok=tie_ok,
                                          no_tie="no dam line")
         # 3.12.5: 100 ft is local by the 0 - 500 ft rule (never converted); with no usable DEM
-        # tie it is flagged for review and left unconverted (Nick 2026-10-29), not guessed
+        # tie it is flagged for review and left unconverted (PierreD 2026-10-29), not guessed
         assert bool(rec.get("local")) == (top <= 500.0), (top, dem_ft, rec)
         if top <= 500.0:
             assert changed and rec.get("review"), rec
@@ -297,7 +297,7 @@ def test_vdatum_local_override_and_explicit_datum():
     vdrun.apply(dam, st, LON, LAT)
     assert not vdrun.apply_local(dam, st, DEM_CREST)[1]
     # ... but 3.12.5 (0 - 500 ft rule): 100 ft is local whatever was chosen - converted to
-    # NAVD88 by the DEM tie, no "override" wording (Nick 2026-10-29)
+    # NAVD88 by the DEM tie, no "override" wording (PierreD 2026-10-29)
     dam = _dam(top=100.0)
     st = _st(elev_datum="NGVD29")
     vdrun.apply(dam, st, LON, LAT)

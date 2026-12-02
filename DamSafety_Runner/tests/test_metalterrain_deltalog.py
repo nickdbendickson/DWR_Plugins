@@ -84,7 +84,7 @@ def deltalog_review_clears_the_flag():
     fid = log.flag(DL.Edit(DL.EditClass.CULVERT, "RATE_CULVERT", evidence="GEOMORPHIC_SIGNAL",
                            algo_ref="HDS5_V1"), reason="inferred from drainage area")
     assert len(log.flagged()) == 1
-    log.review(fid, verdict="REVIEWED", reviewer="nick", reason="checked")
+    log.review(fid, verdict="REVIEWED", reviewer="pierred", reason="checked")
     assert len(log.flagged()) == 0
     log.close()
 
@@ -143,7 +143,7 @@ def deltalog_unresolved_freeze_refusal_blocks_export():
     # reviewing, rather than acknowledging at export time, also clears the gate
     log = DL.DeltaLog(run_id="FREEZE2")
     fid = _refuse(log)
-    log.review(fid, verdict="REVIEWED", reviewer="nick", reason="real culvert, mask lifted")
+    log.review(fid, verdict="REVIEWED", reviewer="pierred", reason="real culvert, mask lifted")
     assert "NOT carved" not in log.summary().split("## By class")[0]
     d = tempfile.mkdtemp()
     try:

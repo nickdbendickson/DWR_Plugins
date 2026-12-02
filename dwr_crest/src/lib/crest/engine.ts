@@ -494,7 +494,7 @@ export function analyze(dam: DamRecord): Analysis {
       : `Starting pool ${fmtFt(wse0M / FT)} ft NAVD88 (${start.label}), ${fmtFt((topM - wse0M) / FT)} ft below the top of dam. Head on the breach ${fmtFt(headM / FT)} ft (starting pool to breach bottom); the breach equations and the Froehlich (1995) check use the storage at that pool, ${fmtFt(vwM3 / ACFT)} ac-ft of ${fmtFt(volumeM3 / ACFT)} ac-ft.`,
   );
   notes.push(...routed.notes);
-  // The routed peak against the Froehlich (1995) regression (Nick, 2026-11-18). Level-pool routing draws the whole
+  // The routed peak against the Froehlich (1995) regression (PierreD, 2026-11-18). Level-pool routing draws the whole
   // reservoir down together, as if the water at the far end reached the breach at once. A long, narrow reservoir
   // cannot feed the opening that fast, so its real peak is lower: Edenville (2020) at its 680.1 ft failure pool routes
   // 274,000 cfs here against 152,700 cfs in the ASCE 2-D reconstruction and 135,000 cfs from Froehlich (1995). Most
@@ -516,7 +516,7 @@ export function analyze(dam: DamRecord): Analysis {
   const depthAt = (xM: number) => maxDepthFt * Math.exp((-decay.k * xM) / baseM);
   const floodWarnings: Warning[] = [];
 
-  // Drawn area of interest (Nick 2026-10-29; round 3 fixes). The schematic valley is laid along the
+  // Drawn area of interest (PierreD 2026-10-29; round 3 fixes). The schematic valley is laid along the
   // downstream direction from the record's geometry (aoi.ts downstreamDirection). The reach stops
   // where it leaves the AOI (nearest downstream exit); the wet area is the schematic strip clipped
   // to the AOI polygon; receptors outside are unresolved (outside drawn area) but, inside the
@@ -934,7 +934,7 @@ export function screenReceptors(
     );
   }
   reasons.push("Velocities are desk estimates (continuity on the schematic section), so TM 11 zones near a curve are approximate.");
-  // Nick (2026-10-30): a home in the judgment zone is Medium by rule. Only the old option (judgment zone counted as
+  // PierreD (2026-10-30): a home in the judgment zone is Medium by rule. Only the old option (judgment zone counted as
   // probable loss of life) can make a High from judgment-zone structures alone; that High reads "High (flagged: judgment zone)".
   const highDrivers = receptors.filter((r) => r.ndClass === "High");
   const judgmentDriven = (level as ScreenLevel) === "High" && highDrivers.length > 0 && highDrivers.every((r) => r.zone === "judgment");
@@ -944,9 +944,9 @@ export function screenReceptors(
       "High comes only from the ACER TM 11 judgment zone, counted as probable loss of life (old option, 5.3). By rule a judgment-zone home is Medium; switch \"Judgment zone\" back to the default to see that.",
     );
   }
-  // Nick (2026-10-29): a home or road past the modeled reach forces Review. It is never Low and never dropped.
+  // PierreD (2026-10-29): a home or road past the modeled reach forces Review. It is never Low and never dropped.
   // A resolved High stays High (it cannot go higher) but the label says what is unresolved.
-  // Same rule for a receptor outside the drawn area (Nick 2026-10-29): unresolved, forces Review.
+  // Same rule for a receptor outside the drawn area (PierreD 2026-10-29): unresolved, forces Review.
   const counting = receptors.filter((r, i) => {
     if (!r.unresolved) return false;
     const habitable = seeds[i]?.habitable ?? (r.kind === "house" || r.kind === "mobile");
@@ -963,7 +963,7 @@ export function screenReceptors(
           : `${unresolvedCounting} unresolved (${outsideCounting} outside drawn area)`;
     const where = outsideCounting === 0 ? "past the reach" : outsideCounting === unresolvedCounting ? "outside the drawn area" : "past the reach or outside the drawn area";
     const what = unresolvedCounting === 1 ? "home or road" : "homes or roads";
-    // Never hide a known High (Nick 2026-10-29, round 3): a receptor outside the drawn area but inside the
+    // Never hide a known High (PierreD 2026-10-29, round 3): a receptor outside the drawn area but inside the
     // un-clipped reach is still ranked; if it would screen above the resolved receptors, the label says so.
     const would = counting.filter((r) => r.outsideAoi && r.wouldBe?.ndClass);
     const wbClass = would.reduce<"High" | "Medium" | "Low" | null>(

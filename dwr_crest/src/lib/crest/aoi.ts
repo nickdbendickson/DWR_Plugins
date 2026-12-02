@@ -1,7 +1,7 @@
 import type { DamGeometry, GeoJSONFeature } from "./types.ts";
 
 /**
- * Drawn area of interest (AOI) as seen from the breach (Nick 2026-10-29, round 3).
+ * Drawn area of interest (AOI) as seen from the breach (PierreD 2026-10-29, round 3).
  *
  * The desk valley is schematic: a straight 1-D valley with distance downstream and no drawn
  * centreline. Its direction is taken from the record's geometry (`downstreamDirection`): the dam

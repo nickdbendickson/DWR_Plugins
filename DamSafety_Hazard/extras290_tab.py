@@ -252,7 +252,7 @@ class Extras290TabMixin(object):
             "DATA SOURCES and the judgment items whenever the rule drops points. Default "
             "2022-12-31 (under review).")
         form.addRow("  Microsoft imagery assumed date:", self.ms_imagery_date_edit)
-        # 2.18.54 review 3 (Nick): NAIP 2025 flight dates, clips, possibly misplaced points
+        # 2.18.54 review 3 (PierreD): NAIP 2025 flight dates, clips, possibly misplaced points
         self.naip_dates_check = WrapCheckBox("Use the USDA NAIP 2025 flight date at each lone "
                                              "911 point (internet)")
         self.naip_dates_check.setChecked(bool(_default("naip_flight_dates")))

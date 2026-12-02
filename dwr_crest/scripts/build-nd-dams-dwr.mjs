@@ -5,7 +5,7 @@
  * a folder holding Dams_navd88.csv and Dugouts_navd88.csv (per-point NOAA VERTCON, NGVD 29 -> NAVD 88, done once,
  * outside the app). Nothing here downloads and nothing here converts datums: the bundle carries the NAVD 88 values
  * from the folder, with the stated datum and the VERTCON shift kept as provenance. Keep the folder in data-raw/
- * (git-ignored). One refresh per request from Nick.
+ * (git-ignored). One refresh per request from PierreD.
  *
  *   npm run data:nd-dams-dwr -- --from data-raw/crest_dwr_navd88_<stamp> [--pulled 2026-10-30T14:31:02Z] [--out <file>]
  *
@@ -14,7 +14,7 @@
  * dugout records whose NID ID is a main dam. Never reads owner names, contacts, designers, remarks, permits, dam
  * names (except to break a tie in memory) or any other text field.
  *
- * Elevation rules (Nick, 2026-10-30): offer NAVD 88 only.
+ * Elevation rules (PierreD, 2026-10-30): offer NAVD 88 only.
  * - NGVD 29 / NAVD 88 stated: <field>_navd88 is carried; it is checked against stated + vshift_ft (no second shift).
  * - A field named in elev_qc (value outside 700-3,600 ft under an NGVD 29 / NAVD 88 label) is HELD: NAVD 88 null.
  * - drawdown_e is treated as local and never read.
@@ -99,7 +99,7 @@ export const DWR_ONLY_FIELDS = [
 ];
 export const DWR_ONLY_COLS = DWR_ONLY_FIELDS.map(([c]) => c);
 export const dwrOnlyKey = (structure) => `DWR-${Number(structure)}`;
-/** Never read into the output (spec §9 + Nick's rule: no owner names or other personal fields). */
+/** Never read into the output (spec §9 + PierreD's rule: no owner names or other personal fields). */
 export const EXCLUDED = {
   dams: ["primary_ow", "other_resp", "owner_type", "private_da", "remarks", "water_perm", "dam_name", "other_rese", "former_nam"],
   dugouts: ["site_owner", "designer", "water_perm", "creation_i"],

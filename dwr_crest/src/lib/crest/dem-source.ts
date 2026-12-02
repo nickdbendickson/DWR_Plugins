@@ -1,5 +1,5 @@
 /**
- * "I want to be able to pick the location of where the vrt is" (Nick, 2026-11-05): the desk's terrain from a local
+ * "I want to be able to pick the location of where the vrt is" (PierreD, 2026-11-05): the desk's terrain from a local
  * DEM (e.g. the statewide 1 m mosaic ND_1m_EPSG26914.vrt) instead of USGS 3DEP.
  *
  * Desktop app only. The window's Python side remembers the chosen file (crest-settings.json "dem_path") and answers

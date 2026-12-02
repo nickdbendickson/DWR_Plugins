@@ -1,4 +1,4 @@
-"""v0.17.56 (damsuite 1.18.2, Nick 2026-10-28): tool 3 reads the crest at mid-crest of the dam
+"""v0.17.56 (damsuite 1.18.2, PierreD 2026-10-28): tool 3 reads the crest at mid-crest of the dam
 line (damsuite.midcrest) instead of the 98th percentile near the dam point; the dam-height cap
 still applies. Synthetic bowl, no QGIS."""
 import os

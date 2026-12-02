@@ -1,6 +1,6 @@
 """3.91.0: "Recommended (auto)" runs Boann's sub-grid local inertial on a model cell of 3 m or finer.
 
-Nick 2026-11-24, on the DWR-2801 2 m LiDAR test (88 M cells, 24 h, M2 Pro GPU): against the plain
+PierreD 2026-11-24, on the DWR-2801 2 m LiDAR test (88 M cells, 24 h, M2 Pro GPU): against the plain
 2 m run (121 min), sub-grid r4 (8 m solver cells on the 2 m ground) was within 0.08 ft in the median
 cell, 0.23 ft at the 90th percentile, CSI 0.93, in 7.8 min; plain ACC on 8 m cells 0.24 / 0.83 ft,
 CSI 0.75. Where auto would run Boann ACC (an Apple GPU, or the CPU build with no LISFLOOD-FP) and the

@@ -25,7 +25,7 @@ about 80,600 lines in DamSafety_Hazard. Only GDAL / OGR and numpy, so `core.run(
 
 - **High**: a habitable structure in the high danger zone of Fig. 5.1 (houses) or Fig. 5.2
   (mobile homes, from FEMA "Manufactured Home" or 911 "MOBILE HOME") [5.2.1.1]. A habitable structure in the
-  judgment zone is **ND MEDIUM by rule** (0.1.2, Nick 2026-11-03, as DamSafety Hazard does); only
+  judgment zone is **ND MEDIUM by rule** (0.1.2, PierreD 2026-11-03, as DamSafety Hazard does); only
   structures above the high line drive High. The old "count the judgment zone as High" setting is
   kept as an option, off by default. An overtopped Interstate or road with AADT > 2,000
   [5.2.1.2]. An inundated passenger line, or a freight line with 10 or more trains/day [5.2.1.3].
@@ -35,7 +35,7 @@ about 80,600 lines in DamSafety_Hazard. Only GDAL / OGR and numpy, so `core.run(
 - **Low**: none of these.
 
 A structure's zone comes from its peak depth with the peak velocity over its wet cells (depth >= 0.1 ft),
-even when they come from different cells (TM 11 practice, Nick 2026-11-01). It is never less severe than
+even when they come from different cells (TM 11 practice, PierreD 2026-11-01). It is never less severe than
 any one wet cell's own depth and velocity on the chart; dry cells (< 0.1 ft) are not read. The table
 reports hmax and vmax over the outline, and the peak depth and peak wet velocity the zone is read at
 (gov_depth_ft, gov_vel_fps).
@@ -43,7 +43,7 @@ Velocity unknown: when no wet cell of a structure has a velocity value (all NaN 
 is read on the peak depth alone, `gov_vel_fps` and `vmax_fps` are blank, `velocity_unknown` is 1 in
 `structures.csv` / the gpkg, and the summary's Verify list counts these structures. A dry cell's
 velocity is never used.
-The chart table is a verbatim copy of `damsuite/tm11_curves.py` (signed off by Nicholas Bendickson, 2026-10-12).
+The chart table is a verbatim copy of `damsuite/tm11_curves.py` (signed off by the dam safety engineer, 2026-10-12).
 
 ## Outputs (output folder)
 

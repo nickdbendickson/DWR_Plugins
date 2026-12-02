@@ -1,4 +1,4 @@
-"""v3.13.0 (Nick: "downstream slope data is in dwr data"): the inflow toe band's downstream
+"""v3.13.0 (PierreD: "downstream slope data is in dwr data"): the inflow toe band's downstream
 slope comes from the dam's DWR record (DWR_dams downstream_slope, text such as "3", "2.5",
 "2:1", "2.5;3") when DS_SLOPE / F_DS is not given; else 3:1 with a warning (core/dwr_slope.py,
 workflow._toe_slope). Synthetic records only; no DWR data."""

@@ -1,4 +1,4 @@
-"""Hazard 2.22.0 (Nick, 10/30/2026): "any house in the judgement zone should be
+"""Hazard 2.22.0 (PierreD, 10/30/2026): "any house in the judgement zone should be
 automatically labeled as medium hazard". A habitable structure in the ACER judgment zone
 makes the dam ND MEDIUM by rule - not probable loss of life, not a provisional High.
 Houses in the high danger zone still make it High. TM 11 is not changed. The old

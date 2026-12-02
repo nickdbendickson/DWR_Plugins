@@ -1,7 +1,7 @@
 """ND REG_05.2026 Figures 5.1 / 5.2 flood danger zones (ACER TM 11 Figs 2 and 3).
 
 The table is a verbatim copy of damsuite/tm11_curves.py CURVES (digitized by the engineer,
-+/-0.06 ft, signed off by Nicholas Bendickson 2026-10-12). Straight lines between the tabulated
++/-0.06 ft, signed off by the dam safety engineer 2026-10-12). Straight lines between the tabulated
 velocities; a velocity past the chart is read at its last value; a depth ON a boundary takes the
 higher zone (REG_05.2026 5.3, borderline -> higher class).
 """

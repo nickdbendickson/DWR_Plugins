@@ -891,7 +891,7 @@ does (the same module, byte for byte, as the ND dam screening plugin):
   listed as a data gap. Potentially lethal
   -> High: with a 2D model by the ACER TM 11 depth-velocity charts (ND Fig. 5.1 houses, Fig. 5.2
   mobile homes), with a 1D model when deeper than 2 ft. A habitable structure in the chart's
-  **judgment zone is Medium by rule** (Nick, 10/30/2026; the advanced option JUDGMENT_HIGH keeps
+  **judgment zone is Medium by rule** (PierreD, 10/30/2026; the advanced option JUDGMENT_HIGH keeps
   the old rule, judgment zone -> High under 5.3). A point within the digitizing tolerance of a
   higher zone or beyond the chart's axes takes the higher class (5.3). Inundated at any depth -> at least
   Medium (economic loss, 5.2.2; the policy leaves low vs medium to the Engineer, the tool says
@@ -918,7 +918,7 @@ does (the same module, byte for byte, as the ND dam screening plugin):
 
 Sampling: a point takes its raster cell; a polygon the deepest cell whose centre is inside it
 (the centroid's cell for a footprint smaller than a cell), with the **maximum velocity over
-the footprint's wet cells**, even from another cell (TM 11 practice, Nick 2026-11-01: peak depth
+the footprint's wet cells**, even from another cell (TM 11 practice, PierreD 2026-11-01: peak depth
 with peak velocity; the velocity at the deepest cell is in the GeoJSON for information); a
 multipoint takes its deepest point with the maximum velocity over its wet points;
 a line is sampled every half cell and takes its deepest sample. Depth and velocity maxima may

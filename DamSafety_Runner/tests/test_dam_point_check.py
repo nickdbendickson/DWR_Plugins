@@ -143,7 +143,7 @@ def _full_run(fn, xy, preview_first=False, **st_kw):
 # ------------------------------------------------------------------------- the module ------
 @test
 def dpc_modes_and_the_environment_switch():
-    # 3.20.13 (Nick 2026-11-17, "center of the embankment in most all cases"): the default is
+    # 3.20.13 (PierreD 2026-11-17, "center of the embankment in most all cases"): the default is
     # move again (3.20.11 shipped warn: the hold-out left one move 30 m off its dam line)
     assert dpc.DEFAULT_MODE == "move" == workflow.RunSettings().dam_point_check
     assert dpc.normalize_mode(None) == "move" and dpc.normalize_mode("") == "move"

@@ -373,7 +373,7 @@ class PackLookup(unittest.TestCase):
         self.assertTrue(rfs.find_pack(data).endswith("ND_Dam_Suite_Pack"))
 
     def test_a_pack_made_by_build_offline_pack(self):
-        """DamSafety Data's builder keeps the names NHD_flowlines and ABI_dams (Nick's Mac, 2026-11-16:
+        """DamSafety Data's builder keeps the names NHD_flowlines and ABI_dams (PierreD's Mac, 2026-11-16:
         a finished statewide build beside its _build work folder and nd_offline_pack)."""
         base = os.path.join(self.home, "ND_Suite_Data")
         pk = os.path.join(base, "ND_Dam_Suite_Pack")

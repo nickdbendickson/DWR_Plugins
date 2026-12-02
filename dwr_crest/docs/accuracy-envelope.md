@@ -241,5 +241,5 @@ its reference, threshold, record, and scorer commit.
 | R1 LISFLOOD-FP 2801 | `baseline-2026-11-01/DWR-2801/Depth (Max).tif`, sha256 `e89a67b6…c64c8fe` |
 | R1b / R1c LISFLOOD-FP 2801 | `runner-convergence-2801-2026-11-03/rasters/raw10_54h_depth_ft.tif`, `raw5_24h_depth_ft.tif` (EPSG:26914) |
 | R3 DSS-WISE 2801 | `119062_Hmax_ft_upto_final.tif`, sha256 `25fd0d88…58ddc9a2` |
-| R2 ANUGA 2801 | `DWR-2801_ANUGA_max_depth_ft_EPSG5070.tif` (Nick, 2026-11-04; 30 m; its downstream wet areas, 5,334 / 2,117 ac, match the harness report's `hz2210…/anuga_hmax_ft.tif` exactly), sha256 `9779c608…cd88f0c` |
+| R2 ANUGA 2801 | `DWR-2801_ANUGA_max_depth_ft_EPSG5070.tif` (PierreD, 2026-11-04; 30 m; its downstream wet areas, 5,334 / 2,117 ac, match the harness report's `hz2210…/anuga_hmax_ft.tif` exactly), sha256 `9779c608…cd88f0c` |
 | Records | `baseline-2026-11-01/<dam>/<dam>_record.json` |

@@ -391,7 +391,7 @@
   `analysisOfRecord` defaulted `judgmentAsProbable` to `true`, so an imported run with the flag
   unset classed a habitable structure in the ACER judgment zone as High (probable loss of life),
   while `acer.ts`, `engine.ts`, `types.ts` and the desk control all default `false` (Medium by
-  rule, Nick 2026-10-30). Both now default `false`; this lowers such a structure from High to
+  rule, PierreD 2026-10-30). Both now default `false`; this lowers such a structure from High to
   Medium on imported runs with the flag unset. Homes above the high line are unaffected. (audit H22)
 - **Batch resume retries dams whose previous attempt failed.** The resume skip-set was built from
   every id in `batch.jsonl` regardless of status, so a dam whose last run failed (3DEP/911 briefly
@@ -417,7 +417,7 @@
   the local 1 m mosaic, piping. A drawn dam line is never changed. The strip is still straight: it does not follow
   bends past the chord. One more terrain request per auto-derived structure. Tests: `batch.test.ts` (channelAim;
   a DWR-2662-like valley that leaves north and bends east).
-- **New records default to piping** (Nick, 2026-11-05), the failure the Runner and the ND screening use; overtopping
+- **New records default to piping** (PierreD, 2026-11-05), the failure the Runner and the ND screening use; overtopping
   stays one click away on the Breach step. `blankDam()` and every record built from it (NID, DWR, batch).
 - **Building a big inundation layer no longer fails with "The quota has been exceeded."** The desk saved its whole
   state, each dam's built layer included, to localStorage on every edit. A routed terrain flood is a large GeoJSON
@@ -435,7 +435,7 @@
   only the round kept is settled. CSI vs the LISFLOOD baseline (0.1 ft / 1 ft): 2801 0.255/0.192 → 0.331/0.233,
   2865 0.327/0.303 → 0.344/0.350, 3034 0.765/0.714 → 0.840/0.765, 4031 0.362/0.165 → 0.429/0.136 (4031 at 1 ft is
   8 ac of reference). TRACE_VERSION 8. `score-routed.mjs --settle N` (0 = as poured).
-- **The terrain layer has an outline.** A dark line around the flood (Nick picked option 3 of the mock-up): the wet
+- **The terrain layer has an outline.** A dark line around the flood (PierreD picked option 3 of the mock-up): the wet
   cells closed by 30 m (gaps under about 60 m bridged), islands and holes under 5 ac left out, edges smoothed
   (`outline.ts extentOf`). The depth bands stay the exact wet cells and lose their own thin edges. It is drawn on the
   guided-setup, Flood and Results maps, and goes out in the terrain GeoJSON as one more feature (`kind:
@@ -447,7 +447,7 @@
   3DEP at the point, direction from the 3DEP downhill). Results sort as a Runner worklist with a CSV and Open in desk.
   `npm run batch:dams` does the same from the command line, resumable, and reads a local DEM mosaic with `--dem`.
   New bundle `nd_structures.json` (`npm run data:nd-structures`).
-- **DWR Unknown Structures in the batch and the DWR fill.** From Nick's DWR export (not on the map service). Most
+- **DWR Unknown Structures in the batch and the DWR fill.** From PierreD's DWR export (not on the map service). Most
   (3,611 of 3,770) are already DWR Dams records under a new number, or NID dams: their UNK- number is now an alias that
   finds that record (UNK-2400 is DWR-16431). The other 144 are listed as "DWR unknown structure", status Unknown
   (on by default).

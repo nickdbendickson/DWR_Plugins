@@ -1,6 +1,6 @@
-"""v3.12.10 (Nick, DWR-4031): "can we make the inflow point at the dam toe at the lowest
+"""v3.12.10 (PierreD, DWR-4031): "can we make the inflow point at the dam toe at the lowest
 elevation?" The breach inflow is the lowest cell of a band 5 m to H x (downstream slope + 1)
-downstream of the dam line (v3.13.0, Nick: "would do 2"; 3:1, i.e. 4H, when the slope is unknown),
+downstream of the dam line (v3.13.0, PierreD: "would do 2"; 3:1, i.e. 4H, when the slope is unknown),
 along the full line, on the fine (1 m) DEM (terrain.toe_band_inflow). find_inflow_point (with
 the 150 m cap) is the fallback, with a warning, when there is no dam line, no downstream side
 or no valid cell in the band. Synthetic DEMs only."""
@@ -237,7 +237,7 @@ def toe_band_long_line_skips_a_high_pad_near_one_end():
         assert not chk["ok"] and any("upstream side" in p for p in chk["problems"]), chk
     finally:
         terrain.INFLOW_TOE_DROP = old
-    # v3.13.0 (Nick): the band out to H x (3 + 1) = 30.5 m reaches the toe channel as it is
+    # v3.13.0 (PierreD): the band out to H x (3 + 1) = 30.5 m reaches the toe channel as it is
     pt0, why0 = terrain.toe_band_inflow(g, line, EAST, H_M, TOP_M, dam_xy=line[0])
     assert np.hypot(pt0[0] - 23.0, pt0[1] - 10.0) <= 3.0, (pt0, why0)
     assert "widened" not in why0 and "5-30 m" in why0, why0
@@ -321,7 +321,7 @@ def workflow_passes_the_pool_to_the_toe_strip():
 
 @register
 def toe_band_outer_limit_is_height_times_slope_plus_one():
-    # Nick ("would do 2"): outer = H x (downstream slope + 1); 3:1 (4H) when the slope is unknown
+    # PierreD ("would do 2"): outer = H x (downstream slope + 1); 3:1 (4H) when the slope is unknown
     (lo, hi), how, known = terrain.toe_band_for_dam(6.1, None)      # DWR-4031, ~20 ft
     assert known and lo == 5.0 and abs(hi - 24.4) < 1e-9 and "not known, 3:1" in how, how
     (lo, hi), how, known = terrain.toe_band_for_dam(70 * 0.3048, 3.0)  # a 70 ft dam
