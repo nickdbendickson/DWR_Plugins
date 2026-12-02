@@ -727,9 +727,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         inner.addWidget(self.engine_status_label)
         self.limits_label = QLabel(
             "Step 7 caps, unchanged unless you set them in that tool: terrain clip 42,240 ft "
-            "(8 mi) half-width, 120 minutes per dam. The first clip is still the cached terrain, "
-            "or 1,500 m when there is none. A larger first clip would change the flood and is not "
-            "the default.")
+            "(8 mi) half-width, 120 minutes per dam. With no cached terrain the first clip is "
+            "1,500 m up to 5,000 ac-ft, 3,000 m above that, and 6,000 m above 20,000 ac-ft. "
+            "ND00199 stays at 1,500 m. A cached clip is used as it is.")
         self.limits_label.setWordWrap(True)
         self.limits_label.setStyleSheet("color: {};".format(TOKENS["muted"]))
         inner.addWidget(self.limits_label)
