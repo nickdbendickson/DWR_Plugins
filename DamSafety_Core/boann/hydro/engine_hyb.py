@@ -15,7 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 
 G = 9.81
 H_DRY = 1e-4
@@ -23,7 +23,6 @@ ALPHA = 0.5
 THETA = 0.7
 FR_LOW = 0.25
 FR_HIGH = 0.75
-VEL_CAP = 30.0          # hard numerical ceiling (m/s), not a Froude limiter
 VEL_MIN_DEPTH_M = deckio.VEL_MIN_DEPTH_M
 
 
@@ -84,10 +83,14 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     nfile = par.get("manningfile") or par.get("nfile")
     if nfile:
         npth = os.path.join(wd, nfile)
-        if os.path.isfile(npth):
-            n_arr, *_rest, n_nodata = deckio._read_asc(npth, shape=(ny, nx))
-            good = np.isfinite(n_arr) & ~np.isclose(n_arr, n_nodata, rtol=0.0, atol=1e-4)
-            n = np.where(good, n_arr, n)
+        if not os.path.isfile(npth):
+            raise deckio.EngineError(
+                "Manning's n file not found for HYB solver ({})".format(nfile))
+        n_arr, *_rest, n_nodata = deckio._read_asc(npth, shape=(ny, nx))
+        # n <= 0 is not a roughness. ACC replaces it with fpfric.
+        good = (np.isfinite(n_arr) & ~np.isclose(n_arr, n_nodata, rtol=0.0, atol=1e-4)
+                & (n_arr > 0.0))
+        n = np.where(good, n_arr, n)
 
     h = np.zeros((ny, nx), dtype=np.float64)
     start = par.get("startfile") or par.get("start")
@@ -125,18 +128,23 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     free = set()
     bci = par.get("bcifile") or par.get("bci")
     bdy = par.get("bdyfile") or par.get("bdy")
-    if bci and bdy:
+    if bci:
         pts, free = deckio.read_bci(os.path.join(wd, bci))
-        series = deckio.read_bdy(os.path.join(wd, bdy))
+        series = deckio.read_bdy(os.path.join(wd, bdy)) if bdy else {}
         ytop = yll + ny * dy
         for x, y, name in pts:
-            if name not in series:
-                continue
             # ASC row 0 is the north row (same index as builtin_lisflood).
             i = int(np.floor((x - xll) / dx))
             j = int(np.floor((ytop - y) / dy))
-            if 0 <= i < nx and 0 <= j < ny and valid[j, i]:
-                sources.append((j, i, series[name]))
+            if not (0 <= i < nx and 0 <= j < ny):
+                raise deckio.EngineError(
+                    "point source {} ({:.1f}, {:.1f}) is outside the DEM".format(name, x, y))
+            if name not in series:
+                raise deckio.EngineError("the .bdy file has no series '{}'".format(name))
+            if not valid[j, i]:
+                raise deckio.EngineError(
+                    "point source {} ({:.1f}, {:.1f}) is on a nodata cell".format(name, x, y))
+            sources.append((j, i, series[name]))
 
     t = 0.0
     steps = 0
@@ -203,6 +211,14 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
             dt = min(dt, max(next_snap - t, 1e-6))
         if massint > 0:
             dt = min(dt, max(next_mass - t, 1e-6))
+        # A dry domain would otherwise take initial_tstep and dump the inflow into one cell.
+        src_speed = 0.0
+        for j, i, (ts, vals) in sources:
+            qabs = abs(float(np.interp(t, ts, vals)))
+            if qabs > 0.0:
+                src_speed = max(src_speed, qabs / max(float(h[j, i]), H_DRY))
+        if src_speed > 0.0:
+            dt = min(dt, ALPHA * dx / src_speed)
 
         # Default is LISFLOOD's order: the limiter does not see this step's inflow
         # (physicalinflow puts it in before the step, which lowers the source cell).
@@ -265,7 +281,7 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     }
 
 
-def _face_q(q, hf, q_tilde, adv, slope, n_face, qmag, dt):
+def _face_q(q, hf, q_tilde, adv, slope, n_face, qmag, dt, adv_c=0.0):
     """Semi-implicit local-inertial update with optional convective term.
 
     The depth in the pressure term and in friction is capped at MaxHflow (10 m),
@@ -274,10 +290,8 @@ def _face_q(q, hf, q_tilde, adv, slope, n_face, qmag, dt):
     dry = hf <= H_DRY
     hf_m = np.minimum(np.maximum(hf, 0.0), deckio.MAX_HFLOW)
     hf_s = np.maximum(hf_m, H_DRY)
-    denom = 1.0 + G * dt * (n_face ** 2) * qmag / (hf_s ** (7.0 / 3.0))
+    denom = 1.0 + G * dt * (n_face ** 2) * qmag / (hf_s ** (7.0 / 3.0)) + dt * adv_c
     q_new = (q_tilde - dt * (adv + G * hf_m * slope)) / denom
-    hf_cap = np.maximum(hf, H_DRY)
-    q_new = np.clip(q_new, -VEL_CAP * hf_cap, VEL_CAP * hf_cap)
     return np.where(dry, 0.0, q_new)
 
 
@@ -322,13 +336,17 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
     tqx_s = np.vstack((tqx[1:], np.zeros((1, tqx.shape[1]))))
     ax = ax + np.where(v >= 0.0, (tqx - tqx_n) / dy, (tqx_s - tqx) / dy)
     ax = np.where(beta > 0.0, ax, 0.0)
+    # Own share of the upwind derivative is implicit. θ stays at 0.7 so the
+    # de Almeida stabilizer is not removed as Fr rises.
+    c_face = np.where(beta > 0.0, beta * (np.abs(u) / dx + np.abs(v) / dy), 0.0)
+    adv = beta * ax - c_face * qx_c
 
-    theta = THETA + beta * (1.0 - THETA)
+    theta = THETA
     qx_tilde = theta * qx_c + 0.5 * (1.0 - theta) * (qx[:, :-2] + qx[:, 2:])
     slope_x = (eta_r - eta_l) / dx
     n_x = 0.5 * (n[:, :-1] + n[:, 1:])
     qmag_x = np.hypot(qx_c, qy_avg)
-    qx_new = _face_q(qx_c, hf_x, qx_tilde, beta * ax, slope_x, n_x, qmag_x, dt)
+    qx_new = _face_q(qx_c, hf_x, qx_tilde, adv, slope_x, n_x, qmag_x, dt, c_face)
 
     qx_next = np.zeros_like(qx)
     qx_next[:, 1:-1] = qx_new
@@ -356,13 +374,15 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
     tqy_e = np.hstack((tqy[:, 1:], np.zeros((tqy.shape[0], 1))))
     ay = ay + np.where(u >= 0.0, (tqy - tqy_w) / dx, (tqy_e - tqy) / dx)
     ay = np.where(beta > 0.0, ay, 0.0)
+    c_face = np.where(beta > 0.0, beta * (np.abs(v) / dy + np.abs(u) / dx), 0.0)
+    adv = beta * ay - c_face * qy_c
 
-    theta = THETA + beta * (1.0 - THETA)
+    theta = THETA
     qy_tilde = theta * qy_c + 0.5 * (1.0 - theta) * (qy[:-2, :] + qy[2:, :])
     slope_y = (eta_s - eta_n) / dy
     n_y = 0.5 * (n[:-1, :] + n[1:, :])
     qmag_y = np.hypot(qx_avg, qy_c)
-    qy_new = _face_q(qy_c, hf_y, qy_tilde, beta * ay, slope_y, n_y, qmag_y, dt)
+    qy_new = _face_q(qy_c, hf_y, qy_tilde, adv, slope_y, n_y, qmag_y, dt, c_face)
 
     qy_next = np.zeros_like(qy)
     qy_next[1:-1, :] = qy_new
