@@ -1,7 +1,7 @@
 """Boann COP: local-inertial + partial / damped convective inertia.
 
-Sets Params.convective = 1 so mf_face adds a depth-ramped first-order upwind
-convective term.
+Host must set Params.convective = 1 when packing the constant buffer for this solver.
+mf_face then adds a depth-ramped first-order upwind convective term.
 """
 from . import engine as acc_engine
 
