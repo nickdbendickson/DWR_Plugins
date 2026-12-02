@@ -121,6 +121,41 @@ def _no_ground_at_centre(gdal, path, half=1):
         return False
 
 
+def _clip_has_ground(gdal, path):
+    """True only when the clip opens and carries a real elevation in the 3 x 3 cells at its centre (the dam point).
+    A missing, unreadable or all-NoData clip is False, so a failed or empty clip is never cached or reused.
+    0.68.0 (installer test 2026-12-01, iMac): a clip warped from a local DEM whose tiles were on an unmounted drive
+    read as all NoData but still existed, and the next run skipped it as 'already cached'."""
+    try:
+        ds = gdal.Open(path)
+        if ds is None:
+            return False
+        b = ds.GetRasterBand(1)
+        nd = b.GetNoDataValue()
+        a = b.ReadAsArray()
+        ds = None
+        if a is None:
+            return False
+        import numpy as np
+        ny, nx = a.shape[:2]
+        cy, cx = ny // 2, nx // 2
+        a = np.asarray(a[max(0, cy - 1):cy + 2, max(0, cx - 1):cx + 2], dtype=float)
+        good = np.isfinite(a)
+        if nd is not None:
+            good &= a != nd
+        return bool(good.any())
+    except Exception:                                            # noqa
+        return False
+
+
+def no_terrain_hint(use_local):
+    """What usually lies behind 'no terrain for any dam', by terrain source (0.68.0)."""
+    if use_local:
+        return ("the local DEM does not cover the dams, or the drive that holds it is not mounted; "
+                "the preflight check 'Local LiDAR DEM' opens it")
+    return "USGS 3DEP did not answer or has no data there; try again later, or use a local DEM folder"
+
+
 def local_mosaic(tiles, vrt, log=None):
     """One VRT in metres (EPSG:5070 when the tiles' CRSs differ) over a local DEM folder.
 
@@ -268,10 +303,14 @@ class TerrainCache(UnitAlgorithm):
             dam_id = str(f["dam_id"]) if "dam_id" in dams.fields().names() else str(f.id())
             dst = os.path.join(out, f"dam_{dam_id}.tif")
             if os.path.exists(dst):
-                ok += 1
-                skipped += 1
-                feedback.pushInfo("Dam {} of {}: {} already cached".format(i + 1, total, dam_id))
-                continue
+                if _clip_has_ground(gdal, dst):
+                    ok += 1
+                    skipped += 1
+                    feedback.pushInfo("Dam {} of {}: {} already cached".format(i + 1, total, dam_id))
+                    continue
+                os.remove(dst)   # a failed or empty clip from an earlier run: never reuse it
+                feedback.pushInfo("Dam {} of {}: {} had no ground at the dam; fetching it again".format(
+                    i + 1, total, dam_id))
             feedback.pushInfo("Dam {} of {}: {} starting".format(i + 1, total, dam_id))
             feedback.setProgressText("Dam {} of {}: {}".format(i + 1, total, dam_id))
             g = f.geometry(); g.transform(tr); p = g.asPoint()
@@ -300,18 +339,42 @@ class TerrainCache(UnitAlgorithm):
                                 os.remove(dst)          # 0.66.0: a stop is not a failure: the next run asks 3DEP again
                             raise
                         except Exception as e2:                          # noqa
-                            feedback.reportError("dam {}: USGS 3DEP download for the hole failed ({}); "
-                                                 "the local clip is kept".format(dam_id, e2))
+                            # 0.68.0: the local DEM has no ground at the dam and the 3DEP fill failed, so the clip is
+                            # all NoData. Removing it (not keeping it) stops a later step from modelling a hole and
+                            # stops the next run skipping it as 'already cached'.
+                            if os.path.exists(dst):
+                                os.remove(dst)
+                            raise QgsProcessingException(
+                                "the local DEM has no ground at the dam and the USGS 3DEP fill failed ({}). "
+                                "Check the dam point, that the DEM covers it, and that the drive holding the DEM "
+                                "is mounted.".format(e2))
                 else:
                     tiles = terrain.fetch_3dep(ext, cell, os.path.join(out, "_tmp"), f"d{dam_id}",
                                                log=feedback.pushInfo, cancel=feedback.isCanceled)
                     GS.checked(gdal.Warp(dst, tiles, dstNodata=-9999,
                                          creationOptions=["COMPRESS=DEFLATE"]), "mosaicking the 3DEP tiles")
                     for t in tiles: os.remove(t)
+                if not _clip_has_ground(gdal, dst):
+                    # 0.68.0 (iMac, 2026-12-01): a clip with no ground at the dam is not usable terrain; removing it
+                    # fails this dam honestly instead of caching an all-NoData file the chain later blames on step 3.
+                    if os.path.exists(dst):
+                        os.remove(dst)
+                    raise QgsProcessingException(
+                        "the terrain has no ground at the dam. Check the DEM covers the dam, and that the drive "
+                        "holding a local DEM is mounted.")
                 ok += 1
                 feedback.pushInfo("Dam {} of {}: {} written".format(i + 1, total, dam_id))
             except Exception as e:  # keep the batch going
                 fail += 1
-                feedback.reportError("dam {}: {}".format(dam_id, er.plain(e, dam_id, "2")))
+                why = er.plain(e, dam_id, "2")              # 0.68.0: plain() may already name the dam; say it once
+                feedback.reportError(why if why.startswith("dam {}".format(dam_id))
+                                     else "dam {}: {}".format(dam_id, why))
         feedback.pushInfo("terrain cached: {} written or reused, {} skipped, {} failed".format(ok, skipped, fail))
+        if ok == 0 and fail > 0 and not feedback.isCanceled():
+            # 0.68.0: every dam failed to get terrain and nothing was cached. Stop here with the real cause instead of
+            # letting step 3 (stage-storage) and step 5 run on empty folders and report 'curve folder is empty'.
+            # (Not after a Cancel: a stopped download is counted above, and a stop is not a failure.)
+            raise QgsProcessingException(
+                "step 2: no terrain for any of the {} dam(s). The later steps need it, so the chain stops here. "
+                "The errors above say why ({}).".format(fail, no_terrain_hint(use_local)))
         return {self.OUT: out}

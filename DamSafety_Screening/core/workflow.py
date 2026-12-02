@@ -769,6 +769,11 @@ def defaults(step, work, settings):
         put("CELL", float(S["grid_m"] if S.get("grid_m") is not None else 10.0))
         put("SIMH", float(S.get("simh") if S.get("simh") is not None else 4.0))
         put("SIMMAX", float(S.get("simmax") if S.get("simmax") is not None else 12.0))
+        # 0.68.0 (installer test 2026-11-30, Absaraka on a Mac): the chain never passed the terrain-clip reach limit,
+        # so step 7 was stuck at run_breach_sim's 8 mi default and the flood was cut off there. Pass it when set.
+        _rmax = reach_limit_ft(S)
+        if _rmax is not None:
+            put("RMAX_FT", _rmax)
         put("STREAMS", src("streams"))
         put("DAMLINES", damlines())
         put("PROTECT", src("finder_dams"))
@@ -995,6 +1000,26 @@ def dam_choices(work, settings, read_rows):
 
 # ------------------------------------------------------- the settings file --
 PLUGIN_KEY = "ndscreen"
+
+
+def reach_limit_ft(settings):
+    """Tool 7's largest terrain clip half-width (RMAX_FT) from the settings, or None for the tool's own default
+    (42,240 ft = 8 mi). 0.68.0: keys 'rmax_ft' (feet, wins) or 'rmax_mi' (miles), given in a settings JSON (the
+    desk writes one); a value that is not a positive, finite number counts as not set, and a value under the
+    tool's 1,500 ft minimum is raised to it."""
+    S = settings or {}
+    for key, per in (("rmax_ft", 1.0), ("rmax_mi", 5280.0)):
+        v = S.get(key)
+        if v is None or v == "" or isinstance(v, bool):
+            continue
+        try:
+            ft = float(v) * per
+        except (TypeError, ValueError):
+            continue
+        if ft != ft or ft in (float("inf"), float("-inf")) or ft <= 0:
+            continue
+        return max(ft, 1500.0)
+    return None
 
 
 def window_settings_from(sf):

@@ -65,7 +65,16 @@ assert t["USGS 3DEP service"]["status"] == pf.FAIL and "local DEM" in t["USGS 3D
 S2 = dict(S, terrain_source=1, local_dem=os.path.join(W, "lidar"))
 os.makedirs(S2["local_dem"])
 assert by_title(pf.run_checks(W, S2, env=Net()))["Local LiDAR DEM"]["status"] == pf.FAIL
-open(os.path.join(S2["local_dem"], "tile_1.tif"), "w").close()
+# 0.68.0: the check opens the DEM with GDAL instead of counting files. A real, openable tile -> OK; an empty file
+# that GDAL cannot open -> FAIL. (The .vrt-with-missing-source case relies on real GDAL's GetFileList and is covered
+# by test_dem_reachable.py, not the mock, which cannot represent a missing source.)
+from osgeo import gdal  # noqa: E402
+import numpy as _np  # noqa: E402
+tile = os.path.join(S2["local_dem"], "tile_1.tif")
+_d = gdal.GetDriverByName("GTiff").Create(tile, 4, 4, 1, gdal.GDT_Float32)
+_d.GetRasterBand(1).WriteArray(_np.full((4, 4), 100.0))
+_d.FlushCache()
+_d = None
 assert by_title(pf.run_checks(W, S2, env=Net()))["Local LiDAR DEM"]["status"] == pf.OK
 
 # ---- LISFLOOD chosen without an executable -> FAIL; with -> OK; too many workers -> WARN
