@@ -3,6 +3,8 @@
 
     python3 ndbreach_cli.py template > config.json     a starting configuration
     python3 ndbreach_cli.py check                      find and test LISFLOOD-FP and ANUGA
+    python3 ndbreach_cli.py preflight config.json      the solve gate, before any flood
+    python3 ndbreach_cli.py preflight config.json --json
     python3 ndbreach_cli.py hydrograph config.json     breach hydrograph only
     python3 ndbreach_cli.py estimate config.json       time a test flood, estimate the run
     python3 ndbreach_cli.py run config.json            one dam, the same outputs as in QGIS
@@ -215,6 +217,10 @@ MODEL_KEYS = {
     "reservoir_water": ("reservoir_water", ("path",)),
     "max_iterations": ("max_iterations", ("int", 1, None)),
     "sim_time_hr": ("sim_time_hr", ("num", 0.0, None)),
+    # 3.122.0 (D48): the dialog's "Longest simulated time" (DURATION_MAX_HR). 0 or null = the
+    # built-in cap (workflow.MAX_SIM_S, 336 h). Left out of a config = the dialog's 96 h
+    # (see build_settings). The dialog's first domain is 4 mi; left out, that is used too.
+    "sim_max_hr": ("sim_max_hr", ("num", 0.0, None)),
     "threads": ("threads", ("int", 0, None)),
     "lisflood_exe": ("lisflood_exe", ("path",)),
     "anuga_python": ("anuga_python", ("path",)),
@@ -552,15 +558,19 @@ TEMPLATE = {
                  "max_total_wall_s: wall-clock limit of one LISFLOOD-FP run / budget of the "
                  "whole domain-growth loop, in seconds (0 = automatic: 6 x the run-time "
                  "estimate when lisflood_rate - the cell-seconds per second `estimate` "
-                 "measures - is given, else 24 h; the budget is max_iterations x that).",
+                 "measures - is given, else 24 h; the budget is max_iterations x that). "
+                 "initial_length_mi: first domain downstream length (mi); the dialog starts at "
+                 "4, and so does a config that leaves this out. sim_max_hr: longest simulated "
+                 "time (hr) while the flood is still spreading; the dialog starts at 96, and so "
+                 "does a config that leaves this out. 0 or null keeps the built-in 336 h cap.",
         "tier": "lisflood", "cell_size_m": 10.0, "arrival_depth_ft": 0.1,
         "edge_tolerance_ft": 1.0, "outflow_extend_pct": workflow.OUTFLOW_WARN_PCT,
-        "initial_length_mi": 5.0, "half_width_mi": 1.0,
+        "initial_length_mi": 4.0, "half_width_mi": 1.0,
         "expand_step_mi": 3.0, "max_extent_mi": 20.0, "qa_maps": "inflow+depth",
         "qa_basemap": "auto", "qa_basemap_labels": True, "reservoir_carve": "off",
         "reservoir_bed": "bowl", "reservoir_water": None,
         "write_peak_dv": False, "breach_in_terrain": False,
-        "max_iterations": 6, "sim_time_hr": None,
+        "max_iterations": 6, "sim_time_hr": None, "sim_max_hr": 96.0,
         "threads": 0, "lisflood_exe": None, "anuga_python": None,
         "anuga_fine_area_m2": 100.0, "anuga_coarse_area_m2": 1000.0,
         "anuga_near_field_mi": 1.0, "anuga_buffer_m": 500.0,
@@ -1206,6 +1216,8 @@ def build_settings(cfg, opts, need_models=True):
                 continue                                   # resolved by find_models
             if key == "sim_time_hr" and not v:
                 v = None                                   # 0 = automatic, as in QGIS
+            if key == "sim_max_hr" and not v:
+                v = None                                   # 0 / null = the built-in 336 h cap
             if key == "arrival_contours_hr":
                 v = tuple(v)
             if key == "sgc_curve":                         # 3.26.0: a, b, c, f
@@ -1225,6 +1237,14 @@ def build_settings(cfg, opts, need_models=True):
             if not hasattr(st, attr):
                 raise CliError("this version of the plugin has no run setting '{}'".format(attr))
             setattr(st, attr, v)
+    # D48: a config that does not name these uses the dialog, not RunSettings (5 mi and a
+    # 336 h cap). QGIS always sends LENGTH_MI and DURATION_MAX_HR, so this is the CLI only.
+    # A config that sets the key, including initial_length_mi 5, is left as written.
+    model = cfg.section("model")
+    if "initial_length_mi" not in model:
+        st.initial_length_mi = 4.0
+    if "sim_max_hr" not in model:
+        st.sim_max_hr = 96.0
     st.manning_n = cfg.get("manning", "n", st.manning_n)
     try:                                   # 3.15.0: where USGS 3DEP 1 m tiles are cached
         st.crest_burn_data_folder = importlib.import_module(
@@ -1544,7 +1564,9 @@ def prepare(cfg, opts, row=None, cache=None, layers=None, need_models=True, scen
             notes.append("Sunny day starts {:.2f} ft below the top of dam ({}), not at the top "
                          "of dam (ND 5.1.1).".format(dam.start_below_top_ft,
                                                      brmod.START_POOL_TEXT[kind]))
-    return Prepared(dam, st, setup, dam_xy, inflow_xy, folder, notes)
+    prepared = Prepared(dam, st, setup, dam_xy, inflow_xy, folder, notes)
+    prepared.dem_xy = (float(pt[0]), float(pt[1]))   # the point in the DEM file's CRS
+    return prepared
 
 
 # --------------------------------------------------------------------------------------
@@ -1594,6 +1616,127 @@ def _flag_of(d, row=None):
     return None
 
 
+def _structure_points(structures):
+    """Every vertex of the culvert / bridge lines as (x, y). Same as
+    algorithms.structure_points; algorithms imports QGIS, so the CLI does not."""
+    pts = []
+    for s in ([] if structures is None else structures):
+        line = getattr(s, "line", None)
+        for p in ([] if line is None else line):
+            pts.append((float(p[0]), float(p[1])))
+    return pts
+
+
+def _probe_top_ft(terrain, dam_xy):
+    """The rundam gate's fill when the top of dam is empty: highest DEM point within 30 m.
+    Returned, not written onto the dam. run_dam fills a missing top itself (98th percentile);
+    writing the gate's value first would change that CLI result."""
+    try:
+        local = terrain.read((dam_xy[0] - 40, dam_xy[1] - 40,
+                              dam_xy[0] + 40, dam_xy[1] + 40), 10.0)
+        zz = local.masked()
+        xx, yy = np.meshgrid(local.x_centers(), local.y_centers())
+        sel = (np.hypot(xx - dam_xy[0], yy - dam_xy[1]) <= 30.0) & np.isfinite(zz)
+        if sel.any():
+            return float(np.nanmax(zz[sel])) / FT
+    except Exception:                                      # noqa: BLE001 - the gate says why
+        return None
+    return None
+
+
+def preflight_checks(p):
+    """The rundam solve gate (algorithms.RunDamAlgorithm.processAlgorithm), without QGIS.
+
+    Same checks: the DEM covers the dam, the hydrograph has a peak and a volume, the flood
+    program starts (a .py engine is not smoked), and structure points that were kept fall in
+    the study box. A failure stops the run. Nothing here is written onto the dam: a missing
+    top of dam is filled only on a copy, and the dam-point check is not run (run_dam does
+    that, and an earlier result in its cache would be reused)."""
+    import copy
+    sg = importlib.import_module(PKG + ".core.solve_gate")
+    dam, st = p.dam, p.st
+    xy = (float(p.dam_xy[0]), float(p.dam_xy[1]))
+    gate = []
+    files = getattr(st, "input_files", None) or {}
+    dem_path = files.get("DEM") if isinstance(files, dict) else None
+    dem_xy = getattr(p, "dem_xy", None) or xy
+    if dem_path and os.path.isfile(dem_path):
+        hit = sg.dem_covers_files([dem_path], dem_xy)
+        # An ESRI ASCII grid carries no CRS. raster_info then fails "no CRS", but the CLI
+        # has already opened that grid and refused a point outside it (check_in_dem). A
+        # GeoTIFF with no CRS never gets here: open_dem rejects it. Do not stop a run the
+        # ASCII reader accepts.
+        if (hit["status"] == "fail" and hit.get("title") == "One CRS"
+                and "no CRS" in (hit.get("detail") or "")):
+            bounds = getattr(p.setup, "dem_bounds", None)
+            if bounds and len(bounds) == 4:
+                xmin, ymin, xmax, ymax = bounds
+                x, y = dem_xy
+                if xmin <= x <= xmax and ymin <= y <= ymax:
+                    hit = sg.check(
+                        "ok", "DEM covers the dam",
+                        "the dam is inside the terrain the CLI opened (the file has no CRS tag)")
+        gate.append(hit)
+    else:
+        gate.append(sg.check("fail", "DEM covers the dam", "no DEM file",
+                             "Choose the terrain raster."))
+    try:
+        probe = dam
+        if getattr(dam, "top_of_dam_ft", None) is None:
+            probe = copy.copy(dam)
+            filled = _probe_top_ft(p.setup.terrain, xy)
+            if filled is not None:
+                probe.top_of_dam_ft = filled
+                probe._top_from_dem = True
+        if st.scenario in workflow.FLOOD_SCENARIOS:
+            hy, _nb, _fr = workflow._flood_hydrographs(probe, st, [])
+        else:
+            hy = brmod.make_hydrograph(probe, st.breach_method, st.overrides,
+                                       st.user_hydrograph)
+        if hy is None:
+            stats = sg.check("fail", "Hydrograph", "the flood does not cause a breach",
+                             "Check the inflow and the failure trigger.")
+        else:
+            stats = sg.hydro_stats(list(hy.t_s), list(hy.q_cms))
+        gate.append(stats)
+    except brmod.BreachInputError as e:
+        gate.append(sg.check("fail", "Hydrograph", str(e),
+                             "Check storage, height, and the breach parameters."))
+    if st.lisflood_exe:
+        gate.append(sg.lisflood_smoke(st.lisflood_exe, os.path.join(p.folder, "_smoke")))
+    cap = float(st.max_extent_mi) * 1609.344
+    box = (xy[0] - cap, xy[1] - cap, xy[0] + cap, xy[1] + cap)
+    pts = _structure_points(getattr(st, "structures", None))
+    if pts:
+        gate.append(sg.structures_in_extent(pts, box))
+    return gate
+
+
+def _preflight_fail_text(checks):
+    fails = [c for c in checks if c.get("status") == "fail"]
+    if not fails:
+        return ""
+    lines = ["{}: {}".format(c["title"], c["detail"]) for c in fails]
+    return "Preflight failed before the solve. " + " | ".join(lines)
+
+
+def apply_preflight(p, as_json=False):
+    """Print the gate and return 1 when a check failed, else 0. Does not start a flood.
+    --json writes one object to stdout and nothing else there."""
+    checks = preflight_checks(p)
+    failed = _preflight_fail_text(checks)
+    if as_json:
+        sys.stdout.write(json.dumps({"ok": not failed, "checks": checks}) + "\n")
+        sys.stdout.flush()
+    else:
+        for item in checks:
+            say("{} {}: {}".format(item["status"].upper(), item["title"], item["detail"]))
+    if failed:
+        sys.stderr.write("ndbreach: {}\n".format(failed))
+        return 1
+    return 0
+
+
 def cmd_run(args):
     cfg = load_config(args.config)
     if args.output:
@@ -1617,6 +1760,9 @@ def cmd_run(args):
         p.dam.dam_id, p.st.lisflood_exe,
         " + ANUGA" if p.st.tier == workflow.TIER_BOTH else "", p.st.scenario,
         p.st.cell_size_m, p.folder))
+    stopped = apply_preflight(p)
+    if stopped:
+        return stopped
     pr = Progress()
     t0 = time.time()
     try:
@@ -1743,6 +1889,21 @@ def cmd_estimate(args):
         "model.lisflood_rate to this for an automatic wall-clock limit of {:g} x the "
         "estimate).".format(rate, lfmod.WALL_ESTIMATE_FACTOR))
     return 0
+
+
+def cmd_preflight(args):
+    """D46: the same solve gate `run` uses, and no flood. --json is one object on stdout."""
+    cfg = load_config(args.config)
+    if getattr(args, "output", ""):
+        cfg.data["output"]["folder"] = os.path.abspath(args.output)
+    try:
+        p = prepare(cfg, args)
+    except brmod.BreachInputError as e:
+        raise CliError(str(e))
+    for n in p.notes:
+        if not args.json:
+            say(n)
+    return apply_preflight(p, as_json=bool(args.json))
 
 
 def cmd_check(args):
@@ -2377,6 +2538,15 @@ def build_parser():
     datum(p)
     models(p)
     p.set_defaults(func=cmd_run)
+    p = sub.add_parser("preflight", help="the solve gate on one dam, before any flood "
+                       "(same checks `run` uses)")
+    p.add_argument("config")
+    p.add_argument("--json", action="store_true",
+                   help="write one JSON object to stdout: ok, and each check")
+    p.add_argument("--output", default="", help="output folder (overrides the configuration)")
+    datum(p)
+    models(p)
+    p.set_defaults(func=cmd_preflight)
     p = sub.add_parser("hydrograph", help="breach hydrograph only (no DEM needed)")
     p.add_argument("config")
     p.add_argument("-o", "--output-file", default="", help="hydrograph CSV to write")
