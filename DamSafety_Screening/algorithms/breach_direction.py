@@ -146,7 +146,7 @@ class BreachDirection(UnitAlgorithm):
         stats = {"line": 0, "fallback": 0, "none": 0, "low": 0, "by_id": 0, "mid": 0}
 
         # index dam lines by structure id once (about 10k lines; cheap).
-        # 0.67.0: the same key as the Runner (a DWR number or PREFIX-8HEX), and find_id /
+        # 0.70.0: the same key as the Runner (a DWR number or PREFIX-8HEX), and find_id /
         # finder_id as well as the chosen field, so a Finder line is not dropped.
         by_id = {}
         line_names = lines.fields().names()

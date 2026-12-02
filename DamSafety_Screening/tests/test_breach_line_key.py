@@ -1,4 +1,4 @@
-"""0.67.0: tool 4's structure key is the Runner's sid_key, including a Finder id.
+"""0.70.0: tool 4's structure key is the Runner's sid_key, including a Finder id.
 
 No QGIS. Run from the repo root:
     python3 DamSafety_Screening/tests/test_breach_line_key.py
