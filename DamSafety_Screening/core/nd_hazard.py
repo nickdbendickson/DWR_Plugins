@@ -123,7 +123,7 @@ def _load_nodata_sample():
 
 NDS = _load_nodata_sample()
 
-MODULE_VERSION = "1.4.2"
+MODULE_VERSION = "1.4.3"
 POLICY = "North Dakota Dam Safety Standards Policy REG_05.2026, Sections 5.2 and 5.3"
 CHART_REFERENCE = ("Reclamation (1988), ACER Technical Memorandum No. 11, Downstream Hazard "
                    "Classification Guidelines: Fig. 2 houses built on foundations (ND Fig. 5.1), "
@@ -574,13 +574,20 @@ def mobile_from_text(text):
         bool(re.search(r"(?<![a-z0-9])res2(?![0-9])", t))
 
 
-_INTERSTATE = re.compile(r"^\s*(interstate|i|ih)\s*[-\s]?\s*\d+", re.I)
+# Hazard linear._RE_INTERSTATE: a route number is required, and the name may sit after
+# other words ("BUS Interstate 94"). A street that only contains the word ("Interstate Ave",
+# "N Interstate Avenue") is not a route. The TIGER route type "I" is still an interstate, and
+# so is a class field whose whole value is the word Interstate (the ND hazard tool).
+_INTERSTATE = re.compile(r"\b(?:i|ih|interstate)\s*-?\s*\d+", re.I)
+_INTERSTATE_CLASS = re.compile(r"interstate\Z", re.I)
 
 
 def interstate_from_text(text):
-    """'Interstate 94', 'I-94', 'I 94', 'I94', 'IH-29', or the TIGER route type 'I'."""
+    """'Interstate 94', 'I-94', 'I 94', 'I94', 'IH-29', 'BUS Interstate 94', the TIGER
+    route type 'I', or a class field that is only the word Interstate. Not a local street
+    named Interstate."""
     t = str(text or "").strip()
-    return t.upper() == "I" or "interstate" in t.lower() or bool(_INTERSTATE.match(t))
+    return t.upper() == "I" or bool(_INTERSTATE_CLASS.match(t)) or bool(_INTERSTATE.search(t))
 
 
 # 1.2.0: US / State highways, REG_05.2026 5.2.1.2(b) (p. 23): "U.S. Highways, State Highways,

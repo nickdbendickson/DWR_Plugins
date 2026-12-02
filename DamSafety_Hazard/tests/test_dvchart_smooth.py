@@ -147,7 +147,7 @@ for plugin in ("DamSafety_Runner", "DamSafety_Screening"):
     spec = importlib.util.spec_from_file_location("_t_nd_hazard_" + plugin, path)
     nh = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(nh)
-    check("{}: nd_hazard 1.4.2".format(plugin), nh.MODULE_VERSION == "1.4.2", nh.MODULE_VERSION)
+    check("{}: nd_hazard 1.4.3".format(plugin), nh.MODULE_VERSION == "1.4.3", nh.MODULE_VERSION)
     cs = nh.load_charts()
     ch = cs.chart(False)
     j, h = nh._drawn_zones(ch)

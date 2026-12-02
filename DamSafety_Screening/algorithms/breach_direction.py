@@ -40,7 +40,8 @@ class BreachDirection(UnitAlgorithm):
     def createInstance(self): return BreachDirection()
 
     def shortHelpString(self):
-        return ("Matches each dam to its DWR dam line (by DWR structure ID first, then by "
+        return ("Matches each dam to its dam line (by structure id first: a DWR number or a "
+                "Finder id such as FIND-3BCA9743, including find_id / finder_id, then by "
                 "distance and name), works out which side is downstream "
                 "(away from the reservoir; terrain is the cross-check), and places the breach "
                 "where the ground at the downstream toe is lowest, i.e. where the embankment "
@@ -144,17 +145,24 @@ class BreachDirection(UnitAlgorithm):
         total = dams.featureCount() or 1
         stats = {"line": 0, "fallback": 0, "none": 0, "low": 0, "by_id": 0, "mid": 0}
 
-        # index dam lines by structure ID once (about 10k lines; cheap)
+        # index dam lines by structure id once (about 10k lines; cheap).
+        # 0.70.0: the same key as the Runner (a DWR number or PREFIX-8HEX), and find_id /
+        # finder_id as well as the chosen field, so a Finder line is not dropped.
         by_id = {}
-        if lid and lid in lines.fields().names():
+        line_names = lines.fields().names()
+        id_fields = bd.id_fields_present(line_names, lid)
+        if id_fields:
             for lf_ in lines.getFeatures():
-                try:
-                    k = int(lf_[lid])
-                except (TypeError, ValueError):
-                    continue
-                by_id.setdefault(k, []).append(lf_)
+                vals = []
+                for n in id_fields:
+                    try:
+                        vals.append(lf_[n])
+                    except Exception:                    # noqa: BLE001 - a missing value is no id
+                        vals.append(None)
+                for k in bd.line_structure_keys(vals):
+                    by_id.setdefault(k, []).append(lf_)
             feedback.pushInfo(f"indexed {sum(len(v) for v in by_id.values())} dam lines "
-                              f"by {lid} ({len(by_id)} structures)")
+                              f"by {', '.join(id_fields)} ({len(by_id)} structures)")
 
         for i, f in enumerate(dams.getFeatures()):
             if feedback.isCanceled(): break
@@ -167,13 +175,8 @@ class BreachDirection(UnitAlgorithm):
 
             # --- matching dam line(s) ------------------------------------
             cands, named, by_id_used = [], [], False
-            sid = None
-            if dam_id.startswith("DWR-"):
-                try:
-                    sid = int(dam_id[4:])
-                except ValueError:
-                    sid = None
-            if sid is not None and sid in by_id:
+            sid = bd.structure_key(dam_id)
+            if sid and sid in by_id:
                 for lf_ in by_id[sid]:
                     lg = lf_.geometry(); lg.transform(l2a)
                     cands.append((lg.distance(g), lf_.id(), lg, None))
