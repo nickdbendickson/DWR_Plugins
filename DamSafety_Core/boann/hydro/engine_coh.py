@@ -1,7 +1,7 @@
 """Boann COH: hybrid adaptive-θ + damped convective.
 
-The shared engine checks the solver key and sets Params.hybrid = 1 for 'coh'.
-mf_face then applies both the Sridharan adaptive θ and the damped convective term.
+When this solver is selected the shared packing path in engine.py must set
+Params.hybrid = 1. mf_face then applies both the Sridharan adaptive θ and the damped convective term.
 """
 from . import engine as acc_engine
 
