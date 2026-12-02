@@ -142,6 +142,14 @@ def units_note():
             "acres, volumes in acre-feet.")
 
 
+def file_label_text(path, n_changed):
+    """The settings-window line. No file yet says so, instead of a blank name."""
+    if path:
+        return "{} ({} changed)".format(os.path.basename(path), n_changed)
+    return ("No settings file yet. The tools use their built-in starting values. "
+            "New writes a file you can edit. ({} changed)".format(n_changed))
+
+
 class SettingsGrid(QWidget):
     """The grid. `catalog` = [damsuite.settings.Setting] of this plugin's tools (in tab order),
     `settings` = the damsuite.settings.Settings object edited in place. `on_change(settings)` is
@@ -339,8 +347,7 @@ class SettingsGrid(QWidget):
     def _update_file_label(self):
         n = len(self.settings.changed(self.catalog))
         path = self.settings.path or ""
-        self.file_label.setText(("{} ".format(os.path.basename(path)) if path else "no settings file ") +
-                                "({} changed)".format(n))
+        self.file_label.setText(file_label_text(path, n))
 
     # ------------------------------------------------------------------ edits --
     def _setting_of(self, item):

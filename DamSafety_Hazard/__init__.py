@@ -22,5 +22,29 @@ _install_transform_guard()
 
 def classFactory(iface):
     """QGIS plugin entry point."""
-    from .plugin import NDdamHazardHelperPlugin
-    return NDdamHazardHelperPlugin(iface)
+    try:
+        # The plugin module itself imports without Core. Ask for Core first, or a missing
+        # Core is swallowed later and the menu still appears.
+        import DamSafety_Core.damsuite  # noqa: F401
+        from .plugin import NDdamHazardHelperPlugin
+        return NDdamHazardHelperPlugin(iface)
+    except ImportError as exc:
+        text = str(exc)
+        if "damsuite" in text or "DamSafety_Core" in text or "tm11_curves" in text:
+            return _MissingCore(iface)
+        raise
+
+
+class _MissingCore(object):
+    def __init__(self, iface):
+        self.iface = iface
+
+    def initGui(self):
+        try:
+            self.iface.messageBar().pushCritical(
+                "Dam safety", "Install DamSafety Core first, then restart QGIS.")
+        except Exception:
+            pass
+
+    def unload(self):
+        pass
