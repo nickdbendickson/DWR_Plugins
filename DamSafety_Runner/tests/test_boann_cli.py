@@ -128,7 +128,7 @@ def boann_cli_solver_words_and_sgc_guard():
     for word, key in (("gpu", "acc"), ("GPU-FV", "fv"), ("gpu-fv2", "fv2"), ("gpu-dg2", "dg2"),
                       ("gpu-sgc", "sgc"), ("gpu-subfv", "subfv"), ("gpu-subli", "subli"),
                       ("gpu-coa", "coa"), ("gpu-coc", "coc"), ("gpu-coh", "coh"),
-                      ("shock", "fv")):
+                      ("gpu-nit", "nit"), ("shock", "fv")):
         assert cli.solver_key(word) == key, (word, cli.solver_key(word))
     try:
         cli.solver_key("lisflood")
