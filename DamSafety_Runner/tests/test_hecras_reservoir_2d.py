@@ -274,3 +274,153 @@ def hecras_res2d_bed_carved_to_the_curve_where_the_dem_holds_less():
             info["reservoir"]["pool_volume_acft"]
     finally:
         shutil.rmtree(d)
+
+
+# --- 3.120.0 (Soukup run4 on 3.116.0, 2026-12-01: HEC-RAS's initial fill of the pool ran round
+# a 220 ft dam connection through the spillway saddle and put 10,446 acre-ft in the valley below
+# the dam at 0:00; a lake arm bending round past the dam point was left out; the 2D area was cut
+# to 1,900 of run3's 12,600 acres) -------------------------------------------------------------
+
+def _run_ground(d, extra, **kw):
+    """test_hecras_p0's synthetic run with its ground changed by extra(X, Y, z)."""
+    old = p0._ground
+
+    def ground(X, Y, hill=True):
+        return extra(X, Y, old(X, Y, hill=hill))
+    p0._ground = ground
+    try:
+        return p0._run(d, **kw)
+    finally:
+        p0._ground = old
+
+
+def _to_model(info, pts):
+    from osgeo import osr
+    a, b = osr.SpatialReference(), osr.SpatialReference()
+    a.ImportFromEPSG(26914)
+    b.ImportFromWkt(info["model_wkt"])
+    for s_ in (a, b):
+        s_.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    t = osr.CoordinateTransformation(a, b)
+    return np.array([t.TransformPoint(float(x), float(y))[:2] for x, y in pts])
+
+
+def _spill_and_arm(X, Y, z):
+    """A spillway channel at 308 m (the top of dam is 310 m) round the east abutment: in from
+    the pool at y = Y0 + 100, down past the dam's line at x = X0 + 700..740, back to the valley
+    at y = Y0 - 300; and a lake arm at 304 m off the pool to the west that bends round south
+    past the dam's line at x = X0 - 900 (walled off from the valley by high ground)."""
+    X0, Y0 = p0.X0, p0.Y0
+    spill = ((((np.abs(Y - (Y0 + 100)) <= 20) | (np.abs(Y - (Y0 - 300)) <= 20)) &
+              (X >= X0 + 300) & (X <= X0 + 740)) |
+             ((X >= X0 + 700) & (X <= X0 + 740) & (Y <= Y0 + 120) & (Y >= Y0 - 320)))
+    arm = (((np.abs(Y - (Y0 + 150)) <= 30) & (X <= X0 - 300) & (X >= X0 - 930)) |
+           ((np.abs(X - (X0 - 900)) <= 30) & (Y <= Y0 + 180) & (Y >= Y0 - 200)))
+    z = np.where(spill, np.minimum(z, 308.0), z)
+    return np.where(arm, np.minimum(z, 304.0), z)
+
+
+@test
+def hecras_res2d_dam_line_sealed_past_a_spillway_channel_lake_arm_kept():
+    if p0._skip():
+        return
+    d = tempfile.mkdtemp()
+    try:
+        _run_ground(d, _spill_and_arm)
+        r = _build(d)
+        m, info = r["model"], r["info"]
+        res = info["reservoir"]
+        assert m.reservoir_mode == "2d" and res["used"] == "2d", res
+        seal = res["seal"]
+        assert seal["level_is"] == "the top of dam" and seal["high_ground"] == [True, True]
+        assert seal["tries"] >= 2, seal          # the first stop leaked round the abutment
+        # the connection runs on past the spillway channel to the east, not past the lake arm
+        # to the west
+        cl = np.asarray(m.conn_line)
+        ch = _to_model(info, [(p0.X0 + 740.0, p0.Y0), (p0.X0 - 870.0, p0.Y0)])
+        assert cl[:, 0].max() > ch[0, 0] and cl[:, 0].min() > ch[1, 0], (cl[[0, -1]], ch)
+        assert seal["connection"] > seal["dam_line"] + 2 * 400.0 / 0.3048, seal
+        # the dam's weir is at or above the top of dam everywhere but the breach (no spillway
+        # notch given), so the pool starts held behind it
+        assert min(z for _, z in m.weir) >= m.initial_wse - 0.01, m.weir
+        # the lake arm (south of the dam's line) is in the reservoir outline and the 2D area
+        arm = _to_model(info, [(p0.X0 - 900.0, p0.Y0 - 150.0)])
+        assert hbl.inside(arm[:, 0], arm[:, 1], np.asarray(m.reservoir)).all()
+        assert hbl.inside(arm[:, 0], arm[:, 1], np.asarray(m.perimeter)).all()
+        # the 2D area is not cut at the dam: the valley below it and the pool are one area,
+        # the dam line inside it
+        per = np.asarray(m.perimeter)
+        assert hbl.inside(cl[:, 0], cl[:, 1], per).all()
+        below = _to_model(info, [(p0.X0, p0.Y0 - 3000.0)])
+        assert hbl.inside(below[:, 0], below[:, 1], per).all()
+        assert any(n.startswith("Dam connection (reservoir in the 2D area): run on")
+                   for n in r["notes"]), r["notes"]
+        assert not any("CHECK THE DAM CONNECTION" in n for n in r["notes"])
+    finally:
+        shutil.rmtree(d)
+
+
+@test
+def hecras_res2d_pool_round_the_dam_falls_back_to_the_storage_area():
+    if p0._skip():
+        return
+    d = tempfile.mkdtemp()
+    try:
+        # low ground (305 m, the top of dam is 310 m) east of the dam from the pool to the
+        # valley: no high ground for the dam line to reach, so the pool would fill the valley
+        X0, Y0 = p0.X0, p0.Y0
+        _run_ground(d, lambda X, Y, z: np.where(
+            (X >= X0 + 260) & (X <= X0 + 2500) & (np.abs(Y - Y0) <= 400), np.minimum(z, 305.0),
+            z))
+        r = _build(d)
+        m, res = r["model"], r["info"]["reservoir"]
+        assert m.reservoir_mode == "storage_area" and not m.ic_points, res
+        assert res["asked"] == "2d" and res["used"] == "storage_area", res
+        assert "reaches the valley below the dam round the dam connection" in res["why"], res
+        assert any(n.startswith("WARNING: Reservoir: a storage area (SA/2D dam connection), "
+                                "because the reservoir could not be held in the 2D area")
+                   for n in r["notes"]), r["notes"]
+        g = _lines(r["paths"]["g01"], "Connection Up SA=")
+        assert g == ["Connection Up SA=" + hm.name16(hm.SA_NAME)], g
+        assert not os.path.exists(os.path.join(d, "model", "GIS", "Reservoir carve depth.tif"))
+    finally:
+        shutil.rmtree(d)
+
+
+@test
+def hecras_res2d_seal_helpers():
+    # the ground along each end: high from 100, a dip at 200..240, high again
+    z = np.full((10, 150), 300.0)
+    xs = (np.arange(150) + 0.5) * 10.0
+    for j, x in enumerate(xs):
+        if 600 <= x <= 1000 or x >= 1040 or x <= 400:
+            z[:, j] = 312.0
+    line = np.array([(500.0, 50.0), (560.0, 50.0)])
+    ends = hm.seal_stops(line, z, 0.0, 100.0, 10.0, 310.0, 30.0, 700.0, np.array([1.0, 0.0]))
+    (t0, s0), (t1, s1) = ends
+    assert np.allclose(t0, [-1.0, 0.0]) and np.allclose(t1, [1.0, 0.0])
+    # west: high ground from x 400 (100 past the start), held 30
+    assert s0 and abs(s0[0] - 130.0) <= 10.0, s0
+    # east: high from 600 (40 past the end), then past the dip at 1000..1040
+    assert len(s1) == 2 and abs(s1[0] - 70.0) <= 10.0 and abs(s1[1] - 510.0) <= 10.0, s1
+    # a line whose ends are on the high ground already (given back as built) stops there
+    on = hm.seal_stops(np.array([(620.0, 50.0), (900.0, 50.0)]), z, 0.0, 100.0, 10.0, 310.0,
+                       30.0, 700.0, np.array([1.0, 0.0]))
+    assert on[0][1][0] == 0.0 and on[1][1][0] == 0.0, on
+    assert abs(on[0][1][1] - 250.0) <= 10.0 and abs(on[1][1][1] - 170.0) <= 10.0, on
+    ext = hm.extend_line(line, t0, s0[0], t1, s1[1])
+    assert len(ext) == 4 and abs(ext[0, 0] - (500.0 - s0[0])) < 1e-9
+    assert abs(ext[-1, 0] - (560.0 + s1[1])) < 1e-9
+    w = hm.wall_mask(z.shape, 0.0, 100.0, 10.0, ext, 7.5)
+    assert w[5, 60] and w[5, 40] and not w[0, 60] and not w[5, 30]
+    # the pool fill stops at the wall
+    zc = np.full((20, 20), 300.0)
+    region = np.ones_like(zc, bool)
+    seed = np.zeros_like(zc, bool)
+    seed[2, 10] = True
+    wall = np.array([(-10.0, 100.0), (210.0, 100.0)])          # across the whole grid
+    f = hm.pool_fill(zc, 0.0, 200.0, 10.0, 305.0, wall, region, seed)
+    assert f[0:9].all() and not f[11:].any()
+    f2 = hm.pool_fill(zc, 0.0, 200.0, 10.0, 305.0, wall[:, :] * [0.5, 1.0], region, seed)
+    assert f2[15].any()                                         # round a short wall
+    assert hm.pool_fill(zc, 0.0, 200.0, 10.0, 299.0, wall, region, seed) is None
