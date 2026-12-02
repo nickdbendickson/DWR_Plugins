@@ -21,7 +21,7 @@ work = tempfile.mkdtemp(prefix="runchain_")
 ctx, fb = QgsProcessingContext(), QgsProcessingFeedback()
 
 # ---------------------------------------------------------------- settings loading
-assert rc.load_settings("")["engine"] == 2 and rc.load_settings("")["work"] == ""
+assert rc.load_settings("")["engine"] == 4 and rc.load_settings("")["work"] == ""
 assert rc.load_settings('{"engine": 3, "dwr": "/d.gpkg"}')["engine"] == 3
 sp = os.path.join(work, "s.json"); json.dump({"workers": 2}, open(sp, "w"))
 assert rc.load_settings(sp)["workers"] == 2

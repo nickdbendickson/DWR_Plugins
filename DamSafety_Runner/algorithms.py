@@ -71,12 +71,13 @@ TIERS = [(workflow.TIER_LISFLOOD, "LISFLOOD-FP only"),
          # appended (design #68): indices 0 and 1 and the default are unchanged
          (workflow.TIER_HECRAS, "LISFLOOD-FP then HEC-RAS 2D (final results from HEC-RAS; "
                                 "needs HEC-RAS 6.6, see help)")]
-# 3.22.0: the run tools' flood engine choice (LISFLOOD-FP stays index 0 and the default)
+# 3.22.0: the run tools' flood engine choice. 3.121.0: Boann, fast (index 1, "gpu") is the
+# default. LISFLOOD-FP stays index 0. The index order is unchanged: a saved model keeps its engine.
 FLOOD_ENGINES = ("lisflood", "gpu", "gpu-fv", "gpu-fv2", "gpu-dg2", "gpu-sgc", "gpu-subfv",
                  "auto", "gpu-subli")
 # 3.44.0: plain labels (the engine runs on a Mac's GPU or any computer's CPU, so no label says
 # "Apple GPU"), research solvers marked Advanced, and "Recommended (auto)" APPENDED so saved
-# models and scripts keep their indices. LISFLOOD-FP stays index 0 and the default.
+# models and scripts keep their indices. 3.121.0: the default index is 1, Boann fast, not 0.
 FLOOD_ENGINES_TEXT = [
     "LISFLOOD-FP (the standard engine)",
     "Boann, fast (LISFLOOD-FP's ACC scheme; Mac GPU or any CPU)",
@@ -1111,10 +1112,12 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         self._text("LISFLOOD_EXE", "LISFLOOD-FP executable (empty = provider setting or an "
                    "installed LISFLOOD-FP; type 'builtin' to use the built-in screening engine "
                    "- a numpy approximation, NOT LISFLOOD-FP)", advanced=True)
-        # 3.22.0: the flood engine, a choice of its own (appended; LISFLOOD-FP stays the default)
+        # 3.121.0: Boann, fast is the default (index 1). Index 0 stays LISFLOOD-FP so a saved
+        # model that stored 0 still runs LISFLOOD-FP. Do not reorder this list.
         p = QgsProcessingParameterEnum("FLOOD_ENGINE", "Flood engine", FLOOD_ENGINES_TEXT,
-                                       defaultValue=0, optional=True)
-        _set_help(p, "LISFLOOD-FP: the executable below, else the provider setting, else an "
+                                       defaultValue=1, optional=True)
+        _set_help(p, "Starting choice: Boann, fast (ACC / local inertial), the same scheme as "
+                  "LISFLOOD-FP's ACC. LISFLOOD-FP: the executable below, else the provider setting, else an "
                   "installed one. Boann (GPU engine): LISFLOOD-FP 8.3's ACC (local inertial) scheme "
                   "rewritten as GPU kernels; it runs on the Apple GPU through Metal, and on other "
                   "computers on the CPU build of the same kernels (shipped prebuilt for "
