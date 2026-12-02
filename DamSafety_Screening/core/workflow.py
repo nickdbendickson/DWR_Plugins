@@ -148,7 +148,7 @@ DEFAULT_SETTINGS = {
     # own enum range (0 cache / 1 3DEP / 2 local) so the window combo round-trips it unchanged.
     "larger_clips": 1,
     "pregrow": False,        # tool 7: 0 cached clips only, 1 3DEP, 2 local
-    "local_dem": "", "engine": 2, "exe": "", "scenario": 0, "workers": 0,   # engine 2 = built-in (0.13: no install)
+    "local_dem": "", "engine": 4, "exe": "", "scenario": 0, "workers": 0,   # engine 4 = Boann, fast (0.69). 2 is still the built-in engine.
     "crit": 0, "chart_file": "", "runner_dem": "", "dams_folder": "", "clip": "",
     # step 7b: the Runner's models (0 = LISFLOOD-FP only, its default), force ANUGA, near-dam
     # FV1 refine and the culvert field names (empty = the Runner's synonyms)
@@ -816,7 +816,10 @@ def defaults(step, work, settings):
         put("BLD_MORE", more("structures"))
         put("LIFE_MORE", more("lifelines"))
         put("CHART_FILE", S.get("chart_file"))
-        # 0.17.22: one engine choice; an old runner_force_anuga = True means engine 1
+        # 0.17.22: one engine choice; an old runner_force_anuga = True means engine 1.
+        # This is the Runner TIER (0 LISFLOOD-FP only, 1 then ANUGA, 2 then HEC-RAS), not the
+        # flood solver. Boann is the Runner FLOOD_ENGINE default (index 1). 7b does not send
+        # FLOOD_ENGINE, so a fresh hand-off uses that default. Index 1 here would mean ANUGA.
         from .handoff import effective_engine
         eng = effective_engine(S.get("runner_tier"), S.get("runner_force_anuga"))
         if eng:
@@ -904,6 +907,8 @@ def defaults(step, work, settings):
         if os.path.isdir(df):
             put("DAMS_FOLDER", df)
     elif step == "14":
+        # Self-test in this QGIS, not a flood of a real dam (STEPS "14"). Its own tool
+        # default is the built-in engine. A real run's default is Boann (engine 4).
         put("ENGINE", 2)
     elif step == "16":
         put("COUNTY", S.get("inventory_county"))  # step 16 county

@@ -289,7 +289,7 @@ assert s2["engine"] == 2 and s2["workers"] == 5 and s2["work"] == W2 and s2["sce
 assert dlg2.step_state["1"].text() == STATE_TEXT["done"]
 # damaged saved state is ignored
 QgsProject.instance().writeEntry("NDDamScreening", "state", "{oops")
-assert NDDamScreeningDialog().settings()["engine"] == 2          # 0.13: the built-in engine is the default
+assert NDDamScreeningDialog().settings()["engine"] == 4          # 0.69: Boann is the default
 QgsProject.instance().writeEntry("NDDamScreening", "state", json.dumps(saved))
 
 # project layers fill the lists; a choice survives a refresh, also a file and a vanished layer

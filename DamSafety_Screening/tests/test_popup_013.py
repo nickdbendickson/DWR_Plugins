@@ -68,9 +68,8 @@ assert tbl.item(row, SS.C_DEFAULT).text() == "1" and tbl.item(row, SS.C_VALUE).t
 # the simple tab lists the main steps in plain words, numbered buttons stay on All steps
 assert set(dlg.simple_name) == set(k for k in SG.MAIN_STEPS if k != "17")
 assert dlg.simple_name["1"].text() == "Prepare the dams" and dlg.step_button["1"]._text.startswith("1 - ")
-import shutil
-expect_engine = 0 if (shutil.which("lisflood") or shutil.which("lisflood.exe")) else 2
-assert dlg.settings()["engine"] == expect_engine
+# 0.69: a fresh window is Boann (index 4) even when LISFLOOD-FP is on PATH
+assert dlg.settings()["engine"] == 4
 
 # ---------------------------------------------------------------- 2. what to screen <-> the chain boxes
 assert dlg.screen_what() == 0 and not dlg.chain_check["16"].isChecked()
@@ -91,7 +90,7 @@ QFileDialog.NEXT.append(sf)
 assert dlg._new_settings_file() == sf and os.path.isfile(sf)
 assert DS.current_path() == sf and dlg.settings()["settings_file"] == sf
 loaded = DS.Settings.load(sf)
-assert loaded.window("ndscreen")["engine"] == 2 and loaded.meta["versions"]["ndscreen"]
+assert loaded.window("ndscreen")["engine"] == 4 and loaded.meta["versions"]["ndscreen"]
 assert g.set_value(head, "1.5") == "" and g.value(head) == 1.5
 assert DS.Settings.load(sf).get("ndscreen", "findponds", "HEAD_FT") == 1.5          # autosaved
 assert tbl.item(row, SS.C_VALUE).text() == "1.5" and tbl.item(row, SS.C_VALUE)._font.bold
