@@ -23,7 +23,7 @@ import shutil
 import subprocess
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import numpy as np
 
@@ -194,7 +194,15 @@ def _hydro_end(t, q):
     return float(t[nz[-1]]) if len(nz) else float(t[-1])
 
 
-def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None):
+def attempt_line(dam_id, attempt, max_attempts, radius_m, sim_s):
+    """One line at the start of a flood attempt. Does not change the flood."""
+    hours = 0.0 if not sim_s else float(sim_s) / 3600.0
+    miles = float(radius_m) / 1609.344
+    return "{}: attempt {} of {}, clip {:.0f} m ({:.2f} mi), simulated {:.1f} h".format(
+        dam_id, attempt, max_attempts, float(radius_m), miles, hours)
+
+
+def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None, progress=None):
     """Run one dam.  Returns a result dict (never raises for model problems)."""
     o = dict(DEFAULTS); o.update(opts or {})
     log = log or (lambda m: None)
@@ -217,6 +225,9 @@ def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None
             res["attempts"] = attempt
             if cancel is not None and cancel():
                 raise Cancelled("cancelled")
+            log(attempt_line(case["dam_id"], attempt, o["max_attempts"], radius, sim_s))
+            if progress:
+                progress(0.0 if sim_s is None else float(sim_s), float(o["sim_max_s"] or 0.0))
             dem, gt = load_dem(case["breach_xy"], radius, cell)
             valid0 = dem > NODATA + 1
             nvalid = int(valid0.sum()) * cell * cell
@@ -319,6 +330,8 @@ def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None
                         and sim_s < o["sim_max_s"]:
                     sim_s = min(sim_s * 1.5, o["sim_max_s"])
                     log(f"{case['dam_id']}: flood still spreading, extending run to {sim_s / 3600:.1f} h")
+                    if progress:
+                        progress(float(sim_s), float(o["sim_max_s"] or 0.0))
                     continue
                 break
 
@@ -579,26 +592,44 @@ def _guarded(worker, it):
         return {"dam_id": did, "status": "FAILED", "notes": [note]}
 
 
-def run_batch(items, worker, workers=1, cancel=None, on_done=None):
+def run_batch(items, worker, workers=1, cancel=None, on_done=None, tick=None):
     """Run worker(item) for all items with `workers` threads; on_done(item, result) in order of
-    finishing. One item's error is that item's FAILED result, never the end of the batch."""
+    finishing. One item's error is that item's FAILED result, never the end of the batch.
+    `tick` runs on this thread between dams, and about every 0.4 s while several dams run,
+    so a log queue can be printed before a dam finishes."""
     results = []
     if workers <= 1:
         for it in items:
             if cancel is not None and cancel():
                 break
+            if tick:
+                tick()
             r = _guarded(worker, it); results.append(r)
             if on_done: on_done(it, r)
+            if tick:
+                tick()
         return results
     with ThreadPoolExecutor(max_workers=workers) as ex:
         futs = {ex.submit(_guarded, worker, it): it for it in items}
+        pending = set(futs)
         try:
-            for f in as_completed(futs):
-                r = f.result(); results.append(r)
-                if on_done: on_done(futs[f], r)
+            while pending:
                 if cancel is not None and cancel():
-                    for g in futs: g.cancel()
+                    for g in pending:
+                        g.cancel()
                     break
+                done, pending = wait(pending, timeout=0.4, return_when=FIRST_COMPLETED)
+                if tick:
+                    tick()
+                for f in done:
+                    r = f.result(); results.append(r)
+                    if on_done: on_done(futs[f], r)
+                    if cancel is not None and cancel():
+                        for g in pending:
+                            g.cancel()
+                        pending = set()
+                        break
         finally:
-            for g in futs: g.cancel()
+            for g in futs:
+                g.cancel()
     return results

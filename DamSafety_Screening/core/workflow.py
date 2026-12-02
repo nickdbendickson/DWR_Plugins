@@ -94,6 +94,19 @@ TITLE = {s[0]: s[2] for s in STEPS}
 OPTIONAL = frozenset(s[0] for s in STEPS if s[3])
 HINT = {s[0]: s[4] for s in STEPS}
 
+
+def step_order_key(key):
+    """0, 1, 2, ... 7, 7b, 8, ... 19. The chain still walks KEYS (0, 16, 19, 1, ...)."""
+    text = str(key)
+    if text.endswith("b"):
+        return (int(text[:-1]), 1)
+    return (int(text), 0)
+
+
+# 0.71.0 (D41): the Run tab buttons and the toolbox names use this. KEYS stays the chain's
+# order; changing KEYS would change which step a run in order does next.
+RUN_ORDER = tuple(sorted(KEYS, key=step_order_key))
+
 # steps that must be done before this one makes sense; a tuple inside means "any of these"
 REQUIRES = {
     "1": (), "0": (),
@@ -277,6 +290,64 @@ def clear_running(work, step):
         os.remove(running_mark(work, step))
     except OSError:
         pass
+
+
+def clear_step_outputs(work, step):
+    """Delete one step's outputs so the next run does that step again.
+
+    The Dams folder is never deleted (dam.json lives there). A path that resolves outside
+    `work` is left alone. Returns the paths removed.
+    """
+    if step not in LAYOUT:
+        raise ValueError("unknown step {!r}".format(step))
+    if not work or not os.path.isdir(work):
+        raise ValueError("work folder is not a directory")
+    root = os.path.realpath(work)
+
+    def inside(path):
+        real = os.path.realpath(path)
+        if real != root and not real.startswith(root + os.sep):
+            return None
+        return real
+
+    removed = []
+    for param, rel in LAYOUT[step].items():
+        if step == "7b" and param == "DAMS_FOLDER":
+            continue
+        path = os.path.join(work, rel)
+        if not os.path.lexists(path):
+            continue
+        real = inside(path)
+        if real is None:
+            continue
+        if os.path.isdir(real) and not os.path.islink(path):
+            for dirpath, dirnames, filenames in os.walk(real, topdown=False):
+                for name in filenames:
+                    fp = os.path.join(dirpath, name)
+                    fr = inside(fp)
+                    if fr is None or os.path.isdir(fr):
+                        continue
+                    os.remove(fr)
+                    removed.append(fr)
+                for name in list(dirnames):
+                    dp = os.path.join(dirpath, name)
+                    dr = inside(dp)
+                    if dr and dr != real and os.path.isdir(dr):
+                        try:
+                            os.rmdir(dr)
+                            removed.append(dr)
+                        except OSError:
+                            pass
+        else:
+            os.remove(real)
+            removed.append(real)
+    mark = running_mark(work, step)
+    if os.path.isfile(mark):
+        mr = inside(mark)
+        if mr:
+            os.remove(mr)
+            removed.append(mr)
+    return removed
 
 
 def remove_interrupted_output(work, step):

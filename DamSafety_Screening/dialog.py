@@ -180,6 +180,50 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self._load_settings_file(quiet=True)
         self.refresh()
 
+    def resizeEvent(self, event):
+        """D23: below about 1,100 px the Run tab's two columns stack. Wider, they sit side by side."""
+        row = getattr(self, "_run_row", None)
+        if row is not None:
+            try:
+                from qgis.PyQt.QtWidgets import QBoxLayout
+                wide = self.width() >= 1100
+                want = QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom
+                if row.direction() != want:
+                    row.setDirection(want)
+            except Exception:                                    # noqa - a test double
+                pass
+        try:
+            super(NDDamScreeningDialog, self).resizeEvent(event)
+        except Exception:                                        # noqa
+            pass
+
+    def _clear_step_and_open(self):
+        """D24: delete one step's outputs and open it. The Dams folder is not touched."""
+        work = (self.work_edit.text() or "").strip()
+        key = self.rerun_step.currentData()
+        if not key:
+            key = wf.RUN_ORDER[self.rerun_step.currentIndex()]
+        if not work or not os.path.isdir(work):
+            self._log("Choose a work folder first. Nothing was deleted.")
+            return
+        title = wf.TITLE.get(key, key)
+        answer = QMessageBox.question(
+            self, TITLE,
+            "Delete step {} ({}) outputs in\n{}\nand open that step?\n\n"
+            "The Dams folder is not deleted. This does not run the flood by itself.".format(
+                key, title, work),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            removed = wf.clear_step_outputs(work, key)
+        except Exception as e:                                   # noqa
+            self._log("Could not clear step {}: {}".format(key, e))
+            return
+        self._log("Cleared step {} ({} file(s)). Open it to run it again.".format(key, len(removed)))
+        self.refresh()
+        self._open_step(key)
+
     # ------------------------------------------------------------------ build --
 
     def _first_steps(self):
@@ -407,6 +451,7 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         overrides on the right."""
         w = QWidget()
         row = QHBoxLayout()
+        self._run_row = row
         # GUI lint 2026-11-08 (1080p xvfb): the two columns' minimum widths plus the default
         # layout gutters came to 950 px in a 940 px scroll viewport, so the Run page scrolled
         # sideways and hid the right-hand step buttons. Tighten the outer margins and the gap
@@ -594,10 +639,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self.next_hint = QLabel("Choose a work folder, a data folder, and a county.")
         self.next_hint.setWordWrap(True)
         self.next_hint.setStyleSheet("color: {};".format(TOKENS["muted"]))   # in the action bar
-        # 0.17.22: the Runner engine step 7b will use, always visible on the Run tab
+        # 0.71.0 (D9): the Runner engine step 7b will use sits in Advanced, not on the open Run tab.
         self.engine_status_label = QLabel(ho.engine_status(0))
         self.engine_status_label.setWordWrap(True)
-        lay.addWidget(self.engine_status_label)
         lay.addWidget(self._county_dem_box())
 
         for key in SG.MAIN_STEPS:
@@ -622,6 +666,15 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
                             "file and presets, the preflight check and the Runner / Hazard hand-offs. "
                             "The defaults are fine for a normal county screen.")
         inner = QVBoxLayout()
+        inner.addWidget(self.engine_status_label)
+        self.limits_label = QLabel(
+            "Step 7 caps, unchanged unless you set them in that tool: terrain clip 42,240 ft "
+            "(8 mi) half-width, 120 minutes per dam. The first clip is still the cached terrain, "
+            "or 1,500 m when there is none. A larger first clip would change the flood and is not "
+            "the default.")
+        self.limits_label.setWordWrap(True)
+        self.limits_label.setStyleSheet("color: {};".format(TOKENS["muted"]))
+        inner.addWidget(self.limits_label)
         inner.addLayout(grid)
         store = QHBoxLayout()
         store.addWidget(QLabel("Storage at top of dam"))
@@ -661,7 +714,7 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         off_btn.clicked.connect(lambda _c=False: self._open_offline_layers())
         lay.addWidget(off_btn)
         grid = QGridLayout()
-        for i, key in enumerate(wf.KEYS):
+        for i, key in enumerate(wf.RUN_ORDER):
             state = QLabel("")
             btn = QPushButton("{} - {}\u2026".format(key, wf.TITLE[key]))
             btn.setToolTip("{}\n(Processing: {})".format(wf.HINT[key], wf.algorithm_id(key)))
@@ -713,6 +766,18 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         row.addWidget(self.chain_btn)
         row.addWidget(self.chain_stop_btn)
         row.addWidget(self.export_btn)
+        self.rerun_step = QComboBox()
+        for key in wf.RUN_ORDER:
+            self.rerun_step.addItem("{} - {}".format(key, wf.TITLE[key]), key)
+        self.rerun_step.setToolTip("Which step to clear and open again.")
+        self.rerun_btn = QPushButton("Run again from this step")
+        self.rerun_btn.setToolTip(
+            "Deletes that step's files in the work folder so the next run does it again. "
+            "The Dams folder is not deleted. Later steps are not deleted; a run in order "
+            "re-does a later step when this one has changed.")
+        self.rerun_btn.clicked.connect(lambda _c=False: self._clear_step_and_open())
+        row.addWidget(self.rerun_step)
+        row.addWidget(self.rerun_btn)
         row.addStretch(1)
         g.addLayout(row)
         grp.setLayout(g)

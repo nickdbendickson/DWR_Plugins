@@ -78,12 +78,23 @@ _d = None
 assert by_title(pf.run_checks(W, S2, env=Net()))["Local LiDAR DEM"]["status"] == pf.OK
 
 # ---- LISFLOOD chosen without an executable -> FAIL; with -> OK; too many workers -> WARN
-S3 = dict(S, engine=0, exe="", workers=999)
-t = by_title(pf.run_checks(W, S3, env=Net()))
-assert t["LISFLOOD-FP"]["status"] == pf.FAIL and t["Dams at the same time"]["status"] == pf.WARN
-exe = os.path.join(W, "lisflood.exe")
-open(exe, "w").close()
-assert by_title(pf.run_checks(W, dict(S3, exe=exe, workers=1), env=Net()))["LISFLOOD-FP"]["status"] == pf.OK
+# The check calls the flood's own search. That search is stubbed here so a lisflood already
+# installed on this computer does not decide the result; test_audit_fixes covers the search.
+import nd_dam_screening.algorithms.run_breach_sim as _rb
+_real_find = _rb._find_lisflood
+def _fake_find(exe, log=None):
+    return exe if exe and os.path.isfile(exe) else ""
+_rb._find_lisflood = _fake_find
+try:
+    S3 = dict(S, engine=0, exe="", workers=999)
+    t = by_title(pf.run_checks(W, S3, env=Net()))
+    assert t["LISFLOOD-FP"]["status"] == pf.FAIL and t["Dams at the same time"]["status"] == pf.WARN
+    assert "NDBREACH_LISFLOOD" in t["LISFLOOD-FP"]["fix"]
+    exe = os.path.join(W, "lisflood.exe")
+    open(exe, "w").close()
+    assert by_title(pf.run_checks(W, dict(S3, exe=exe, workers=1), env=Net()))["LISFLOOD-FP"]["status"] == pf.OK
+finally:
+    _rb._find_lisflood = _real_find
 
 # ---- layers from GeoPackages: fields, geometry, the dam-line join
 dwr = _gpkg.write(os.path.join(W, "dwr.gpkg"), {"dams": ("Point", [("structure_", "INTEGER"), ("dam_name", "TEXT"),

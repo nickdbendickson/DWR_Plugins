@@ -26,9 +26,27 @@ def apply_file_defaults(alg, tool=None, settings=None):
 def settings_aware(cls, step=None, hidden=False):
     """A Screening tool class that takes its defaults from the settings file and sits in the
     'Screening steps' or 'Advanced' toolbox group; `hidden` takes it out of the toolbox list
-    (FlagHideFromToolbox; still runnable from the window, models and qgis_process)."""
-    return T.settings_aware(cls, PLUGIN, SG.family, SG.group_for(step) if step else None, step,
-                            hidden=hidden)
+    (FlagHideFromToolbox; still runnable from the window, models and qgis_process).
+
+    0.71.0: the toolbox sorts names as text, so '10' came before '2'. A two-digit run-order
+    prefix makes that text sort match step order (0, 1, ... 7, 7b, 8, ...). The algorithm
+    id is unchanged."""
+    wrapped = T.settings_aware(cls, PLUGIN, SG.family, SG.group_for(step) if step else None, step,
+                               hidden=hidden)
+    if not step:
+        return wrapped
+    from ..core import workflow as wf
+    try:
+        rank = wf.RUN_ORDER.index(step)
+    except ValueError:
+        return wrapped
+    prefix = "{:02d} ".format(rank)
+
+    def displayName(self):
+        base = cls.displayName(self)
+        return base if str(base).startswith(prefix) else prefix + base
+
+    return type(cls.__name__, (wrapped,), {"displayName": displayName})
 
 
 def full_catalog(classes, plugin=PLUGIN):
