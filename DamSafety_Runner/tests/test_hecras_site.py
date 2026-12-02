@@ -224,14 +224,16 @@ def hecras_site_dam_line_without_a_length_stays_on_the_crest():
         m, info = r["model"], r["info"]
         assert "embankment crest" in info["dam_line_how"], info["dam_line_how"]
         # the embankment is 500 m long; the valley walls reach the top of dam at |x| = 500 m
-        L = info["dam_line"] * FT
+        # (3.120.0: the dam; with the reservoir in the 2D area the connection runs on past it)
+        L = info["reservoir"]["seal"]["dam_line"] * FT
         assert 400.0 < L < 1300.0, L
         tol_ft = max(3.0, 0.1 * p0.H_M / FT)
         assert max(e for _, e in m.weir) <= p0.TOP_M / FT + tol_ft + 3.0, max(e for _, e in m.weir)
         assert any("no dam length on record" in n for n in r["notes"])
         # a cap
         r2 = hm.build_model(d, out_folder=os.path.join(d, "m2"), options={"max_dam_line_ft": 1000})
-        assert r2["info"]["dam_line"] <= 1000.0 + 1e-6 and "capped" in r2["info"]["dam_line_how"]
+        assert r2["info"]["reservoir"]["seal"]["dam_line"] <= 1000.0 + 1e-6 and \
+            "capped" in r2["info"]["dam_line_how"]
     finally:
         shutil.rmtree(d)
 
