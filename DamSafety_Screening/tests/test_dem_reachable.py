@@ -5,7 +5,8 @@ next run reused that clip as 'already cached'.
 
   1. preflight._dem_reachable: a .vrt with its tiles on disk is reachable; with one tile gone it is not, and the
      reason names the tile and asks whether the drive is mounted; a GeoTIFF is reachable; a file that is not a
-     raster is not.
+     raster is not. The same holds on a GDAL that leaves a missing source out of GetFileList() (GDAL 3.4, the
+     QGIS 3.34 LTR image), because the .vrt's own source list is read too.
   2. The 'Local LiDAR DEM' check FAILs on that .vrt, as local_dem itself and as the .vrt in a local DEM folder.
   3. terrain_cache._clip_has_ground on real GeoTIFFs: ground, all NoData, and what gdal.Warp leaves behind when
      the .vrt's tiles are gone (no file or an all-NoData file: neither may be cached).
@@ -94,6 +95,40 @@ try:
     os.remove(a)                                         # the drive is unplugged: every tile gone
     ok, why = pf._dem_reachable(vrt)
     assert not ok and "2 of its source tiles" in why and "drive mounted" in why, (ok, why)
+
+    # GDAL up to 3.4 (the QGIS 3.34 LTR image in CI: 3.4.1) leaves a source that is not on disk OUT of
+    # GetFileList(), so the check may not depend on it. That GDAL is played here on any GDAL: the same .vrt, with a
+    # file list that only names what exists. The .vrt's own SourceFilename entries still give the tiles away.
+    assert sorted(os.path.basename(f) for f in pf._vrt_sources(vrt)) == ["a.tif", "b.tif"], pf._vrt_sources(vrt)
+
+    class OldGdalDataset:
+        def __init__(self, ds):
+            self._ds = ds
+
+        def GetFileList(self):
+            return [f for f in (self._ds.GetFileList() or []) if os.path.exists(f)]
+
+        def __getattr__(self, name):
+            return getattr(self._ds, name)
+
+    real_open = gdal.Open
+    gdal.Open = lambda p, *a: OldGdalDataset(real_open(p, *a))
+    try:
+        ok, why = pf._dem_reachable(vrt)
+        assert not ok and "2 of its source tiles" in why and "drive mounted" in why, (ok, why)
+    finally:
+        gdal.Open = real_open
+    # sources that are not local files are never looked for; a .vrt inside a .vrt is followed
+    outer = os.path.join(dem, "outer.vrt")
+    with open(outer, "w") as fh:
+        fh.write('<VRTDataset rasterXSize="16" rasterYSize="8"><VRTRasterBand dataType="Float32" band="1">'
+                 '<SimpleSource><SourceFilename relativeToVRT="1">ND_1m.vrt</SourceFilename></SimpleSource>'
+                 '<SimpleSource><SourceFilename relativeToVRT="0">/vsicurl/https://example.org/x.tif</SourceFilename>'
+                 '</SimpleSource><SimpleSource><SourceFilename relativeToVRT="0">NETCDF:"f.nc":z</SourceFilename>'
+                 '</SimpleSource></VRTRasterBand></VRTDataset>')
+    got = sorted(os.path.basename(f) for f in pf._vrt_sources(outer))
+    assert got == ["ND_1m.vrt", "a.tif", "b.tif"], got
+    assert pf._vrt_sources(os.path.join(tmp, "nowhere.vrt")) == []
 
     notraster = os.path.join(tmp, "notes.tif")
     with open(notraster, "w") as fh:
