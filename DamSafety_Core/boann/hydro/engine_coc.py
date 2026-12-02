@@ -1,6 +1,6 @@
 """Boann COC: local-inertial + partial / damped convective inertia.
 
-Host must set Params.convective = 1 when packing the constant buffer for this solver.
+The shared engine checks the solver key and sets Params.convective = 1 for 'coc'.
 mf_face then adds a depth-ramped first-order upwind convective term.
 """
 from . import engine as acc_engine

@@ -1,6 +1,6 @@
 """Boann COH: hybrid adaptive-θ + damped convective.
 
-Host must set Params.hybrid = 1 when packing the constant buffer for this solver.
+The shared engine checks the solver key and sets Params.hybrid = 1 for 'coh'.
 mf_face then applies both the Sridharan adaptive θ and the damped convective term.
 """
 from . import engine as acc_engine
