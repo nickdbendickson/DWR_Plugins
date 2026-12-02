@@ -1645,8 +1645,7 @@ def nlcd_download(bbox, dest, log, cancel):
             raise PackBuildError("NLCD download failed - " + "; ".join(errors))
         out = os.path.join(dest, "{}_nlcd2021.tif".format(which))
         try:
-            vrt = GS.checked(gdal.BuildVRT(out + ".vrt", files), "building the NLCD mosaic", gdal)
-            vrt = None
+            GS.checked(gdal.BuildVRT(out + ".vrt", files), "building the NLCD mosaic", gdal)
             GS.checked(gdal.Translate(out, out + ".vrt", projWin=(x0, y1, x1, y0), noData=0,
                                       creationOptions=["COMPRESS=DEFLATE", "TILED=YES"]),
                        "writing " + out, gdal)
