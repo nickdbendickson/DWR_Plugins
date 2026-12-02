@@ -119,6 +119,55 @@ def cli_template_is_valid_config():
 
 
 @test
+def cli_preflight_and_dialog_defaults():
+    """D46-D48: the solve gate before a flood, and the dialog's 4 mi / 96 h when a CLI
+    config leaves those keys out. A key that is set is not rewritten."""
+    c = cli()
+    tmpl = json.loads(c.template_text())
+    assert tmpl["model"]["initial_length_mi"] == 4.0
+    assert tmpl["model"]["sim_max_hr"] == 96.0
+    with Tmp() as d:
+        p, cfg = base_config(d)
+        cfg["model"].pop("initial_length_mi")
+        dump(p, cfg)
+        opts = c.build_parser().parse_args(["preflight", p, "--lisflood", "builtin"])
+        st = c.build_settings(c.load_config(p), opts, need_models=False)
+        assert st.initial_length_mi == 4.0, st.initial_length_mi
+        assert st.sim_max_hr == 96.0, st.sim_max_hr
+        cfg["model"]["initial_length_mi"] = 5.0
+        cfg["model"]["sim_max_hr"] = 0
+        dump(p, cfg)
+        st = c.build_settings(c.load_config(p), opts, need_models=False)
+        assert st.initial_length_mi == 5.0 and st.sim_max_hr is None
+        cfg["model"] = {"cell_size_m": 20.0, "initial_length_mi": 1.0, "half_width_mi": 0.3,
+                        "max_iterations": 1, "threads": 1, "lisflood_exe": "builtin"}
+        dump(p, cfg)
+        code, out, err = run_cli("preflight", p, "--json")
+        assert code == 0, (code, out, err)
+        doc = json.loads(out)
+        assert doc["ok"] is True, doc
+        by = {item["title"]: item for item in doc["checks"]}
+        assert by["DEM covers the dam"]["status"] == "ok", by["DEM covers the dam"]
+        assert by["Hydrograph"]["status"] in ("ok", "warn"), by["Hydrograph"]
+        assert not os.path.exists(os.path.join(d, "out", "T1", "Depth (Max).asc"))
+        bad = os.path.join(d, "not_lisflood")
+        with open(bad, "w") as fh:
+            fh.write("#!/bin/sh\nexit 1\n")
+        os.chmod(bad, 0o755)
+        cfg["model"]["lisflood_exe"] = bad
+        dump(p, cfg)
+        code, out, err = run_cli("preflight", p, "--json")
+        assert code == 1, (code, out, err)
+        doc = json.loads(out)
+        assert doc["ok"] is False
+        assert any(item["status"] == "fail" and item["title"].startswith("LISFLOOD")
+                   for item in doc["checks"]), doc
+        code, out, err = run_cli("run", p)
+        assert code == 1 and "Preflight failed" in err, (code, out, err)
+        assert not os.path.exists(os.path.join(d, "out", "T1", "Depth (Max).asc"))
+
+
+@test
 def cli_config_errors_are_clear():
     c = cli()
     with Tmp() as d:
