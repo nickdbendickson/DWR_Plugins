@@ -6,7 +6,7 @@ that mf_face reads). ACC leaves them at 0.
 from . import engine as acc_engine
 
 NAME = "Boann COH (hybrid adaptive-θ + damped convective)"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 def run_par(par_path, **kw):
     kw["hybrid"] = 1

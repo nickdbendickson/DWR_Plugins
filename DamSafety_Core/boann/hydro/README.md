@@ -1,9 +1,9 @@
 # Boann flood engines
 
-## Solvers (Boann 8.2.1)
+## Solvers (Boann 8.2.2)
 
 - **COA** (`gpu-coa`) — Sridharan-style adaptive θ local-inertial. Sets `Params.adaptive`.
-- **COC** (`gpu-coc`) — partial / damped convective inertia. Sets `Params.convective`.
+- **COC** (`gpu-coc`) — implicit upwind convective inertia, depth-ramped. Sets `Params.convective`. A uniform discharge is not decayed.
 - **COH** (`gpu-coh`) — both. Sets `Params.hybrid`.
 - **NIT** (`gpu-nit`) — name reserved for Nithila Devi et al. 2024 subgrid tables. Refuses to run. It does not publish an ACC depth under this name. Use `gpu` or `gpu-subli`.
 
