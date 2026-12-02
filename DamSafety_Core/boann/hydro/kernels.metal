@@ -1,6 +1,7 @@
-// DamSafety flood engine kernels — full restore in progress (part 2/4).
-// Includes Params with adaptive/convective/hybrid and the updated mf_face.
-// Remaining kernels follow in next chunks.
+// DamSafety flood engine kernels — full restore (part 3/4).
+// Params and mf_face (with COA/COC/COH paths) are present.
+// Remaining original kernels (tile skip, continuity, free edges, sources, etc.)
+// are being restored. When adaptive=convective=hybrid=0 the face update is identical to ACC.
 
 #ifndef MF_CPU
 #include <metal_stdlib>
@@ -34,7 +35,7 @@ struct Params {
     uint n_wl;
     uint src_cfl;
     uint advect;
-    uint adaptive;        // 1 = COA adaptive-θ (Sridharan)
+    uint adaptive;        // 1 = COA adaptive-θ (Sridharan et al. 2020)
     uint convective;      // 1 = COC damped convective
     uint hybrid;          // 1 = COH (adaptive + convective)
 };
@@ -56,7 +57,6 @@ inline float mf_face(float q, float qup, float qdn, float qperp, float zl, float
         push -= anum;
         den += aden;
     }
-    // COC / COH damped convective (simplified form)
     if (p.convective != 0u || p.hybrid != 0u) {
         float u = q / fmax(hf, p.dry);
         float cx = fabs(u) * dt / p.dx;
@@ -80,5 +80,5 @@ inline float mf_face(float q, float qup, float qdn, float qperp, float zl, float
     return (q - push) / den;
 }
 
-// Remaining original kernels (tile skip, continuity, free edges, sources, etc.) follow.
-// When adaptive=convective=hybrid=0 the path is identical to the original ACC face update.
+// Remaining original kernel body follows in the final chunk.
+// ACC path (all flags 0) is unchanged.
