@@ -142,13 +142,40 @@ def env_mode(environ=None):
         return None
 
 
+def _supplied_geometry(dam, st, inflow_xy):
+    """A reason "move" must not replace the point, or None.
+
+    A dam line, a crest line, a breach position, an inflow point or a top of dam
+    is the user's geometry. Move mode leaves it (it does not auto-move). Warn mode
+    still measures how far the inventory point sits from the embankment and reports
+    that offset (D47, Nick 2026-12-02). A top the run filled from the DEM
+    (dam._top_from_dem) is not user geometry."""
+    if getattr(dam, "crest_line_xy", None):
+        return "dam line given"
+    if getattr(st, "midcrest_line", None):
+        return "crest line given"
+    if getattr(st, "breach_xy", None) is not None:
+        return "breach position given"
+    if inflow_xy is not None:
+        return "breach inflow point given"
+    if getattr(dam, "top_of_dam_ft", None) is not None and not getattr(
+            dam, "_top_from_dem", False):
+        return "top of dam given"
+    return None
+
+
 # ======================================================================== when ============
 def should_check(dam, st, inflow_xy, native_cell, mode=None):
     """(True, None) or (False, reason). Precedence as the design's section 3 (row 3, a reused
     result on the dam, is the caller's: it comes before row 4 because a move sets the dam
     line). Row 8: a top of dam the run filled from the DEM (dam._top_from_dem: the single-dam
     tool's and the cascade's fills) does not count as given. `mode`: the effective mode (the
-    environment override already applied), else st.dam_point_check."""
+    environment override already applied), else st.dam_point_check.
+
+    Move mode (the default) still skips when geometry is supplied, so a desk run that gives a
+    dam line is not auto-moved. Warn mode does not skip for that reason: the check runs and
+    the offset is reported, and decide() never returns "move" in warn mode, so the point and
+    the dam line stay as given."""
     mode = normalize_mode(getattr(st, "dam_point_check", DEFAULT_MODE) if mode is None else mode)
     if mode == "off":
         return False, "off"
@@ -156,17 +183,9 @@ def should_check(dam, st, inflow_xy, native_cell, mode=None):
         return False, "proposed dam"
     if getattr(st, "fixed_plan", None) is not None:
         return False, "fixed plan (sensitivity, nested or refine rerun)"
-    if getattr(dam, "crest_line_xy", None):
-        return False, "dam line given"
-    if getattr(st, "midcrest_line", None):
-        return False, "crest line given"
-    if getattr(st, "breach_xy", None) is not None:
-        return False, "breach position given"
-    if inflow_xy is not None:
-        return False, "breach inflow point given"
-    if getattr(dam, "top_of_dam_ft", None) is not None and not getattr(dam, "_top_from_dem",
-                                                                        False):
-        return False, "top of dam given"
+    supplied = _supplied_geometry(dam, st, inflow_xy)
+    if supplied and mode != "warn":
+        return False, supplied
     if native_cell is None:
         return False, "DEM cell unknown"
     if native_cell > MAX_NATIVE_CELL_M:
