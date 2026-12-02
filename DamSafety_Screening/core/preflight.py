@@ -17,6 +17,7 @@ A check is a dict: status ("ok" / "warn" / "fail" / "skip"), title, detail, fix.
 the list into one line; the run should not start on a "fail".
 """
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -193,6 +194,76 @@ def _writable(folder):
         return False, str(e)
 
 
+_VRT_NOT_A_FILE = re.compile(r"^(/vsi|[A-Za-z][A-Za-z0-9_+.-]+:)")    # /vsicurl/..., https://..., NETCDF:"f.nc":v
+
+
+def _vrt_sources(path, depth=0):
+    """The local files a .vrt names as its sources (SourceFilename), read from its XML; a source that is itself a
+    .vrt is followed (3 levels). Remote and virtual sources (/vsi..., a URL, DRIVER:...) are not files to look for.
+    Anything unreadable gives an empty list: this only ever adds to what GDAL itself reports."""
+    out = []
+    try:
+        import xml.etree.ElementTree as ET
+        root = ET.parse(path).getroot()
+    except Exception:                                            # noqa
+        return out
+    base = os.path.dirname(os.path.abspath(path))
+    for el in root.iter("SourceFilename"):
+        name = (el.text or "").strip()
+        if not name or _VRT_NOT_A_FILE.match(name):
+            continue
+        f = name
+        if el.get("relativeToVRT") == "1" and not os.path.isabs(name):
+            f = os.path.join(base, name)
+        f = os.path.normpath(f)
+        out.append(f)
+        if f.lower().endswith(".vrt") and depth < 3 and os.path.isfile(f):
+            out.extend(_vrt_sources(f, depth + 1))
+    return out
+
+
+def _dem_reachable(path):
+    """(ok, detail): open the DEM with GDAL and, for a VRT, confirm its source tiles exist. 0.68.0 (installer test
+    2026-12-01, iMac): a .vrt whose tiles were on an unmounted drive still existed as a file, so counting files said
+    'OK' while every pixel read as NoData and the screening then failed deep in the chain."""
+    try:
+        from osgeo import gdal
+    except Exception:                                            # noqa
+        return True, "(GDAL not available to open the DEM here)"
+    try:
+        ds = gdal.Open(path)
+    except Exception as e:                                       # noqa
+        return False, "GDAL could not open {} ({})".format(os.path.basename(path), e)
+    if ds is None:
+        return False, "GDAL could not open {}".format(os.path.basename(path))
+    missing = []
+    try:
+        for f in (ds.GetFileList() or [])[1:]:                   # a VRT lists its source tiles here
+            if not os.path.exists(f):
+                missing.append(f)
+    except Exception:                                            # noqa
+        pass
+    # GDAL up to 3.4 (the QGIS 3.34 LTR builds) leaves a source that is not on disk OUT of GetFileList(), which is
+    # the very case to catch, so the .vrt's own list of sources is read as well.
+    is_vrt = str(path).lower().endswith(".vrt")
+    try:
+        is_vrt = is_vrt or ds.GetDriver().ShortName == "VRT"
+    except Exception:                                            # noqa
+        pass
+    if is_vrt:
+        seen = {os.path.normcase(os.path.normpath(f)) for f in missing}
+        for f in _vrt_sources(path):
+            key = os.path.normcase(os.path.normpath(f))
+            if key not in seen and not os.path.exists(f):
+                seen.add(key)
+                missing.append(f)
+    ds = None
+    if missing:
+        return False, "{} of its source tiles are not on disk, e.g. {} (is the drive mounted?)".format(
+            len(missing), os.path.basename(missing[0]))
+    return True, ""
+
+
 def only_ids_count(S):
     """How many dams settings['only_ids'] names (comma separated, as tool
     1's ONLY_IDS reads them; 0 = no filter)."""
@@ -301,18 +372,30 @@ def run_checks(work, settings, steps=None, env=None, n_dams=None):
         local = int(S.get("terrain_source") or 0) == 1 or ("7" in steps and int(S.get("larger_clips") or 0) == 2
                                                            and not any(k in steps for k in ("2", "16")))
         if local:
-            folder = (S.get("local_dem") or "").strip()
+            ref = (S.get("local_dem") or "").strip()
             tiles = []
-            if folder and os.path.isdir(folder):
+            dem_path = None
+            if ref and os.path.isfile(ref):
+                dem_path, tiles = ref, [ref]        # local_dem set straight to a DEM or a .vrt
+            elif ref and os.path.isdir(ref):
                 try:
                     from . import terrain
-                    tiles = terrain.list_local_tiles(folder)
+                    tiles = terrain.list_local_tiles(ref)
                 except Exception:                                # noqa
-                    tiles = [f for f in os.listdir(folder) if f.lower().endswith((".tif", ".tiff", ".img", ".vrt"))]
-            if tiles:
-                out.append(check(OK, "Local LiDAR DEM", "{} tile(s) in {}".format(len(tiles), folder)))
+                    tiles = [os.path.join(ref, f) for f in os.listdir(ref)
+                             if f.lower().endswith((".tif", ".tiff", ".img", ".vrt"))]
+                if tiles:
+                    dem_path = next((t for t in tiles if t.lower().endswith(".vrt")), tiles[0])
+            if dem_path:
+                reachable, why = _dem_reachable(dem_path)
+                if reachable:
+                    out.append(check(OK, "Local LiDAR DEM", "{} tile(s) in {}".format(len(tiles), ref)))
+                else:
+                    out.append(check(FAIL, "Local LiDAR DEM", why,
+                                     "Mount the drive that holds the DEM, or point 'Local DEM folder' at a reachable "
+                                     "folder of .tif / .img tiles, or use 3DEP."))
             else:
-                out.append(check(FAIL, "Local LiDAR DEM", "no DEM tiles in {}".format(folder or "(no folder)"),
+                out.append(check(FAIL, "Local LiDAR DEM", "no DEM tiles in {}".format(ref or "(no folder)"),
                                  "Point 'Local DEM folder' at the folder of .tif / .img tiles, or use 3DEP."))
         else:
             ok, detail = env.url_ok(THREEDEP_URL)

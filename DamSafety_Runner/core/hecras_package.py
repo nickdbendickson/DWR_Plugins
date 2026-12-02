@@ -223,6 +223,17 @@ def write_plugin_reference(pref, folder):
     return path
 
 
+def _run_manifest_sha(dam_folder):
+    """manifest_sha256 of the dam's run_manifest.json, or None (no manifest, unreadable)."""
+    try:
+        from . import provenance
+        p = os.path.join(dam_folder, hecras.MODEL_FOLDER, provenance.MANIFEST_NAME)
+        with open(p, encoding="utf-8") as f:
+            return json.load(f).get("manifest_sha256")
+    except Exception:                                            # noqa
+        return None
+
+
 def build_package(dam_folder, out_root=None, dt_min=hecras.DEFAULT_STEP_MIN, crs=None,
                   options=None, dem_path=None, log=None, progress=None, when=None,
                   make_zip=True):
@@ -236,9 +247,13 @@ def build_package(dam_folder, out_root=None, dt_min=hecras.DEFAULT_STEP_MIN, crs
         report = json.load(f)
     folder = package_folder(dam_folder, dam.dam_id, out_root, when)
     os.makedirs(folder)
+    # 3.120.0: the package keeps its checks in its own manifest and README; the source run's
+    # run_report.json is left as it is (record_run=True records them there too)
+    bopts = dict(options or {})
+    bopts.setdefault("record_run", False)
     try:
         r = hm.build_model(dam_folder, out_folder=folder, dem_path=dem_path, crs=crs,
-                           options=options, log=log, progress=progress)
+                           options=bopts, log=log, progress=progress)
     except Exception:
         # leave no half package behind
         import shutil
@@ -269,7 +284,9 @@ def build_package(dam_folder, out_root=None, dt_min=hecras.DEFAULT_STEP_MIN, crs
            "built": datetime.datetime.now().isoformat(timespec="seconds"),
            "source_run": {"dam_folder": os.path.abspath(dam_folder), "tool": run_tool,
                           "run_started": report.get("run_started"),
-                          "scenario": report.get("scenario")},
+                          "scenario": report.get("scenario"),
+                          # 3.123.0: which run_manifest.json (its own digest) the package is from
+                          "run_manifest_sha256": _run_manifest_sha(dam_folder)},
            "hecras_target": "HEC-RAS 6.6 (Windows)", "opened_in_hecras": False,
            "project": r["model"].name + ".prj",
            "crs": r["info"]["crs"], "units": r["info"]["units"],

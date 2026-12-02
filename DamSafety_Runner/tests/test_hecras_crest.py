@@ -254,8 +254,11 @@ def hecras_crest_build_model_options_and_fallback():
         au = rs["info"]["dam_axis"]
         assert au["source"] == "your dam line" and au["breach_method"] == "station", au
         assert abs(au["breach_station"] - want) < 1.0, (au["breach_station"], want)
-        assert abs(rs["model"].breach["center_station"] - want) < 0.5 * rs["model"].cell, \
-            (rs["model"].breach["center_station"], want)
+        # (3.120.0: HEC-RAS's station on the dam connection, run on past the dam's start)
+        s0 = rs["info"]["reservoir"]["seal"]["past_start"]
+        assert abs(rs["model"].breach["center_station"] - s0 - want) < 0.5 * rs["model"].cell, \
+            (rs["model"].breach["center_station"], s0, want)
+        assert abs(au["final_breach_station"] - want) < 0.5 * rs["model"].cell, au
         # straight: no trace
         r2 = hm.build_model(d, out_folder=os.path.join(d, "straight"),
                             options={"dam_axis": "straight"})

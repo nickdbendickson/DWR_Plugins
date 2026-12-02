@@ -167,18 +167,22 @@ def _line_mask(X, Y, line, width):
 
 
 def footprint(grid, dam_xy, downstream, pool_m, radius_m, crest_line=None, clip=None,
-              near_m=None):
+              near_m=None, upstream_only=True):
     """(mask, info): the DEM-connected ground at or below `pool_m` upstream of the dam
     (opposite `downstream`), within `radius_m` of the dam point, the dam line a wall, clipped
     to `clip` (a bool array on the grid) when given, 4-connected to the lowest such cell next
-    to the dam."""
+    to the dam. 3.120.0: `upstream_only` False drops the straight line through the dam point
+    (the HEC-RAS export clips to the pool's own outline, which holds lake arms that bend
+    round past that line)."""
     z = grid.masked()
     X, Y = np.meshgrid(grid.x_centers(), grid.y_centers())
     P = np.asarray(dam_xy, float)
     d = np.asarray(downstream, float)
     along = (X - P[0]) * d[0] + (Y - P[1]) * d[1]
     dist = np.hypot(X - P[0], Y - P[1])
-    can = np.isfinite(z) & (z <= pool_m) & (along < -0.5 * grid.dx) & (dist <= radius_m)
+    can = np.isfinite(z) & (z <= pool_m) & (dist <= radius_m)
+    if upstream_only:
+        can &= along < -0.5 * grid.dx
     if crest_line is not None and len(crest_line) >= 2:
         can &= ~_line_mask(X, Y, crest_line, 0.75 * grid.dx)
     if clip is not None:
@@ -226,7 +230,7 @@ def _bowl(z, C, t, z_w, floor, s, p, face):
 
 def plan_carve(grid, dam, dam_xy, downstream, mode=MODE_ON, crest_line=None, clip=None,
                radius_m=None, method=None, water_mask=None, water_source=None, target=None,
-               water_order=None, carve_whole_pool=False):
+               water_order=None, carve_whole_pool=False, upstream_only=True):
     """The carve on `grid` (elevations in metres, work CRS). Returns a dict:
     applied (bool), why, carved (Grid or None), depth (Grid or None) and `report` (what
     run_report.json records). 3.113.0: `method` "bowl" (default, as 3.10.20) or "valley"
@@ -239,7 +243,8 @@ def plan_carve(grid, dam, dam_xy, downstream, mode=MODE_ON, crest_line=None, cli
     replaces the storage curve's volume at the top of dam as what the bed is scaled to ("water":
     the volume below the water surface, e.g. a normal storage); its curve, when given, is the
     one the fitted curve is reported beside. `carve_whole_pool`: lower the whole pool, not
-    only the water sheet (the valley bed's second try when the sheet cannot hold the storage)."""
+    only the water sheet (the valley bed's second try when the sheet cannot hold the storage).
+    `upstream_only` (3.120.0): footprint's, False with a `clip` that is the pool's outline."""
     from . import reservoir_bed as rbed
     mode = normalize(mode)
     method = rbed.normalize_method(method)
@@ -259,7 +264,8 @@ def plan_carve(grid, dam, dam_xy, downstream, mode=MODE_ON, crest_line=None, cli
            "downstream": [round(float(downstream[0]), 3), round(float(downstream[1]), 3)],
            "dam_line_wall": bool(crest_line is not None and len(crest_line) >= 2),
            "lake_polygon": bool(clip is not None)}
-    F, finfo = footprint(grid, dam_xy, downstream, top, rad, crest_line, clip)
+    F, finfo = footprint(grid, dam_xy, downstream, top, rad, crest_line, clip,
+                         upstream_only=upstream_only)
     rep["footprint"] = finfo
     out = {"applied": False, "why": "", "carved": None, "depth": None, "report": rep}
     if not F.any():

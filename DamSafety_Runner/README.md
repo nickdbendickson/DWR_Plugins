@@ -727,10 +727,15 @@ by unit tests on synthetic grids and by runs of the workflow with the LISFLOOD-F
   the crown, orifice flow above, no conduit friction or tailwater: replace with a rating curve
   when the dam has one. LISFLOOD-FP has no weir links, so structures in the flood path stay
   open cuts.
-- **Run manifest.** Every run writes `_breach_model/run_manifest.json`: software versions, the
-  LISFLOOD-FP executable and every input with SHA-256, the settings, and the SHA-256 of the
-  result rasters. *Verify a run manifest* lists what changed since. It shows the files are the
-  ones the run used; it is not a signature.
+- **Run manifest.** Every run writes `_breach_model/run_manifest.json`: software versions (Runner,
+  Core, Boann, QGIS, Python, GDAL, PROJ, the OS, the git commit of a checkout), the flood engine
+  (name, path, version, SHA-256), every input with SHA-256 (for a `.vrt`, every tile it lists;
+  a file over 2 GB is hashed from three pieces and keeps its size and date), the settings and
+  the effective ones that decided the flood (engine, cell, Manning n, CFL used, pool, breach),
+  the SHA-256 of the result rasters, the HEC-RAS 2D stage, and how the run ended (start, end,
+  wall time, ok / failed / cancelled; a failed run writes one too). *Verify a run manifest*
+  lists what changed since. It shows the files are the ones the run used; it is not a
+  signature.
 - **Nested grid.** One-way: the fine run's discharge through a section across the flow starts
   the coarse run. The coarse model does not affect the fine one. LISFLOOD-FP only.
 - **Probabilistic.** The default distributions are adjustable placeholders, not published
