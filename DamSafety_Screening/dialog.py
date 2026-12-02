@@ -20,7 +20,7 @@ were moved, not changed.
 import json
 import os
 
-from qgis.PyQt.QtCore import QUrl, Qt
+from qgis.PyQt.QtCore import QUrl, Qt, QObject, pyqtSignal
 from qgis.PyQt.QtGui import QDesktopServices
 from .ui_fit import fit_window, wrap_tabs
 from qgis.PyQt.QtWidgets import (
@@ -38,6 +38,11 @@ from .damsuite import settings as DS
 from .tokens import TOKENS
 from .tool_dialog import exec_tool_dialog
 from .ui_widgets import CheckPanel, Collapsible, InfoBanner, StageStrip
+
+
+class _ClearBridge(QObject):
+    """A clear of a step folder runs off the window thread. This brings the result back."""
+    finished = pyqtSignal(object)
 
 from .dialog_consts import (
     TITLE, SCOPE, ENTRY, STATE_TEXT, DISCLAIMER, SCREEN_WHAT, HELP_FILE,
@@ -198,7 +203,14 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
             pass
 
     def _clear_step_and_open(self):
-        """D24: delete one step's outputs and open it. The Dams folder is not touched."""
+        """Delete one step's outputs and open it. The Dams folder is not touched.
+
+        The delete is not done on this thread: a county terrain cache can be large enough
+        to freeze the window. The done mark is removed first (core/workflow.clear_step_outputs),
+        so a file that is still open does not leave the step looking done."""
+        if getattr(self, "_clearing", False):
+            self._log("A clear is already running.")
+            return
         work = (self.work_edit.text() or "").strip()
         key = self.rerun_step.currentData()
         if not key:
@@ -215,14 +227,49 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return
-        try:
-            removed = wf.clear_step_outputs(work, key)
-        except Exception as e:                                   # noqa
-            self._log("Could not clear step {}: {}".format(key, e))
-            return
-        self._log("Cleared step {} ({} file(s)). Open it to run it again.".format(key, len(removed)))
-        self.refresh()
-        self._open_step(key)
+        self._clearing = True
+        self.rerun_btn.setEnabled(False)
+        self._log("Clearing step {}.".format(key))
+
+        def finish(payload):
+            removed, failed, err = payload
+            try:
+                self._clearing = False
+                self.rerun_btn.setEnabled(True)
+            except RuntimeError:
+                return
+            if err:
+                self._log("Could not clear step {}: {}".format(key, err))
+                return
+            self.refresh()
+            if failed:
+                names = ", ".join(os.path.basename(p) for p in failed[:8])
+                self._log("Step {} is not marked done ({} removed). Could not delete: {}. "
+                          "Close the open file and clear again.".format(key, len(removed), names))
+            else:
+                self._log("Cleared step {} ({} file(s)). Open it to run it again.".format(
+                    key, len(removed)))
+            self._open_step(key)
+
+        bridge = _ClearBridge(self)
+        self._clear_bridge = bridge
+        bridge.finished.connect(finish)
+
+        def work_fn(folder=work, step=key, done=bridge):
+            removed, failed, err = [], [], None
+            try:
+                removed = wf.clear_step_outputs(folder, step)
+            except wf.ClearIncomplete as exc:
+                removed, failed = list(exc.removed), list(exc.failed)
+            except Exception as exc:                            # noqa
+                err = str(exc)
+            try:
+                done.finished.emit((removed, failed, err))
+            except RuntimeError:
+                pass
+
+        import threading
+        threading.Thread(target=work_fn, name="nd-clear-step", daemon=True).start()
 
     # ------------------------------------------------------------------ build --
 
