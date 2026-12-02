@@ -419,6 +419,7 @@ def sample_dam_quick_first_try_names_every_value_that_makes_it_quick():
     # and each value reaches the run: the window's settings become these parameters
     p = PL.defaults("rundam", "", "", dict(PL.DEFAULT_SETTINGS, **ft))
     assert (p["CELL"], p["DURATION_HR"], p["DURATION_MAX_HR"]) == (30.0, 6.0, 6.0)
+    assert p["FLOOD_ENGINE"] == 1
     assert p["GRID_REFINE"] is False
     assert "GRID_REFINE" not in PL.defaults("rundam", "", "", dict(PL.DEFAULT_SETTINGS))
     assert SD.first_try_lines() == [
