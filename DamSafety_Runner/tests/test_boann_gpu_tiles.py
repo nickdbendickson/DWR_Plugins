@@ -148,7 +148,7 @@ def boann_gpu_tiles_are_off_when_it_rains():
 
 @test
 def boann_gpu_tiles_give_the_same_answer_bit_for_bit_on_the_gpu():
-    """Runs only on a Mac with a Metal GPU (the macOS CI job, Nick's Mac): the GPU with its
+    """Runs only on a Mac with a Metal GPU (the macOS CI job, PierreD's Mac): the GPU with its
     dry-tile skip on and off gives the same files and sums, and the skip leaves cells out."""
     _need_metal()
     d = tempfile.mkdtemp()

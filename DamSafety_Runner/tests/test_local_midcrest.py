@@ -1,4 +1,4 @@
-"""3.12.5 / damsuite 1.18.2 (Nick 2026-10-28): an elevation between 0 and 500 ft is always on a
+"""3.12.5 / damsuite 1.18.2 (PierreD 2026-10-28): an elevation between 0 and 500 ft is always on a
 local datum (never VERTCON-shifted; the crest from the DEM at mid-crest, the others tied by the
 offset, "DEM-derived"), local culvert inverts tied to the LiDAR bed, and the dam point at
 mid-crest of the dam line (damsuite/midcrest.py, workflow.place_midcrest). No QGIS, no model
@@ -76,7 +76,7 @@ def test_midcrest_place_in_the_runner():
     xy, rec = workflow.place_midcrest(dam, st, (50.0, 0.0), read, 1.0)
     assert rec["moved"] and abs(xy[1] - 3.5) <= 0.05 and abs(xy[0] - 50.0) < 1e-6, rec
     assert rec["original_xy"] == [50.0, -10.0] and abs(rec["moved_m"] - 13.5) <= 0.06
-    # a breach position keeps the point; the crest is still the mid-crest DEM (Nick 2026-10-29
+    # a breach position keeps the point; the crest is still the mid-crest DEM (PierreD 2026-10-29
     # "Ok"): the record has the mid-crest z, so run_dam reads the crest there (MIDCREST_FROM)
     st = _st(breach_xy=(20.0, 0.0))
     xy, rec = workflow.place_midcrest(dam, st, (20.0, 0.0), read, 1.0)
@@ -114,7 +114,7 @@ def test_local_band_0_to_500_ft():
     assert VD.convert_ft(450.0, rec, "x") == 450.0 and rec["fields"]["x"].get("local_elev")
     assert VD.convert_ft(501.0, rec, "y") > 501.5               # out of the band: shifted
     # plan(values=) with a band top makes the record local whatever the choice (no override
-    # wording, Nick 2026-10-29); no split: the choice is not kept for any value (no other_datum)
+    # wording, PierreD 2026-10-29); no split: the choice is not kept for any value (no other_datum)
     for override in (VD.AUTO, VD.NGVD29, VD.NAVD88):
         r = VD.plan(LON, LAT, "NGVD29", override, use_pyproj=False,
                     values={"top_of_dam_ft": 120.7})
@@ -162,7 +162,7 @@ def test_local_band_4031_offset():
         txt = "\n".join(VD.summary_lines(VD.public(rec)))
         assert "mid-crest" in txt and "1630.49" in txt and "27.77" in txt, txt
         assert "1609.79" in "\n".join(vdrun.report_lines(VD.public(rec)))
-        # Nick 2026-10-29 ("Forget overrid datum. Convert local to navd 88."): the same
+        # PierreD 2026-10-29 ("Forget overrid datum. Convert local to navd 88."): the same
         # numbers whatever datum was chosen, no override wording, no review flag
         assert not any("overrid" in w for w in rec["warnings"]), rec["warnings"]
         assert not rec.get("review") and "REVIEW" not in txt, txt
@@ -180,7 +180,7 @@ def _tied(top=120.7, bottom=100.0, pmf=None, datum="auto", flood=None):
 
 @test
 def test_local_band_mixed_record_ties_not_drops():
-    """Mixed records (Nick 2026-10-29, no split confirmed): a band top with a PMF pool in ND's
+    """Mixed records (PierreD 2026-10-29, no split confirmed): a band top with a PMF pool in ND's
     range - every value of the local record, the ND-range one too, is DEM-tied by the same
     offset whatever datum is chosen (no VERTCON, no chosen-datum treatment); a top outside the
     0 - 500 ft band but still local (550 ft, more than 50 ft from the DEM crest) - its band
@@ -197,7 +197,7 @@ def test_local_band_mixed_record_ties_not_drops():
         assert abs(dam.breach_bottom_ft - 1609.79) < 1e-6
         assert abs(rec["local_offset_ft"] - round(off, 3)) < 1e-9
         # the ND-range PMF pool is tied by the same offset (no split) - 1625 + 1509.79 =
-        # 3134.79 ft, 1504.30 ft above the DEM crest: the 3.12.5 guard (Nick 2026-10-29)
+        # 3134.79 ft, 1504.30 ft above the DEM crest: the 3.12.5 guard (PierreD 2026-10-29)
         # flags it for review and does not use it (never kept as given / VERTCON-shifted)
         e = rec["fields"]["pmf_max_wse_ft"]
         assert not e.get("real") and e.get("implausible") and e["navd88"] is None, e
@@ -329,7 +329,7 @@ def test_local_band_culvert_inverts():
 
 @test
 def test_local_tie_guard_100ft_from_crest():
-    """3.12.5 plausibility guard (Nick 2026-10-29, "change them"): a tied value more than
+    """3.12.5 plausibility guard (PierreD 2026-10-29, "change them"): a tied value more than
     TIE_MAX_FROM_CREST_FT (100 ft) above or below the DEM crest is not used - REVIEW, left
     unconverted, named in a warning with how far off it is. Kentner DWR-11011: streambed 845 ->
     2134.33 (+745 ft); Foxholm DWR-7592: bottom 100 -> 732.09 (about 966 ft below)."""
@@ -382,7 +382,7 @@ def test_local_tie_guard_100ft_from_crest():
 
 @test
 def test_midcrest_edge_pick_flagged():
-    """3.12.5 (Nick 2026-10-29): the highest point at the edge of the +-25 m profile (Foxholm
+    """3.12.5 (PierreD 2026-10-29): the highest point at the edge of the +-25 m profile (Foxholm
     +25.0 m) - the pick is kept (method unchanged) but flagged REVIEW."""
     MC = _MC()
     xs = np.arange(-10, 110) + 0.5
@@ -409,7 +409,7 @@ def test_midcrest_edge_pick_flagged():
 
 @test
 def test_local_datum_messages():
-    """3.12.5 (Nick 2026-10-29) log / message fixes: no empty "(0 - 500 ft rule: )" for a
+    """3.12.5 (PierreD 2026-10-29) log / message fixes: no empty "(0 - 500 ft rule: )" for a
     stated Local datum; no "100.00 local -> 100.00 NAVD88 (DEM-derived)" before the tie; no
     near-duplicate local warnings; a stated Local under ELEV_DATUM NAVD88 / NGVD29 is
     "local (stated ...)", not "local (assumed) (DETECTED ... given as 'Local')"."""
@@ -460,7 +460,7 @@ def test_local_datum_messages():
 DEM_CREST_T = 1072.60
 
 
-# --- 3.12.5 (Nick 2026-10-29, "in that case, use dem elevations"): a real top of dam with
+# --- 3.12.5 (PierreD 2026-10-29, "in that case, use dem elevations"): a real top of dam with
 # 0 - 500 ft values (Thompson Lake DWR-5930: NAVD 88, top 1718, streambed / outlet 100 ft)
 def _toe_grid(crest_m=1718.0 * FT, pool_m=1713.7 * FT, ds_m=1700.0 * FT, thalweg_m=1695.0 * FT):
     """1 m grid, x -60..160, y -80..80: the dam line along y = 0 (x 0..100), the embankment

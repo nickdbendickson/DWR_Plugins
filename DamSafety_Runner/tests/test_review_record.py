@@ -1,4 +1,4 @@
-"""3.13.6: the class of record in review.json (core/review_record.py; Nick, 2026-11-01).
+"""3.13.6: the class of record in review.json (core/review_record.py; PierreD, 2026-11-01).
 Synthetic folders only."""
 import json
 import os
@@ -12,7 +12,7 @@ from nd_breach_runner.tests.registry import test
 from nd_breach_runner.tests.test_results_dock_hazard import _dam
 
 GOOD = {"schema": "damsafety-review-v1", "nd_class_of_record": "medium",
-        "tm11_class_of_record": "Significant", "decided_by": "N. Bendickson",
+        "tm11_class_of_record": "Significant", "decided_by": "PierreD",
         "decided_on": "2026-11-01", "note": "judgment-zone dwelling is 0.16 ft past the line",
         "overrides": {"nd_class": "High", "tm11_class": "Significant", "hazard_version": "2.19.1"},
         "applies_to": {"run_folder": "_breach_model", "run_id": "2026-10-29T14:58:28"}}
@@ -39,7 +39,7 @@ def review_json_valid_is_read_and_shown_beside_the_printed_class():
         assert cor["review"]["nd_class_of_record"] == "Medium", cor
         line = RI.class_line(hz, RI.record_status(d), cor)
         assert "ND High (provisional)" in line, line
-        assert "class of record ND Medium, TM 11 Significant (N. Bendickson, 2026-11-01)" \
+        assert "class of record ND Medium, TM 11 Significant (PierreD, 2026-11-01)" \
             " - differs from printed" in line, line
     finally:
         shutil.rmtree(d)

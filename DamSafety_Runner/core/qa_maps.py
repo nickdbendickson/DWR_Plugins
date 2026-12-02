@@ -13,7 +13,7 @@ QA_MAPS setting: "off" | "inflow" | "inflow+depth" (default). matplotlib (in the
 draws them; without it a plain Qt image is drawn (hillshade and symbols, no contours). A map
 never fails the run: write_qa_maps() catches everything and returns the problem as text.
 
-3.11.0 (Docs & QA aerial-basemap spec, Nick): both maps are drawn over an aerial photo
+3.11.0 (Docs & QA aerial-basemap spec, PierreD): both maps are drawn over an aerial photo
 (core/basemap.py: ND DWR NAIP 2025 WMS, then Esri World Imagery, then USGS) with Esri street /
 town labels above the flood, a scale bar (m and ft), a true-north arrow and a credit line
 (imagery, flight dates, CRS, plugin version). QA_BASEMAP ("qa_basemap") = auto (default) |

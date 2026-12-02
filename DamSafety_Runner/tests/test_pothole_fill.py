@@ -1,4 +1,4 @@
-"""3.35.0 (Nick, 2026-11-20): closed depressions (potholes) of the model DEM can start partly or
+"""3.35.0 (PierreD, 2026-11-20): closed depressions (potholes) of the model DEM can start partly or
 fully full (core/pothole_fill.py, setting pothole_start_fill; 0 = dry, the default). Synthetic
 grids; the fill is checked against an independent numpy reconstruction."""
 import numpy as np

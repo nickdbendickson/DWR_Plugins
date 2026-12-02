@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""v3.13.0 (Nick: "downstream slope data is in dwr data"): the dam's downstream slope from its
+"""v3.13.0 (PierreD: "downstream slope data is in dwr data"): the dam's downstream slope from its
 ND DWR dam record, for the breach inflow's toe band (workflow._toe_kwargs ->
 terrain.toe_band_for_dam: the band runs out to H x (slope + 1)).
 

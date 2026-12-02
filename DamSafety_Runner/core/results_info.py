@@ -1,6 +1,6 @@
 """3.13.6: what the breach results dock shows beside the run's own summary (no Qt, no QGIS).
 
-Docs & QA dock test on main db9c665 against DWR-2801 r4 (Nick: "Yes", 2026-11-01):
+Docs & QA dock test on main db9c665 against DWR-2801 r4 (PierreD: "Yes", 2026-11-01):
 
   * hazard_summary(dam_dir)  reads DamSafety Hazard's Hazard_Classification_Summary.txt (or a
     Hazard_Classification_Summary.json beside it, when a Hazard version writes one) in the
@@ -9,7 +9,7 @@ Docs & QA dock test on main db9c665 against DWR-2801 r4 (Nick: "Yes", 2026-11-01
   * record_status(dam_dir)   reads dam.json: the newest non-preview "classified" status (class,
     tool version) and dam_record.next_action.
   * class_of_record(dam_dir, ...)  the engineer's class of record from review.json in the dam
-    folder (core/review_record.py; Nick, 2026-11-01), with warnings when it applies to another
+    folder (core/review_record.py; PierreD, 2026-11-01), with warnings when it applies to another
     run or overrides a printed class the current summary no longer shows. Missing or invalid
     file: "class of record: not recorded". This module never writes review.json.
   * staleness(...)           warnings when the summary is older than the installed Hazard

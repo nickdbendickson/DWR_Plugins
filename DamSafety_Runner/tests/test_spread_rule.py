@@ -1,4 +1,4 @@
-"""v3.20.9 (Nick, 2026-11-16): the Runner's "flood still moving" clock rule is AREA-BASED.
+"""v3.20.9 (PierreD, 2026-11-16): the Runner's "flood still moving" clock rule is AREA-BASED.
 
 Before, one cell first wet (at 0.1 ft) in the last 10% of the clock lengthened the clock 1.5x
 and re-ran the pass, with no limit: DWR-4031 (6.9 ac-ft pond, ~53 ac wet, mostly a thin sheet)

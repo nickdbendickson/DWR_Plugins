@@ -237,7 +237,7 @@ if __name__ == "__main__":
 
 @test
 def prism_default_curve_is_north_dakota():
-    """3.53.0 (Nick, 2026-11-23): carve_prism / carve_channels size the channel on the ND curve
+    """3.53.0 (PierreD, 2026-11-23): carve_prism / carve_channels size the channel on the ND curve
     from 79 USGS gauges by default; Bieger 2015 (US) stays available through `coeffs`."""
     assert P.ND_USGS_2026 == {"a_w": 1.946, "b_w": 0.304, "a_d": 0.221, "b_d": 0.256}
     z = _sloping_plane(ny=80, nx=40, drop=0.0)

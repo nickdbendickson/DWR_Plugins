@@ -152,7 +152,7 @@ def suite_installer_lisflood_beats_path():
     inst, wrapper, env = mk("suite", "bin", exe), mk("pathbin", exe), mk("env", exe)
     nc = os.path.normcase
     # repo audit 2026-11-23: HOME too - the default ~/dam-suite/bin is searched after
-    # DAMSUITE_PREFIX, so a real suite install on the test box (Nick's Mac) came before PATH
+    # DAMSUITE_PREFIX, so a real suite install on the test box (PierreD's Mac) came before PATH
     keys = ("DAMSUITE_PREFIX", "PATH", "NDBREACH_LISFLOOD", "HOME", "USERPROFILE")
     old = {k: os.environ.get(k) for k in keys}
     try:

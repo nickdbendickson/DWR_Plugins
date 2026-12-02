@@ -158,7 +158,7 @@ def dem_facts_count_imageserver_chunks_and_offer_the_native_1m_tiles():
     from nd_breach_runner.tests.test_popup import qt_fakes
     with qt_fakes() as q:
         D = q.dialog
-        # Nick's Absaraka case: USGS 3DEP, Dam, 10 mi, 1 m = 27 x 27 = 729 ImageServer chunks
+        # PierreD's Absaraka case: USGS 3DEP, Dam, 10 mi, 1 m = 27 x 27 = 729 ImageServer chunks
         t = D.dem_facts_text(0, 1, 10.0, 0)
         assert "729 export requests (27 x 27) of 1.2 km" in t and "not lidar tiles" in t, t
         assert D.DEM_SOURCE_TNM in t, t

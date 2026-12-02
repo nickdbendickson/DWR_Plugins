@@ -170,7 +170,7 @@ THE ORDER (script 1.4)
     the imagery (finder core/evidence.py review_order, 0.7.2): the score in bands 0.1 wide, the
     highest first, and a fill on a pond-outlet line (line_source "DEM pool outlet") counted
     --outlet-drop (4) bands lower than its score and after the other fills of the band it lands
-    in; inside a band by score, then height. On Nick's statewide review sheet of 2026-11-18 (90
+    in; inside a band by score, then height. On PierreD's statewide review sheet of 2026-11-18 (90
     cards picked at random inside score bands) the pond-outlet fills were dams 3 of 8 at 0.73 and
     up, 2 of 10 at 0.5 to 0.73 and 0 of 8 at 0.3 to 0.5; the other fills 10 of 10, 13 of 16 at 0.6
     to 0.73, 11 of 16 at 0.5 to 0.6 and 6 of 12 at 0.4 to 0.5. The score itself is not changed.

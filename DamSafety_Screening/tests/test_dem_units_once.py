@@ -1,4 +1,4 @@
-"""Screening 0.17.50, review round 2 of Download DEM's units (Nick, Absaraka DWR-2801):
+"""Screening 0.17.50, review round 2 of Download DEM's units (PierreD, Absaraka DWR-2801):
 
 1. The 1 m lidar VRT converts a feet fallback exactly once. GDAL's default vertical shift had
    already turned a compound-CRS feet fallback (or a band-'ft' one under compound tiles) into

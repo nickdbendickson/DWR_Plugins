@@ -13,7 +13,7 @@ flowlines, carves each with `carve_prism`, honours the embankment / dam-crest fr
 returns per-flowline records for the delta-log (delta_log.log_prism). A real 3DHP / NHD flowline
 is used instead by rasterising it to (row, col) and passing it straight to `carve_prism`.
 
-The default coefficients are the ND curve (Nick, 2026-11-23; fit and gauges in
+The default coefficients are the ND curve (PierreD, 2026-11-23; fit and gauges in
 tools/validation/nd_hydraulic_geometry/). It is not a published regression; `coeffs` takes
 another. This module is not wired into the default model-terrain conditioner run. The
 subgrid-topography variant (Devi & Kuiry 2024 tables) is a separate research item with the flood
@@ -36,7 +36,7 @@ BIEGER_2015_US = {"a_w": 2.70, "b_w": 0.352, "a_d": 0.30, "b_d": 0.213}
 # the 1.5-year peak from each gauge's open-water discharge measurements. Method, every gauge and
 # the fit: tools/validation/nd_hydraulic_geometry/ (fit.py, RESULTS.md). ND channels are about
 # half as wide as the national curve at the same area (median 0.53) and as deep (median 1.03).
-# The default `coeffs` since 3.53.0 (Nick, 2026-11-23); pass coeffs=BIEGER_2015_US for the old one.
+# The default `coeffs` since 3.53.0 (PierreD, 2026-11-23); pass coeffs=BIEGER_2015_US for the old one.
 ND_USGS_2026 = {"a_w": 1.946, "b_w": 0.304, "a_d": 0.221, "b_d": 0.256}
 
 

@@ -10,7 +10,7 @@ middle, end) and marked "sampled": it catches edits and replacements, not every 
 change. Its size and modification time are recorded beside it, as for every file. Nothing here
 needs QGIS or GDAL; their versions are recorded when importable.
 
-3.123.0 (manifest_version 2, Nick 2026-12-01): every input .vrt also records the files it lists
+3.123.0 (manifest_version 2, PierreD 2026-12-01): every input .vrt also records the files it lists
 ("tiles", nested .vrt followed, `vrt_sources`) so a changed tile is caught; the software block
 names the Runner, DamSafety Core, PROJ, the OS, the flood engine (name, path, version) and the
 git commit of a checkout; `effective` holds the settings that decided the flood (engine, cell,

@@ -84,7 +84,7 @@ export type RankInput = {
   roadClass?: RoadClass;
   /** Structures: true = habitable. Barns and sheds default to false, houses to true. */
   habitable?: boolean;
-  /** Old option: judgment zone counts as probable loss of life (High, 5.3). Default false (Nick, 2026-10-30): a
+  /** Old option: judgment zone counts as probable loss of life (High, 5.3). Default false (PierreD, 2026-10-30): a
    *  habitable structure in the judgment zone is Medium by rule, as damsuite classify_nd now defaults. */
   judgmentAsProbable?: boolean;
 };
@@ -155,7 +155,7 @@ export function rankReceptor(input: RankInput): Ranked {
   if (!wet) return { zone: z, class: null, reason: "dry", judgment: false };
   if (z === "high") return { zone: z, class: "High", reason: `ACER TM 11 high-danger zone (${chart} chart)`, judgment: false };
   if (z === "judgment") {
-    // Nick (2026-10-30): any house in the judgment zone is automatically Medium (not probable loss of life,
+    // PierreD (2026-10-30): any house in the judgment zone is automatically Medium (not probable loss of life,
     // not an engineer's call). The old setting (judgment zone counted as probable loss of life, High) is an
     // option, off by default.
     const asHigh = input.judgmentAsProbable ?? false;

@@ -1,4 +1,4 @@
-"""3.73.0 (batch 44, Nick 2026-11-23 "go"): why two dams were placed wrong, and the fixes.
+"""3.73.0 (batch 44, PierreD 2026-11-23 "go"): why two dams were placed wrong, and the fixes.
 
 DWR-2659: the batch layer's latitude / longitude (the old 4D location) is 7.2 km from the dam, so
 its DWR line was refused and the dam ran at the wrong place. The DWR dams also carry x_coord /

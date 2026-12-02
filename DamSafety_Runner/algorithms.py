@@ -2325,7 +2325,7 @@ class RunDamAlgorithm(_Base):
                               _safe_name(dam.dam_id))
         feedback.pushInfo("Model CRS {}; DEM elevations in {}".format(work.authid(), src.z_note))
         self._crest_ids = _dwr_ids(dam.dam_id, getattr(self, "_dam_rec", None))
-        # v3.13.0 (Nick): the toe band's downstream slope from the DWR record when DS_SLOPE is empty
+        # v3.13.0 (PierreD): the toe band's downstream slope from the DWR record when DS_SLOPE is empty
         n = dwr_slope.apply_to_dam(dam, folder, getattr(self, "_dam_rec", None))
         if n:
             feedback.pushInfo(n)
@@ -2781,7 +2781,7 @@ class BatchAlgorithm(_Base):
         for key, desc, num in BATCH_FIELD_KEYS:
             self._field(key, desc + " (empty = match by name)", "DAMS", numeric=num,
                         optional=True)
-        # 3.20.13 (Nick 2026-11-17): each dam's DWR dam line, its point at the line's centre
+        # 3.20.13 (PierreD 2026-11-17): each dam's DWR dam line, its point at the line's centre
         self._bool("USE_DWR_LINES", "Use each dam's DWR dam line (from the DWR dam lines "
                    "layer, else the offline pack) and put the dam point at its centre", True,
                    help="The dam's line is found by its DWR structure id (the structure id "

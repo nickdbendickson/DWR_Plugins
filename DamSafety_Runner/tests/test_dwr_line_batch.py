@@ -1,6 +1,6 @@
 """3.20.13: a batch dam's DWR dam line (core/dwr_lines.py) and the dam point check's centre snap.
 
-Nick, 2026-11-17: "dam point should be at the center of the embankment in most all cases"; he
+PierreD, 2026-11-17: "dam point should be at the center of the embankment in most all cases"; he
 chose "DWR line centre, else found centre". The batch tools (QGIS batch, ndbreach_cli.py batch,
 and the chain through the QGIS batch) take each dam's DWR dam line, matched by its DWR structure
 id, from the DAM_LINES layer or the offline pack (through the pack's manifest), use it as the
@@ -128,7 +128,7 @@ def dwr_lines_structure_ids_switch_and_guard():
     ids = DL.structure_ids("DWR-2645", {"sid_x": "9", "structure_id": "2645"}, None,
                            field="sid_x")
     assert [s for s, _h in ids] == ["9", "2645"], ids
-    # Nick's kit: dam_id DWR-2645 and structure_id '2645' (text): one id
+    # PierreD's kit: dam_id DWR-2645 and structure_id '2645' (text): one id
     assert [s for s, _h in DL.structure_ids("DWR-2645", {"dam_id": "DWR-2645",
                                                           "structure_id": "2645"})] == ["2645"]
     # a NID only: looked up in the DWR dams
@@ -1433,7 +1433,7 @@ def dwr_lines_source_order_cache_and_chosen_id_fields():
 
 @test
 def crest_raised_warning_is_added_once_per_run():
-    # Nick's 2026-11-16 two-dam run listed it once per LISFLOOD-FP pass (six times on DWR-4031)
+    # PierreD's 2026-11-16 two-dam run listed it once per LISFLOOD-FP pass (six times on DWR-4031)
     w = []
     assert workflow.add_crest_raised_warning(w, 12, "at the crest point")
     assert not workflow.add_crest_raised_warning(w, 12, "at the crest point")

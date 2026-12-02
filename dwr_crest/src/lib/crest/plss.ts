@@ -5,7 +5,7 @@ import { clipToConvex, DEPTH_BANDS, exportFloodStripGeoJson, exportFloodStripKml
 import type { DamRecord } from "./types.ts";
 
 /**
- * PLSS sections the flood strip touches (Nick, 2026-10-30: "show or list the township/range sections the strip
+ * PLSS sections the flood strip touches (PierreD, 2026-10-30: "show or list the township/range sections the strip
  * touches").
  *
  * Source: BLM National PLSS CadNSDI map service, layer 2 "PLSS Section" (First Division), queried on request by the

@@ -3,7 +3,7 @@
  *
  * The desk state persists in localStorage (store.ts, key crest-desk-v2), which browsers cap at about 5 MB per site
  * (Safari counts it strictly). A routed terrain flood is a big GeoJSON: DWR-2801 / ND00199 alone is 5–6 MB, so saving
- * it there threw a QuotaExceededError out of the desk's update (Nick, 2026-11-05: "The quota has been exceeded." on
+ * it there threw a QuotaExceededError out of the desk's update (PierreD, 2026-11-05: "The quota has been exceeded." on
  * the Terrain layer step) and nothing was saved. So the layers live in IndexedDB instead (hundreds of MB), one record
  * per dam, and localStorage keeps only the light records. Where IndexedDB is missing (Node, a locked-down browser) the
  * layer simply isn't kept between visits; the desk still works.

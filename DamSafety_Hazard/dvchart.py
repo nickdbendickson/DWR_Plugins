@@ -2,7 +2,7 @@
 """Depth-velocity chart of the wet HABITABLE structures a Hazard classify run inundates.
 
 Port of DamIT Hazard's habitable-only ND depth-velocity chart (damit PR #65), with
-Nick's DWR_Plugins rule (2026-11-12, t367u):
+PierreD's DWR_Plugins rule (2026-11-12, t367u):
 
   ONLY ND 911 address points count as habitable on the chart until an engineer
   reviews them in Hazard. NSI-only points and building outlines without a 911
@@ -570,7 +570,7 @@ def zone_polygons(kind):
 
 
 def drawn_zone_polygons(kind):
-    """The polygons the PNG DRAWS (2.25.6, Nick 2026-11-16): smooth lines through the same table
+    """The polygons the PNG DRAWS (2.25.6, PierreD 2026-11-16): smooth lines through the same table
     (damsuite.tm11_curves.drawn_polygons), so the digitizing steps no longer show as kinks. Zones
     and counts still come from tm11_curves.zone() on the table. An older DamSafety Core without
     drawn_polygons draws the table's straight segments as before."""

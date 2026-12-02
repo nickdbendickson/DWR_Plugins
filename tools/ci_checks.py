@@ -518,14 +518,16 @@ def changelog_versions(text):
 
 
 def changelog_md_entries(text):
-    """{"## section"} and the bold titles of the bullets of docs/CHANGELOG.md."""
+    """{"## section"} and the bold titles of the bullets of docs/CHANGELOG.md. A title is keyed
+    by the part before its first colon or " (" (the plugin versions), so rewording the summary or
+    the note in brackets is not a dropped entry; a title with neither is keyed whole."""
     out = set()
     for line in (text or "").splitlines():
         if line.startswith("## "):
             out.add(line.strip())
         m = re.match(r"^- \*\*(.+?)\*\*", line)
         if m:
-            out.add(m.group(1).strip())
+            out.add(re.split(r":| \(", m.group(1), maxsplit=1)[0].strip())
     return out
 
 

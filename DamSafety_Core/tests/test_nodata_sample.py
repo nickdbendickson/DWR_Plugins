@@ -1,4 +1,4 @@
-"""damsuite.nodata_sample: the 20 m NoData-receptor rule (Nick, 12 Nov 2026).
+"""damsuite.nodata_sample: the 20 m NoData-receptor rule (PierreD, 12 Nov 2026).
 
     python3 DamSafety_Core/tests/test_nodata_sample.py
 """

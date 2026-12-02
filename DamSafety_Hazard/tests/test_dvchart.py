@@ -53,10 +53,10 @@ check("NSI + FEMA with only a parcel Address is not a 911 point",
                          Sources="FEMA_STRUCTURES;NSI")))
 check("empty record is not a 911 point", not DV.has_911({}))
 
-check("Reviewed column is a review", DV.is_reviewed({"Reviewed": "nick 2026-11-12 (confirmed)"}))
-check("rec['reviewed'] string is a review", DV.is_reviewed(rec(reviewed="nick 2026-11-12 (category)")))
+check("Reviewed column is a review", DV.is_reviewed({"Reviewed": "pierred 2026-11-12 (confirmed)"}))
+check("rec['reviewed'] string is a review", DV.is_reviewed(rec(reviewed="pierred 2026-11-12 (category)")))
 check("rec['review'] decision dict is a review",
-      DV.is_reviewed(rec(review={"category": "Dwelling", "reviewer": "nick", "date": "2026-11-12"})))
+      DV.is_reviewed(rec(review={"category": "Dwelling", "reviewer": "pierred", "date": "2026-11-12"})))
 check("empty Reviewed is not a review", not DV.is_reviewed(rec(Reviewed="", reviewed="")))
 
 
@@ -67,7 +67,7 @@ structs = [
         max_vel=2.0),                                               # unreviewed non-911
     rec(id=3, families={"NSI", "FEMA_STRUCTURES"}, habitable="Yes",
         max_depth=2.5, max_vel=1.2,
-        reviewed="nick 2026-11-12 (category: Dwelling)"),            # reviewed habitable
+        reviewed="pierred 2026-11-12 (category: Dwelling)"),            # reviewed habitable
     rec(id=4, families={"NSI"}, habitable="Unverified", max_depth=1.0,
         max_vel=0.5),                                               # unreviewed, not Yes
     nine(id=5, habitable="Unverified", max_depth=1.2, max_vel=0.4),  # 911 but not Yes
@@ -97,7 +97,7 @@ note = DV.left_out_note(sel["left_out"])
 check("note names the unreviewed non-911 count",
       "2 unreviewed non-911" in note and "1 of them" in note, note)
 check("select does not mutate habitable flags",
-      structs[1]["habitable"] == "Yes" and structs[2]["reviewed"].startswith("nick"))
+      structs[1]["habitable"] == "Yes" and structs[2]["reviewed"].startswith("pierred"))
 
 # mobile panel
 check("mobile 911 is on the mobile chart",

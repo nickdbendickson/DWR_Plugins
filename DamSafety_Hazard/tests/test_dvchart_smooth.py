@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Hazard 2.25.6 / Core 1.5.2 / nd_hazard 1.4.2: the depth-velocity chart lines are DRAWN smooth.
 
-Nick, 2026-11-16: the chart lines in the Hazard report were not smooth. The REG_05.2026 table
+PierreD, 2026-11-16: the chart lines in the Hazard report were not smooth. The REG_05.2026 table
 is a hand digitization joined by straight lines; the charts now draw a smoothed line through the
 same table. Classification (zone(), the table, table_sha256) must not change.
 

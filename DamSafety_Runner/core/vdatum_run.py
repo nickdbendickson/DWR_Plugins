@@ -14,20 +14,20 @@ structures.reconcile_inverts) and anything in metres from the DEM.
 
 Local datums (3.12.1, damsuite 1.18.1): apply_local() runs after the run reads the DEM crest (see there).
 
-3.12.5 (damsuite 1.18.2, Nick 2026-10-28; revised 2026-10-29: "Forget overrid datum. Convert
+3.12.5 (damsuite 1.18.2, PierreD 2026-10-28; revised 2026-10-29: "Forget overrid datum. Convert
 local to navd 88."): any elevation between 0 and 500 ft is local, is never VERTCON-shifted and is
 converted to NAVD88 by the DEM tie - whatever datum is stated or chosen (no override wording).
 apply() hands the run's values to vdatum.plan, which makes the record local when the top of dam
 (or, with no top, a pool) is in that band; apply_local() then ties it to the DEM at mid-crest
 (workflow.run_dam): top = DEM crest at mid-crest, offset = DEM crest - local crest, every other
-local value + offset ("DEM-derived"). No split (Nick 2026-10-29): every elevation of such a
+local value + offset ("DEM-derived"). No split (PierreD 2026-10-29): every elevation of such a
 local record, inside ND's range or not, is tied by the same offset; the datum choice is not
 applied to any of them.
 A 0 - 500 ft value of a dam whose top is not in the band (mixed) is held at apply()
 (local_band_leftovers: pools / breach bottom out of the model, the rest as given) and tied by
 the same offset when apply_local finds the top local (by any local_check rule, e.g. 350 ft).
 With no local crest to tie by - the top of dam is real (NAVD88 / NGVD29) - such values are not
-used as given (Nick 2026-10-29, "in that case, use dem elevations"): the streambed / breach
+used as given (PierreD 2026-10-29, "in that case, use dem elevations"): the streambed / breach
 bottom and the outlet inverts become the DEM low point (thalweg) at the downstream toe
 (dem_toe_low; "DEM-derived", with a warning naming the value given), the PMF / trigger pool come
 from the routing and the normal pool from the spillway rating; what has no DEM / routing source
@@ -281,7 +281,7 @@ def dem_crest_on_line(read, line_xy, cell_m=1.0, half_width_m=3.0):
         .format(half_width_m)
 
 
-# 3.12.5 (Nick 2026-10-29, "in that case, use dem elevations"): a 0 - 500 ft value of a dam whose
+# 3.12.5 (PierreD 2026-10-29, "in that case, use dem elevations"): a 0 - 500 ft value of a dam whose
 # top of dam is real (no local crest to tie it by) is replaced by a DEM elevation
 TOE_REACH_M = 30.0          # the band past the downstream toe searched for the low point
 TOE_SLOPE_H = 3.0           # downstream slope (H:1V) when the dam has none (hecras_model's)
@@ -359,7 +359,7 @@ _DEM_ROUTING = {"pmf_max_wse_ft": "the PMF pool is taken from the DEM storage / 
 
 
 def _dem_leftovers(dam, st, rec, keys, dem_crest_ft, dem_low, log):
-    """3.12.5 (Nick 2026-10-29, "in that case, use dem elevations"): the record's top of dam is
+    """3.12.5 (PierreD 2026-10-29, "in that case, use dem elevations"): the record's top of dam is
     real (NAVD88 / NGVD29), so its 0 - 500 ft values have no local crest to tie them by. They
     are not used as given: the streambed / breach bottom and the outlet inverts become the DEM
     low point at the downstream toe (dem_low), labelled "DEM-derived", with a warning naming
@@ -462,7 +462,7 @@ def _dem_leftovers(dam, st, rec, keys, dem_crest_ft, dem_low, log):
     if done:
         msg = ("The top of dam {} is on a real datum (not local), so the value(s) "
                "between 0 and 500 ft cannot be tied by a local crest and are NOT used as given; "
-               "replaced by DEM elevations (Nick 2026-10-29): {}. Check against the as-built "
+               "replaced by DEM elevations (PierreD 2026-10-29): {}. Check against the as-built "
                "survey.".format("{:.2f} ft".format(top) if top is not None else "",
                                 what))
         rec.setdefault("warnings", []).append(msg)
@@ -512,7 +512,7 @@ def apply_local(dam, st, dem_crest_ft, crest_from="DEM near the dam point", log=
     guessed); so is one with no local top of dam to tie by. A record whose top of dam is real
     (NAVD88 / NGVD29, not local) with 0 - 500 ft values has no local crest to tie them by: with
     a DEM crest and dem_low ((ft, how) or a callable returning it: dem_toe_low) they are
-    replaced by DEM elevations (_dem_leftovers, Nick 2026-10-29), else flagged for review.
+    replaced by DEM elevations (_dem_leftovers, PierreD 2026-10-29), else flagged for review.
     Returns (record, changed). Once."""
     log = log or (lambda m: None)
     rec = getattr(st, "vertical_datum", None)
@@ -562,7 +562,7 @@ def apply_local(dam, st, dem_crest_ft, crest_from="DEM near the dam point", log=
                      no_tie_why or "no local crest to tie them by")
                 if top and dem_crest_ft is not None and dem_low is not None and \
                         _dem_units_suspect(dem_crest_ft, f) is None:
-                    # 3.12.5 (Nick 2026-10-29: "in that case, use dem elevations")
+                    # 3.12.5 (PierreD 2026-10-29: "in that case, use dem elevations")
                     return _dem_leftovers(dam, st, rec, pending, dem_crest_ft, dem_low, log), \
                         True
                 return _review_leftovers(rec, pending, r, log), True
@@ -600,7 +600,7 @@ def apply_local(dam, st, dem_crest_ft, crest_from="DEM near the dam point", log=
             return None
         new = e["source"] + offset
         d = new - float(dem_crest_ft)
-        if abs(d) > lim:            # 3.12.5 plausibility guard (Nick 2026-10-29)
+        if abs(d) > lim:            # 3.12.5 plausibility guard (PierreD 2026-10-29)
             e.update(navd88=None, _navd88=None, unconverted=True, implausible=True,
                      tied_ft=round(new, 2), off_crest_ft=round(d, 2),
                      note="UNCONVERTED - review (not used: {}): {:.2f} {:+.2f} = {:.2f} ft "
@@ -722,7 +722,7 @@ def apply_local(dam, st, dem_crest_ft, crest_from="DEM near the dam point", log=
 
 
 def merge_tie_warnings(warnings, pre_tie, now):
-    """3.12.5 (Nick 2026-10-29): the run's warnings after the DEM tie - the pre-tie datum
+    """3.12.5 (PierreD 2026-10-29): the run's warnings after the DEM tie - the pre-tie datum
     warnings the tie replaced (pre_tie, not in the tie record's warnings `now`) and "NGVD29 was
     assumed" are dropped, then the tie's warnings are added once (no near-duplicates). In
     place; returns the list."""

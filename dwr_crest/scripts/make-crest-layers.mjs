@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Build a Crest desk flood strip and terrain outline for a dam, straight from its inventory record and 3DEP, so the
- * validation harness can score them against a model run. One-off tool for the four-dam baseline (Nick, 2026-11-01);
+ * validation harness can score them against a model run. One-off tool for the four-dam baseline (PierreD, 2026-11-01);
  * not part of the app.
  *
  * Elevations and the valley axis are derived from 3DEP where the record has none, and the geometry (dam line,

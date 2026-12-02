@@ -89,7 +89,7 @@ DEFAULTS = {
     "download_rail": True, "download_crossings": True,
     "road_layer": None, "aadt_layer": None, "rail_layer": None, "crossing_layer": None,
     "extra_outline_layer": None, "osm_layer": "auto", "point_sources": "auto",
-    # 2.22.0 (Nick, 10/30/2026): judgment_as_probable is TM 11 only now (judgment-zone
+    # 2.22.0 (PierreD, 10/30/2026): judgment_as_probable is TM 11 only now (judgment-zone
     # persons in lives in jeopardy); the ND class puts judgment-zone houses at MEDIUM by
     # rule unless the old option nd_judgment_as_probable (probable loss of life, HIGH) is on
     "one_d": False, "judgment_as_probable": True, "nd_judgment_as_probable": False,
@@ -175,7 +175,7 @@ DEFAULTS.update({
     "evac_routes": True, "web_export": False,
     "temporal_animation": False, "temporal_breach_start": "", "temporal_step_min": 15,
     "settings_profile": None,           # status of the settings profile in use (settings.py)
-    # 2.18.54 review 3 (Nick): the lone-911 300 ft rule reads the USDA NAIP 2025 flight date
+    # 2.18.54 review 3 (PierreD): the lone-911 300 ft rule reads the USDA NAIP 2025 flight date
     # at each point (ND GIS Hub seamlines; ms_imagery_assumed_date is the fallback), checks
     # whether a lone 911 point is far from its address on its own street, and saves small
     # NAIP 2025 clips of the review points (outputs/QA/imagery, capped per run)

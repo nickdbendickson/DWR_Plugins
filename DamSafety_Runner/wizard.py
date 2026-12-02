@@ -317,7 +317,7 @@ def _classes():
     SUITE_DWR = "suite:dwr"            # the layer combo's entry for the suite data folder's dams
     COUNTY_FIELDS = ("county", "county_name", "cnty_name")
     SOURCE_ROWS = (("HEIGHT_FT", "height", "Height"), ("STORAGE_ACFT", "storage", "Storage"))
-    # 3.20.8: what a DWR record of the suite fills (Nick, 2026-11-16: the crest width, slopes
+    # 3.20.8: what a DWR record of the suite fills (PierreD, 2026-11-16: the crest width, slopes
     # and crest length stayed blank although the record has them). The DWR elevations are left
     # out on purpose: NGVD 29 or a local datum (a 100 ft streambed), so the top of dam and
     # the breach bottom come from the DEM.

@@ -4,7 +4,7 @@ pre-check, with large / non-native / geometry changes flagged for review and an 
 
 Fixture: tests/data/culvert_prep_2801.json, 8 culverts of DWR-2801's structures layer (public
 NDDOT pipe / NBI derived), the lowest native 1 m ground within 5 m of each end from the
-2026-10-24 pre-check, and the inverts after the manual, Nick-approved invfix / invfix2. The DEM
+2026-10-24 pre-check, and the inverts after the manual, PierreD-approved invfix / invfix2. The DEM
 is synthetic: a 21 x 21 m, 1 m tile around each end at ground + 0.8 m with ONE cell at the
 recorded ground 2-3 m from the end and a decoy 2 m lower 8 m away (outside the 5 m radius); a
 5 m `fill` source is under the native one (composite VRT, top source first), as in DWR-2801.
@@ -273,7 +273,7 @@ def culvert_prep_accept_flow_reproduces_invfix2():
         # a text list of ids works too; an id that is not proposed is reported, not applied
         txt = os.path.join(d, "ids.txt")
         with open(txt, "w") as f:
-            f.write("# Nick 2026-10-28\n281:invert_dn\n999:invert_up\n")
+            f.write("# PierreD 2026-10-28\n281:invert_dn\n999:invert_up\n")
         log3 = P.prepare(st, dem, os.path.join(d, "prep3.gpkg"), dam="T", z_choice="meters",
                          accept_path=txt, apply_auto=False, post_check=False,
                          log_dir=os.path.join(d, "log3"))

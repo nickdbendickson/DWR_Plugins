@@ -22,7 +22,7 @@ A guess near a structure from the STRUCTURES layer is dropped: that crossing is
 already modelled. Matched guesses are cut into the DEM only when the engineer asks
 for it (Settings.culvert_burn_matched).
 
-3.14.0 (DWR-10554 run on main 33a93c0; Nick, 2026-11-03): unmatched guesses are cut into the
+3.14.0 (DWR-10554 run on main 33a93c0; PierreD, 2026-11-03): unmatched guesses are cut into the
 DEM too, as GUESSED / UNVERIFIED culverts (Settings.culvert_burn_guesses, on by default; the
 Processing tool's CULVERT_BURN_GUESSES). They use the same cut as a matched guess - the line
 along the channel through the crossing (burn_line), lengthened to BURN_MIN_CELLS model cells,

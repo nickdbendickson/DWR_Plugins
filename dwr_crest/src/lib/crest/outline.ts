@@ -11,7 +11,7 @@ import type { Analysis, DamRecord } from "./types.ts";
 import { warning, type Warning } from "./warnings.ts";
 
 /**
- * Terrain outline: a general inundation outline from USGS 3DEP terrain and the desk depths (Nick, 2026-10-30).
+ * Terrain outline: a general inundation outline from USGS 3DEP terrain and the desk depths (PierreD, 2026-10-30).
  *
  * The desk engine has a straight schematic valley: stations downstream of the breach, each with a half-width and a
  * depth. This lays that depth on real ground:
@@ -49,7 +49,7 @@ export const OUTLINE_CELL_M = 10;
 /**
  * Sets the terrain's cell budget: a grid holds at most OUTLINE_MAX_PX² cells (9 million, the 3000 × 3000 box this used
  * to cap each side at). Past it the cell grows. A long, narrow box (a river running far one way) keeps the 10 m cell
- * at any side length within the budget and is fetched in tiles of DEM_TILE_PX (Nick, 2026-11-18: Edenville's corridor
+ * at any side length within the budget and is fetched in tiles of DEM_TILE_PX (PierreD, 2026-11-18: Edenville's corridor
  * dropped to 20 m when only its long side passed 3000 cells).
  */
 export const OUTLINE_MAX_PX = 3000;
@@ -83,7 +83,7 @@ export const corridorHalfM = (halfM: number) => Math.min(Math.max(3 * halfM, 300
 export const TRACE_VERSION = 8;
 
 /**
- * The depth cap is the dam height itself (Nick, 2026-11-03: no margin). A breach cannot stand water deeper than the dam
+ * The depth cap is the dam height itself (PierreD, 2026-11-03: no margin). A breach cannot stand water deeper than the dam
  * that held it back, so a deeper cell is a pit, pond, quarry or DEM sink under the water surface, not a flood depth.
  * Such cells stay wet (the extent is unchanged) but their depth is clamped to the cap and counted, so one 200 ft sink
  * no longer sets a band's depth or the depth bias against a model run (DWR-2801 +49 ft, ND00199 275.8 ft).
@@ -154,7 +154,7 @@ export function deepCellsNote(s: Pick<OutlineStats, "deepCells">): string | null
 }
 
 /**
- * Volume soft limit (Nick, 2026-11-03). The outline aims for about VOLUME_TARGET_RATIO × the released volume (a moving
+ * Volume soft limit (PierreD, 2026-11-03). The outline aims for about VOLUME_TARGET_RATIO × the released volume (a moving
  * flood's max-depth envelope holds more than the release; the LISFLOOD envelopes on the baseline run 3.6–4.4×). When the
  * outline as built lays more than VOLUME_SHRINK_ABOVE × the release, the water surface above the channel bed is lowered
  * (the desk depths scaled by one factor) until it lays about VOLUME_TARGET_RATIO ×. The 2–6× warning
@@ -188,12 +188,12 @@ export function volumeLimitNote(s: Pick<OutlineStats, "volumeLimit" | "laidAcFt"
 }
 
 /**
- * Suspected crossings (Nick, 2026-11-03 22:43 CST: very large and road-crossing channel pits let the flood pass through).
+ * Suspected crossings (PierreD, 2026-11-03 22:43 CST: very large and road-crossing channel pits let the flood pass through).
  * A channel pit is flagged when its bowl below the spill level is more than the release still left when the flood
  * reaches it, or more than CROSSING_STORAGE_MULT × the dam's storage (when known), or when a mapped road (a road
  * receptor with a location) lies within ROAD_CROSSING_M of it. Such a "pit" is most often the DEM's picture of a road
  * embankment with its culvert missing, or a stock pond the flood runs through, not storage the breach must fill.
- * CROSSING_STORAGE_MULT is Docs & QA's suggested threshold (Nick ruled only "pass through"): adjustable.
+ * CROSSING_STORAGE_MULT is Docs & QA's suggested threshold (PierreD ruled only "pass through"): adjustable.
  */
 export const CROSSING_STORAGE_MULT = 1.5;
 /** A road receptor this close (m) to a channel pit's cells marks the pit as a road crossing. */
@@ -247,7 +247,7 @@ export function bowlM3(p: PitBowl, level: number, cellM2: number): number {
 }
 
 /**
- * Channel pits against the release (Nick, 2026-11-03). Pits the channel runs through, in channel order: each takes its
+ * Channel pits against the release (PierreD, 2026-11-03). Pits the channel runs through, in channel order: each takes its
  * bowl below its spill level out of the release before the flood moves on downstream. A pit the remaining release can
  * fill counts in full (as a large release does). A suspected crossing (CROSSING_STORAGE_MULT above: a bowl bigger than
  * the release left, or than 1.5 × the storage, or a mapped road) lets the flood pass through and is charged only its
@@ -418,7 +418,7 @@ export type ExtentFeature = {
 };
 
 /**
- * Where the routed flood goes on beyond the terrain shown (Nick, 2026-11-18): the wet cells' edges on the DEM's border,
+ * Where the routed flood goes on beyond the terrain shown (PierreD, 2026-11-18): the wet cells' edges on the DEM's border,
  * and on the edge of a stretch's ground that was held at the cap with water still to pour (spread.ts held). A dashed
  * line on the map and one more feature in the GeoJSON export, so a reader sees where the layer stops short of the water.
  */
@@ -1175,7 +1175,7 @@ function morph(mask: Uint8Array, W: number, H: number, r: number, grow: boolean)
 }
 
 /**
- * The flood's generalized outer boundary (Nick, 2026-11-05, option 3 of the outline mock-up): the wet mask closed by
+ * The flood's generalized outer boundary (PierreD, 2026-11-05, option 3 of the outline mock-up): the wet mask closed by
  * EXTENT_CLOSE_M (gaps narrower than about twice that are bridged), islands and holes under EXTENT_MIN_AC dropped, the
  * cell edges smoothed. It is a drawing aid around the depth bands, which stay the exact wet cells. Null when nothing
  * is left.
@@ -1736,7 +1736,7 @@ async function buildOutlineImpl(
   for (const k of path) if (pitC.lab[k] > 0) pitOnChannel[pitC.lab[k]] = 1;
   await breathe(N);
   const offPit = (m: number) => pitC.lab[m] > 0 && !pitOnChannel[pitC.lab[m]];
-  // Channel pits against the release (Nick, 2026-11-03): in channel order, each pit the channel runs through takes its
+  // Channel pits against the release (PierreD, 2026-11-03): in channel order, each pit the channel runs through takes its
   // bowl (below its spill level) out of the released volume before the flood moves on downstream. A pit the remaining
   // release cannot fill holds what is left at the level that volume reaches, and the flood stops there.
   const releasedM3 = Number.isFinite(result.breach.volumeAcFt) && result.breach.volumeAcFt > 0 ? result.breach.volumeAcFt * ACRE_FT_M3 : Infinity;
@@ -1887,7 +1887,7 @@ async function buildOutlineImpl(
 
   const first = await lay(1);
   if (!first || first.wet === 0) return { ok: false, reason: "No terrain outline: no ground connected to the channel lies under the desk water surface." };
-  // Volume soft limit (Nick, 2026-11-03): aim for about VOLUME_TARGET_RATIO × the release. Over VOLUME_SHRINK_ABOVE ×,
+  // Volume soft limit (PierreD, 2026-11-03): aim for about VOLUME_TARGET_RATIO × the release. Over VOLUME_SHRINK_ABOVE ×,
   // lower the water surface above the channel bed (the desk depths scaled by one factor, found by bisection) until the
   // outline lays about the target; depth and extent shrink together, as a smaller flood's would.
   let laid = first;

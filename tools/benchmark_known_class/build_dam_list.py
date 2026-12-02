@@ -28,7 +28,7 @@ import os
 # runs of the accuracy envelope).
 # Left out: 2659 Tewaukon WS-T-7 (reviewed Significant): its DWR dam line is 7 km from the dam
 # (batch-44 run1118 review, 2026-11-23), so a run measures the bad line, not the classifier.
-# tier "mac": large reservoirs whose screening flood takes hours (Nick's Mac, not the cloud).
+# tier "mac": large reservoirs whose screening flood takes hours (PierreD's Mac, not the cloud).
 SELECTION = {
     "cloud": [
         # High

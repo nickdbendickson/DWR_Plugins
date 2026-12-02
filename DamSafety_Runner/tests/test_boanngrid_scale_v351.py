@@ -1,5 +1,5 @@
 """Runner 3.51.0: three bugs found running Absaraka (DWR-2801) at 30 m with Boann ACC on the Linux
-CPU build (DAMSAFETY_MF_BACKEND=cpu), Grok Bot for Nick, 2026-11-21.
+CPU build (DAMSAFETY_MF_BACKEND=cpu), Grok Bot for PierreD, 2026-11-21.
 
 1. The pre-run LISFLOOD 1-second check started Boann's core/metalflood/engine.py as a program
    (PermissionError, the run stopped in 3 s). In-process engines are now skipped like the built-in.

@@ -1,4 +1,4 @@
-"""3.14.1 (DWR-10554, Nick: "do culvert ideas"): OpenStreetMap culverts in the STRUCTURES
+"""3.14.1 (DWR-10554, PierreD: "do culvert ideas"): OpenStreetMap culverts in the STRUCTURES
 layer (ND Dam Hazard's runner_culverts, source "OSM") are read as MAPPED, NOT SURVEYED
 structures labelled with their OSM way; culvert prep can build the layer with OSM."""
 import os

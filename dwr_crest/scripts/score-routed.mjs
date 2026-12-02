@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Score the routed terrain flood (routed-flood.ts) against a model run, the way validate-crest.mjs scores the strip
- * and outline. One-off, for the baseline comparison (Nick, 2026-11-02); not part of the app.
+ * and outline. One-off, for the baseline comparison (PierreD, 2026-11-02); not part of the app.
  *
  *   node --experimental-strip-types scripts/score-routed.mjs --dam <record.json> --runner <dam folder> [--json out.json]
  *     [--spread [--breach-path] [--no-basins] [--no-reach] [--settle N]] [--probes 300] [--wet-ft 0.1]
