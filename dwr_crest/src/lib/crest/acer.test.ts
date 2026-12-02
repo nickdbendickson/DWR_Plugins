@@ -78,7 +78,7 @@ describe("ND ranking (damsuite classify_nd)", () => {
     assert.equal(s.acerLevel, "low");
   });
 
-  it("Nick 2026-10-30: a home in the judgment zone is Medium by rule; the old option still makes it High (5.3)", () => {
+  it("PierreD 2026-10-30: a home in the judgment zone is Medium by rule; the old option still makes it High (5.3)", () => {
     const r = rankReceptor({ kind: "house", depthFt: 3.0, velocityFps: 0 });
     assert.equal(r.zone, "judgment");
     assert.equal(r.class, "Medium");

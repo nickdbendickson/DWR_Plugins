@@ -1,4 +1,4 @@
-"""Screening 0.17.50 (Nick, Absaraka DWR-2801, 2026-10-26).
+"""Screening 0.17.50 (PierreD, Absaraka DWR-2801, 2026-10-26).
 
 1. 'Download DEM' with USGS 3DEP at 1 m over a dam's 10 mi buffer said it would fetch 729
    pieces. They are ImageServer export requests of 1200 x 1200 px (1.2 km at 1 m) over a

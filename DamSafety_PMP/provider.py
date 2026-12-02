@@ -14,17 +14,18 @@ class NDPMPProvider(QgsProcessingProvider):
         return "ndpmp"
 
     def name(self):
-        return "ND PMP (prototype)"
+        return "DamSafety PMP"
 
     def longName(self):
-        return "North Dakota PMP Evaluation Tool - QGIS prototype"
+        return "DamSafety PMP"
 
     def loadAlgorithms(self):
-        self.addAlgorithm(NDPMPAlgorithm())
-        self.addAlgorithm(InflowHydrographAlgorithm())
-        self.addAlgorithm(PotholeStorageAlgorithm())
-        self.addAlgorithm(SpatialDistributionAlgorithm())
-        self.addAlgorithm(SnowmeltAlgorithm())
-        self.addAlgorithm(ExportHMSAlgorithm())
+        from DamSafety_Core.damsuite.help_link import add_guided
+        add_guided(self, NDPMPAlgorithm)
+        add_guided(self, InflowHydrographAlgorithm)
+        add_guided(self, PotholeStorageAlgorithm)
+        add_guided(self, SpatialDistributionAlgorithm)
+        add_guided(self, SnowmeltAlgorithm)
+        add_guided(self, ExportHMSAlgorithm)
         for alg in ATLAS14_ALGORITHMS:      # NOAA Atlas 14 group (0.6.0; shared core in noaa14/)
-            self.addAlgorithm(alg())
+            add_guided(self, alg)

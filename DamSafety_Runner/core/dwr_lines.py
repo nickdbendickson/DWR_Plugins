@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""3.20.13 (Nick, 2026-11-17: "dam point should be at the center of the embankment in most all
+"""3.20.13 (PierreD, 2026-11-17: "dam point should be at the center of the embankment in most all
 cases"; he chose "DWR line centre, else found centre"): a batch dam's DWR dam line.
 
-Nick's 41 placed points of the batch of 44 lie on DWR's dam line (a median 1.8 m off it), and
+PierreD's 41 placed points of the batch of 44 lie on DWR's dam line (a median 1.8 m off it), and
 all 44 dams have one in the pack (two are refused by the guard below: DWR-2659, 7.2 km from its
 point, and DWR-4031, whose 55 m line is 506 m away). The single-dam tool could use a DWR line
 (DAM_LINES), but the batch
@@ -32,12 +32,12 @@ vertices or shorter than MIN_LEN_M). DWR inventory points are often hundreds of 
 dam (median 160 m on the 44); DWR-2899's correct line has its centre 569 m from the point but
 passes 426 m from it, DWR-2659's wrong line is 7.2 km away.
 
-The centre is the line's length midpoint (place_midcrest). Tested against Nick's 41 marked dams
+The centre is the line's length midpoint (place_midcrest). Tested against PierreD's 41 marked dams
 before coding (2026-11-17; median / 80th percentile distance to the mark, m): (a) the length
 midpoint 28.3 / 73.1, (b) over the deepest section 26.6 / 80.1 (its toe variant 13.6 / 81.1),
 (c) the middle of the longest straight part 23.5 / 108.7. (b) and (c) improve the median but
 worsen the 80th percentile, and their median gain comes from the 'move' marks (the screen's own
-suggested points, which favour depth rules); on the 16 points Nick placed himself (a) is best
+suggested points, which favour depth rules); on the 16 points PierreD placed himself (a) is best
 (23.0 / 70.9). So (a) is kept. A variant outside the three - the middle of the longest stretch
 at least half as deep as the deepest (17.7 / 61.0 on the 41, 25.6 / 66.1 on his 16) - is left
 for a later decision.
@@ -830,7 +830,7 @@ def join_parts(parts, tol=JOIN_M):
 def choose(parts_work, inv_xy):
     """(line, info) of a dam's DWR line parts in the work CRS: parts that meet are joined; of
     the parts that pass the guard, the one nearest the inventory point is the line (the longer
-    one on a tie; DWR-2665's two lines: the one 15 m from the point, which Nick kept, not the
+    one on a tie; DWR-2665's two lines: the one 15 m from the point, which PierreD kept, not the
     longer one 258 m away). info: length_m, nearest_m, centre_m, parts; line None with
     info["refused"] (the reason) when none passes."""
     clean = [_dedupe(p) for p in parts_work]
@@ -933,7 +933,7 @@ def find(ids, index, to_work, inv_xy, label=None, record=None):
             if line is None:
                 # 3.73.0: refused from the batch point - tried again from the DWR record's
                 # x_coord / y_coord (a batch point that passes keeps its own choice: DWR-2665's
-                # two embankments, Nick kept the line by his point)
+                # two embankments, PierreD kept the line by his point)
                 ref, off = _record_ref(sid, record, to_work, inv_xy)
                 if ref is not None:
                     line2, info2 = choose(work, ref)

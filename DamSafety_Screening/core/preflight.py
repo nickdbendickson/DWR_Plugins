@@ -52,6 +52,63 @@ def check(status, title, detail="", fix=""):
     return {"status": status, "title": title, "detail": detail, "fix": fix}
 
 
+def _shp_info(path):
+    """Fields and geometry of a shapefile. Setup's folder scan accepts one; sqlite cannot open it.
+
+    The .shp header holds the shape type at byte 32. The .dbf header holds the field names and
+    the record count. No GDAL. A file that is not a shapefile returns None.
+    """
+    if not str(path).lower().endswith(".shp"):
+        return None
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(100)
+    except OSError:
+        return None
+    if len(head) < 36 or int.from_bytes(head[0:4], "big") != 9994:
+        return None
+    shape = int.from_bytes(head[32:36], "little")
+    kind = {1: "point", 8: "point", 11: "point", 18: "point", 21: "point", 28: "point",
+            3: "line", 13: "line", 23: "line",
+            5: "polygon", 15: "polygon", 25: "polygon"}.get(shape, "")
+    fields, count, crs = [], 0, ""
+    stem, _ext = os.path.splitext(path)
+    dbf = stem + ".dbf"
+    if not os.path.isfile(dbf):
+        alt = stem + ".DBF"
+        dbf = alt if os.path.isfile(alt) else ""
+    if dbf:
+        try:
+            with open(dbf, "rb") as handle:
+                hdr = handle.read(32)
+                if len(hdr) >= 12:
+                    count = int.from_bytes(hdr[4:8], "little")
+                    header_len = int.from_bytes(hdr[8:10], "little")
+                    while handle.tell() < header_len - 1:
+                        desc = handle.read(32)
+                        if len(desc) < 32 or desc[0] == 0x0D:
+                            break
+                        name = desc[:11].split(b"\x00", 1)[0].decode("latin1", "replace").strip()
+                        if name:
+                            fields.append(name)
+        except OSError:
+            fields, count = [], 0
+    prj = stem + ".prj"
+    if not os.path.isfile(prj):
+        alt = stem + ".PRJ"
+        prj = alt if os.path.isfile(alt) else ""
+    if prj:
+        try:
+            text = open(prj, encoding="latin1", errors="replace").read()
+            found = re.search(r'AUTHORITY\s*\[\s*"EPSG"\s*,\s*"(\d+)"\s*\]', text, re.I)
+            if found:
+                crs = "EPSG:" + found.group(1)
+        except OSError:
+            pass
+    return {"fields": fields, "count": int(count), "crs": crs, "geometry": kind,
+            "name": os.path.splitext(os.path.basename(path))[0]}
+
+
 # ---------------------------------------------------------------- default env --
 class Env(object):
     """Pure-Python environment: GeoPackage files, urllib, shutil."""
@@ -86,7 +143,7 @@ class Env(object):
             finally:
                 con.close()
         except sqlite3.Error:
-            return None
+            return _shp_info(path)
         kind = {"POINT": "point", "MULTIPOINT": "point", "LINESTRING": "line", "MULTILINESTRING": "line",
                 "POLYGON": "polygon", "MULTIPOLYGON": "polygon"}.get((gtype or "").upper(), "")
         return {"fields": [c for c in cols if c not in ("fid", gcol)], "count": int(n), "crs": crs,
@@ -410,11 +467,16 @@ def run_checks(work, settings, steps=None, env=None, n_dams=None):
         eng = int(S.get("engine") or 0)
         if eng in LISFLOOD_ENGINES:
             exe = (S.get("exe") or "").strip()
-            if exe and os.path.isfile(exe):
-                out.append(check(OK, "LISFLOOD-FP", exe))
+            # The same search the flood uses (parameter, NDBREACH_LISFLOOD, then PATH). A check
+            # that only looked at the box used to fail a run that would have found the program.
+            from ..algorithms.run_breach_sim import _find_lisflood
+            found = _find_lisflood(exe, lambda _m: None)
+            if found and os.path.isfile(found):
+                out.append(check(OK, "LISFLOOD-FP", found))
             else:
                 out.append(check(FAIL, "LISFLOOD-FP", "executable not found: {}".format(exe or "(none)"),
-                                 "Give the LISFLOOD-FP executable, or choose the built-in engine."))
+                                 "Give the LISFLOOD-FP executable (the flood looks in that box, then "
+                                 "NDBREACH_LISFLOOD, then PATH), or choose the built-in engine."))
         elif eng == GPU_ENGINE:
             try:
                 from . import metalflood as _mf
@@ -446,12 +508,22 @@ def run_checks(work, settings, steps=None, env=None, n_dams=None):
                         "geometry": (packed.get("geometry") or "").split(",")[0].lower(),
                         "name": packed["name"], "source": "offline pack"}
             if slot == "waterbodies":
-                out.append(check(FAIL, label, "NHD waterbodies are not in the suite folder or the offline pack",
-                                 "Build or update the offline pack so it includes USGS NHD waterbodies, or pick a polygon layer under Override inputs on the Run tab."))
+                fix = ("Download offline layers for this county, or build the data package (step 0). "
+                       "Or pick a polygon layer under Override inputs on the Run tab.")
+            elif slot in ("dwr", "dam_lines"):
+                # 0.74.0: Download offline layers writes DWR dams and dam lines from the
+                # DWR MapService. The data package (step 0) still does too.
+                fix = ("Download offline layers for this county. That download includes "
+                       "DWR dams and dam lines from the DWR MapService. Or build the data "
+                       "package (step 0). Or pick the layer under Override inputs on the Run tab.")
             else:
-                out.append(check(FAIL if slot in ("dwr", "dam_lines") else WARN, label,
-                                 "no layer chosen (and none in the suite folder or the offline pack)",
-                                 "Pick it under Override inputs on the Run tab, or build the data package (step 0)."))
+                fix = ("Download offline layers for this county, or build the data package (step 0). "
+                       "Or pick it under Override inputs on the Run tab.")
+            out.append(check(FAIL if slot in ("dwr", "dam_lines", "waterbodies") else WARN, label,
+                             "NHD waterbodies are not in the suite folder or the offline pack"
+                             if slot == "waterbodies" else
+                             "no layer chosen (and none in the suite folder or the offline pack)",
+                             fix))
             return None
         info = env.layer_info(ref)
         if info is None:
@@ -479,9 +551,13 @@ def run_checks(work, settings, steps=None, env=None, n_dams=None):
         return info
 
     dwr = layer("dwr", "ND DWR dams", "1" in steps, "point", fields=(), any_of=(("structure_", "structure_id"),))
-    if dwr is not None:
-        missing = [f for f in DWR_EXPECTED if f not in dwr["fields"]]
-        if missing:
+    if dwr is not None and dwr.get("source") != "offline pack":
+        names = {str(f).lower() for f in (dwr.get("fields") or [])}
+        # MapService SpatiaLite keeps the full names. The truncated 'Dams by Hazard Class'
+        # export does not. A pack layer has no field list here. Neither is a warning.
+        mapservice = {"structure_id", "dam_name", "hazard_class", "max_dam_height"} <= names
+        missing = [f for f in DWR_EXPECTED if f.lower() not in names]
+        if missing and not mapservice:
             out.append(check(WARN, "DWR export fields", "not the standard 'Dams by Hazard Class' names: {} missing".format(
                 ", ".join(missing)), "Tool 1's field pickers can take other names."))
     layer("waterbodies", "Water bodies", any(k in steps for k in ("3", "16")), "polygon")

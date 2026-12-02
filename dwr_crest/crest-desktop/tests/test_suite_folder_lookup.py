@@ -91,9 +91,9 @@ class SuiteFolderLookupTests(unittest.TestCase):
 
     def test_ini_quoting_and_windows_backslashes(self):
         ini = self.root / "QGIS3.ini"
-        ini.write_text('[ndsuite]\ndata_folder="C:\\\\Users\\\\nick\\\\ND data, 2026"\n[other]\ndata_folder=no\n',
+        ini.write_text('[ndsuite]\ndata_folder="C:\\\\Users\\\\pierred\\\\ND data, 2026"\n[other]\ndata_folder=no\n',
                        encoding="utf-8")
-        self.assertEqual(layers.qgis_ini_value(ini, "ndsuite/data_folder"), "C:\\Users\\nick\\ND data, 2026")
+        self.assertEqual(layers.qgis_ini_value(ini, "ndsuite/data_folder"), "C:\\Users\\pierred\\ND data, 2026")
         self.assertEqual(layers.qgis_ini_value(ini, "ndsuite/pack_path"), "")
         self.assertEqual(layers.qgis_ini_value(self.root / "missing.ini", "ndsuite/data_folder"), "")
 

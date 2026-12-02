@@ -16,7 +16,7 @@ algs = {a.name(): a for a in plug.provider.algs}
 for a in algs.values():
     a.initAlgorithm()
 processing.REGISTRY.update(algs)
-assert "selftest" in algs and algs["selftest"].displayName().startswith("14 - Self-test")
+assert "selftest" in algs and "14 - Self-test" in algs["selftest"].displayName()
 
 TYPES = {"string": "string", "double": "double", "int": "int"}
 

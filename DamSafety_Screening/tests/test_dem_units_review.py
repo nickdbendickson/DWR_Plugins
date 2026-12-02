@@ -1,4 +1,4 @@
-"""Screening 0.17.50, review of Download DEM's units (Nick, Absaraka DWR-2801). The Runner's
+"""Screening 0.17.50, review of Download DEM's units (PierreD, Absaraka DWR-2801). The Runner's
 'Detect from the raster' now trusts the unit a DEM records, so what Download DEM writes must be
 right:
 

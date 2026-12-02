@@ -110,6 +110,12 @@ export type DamRecord = {
   /** A note shown with the screen (sample records). */
   sampleNote?: string;
   /** LISFLOOD-FP export settings. Default: 10 m cells, point = breach location in UTM 14N. */
+  /**
+   * "I checked: keep my value": the user confirmed a crest more than 5 ft from the DEM crest (engine.ts DEM_STOP_FT),
+   * so the mismatch is a warning, not a stop. Set by DamIT Desk; Crest has no control for it yet, so a crest more than
+   * 5 ft off the DEM crest holds the screen at Review until the crest or the DEM crest is corrected.
+   */
+  demCheckedKeep?: boolean;
   lisflood?: { cellSizeM?: number; pointX?: number; pointY?: number };
   /** Reservoir surface area at the top of dam (acres). Sets the storage-depth curve for routing. */
   surfaceAreaAc?: number;
@@ -134,7 +140,7 @@ export type DamRecord = {
   /** Terrain outline built on request from 3DEP terrain (outline.ts), with the input fingerprint it was built for. */
   outline?: OutlineCache;
   /** Old option: ACER TM 11 judgment zone counts as probable loss of life (High, 5.3). Default false: a judgment-zone
-   *  home is Medium by rule (Nick, 2026-10-30), as damsuite classify_nd now defaults. */
+   *  home is Medium by rule (PierreD, 2026-10-30), as damsuite classify_nd now defaults. */
   judgmentAsProbable?: boolean;
   /**
    * Where the hazard-screen structures come from. "nd911" (picked ND dams): ND NG911 address points inside the flood

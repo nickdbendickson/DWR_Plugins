@@ -340,7 +340,7 @@ class ClassifyAlgorithm(_Base):
                                         defaultValue=True))
         P(QgsProcessingParameterBoolean("ONE_D", "1D model (depth > 2 ft rule)",
                                         defaultValue=False))
-        # 2.22.0 (Nick, 10/30/2026): JUDGMENT is TM 11 only (judgment-zone persons in lives
+        # 2.22.0 (PierreD, 10/30/2026): JUDGMENT is TM 11 only (judgment-zone persons in lives
         # in jeopardy). ND puts judgment-zone houses at MEDIUM by rule; ND_JUDGMENT_HIGH is
         # the old option (probable loss of life, HIGH), off by default.
         P(QgsProcessingParameterBoolean("JUDGMENT", "TM 11: judgment-zone persons count in "
@@ -1603,8 +1603,9 @@ class Provider(QgsProcessingProvider):
         return PLUGIN_NAME
 
     def loadAlgorithms(self):
+        from .damsuite.help_link import add_guided
         for cls in self.algorithm_classes():
-            self.addAlgorithm(cls())
+            add_guided(self, cls)
 
     @staticmethod
     def original_classes():

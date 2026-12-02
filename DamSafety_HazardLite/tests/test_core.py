@@ -151,7 +151,7 @@ def write_pack(folder):
 
 
 def peak_pair_checks():
-    """Option C (Nick, 2026-11-01): peak depth with the peak wet velocity, from any cells."""
+    """Option C (PierreD, 2026-11-01): peak depth with the peak wet velocity, from any cells."""
     d = np.array([5.0, 1.0, 0.05])     # deepest cell slow, a wet cell fast, a damp cell fastest
     v = np.array([0.5, 9.0, 15.0])
     zone, gd, gv = core.peak_zone("house", d, v)
@@ -319,7 +319,7 @@ def main():
             shutil.copy(a, os.path.join(mv, b))
         with open(os.path.join(mv, "_breach_model", "run_report.json"), "w") as fh:
             json.dump({"dem_z_to_m": 1.0, "settings": {"input_files": {
-                "DEM": "C:\\Users\\nick\\DWR-2801\\dem\\dem_1m.tif"}}}, fh)
+                "DEM": "C:\\Users\\pierred\\DWR-2801\\dem\\dem_1m.tif"}}}, fh)
         mdepth = os.path.join(mv, "Depth (Max).tif")
         csrc, cn = core.open_crown(core.Grid(mdepth, vel), mdepth)
         check("crown: a Windows DEM path in a copied run folder found under the dam folder",

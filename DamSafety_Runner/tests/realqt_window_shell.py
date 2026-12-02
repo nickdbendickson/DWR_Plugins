@@ -142,7 +142,7 @@ assert "dam.json not written yet" in dlg.strip.chips[0].toolTip()
 assert dlg.strip.states == [P, N, Y, N], dlg.strip.states
 assert dlg.card_title.text() == "<b>DWR-7</b>" and dlg.card_path.text() == f and dlg.chips_row.isVisible()
 assert dlg.card_chips["run"].text() == "✓ Flood run" and dlg.card_chips["submittal"].text() == "○ Submittal"
-assert dlg.contents_section.title() == "Folder contents (1)" and "✓ Flood rasters" in dlg.contents_edit.toPlainText()
+assert dlg.contents_section.title() == "Run outputs (1)" and "✓ Flood rasters" in dlg.contents_edit.toPlainText()
 assert dlg.tool_tag["rundam"].text() == "✓ done" and dlg.tool_tag["submittal"].text() == "not run yet"
 assert "estimate" not in dlg.tool_tag
 assert dlg.dam_combo.findData("DWR-7") > 0

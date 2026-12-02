@@ -444,3 +444,11 @@ export function vertconShiftFt(lon: number, lat: number): number | null {
   const m = vertconShiftM(lon, lat);
   return m == null ? null : m / 0.3048;
 }
+
+/**
+ * The engine's synchronous VERTCON lookup, the same name as DamIT Desk's vertcon.ts (which reads its CONUS cache and
+ * falls back to the ND grid). Crest ships the ND grid only, so this is vertconShiftFt.
+ */
+export function cachedVertconShiftFt(lon: number, lat: number): number | null {
+  return vertconShiftFt(lon, lat);
+}

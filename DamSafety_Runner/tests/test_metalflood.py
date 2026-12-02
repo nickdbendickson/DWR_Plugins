@@ -166,7 +166,7 @@ def metalflood_params_layout_matches_kernels():
 
 @test
 def metalflood_gpu_matches_cpu_build():
-    """Runs only on a Mac with a Metal GPU (the macOS CI job, Nick's Mac)."""
+    """Runs only on a Mac with a Metal GPU (the macOS CI job, PierreD's Mac)."""
     ok, why = mfb.metal_available()
     if not ok:
         raise Skip("no Metal GPU here ({})".format(why))
@@ -690,7 +690,7 @@ def metalflood_fv2_gpu_matches_cpu_build_and_repeats_exactly():
     Before Runner 3.52.0 k_cont_fv2 read its neighbours' h while overwriting its own, a read-after-write
     race: the GPU answer depended on the order the threads happened to run in. It now reads the
     stage-start copy hs, so the GPU repeats bit for bit and agrees with the CPU build to float
-    round-off. Runs only on a Mac with a Metal GPU (the macOS CI job, Nick's Mac)."""
+    round-off. Runs only on a Mac with a Metal GPU (the macOS CI job, PierreD's Mac)."""
     ok, why = mfb.metal_available()
     if not ok:
         raise Skip("no Metal GPU here ({})".format(why))
@@ -723,8 +723,8 @@ def metalflood_fv2_gpu_matches_cpu_build_and_repeats_exactly():
 def metalflood_dg2_gpu_matches_cpu_build_and_repeats_exactly():
     """DG2 on the Metal GPU against the CPU build, and two GPU runs against each other (repo audit
     2026-11-23). Runner 3.67.0 made DG2 reconstruct velocities as primitives so it no longer swings
-    with the last bit of rounding; on Nick's M2 Pro the GPU then matched the CPU build. Same
-    tolerances as the FV2 test. Runs only on a Mac with a Metal GPU (the macOS CI job, Nick's Mac)."""
+    with the last bit of rounding; on PierreD's M2 Pro the GPU then matched the CPU build. Same
+    tolerances as the FV2 test. Runs only on a Mac with a Metal GPU (the macOS CI job, PierreD's Mac)."""
     ok, why = mfb.metal_available()
     if not ok:
         raise Skip("no Metal GPU here ({})".format(why))
@@ -1646,7 +1646,7 @@ def metalflood_fv2_has_no_velocity_spikes():
 def metalflood_dg2_is_insensitive_to_fma_rounding():
     """Runner 3.67.0: DG2 reconstructed the edge/Gauss discharge and divided it by the reconstructed
     point depth eta_point - z, a few mm on a steep bank, so the velocity swung with the last bit of
-    float32 rounding. On the Metal GPU vs the CPU build that was a ~1 cm max-depth gap (Nick's M2 Pro,
+    float32 rounding. On the Metal GPU vs the CPU build that was a ~1 cm max-depth gap (PierreD's M2 Pro,
     2026-11-23); the same cause as the FV2 fix (Runner 3.66.0). DG2 now reconstructs the velocity as a
     primitive with the cell-mean depth as the denominator. As a cloud proxy for the GPU-vs-CPU gap
     (Metal fuses multiply-adds, the CPU build does not), build the DG2 kernels twice - once with the

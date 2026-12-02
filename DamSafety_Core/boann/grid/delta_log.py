@@ -1,7 +1,7 @@
 """BoannGrid delta-log: a provenance ledger of every terrain edit the conditioner makes, so the
 run report can say which cells were changed and why, and no inferred value is ever silent.
 
-Adapted from Nick's delta-log draft, with three corrections:
+Adapted from PierreD's delta-log draft, with three corrections:
   * it is an honest SQLite ledger, not a GeoPackage: it carries no gpkg metadata, so it is named
     .sqlite and never claims a GeoPackage (the EDIT_CLASS GeoTIFF is the spatial product). This
     is the "plain SQLite is not a conformant GeoPackage" bug from the Phase-A review.
@@ -438,7 +438,7 @@ def selftest():
                             params={"diameter_m": 0.9}, algo_ref="HDS5_V1"),
                        reason="culvert size inferred from drainage area; no inventory")
         assert len(log.flagged()) == 1
-        log.review(cid, verdict="REVIEWED", reviewer="nbendickson", reason="checked vs county std")
+        log.review(cid, verdict="REVIEWED", reviewer="pierred", reason="checked vs county std")
         assert len(log.flagged()) == 0
         print("[4/5] summary house style")
         s = log.summary()

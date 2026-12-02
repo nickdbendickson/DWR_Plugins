@@ -124,8 +124,8 @@ class LauncherConfigPathTests(unittest.TestCase):
 
     def test_cmd_set(self):
         exe = self.script("qgis-process-dwr.cmd", '@echo off\r\nrem QGIS_CUSTOM_CONFIG_PATH=C:\\no\r\n'
-                          'set "QGIS_CUSTOM_CONFIG_PATH=C:\\Users\\nick\\dam suite\\qgis-process\\dwr"\r\n')
-        self.assertEqual(qgis_run.launcher_config_path(exe), "C:\\Users\\nick\\dam suite\\qgis-process\\dwr")
+                          'set "QGIS_CUSTOM_CONFIG_PATH=C:\\Users\\pierred\\dam suite\\qgis-process\\dwr"\r\n')
+        self.assertEqual(qgis_run.launcher_config_path(exe), "C:\\Users\\pierred\\dam suite\\qgis-process\\dwr")
 
     def test_a_binary_is_not_read(self):
         binary = Path(self.tmp.name) / "qgis_process"

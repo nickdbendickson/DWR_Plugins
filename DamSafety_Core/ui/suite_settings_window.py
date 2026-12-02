@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""One settings window for the whole suite (window-simplification plan change 1, Nick 2026-11-23).
+"""One settings window for the whole suite (window-simplification plan change 1, PierreD 2026-11-23).
 
 Until Core 1.6.0 each of Hazard, the breach Runner and Screening opened its own settings window
 on the same settings file: three windows, three file boxes. Now there is one, "DamSafety Suite -

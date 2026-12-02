@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""2.18.54 review 3 (Nick, 2026-10-21): what the lone-911 300 ft no-building rule checks
+"""2.18.54 review 3 (PierreD, 2026-10-21): what the lone-911 300 ft no-building rule checks
 a point against.
 
 * USDA NAIP 2025 flight dates (ND GIS Hub Imagery/Dates_Imagery seamlines, layer 41): the

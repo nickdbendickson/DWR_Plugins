@@ -152,11 +152,22 @@ def popup_parameters_filled_into_each_tool():
         S = {"dem": "layer_dem_1"}
         p = pl.defaults("rundam", dams, "DWR-1", S)
         assert p == {"DAMS_FOLDER": dams, "DAM_ID": "DWR-1", "DEM": "layer_dem_1",
-                     "CELL": 10.0, "DURATION_HR": 12.0, "DURATION_MAX_HR": 96.0}
+                     "CELL": 10.0, "DURATION_HR": 12.0, "DURATION_MAX_HR": 96.0,
+                     "FLOOD_ENGINE": 1}
         assert pl.defaults("rundam", dams, "", {}) == {
-            "DAMS_FOLDER": dams, "CELL": 10.0, "DURATION_HR": 12.0, "DURATION_MAX_HR": 96.0}
+            "DAMS_FOLDER": dams, "CELL": 10.0, "DURATION_HR": 12.0, "DURATION_MAX_HR": 96.0,
+            "FLOOD_ENGINE": 1}
         assert pl.defaults("rundam", "", "", {}) == {
-            "CELL": 10.0, "DURATION_HR": 12.0, "DURATION_MAX_HR": 96.0}
+            "CELL": 10.0, "DURATION_HR": 12.0, "DURATION_MAX_HR": 96.0, "FLOOD_ENGINE": 1}
+        # a flood left on the 12 h starting clock is automatic; a clock the user set is sent
+        flood = {"scenario": 1, "inflow_csv": "in.csv", "normal_pool_ft": 100.0}
+        fp = pl.defaults("rundam", dams, "DWR-1", flood)
+        assert fp["DURATION_HR"] == 0.0 and fp["SCENARIO"] == 1 and fp["FLOOD_ENGINE"] == 1
+        assert fp["INFLOW_CSV"] == "in.csv" and fp["NORMAL_POOL_FT"] == 100.0
+        assert pl.defaults("rundam", "", "", {"scenario": 1, "simh": 6.0})["DURATION_HR"] == 6.0
+        assert pl.engine_note(1).startswith("Boann, fast")
+        assert pl.engine_note(0) == ""
+        assert pl.engine_note(7)
         b = pl.defaults("batch", dams, "DWR-1", S)
         assert b == {"DAMS_FOLDER": dams, "DEM": "layer_dem_1"}               # a batch has no one dam
         assert pl.defaults("cascade", dams, "DWR-1", S)["DAMS_FOLDER"] == dams
@@ -422,7 +433,8 @@ def popup_window_shows_the_dam_and_opens_tools():
         assert "sample dam" in hint and "Dam suite home" in hint
         assert dlg.lis_chip.text().endswith(" LISFLOOD-FP") and dlg.anuga_chip.text().endswith(" ANUGA")
         assert not dlg.suggest_btn.isEnabled() and not dlg.folder_btn.isEnabled()
-        RUN = {"CELL": 10.0, "DURATION_HR": 12.0, "DURATION_MAX_HR": 96.0}    # the window's run fields
+        RUN = {"CELL": 10.0, "DURATION_HR": 12.0, "DURATION_MAX_HR": 96.0,
+               "FLOOD_ENGINE": 1}    # the window's run fields; Boann, fast
         # a tool can be opened before a dam is chosen: the dialog's own empty fields
         assert dlg._open_tool("rundam") is True and q.proc.DIALOGS[-1] == ("ndbreach:rundam", RUN)
         dlg.dams_edit.setText(dams)
@@ -444,7 +456,8 @@ def popup_window_shows_the_dam_and_opens_tools():
         saved = json.loads(q.project.entries[("NDBreachRunner", "state")])
         # security audit run-2: the settings workbook is this computer's, never the project's
         assert saved == {"dams_folder": dams, "dam_id": "DWR-1", "dem": "dem1",
-                         "grid_m": 10.0, "simh": 12.0, "simmax": 96.0, "force_anuga": False}
+                         "grid_m": 10.0, "simh": 12.0, "simmax": 96.0, "force_anuga": False,
+                         "engine": 1, "scenario": 0}
         # the dam gets a folder: its contents are listed, the suggestion moves on
         f = make_dam(dams, "DWR-1")
         dlg.refresh()
@@ -491,7 +504,8 @@ def popup_window_shows_the_dam_and_opens_tools():
         q.project.entries[("NDBreachRunner", "state")] = "{oops"
         assert q.dialog.NDBreachRunnerDialog().settings() == {
             "dams_folder": "", "dam_id": "", "dem": "", "settings_file": "",
-            "grid_m": 10.0, "simh": 12.0, "simmax": 96.0, "force_anuga": False}
+            "grid_m": 10.0, "simh": 12.0, "simmax": 96.0, "force_anuga": False,
+            "engine": 1, "scenario": 0}
         # a layer that is gone from the project is kept, shown by its id
         q.project.layers.clear()
         dlg._fill_dem()

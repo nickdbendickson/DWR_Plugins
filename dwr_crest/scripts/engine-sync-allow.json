@@ -4,8 +4,8 @@
   "allow": [
     {
       "file": "engine.ts",
-      "crest": "import { vertconShiftFt } from \"./vertcon_nd.ts\";",
-      "damit": "import { vertconShiftFt } from \"./vertcon.ts\";",
+      "crest": "import { cachedVertconShiftFt } from \"./vertcon_nd.ts\";",
+      "damit": "import { cachedVertconShiftFt } from \"./vertcon.ts\";",
       "why": "crest ships the ND-only VERTCON grid (vertcon_nd.ts); DamIT ships the national one (vertcon.ts)."
     },
     {

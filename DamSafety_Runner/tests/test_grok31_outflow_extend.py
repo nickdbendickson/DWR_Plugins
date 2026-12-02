@@ -1,4 +1,4 @@
-"""Grok audit 3.1 (Runner 3.16.8, signed off by Nick 2026-11-07; the ND Runner's 3.26.5 rule,
+"""Grok audit 3.1 (Runner 3.16.8, signed off by PierreD 2026-11-07; the ND Runner's 3.26.5 rule,
 test_v3265 ported): the water leaving the model also extends the domain, not only an edge's
 depth.
 

@@ -94,6 +94,19 @@ TITLE = {s[0]: s[2] for s in STEPS}
 OPTIONAL = frozenset(s[0] for s in STEPS if s[3])
 HINT = {s[0]: s[4] for s in STEPS}
 
+
+def step_order_key(key):
+    """0, 1, 2, ... 7, 7b, 8, ... 19. The chain still walks KEYS (0, 16, 19, 1, ...)."""
+    text = str(key)
+    if text.endswith("b"):
+        return (int(text[:-1]), 1)
+    return (int(text), 0)
+
+
+# 0.71.0 (D41): the Run tab buttons and the toolbox names use this. KEYS stays the chain's
+# order; changing KEYS would change which step a run in order does next.
+RUN_ORDER = tuple(sorted(KEYS, key=step_order_key))
+
 # steps that must be done before this one makes sense; a tuple inside means "any of these"
 REQUIRES = {
     "1": (), "0": (),
@@ -148,7 +161,7 @@ DEFAULT_SETTINGS = {
     # own enum range (0 cache / 1 3DEP / 2 local) so the window combo round-trips it unchanged.
     "larger_clips": 1,
     "pregrow": False,        # tool 7: 0 cached clips only, 1 3DEP, 2 local
-    "local_dem": "", "engine": 2, "exe": "", "scenario": 0, "workers": 0,   # engine 2 = built-in (0.13: no install)
+    "local_dem": "", "engine": 4, "exe": "", "scenario": 0, "workers": 0,   # engine 4 = Boann, fast (0.69). 2 is still the built-in engine.
     "crit": 0, "chart_file": "", "runner_dem": "", "dams_folder": "", "clip": "",
     # step 7b: the Runner's models (0 = LISFLOOD-FP only, its default), force ANUGA, near-dam
     # FV1 refine and the culvert field names (empty = the Runner's synonyms)
@@ -277,6 +290,316 @@ def clear_running(work, step):
         os.remove(running_mark(work, step))
     except OSError:
         pass
+
+
+class ClearIncomplete(Exception):
+    """The done mark is already gone, so the step is not done, but some other file stayed."""
+
+    def __init__(self, removed, failed):
+        self.removed = list(removed)
+        self.failed = list(failed)
+        names = ", ".join(os.path.basename(p) for p in self.failed[:4])
+        super().__init__("could not delete {}: {}".format(len(self.failed), names))
+
+
+def _realpath_inside(root, path):
+    """The real path, or None when it is not `root` and not inside it."""
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        return None
+    if real != root and not real.startswith(root + os.sep):
+        return None
+    return real
+
+
+def _done_mark_path(work, step):
+    """The file or folder `is_done` looks at. Step 10 is the report index, not the folder."""
+    if str(step) == "10":
+        return os.path.join(work, REPORT_INDEX)
+    param = DONE_MARK.get(step)
+    rel = (LAYOUT.get(step) or {}).get(param) if param else None
+    return os.path.join(work, rel) if rel else None
+
+
+def _rename_aside(root, path):
+    """Move `path` to a hidden sibling inside `root`. Raises OSError if it cannot be moved."""
+    parent = os.path.dirname(path)
+    base = os.path.basename(path.rstrip(os.sep)) or "step"
+    for n in range(100):
+        dest = os.path.join(parent, ".{}.ndclear.{}.{}".format(base, os.getpid(), n))
+        if os.path.lexists(dest):
+            continue
+        os.rename(path, dest)
+        if _realpath_inside(root, dest) is None:
+            try:
+                os.rename(dest, path)
+            except OSError:
+                pass
+            raise OSError("refusing to move {} outside the work folder".format(base))
+        return dest
+    raise OSError("could not move {}".format(base))
+
+
+def _unlink_tree(root, real, removed, failed):
+    """Delete files under a folder that is already not a done mark. `real` itself is removed."""
+    for dirpath, dirnames, filenames in os.walk(real, topdown=False):
+        for name in filenames:
+            fp = os.path.join(dirpath, name)
+            fr = _realpath_inside(root, fp)
+            if fr is None or os.path.isdir(fr):
+                continue
+            try:
+                os.remove(fr)
+                removed.append(fr)
+            except OSError:
+                failed.append(fr)
+        for name in list(dirnames):
+            dp = os.path.join(dirpath, name)
+            dr = _realpath_inside(root, dp)
+            if not dr or dr == real or not os.path.isdir(dr):
+                continue
+            try:
+                os.rmdir(dr)
+                removed.append(dr)
+            except OSError:
+                pass
+    try:
+        os.rmdir(real)
+        removed.append(real)
+    except OSError:
+        failed.append(real)
+
+
+def _sweep_trash(root, parent, base, removed):
+    """Delete a leftover from a clear that was stopped after the folder had been moved aside.
+
+    A leftover that is still locked is left for the next clear. It is not the step's output
+    anymore, so it must not fail this clear.
+    """
+    prefix = ".{}.ndclear.".format(base)
+    junk = []
+    try:
+        names = os.listdir(parent)
+    except OSError:
+        return
+    for name in names:
+        if not name.startswith(prefix):
+            continue
+        path = os.path.join(parent, name)
+        real = _realpath_inside(root, path)
+        if real is None:
+            continue
+        if os.path.isdir(real) and not os.path.islink(path):
+            _unlink_tree(root, real, removed, junk)
+        else:
+            try:
+                os.remove(real)
+                removed.append(real)
+            except OSError:
+                pass
+
+
+def _retire_dir(root, path, removed, failed):
+    """Move a step folder aside, put an empty folder back, then delete the copy.
+
+    The empty folder is not a done mark. The slow delete is the copy, so a new run can
+    use the original name while the copy is still being removed. Raises OSError when the
+    folder cannot be moved; nothing in it is deleted in that case.
+    """
+    parent = os.path.dirname(path)
+    base = os.path.basename(path.rstrip(os.sep)) or "step"
+    if not os.path.lexists(path):
+        _sweep_trash(root, parent, base, removed)
+        return
+    if os.path.islink(path) or not os.path.isdir(path):
+        real = _realpath_inside(root, path)
+        if real is None:
+            return
+        os.remove(real)
+        removed.append(real)
+        return
+    dest = _rename_aside(root, path)
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        failed.append(path)
+    dest_real = _realpath_inside(root, dest)
+    if dest_real is not None:
+        _unlink_tree(root, dest_real, removed, failed)
+    _sweep_trash(root, parent, base, removed)
+
+
+def _remove_file(root, path, removed, failed):
+    """Delete one file inside `root`. Raises OSError when it is still open or locked."""
+    if not os.path.lexists(path):
+        return
+    real = _realpath_inside(root, path)
+    if real is None:
+        return
+    if os.path.isdir(real) and not os.path.islink(path):
+        _retire_dir(root, path, removed, failed)
+        return
+    try:
+        os.remove(real)
+    except OSError:
+        raise
+    removed.append(real)
+    if real.lower().endswith(".gpkg"):
+        for suffix in ("-wal", "-shm", "-journal"):
+            side = real + suffix
+            if not os.path.lexists(side):
+                continue
+            sr = _realpath_inside(root, side)
+            if sr is None:
+                continue
+            try:
+                os.remove(sr)
+                removed.append(sr)
+            except OSError:
+                pass
+
+
+def _restore_moved(pairs):
+    """Put folders back after a clear that did not remove the done mark. Paths that stayed
+    aside are returned; a folder that was only renamed is not a deletion."""
+    stuck = []
+    for original, dest in reversed(pairs):
+        if not os.path.lexists(dest):
+            continue
+        if os.path.lexists(original):
+            stuck.append(original)
+            continue
+        try:
+            os.rename(dest, original)
+        except OSError:
+            stuck.append(dest)
+    return stuck
+
+
+def clear_step_outputs(work, step):
+    """Delete one step's outputs so the next run does that step again.
+
+    A folder that is not the done mark (step 7's rasters, beside the GeoPackage) is moved
+    aside first. If the done mark cannot be removed, that folder is moved back and nothing
+    is deleted: the step stays done, and a later run does not lose the rasters. The done
+    mark itself is removed before any file is deleted. A folder that is the done mark
+    (step 2's terrain) is moved aside and an empty folder put back; if that move fails,
+    every file stays. The slow delete of the copy runs after the done mark is gone. The
+    Dams folder is never deleted. A path that resolves outside `work` is left alone.
+
+    Returns the paths removed. Raises ClearIncomplete when the done mark is gone but some
+    other file could not be deleted. Raises OSError when the done mark could not be
+    removed (the other outputs are then unchanged).
+    """
+    if step not in LAYOUT:
+        raise ValueError("unknown step {!r}".format(step))
+    if not work or not os.path.isdir(work):
+        raise ValueError("work folder is not a directory")
+    root = os.path.realpath(work)
+    removed, failed = [], []
+    mark = _done_mark_path(work, step)
+
+    def same(a, b):
+        return bool(a) and bool(b) and (
+            os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b)))
+
+    def holds_mark(folder):
+        """True when the done mark is a file inside this folder (step 10's index)."""
+        if not folder or not mark:
+            return False
+        return os.path.normcase(os.path.abspath(mark)).startswith(
+            os.path.normcase(os.path.abspath(folder) + os.sep))
+
+    def take(path, early):
+        if not path or not os.path.lexists(path):
+            if path and not os.path.splitext(os.path.basename(path))[1]:
+                _sweep_trash(root, os.path.dirname(path), os.path.basename(path.rstrip(os.sep)), removed)
+            return
+        real = _realpath_inside(root, path)
+        if real is None:
+            return
+        try:
+            if os.path.isdir(real) and not os.path.islink(path):
+                _retire_dir(root, path, removed, failed)
+            else:
+                _remove_file(root, path, removed, failed)
+        except OSError as exc:
+            if early:
+                raise OSError(
+                    "could not clear step {} (nothing else was deleted): {}".format(step, exc)) from exc
+            failed.append(real)
+
+    # Move sibling folders aside before the done mark is touched. A locked folder or a
+    # locked done mark then leaves the step as it was, instead of a done mark with no
+    # rasters or rasters with no done mark.
+    parked = []
+    try:
+        for param, rel in LAYOUT[step].items():
+            if step == "7b" and param == "DAMS_FOLDER":
+                continue
+            path = os.path.join(work, rel)
+            if same(path, mark) or holds_mark(path):
+                continue
+            if not (os.path.lexists(path) and os.path.isdir(path) and not os.path.islink(path)):
+                continue
+            if _realpath_inside(root, path) is None:
+                continue
+            parked.append((path, _rename_aside(root, path)))
+    except OSError as exc:
+        stuck = _restore_moved(parked)
+        extra = ""
+        if stuck:
+            extra = " (could not move back: {})".format(
+                ", ".join(os.path.basename(p) for p in stuck[:4]))
+        raise OSError(
+            "could not clear step {} (nothing else was deleted): {}{}".format(step, exc, extra)) from exc
+
+    try:
+        if mark and os.path.lexists(mark):
+            take(mark, True)
+    except OSError:
+        stuck = _restore_moved(parked)
+        if stuck:
+            raise OSError(
+                "could not clear step {} and could not move {} back".format(
+                    step, ", ".join(os.path.basename(p) for p in stuck[:4])))
+        raise
+
+    for path, dest in parked:
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError:
+            failed.append(path)
+        dest_real = _realpath_inside(root, dest)
+        if dest_real is not None:
+            _unlink_tree(root, dest_real, removed, failed)
+        _sweep_trash(root, os.path.dirname(path),
+                     os.path.basename(path.rstrip(os.sep)), removed)
+
+    for param, rel in LAYOUT[step].items():
+        if step == "7b" and param == "DAMS_FOLDER":
+            continue
+        path = os.path.join(work, rel)
+        if same(path, mark) or any(same(path, original) for original, _dest in parked):
+            continue
+        # A done-mark file inside this folder (step 10) was already removed. Retire the
+        # folder only then, so a lock on the index leaves the rest.
+        if holds_mark(path) and os.path.lexists(mark):
+            continue
+        take(path, False)
+    mark_file = running_mark(work, step)
+    if os.path.isfile(mark_file):
+        mr = _realpath_inside(root, mark_file)
+        if mr:
+            try:
+                os.remove(mr)
+                removed.append(mr)
+            except OSError:
+                pass
+    if failed:
+        raise ClearIncomplete(removed, failed)
+    return removed
 
 
 def remove_interrupted_output(work, step):
@@ -816,7 +1139,10 @@ def defaults(step, work, settings):
         put("BLD_MORE", more("structures"))
         put("LIFE_MORE", more("lifelines"))
         put("CHART_FILE", S.get("chart_file"))
-        # 0.17.22: one engine choice; an old runner_force_anuga = True means engine 1
+        # 0.17.22: one engine choice; an old runner_force_anuga = True means engine 1.
+        # This is the Runner TIER (0 LISFLOOD-FP only, 1 then ANUGA, 2 then HEC-RAS), not the
+        # flood solver. Boann is the Runner FLOOD_ENGINE default (index 1). 7b does not send
+        # FLOOD_ENGINE, so a fresh hand-off uses that default. Index 1 here would mean ANUGA.
         from .handoff import effective_engine
         eng = effective_engine(S.get("runner_tier"), S.get("runner_force_anuga"))
         if eng:
@@ -904,6 +1230,8 @@ def defaults(step, work, settings):
         if os.path.isdir(df):
             put("DAMS_FOLDER", df)
     elif step == "14":
+        # Self-test in this QGIS, not a flood of a real dam (STEPS "14"). Its own tool
+        # default is the built-in engine. A real run's default is Boann (engine 4).
         put("ENGINE", 2)
     elif step == "16":
         put("COUNTY", S.get("inventory_county"))  # step 16 county

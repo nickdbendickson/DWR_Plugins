@@ -268,7 +268,7 @@ says which it did, and that the terrain layer is rebuilt on the Flood step in on
   more USGS HUC8 watersheds, or statewide. **Include** NID dams, DWR dams, DWR dugouts and DWR unknown structures;
   **Status** filters the DWR records (default: NID, Intact, Dugout, Pending, Under Construction, Unknown; Breached,
   Location inconclusive, Submerged and Inconclusive are listed but off).
-- **DWR Unknown Structures** (from Nick's DWR export, 2026-11-05; that layer is not on the DWR map service): about
+- **DWR Unknown Structures** (from PierreD's DWR export, 2026-11-05; that layer is not on the DWR map service): about
   3,600 of the 3,770 sit on exactly the point of a DWR Dams record with the same height and storage under a new DWR
   number (DWR has moved them into the Dams layer; e.g. UNK-2400 is DWR-16431), and six on an NID dam. Those are not
   listed twice: the UNK- number is shown in brackets on that record and finds it. The other 144 are listed as unknown
@@ -342,7 +342,7 @@ afterwards.
 
 ## Judgment-zone homes (ND rule)
 
-A home in the ACER TM 11 judgment zone screens **ND Medium by rule** (Nick, 10/30/2026): it is not counted as probable
+A home in the ACER TM 11 judgment zone screens **ND Medium by rule** (PierreD, 10/30/2026): it is not counted as probable
 loss of life and is not flagged High. Homes in the high zone stay High, and TM 11 lives in jeopardy is unchanged. The
 old rule is kept as an option, off by default: on the desk, **Judgment zone** -> *Count as probable loss of life (High,
 old option)* (`judgmentAsProbable: true` in the dam record) screens such a home High (flagged: judgment zone). A saved

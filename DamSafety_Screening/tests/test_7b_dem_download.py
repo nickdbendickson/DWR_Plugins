@@ -1,5 +1,5 @@
 """Tool 7b (0.17.55): 'Runner DEM source' - the tool downloads the Runner's DEM for the chosen dams
-when none is loaded (Nick, Mac, QGIS 3.34.6: the 'DEM for the runner' box was empty and 7b had no
+when none is loaded (PierreD, Mac, QGIS 3.34.6: the 'DEM for the runner' box was empty and 7b had no
 way to get one).
 
   1. a DEM given (default source)  -> sent unchanged, nothing downloaded, no DEM_Z

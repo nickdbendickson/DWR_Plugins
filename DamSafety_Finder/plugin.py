@@ -927,9 +927,10 @@ class Provider(QgsProcessingProvider):
         return QIcon(os.path.join(os.path.dirname(__file__), "icon.svg"))
 
     def loadAlgorithms(self):
-        for alg in (FindEmbankments(), FindPonds(), FindCrossings(), FindWater(), BuildWaterMosaic(),
-                    OsmStructures(), ScoreFills(), AddEvidence(), ReviewBatch()):
-            self.addAlgorithm(alg)
+        from DamSafety_Core.damsuite.help_link import add_guided
+        for alg in (FindEmbankments, FindPonds, FindCrossings, FindWater, BuildWaterMosaic,
+                    OsmStructures, ScoreFills, AddEvidence, ReviewBatch):
+            add_guided(self, alg)
 
 
 class Plugin:

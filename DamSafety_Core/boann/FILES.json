@@ -13,13 +13,13 @@
   "grid/cpu_kernels_flow.cpp": "577dd696431052281f5d40b9f031531c8d551a5fb3cc293431049eb88d8ddafa",
   "grid/cpu_kernels_flow8.cpp": "a0b61eb0002d106e66e864fde294d807c17df9d7e88d2ae09428c0e8655b8c13",
   "grid/culvert.py": "33b24373b685e0eb3909f817ae7375465b8e9532fce7cedad431675feee7a340",
-  "grid/delta_log.py": "e5e6354dd88e6103a57b9d5bde362fbc0485b9c32fcbba72b9378a4475d3d6fb",
+  "grid/delta_log.py": "30806586c1be6b94a63eacb0ecab03875ff183ddb03ff5d01ae2edd7640e640a",
   "grid/fill.py": "65a3889cc6f19336df13e808df8f0252e5de8dc61c41674d8a3923f69fb3c534",
   "grid/flow.py": "cb15b30ad7fbc7b82ade9d4be6ebd4014270ea182c81cacfafce8d40f6a5c724",
   "grid/kernels_fill.metal": "b4b51b2589f84ce78a4d59431fbb10128c8a3339df3421e376ced93c37f8ad85",
   "grid/kernels_flow.metal": "e534dbade18e05120823cf3ca0290120b176cdcd9725cb0e99a79325c23bd2b1",
   "grid/kernels_flow8.metal": "d57bd0ba59070acbf019b3d223e47c86d5cadef6c7a5b1508298e5dff0cff38f",
-  "grid/prism.py": "bb7d258c56c381b4962c97abbb2827c09eeff99b531e7b1bc5cfe9c389fda1f6",
+  "grid/prism.py": "b56f19a08fe516a3386674223a3f2ba09ca43728de6b3b7fdef6257df6877f5f",
   "hydro/README.md": "8040406b8397eff400302c247b791347e0e4d20e36226e43169f8f15c9e6f4a5",
   "hydro/__init__.py": "3975488cf1e995eba23fbfa4589bfe4f92f45d4f89a027e5c723334d4bd814ec",
   "hydro/__main__.py": "84cb653f103583bcd92c9586eefc69f92603fc5f9431cf25196f1aa880b97fae",
@@ -53,7 +53,7 @@
   "hydro/kernels_coh.metal": "5702100d63df219621fe00678352052f2b7ab35482b434a3e767dc311da536f9",
   "hydro/kernels_cop.metal": "dbf1b5b6cfb0e5ade56a7adcbcf697dd5fa40cd33bade061ca1783e5afd8f129",
   "hydro/kernels_cos.metal": "5c3dd0368e4ea82fd4da93c96dabb401e3ae20ea6daa885ff9f6e34a84adcc03",
-  "hydro/kernels_dg2.metal": "24e28e8f14ae83fe486c33efa321e81d34eec3b8594f67e31d99ed437af15f1e",
+  "hydro/kernels_dg2.metal": "295a781646979ba052a7889bfefc145bd6daa678f906e492e861b288afc35b64",
   "hydro/kernels_fv.metal": "e87783974cde38b958bf6ca01d6c6c3ead483a3f06d34ebaf6b48b55f6fa2881",
   "hydro/kernels_fv2.metal": "b6fa7201b91762ccdd7548e38aeded8b895ea7ecb033a7c20ce25c283ce02029",
   "hydro/kernels_sgc.metal": "e8279f088a19b9f3a274619fa64d26646b938d480811145af3c97c7ef3c42613",
@@ -69,6 +69,6 @@
   "hydro/subgrid.py": "b1628d034525588d6e8c5281a0b6e804c0e4a9887cd6779ce56cdc0ad11c013d",
   "hydro/subli_backend.py": "a8736f719a642ebfcd72980d9078dc26533534d19d20f73a451aefd15eb7c218",
   "hydro/subli_ref.py": "d3a71e4eacec2dcfc88154bf255426d189822f9468f5394ddc5210bff9868103",
-  "hydro/version.py": "a2578cfe9f165df3f80f5dea61f589083b85fa7594cc176c4fbb129f5cbb1a34"
+  "hydro/version.py": "8a15cd6af8a0f9acedea86fc126604b093420b4f24354d8e768b7b478bf1fd5d"
  }
 }

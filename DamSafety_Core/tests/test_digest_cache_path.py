@@ -43,9 +43,9 @@ try:
         os.environ["XDG_CACHE_HOME"] = "  "
         check("a blank XDG_CACHE_HOME is ~/.cache", chain._disk_path() == home, chain._disk_path())
     else:
-        os.environ["LOCALAPPDATA"] = r"C:\Users\nick\AppData\Local"
+        os.environ["LOCALAPPDATA"] = r"C:\Users\pierred\AppData\Local"
         check("Windows: %LOCALAPPDATA%\\damsuite",
-              chain._disk_path() == os.path.join(r"C:\Users\nick\AppData\Local", "damsuite", "file_digests.json"),
+              chain._disk_path() == os.path.join(r"C:\Users\pierred\AppData\Local", "damsuite", "file_digests.json"),
               chain._disk_path())
     os.environ["DAMSUITE_DIGEST_CACHE"] = os.path.join(os.sep, "elsewhere", "d.json")
     check("DAMSUITE_DIGEST_CACHE still wins", chain._disk_path() == os.path.join(os.sep, "elsewhere", "d.json"))

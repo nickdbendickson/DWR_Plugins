@@ -351,6 +351,9 @@ def build_rundam_params(a):
     p["MANNING"] = float(a.get("manning_n", 0.05))
     p["TIER"] = TIER_IDS.index(a.get("tier", workflow.TIER_LISFLOOD))
     p["CELL"] = float(a.get("cell_m", 10.0))
+    # Boann, fast (algorithms.FLOOD_ENGINES index 1). The wizard does not ask yet; a window
+    # that has an engine choice passes it as answers["engine"].
+    p["FLOOD_ENGINE"] = int(a["engine"]) if a.get("engine") is not None else 1
     if a.get("dams_folder"):
         p["DAMS_FOLDER"] = a["dams_folder"]
     return p
@@ -481,10 +484,16 @@ def validate_page(page, a, exists=os.path.isfile, isdir=os.path.isdir, models=No
             warnings.append("A cell size under 5 m makes very large models; use the estimate "
                             "below before running.")
         if models is not None:
-            if not models.get("lisflood"):
-                errors.append("LISFLOOD-FP was not found. Run the installer "
-                              "(scripts/install_macos.sh) or set it in Processing > Options "
-                              "> Providers > DamSafety Runner.")
+            # Boann ships with the suite. A missing LISFLOOD-FP does not stop the page when
+            # Boann can run (D14). Pass boann=False to say it cannot.
+            boann = models.get("boann", True)
+            if not models.get("lisflood") and not boann:
+                errors.append("No engine can run. LISFLOOD-FP was not found and Boann is not "
+                              "available. Run the suite installer, or set LISFLOOD-FP in "
+                              "Processing > Options > Providers > DamSafety Runner.")
+            elif not models.get("lisflood"):
+                warnings.append("LISFLOOD-FP was not found. This run uses Boann, which needs "
+                                "no separate install.")
             if a.get("tier") == workflow.TIER_BOTH and not models.get("anuga"):
                 errors.append("The ANUGA tier needs the ANUGA Python environment, which was "
                               "not found.")

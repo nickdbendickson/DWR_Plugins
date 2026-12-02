@@ -1,4 +1,4 @@
-"""3.19.0 (Nick, 2026-11-13): the scenario choices.
+"""3.19.0 (PierreD, 2026-11-13): the scenario choices.
 
 * Sunny day still starts at the top of dam with a piping breach (ND 5.1.1) unless the user
   changes it; a normal-pool or stated-elevation start is held as its depth below the top of dam
@@ -198,6 +198,26 @@ def no_breach_is_refused_where_there_is_nothing_to_vary():
                        (workflow.SCENARIO_FLOOD, workflow.TIER_HECRAS),
                        (workflow.SCENARIO_SUNNY, workflow.TIER_HECRAS)):
         assert workflow.no_breach_tier_problem(scen, tier) == ""
+
+
+@test
+def a_clock_shorter_than_the_breach_is_refused_before_the_flood():
+    """D37: a chosen duration that ends before the breach used to finish as a dry success."""
+    from nd_breach_runner.core import lisflood as lf
+    dm = _dam()
+    st = workflow.RunSettings(cell_size_m=40.0, initial_length_mi=1.0, half_width_mi=0.4,
+                              max_iterations=1, lisflood_exe=lf.BUILTIN_EXE, threads=1,
+                              sim_time_hr=0.05, products=False, qa_maps="off", grid_refine=False)
+    d = tempfile.mkdtemp(prefix="short_clock_")
+    try:
+        workflow.run_dam(dm, (0.0, 0.0), st, SyntheticTerrain(), npy_writer, os.path.join(d, "S5"))
+    except br.BreachInputError as e:
+        text = str(e)
+        assert "ends before the breach hydrograph" in text and "Nothing was solved" in text, text
+    else:
+        raise AssertionError("a 0.05 h clock ran the flood")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 @model_test

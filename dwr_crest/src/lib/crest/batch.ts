@@ -1,5 +1,5 @@
 /**
- * Batch screening (Nick, 2026-11-05): pick many structures (one by one, by county, by watershed, or statewide), from
+ * Batch screening (PierreD, 2026-11-05): pick many structures (one by one, by county, by watershed, or statewide), from
  * the NID main dams, every DWR dam and the DWR dugouts, and run each one through the SAME path a single dam takes on
  * the desk: analyze() -> the inundation layer the gate picks (buildInundationReach) -> the 911 address points inside
  * it -> pads from 3DEP -> analyze() again -> triageDam(). Nothing here is a second engine.

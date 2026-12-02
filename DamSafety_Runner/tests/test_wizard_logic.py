@@ -102,6 +102,8 @@ def wizard_builds_the_tool_parameters():
     assert p["DEM"] == "dem_1" and p["DEM_Z"] == wl.Z_IDS.index("meters")
     assert p["METHOD"] == 0 and p["SCENARIO"] == 0 and p["TIER"] == 0 and p["CELL"] == 10.0
     assert p["MANNING"] == 0.05 and p["DAMS_FOLDER"] == "/tmp/dams"
+    assert p["FLOOD_ENGINE"] == 1
+    assert wl.build_rundam_params(valid_answers(engine=0))["FLOOD_ENGINE"] == 0
     for k in ("INFLOW_CSV", "SPILLWAY_CSV", "TRIGGER", "MANNING_RASTER", "NLCD_RASTER", "PMF_FT"):
         assert k not in p, k                                  # not asked: the tool's default
     f = wl.build_rundam_params(valid_answers(
@@ -236,8 +238,10 @@ def wizard_validates_the_model_page():
     e, w = _msgs("model", valid_answers(cell_m=3.0))
     assert e == "" and "under 5 m" in w
     e, _w = _msgs("model", valid_answers(tier="lisflood+anuga"),
-                  models={"lisflood": False, "anuga": False})
-    assert "LISFLOOD-FP was not found" in e and "ANUGA Python environment" in e
+                  models={"lisflood": False, "anuga": False, "boann": False})
+    assert "No engine can run" in e and "ANUGA Python environment" in e
+    e, w = _msgs("model", valid_answers(), models={"lisflood": False})
+    assert e == "" and "uses Boann" in w
     e, _w = _msgs("model", valid_answers(), models={"lisflood": True, "anuga": False})
     assert e == ""
     try:
@@ -579,9 +583,12 @@ def wizard_estimate_session_uses_the_tools_own_setup():
         class Raster(object):
             def crs(self):
                 return fake_qgis.QgsCoordinateReferenceSystem("EPSG:26914")
+        # engine=0: an explicit LISFLOOD-FP choice must preview with the executable this
+        # test planted. The wizard's own default is Boann (FLOOD_ENGINE 1), which does not
+        # use that path; that case is asserted on the next plan.
         params = wl.build_rundam_params(valid_answers(
             dam={"DAM_ID": "W1", "HEIGHT_FT": 25.0, "STORAGE_ACFT": 20.0, "TOP_FT": 1850.0,
-                 "AREA_AC": 4.0}, cell_m=20.0))
+                 "AREA_AC": 4.0}, cell_m=20.0, engine=0))
         params["DEM"] = Raster()
         params["DAM_POINT"] = fake_qgis.QgsPointXY(0, 0)
         params["LISFLOOD_EXE"] = exe
@@ -589,6 +596,17 @@ def wizard_estimate_session_uses_the_tools_own_setup():
         plan, ctx = mod.EstimateSession._plan(params)
         assert plan["breach_occurs"] and plan["cell_m"] == 20.0 and plan["cells"] > 1000
         assert plan["size_mi"][0] < 2.0 and ctx["exe"] == exe
+        boann = wl.build_rundam_params(valid_answers(
+            dam={"DAM_ID": "W1", "HEIGHT_FT": 25.0, "STORAGE_ACFT": 20.0, "TOP_FT": 1850.0,
+                 "AREA_AC": 4.0}, cell_m=20.0))
+        boann["DEM"] = Raster()
+        boann["DAM_POINT"] = fake_qgis.QgsPointXY(0, 0)
+        boann["LISFLOOD_EXE"] = exe
+        boann["LENGTH_MI"], boann["HALF_WIDTH_MI"] = 1.0, 0.3
+        bplan, bctx = mod.EstimateSession._plan(boann)
+        from nd_breach_runner.core import lisflood as lfmod
+        assert bplan["breach_occurs"] and bplan["size_mi"][0] < 2.0
+        assert bctx["exe"] != exe and lfmod.is_gpu(bctx["exe"])
         # and through the cache: the rate comes from lisflood.calibrate (patched here)
         keep_rate = mod.EstimateSession._rate
         mod.EstimateSession._rate = staticmethod(lambda c: 5.0e7)

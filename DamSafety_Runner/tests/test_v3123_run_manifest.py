@@ -1,4 +1,4 @@
-"""3.123.0: run_manifest.json completed (Nick, 2026-12-01). No model runs: LISFLOOD-FP and HEC-RAS
+"""3.123.0: run_manifest.json completed (PierreD, 2026-12-01). No model runs: LISFLOOD-FP and HEC-RAS
 are stubbed, and nothing here starts a program.
 
 * Every input .vrt records the files it lists (tiles, nested .vrt followed); verify_manifest

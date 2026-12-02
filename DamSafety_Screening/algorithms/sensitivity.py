@@ -54,7 +54,7 @@ class Sensitivity(UnitAlgorithm):
                                      behavior=FILE_FOLDER))
         P(QgsProcessingParameterEnum("VARS", "Variants", [v[2] for v in VARIANTS], allowMultiple=True,
                                      defaultValue=list(range(len(VARIANTS)))))
-        P(QgsProcessingParameterEnum("ENGINE", "Flood engine", ENGINES, defaultValue=0))
+        P(QgsProcessingParameterEnum("ENGINE", "Flood engine", ENGINES, defaultValue=4))
         P(QgsProcessingParameterFile("EXE", "LISFLOOD-FP executable", behavior=FILE_FILE,
                                      optional=True))
         P(QgsProcessingParameterNumber("WORKERS", "Dams to run at the same time",

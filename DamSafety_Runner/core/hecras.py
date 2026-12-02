@@ -70,14 +70,14 @@ BASIS_REF = "Reference only"
 DEPTH_BASIS_TERRAIN = "terrain"     # WSE minus the terrain under each grid cell (terrain_depth)
 DEPTH_BASIS_CELL_MIN = "cell_min"   # WSE minus the HEC cell's minimum elevation (read_mesh)
 # 3.10.84: the mapped depth was the cell's max WSE minus the cell's MINIMUM terrain elevation
-# by default (Nick, Oct 26 2026). 3.10.92 (Nick, Oct 27 2026): the default is the actual
+# by default (PierreD, Oct 26 2026). 3.10.92 (PierreD, Oct 27 2026): the default is the actual
 # terrain again - max WSE minus the run's fine (1 m) terrain at the centre of each output
 # pixel (hecras_engine.fine_terrain_on_grid) - reversing the 3.10.84 default. The cell-min
 # basis stays selectable: RunSettings.hecras_depth_basis, the import algorithm's Depth
 # basis, `ndbreach_cli.py hecras-reexport --depth-basis cell_min`, or this variable.
 DEPTH_BASIS_ENV = "NDBREACH_HECRAS_DEPTH_BASIS"
 DEPTH_BASIS_DEFAULT = DEPTH_BASIS_TERRAIN
-# 3.10.92 (Nick, Oct 27 2026, review of #204): three more bases, all on the run's fine
+# 3.10.92 (PierreD, Oct 27 2026, review of #204): three more bases, all on the run's fine
 # terrain, all with the same datum check; 'terrain' stays the default.
 #   terrain_mean: minus the MEAN ground over the whole output pixel (3.10.79's behaviour)
 #   terrain_max:  the depth at every fine-terrain point (the WSE of the HEC-RAS cell nearest
@@ -437,7 +437,7 @@ def breach_parameter_rows(dam, params, peak_cfs=None):
     if b_bottom is None and avg is not None and z is not None:
         b_bottom = max(0.0, float(avg) - float(z) * hb)
     tf = p.get("formation_time_hr")
-    # 3.16.1 (Nick, 2026-11-06): the HEC-RAS breach defaults to piping, Froehlich (2008)
+    # 3.16.1 (PierreD, 2026-11-06): the HEC-RAS breach defaults to piping, Froehlich (2008)
     mode_given = bool(p.get("failure_mode"))
     mode = str(p.get("failure_mode") or "piping").lower()
     f08 = None

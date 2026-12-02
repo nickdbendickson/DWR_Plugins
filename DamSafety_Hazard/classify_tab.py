@@ -66,7 +66,7 @@ class ClassificationTabMixin(object):
         hid six of them together. Closed sections keep their ND defaults, as before."""
         crit = QGroupBox()
         cform = QFormLayout()
-        # 2.22.0 (Nick, 10/30/2026): an ACER judgment-zone house makes the dam MEDIUM by
+        # 2.22.0 (PierreD, 10/30/2026): an ACER judgment-zone house makes the dam MEDIUM by
         # rule. The old setting stays as an option, off by default; the TM 11 tick
         # keeps its meaning for lives in jeopardy only.
         self.nd_judgment_check = WrapCheckBox(

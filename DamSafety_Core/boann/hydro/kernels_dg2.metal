@@ -338,7 +338,7 @@ inline float mf_sy(device const float* U, uint i, float h0c) {
 // where sq, sh are the cell's modal discharge and depth slopes and fac is the basis value at the point
 // (+/-sqrt(3) at an edge, +/-1 at an internal Gauss point). This never divides a reconstructed point
 // discharge by a reconstructed point depth, which on a steep bank collapses to a few mm and makes the
-// velocity (and so the result) swing with the last bit of float32 rounding - the GPU-vs-CPU gap Nick
+// velocity (and so the result) swing with the last bit of float32 rounding - the GPU-vs-CPU gap PierreD
 // saw on DG2 (1 cm), the same cause as the FV2 fix in Runner 3.66.0. The cell-mean depth h0c is the
 // denominator, so the edge/Gauss velocity stays bounded by the cell's.
 inline float mf_pvel(float q0, float h0c, float sq, float sh, float fac) {

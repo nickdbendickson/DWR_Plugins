@@ -1,5 +1,5 @@
 /**
- * Cut cross-sections from a DEM along a traced channel centreline (step 3 of the terrain-inundation plan, Nick,
+ * Cut cross-sections from a DEM along a traced channel centreline (step 3 of the terrain-inundation plan, PierreD,
  * 2026-11-01), so the routing module (routing.ts) can build a hydraulic table at each one and route the breach
  * hydrograph down the real valley.
  *

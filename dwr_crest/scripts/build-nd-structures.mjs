@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Build src/lib/crest/data/nd_structures.json: every structure the batch screen can pick (Nick, 2026-11-05, "select
+ * Build src/lib/crest/data/nd_structures.json: every structure the batch screen can pick (PierreD, 2026-11-05, "select
  * multiple dams, county or watershed, or state ... with DWR dams, dugouts, unknown structures").
  *
  *   npm run data:nd-structures -- --from data-raw/dwr_structures_<stamp> [--pulled <UTC>] [--out <file>]
@@ -8,7 +8,7 @@
  * The folder holds Dams.csv and Dugouts.csv: the full DWR Dams and Dugouts layers from the mapservice.dwr.nd.gov
  * download form (whichextent=all, srid=4269, shapefile), converted with `ogr2ogr -f CSV Dams.csv Dams.shp` (the
  * attribute table; latitude / longitude are fields), plus raw/SHA256SUMS.txt or SHA256SUMS.txt for the zips.
- * Optionally Unknown.csv: DWR's Unknown Structures (not on the map service; Nick exported unknown_structures.gpkg
+ * Optionally Unknown.csv: DWR's Unknown Structures (not on the map service; PierreD exported unknown_structures.gpkg
  * from DWR's database, 2026-11-05), only the columns read here:
  *   ogr2ogr -f CSV Unknown.csv unknown_structures.gpkg -sql "SELECT structure_id, national_id, status, county,
  *     latitude, longitude, max_dam_height, max_pool_vol, max_pool_area, dam_length, year_built, fed_hazard_class,

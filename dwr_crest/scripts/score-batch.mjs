@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Score Crest's routed terrain flood against a folder of Breach Runner runs, dam by dam, optionally over a sweep of
- * settings, and summarise. The tuning harness for Crest (Nick, 2026-11-18): once a batch of Runner runs is in (the
+ * settings, and summarise. The tuning harness for Crest (PierreD, 2026-11-18): once a batch of Runner runs is in (the
  * 44-dam study), this says how close the desk's layer comes on each dam and which roughness / wet threshold brings it
  * closest across all of them. It scores; it never changes Crest's built-in values.
  *
