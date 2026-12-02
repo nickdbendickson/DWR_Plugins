@@ -4,7 +4,7 @@ qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
 supportsQt6=True
 description=INTERNAL PROTOTYPE port of the North Dakota statewide PMP Evaluation Tool (AWA, 2021) main PMP script to QGIS Processing. Not validated against ArcGIS.
-version=0.7.4
+version=0.7.5
 plugin_dependencies=DamSafety Core
 author=internal prototype (port of Applied Weather Associates ND_PMP_Tool.py)
 repository=https://github.com/nickdbendickson/DWR_Plugins
@@ -16,7 +16,8 @@ deprecated=False
 hasProcessingProvider=yes
 tags=pmp,precipitation,hydrology,north dakota,dam safety,streamstats,noaa atlas 14,precipitation frequency
 icon=damit.svg
-changelog=0.7.4 - (2026-12-02) The toolbox name is DamSafety PMP, not "ND PMP (prototype)". The tools are the same and still say they are not validated against ArcGIS. Help opens the user guide. If DamSafety Core is missing, the plugin says to install it and restart QGIS.
+changelog=0.7.5 - (2026-12-02) Get basin data from StreamStats stays in Plugins > Dam safety, after Data. No PMP result changes.
+    0.7.4 - (2026-12-02) The toolbox name is DamSafety PMP, not "ND PMP (prototype)". The tools are the same and still say they are not validated against ArcGIS. Help opens the user guide. If DamSafety Core is missing, the plugin says to install it and restart QGIS.
     0.7.3 - 2026-11-23: "Get basin data from StreamStats…" moves to Plugins > Dam safety, the one menu of the suite (window-simplification plan change 4); it was in a menu of its own. No tool or result change.
     0.7.2 - 2026-11-22: the Green-Ampt soil texture table is checked and no longer PROVISIONAL. All 44 values (11 textures x suction, Ks, porosity, effective porosity; Rawls, Brakensiek & Miller 1983) agree with two USACE reprints: the HEC-RAS 1D Technical Reference Green-Ampt table (porosity and Ks to the printed digits) and the HEC-HMS guide Applying the Green and Ampt Loss Method (suction to 0.1 in, effective porosity to 0.01, Ks rounded). A texture run now says PRODUCTION in the log, the hydrograph header and the summary. No number changes.
     0.7.1 - 2026-11-20: the shared NOAA Atlas 14 core (noaa14/, synced from DamIT PMP 0.4.8) no longer switches GDAL / OGR exceptions on for the whole QGIS process. gridstats did it at import and gisgrid / temporal inside their readers, never switching back, so using an Atlas 14 tool changed GDAL for QGIS and every other plugin. The readers now raise only inside noaa14.atlas14.gdal_raising(), which restores the previous mode. No number changes.

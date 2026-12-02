@@ -106,8 +106,14 @@ class Plugin:
         here = os.path.dirname(__file__)
         self.action = QAction(QIcon(os.path.join(here, "icon.svg")),
                               "DamSafety Hazard Lite…", self.iface.mainWindow())
+        self.action.setObjectName("DamSafetyHazardLiteAction")
         self.action.triggered.connect(self.open)
         self.iface.addPluginToMenu(MENU, self.action)
+        try:
+            from DamSafety_Core.ui import suite_home
+            suite_home.order_menu(self.iface)
+        except Exception:  # noqa: BLE001
+            pass
 
     def open(self):
         from .dialog import HazardLiteDialog

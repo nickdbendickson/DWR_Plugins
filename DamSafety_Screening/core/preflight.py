@@ -454,10 +454,8 @@ def run_checks(work, settings, steps=None, env=None, n_dams=None):
                 fix = ("Download offline layers for this county, or build the data package (step 0). "
                        "Or pick a polygon layer under Override inputs on the Run tab.")
             elif slot in ("dwr", "dam_lines"):
-                # The county download does not bring DWR dams or dam lines (that is the data
-                # package). Do not tell the user it does.
-                fix = ("Build the data package (step 0) for the DWR dams and dam lines. "
-                       "The county download does not bring those. "
+                fix = ("Download offline layers for this county. That brings ND DWR dams and "
+                       "dam lines from the ND DWR MapService, or build the data package (step 0). "
                        "Or pick the layer under Override inputs on the Run tab.")
             else:
                 fix = ("Download offline layers for this county, or build the data package (step 0). "

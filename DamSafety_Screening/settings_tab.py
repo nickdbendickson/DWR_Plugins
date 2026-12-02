@@ -225,7 +225,10 @@ class SettingsTabMixin(object):
         self.dem_facts.setStyleSheet("color: {};".format(TOKENS["muted"]))
         grid.addWidget(self.dem_facts, 2, 0, 1, 3)
         off = QPushButton("Download offline layers for this county…")
-        off.setToolTip("County dropdown above. Writes dams, flowlines, waterbodies, roads, rail, structures, and address points to a GeoPackage.")
+        off.setToolTip("County dropdown above. Writes NID dams, ND DWR dams, ND DWR dam lines "
+                       "(ND DWR MapService), flowlines, waterbodies, roads, rail, structures "
+                       "and address points to a GeoPackage, then sets the suite data folder "
+                       "to that folder.")
         off.clicked.connect(self._open_offline_layers)
         grid.addWidget(off, 3, 0, 1, 3)
         grid.setColumnStretch(1, 1)
@@ -332,10 +335,24 @@ class SettingsTabMixin(object):
         folder = self.work_edit.text().strip() or os.path.expanduser("~")
         out = os.path.join(folder, "{}_offline.gpkg".format(county.replace(" ", "_")))
         self._log("Offline layers: county {} -> {}".format(county, out))
-        exec_tool_dialog(processing, "nddam:downloadlayers", {
-            "COUNTY": names.index(county) if county in names else 0,
-            "OUT": out,
-        }, parent=self)
+        try:
+            results = exec_tool_dialog(processing, "nddam:downloadlayers", {
+                "COUNTY": names.index(county) if county in names else 0,
+                "OUT": out,
+            }, parent=self)
+        except Exception as e:                                   # noqa - the tool reports its own errors
+            self._log("Offline layers: {}".format(e))
+            return
+        written = ""
+        if isinstance(results, dict):
+            written = str(results.get("OUT") or "")
+        written = (written or out).split("|")[0]
+        if written and os.path.isfile(written):
+            folder = os.path.dirname(os.path.abspath(written))
+            if hasattr(self, "suite_edit"):
+                self.suite_edit.setText(folder)
+                self._fill_suite_edit()
+            self._log("Suite data folder set to {} (ND DWR dams and dam lines are in the GeoPackage).".format(folder))
 
     def _build_settings_tab(self):
         from . import suite_settings as SS

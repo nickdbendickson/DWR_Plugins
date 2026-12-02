@@ -767,7 +767,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         dem_btn.clicked.connect(lambda _c=False: self._open_dem_download())
         lay.addWidget(dem_btn)
         off_btn = QPushButton("Download offline layers for this county…")
-        off_btn.setToolTip("Opens 0b with the county dropdown set from this window. Saves a GeoPackage of dams, roads, structures, and addresses.")
+        off_btn.setToolTip("Opens 0b with the county dropdown set from this window. Saves a GeoPackage "
+                           "of NID dams, ND DWR dams, ND DWR dam lines (ND DWR MapService), roads, "
+                           "structures and addresses, and sets the suite data folder to that folder.")
         off_btn.clicked.connect(lambda _c=False: self._open_offline_layers())
         lay.addWidget(off_btn)
         grid = QGridLayout()

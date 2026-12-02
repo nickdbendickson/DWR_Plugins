@@ -441,7 +441,10 @@ class RunBreachSim(UnitAlgorithm):
     def createInstance(self): return RunBreachSim()
 
     def shortHelpString(self):
-        return ("Runs a 2D dam-break flood for every dam, several dams at once.\n"
+        return ("Fill in the dams (tool 5 or tool 6), the breach points (tool 4) and the folder of "
+                "cached dam DEMs (tool 2). A fresh run uses Boann, the GPU engine (Flood engine, "
+                "the fourth engine in the list, index 4). Pick LISFLOOD-FP only when you have that "
+                "program, and give its executable. Optional values sit under Advanced.\n"
                 "ENGINES: LISFLOOD-FP ACC (fastest; needs the LISFLOOD-FP program), LISFLOOD-FP FV1, "
                 "the GPU engine (LISFLOOD-FP 8.3's ACC scheme as GPU kernels: on the Apple GPU of a Mac, "
                 "elsewhere on the CPU build of the same kernels, which needs a C++ compiler; nothing to "

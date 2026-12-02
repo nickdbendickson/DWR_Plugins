@@ -639,6 +639,128 @@ def point_window_at(dialog, key, dams_folder, row):
 # entries in "Dam safety"; the shared entries (the home) go there too, added once.
 SUITE_MENU = "Dam safety"
 HOME_ACTION = ("Dam suite home\u2026", "NDSuiteHome")   # (label, object name) of the one entry
+ABOUT_ACTION = ("About the dam suite", "DamSafetyAboutAction")
+# Plugins > Dam safety, in the order the work goes. Anything else sorts after these.
+MENU_RANK = (
+    ("DamSafetySetupStartAction", 0),
+    ("NDSuiteHome", 10),
+    ("NDDamScreeningAction", 20),
+    ("NDBreachRunnerAction", 30),
+    ("NDDamHazardHelperAction", 40),
+    ("DamSafetyDataMenu", 50),
+    ("DamSafetyStreamStatsAction", 60),
+    ("DamSafetyHazardLiteAction", 70),
+    ("NDSuiteSettings", 80),
+    ("DamSafetyAboutAction", 90),
+    ("DamSafetySetupConfigAction", 100),
+    ("DamSafetySetupStatusDockAction", 110),
+)
+_LABEL_RANK = (
+    ("start here", 0),
+    ("dam suite home", 10),
+    ("screen a county", 20),
+    ("run a dam", 30),
+    ("classify", 40),
+    ("data", 50),
+    ("streamstats", 60),
+    ("hazard lite", 70),
+    ("suite settings", 80),
+    ("about", 90),
+)
+_TOOLBAR = {"on": False}
+_ORDERING = {"on": False}
+
+
+def action_rank(object_name, text):
+    """Sort key for one Plugins > Dam safety entry. Lower is closer to the top."""
+    name = object_name or ""
+    for key, rank in MENU_RANK:
+        if name == key:
+            return rank
+    label = (text or "").replace("&", "").replace("\u2026", "").strip().lower()
+    for frag, rank in _LABEL_RANK:
+        if frag in label:
+            return rank
+    return 500
+
+
+def _menu(iface):
+    try:
+        from qgis.PyQt.QtWidgets import QMenu
+        for menu in iface.pluginMenu().findChildren(QMenu):
+            if menu.title().replace("&", "") == SUITE_MENU:
+                return menu
+    except Exception:                                            # noqa
+        return None
+    return None
+
+
+def _about_suite(*_args):
+    """Versions of the three plugins that share a release number, and where Help goes."""
+    try:
+        from DamSafety_Core.damsuite import versions as vs
+        rel = vs.RELEASE
+    except Exception:
+        rel = {}
+    lines = ["DamSafety suite."]
+    names = (("ndscreen", "Screening"), ("ndbreach", "Runner"), ("ndhazard", "Hazard"))
+    for key, label in names:
+        if rel.get(key):
+            lines.append("{} {}".format(label, rel[key]))
+    lines.append("Each tool's Help button opens the user guide.")
+    text = "\n".join(lines)
+    try:
+        from qgis.PyQt.QtWidgets import QMessageBox
+        QMessageBox.information(None, "About the dam suite", text)
+    except Exception:                                            # noqa
+        return text
+    return text
+
+
+def _ensure_about(iface):
+    if "DamSafetyAboutAction" in _suite_menu_actions(iface):
+        return
+    add_suite_action(iface, ABOUT_ACTION[0], ABOUT_ACTION[1], _about_suite)
+
+
+def _ensure_toolbar(iface):
+    """One toolbar button, the Dam suite home. Not added again, and not a second button."""
+    if _TOOLBAR.get("on"):
+        return
+    home = _suite_menu_actions(iface).get("NDSuiteHome")
+    if home is None:
+        return
+    try:
+        iface.addToolBarIcon(home)
+        _TOOLBAR["on"] = True
+    except Exception:                                            # noqa
+        return
+
+
+def order_menu(iface):
+    """Put Plugins > Dam safety in work order and keep a single home toolbar button.
+
+    Called at the end of each plugin's startup, so whichever plugin loads last still
+    leaves the same order. Never raises."""
+    if iface is None or _ORDERING["on"]:
+        return
+    _ORDERING["on"] = True
+    try:
+        _ensure_about(iface)
+        menu = _menu(iface)
+        if menu is None:
+            return
+        acts = [a for a in menu.actions() if not a.isSeparator()]
+        acts.sort(key=lambda a: (action_rank(a.objectName(), a.text()), a.text()))
+        for a in list(menu.actions()):
+            menu.removeAction(a)
+        for a in acts:
+            menu.addAction(a)
+        _ensure_toolbar(iface)
+    except Exception:                                            # noqa
+        return
+    finally:
+        _ORDERING["on"] = False
 
 
 def _suite_menu_actions(iface):
@@ -689,6 +811,7 @@ def add_suite_action(iface, label, object_name, slot):
         action.setObjectName(object_name)
         action.triggered.connect(slot)
         iface.addPluginToMenu(SUITE_MENU, action)
+        order_menu(iface)
         return action
     except Exception:                                            # noqa
         return None
@@ -696,6 +819,12 @@ def add_suite_action(iface, label, object_name, slot):
 
 def remove_suite_actions(iface, actions):
     for a in actions or []:
+        try:
+            if a.objectName() == "NDSuiteHome":
+                iface.removeToolBarIcon(a)
+                _TOOLBAR["on"] = False
+        except Exception:                                        # noqa
+            pass
         try:
             iface.removePluginMenu(SUITE_MENU, a)
         except Exception:                                        # noqa

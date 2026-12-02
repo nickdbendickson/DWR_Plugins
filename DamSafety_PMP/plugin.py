@@ -27,10 +27,16 @@ class NDPMPPlugin:
             from qgis.PyQt.QtWidgets import QAction      # Qt5
         self.action = QAction(QIcon(os.path.join(os.path.dirname(__file__), "icon.svg")),
                               STREAMSTATS_LABEL, self.iface.mainWindow())
+        self.action.setObjectName("DamSafetyStreamStatsAction")
         self.action.setToolTip("Delineate the basin above the dam with USGS StreamStats and fill "
                                "the PMF basin inputs")
         self.action.triggered.connect(self.open_streamstats)
         self.iface.addPluginToMenu(MENU, self.action)
+        try:
+            from DamSafety_Core.ui import suite_home
+            suite_home.order_menu(self.iface)
+        except Exception:  # noqa: BLE001
+            pass
 
     def open_streamstats(self):
         from .streamstats_dialog import StreamStatsDialog

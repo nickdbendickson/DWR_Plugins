@@ -150,6 +150,11 @@ class SetupPlugin(object):
         self.dock_action.triggered.connect(self.show_dock)
         self.iface.addPluginToMenu(MENU, self.dock_action)
         self.dock = None
+        try:
+            from DamSafety_Core.ui import suite_home
+            suite_home.order_menu(self.iface)
+        except Exception:  # noqa: BLE001 - menu order never blocks startup
+            pass
 
     def unload(self):
         if self.action is not None:

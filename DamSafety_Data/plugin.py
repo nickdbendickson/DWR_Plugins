@@ -113,10 +113,15 @@ class NdDataUpdaterPlugin:
         except ImportError:
             from qgis.PyQt.QtGui import QMenu
         self.data_menu = QMenu("Data", win)
+        self.data_menu.menuAction().setObjectName("DamSafetyDataMenu")
         for action in self.actions:
             self.data_menu.addAction(action)
         self.iface.addPluginToMenu(MENU, self.data_menu.menuAction())
-        self.iface.addToolBarIcon(self.action_check)
+        try:
+            from DamSafety_Core.ui import suite_home
+            suite_home.order_menu(self.iface)
+        except Exception:  # noqa: BLE001
+            pass
 
         # Check shortly after start-up, then hourly; auto_check() applies the
         # "at most every N hours" setting so this never checks more than asked.
@@ -139,7 +144,6 @@ class NdDataUpdaterPlugin:
             self.task = None
         if getattr(self, "data_menu", None) is not None:
             self.iface.removePluginMenu(MENU, self.data_menu.menuAction())
-        self.iface.removeToolBarIcon(self.action_check)
         if self.dialog:
             self.dialog.close()
         if self.pack_dialog is not None:

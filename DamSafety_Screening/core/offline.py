@@ -104,8 +104,172 @@ def _to_gpkg(geojson_path, gpkg, layer_name):
     ds = None                                     # close: flush the GeoPackage
 
 
+# ND DWR MapService (the same request the pack builder sends). qlay is the layer name.
+# The county GeoPackage uses the suite folder's names (dwr_dams / dwr_dam_lines), not the
+# service's "dams" table, so it does not collide with the NID "dams" layer.
+DWR_MAP_LAYERS = (
+    ("Dams", "dwr_dams"),
+    ("Damsline", "dwr_dam_lines"),
+)
+# Short names tool 1's boxes default to, copied from the MapService's full names when absent.
+_DWR_ALIASES = (
+    ("structure_", "structure_id"),
+    ("max_dam_he", "max_dam_height"),
+    ("max_pool_v", "max_pool_vol"),
+    ("hazard_cla", "hazard_class"),
+)
+_SKIP_FIELDS = {"the_geom", "geometry", "set_geometry_null", "ogc_fid"}
+
+
+def _parse_spatialite(buf, i, endian):
+    """One geometry at offset i of a SpatiaLite blob (class int32, then the body)."""
+    import struct
+    fmt = "<" if endian == 1 else ">"
+    typ = struct.unpack_from(fmt + "I", buf, i)[0]
+    i += 4
+    if typ == 1:
+        x, y = struct.unpack_from(fmt + "dd", buf, i)
+        return {"type": "Point", "coordinates": [x, y]}, i + 16
+    if typ == 2:
+        n = struct.unpack_from(fmt + "I", buf, i)[0]
+        i += 4
+        pts = []
+        for _n in range(n):
+            x, y = struct.unpack_from(fmt + "dd", buf, i)
+            pts.append([x, y])
+            i += 16
+        return {"type": "LineString", "coordinates": pts}, i
+    if typ == 5:
+        n = struct.unpack_from(fmt + "I", buf, i)[0]
+        i += 4
+        lines = []
+        for _n in range(n):
+            if i >= len(buf) or buf[i] != 0x69:
+                raise ValueError("DWR dam line is not a SpatiaLite collection entity")
+            i += 1
+            geom, i = _parse_spatialite(buf, i, endian)
+            lines.append(geom["coordinates"])
+        return {"type": "MultiLineString", "coordinates": lines}, i
+    raise ValueError("DWR geometry type {} is not a point or a line".format(typ))
+
+
+def geom_from_spatialite(blob):
+    """GeoJSON geometry of one SpatiaLite BLOB (NAD83 lon/lat from the MapService)."""
+    if not blob or blob[0] != 0x00 or len(blob) < 43 or blob[38] != 0x7C or blob[-1] != 0xFE:
+        raise ValueError("not a SpatiaLite geometry")
+    geom, _i = _parse_spatialite(blob, 39, blob[1])
+    return geom
+
+
+def _dwr_form(qlay, bbox):
+    """(url, form fields) of one MapService download. The pack builder owns the map path."""
+    try:
+        from ..damsuite.packengine import DWR_DOWNLOAD_URL, dwr_request
+    except ImportError:
+        from damsuite.packengine import DWR_DOWNLOAD_URL, dwr_request
+    return DWR_DOWNLOAD_URL, dwr_request(qlay, bbox, "spat")
+
+
+def _fetch_dwr_sqlite(qlay, bbox, dest):
+    """Download one MapService layer (SpatiaLite, this bbox) and return the .sqlite path."""
+    import zipfile
+    url, fields = _dwr_form(qlay, bbox)
+    data = urllib.parse.urlencode(fields).encode()
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": "nd-dam-offline"})
+    with urllib.request.urlopen(req, timeout=180) as r:
+        raw = r.read()
+    if not raw.startswith(b"PK"):
+        raise RuntimeError("the ND DWR MapService sent no file for {} ({} bytes)".format(
+            qlay, len(raw)))
+    os.makedirs(dest, exist_ok=True)
+    zp = os.path.join(dest, "DWR_{}.zip".format(qlay))
+    with open(zp + ".part", "wb") as handle:
+        handle.write(raw)
+    os.replace(zp + ".part", zp)
+    with zipfile.ZipFile(zp) as zf:
+        names = [n for n in zf.namelist()
+                 if n.lower().endswith(".sqlite") and ".." not in n.replace("\\", "/")]
+        if not names:
+            raise RuntimeError("{} holds no SpatiaLite file".format(qlay))
+        member = names[0]
+        target = os.path.join(dest, os.path.basename(member))
+        with zf.open(member) as src, open(target + ".part", "wb") as out:
+            out.write(src.read())
+        os.replace(target + ".part", target)
+    return target
+
+
+def _dwr_features(sqlite_path):
+    """GeoJSON features of the MapService SpatiaLite, with the short field names added."""
+    import sqlite3
+    con = sqlite3.connect("file:{}?mode=ro".format(sqlite_path), uri=True)
+    try:
+        try:
+            table = con.execute(
+                "SELECT f_table_name FROM geometry_columns LIMIT 1").fetchone()
+            table = table[0] if table else None
+        except sqlite3.Error:
+            table = None
+        if not table:
+            raise RuntimeError("no geometry table in {}".format(os.path.basename(sqlite_path)))
+        cols = [r[1] for r in con.execute('PRAGMA table_info("{}")'.format(table))]
+        keep = [c for c in cols if c.lower() not in _SKIP_FIELDS]
+        geom_col = "the_geom" if "the_geom" in cols else None
+        if geom_col is None:
+            raise RuntimeError("{} has no the_geom column".format(table))
+        quoted = ", ".join('"{}"'.format(c) for c in keep + [geom_col])
+        rows = con.execute('SELECT {} FROM "{}"'.format(quoted, table)).fetchall()
+    finally:
+        con.close()
+    feats = []
+    for row in rows:
+        props = {}
+        for name, value in zip(keep, row[:-1]):
+            if isinstance(value, bytes):
+                continue
+            props[name] = value
+        lower = {k.lower(): k for k in props}
+        for short, full in _DWR_ALIASES:
+            if short not in lower and full in lower:
+                props[short] = props[lower[full]]
+        blob = row[-1]
+        if not blob:
+            continue
+        geom = geom_from_spatialite(blob)
+        feats.append({"type": "Feature", "geometry": geom, "properties": props})
+    return feats
+
+
+def _append_dwr(gpkg, bbox, tmp, feedback, notes):
+    """Dams and dam lines for this county, from the ND DWR MapService, into the GeoPackage."""
+    for qlay, layer_name in DWR_MAP_LAYERS:
+        if feedback is not None:
+            feedback.pushInfo("downloading ND DWR {} (ND DWR MapService)".format(qlay))
+        try:
+            path = _fetch_dwr_sqlite(qlay, bbox, tmp)
+            feats = _dwr_features(path)
+            if not feats:
+                notes.append("{}: no features in this county".format(layer_name))
+                continue
+            geo = os.path.join(tmp, layer_name + ".geojson")
+            with open(geo, "w", encoding="utf-8") as handle:
+                json.dump({"type": "FeatureCollection", "features": feats}, handle)
+            _to_gpkg(geo, gpkg, layer_name)
+            notes.append("{}: {}".format(layer_name, len(feats)))
+            if feedback is not None:
+                feedback.pushInfo("{}: {} features written".format(layer_name, len(feats)))
+        except Exception as e:
+            notes.append("{}: {}".format(layer_name, e))
+            if feedback is not None:
+                feedback.reportError("{}: {}".format(layer_name, e))
+
+
 def download_county(gpkg, county="Eddy", feedback=None):
-    """Write one GeoPackage of the vector layers for a county, plus the server list."""
+    """Write one GeoPackage of the vector layers for a county, plus the server list.
+
+    NID, streams, water, roads, rail and structures come from their ArcGIS services.
+    ND DWR dams and dam lines come from the ND DWR MapService (qlay Dams and Damsline).
+    """
     key = county
     bbox = COUNTIES.get(key)
     if bbox is None:
@@ -121,7 +285,7 @@ def download_county(gpkg, county="Eddy", feedback=None):
     notes = []
     tmp = os.path.join(os.path.dirname(os.path.abspath(gpkg)) or ".", "_layers")
     os.makedirs(tmp, exist_ok=True)
-    total = max(len(VECTOR_SOURCES), 1)
+    total = max(len(VECTOR_SOURCES) + len(DWR_MAP_LAYERS), 1)
     for i, src in enumerate(VECTOR_SOURCES):
         if feedback is not None:
             feedback.setProgress(int(100 * i / total))
@@ -145,6 +309,9 @@ def download_county(gpkg, county="Eddy", feedback=None):
             notes.append("{}: {}".format(src["layer"], e))
             if feedback is not None:
                 feedback.reportError("{}: {}".format(src["layer"], e))
+    if feedback is not None:
+        feedback.setProgress(int(100 * len(VECTOR_SOURCES) / total))
+    _append_dwr(gpkg, bbox, tmp, feedback, notes)
     if feedback is not None:
         feedback.setProgress(100)
     side = write_servers(gpkg)

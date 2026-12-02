@@ -24,11 +24,13 @@ class DownloadLayers(UnitAlgorithm):
         return DownloadLayers()
 
     def shortHelpString(self):
-        return ("Downloads the vector layers all three plugins read (dams, flowlines, "
-                "waterbodies, roads, railroads, structures, address points) for the county "
-                "you pick, writes them to one GeoPackage, and writes the WMS and ArcGIS "
-                "raster server list beside it. Selecting that package in the window adds "
-                "the layers and the servers to the project.")
+        return ("Downloads the vector layers all three plugins read for the county you pick: "
+                "NID dams, flowlines, waterbodies, roads, railroads, structures and address "
+                "points, plus ND DWR dams and dam lines from the ND DWR MapService "
+                "(https://mapservice.dwr.nd.gov/php/downloadShape.php, layers Dams and "
+                "Damsline). Writes them to one GeoPackage and writes the WMS and ArcGIS "
+                "raster server list beside it. Selecting that package, or the folder it is "
+                "in, as the suite data folder fills DWR dams and dam lines.")
 
     def initAlgorithm(self, config=None):
         names = sorted(offline.COUNTIES)
