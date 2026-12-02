@@ -2287,7 +2287,7 @@ def run_dam(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=None,
 
 
 def _manifest_run_end(out_folder, dam, dam_xy, st, t0, started, res=None, error=None):
-    """3.118.0: how the run ended, in run_manifest.json (provenance.run_block: start, end, wall
+    """3.123.0: how the run ended, in run_manifest.json (provenance.run_block: start, end, wall
     time, status). A finished run stamps the manifest it wrote; a run that failed or was
     cancelled stamps the manifest it wrote itself, else writes one with no outputs (the
     previous manifest kept as provenance.PREVIOUS_NAME). Never raises: the manifest is an extra."""
@@ -6130,7 +6130,7 @@ def _manifest_extra(report, summary, warnings):
 
 
 def _manifest_effective(report, summary, st):
-    """3.118.0: the manifest's "effective" block - the settings that decided the flood as the run
+    """3.123.0: the manifest's "effective" block - the settings that decided the flood as the run
     used them (after the tool, the settings workbook and the defaults): engine, solver, cell,
     Manning n, the CFL used (the last LISFLOOD-FP / Boann pass's acc_cfl, else engine_key's),
     starting pool and breach. The full settings stay in "settings". Never raises."""
@@ -6692,7 +6692,7 @@ def run_hecras_stage(folder, res, writer, st, dam_xy, log, engine=None, unattend
 
 
 def _manifest_hecras(res, engine, t0, started, hr, error):
-    """3.118.0: the HEC-RAS 2D stage in run_manifest.json: "stages"."hecras_2d" (start, end,
+    """3.123.0: the HEC-RAS 2D stage in run_manifest.json: "stages"."hecras_2d" (start, end,
     wall time, status, the project, the plan HDF and Ras.exe with SHA-256) and the final rasters
     it replaced re-hashed in "outputs" (they kept their names, so the screening pass's hashes
     no longer match them). Never raises."""

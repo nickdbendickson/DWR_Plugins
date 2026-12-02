@@ -281,7 +281,7 @@ def build_package(dam_folder, out_root=None, dt_min=hecras.DEFAULT_STEP_MIN, crs
            "source_run": {"dam_folder": os.path.abspath(dam_folder), "tool": run_tool,
                           "run_started": report.get("run_started"),
                           "scenario": report.get("scenario"),
-                          # 3.118.0: which run_manifest.json (its own digest) the package is from
+                          # 3.123.0: which run_manifest.json (its own digest) the package is from
                           "run_manifest_sha256": _run_manifest_sha(dam_folder)},
            "hecras_target": "HEC-RAS 6.6 (Windows)", "opened_in_hecras": False,
            "project": r["model"].name + ".prj",
