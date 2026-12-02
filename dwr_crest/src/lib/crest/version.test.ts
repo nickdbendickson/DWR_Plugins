@@ -26,7 +26,7 @@ describe("CREST_VERSION", () => {
 
   it("ENGINE_VERSION is the engine's dated method version, separate from the build", () => {
     assert.match(ENGINE_VERSION, /^crest-desk-engine \d{4}\.\d{2}\.\d{2}$/);
-    assert.equal(ENGINE_VERSION, "crest-desk-engine 2026.11.12");
+    assert.equal(ENGINE_VERSION, "crest-desk-engine 2026.12.01");
   });
 });
 

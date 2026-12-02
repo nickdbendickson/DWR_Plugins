@@ -93,7 +93,7 @@ describe("1. the reach runs to the nearest downstream exit, not the farthest cor
     assert.equal(a.flood.aoi!.reachBasis, "downstream");
     assert.equal(a.flood.aoi!.directionBasis, "dam line");
     assert.ok(Math.abs(a.flood.lengthM - 3000) < 2, `reach ${a.flood.lengthM}`);
-    assert.match(a.flood.aoi!.label, /^Limited by drawn area: 3\.0 km \/ 8,896 ac$/);
+    assert.match(a.flood.aoi!.label, /^Limited by downstream area: 3\.0 km \/ 8,896 ac$/);
     const at = a.flood.stations[a.flood.stations.length - 1].depthFt;
     assert.ok(
       Math.abs(a.flood.aoi!.edgeDepthFt - at) < 1e-9 && a.flood.aoi!.edgeDepthFt > 2.5,
@@ -101,10 +101,10 @@ describe("1. the reach runs to the nearest downstream exit, not the farthest cor
     );
     assert.ok(
       a.flood.warnings.some((w) =>
-        /deep where the valley leaves the drawn area \(3\.0 km downstream/.test(w),
+        /deep where the valley leaves the downstream area \(3\.0 km downstream/.test(w),
       ),
     );
-    // A house at 3.5 km was inside the old 4.24 km corner reach; now it is outside the drawn area.
+    // A house at 3.5 km was inside the old 4.24 km corner reach; now it is outside the downstream area.
     const h = analyze(dam(squareAoi(SITE.lon, SITE.lat, 3), { receptors: [house("H 3.5", 3.5)] }));
     assert.equal(h.flood.receptors[0].outsideAoi, true);
   });
@@ -126,7 +126,7 @@ describe("1. the reach runs to the nearest downstream exit, not the farthest cor
     assert.equal(up.flood.acres, 0);
     assert.ok(up.flood.warnings.some((w) => w.includes("does not reach the valley downstream")));
     assert.ok(
-      up.flood.warnings.some((w) => w.startsWith("Most of the drawn area (100%) is upstream")),
+      up.flood.warnings.some((w) => w.startsWith("Most of the downstream area (100%) is upstream")),
     );
     assert.ok(up.flood.receptors[0].outsideAoi);
     assert.equal(up.screen.level, "Review");
@@ -134,7 +134,7 @@ describe("1. the reach runs to the nearest downstream exit, not the farthest cor
     const m = analyze(dam(rect(-1, 1, -1, 3)));
     assert.ok(Math.abs(m.flood.lengthM - 1000) < 2);
     assert.ok(
-      m.flood.warnings.some((w) => w.startsWith("Most of the drawn area (75%) is upstream")),
+      m.flood.warnings.some((w) => w.startsWith("Most of the downstream area (75%) is upstream")),
     );
     assert.ok(Math.abs(m.flood.aoi!.upstreamFrac! - 0.75) < 0.01);
     // The same rectangle flipped downstream does not warn about upstream.
@@ -156,9 +156,9 @@ describe("1. the reach runs to the nearest downstream exit, not the farthest cor
   });
 });
 
-describe("2. a known High is never hidden by the drawn area", () => {
+describe("2. a known High is never hidden by the downstream area", () => {
   const seeds = [house("House 0.5 km", 0.5)];
-  it("house at 0.5 km is High without an AOI; a 0.2 km AOI gives 'Review (would be High: … outside drawn area)'", () => {
+  it("house at 0.5 km is High without an AOI; a 0.2 km AOI gives 'Review (would be High: … outside downstream area)'", () => {
     const base = analyze(dwr2801({ ...SITE, receptors: seeds }));
     assert.equal(base.screen.level, "High");
     for (const aoi of [squareAoi(SITE.lon, SITE.lat, 0.2), rect(-1, 1, -4, -2)]) {
@@ -166,26 +166,26 @@ describe("2. a known High is never hidden by the drawn area", () => {
       const r = a.flood.receptors[0];
       assert.equal(r.outsideAoi, true);
       assert.equal(r.wouldBe!.ndClass, "High");
-      assert.match(r.rankReason, /without the drawn area it would be High/);
+      assert.match(r.rankReason, /without the downstream area it would be High/);
       assert.equal(a.screen.level, "Review");
-      assert.equal(a.screen.label, "Review (would be High: House 0.5 km outside drawn area)");
+      assert.equal(a.screen.label, "Review (would be High: House 0.5 km outside downstream area)");
       assert.ok(!a.screen.label.includes("Low"));
       assert.ok(a.screen.reasons[0].includes("would screen High"));
     }
   });
 
-  it("a house outside the AOI that would be dry stays 'unresolved (outside drawn area)', Review, never Low", () => {
+  it("a house outside the AOI that would be dry stays 'unresolved (outside downstream area)', Review, never Low", () => {
     const s = [house("House 3.5 km", 3.5, 20)];
     assert.equal(analyze(dwr2801({ ...SITE, receptors: s })).screen.level, "Low");
     const a = analyze(dam(squareAoi(SITE.lon, SITE.lat, 2), { receptors: s }));
-    assert.match(a.flood.receptors[0].rankReason, /^unresolved \(outside drawn area\)/);
+    assert.match(a.flood.receptors[0].rankReason, /^unresolved \(outside downstream area\)/);
     assert.equal(
       a.screen.label,
-      "Review (Low on resolved receptors; 1 unresolved (outside drawn area))",
+      "Review (Low on resolved receptors; 1 unresolved (outside downstream area))",
     );
   });
 
-  it("a resolved High stays High and names the house outside the drawn area", () => {
+  it("a resolved High stays High and names the house outside the downstream area", () => {
     const s = screenReceptors(
       [
         {
@@ -205,7 +205,7 @@ describe("2. a known High is never hidden by the drawn area", () => {
           velocityFps: 0,
           zone: null,
           ndClass: null,
-          rankReason: "unresolved (outside drawn area)",
+          rankReason: "unresolved (outside downstream area)",
           needsJudgment: true,
           unresolved: true,
           outsideAoi: true,
@@ -213,7 +213,7 @@ describe("2. a known High is never hidden by the drawn area", () => {
       ],
       [],
     );
-    assert.equal(s.label, "High (1 unresolved, outside drawn area)");
+    assert.equal(s.label, "High (1 unresolved, outside downstream area)");
   });
 
   it("mixed: Medium resolved, a would-be High outside plus another unresolved", () => {
@@ -255,7 +255,7 @@ describe("2. a known High is never hidden by the drawn area", () => {
         wouldBe: null,
       },
     ]);
-    assert.equal(s.label, "Review (would be High: B outside drawn area; 1 more unresolved)");
+    assert.equal(s.label, "Review (would be High: B outside downstream area; 1 more unresolved)");
   });
 });
 
@@ -274,7 +274,7 @@ describe("3. bad polygons are rejected or handled, never silently", () => {
     });
     const a = analyze(dam(bow));
     assert.equal(a.flood.aoi!.applied, false);
-    assert.match(a.flood.aoi!.label, /^Drawn area not applied: it crosses itself/);
+    assert.match(a.flood.aoi!.label, /^Downstream area not applied: it crosses itself/);
     assert.equal(a.flood.lengthM, free.flood.lengthM);
     assert.equal(a.flood.acres, free.flood.acres);
     const line = feature({
@@ -346,20 +346,20 @@ describe("3. bad polygons are rejected or handled, never silently", () => {
     );
     assert.ok(
       badHole.flood.warnings.some((w) =>
-        /Hole 1 in the drawn area crosses itself; it is not excluded/.test(w),
+        /Hole 1 in the downstream area crosses itself; it is not excluded/.test(w),
       ),
     );
   });
 
   it("a tiny AOI warns and reports metres, not '0.0 km / 0 ac'", () => {
     const a = analyze(dam(squareAoi(SITE.lon, SITE.lat, 0.005)));
-    assert.ok(a.flood.warnings.some((w) => w.startsWith("The drawn area is tiny")));
-    assert.match(a.flood.aoi!.label, /^Limited by drawn area: 5 m \/ 0\.02 ac$/);
+    assert.ok(a.flood.warnings.some((w) => w.startsWith("The downstream area is tiny")));
+    assert.match(a.flood.aoi!.label, /^Limited by downstream area: 5 m \/ 0\.02 ac$/);
   });
 });
 
 describe("4. breach outside the AOI", () => {
-  it("reports the true max depth and flags the depth inside the drawn area", () => {
+  it("reports the true max depth and flags the depth inside the downstream area", () => {
     const a = analyze(dam(rect(-1, 1, -4, -2)));
     assert.equal(
       a.flood.maxDepthFt,
@@ -369,7 +369,7 @@ describe("4. breach outside the AOI", () => {
     assert.ok(a.flood.aoi!.maxDepthInsideFt < a.flood.maxDepthFt);
     assert.ok(Math.abs(a.flood.aoi!.nearKm - 2) < 0.01 && Math.abs(a.flood.aoi!.farKm - 4) < 0.01);
     assert.ok(
-      a.flood.warnings.some((w) => w.includes("max depth") && w.includes("outside the drawn area")),
+      a.flood.warnings.some((w) => w.includes("max depth") && w.includes("outside the downstream area")),
     );
   });
 });
@@ -411,7 +411,7 @@ describe("no AOI and large AOI", () => {
     assert.ok(Math.abs(a.flood.lengthM - 5000) < 2);
     assert.ok(a.flood.receptors.every((r) => r.outsideAoi && r.unresolved));
     assert.equal(a.screen.level, "Review");
-    assert.match(a.screen.label, /2 unresolved \(outside drawn area\)/);
+    assert.match(a.screen.label, /2 unresolved \(outside downstream area\)/);
     assert.ok(a.flood.aoi!.wetAtEdge);
   });
 });
@@ -512,10 +512,10 @@ describe("PR #6 follow-ups", () => {
     const up = rect(-1, 1, 2, 5);
     const a = analyze(dam(up, {}, {}));
     assert.equal(a.flood.aoi!.applied, false);
-    assert.match(a.flood.aoi!.label, /^Drawn area not applied/);
+    assert.match(a.flood.aoi!.label, /^Downstream area not applied/);
     assert.ok(
       a.flood.warnings.some((w) =>
-        /breach location is outside the drawn area \(2\.0 km from it\).*downstream or upstream/.test(
+        /breach location is outside the downstream area \(2\.0 km from it\).*downstream or upstream/.test(
           w,
         ),
       ),
@@ -524,7 +524,7 @@ describe("PR #6 follow-ups", () => {
     assert.ok(Math.abs(a.flood.acres - free.flood.acres) < 1e-6);
     assert.notEqual(Math.round(a.flood.acres), 487);
     // No direction and only the generic seeds: Not assessed (full test 2026-10-30); the seeds are still
-    // screened in full behind it, never cut by the drawn area.
+    // screened in full behind it, never cut by the downstream area.
     assert.equal(a.screen.label, "Not assessed (downstream direction unknown)");
     assert.ok(a.screen.reasons.some((r) => r.includes(`they would screen ${free.screen.label},`)));
     assert.ok(a.flood.receptors.every((r) => !r.outsideAoi));
@@ -538,10 +538,10 @@ describe("PR #6 follow-ups", () => {
     assert.equal(d.flood.acres, 0);
   });
 
-  it("C: no direction, breach on the outline: not applied, says 'on the drawn area's edge'", () => {
+  it("C: no direction, breach on the outline: not applied, says 'on the downstream area's edge'", () => {
     const a = analyze(dam(rect(-1, 1, -5, 0), {}, {}));
     assert.equal(a.flood.aoi!.applied, false);
-    assert.ok(a.flood.warnings.some((w) => w.includes("on the drawn area's edge")));
+    assert.ok(a.flood.warnings.some((w) => w.includes("on the downstream area's edge")));
   });
 
   // D. Wording.
@@ -713,12 +713,12 @@ describe("Round 3c: outline tolerance is the same on both sides of the flow", ()
     );
   });
 
-  it("case C: the screen reasons say the drawn area was not applied (Screen step, Report, export notes)", () => {
+  it("case C: the screen reasons say the downstream area was not applied (Screen step, Report, export notes)", () => {
     const a = analyze(dam(rect(-1, 1, 2, 5), {}, {}));
-    assert.match(a.screen.reasons[0], /^Drawn area not applied\..*screened in full/);
-    assert.match(exportDamJson(dam(rect(-1, 1, 2, 5), {}, {}), a), /Drawn area not applied/);
+    assert.match(a.screen.reasons[0], /^Downstream area not applied\..*screened in full/);
+    assert.match(exportDamJson(dam(rect(-1, 1, 2, 5), {}, {}), a), /Downstream area not applied/);
     const ok = analyze(dam(rect(-1, 1, -5, 1)));
-    assert.ok(!ok.screen.reasons.some((r) => r.startsWith("Drawn area not applied")));
+    assert.ok(!ok.screen.reasons.some((r) => r.startsWith("Downstream area not applied")));
   });
 });
 

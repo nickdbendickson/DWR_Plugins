@@ -142,6 +142,7 @@ const READ: { [K in keyof Required<DamRecord>]: (v: unknown) => unknown } = {
   judgmentAsProbable: bool,
   receptorSource: oneOf(["nd911"] as const),
   nd911AutoAdded: bool,
+  demCheckedKeep: bool,
   nidId: longText,
   nidHazard: oneOf(["Low", "Significant", "High", "Undetermined"] as const),
   provenance: obj,

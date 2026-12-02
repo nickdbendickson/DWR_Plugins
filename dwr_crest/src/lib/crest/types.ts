@@ -110,6 +110,12 @@ export type DamRecord = {
   /** A note shown with the screen (sample records). */
   sampleNote?: string;
   /** LISFLOOD-FP export settings. Default: 10 m cells, point = breach location in UTM 14N. */
+  /**
+   * "I checked: keep my value": the user confirmed a crest more than 5 ft from the DEM crest (engine.ts DEM_STOP_FT),
+   * so the mismatch is a warning, not a stop. Set by DamIT Desk; Crest has no control for it yet, so a crest more than
+   * 5 ft off the DEM crest holds the screen at Review until the crest or the DEM crest is corrected.
+   */
+  demCheckedKeep?: boolean;
   lisflood?: { cellSizeM?: number; pointX?: number; pointY?: number };
   /** Reservoir surface area at the top of dam (acres). Sets the storage-depth curve for routing. */
   surfaceAreaAc?: number;

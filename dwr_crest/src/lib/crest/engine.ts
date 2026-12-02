@@ -1,7 +1,7 @@
 import { AXES, rankReceptor } from "./acer.ts";
 import { type AoiExtent, aoiExtent, downstreamDirection, fmtAc, fmtKm, hasAoi, readAoi } from "./aoi.ts";
 import { isGenericSeed } from "./samples.ts";
-import { vertconShiftFt } from "./vertcon_nd.ts";
+import { cachedVertconShiftFt } from "./vertcon_nd.ts";
 import { warning, warningTexts, type Warning } from "./warnings.ts";
 import { ACFT, ACRE, CFS, FT, froehlich1995Peak, froehlich2008, Reservoir, routedHydrograph, thin } from "./breach.ts";
 import type {
@@ -28,7 +28,7 @@ const TIE_BAND = 100;
 /** A routed breach peak past this multiple of the Froehlich (1995) check gets a note (see analyze). */
 export const BREACH_CHECK_RATIO = 1.5;
 
-export const ENGINE_VERSION = "crest-desk-engine 2026.11.12";
+export const ENGINE_VERSION = "crest-desk-engine 2026.12.01";
 
 export const STEPS = [
   { id: "setup", label: "Guided setup" },
@@ -51,6 +51,33 @@ function finite(n: number, fallback: number) {
 
 export function isLocalElev(ft: number) {
   return Number.isFinite(ft) && ft >= 0 && ft <= 300;
+}
+
+/** The crest is within this of the DEM crest: the two agree (DEM crest datum check, datum-suggest.ts). */
+export const DEM_MATCH_FT = 0.5;
+/** Past this the DEM crest and the crest disagree enough to hold the record (a stop) until the user confirms it. */
+export const DEM_STOP_FT = 5;
+
+/** North Dakota's bounding box (degrees), with a small margin. */
+const ND_BOX = { south: 45.9, north: 49.05, west: -104.1, east: -96.5 };
+
+/**
+ * A North Dakota dam (the ND profile's dams): an ND NID ID, else a location inside North Dakota. The 500–3,600 ft
+ * DEM-crest band is North Dakota's ground range, so it applies only to these (field test 2026-12-01).
+ */
+export function isNdDam(dam: DamRecord): boolean {
+  const id = String(dam.nidId || dam.nid || "").trim().toUpperCase();
+  if (/^ND\d{3,}$/.test(id)) return true;
+  const loc = damLocation(dam);
+  return loc != null && loc.lat >= ND_BOX.south && loc.lat <= ND_BOX.north && loc.lon >= ND_BOX.west && loc.lon <= ND_BOX.east;
+}
+
+/**
+ * Whether the 0–300 ft "local crest" rule applies: only to a crest stated in a Local (or not yet chosen) datum. A crest
+ * stated NAVD88 or NGVD29 is taken as stated even when it is low (a coastal dam), never re-read as local.
+ */
+export function localCrestRule(dam: Pick<DamRecord, "crestFt" | "statedDatum">): boolean {
+  return (dam.statedDatum === "Local" || dam.statedDatum === "") && isLocalElev(dam.crestFt);
 }
 
 function signed(n: number) {
@@ -123,6 +150,8 @@ function tieValue(
   offset: number | null,
   crestNavd: number,
   localRecord: boolean,
+  /** A real-datum record with a low (0–300 ft) crest: its low elevations are real, not local. */
+  lowRealDatum = false,
 ): Tied {
   if (!Number.isFinite(stated)) return { navd: null, warning: null };
   if (localRecord && offset != null) {
@@ -138,7 +167,7 @@ function tieValue(
     }
     return { navd, warning: null };
   }
-  if (!localRecord && isLocalElev(stated)) {
+  if (!localRecord && !lowRealDatum && isLocalElev(stated)) {
     return {
       navd: null,
       warning: `${label} ${fmtFt(stated)} ft is in the 0–300 ft band on a real-datum record. Not used as given.`,
@@ -301,7 +330,7 @@ const START_POOL_MIN_HEAD_FT = 0.5;
 function startingPool(
   dam: DamRecord,
   pool: Tied,
-  g: { topM: number; breachBottomM: number; offsetFt: number | null; crestNavd: number; localRecord: boolean },
+  g: { topM: number; breachBottomM: number; offsetFt: number | null; crestNavd: number; localRecord: boolean; lowRealDatum?: boolean },
 ): { basis: StartPool; wse0M: number; label: string; warnings: string[] } {
   const top = { basis: "top" as const, wse0M: g.topM, label: START_POOL_LABEL.top };
   const choice: StartPool = dam.startPool === "normal" || dam.startPool === "elevation" ? dam.startPool : "top";
@@ -315,7 +344,7 @@ function startingPool(
   } else {
     const stated = dam.startPoolFt ?? Number.NaN;
     if (!Number.isFinite(stated)) return fallback("no elevation is entered.");
-    tied = tieValue("Starting pool", stated, g.offsetFt, g.crestNavd, g.localRecord);
+    tied = tieValue("Starting pool", stated, g.offsetFt, g.crestNavd, g.localRecord, g.lowRealDatum);
   }
   if (tied.navd == null) return fallback(`the ${name} could not be tied to NAVD88${tied.warning && choice === "elevation" ? ` (${tied.warning})` : ""}.`);
   const wse0M = tied.navd * FT;
@@ -339,7 +368,9 @@ export function analyze(dam: DamRecord): Analysis {
   const heightM = heightFt * FT;
   const volumeM3 = storage * ACFT;
 
-  const localCrest = isLocalElev(dam.crestFt);
+  const localCrest = localCrestRule(dam);
+  // A real-datum record (NAVD88 / NGVD29) whose crest itself is low: its other low elevations are real too.
+  const lowRealDatum = !localCrest && isLocalElev(dam.crestFt);
   let offsetFt: number | null = null;
   let crestNavd = finite(dam.crestFt, 1000);
   let rule: string;
@@ -349,10 +380,15 @@ export function analyze(dam: DamRecord): Analysis {
     // in range BEFORE using it: a missing DEM crest must not fall back to a fabricated value (1000 ft sits inside the
     // 500–3,600 band, so the old fallback silently invented an offset and fed it to the breach, depths and screen with
     // no warning). Not finite, or out of band, lands in the flagged branch, which forces the screen to Review below.
+    // The 500–3,600 ft band is North Dakota's ground range; elsewhere any DEM crest above the local crest ties it.
     const dem = finite(dam.demCrestFt, NaN);
-    if (!Number.isFinite(dem) || dem < 500 || dem > 3600) {
+    const nd = isNdDam(dam);
+    const outOfBand = nd ? dem < 500 || dem > 3600 : dem <= dam.crestFt;
+    if (!Number.isFinite(dem) || outOfBand) {
       rule = Number.isFinite(dem)
-        ? "0–300 ft crest, but the DEM crest is outside 500–3,600 ft. Flagged for review."
+        ? nd
+          ? "0–300 ft crest, but the DEM crest is outside 500–3,600 ft. Flagged for review."
+          : "0–300 ft crest, but the DEM crest is not above it. Flagged for review."
         : "0–300 ft crest, but no DEM crest was entered to tie it. Flagged for review.";
       warnings.push(warning("W-D1", "No DEM tie. Crest left unconverted.", "stop"));
       // Leave the crest genuinely unconverted — the stated local value, offset null — in BOTH the missing and the
@@ -367,7 +403,8 @@ export function analyze(dam: DamRecord): Analysis {
   } else if (dam.statedDatum === "NGVD29") {
     const loc = damLocation(dam);
     const manual = finite(dam.datumOffsetFt ?? NaN, NaN);
-    const grid = loc ? vertconShiftFt(loc.lon, loc.lat) : null;
+    // The server's US-wide VERTCON when it was fetched for this point (vertcon.ts prefetchVertcon), else the ND grid.
+    const grid = loc ? cachedVertconShiftFt(loc.lon, loc.lat) : null;
     if (Number.isFinite(manual) && manual !== 0) {
       offsetFt = manual;
       rule = `NGVD29 to NAVD88 by the offset you entered, ${signed(manual)} ft.`;
@@ -379,7 +416,7 @@ export function analyze(dam: DamRecord): Analysis {
       rule = `NGVD29 to NAVD88 by VERTCON at ${loc.lat.toFixed(5)}, ${loc.lon.toFixed(5)} (${loc.source}): ${signed(grid)} ft.`;
     } else {
       offsetFt = null;
-      rule = "NGVD29 stated, but no location inside the ND VERTCON grid and no offset entered. Elevations left unconverted.";
+      rule = "NGVD29 stated, but no VERTCON shift for this location (none from the desk server, outside the ND grid) and no offset entered. Elevations left unconverted.";
       warnings.push(warning("W-D1", "NGVD29 offset unknown: enter the dam location or an offset. Elevations left in NGVD29."));
     }
     crestNavd += offsetFt ?? 0;
@@ -394,23 +431,27 @@ export function analyze(dam: DamRecord): Analysis {
   }
 
   const demCrest = finite(dam.demCrestFt ?? NaN, NaN);
-  if (!localCrest && Number.isFinite(demCrest) && Math.abs(demCrest - crestNavd) > 0.5) {
+  if (!localCrest && Number.isFinite(demCrest) && Math.abs(demCrest - crestNavd) > DEM_MATCH_FT) {
+    const off = Math.abs(demCrest - crestNavd);
+    // Over 5 ft the crest or the location is likely wrong: a stop until fixed or the user ticks "I checked: keep my value".
+    const stop = off > DEM_STOP_FT && !dam.demCheckedKeep;
     warnings.push(
       warning(
         "W-D1",
-        `DEM crest ${demCrest.toFixed(2)} ft differs from the tied crest ${crestNavd.toFixed(2)} ft NAVD88 by ${Math.abs(demCrest - crestNavd).toFixed(2)} ft. Check that the DEM crest is NAVD88 (an NGVD29 value differs by about the VERTCON shift).`,
+        `DEM crest ${demCrest.toFixed(2)} ft differs from the tied crest ${crestNavd.toFixed(2)} ft NAVD88 by ${off.toFixed(2)} ft. Check that the DEM crest is NAVD88 (an NGVD29 value differs by about the VERTCON shift).${stop ? ` Over ${DEM_STOP_FT} ft: check the crest or the location, or tick "I checked: keep my value".` : ""}`,
+        stop ? "stop" : undefined,
       ),
     );
   }
   const localRecord = localCrest && offsetFt != null;
-  const bed = tieValue("Streambed", dam.streambedFt, offsetFt, crestNavd, localRecord);
-  if (!localRecord && isLocalElev(dam.streambedFt)) {
+  const bed = tieValue("Streambed", dam.streambedFt, offsetFt, crestNavd, localRecord, lowRealDatum);
+  if (!localRecord && !lowRealDatum && isLocalElev(dam.streambedFt)) {
     const toe = crestNavd - heightFt;
     bed.navd = toe;
     bed.warning = `Streambed was in the 0–300 ft band. Replaced with the desk toe, ${fmtFt(toe)} ft NAVD88 (crest minus height).`;
   }
-  const spill = tieValue("Spillway", dam.spillwayFt, offsetFt, crestNavd, localRecord);
-  const pool = tieValue("Normal pool", dam.normalPoolFt, offsetFt, crestNavd, localRecord);
+  const spill = tieValue("Spillway", dam.spillwayFt, offsetFt, crestNavd, localRecord, lowRealDatum);
+  const pool = tieValue("Normal pool", dam.normalPoolFt, offsetFt, crestNavd, localRecord, lowRealDatum);
   for (const w of [bed.warning, spill.warning, pool.warning]) {
     if (w) warnings.push(warning("W-D1", w));
   }
@@ -428,7 +469,7 @@ export function analyze(dam: DamRecord): Analysis {
   // the top of dam) falls back to the top of dam and says so. The default path is untouched: wse0M = topM, Vw = storage.
   const sa = finite(dam.surfaceAreaAc ?? NaN, NaN);
   const saTopM2 = sa > 0 ? sa * ACRE : null;
-  const start = startingPool(dam, pool, { topM, breachBottomM, offsetFt, crestNavd, localRecord });
+  const start = startingPool(dam, pool, { topM, breachBottomM, offsetFt, crestNavd, localRecord, lowRealDatum });
   for (const w of start.warnings) warnings.push(warning("W-V1", w));
   const wse0M = start.wse0M;
   const headM = wse0M - breachBottomM;
@@ -516,10 +557,10 @@ export function analyze(dam: DamRecord): Analysis {
   const depthAt = (xM: number) => maxDepthFt * Math.exp((-decay.k * xM) / baseM);
   const floodWarnings: Warning[] = [];
 
-  // Drawn area of interest (PierreD 2026-10-29; round 3 fixes). The schematic valley is laid along the
+  // Downstream area (PierreD 2026-10-29; round 3 fixes). The schematic valley is laid along the
   // downstream direction from the record's geometry (aoi.ts downstreamDirection). The reach stops
   // where it leaves the AOI (nearest downstream exit); the wet area is the schematic strip clipped
-  // to the AOI polygon; receptors outside are unresolved (outside drawn area) but, inside the
+  // to the AOI polygon; receptors outside are unresolved (outside downstream area) but, inside the
   // un-clipped reach, still ranked as "would be" so a known High is never hidden. No AOI drawn:
   // everything below runs as before.
   let lengthM = naturalLengthM;
@@ -547,7 +588,7 @@ export function analyze(dam: DamRecord): Analysis {
   if (hasAoi(dam.geometry?.aoi)) {
     const loc = damLocation(dam);
     const shape = loc ? readAoi(dam.geometry?.aoi, loc) : null;
-    if (!loc) notApplied("Drawn area not applied: no breach location. Draw the breach point or enter the dam latitude and longitude.");
+    if (!loc) notApplied("Downstream area not applied: no breach location. Draw the breach point or enter the dam latitude and longitude.");
     else if (shape && !shape.ok) notApplied(shape.reason);
     // The downstream direction is computed once, here, and reused below.
     const dir = loc && shape?.ok ? downstreamDirection(dam.geometry, loc) : null;
@@ -570,7 +611,7 @@ export function analyze(dam: DamRecord): Analysis {
         floodWarnings.push(
           warning(
             "W-V1",
-            `The breach location is outside the drawn area; the valley enters it ${fmtKm(aoi.nearM)} downstream. Only the valley from there on is counted. The flood's max depth (${fmtFt(maxDepthFt)} ft) is at the breach, outside the drawn area; inside it the schematic depth peaks at ${fmtFt(maxDepthInsideFt)} ft.`,
+            `The breach location is outside the downstream area; the valley enters it ${fmtKm(aoi.nearM)} downstream. Only the valley from there on is counted. The flood's max depth (${fmtFt(maxDepthFt)} ft) is at the breach, outside the downstream area; inside it the schematic depth peaks at ${fmtFt(maxDepthInsideFt)} ft.`,
             "warn",
           ),
         );
@@ -581,12 +622,13 @@ export function analyze(dam: DamRecord): Analysis {
         // Nearest-boundary fallback: the direction is unknown, so the distance is not "downstream".
         const where =
           aoi.reachBasis === "nearest-boundary"
-            ? `at the drawn area's nearest edge (${fmtKm(aoi.farM)} from the breach, direction unknown`
-            : `where the valley leaves the drawn area (${fmtKm(aoi.farM)} downstream`;
+            ? `at the outlined area's nearest edge (${fmtKm(aoi.farM)} from the breach, direction unknown`
+            : `where the valley leaves the downstream area (${fmtKm(aoi.farM)} downstream`;
+        const small = aoi.reachBasis === "nearest-boundary" ? "The outlined area may be too small." : "The downstream area may be too small.";
         floodWarnings.push(
           warning(
             "W-R1",
-            `The schematic flood is still ${fmtFt(edgeDepthFt)} ft deep ${where}; wet limit ${(wetReachM / 1000).toFixed(1)} km). The drawn area may be too small.`,
+            `The schematic flood is still ${fmtFt(edgeDepthFt)} ft deep ${where}; wet limit ${(wetReachM / 1000).toFixed(1)} km). ${small}`,
           ),
         );
       }
@@ -650,10 +692,10 @@ export function analyze(dam: DamRecord): Analysis {
     if (!aoi.axis) acres = Math.min(acres, aoi.areaAc);
     const parts = aoi.parts > 1 ? `, ${aoi.parts} parts` : "";
     o.label = !aoi.coversDownstream
-      ? `Drawn area: does not reach the valley downstream of the breach (${fmtAc(aoi.areaAc)} ac${parts})`
+      ? `Downstream area: does not reach the valley downstream of the breach (${fmtAc(aoi.areaAc)} ac${parts})`
       : o.limitsReach
-        ? `Limited by drawn area: ${fmtKm(aoi.farM)} / ${fmtAc(aoi.areaAc)} ac${parts}`
-        : `Drawn area: ${fmtKm(aoi.farM)} / ${fmtAc(aoi.areaAc)} ac${parts} (the ${reachSource === "user" ? "reach you set" : "0.1 ft wet limit"} ends first, at ${(lengthM / 1000).toFixed(1)} km)`;
+        ? `Limited by downstream area: ${fmtKm(aoi.farM)} / ${fmtAc(aoi.areaAc)} ac${parts}`
+        : `Downstream area: ${fmtKm(aoi.farM)} / ${fmtAc(aoi.areaAc)} ac${parts} (the ${reachSource === "user" ? "reach you set" : "0.1 ft wet limit"} ends first, at ${(lengthM / 1000).toFixed(1)} km)`;
   }
   warnings.push(...floodWarnings);
 
@@ -710,16 +752,16 @@ export function analyze(dam: DamRecord): Analysis {
         const w = rankAt(r, xM);
         wouldBe = { ndClass: w.rank.class, zone: w.rank.zone, depthFt: w.depthFt, velocityFps: w.velocityFps };
         wbText = w.rank.class
-          ? `; without the drawn area it would be ${w.rank.class} (${w.rank.reason}; ${w.depthFt.toFixed(2)} ft at ${w.velocityFps.toFixed(2)} ft/s)`
-          : `; without the drawn area it would not count (${w.rank.reason})`;
+          ? `; without the downstream area it would be ${w.rank.class} (${w.rank.reason}; ${w.depthFt.toFixed(2)} ft at ${w.velocityFps.toFixed(2)} ft/s)`
+          : `; without the downstream area it would not count (${w.rank.reason})`;
       }
       const where = !outsideAoi
         ? ""
         : !aoi!.coversDownstream
-          ? "the drawn area does not reach the valley downstream of the breach"
+          ? "the downstream area does not reach the valley downstream of the breach"
           : xM > aoi!.farM
-            ? `${(xM / 1000).toFixed(1)} km is past where the valley leaves the drawn area, ${fmtKm(aoi!.farM)} downstream`
-            : `${(xM / 1000).toFixed(1)} km is before the valley enters the drawn area, ${fmtKm(aoi!.nearM)} downstream`;
+            ? `${(xM / 1000).toFixed(1)} km is past where the valley leaves the downstream area, ${fmtKm(aoi!.farM)} downstream`
+            : `${(xM / 1000).toFixed(1)} km is before the valley enters the downstream area, ${fmtKm(aoi!.nearM)} downstream`;
       return {
         ...base,
         depthFt: 0,
@@ -732,7 +774,7 @@ export function analyze(dam: DamRecord): Analysis {
         zone: null,
         ndClass: null,
         rankReason: outsideAoi
-          ? `unresolved (outside drawn area): ${where}; not screened${wbText}`
+          ? `unresolved (outside downstream area): ${where}; not screened${wbText}`
           : xM > lengthM
             ? `unresolved: ${(xM / 1000).toFixed(1)} km is past the ${(lengthM / 1000).toFixed(1)} km desk reach; not screened`
             : `unresolved: ${(xM / 1000).toFixed(1)} km is past the desk curve's 0.1 ft wet limit (${(resolvedM / 1000).toFixed(1)} km), inside the ${(lengthM / 1000).toFixed(1)} km user reach; the desk cannot call it dry`,
@@ -823,6 +865,11 @@ export function analyze(dam: DamRecord): Analysis {
       screen.label = `Review (${screen.label}; pad estimated)`;
       screen.level = "Review";
     }
+  }
+  if (warnings.some((w) => w.severity === "stop" && w.text.startsWith("DEM crest")) && screen.level !== "Review") {
+    screen.level = "Review";
+    screen.label = "Review (crest does not match the DEM)";
+    screen.reasons.unshift(`The crest is more than ${DEM_STOP_FT} ft from the DEM crest. Check the crest or the location, or confirm the value.`);
   }
   if (warnings.some((w) => w.text.startsWith("No DEM tie"))) {
     screen.level = "Review";
@@ -930,7 +977,7 @@ export function screenReceptors(
   }
   if (outside > 0) {
     reasons.push(
-      `${outside} receptor${outside === 1 ? " is" : "s are"} outside the drawn area and unresolved. Enlarge the drawn area before relying on this class.`,
+      `${outside} receptor${outside === 1 ? " is" : "s are"} outside the downstream area and unresolved. Enlarge the downstream area before relying on this class.`,
     );
   }
   reasons.push("Velocities are desk estimates (continuity on the schematic section), so TM 11 zones near a curve are approximate.");
@@ -946,7 +993,7 @@ export function screenReceptors(
   }
   // PierreD (2026-10-29): a home or road past the modeled reach forces Review. It is never Low and never dropped.
   // A resolved High stays High (it cannot go higher) but the label says what is unresolved.
-  // Same rule for a receptor outside the drawn area (PierreD 2026-10-29): unresolved, forces Review.
+  // Same rule for a receptor outside the downstream area (PierreD 2026-10-29): unresolved, forces Review.
   const counting = receptors.filter((r, i) => {
     if (!r.unresolved) return false;
     const habitable = seeds[i]?.habitable ?? (r.kind === "house" || r.kind === "mobile");
@@ -959,11 +1006,11 @@ export function screenReceptors(
       outsideCounting === 0
         ? `${unresolvedCounting} unresolved`
         : outsideCounting === unresolvedCounting
-          ? `${unresolvedCounting} unresolved (outside drawn area)`
-          : `${unresolvedCounting} unresolved (${outsideCounting} outside drawn area)`;
-    const where = outsideCounting === 0 ? "past the reach" : outsideCounting === unresolvedCounting ? "outside the drawn area" : "past the reach or outside the drawn area";
+          ? `${unresolvedCounting} unresolved (outside downstream area)`
+          : `${unresolvedCounting} unresolved (${outsideCounting} outside downstream area)`;
+    const where = outsideCounting === 0 ? "past the reach" : outsideCounting === unresolvedCounting ? "outside the downstream area" : "past the reach or outside the downstream area";
     const what = unresolvedCounting === 1 ? "home or road" : "homes or roads";
-    // Never hide a known High (PierreD 2026-10-29, round 3): a receptor outside the drawn area but inside the
+    // Never hide a known High (PierreD 2026-10-29, round 3): a receptor outside the downstream area but inside the
     // un-clipped reach is still ranked; if it would screen above the resolved receptors, the label says so.
     const would = counting.filter((r) => r.outsideAoi && r.wouldBe?.ndClass);
     const wbClass = would.reduce<"High" | "Medium" | "Low" | null>(
@@ -978,9 +1025,9 @@ export function screenReceptors(
       const names = top.length <= 2 ? top.map((r) => r.name).join(" and ") : `${top[0].name} and ${top.length - 1} more`;
       const rest = unresolvedCounting - top.length;
       level = "Review";
-      label = `Review (would be ${wbClass}${flagged}: ${names} outside drawn area${rest > 0 ? `; ${rest} more unresolved` : ""})`;
+      label = `Review (would be ${wbClass}${flagged}: ${names} outside downstream area${rest > 0 ? `; ${rest} more unresolved` : ""})`;
       reasons.unshift(
-        `Held at Review: ${top.length === 1 ? `${top[0].name} is` : `${top.length} receptors are`} outside the drawn area but inside the desk reach and would screen ${wbClass}${flagged} without it. Resolved receptors alone screen ${resolvedAs}. Enlarge the drawn area or model the valley before relying on a lower class.`,
+        `Held at Review: ${top.length === 1 ? `${top[0].name} is` : `${top.length} receptors are`} outside the downstream area but inside the desk reach and would screen ${wbClass}${flagged} without it. Resolved receptors alone screen ${resolvedAs}. Enlarge the downstream area or model the valley before relying on a lower class.`,
       );
     } else if ((level as ScreenLevel) === "High") {
       const tag = outsideCounting === 0 ? `${n} past the reach` : n.replace(" (", ", ").replace(")", "");
@@ -990,7 +1037,7 @@ export function screenReceptors(
       level = "Review";
       label = `Review (${resolvedAs} on resolved receptors; ${n})`;
       reasons.unshift(
-        `Held at Review: resolved receptors screen ${resolvedAs}, but ${unresolvedCounting} unresolved ${what} ${where === "past the reach" ? "past the modeled reach" : where} could raise it. ${outsideCounting > 0 ? "Enlarge the drawn area, extend the reach," : "Extend the reach"} or model the valley.`,
+        `Held at Review: resolved receptors screen ${resolvedAs}, but ${unresolvedCounting} unresolved ${what} ${where === "past the reach" ? "past the modeled reach" : where} could raise it. ${outsideCounting > 0 ? "Enlarge the downstream area, extend the reach," : "Extend the reach"} or model the valley.`,
       );
     }
   }
