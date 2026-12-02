@@ -1371,8 +1371,8 @@ def ndhazard_tool_paths_compare_across_platforms_and_the_dem_is_found_in_the_dam
         assert "os.path.abspath(run_dem) != os.path.abspath(given)" not in src
         assert "not same_path(run_dem, given)" in src
         unit = {"dem_z_to_m": 1.0, "dem_elevation_units": "metres"}
-        for recorded in (r"C:\Users\nick\ND\DWR-3034\dem\dem_1m.tif",
-                         "/Users/nick/ND/DWR-3034/dem/dem_1m.tif", "dem/dem_1m.tif",
+        for recorded in (r"C:\Users\pierred\ND\DWR-3034\dem\dem_1m.tif",
+                         "/Users/pierred/ND/DWR-3034/dem/dem_1m.tif", "dem/dem_1m.tif",
                          dem):
             rep = dict(unit, settings={"input_files": {"DEM": recorded}, "cell_size_m": 2.0})
             path, f, how, cell = an.road_dem_of(dam, rep)

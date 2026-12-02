@@ -1,4 +1,4 @@
-"""3.19.0 (Nick, 2026-11-13): the scenario choices.
+"""3.19.0 (PierreD, 2026-11-13): the scenario choices.
 
 * Sunny day still starts at the top of dam with a piping breach (ND 5.1.1) unless the user
   changes it; a normal-pool or stated-elevation start is held as its depth below the top of dam

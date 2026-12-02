@@ -150,7 +150,7 @@ CSV of about 130 MB: it opens slowly in Excel or Numbers, which is why the short
 outlet`: the line traced out of a pool in the DEM, not a mapped stream or draw) counted **four
 bands lower** than its score, after the other fills of the band it lands in. So a pond-outlet
 fill scoring 0.85 sits with the other fills of 0.4 to 0.5. The score itself is not changed. On
-Nick's statewide review sheet of 2026-11-18 (90 cards picked at random inside score bands):
+PierreD's statewide review sheet of 2026-11-18 (90 cards picked at random inside score bands):
 
 | score | other fills: dams | pond-outlet fills: dams |
 |---|---|---|

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Build src/lib/crest/data/nd_dams.json (the ND dam picker's offline NID bundle) from the USACE National Inventory
- * of Dams ND extract. Run by hand only (`npm run data:nd-dams`), when Nick asks for a refresh; never chained into
+ * of Dams ND extract. Run by hand only (`npm run data:nd-dams`), when PierreD asks for a refresh; never chained into
  * build, dev or test, and it never touches the database. The output is committed.
  *
  *   npm run data:nd-dams                         download the ND bulk CSV (saved to data-raw/, git-ignored)
@@ -11,7 +11,7 @@
  *
  * No per-dam NID API calls (decision 11): decimal heights come from the DWR file at runtime (nd_dams_dwr.json).
  * No new dependencies: a small RFC 4180 CSV parser lives here.
- * Never reads "Owner Names" (an NID owner can be a private person; Nick has not decided on showing them), so no
+ * Never reads "Owner Names" (an NID owner can be a private person; PierreD has not decided on showing them), so no
  * owner text reaches the bundle or the picker.
  */
 import { createHash } from "node:crypto";

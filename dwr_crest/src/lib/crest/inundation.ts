@@ -1,5 +1,5 @@
 /**
- * The inundation-layer gate (Nick, 2026-11-02). Step 5 scored the routed terrain flood (routed-flood.ts) against the
+ * The inundation-layer gate (PierreD, 2026-11-02). Step 5 scored the routed terrain flood (routed-flood.ts) against the
  * ND Breach Runner on the four-dam baseline and found it beats the bathtub outline only on the one LARGE dam
  * (DWR-2801, a 6,144-ac flood) and loses on the small ones (38–256 ac), where a 1-D route down a thalweg is too fine
  * a target and, on the smallest, the trace misses the flood entirely.
@@ -13,7 +13,7 @@
  * not a law; a few more large-dam runs should firm it up. The gate is a-priori (released volume only), so it needs no
  * DEM and no model to decide; buildInundation then builds only the layer the gate picks.
  *
- * Since 2026-11-03 (Nick) the routed layer is the quasi-dynamic 2-D volume spread (spread.ts) rather than the stage
+ * Since 2026-11-03 (PierreD) the routed layer is the quasi-dynamic 2-D volume spread (spread.ts) rather than the stage
  * fill: on the corrected DEM (crest PR #35) with closed-basin storage (PR #36) it beats the outline on all four
  * baseline dams and lays down 2–6× the release, where the stage fill laid down 31–779×. The stage fill stays available
  * with { method: "stage" }.
@@ -99,7 +99,7 @@ export function volumeCheck(
   const outside = ratio < lo || ratio > hi;
   const small = smallRelease(releasedAcFt);
   // Amber outside the band and on releases under SMALL_RELEASE_ACFT; a volume-limited layer that ends up inside the
-  // band (about VOLUME_TARGET_RATIO ×) reads neutral (Nick, 2026-11-03 22:43 CST).
+  // band (about VOLUME_TARGET_RATIO ×) reads neutral (PierreD, 2026-11-03 22:43 CST).
   const warn = outside || small;
   const n = (x: number) => (x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString("en-US"));
   const label = small ? SMALL_RELEASE_LABEL : null;

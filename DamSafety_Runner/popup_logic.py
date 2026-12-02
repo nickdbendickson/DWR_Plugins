@@ -654,7 +654,7 @@ def datum_info(folder, mode="auto"):
         line += "; used as given (the DEM is NAVD88)"
     else:
         line += "; local datum: the top of dam is taken from the DEM when it runs"
-    # 3.12.5 (damsuite 1.18.2, Nick 2026-10-28 / 10-29): 0 - 500 ft is always local and is
+    # 3.12.5 (damsuite 1.18.2, PierreD 2026-10-28 / 10-29): 0 - 500 ft is always local and is
     # converted to NAVD88 by the DEM tie (no override wording)
     band = None
     if rec is not None and hasattr(VD, "local_band_hit"):

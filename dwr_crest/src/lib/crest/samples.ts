@@ -125,13 +125,13 @@ export const SAMPLE_DAMS: DamRecord[] = [
     nid: "ND00199",
     county: "Cass",
     year: 1960,
-    // Nick, round 2 (2026-10-29 5:18 PM CDT, decision 9): the DWR Dams file values plus the VERTCON shift at this
+    // PierreD, round 2 (2026-10-29 5:18 PM CDT, decision 9): the DWR Dams file values plus the VERTCON shift at this
     // dam's own location (+1.0886 ft): top of dam 1070.0 NGVD29 -> 1071.09 ft NAVD88, streambed 1042.5 NGVD29 ->
     // 1043.59 ft NAVD88, so H stays 27.50 ft. Already converted, so the datum is NAVD88 and nothing shifts it again.
     // (Replaces 1072.24 / 1044.74.) Piping. Storage 1,612.59 ac-ft (the review's value, = the r3 hydrograph
     // volume), surface area 154.5 ac. DEM crest given in NAVD88 too (1070.0 is NGVD29).
-    // Generic receptor seeds, kept on purpose (Nick): the Farmstead lands in the TM 11 judgment zone, so
-    // the sample screens Medium by rule (Nick 2026-10-30; High (flagged) only with the old option); the class
+    // Generic receptor seeds, kept on purpose (PierreD): the Farmstead lands in the TM 11 judgment zone, so
+    // the sample screens Medium by rule (PierreD 2026-10-30; High (flagged) only with the old option); the class
     // of record is ND MEDIUM / TM11 Significant.
     heightFt: 27.5,
     lengthFt: 1700,
@@ -241,7 +241,7 @@ export function blankDam(): DamRecord {
     drainageMi2: 4,
     statedDatum: "Local",
     demCrestFt: 1550,
-    // Piping by default (Nick, 2026-11-05): the Runner's and the ND Dam Safety screening default.
+    // Piping by default (PierreD, 2026-11-05): the Runner's and the ND Dam Safety screening default.
     failureMode: "piping",
     method: "froehlich",
     engine: "lisflood",

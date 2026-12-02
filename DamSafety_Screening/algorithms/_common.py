@@ -625,7 +625,7 @@ def dugout_index(alg, params, context):
 
 
 def midcrest_on_dem(verts, arr, gt, original_xy=None):
-    """v0.17.56 (damsuite 1.18.2, Nick 2026-10-28): the dam point at mid-crest - the dam
+    """v0.17.56 (damsuite 1.18.2, PierreD 2026-10-28): the dam point at mid-crest - the dam
     line's midpoint by length, the highest DEM point on the perpendicular profile +-25 m
     (damsuite.midcrest) - on a cached dam DEM (arr with NaN no-data, its north-up geotransform,
     the line in the DEM's CRS). The record (xy, z_m, z_ft, moved_m, original_xy, ...) or None

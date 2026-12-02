@@ -226,7 +226,7 @@ def subgrid_hllc_peak_velocity_is_a_speed_the_cell_held():
 @test
 def subgrid_hllc_gpu_matches_cpu():
     """The Apple-GPU (Metal) build matches the CPU build of the same kernel source, cell for cell.
-    Runs only on a Mac with a Metal GPU (Nick's M2 Pro, the macOS CI job); skipped in the cloud."""
+    Runs only on a Mac with a Metal GPU (PierreD's M2 Pro, the macOS CI job); skipped in the cloud."""
     ok, why = be.metal_available()
     if not ok:
         raise Skip("no Metal GPU here ({})".format(why))

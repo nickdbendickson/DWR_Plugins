@@ -1,4 +1,4 @@
-"""2.18.54 review 3 (Nick, 2026-10-21): the lone-911 300 ft rule reads the USDA NAIP 2025
+"""2.18.54 review 3 (PierreD, 2026-10-21): the lone-911 300 ft rule reads the USDA NAIP 2025
 flight date at each point (ND GIS Hub seamlines; the assumed Microsoft date is only the
 fallback), lone 911 points far from their address on their own street are flagged
 (possibly misplaced), and small NAIP 2025 clips are saved for the review points. All HTTP is
@@ -125,7 +125,7 @@ def test_naip_flight_date_is_the_imagery_date():
 
 
 def test_possibly_misplaced_911_point():
-    # Nick's example (#721): 3550 153RD AVE SE sits 531 m east of 153rd Ave SE; its range
+    # PierreD's example (#721): 3550 153RD AVE SE sits 531 m east of 153rd Ave SE; its range
     # 3500-3598 (right, even) runs north to south; a Microsoft footprint stands near the
     # expected address location (an industrial plant entrance) - a review item
     road_x = X0 + 2000

@@ -5,7 +5,7 @@ import type { Analysis, DamRecord } from "./types.ts";
 import { CREST_VERSION } from "./version.ts";
 
 /**
- * Flood strip: the desk's schematic flood laid on the real map (Nick, 2026-10-30).
+ * Flood strip: the desk's schematic flood laid on the real map (PierreD, 2026-10-30).
  *
  * The engine (engine.ts) works on a straight 1-D valley: stations at distance x downstream of the breach along the
  * downstream direction (aoi.ts downstreamDirection: the dam segment nearest the breach, away from the reservoir), each

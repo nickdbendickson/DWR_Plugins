@@ -2,7 +2,7 @@ import { demRequest, fetchDem, corridorHalfM, outlineInputs, type DemGrid, type 
 import type { Analysis, DamRecord, ReceptorSeed } from "./types.ts";
 
 /**
- * Pads for receptors made from ND 911 address points (Nick, 2026-10-31, after DWR-2801's 14751 30th St SE read 9.6 ft
+ * Pads for receptors made from ND 911 address points (PierreD, 2026-10-31, after DWR-2801's 14751 30th St SE read 9.6 ft
  * deep on the channel bed while the house sits about 11 ft above it).
  *
  * pad = DEM ground at the point - channel bed at its station, never negative. The bed is the lowest DEM cell across
@@ -17,7 +17,7 @@ import type { Analysis, DamRecord, ReceptorSeed } from "./types.ts";
  * answered 502, timed out, or the local DEM read failed). The first is a fact about the ground; the second is a
  * transient and the lookup should simply be run again, so it must not read as the first (Grok audit 2026-11-07).
  *
- * BED RECONCILIATION (Nick's 2026-11-03 methodology call): the pad's bed (the lowest DEM cell across the section) and
+ * BED RECONCILIATION (PierreD's 2026-11-03 methodology call): the pad's bed (the lowest DEM cell across the section) and
  * the bed the desk's channel depth is measured from (the schematic streambed lowered along the slope) must agree for
  * the engine's depth = channel depth - pad to be sound. Where the DEM section bed sits BELOW the schematic bed - a pit
  * or borrow pit below the thalweg inside the corridor, like DWR-2801's pothole country - it would inflate the pad and
@@ -126,7 +126,7 @@ export function computePads(points: PadPoint[], g: DemGrid | null, f: Frame, fai
       // streambed (dam bed lowered along the fitted valley slope), so a DEM section bed that sits BELOW the schematic
       // bed - a pit or borrow pit under the thalweg - would inflate the pad and under-screen the point (anti-
       // conservative). Clamp the pad bed up to the schematic bed; a DEM bed above it (a meander/floodplain read) is
-      // left alone, keeping the conservative over-screen. (Nick, 2026-11-03 methodology call.)
+      // left alone, keeping the conservative over-screen. (PierreD, 2026-11-03 methodology call.)
       const schematic = f.streambedFt - slope * p.distanceKm * 1000;
       // CLAMP_EPS_FT keeps sub-DEM-resolution noise (the straight-line schematic almost never lands exactly on the
       // sampled bed) from flipping the bed; only a real pit, below the schematic by more than this, is reconciled.

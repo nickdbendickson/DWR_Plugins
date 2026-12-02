@@ -72,7 +72,7 @@ python3 tools/benchmark_known_class/run_screening.py --pack <ND_Dam_Suite_Pack> 
 Each dam's screening flood (built-in engine) takes roughly 30 minutes, so the 58 cloud-tier
 dams take most of a day. In the cloud, background jobs are stopped after about two hours, so the
 cloud produces only a partial baseline (the fastest dams). **The full baseline is generated on a
-workstation** — Nick's Mac, where the suite already runs for the batch-44 work.
+workstation** — PierreD's Mac, where the suite already runs for the batch-44 work.
 
 `run_screening.py` runs one dam per chain (`--batch 1`) so each dam's fixture is written as soon
 as that dam finishes, and a run stopped part-way keeps every fixture it already wrote; re-running

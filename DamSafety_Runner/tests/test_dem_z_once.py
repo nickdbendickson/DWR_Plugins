@@ -1,4 +1,4 @@
-"""Runner 3.10.89, review round 2 (Nick, Absaraka DWR-2801): the DEM's unit is applied exactly once,
+"""Runner 3.10.89, review round 2 (PierreD, Absaraka DWR-2801): the DEM's unit is applied exactly once,
 and every tool reads the unit the run reads.
 
 1. GDAL's default vertical shift: a warp from (or into) a compound CRS converts the values - a

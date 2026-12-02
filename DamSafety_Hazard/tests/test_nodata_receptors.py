@@ -1,4 +1,4 @@
-"""Hazard 2.24.7: 20 m NoData-receptor rule (Nick, 12 Nov 2026; damit PR #67 names).
+"""Hazard 2.24.7: 20 m NoData-receptor rule (PierreD, 12 Nov 2026; damit PR #67 names).
 
     QT_QPA_PLATFORM=offscreen python3 DamSafety_Hazard/tests/test_nodata_receptors.py
 

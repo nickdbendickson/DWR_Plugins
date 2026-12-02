@@ -126,7 +126,7 @@ QA_NAMES = {"depth": "hmax_ft.tif", "velocity": "vmax_fps.tif", "arrival": "arr_
 WET_M = 0.003          # a cell counts as flooded above 0.01 ft
 OUTFLOW_WARN_PCT = 5.0     # H08: warn when at least this share of the breach volume leaves the model
 MAX_SIM_S = 336 * 3600.0   # longest simulation the automatic duration will ask for
-# Grok audit 3.1 (3.16.8, signed off by Nick 2026-11-07; the ND Runner's 3.26.5 rule): the
+# Grok audit 3.1 (3.16.8, signed off by PierreD 2026-11-07; the ND Runner's 3.26.5 rule): the
 # domain grows on the H08 outflow too - once RunSettings.outflow_extend_pct (default
 # OUTFLOW_WARN_PCT) of the breach volume has left, an edge carrying at least
 # OUTFLOW_EDGE_SHARE of the leaving water (terrain.edge_flux_shares) moves out, even under
@@ -143,10 +143,10 @@ GRID_SPREAD_WARN_MIN_AC = 1000.0   # skip small floods (a finer grid changes lit
 GRID_SPREAD_WARN_MEDIAN_FT = 1.0   # the wide-shallow signature: median wet depth at or below this
 # With RunSettings.grid_refine on (the default) the run is repeated on the same domain at
 # GRID_REFINE_CELL_M, which becomes the record, and at GRID_CHECK_CELL_M as a convergence check
-# (DWR-2801: 10 m is the record cell Nick chose, 5 m the check; ACER TM 11 lives GROW as the
+# (DWR-2801: 10 m is the record cell PierreD chose, 5 m the check; ACER TM 11 lives GROW as the
 # grid refines, so the coarse run understates them).
 GRID_REFINE_CELL_M = 10.0
-GRID_CHECK_CELL_M = 0.0           # check run OFF by default (Nick, 2026-11-06): on DWR-2801
+GRID_CHECK_CELL_M = 0.0           # check run OFF by default (PierreD, 2026-11-06): on DWR-2801
 GRID_CHECK_SUGGESTED_M = 5.0      # a 5 m check of a 10.5 M-cell domain took ~14 h; set 5 to opt in
 GRID_CHECK_MAX_CELLS = 40e6        # skip the check run when its grid would be larger than this
 GRID_CHECK_DIFF_PCT = 25.0         # warn when the check's flooded area differs by more than this
@@ -334,7 +334,7 @@ class RunSettings:
                                            # (default terrain.INFLOW_MAX_FROM_DAM_M, 150 m)
         self.inflow_toe_band_m = None    # v3.12.10: (min, max) m downstream of the dam line the
                                          # inflow (lowest ground) is looked for; None (default):
-                                         # 5 m to H x (downstream slope + 1) (v3.13.0, Nick;
+                                         # 5 m to H x (downstream slope + 1) (v3.13.0, PierreD;
                                          # terrain.toe_band_for_dam)
         self.inflow_toe_ds_slope_h = None  # v3.13.0: downstream slope (H:1V) for that outer limit;
                                          # None: the dam's DS_SLOPE / F_DS, else 3:1 (4H)
@@ -619,7 +619,7 @@ _SOLVER_CHECKED = {}
 
 def _check_solver(st, model_dir, log=None):
     """3.16.0: the main run's solver must be one that writes the maximum velocity and honours
-    the arrival-depth patch (inittm_depth): ACC, FV2 or MWDG2 (Nick, 2026-11-06). A bad name in
+    the arrival-depth patch (inittm_depth): ACC, FV2 or MWDG2 (PierreD, 2026-11-06). A bad name in
     NDBREACH_LISFLOOD_SOLVER, a solver other than ACC on the built-in engine, or a LISFLOOD-FP
     build that does not give FV2 / MWDG2 a velocity and a patched arrival time stops the run
     here - it never falls back to another solver. FV2 / MWDG2 are tried once per executable on
@@ -1402,7 +1402,7 @@ def hit_run_cap(it, max_iterations, over):
     return bool(over) and it == int(max_iterations)
 
 
-# v3.20.9 (Nick, 2026-11-16): the "flood still spreading" clock rule is AREA-BASED. Before, a
+# v3.20.9 (PierreD, 2026-11-16): the "flood still spreading" clock rule is AREA-BASED. Before, a
 # single cell first wet (at the arrival depth) in the last 10% of the clock lengthened the clock
 # 1.5x and re-ran the pass, with no limit on how often: a thin sheet creeping over flat ground
 # kept DWR-4031 (6.9 ac-ft pond, ~53 ac wet) extending 4.3 -> 6.5 -> ... -> 32.8 h on one DEM
@@ -1655,7 +1655,7 @@ MIDCREST_FROM = "DEM at mid-crest (highest point across the dam line's midpoint,
 
 
 def place_midcrest(dam, st, dam_xy, read, cell_m=1.0):
-    """3.12.5 (damsuite 1.18.2, Nick 2026-10-28): the dam point at mid-crest - the dam line's
+    """3.12.5 (damsuite 1.18.2, PierreD 2026-10-28): the dam point at mid-crest - the dam line's
     midpoint by length, then the highest DEM point on the perpendicular profile +-25 m
     (damsuite.midcrest). The line is dam.crest_line_xy (DAM_LINES) or st.midcrest_line (a
     batch's CREST_LINE). Returns (xy, record): record keeps the original point
@@ -2776,7 +2776,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     tol_m = st.edge_tolerance_ft * FT
     cs = st.cell_size_m
 
-    # 3.14.7: terrain-aware grid default on flat section-road plains (DWR-2801 / Nick).
+    # 3.14.7: terrain-aware grid default on flat section-road plains (DWR-2801 / PierreD).
     # Classify a coarse DEM window around the dam; record report["terrain_grid"]; warn when
     # the cell is coarser than 10 m on a flat plain. Does not change the run's cell.
     try:
@@ -2933,7 +2933,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             # 3.73.0: told as a warning so the run's reader checks the crest pick
             warnings.append("Dam point: " + mc_rec["dip_note"] + ". Check the top of dam.")
         if mc_rec is not None and not mc_rec.get("warning") and mc_rec.get("review"):
-            # 3.12.5 (Nick 2026-10-29): the highest point at the edge of the +-25 m profile -
+            # 3.12.5 (PierreD 2026-10-29): the highest point at the edge of the +-25 m profile -
             # the pick is kept (method unchanged) but flagged
             warnings.append("REVIEW: Dam point: " + mc_rec["review"] + ".")
             report["crest_pick_review"] = mc_rec["review"]
@@ -3028,10 +3028,10 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                                    min(cs, 1.0))
                 if c2 is not None:
                     lc_ft, lc_from = c2, how2
-            # 3.12.5 (Nick 2026-10-29): 0 - 500 ft values are tied only to the mid-crest DEM
+            # 3.12.5 (PierreD 2026-10-29): 0 - 500 ft values are tied only to the mid-crest DEM
             # crest; without it (no dam line / no DEM across it) they are flagged for review
             pre_tie = list(st.vertical_datum.get("warnings") or [])
-            # 3.12.5 (Nick 2026-10-29, "in that case, use dem elevations"): 0 - 500 ft values
+            # 3.12.5 (PierreD 2026-10-29, "in that case, use dem elevations"): 0 - 500 ft values
             # of a dam whose top is real (no local crest) -> the DEM low point at the toe
             toe_line = getattr(dam, "crest_line_xy", None) or getattr(st, "midcrest_line", None)
             vrec, changed = vdrun.apply_local(
@@ -5594,7 +5594,7 @@ def _toe_kwargs(dam, st):
 def _toe_slope(dam, st):
     """v3.13.0: the downstream slope of the toe band's outer limit H x (slope + 1) and where it
     is from: the setting (inflow_toe_ds_slope_h), the dam's DS_SLOPE / F_DS, the DWR record's
-    downstream_slope (dam.dwr_ds_slope_h, core/dwr_slope.apply_to_dam; Nick: "downstream slope
+    downstream_slope (dam.dwr_ds_slope_h, core/dwr_slope.apply_to_dam; PierreD: "downstream slope
     data is in dwr data"), else None (3:1 and a warning)."""
     for v, src in ((getattr(st, "inflow_toe_ds_slope_h", None), "the run setting"),
                    (getattr(dam, "ds_slope_h", None), "DS_SLOPE / F_DS"),
@@ -5746,7 +5746,7 @@ def _flip_blocked(pool_grid, pmask, side_how, toe_line, dam_xy, xy2, lvl):
 def _inflow_water_check(terrain_src, toe_line, direction, how, xy, why, h_m, top_m, pool,
                         dam_xy, band_m, cell_m, max_from_dam_m, wgrid, warnings, log, out,
                         pool_grid=None, pmask=None, side_how=None):
-    """3.20.12, the inflow water check (Nick, 2026-11-17: the breach inflow landed on the
+    """3.20.12, the inflow water check (PierreD, 2026-11-17: the breach inflow landed on the
     reservoir with a dam line given): after the side is chosen, a toe-band pick on
     hydro-flattened water no more than terrain.INFLOW_WATER_DROP x H below the top of dam that
     touches the dam line on the inflow's side (terrain.inflow_water_hit) may be the reservoir.
@@ -5874,9 +5874,9 @@ def _downstream_inflow(terrain_src, local, dam, dam_xy, h_m, top_m, rad, cell, w
     """find_inflow_point limited to the downstream side of the crest and outside the pool
     (core/terrain.downstream_direction, pool_mask). The pool needs terrain well past the
     reservoir, so it is read on its own (POOL_HALF_M around the dam, at the search cell).
-    v3.12.10 (Nick): with a dam line (`toe_line`) and a downstream side, the inflow is the
+    v3.12.10 (PierreD): with a dam line (`toe_line`) and a downstream side, the inflow is the
     lowest ground at the downstream toe (terrain.toe_band_inflow along the full line on the 1 m
-    DEM, outside the pool, widened while it is the dam's face). v3.13.0 (Nick): the band runs
+    DEM, outside the pool, widened while it is the dam's face). v3.13.0 (PierreD): the band runs
     5 m to H x (downstream slope + 1) out (terrain.toe_band_for_dam; 3:1 when the slope is not
     known; `toe_band_m` overrides it);
     find_inflow_point (with its 150 m cap) is the fallback, with a warning, when there is no
@@ -5954,7 +5954,7 @@ def _downstream_inflow(terrain_src, local, dam, dam_xy, h_m, top_m, rad, cell, w
                        "point.".format(toe_band_m[0], toe_band_m[1], band_how))
                 warnings.append(msg)
                 log(msg)
-            elif toe_ds_slope_h is None:      # v3.13.0 (Nick): 3:1 when no slope is known
+            elif toe_ds_slope_h is None:      # v3.13.0 (PierreD): 3:1 when no slope is known
                 msg = ("Breach inflow: the dam's downstream slope is not known ({}); the toe "
                        "band uses {:g}:1, {:.0f}-{:.0f} m. Give DS_SLOPE / F_DS to check it."
                        .format(toe_ds_slope_src or "no DS_SLOPE / F_DS",

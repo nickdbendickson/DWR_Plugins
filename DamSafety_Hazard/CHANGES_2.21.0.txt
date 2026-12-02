@@ -4,7 +4,7 @@ ND Dam Hazard Classification Helper 2.21.0
 damsuite 1.18.4 - only RELEASE ndhazard changed)
 
 WHAT CHANGED
-  Nick: "make it so that i have the option to name the dam, and if it doesn't have a
+  PierreD: "make it so that i have the option to name the dam, and if it doesn't have a
   current folder in dams it would create it and put the rasters in it".
 
   Classify > Setup has "Add model results to a dam…" (add_results_dialog.py), and

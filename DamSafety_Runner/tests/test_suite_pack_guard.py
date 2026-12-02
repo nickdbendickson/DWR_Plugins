@@ -20,7 +20,7 @@ def test_in_suite_pack_spots_the_pack_and_its_children():
               "C:\\ND\\ND_Dam_Suite_Pack\\Dams", "/x/nd_dam_suite_pack/out",
               "/x/ND_Dam_Suite_Pack_work", os.path.join(PACK, "dwr", "..", "Dams")):
         assert sc.in_suite_pack(p), p
-    for p in ("", None, "/home/nick/DamSafety/Dams", "/data/ND_Dams", sc.default_dams_folder()):
+    for p in ("", None, "/home/pierred/DamSafety/Dams", "/data/ND_Dams", sc.default_dams_folder()):
         assert not sc.in_suite_pack(p), p
 
 
@@ -42,7 +42,7 @@ def test_safe_dams_folder_never_returns_the_pack():
     assert sc.safe_dams_folder(PACK) == sc.default_dams_folder() or \
         not sc.in_suite_pack(sc.safe_dams_folder(PACK))
     assert not sc.in_suite_pack(sc.safe_dams_folder(os.path.join(PACK, "Dams")))
-    assert sc.safe_dams_folder("/home/nick/Dams") == "/home/nick/Dams"
+    assert sc.safe_dams_folder("/home/pierred/Dams") == "/home/pierred/Dams"
     assert not sc.in_suite_pack(sc.safe_dams_folder(""))
     assert not sc.in_suite_pack(sc.default_dams_folder())
 
@@ -71,7 +71,7 @@ def test_run_tools_refuse_a_dams_folder_in_the_pack():
         assert "read-only" in str(e) and "never written to" in str(e)
     else:
         raise AssertionError("a Dams folder in the pack was accepted")
-    assert algs._dams_parent("/home/nick/Dams") == "/home/nick/Dams"
+    assert algs._dams_parent("/home/pierred/Dams") == "/home/pierred/Dams"
     alg = algs.RunDamAlgorithm() if hasattr(algs, "RunDamAlgorithm") else None
     if alg is not None:
         alg.initAlgorithm()
@@ -82,5 +82,5 @@ def test_run_tools_refuse_a_dams_folder_in_the_pack():
             pass
         else:
             raise AssertionError("dam_folder() accepted the pack")
-        assert alg.dam_folder({"DAMS_FOLDER": "/home/nick/Dams"}, ctx, "DWR-2801") == \
-            os.path.join("/home/nick/Dams", "DWR-2801")
+        assert alg.dam_folder({"DAMS_FOLDER": "/home/pierred/Dams"}, ctx, "DWR-2801") == \
+            os.path.join("/home/pierred/Dams", "DWR-2801")

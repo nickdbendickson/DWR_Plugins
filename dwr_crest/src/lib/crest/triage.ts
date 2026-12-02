@@ -1,5 +1,5 @@
 /**
- * Per-dam triage recommendation (Nick, 2026-11-04, "Do all", step 3 of landing Crest as the suite's fast first-pass
+ * Per-dam triage recommendation (PierreD, 2026-11-04, "Do all", step 3 of landing Crest as the suite's fast first-pass
  * screener). Crest is a SCREENING stand-in, never the layer of record: its job in front of the Screening plugin is to
  * sort a dam list into "clearly trivial", "uncertain: run it" and "needs a Runner run". This module turns what Crest
  * already computed for a dam (the saved inundation layer and its extent check, the reach summary, the flood-size gate

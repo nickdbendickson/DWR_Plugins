@@ -439,7 +439,7 @@ converts the screening's metres and m/s to feet and ft/s.
   `hazard_cla`; an unknown class is taken as Medium and listed as a data gap).
 - Habitable structures: potentially lethal on the charts -> High; inundated at any depth ->
   at least Medium (economic loss). A habitable structure in the charts' judgment zone is
-  Medium by rule (Nick, 10/30/2026: not potentially lethal; the old setting that made it High
+  Medium by rule (PierreD, 10/30/2026: not potentially lethal; the old setting that made it High
   under 5.3 is `classify_nd(judgment_zone_high=True)`). A point within the digitizing
   tolerance of a higher zone or beyond the chart axes takes the higher class (5.3), as does a structure whose
   velocity is unknown (no-data velocity; listed as a data gap). `hz_border = yes` when every governing finding is borderline or rests on an
@@ -456,7 +456,7 @@ converts the screening's metres and m/s to feet and ft/s.
   deepest cell whose centre is inside each part's exterior ring (the centroid cell when none
   is), with the largest velocity over the wet cells; lines - every half cell, the deepest.
   Multi-part features (MultiPoint, MultiLineString, MultiPolygon) use their deepest part, with
-  the largest velocity over their wet points / parts (TM 11 practice, Nick 2026-11-01: peak
+  the largest velocity over their wet points / parts (TM 11 practice, PierreD 2026-11-01: peak
   depth with peak velocity, even from different cells). The depth x velocity used by the
   Feinberg comparison (dv_m2s) is always that peak depth x peak wet velocity, for points,
   multipoints and polygons alike; a dv raster, when present, is not read for it, so the

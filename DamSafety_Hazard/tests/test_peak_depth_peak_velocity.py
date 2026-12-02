@@ -1,4 +1,4 @@
-"""Hazard 2.22.3 (Nick via Docs & QA, 2026-11-01, option C): "TM 11 practice uses the absolute
+"""Hazard 2.22.3 (PierreD via Docs & QA, 2026-11-01, option C): "TM 11 practice uses the absolute
 peak velocity and peak depth regardless of whether they coincide." A structure is classified on
 its peak depth AND the peak velocity over its wet cells, even when they come from different
 cells (structures.peak_pair). Synthetic cells only (no DWR data, no rasters).

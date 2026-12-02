@@ -102,4 +102,4 @@ verifiable result) neutralizes most of this cluster at once.
   batch aborts" class — the ones that matter for a safety tool. Add regression tests (the launcher is
   mockable the same way the existing `test_hecras_windows.py` mocks it).
 - **Second PR (overrides + preflight robustness):** #7, #10, #12, #13, #16, #17, #18.
-- #9 (process-tree kill) is Windows-specific and best verified on Nick's Mac+VMware HEC-RAS box.
+- #9 (process-tree kill) is Windows-specific and best verified on PierreD's Mac+VMware HEC-RAS box.

@@ -1,4 +1,4 @@
-"""Runner 3.10.89: Nick's one-dam run on a DEM from 'Download DEM for this dam…' (Absaraka
+"""Runner 3.10.89: PierreD's one-dam run on a DEM from 'Download DEM for this dam…' (Absaraka
 DWR-2801, USGS 3DEP, ground about 320 m).
 
 1. 'Detect from the raster' (the default) stopped on a download of Screening 0.17.49 and earlier:

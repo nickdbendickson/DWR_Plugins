@@ -1,5 +1,5 @@
 /**
- * FLDPLN-style flood fill (step 4 of the terrain-inundation plan, Nick, 2026-11-01). Lay the routed water surface
+ * FLDPLN-style flood fill (step 4 of the terrain-inundation plan, PierreD, 2026-11-01). Lay the routed water surface
  * onto the terrain and spread it, turning the per-section stages from the router (routing.ts) into an inundation
  * depth grid.
  *
@@ -8,12 +8,12 @@
  * water surface is above its ground, and the surface it carries falls with the distance travelled across the
  * floodplain at the reach's thalweg slope. The decay is lateral only — the down-channel drop is already in the routed
  * stages, and every channel cell is its own seed at its own routed WSE, so spreading never attenuates a second time
- * down the valley (Nick's review, 2026-11-01). Processing highest-water-first means water backs up into depressions
+ * down the valley (PierreD's review, 2026-11-01). Processing highest-water-first means water backs up into depressions
  * and spills over saddles into the next basin (no fixed corridor width stops it); the ground and the lateral decay
  * are what end the spread.
  *
  * The fill is a maximum-water-surface envelope, not a volume-routed flood, so it reports the water volume it lays
- * down and flags it against the volume the breach actually supplies: a flag, not an impossibility (Nick's review).
+ * down and flags it against the volume the breach actually supplies: a flag, not an impossibility (PierreD's review).
  *
  * Pure module (no DOM, no fetch). Metres throughout; the local frame (east/north from the dam) matches aoi.ts,
  * outline.ts and sections.ts.

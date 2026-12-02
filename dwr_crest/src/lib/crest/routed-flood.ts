@@ -1,5 +1,5 @@
 /**
- * The routed terrain flood (step 5 of the terrain-inundation plan, Nick, 2026-11-01): the four building blocks wired
+ * The routed terrain flood (step 5 of the terrain-inundation plan, PierreD, 2026-11-01): the four building blocks wired
  * together into one inundation layer.
  *
  *   outline.ts traces the drainage channel from the breach
@@ -167,7 +167,7 @@ const RECUT_SLOPE_FLOOR = 0.0005;
 export type RecutResult = { taller: number; still: number; note: string | null };
 
 /**
- * Recut the sections that cannot carry the breach peak (Nick, 2026-11-18). A section's table stops at its lower bank:
+ * Recut the sections that cannot carry the breach peak (PierreD, 2026-11-18). A section's table stops at its lower bank:
  * above it the water would spill into the ground beyond. When the peak needs a stage above that bank the section was
  * routed "capped", its storage and conveyance cut off at the bank (Edenville: 574 of 706 sections). Each such section
  * is cut taller (spillBanks: its table rises past the lower bank to the higher one, the water spilling over into the

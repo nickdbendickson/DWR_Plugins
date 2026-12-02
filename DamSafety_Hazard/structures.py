@@ -227,7 +227,7 @@ def is_lot_unit(unit, words=None):
 # only height / confidence; the README gives the imagery as "between 2014 and 2024").
 # Without one, a 911 DateUpdate after this date counts as "possibly newer than the
 # imagery" (the point stays counted). A screening default - engineer judgment.
-# 2.18.54 review 2: settings key ms_imagery_assumed_date (Nick decides the default)
+# 2.18.54 review 2: settings key ms_imagery_assumed_date (PierreD decides the default)
 MS_IMAGERY_ASSUMED_DATE = "2022-12-31"
 
 # keyword arguments of _interpret / reinterpret for the manufactured-home rules
@@ -1253,7 +1253,7 @@ def _mark_parcel_sites(structs, grid, merge_dist, join_dist, lone_dist, ms_dist=
                     if ms_dated:
                         r["ms_imagery"] = min(ms_dated, key=lambda t: t[0]["geom"].distance(
                             pgeom))[1]
-                    # 2.18.54 review 3 (Nick): the NAIP 2025 flight date at the point is
+                    # 2.18.54 review 3 (PierreD): the NAIP 2025 flight date at the point is
                     # the imagery date; the assumed date is only the fallback
                     im = imagery_dates.at(p.x(), p.y()) if imagery_dates is not None and \
                         len(imagery_dates) else None
@@ -3288,7 +3288,7 @@ def evaluate_structures(structs, samplers, analysis_crs, transform_ctx, one_d=Fa
             # ARRIVAL_FT: 0.1 ft by default since Runner 3.10.53, 1 ft before - a shallower
             # flood never sets it) - said in Notes
             rec["arrival_below"] = rec["arrival"] is None and bool(samplers["arr"].ok)
-            # 2.22.3 (Nick, 2026-11-01, option C - TM 11 practice): the structure is
+            # 2.22.3 (PierreD, 2026-11-01, option C - TM 11 practice): the structure is
             # classified on its peak depth AND the peak velocity over its wet cells, even when
             # they come from different cells; the per-cell zones only say where it is worst.
             dpk, vpk = peak_pair(d, v, vel_ok)

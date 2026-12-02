@@ -46,7 +46,7 @@ const kxOf = (lat: number) => M_PER_DEG_LON_EQ * Math.cos((lat * Math.PI) / 180)
  * Most extension rounds after the first build. Was 4 rounds of at most 4 km (16 km in all), which left a big dam's
  * flood unfinished with most of its water still moving (Edenville 2020: 39,500 ac-ft at the edge after 16 km). Now the
  * terrain keeps growing while the water still reaches its edge, up to REACH_MAX_EXTEND_M in all, this many rounds, or
- * the cell budget (Nick, 2026-11-18).
+ * the cell budget (PierreD, 2026-11-18).
  */
 export const REACH_MAX_ROUNDS = 12;
 /** Most the terrain is grown downstream in all (m), however many rounds that takes. */

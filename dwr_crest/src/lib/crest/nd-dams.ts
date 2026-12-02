@@ -7,7 +7,7 @@
  *                          per-point VERTCON before the build, plus DWR Dugouts reference fields
  *                          (scripts/build-nd-dams-dwr.mjs)
  *
- * Rules (SPEC_crest_nd_dam_picker.md section 13, Nick's decisions 1-12):
+ * Rules (SPEC_crest_nd_dam_picker.md section 13, PierreD's decisions 1-12):
  * - H = DWR max_dam_he where the dam joins ("from DWR", decimal ft), else NID Height (whole ft, rounded).
  * - V = NID Storage (= max(Max, Normal)); chip says which. Surface area is never filled.
  * - Elevations are never filled from the NID. DWR elevations are offered only as NAVD 88 (published, or converted
@@ -418,7 +418,7 @@ export function prefillPatch(
       sampleNote: undefined,
       geometry: undefined,
       reachKm: undefined,
-      // Real receptors (Nick 2026-10-31): a picked ND dam drops the generic demo seeds and screens ND 911 address
+      // Real receptors (PierreD 2026-10-31): a picked ND dam drops the generic demo seeds and screens ND 911 address
       // points inside the flood strip (added automatically once looked up). Judgment zone = ND MEDIUM, high zone = HIGH.
       receptors: [],
       receptorSource: "nd911",

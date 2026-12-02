@@ -30,7 +30,7 @@ def _hy():
 @test
 def sgc_hydraulic_geometry_is_the_nd_curve_by_default():
     from nd_breach_runner.core import sgc
-    # 3.53.0 (Nick, 2026-11-23): the ND curve from 79 USGS gauges is the default
+    # 3.53.0 (PierreD, 2026-11-23): the ND curve from 79 USGS gauges is the default
     assert sgc.DEFAULT_CURVE == sgc.ND_USGS_2026 == (1.946, 0.304, 0.221, 0.256)
     w, d = sgc.hydraulic_geometry(np.array([1.0, 100.0]))
     assert np.allclose(w, [1.946, 1.946 * 100 ** 0.304]) and np.allclose(d, [0.221, 0.221 * 100 ** 0.256])

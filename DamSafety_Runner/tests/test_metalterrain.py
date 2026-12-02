@@ -173,7 +173,7 @@ def metalterrain_reuses_the_metalflood_backend():
 
 @test
 def metalterrain_gpu_matches_cpu_build():
-    """Runs only on a Mac with a Metal GPU (the macOS CI job, Nick's Mac): the Apple GPU fill
+    """Runs only on a Mac with a Metal GPU (the macOS CI job, PierreD's Mac): the Apple GPU fill
     equals the CPU build's to float precision."""
     ok, why = mfb.metal_available()
     if not ok:

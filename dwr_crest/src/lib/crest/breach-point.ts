@@ -1,5 +1,5 @@
 /**
- * "Pick the breach point automatically" (Nick, 2026-11-05): where the old channel crosses the embankment, read off the
+ * "Pick the breach point automatically" (PierreD, 2026-11-05): where the old channel crosses the embankment, read off the
  * terrain. Along the dam line, the breach is put where the ground at the downstream toe is lowest: that is where the
  * stream ran before the dam, where the embankment is highest and where a piping or overtopping breach cuts down to.
  *
