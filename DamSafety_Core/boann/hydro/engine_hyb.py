@@ -15,8 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.10"  # 0.1.10: a negative inflow stops at a dry cell. It does not dig a hole.
-
+VERSION = "0.1.11"  # 0.1.11: a negative inflow stops at a dry cell. 0.1.10 floors face speed at 1 cm.
 G = 9.81
 H_DRY = 1e-4
 ALPHA = 0.5
@@ -349,10 +348,12 @@ def _face_speed(q, hf):
     """Recorded face velocity: discharge over the flow depth.
 
     The caller passes the discharge that survived the positivity limiter.
+    A face shallower than 1 cm is left out, the same floor the built-in engine
+    and ACC use, so a thin film cannot publish a large velocity.
     """
     hf_c = np.minimum(hf, deckio.MAX_HFLOW)
     out = np.zeros(q.shape, dtype=np.float64)
-    ok = (q != 0.0) & (hf_c > 0.0)
+    ok = (q != 0.0) & (hf_c > deckio.VEL_MIN_DEPTH_M)
     np.divide(q, hf_c, out=out, where=ok)
     return out
 
@@ -475,17 +476,23 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free, fric2d=True):
     qy_next[1:-1, :] = qy_new
 
     # FREE: outward only. A copied interior flux can point back in and add water.
-    if nx >= 2 and "E" in free:
-        qx_next[:, -1] = _free_out(qx[:, -1], h[:, -1], eta[:, -1], eta[:, -2],
+    # A one-cell-wide domain has no interior neighbour; the ghost is dry at the
+    # cell's own bed, so the slope is the depth over the cell and the edge drains.
+    if "E" in free:
+        inner = eta[:, -2] if nx >= 2 else z[:, -1]
+        qx_next[:, -1] = _free_out(qx[:, -1], h[:, -1], eta[:, -1], inner,
                                    n[:, -1], valid[:, -1], dx, dt)
-    if nx >= 2 and "W" in free:
-        qx_next[:, 0] = -_free_out(qx[:, 0], h[:, 0], eta[:, 0], eta[:, 1],
+    if "W" in free:
+        inner = eta[:, 1] if nx >= 2 else z[:, 0]
+        qx_next[:, 0] = -_free_out(qx[:, 0], h[:, 0], eta[:, 0], inner,
                                    n[:, 0], valid[:, 0], dx, dt)
-    if ny >= 2 and "S" in free:
-        qy_next[-1, :] = _free_out(qy[-1, :], h[-1, :], eta[-1, :], eta[-2, :],
+    if "S" in free:
+        inner = eta[-2, :] if ny >= 2 else z[-1, :]
+        qy_next[-1, :] = _free_out(qy[-1, :], h[-1, :], eta[-1, :], inner,
                                    n[-1, :], valid[-1, :], dy, dt)
-    if ny >= 2 and "N" in free:
-        qy_next[0, :] = -_free_out(qy[0, :], h[0, :], eta[0, :], eta[1, :],
+    if "N" in free:
+        inner = eta[1, :] if ny >= 2 else z[0, :]
+        qy_next[0, :] = -_free_out(qy[0, :], h[0, :], eta[0, :], inner,
                                    n[0, :], valid[0, :], dy, dt)
 
     # Positivity: scale each cell's outgoing faces by the water it already holds.
@@ -511,14 +518,19 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free, fric2d=True):
              + float(np.maximum(-qx_next[:, 0], 0.0).sum()) * dy
              + float(np.maximum(qy_next[-1, :], 0.0).sum()) * dx
              + float(np.maximum(-qy_next[0, :], 0.0).sum()) * dx) * dt
-    # Face speed from the discharge that survived the limiter. The unlimited
-    # value on a steep thin film was tens of m/s that this step then threw away.
+    # Face speed from the discharge that survived the limiter. Interior faces
+    # use the face depth; boundary faces use the edge cell depth, so a FREE
+    # outflow is not dropped from the edge cell. Faces under 1 cm are zero.
     vxf = np.zeros_like(qx)
     vyf = np.zeros_like(qy)
     if qx_next[:, 1:-1].size:
         vxf[:, 1:-1] = _face_speed(qx_next[:, 1:-1], hf_x)
+    vxf[:, 0] = _face_speed(qx_next[:, 0], h[:, 0])
+    vxf[:, -1] = _face_speed(qx_next[:, -1], h[:, -1])
     if qy_next[1:-1, :].size:
         vyf[1:-1, :] = _face_speed(qy_next[1:-1, :], hf_y)
+    vyf[0, :] = _face_speed(qy_next[0, :], h[0, :])
+    vyf[-1, :] = _face_speed(qy_next[-1, :], h[-1, :])
     vx = np.maximum(np.abs(vxf[:, :-1]), np.abs(vxf[:, 1:]))
     vy = np.maximum(np.abs(vyf[:-1, :]), np.abs(vyf[1:, :]))
     speed = np.where(valid, np.hypot(vx, vy), 0.0)
