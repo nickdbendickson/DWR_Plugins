@@ -107,11 +107,11 @@ class QgisEnv(pf.Env):
 
     def layer_info(self, ref):
         info = pf.Env.layer_info(self, ref)
-        if info is not None:
+        if info is not None and info.get("crs"):
             return info
         lyr = self._read_layer(ref)
         if lyr is None:
-            return None
+            return info
         try:
             fields = list(lyr.fields().names())
             n = lyr.featureCount()
@@ -131,7 +131,7 @@ class QgisEnv(pf.Env):
                 geom = ""
             return {"fields": fields, "count": int(n), "crs": crs or "EPSG:?", "geometry": geom, "name": ref}
         except Exception:                                        # noqa
-            return None
+            return info
 
     def values(self, ref, field):
         v = pf.Env.values(self, ref, field)
@@ -171,6 +171,7 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self.simple_state, self.simple_name, self.simple_note = {}, {}, {}
         self.layer_combo = {}
         self.chain = None                 # the run in order that is going (core/workflow.Chain)
+        self._clearing = False            # a step clear running off this thread
         self._task = None
         self._keep = []                   # task / context / feedback kept alive while it runs
         self._one_dam = None              # (dam id, folder) of the one-dam run that is going
@@ -767,7 +768,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         dem_btn.clicked.connect(lambda _c=False: self._open_dem_download())
         lay.addWidget(dem_btn)
         off_btn = QPushButton("Download offline layers for this county…")
-        off_btn.setToolTip("Opens 0b with the county dropdown set from this window. Saves a GeoPackage of dams, roads, structures, and addresses.")
+        off_btn.setToolTip("Opens 0b with this county. Around a dam is in the tool. "
+                           "Writes NID layers plus DWR dams and dam lines from the DWR MapService, "
+                           "then fills the suite folder.")
         off_btn.clicked.connect(lambda _c=False: self._open_offline_layers())
         lay.addWidget(off_btn)
         grid = QGridLayout()
