@@ -1603,8 +1603,9 @@ class Provider(QgsProcessingProvider):
         return PLUGIN_NAME
 
     def loadAlgorithms(self):
+        from .damsuite.help_link import add_guided
         for cls in self.algorithm_classes():
-            self.addAlgorithm(cls())
+            add_guided(self, cls)
 
     @staticmethod
     def original_classes():
