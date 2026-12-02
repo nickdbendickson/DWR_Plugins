@@ -215,11 +215,15 @@ inline float mf_face(float q, float qup, float qdn, float qperp, float zl, float
     }
     // COC / COH only. ACC leaves convective and hybrid at 0, so this block is not taken and
     // the arithmetic below is the 8.1.0 face update.
+    // Implicit upwind, same shape as mf_adv: (q + cx q_up - P) / (1 + cx + friction).
+    // cx (q - qup) is the wrong sign: uniform flow decayed as q/(1+cx), and qup is only
+    // the lower-index neighbour. q_up follows the sign of u.
     if (p.convective != 0u || p.hybrid != 0u) {
         float u = q / fmax(hf, p.dry);
         float cx = fabs(u) * dt / p.dx;
         float damp = fmin(1.0f, hf / 0.05f);
-        push -= damp * cx * (q - qup);
+        float qu = u >= 0.0f ? qup : qdn;
+        push -= damp * cx * qu;
         den += damp * cx;
     }
     float theta = p.theta;

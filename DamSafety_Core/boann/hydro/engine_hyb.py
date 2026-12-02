@@ -15,7 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.7"
+VERSION = "0.1.8"
 
 G = 9.81
 H_DRY = 1e-4
@@ -67,7 +67,7 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     wd = os.path.dirname(os.path.abspath(par_path))
     _refuse_unsupported(par, wd)
 
-    dem_path = os.path.join(wd, par.get("demfile") or par.get("DEMfile") or "")
+    dem_path = os.path.join(wd, par.get("demfile") or "")
     if not dem_path or not os.path.isfile(dem_path):
         raise deckio.EngineError("DEM file not found for HYB solver")
 
@@ -124,7 +124,20 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     sim_time = _num(par, "sim_time", _num(par, "simtime", 0.0))
     massint = _num(par, "massint", 0.0)
     saveint = _num(par, "saveint", sim_time + 10.0)
+    # saveint <= 0 used to keep next_snap at 0 and cut every step to 1 us.
+    if not saveint > 0.0:
+        saveint = sim_time + 10.0
     dt_max = _num(par, "initial_tstep", 10.0)
+    if not dt_max > 0.0:
+        raise deckio.EngineError(
+            "initial_tstep must be positive (got {})".format(dt_max))
+    cfl = _num(par, "cfl", ALPHA)
+    if not (0.0 < cfl <= 1.0):
+        raise deckio.EngineError("cfl must be in (0, 1] (cfl {})".format(cfl))
+    # The scheme's step is ALPHA. A tighter deck cfl is honoured; a looser one is not.
+    if cfl > ALPHA:
+        cfl = ALPHA
+    fric2d = "1dfriction" not in par
     root = os.path.join(wd, str(par.get("dirroot", "results")),
                         str(par.get("resroot", "run")))
     os.makedirs(os.path.dirname(root), exist_ok=True)
@@ -212,7 +225,7 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
             v_f = np.where(wet, np.maximum(np.abs(qy[:-1, :]), np.abs(qy[1:, :])) / hc, 0.0)
             c = np.sqrt(G * np.where(wet, h, 0.0))
             speed = np.maximum(np.abs(u) + np.abs(v), np.maximum(u_f, v_f)) + c
-            dt = ALPHA * dx / float(max(speed.max(), 1e-9))
+            dt = cfl * dx / float(max(speed.max(), 1e-9))
             dt = min(dt, dt_max, sim_time - t)
             if dt <= 0.0:
                 break
@@ -220,9 +233,10 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
             dt = min(dt, max(next_snap - t, 1e-6))
         if massint > 0:
             dt = min(dt, max(next_mass - t, 1e-6))
-        # Stay inside each series until its last time, then hold the step to the
-        # critical-depth inflow bound (kernels.metal mf_src_dt). q is already m2/s.
-        # The second pass uses the shortened step, which is the time the source is added at.
+        # Land on the last sample so a long step does not replace the limb with the
+        # held end value, then hold the step to the critical-depth inflow bound
+        # (kernels.metal mf_src_dt). q is already m2/s. The second pass uses the
+        # shortened step, which is the time the source is added at.
         for _pass in (0, 1):
             for _j, _i, (ts, _vals) in sources:
                 if ts.size and ts[-1] > t:
@@ -233,13 +247,13 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
                     continue
                 hc = (q_line * q_line / G) ** (1.0 / 3.0)
                 hs = max(float(h[j, i]), hc)
-                dt = min(dt, ALPHA * dx / (q_line / hs + (G * hs) ** 0.5))
+                dt = min(dt, cfl * dx / (q_line / hs + (G * hs) ** 0.5))
 
         # Default is LISFLOOD's order: the limiter does not see this step's inflow
         # (physicalinflow puts it in before the step, which lowers the source cell).
         qin = add_sources(t + 0.5 * dt, dt) if physical else 0.0
 
-        qx, qy, h, q_out, speed = _step(h, z, n, valid, qx, qy, dx, dy, dt, free)
+        qx, qy, h, q_out, speed = _step(h, z, n, valid, qx, qy, dx, dy, dt, free, fric2d)
         if not physical:
             qin = add_sources(t + 0.5 * dt, dt)
         vol_out += q_out
@@ -293,12 +307,13 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
 
 
 def _q_at(ts, vals, tt):
-    """Per-unit-width discharge at tt. Nothing once tt is past the last time.
+    """Per-unit-width discharge at tt.
 
-    np.interp would hold the last value to the end of the run, so a hydrograph
-    that ends at a non-zero discharge keeps pouring in.
+    np.interp holds the first value before the series and the last value after it,
+    as LISFLOOD-FP's InterpolateTimeSeries and kernels.metal mf_series. Returning 0
+    past the last time dropped a tail every other Boann engine keeps.
     """
-    if ts.size == 0 or tt > ts[-1]:
+    if ts.size == 0:
         return 0.0
     return float(np.interp(tt, ts, vals))
 
@@ -353,7 +368,7 @@ def _free_out(q0, hc, etac, etain, nc, okc, dist, dt):
     return np.where((hc > deckio.DRY_M) & okc, q, 0.0)
 
 
-def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
+def _step(h, z, n, valid, qx, qy, dx, dy, dt, free, fric2d=True):
     """One HYB step. Returns (qx, qy, h, volume out through FREE edges, cell speed)."""
     eta = np.where(valid, z + h, z)
     ny, nx = h.shape
@@ -394,7 +409,7 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
         qx_tilde = qx_c
     slope_x = (eta_r - eta_l) / dx
     n_x = 0.5 * (n[:, :-1] + n[:, 1:])
-    qmag_x = np.hypot(qx_c, qy_avg)
+    qmag_x = np.hypot(qx_c, qy_avg) if fric2d else np.abs(qx_c)
     qx_new = _face_q(qx_c, hf_x, qx_tilde, adv, slope_x, n_x, qmag_x, dt, c_face)
 
     qx_next = np.zeros_like(qx)
@@ -434,7 +449,7 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
         qy_tilde = qy_c
     slope_y = (eta_s - eta_n) / dy
     n_y = 0.5 * (n[:-1, :] + n[1:, :])
-    qmag_y = np.hypot(qx_avg, qy_c)
+    qmag_y = np.hypot(qx_avg, qy_c) if fric2d else np.abs(qy_c)
     qy_new = _face_q(qy_c, hf_y, qy_tilde, adv, slope_y, n_y, qmag_y, dt, c_face)
 
     qy_next = np.zeros_like(qy)
@@ -477,13 +492,14 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
              + float(np.maximum(-qx_next[:, 0], 0.0).sum()) * dy
              + float(np.maximum(qy_next[-1, :], 0.0).sum()) * dx
              + float(np.maximum(-qy_next[0, :], 0.0).sum()) * dx) * dt
-    # Face speed from the unlimited discharge (mf_vface). Boundary faces stay 0, as in ACC.
+    # Face speed from the discharge that survived the limiter. The unlimited
+    # value on a steep thin film was tens of m/s that this step then threw away.
     vxf = np.zeros_like(qx)
     vyf = np.zeros_like(qy)
-    if qx_new.size:
-        vxf[:, 1:-1] = _face_speed(qx_new, hf_x)
-    if qy_new.size:
-        vyf[1:-1, :] = _face_speed(qy_new, hf_y)
+    if qx_next[:, 1:-1].size:
+        vxf[:, 1:-1] = _face_speed(qx_next[:, 1:-1], hf_x)
+    if qy_next[1:-1, :].size:
+        vyf[1:-1, :] = _face_speed(qy_next[1:-1, :], hf_y)
     vx = np.maximum(np.abs(vxf[:, :-1]), np.abs(vxf[:, 1:]))
     vy = np.maximum(np.abs(vyf[:-1, :]), np.abs(vyf[1:, :]))
     speed = np.where(valid, np.hypot(vx, vy), 0.0)
