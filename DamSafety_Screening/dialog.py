@@ -174,7 +174,7 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self.grid = None
         self._build()
         self._load_state()
-        self._prefer_lisflood()
+        self._prefer_boann()
         self._loading = False
         self._fill_layers()
         self._load_settings_file(quiet=True)
@@ -911,13 +911,12 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
             s["settings_file"] = DS.current_path() or ""
         self._apply(s)
 
-    def _prefer_lisflood(self):
-        """Use LISFLOOD-FP when it is installed and the user has not saved another engine."""
+    def _prefer_boann(self):
+        """A fresh window starts on Boann (index 4). A saved engine is left alone.
+        LISFLOOD-FP being installed does not switch it back (Nick, 2026-12-02)."""
         if getattr(self, "_saved_engine", False):
             return
-        import shutil
-        if shutil.which("lisflood") or shutil.which("lisflood.exe"):
-            self.engine.setCurrentIndex(0)
+        self.engine.setCurrentIndex(4)
 
     def _ensure_layout(self, work):
         """Standard empty folders in the work folder (damsuite/layout.py): never deletes,

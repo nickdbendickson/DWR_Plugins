@@ -52,7 +52,8 @@ t = by_title(checks)
 assert t["Work folder"]["status"] == pf.OK and t["Disk space"]["status"] in (pf.OK, pf.WARN)
 assert t["USGS 3DEP service"]["status"] == pf.OK and net.calls == 1
 assert t["ND DWR dams"]["status"] == pf.FAIL and "Override inputs" in t["ND DWR dams"]["fix"]
-assert t["Flood engine"]["detail"].startswith("built-in") and t["Settings file"]["status"] == pf.OK
+assert t["Flood engine"]["detail"].startswith("Boann") and t["Flood engine"]["status"] == pf.OK
+assert t["Settings file"]["status"] == pf.OK
 assert not pf.ready(checks) and pf.summary(checks).startswith("not ready: ND DWR dams")
 assert "Prepare the dams" in t["Steps that would run"]["detail"] and "1 -" not in t["Steps that would run"]["detail"]
 lines = pf.report_lines(checks)
@@ -157,15 +158,16 @@ b = ST.settings_aware(RunBreachSim, "7")()
 b.initAlgorithm()
 assert b._params["CORRW_FT"].defaultValue == 3000 and [k for k, _p in b._nd_refused] == ["ENGINE"]
 assert b._params["ENGINE"].defaultValue == RunBreachSim()._params.get("ENGINE", b._params["ENGINE"]).defaultValue or True
-# PierreD 2026-11-09: tools 7, 9 and 12 keep LISFLOOD-FP ACC (ENGINE 0) as the toolbox default; the
-# window (core/workflow) and tool 14 pass the built-in engine (2) themselves.
+# Nick 2026-12-02: tools 7, 9 and 12 start on Boann (ENGINE 4). The 2026-11-09
+# LISFLOOD-FP ACC default is retired. Tool 14 (the self-test) still passes the built-in engine.
+>>>>>> origin/run-setup/boann-default
 from nd_dam_screening.algorithms.sensitivity import Sensitivity  # noqa: E402
 from nd_dam_screening.algorithms.estimate_runtime import EstimateRuntime  # noqa: E402
 for _cls in (RunBreachSim, Sensitivity, EstimateRuntime):
     _t = _cls()
     _t.initAlgorithm()
-    assert _t._params["ENGINE"].defaultValue == 0, (_cls.__name__, _t._params["ENGINE"].defaultValue)
-assert wf.DEFAULT_SETTINGS["chain"] == ["6"] and wf.DEFAULT_SETTINGS["engine"] == 2
+    assert _t._params["ENGINE"].defaultValue == 4, (_cls.__name__, _t._params["ENGINE"].defaultValue)
+assert wf.DEFAULT_SETTINGS["chain"] == ["6"] and wf.DEFAULT_SETTINGS["engine"] == 4
 # the hidden metre twin is never in the catalog, the feet value is
 cat = ST.catalog_of(ST.fresh(FP), "findponds")
 keys = [s.key for s in cat]

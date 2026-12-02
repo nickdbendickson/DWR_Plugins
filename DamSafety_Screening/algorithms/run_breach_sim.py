@@ -123,7 +123,7 @@ ENGINES = ["LISFLOOD-FP ACC (fast, local inertial)", "LISFLOOD-FP FV1 (full shal
            "Built-in (no install; hydrograph injection)",
            "Built-in, reservoir in the grid (gradual breach, like DSS-WISE)",
            # 0.21.0, appended (indices 0-3 unchanged)
-           "GPU engine (LISFLOOD-FP's ACC scheme on the Apple GPU; CPU build elsewhere)"]
+           "Boann, fast (ACC; Mac GPU or any CPU)"]
 TERRAIN = ["Cached clips only (tool 2)", "USGS 3DEP service", "Local DEM folder"]
 SCENARIOS = ["td - top of dam (ND standard)", "sd - sunny day"]
 EXE_FILTER = "All files (*)"     # the LISFLOOD-FP binary has no extension on macOS / Linux
@@ -497,7 +497,7 @@ class RunBreachSim(UnitAlgorithm):
         P(QgsProcessingParameterEnum("TSRC", "Terrain for larger clips", TERRAIN, defaultValue=1))
         P(QgsProcessingParameterFile("LOCAL", "Local DEM folder (if selected above)",
                                      behavior=FILE_FOLDER, optional=True))
-        P(QgsProcessingParameterEnum("ENGINE", "Flood engine", ENGINES, defaultValue=0))
+        P(QgsProcessingParameterEnum("ENGINE", "Flood engine", ENGINES, defaultValue=4))
         P(QgsProcessingParameterString("EXE", "LISFLOOD-FP executable (LISFLOOD engines only)",
                                      optional=True))
         P(QgsProcessingParameterEnum("SCEN", "Scenario", SCENARIOS, defaultValue=0))
