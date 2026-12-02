@@ -829,13 +829,14 @@ class RunBreachSim(UnitAlgorithm):
                 else:
                     log_q.put(m)
 
-            def on_progress(sim_s, sim_max_s):
+            def on_progress(sim_s, sim_max_s, _dam=dam_id):
                 with prog_lock:
-                    prog["sim"] = float(sim_s or 0.0)
                     prog["cap"] = float(sim_max_s or prog["cap"] or 1.0)
-                    done_n, sim, cap = prog["done"], prog["sim"], prog["cap"] or 1.0
+                    cap = prog["cap"] or 1.0
+                    prog["live"][_dam] = min(1.0, max(0.0, float(sim_s or 0.0) / cap))
+                    done_n, live = prog["done"], dict(prog["live"])
                 if workers <= 1:
-                    feedback.setProgress(min(100.0, 100.0 * (done_n + min(1.0, sim / cap)) / total))
+                    feedback.setProgress(_bar(done_n, live, cap))
 
             def load_dem(center, half, c):
                 return loader.load(dam_id, center, half, c, rec["_streams"], rec["_protect"], rec["_roads"],
@@ -891,7 +892,12 @@ class RunBreachSim(UnitAlgorithm):
         import threading
         log_q = queue.Queue()
         prog_lock = threading.Lock()
-        prog = {"sim": 0.0, "cap": float(opts.get("sim_max_s") or 1.0), "done": 0}
+        prog = {"cap": float(opts.get("sim_max_s") or 1.0), "done": 0, "live": {}}
+
+        def _bar(done_n, live, cap):
+            cap = cap or 1.0
+            frac = done_n + sum(min(1.0, v) for v in live.values())
+            return min(100.0, 100.0 * frac / total)
 
         def tick():
             while True:
@@ -901,15 +907,16 @@ class RunBreachSim(UnitAlgorithm):
                     break
                 feedback.pushInfo(msg)
             with prog_lock:
-                done_n, sim, cap = prog["done"], prog["sim"], prog["cap"] or 1.0
-            feedback.setProgress(min(100.0, 100.0 * (done_n + min(1.0, sim / cap)) / total))
+                done_n, live, cap = prog["done"], dict(prog["live"]), prog["cap"] or 1.0
+            feedback.setProgress(_bar(done_n, live, cap))
 
         def on_done(rec, r):
             done[0] += 1
             with prog_lock:
                 prog["done"] = done[0]
-                prog["sim"] = 0.0
-            feedback.setProgress(100.0 * done[0] / total)
+                prog["live"].pop(rec["dam_id"], None)
+                done_n, live, cap = prog["done"], dict(prog["live"]), prog["cap"] or 1.0
+            feedback.setProgress(_bar(done_n, live, cap))
             f = feats[rec["dam_id"]]
             a = cm.blank_attrs(fields, f)
             st = r.get("status", "FAILED")

@@ -28,11 +28,14 @@ for cls in prov.ALGORITHMS:
     if getattr(cls, "_nd_step", None):
         names.append(inst.displayName())
 ordered = [n for n in names if n[:2].isdigit()]
-assert sorted(n[:2] for n in ordered) == ["{:02d}".format(i) for i in range(len(ordered))]
 by_name = sorted(ordered)
 assert by_name[0].startswith("00 ") and "0 - Build" in by_name[0]
 assert any(n.startswith("07 ") and "7 - Run breach" in n for n in by_name), by_name
-assert any("7b - Detailed" in n and n.startswith("08 ") for n in by_name), by_name
+assert any(n.startswith("07b ") and "7b - Detailed" in n for n in by_name), by_name
+assert any(n.startswith("08 ") and "8 - " in n for n in by_name), by_name
+# text sort of the step-id prefix is run order: 07, then 07b, then 08
+seven = [n for n in by_name if n.startswith("07")]
+assert [n.startswith("07b ") for n in seven] == [False, True], seven
 
 line = rn.attempt_line("D1", 2, 8, 3000.0, 3600.0)
 assert line.startswith("D1: attempt 2 of 8, clip 3000 m") and "simulated 1.0 h" in line, line

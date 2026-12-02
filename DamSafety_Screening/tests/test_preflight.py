@@ -52,6 +52,9 @@ t = by_title(checks)
 assert t["Work folder"]["status"] == pf.OK and t["Disk space"]["status"] in (pf.OK, pf.WARN)
 assert t["USGS 3DEP service"]["status"] == pf.OK and net.calls == 1
 assert t["ND DWR dams"]["status"] == pf.FAIL and "Override inputs" in t["ND DWR dams"]["fix"]
+assert "step 0" in t["ND DWR dams"]["fix"] and "does not bring those" in t["ND DWR dams"]["fix"]
+assert "DWR dams and dam lines" not in t["Roads"]["fix"]
+assert "Download offline layers for this county" in t["Roads"]["fix"]
 assert t["Flood engine"]["detail"].startswith("built-in") and t["Settings file"]["status"] == pf.OK
 assert not pf.ready(checks) and pf.summary(checks).startswith("not ready: ND DWR dams")
 assert "Prepare the dams" in t["Steps that would run"]["detail"] and "1 -" not in t["Steps that would run"]["detail"]

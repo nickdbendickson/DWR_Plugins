@@ -28,19 +28,21 @@ def settings_aware(cls, step=None, hidden=False):
     'Screening steps' or 'Advanced' toolbox group; `hidden` takes it out of the toolbox list
     (FlagHideFromToolbox; still runnable from the window, models and qgis_process).
 
-    0.71.0: the toolbox sorts names as text, so '10' came before '2'. A two-digit run-order
-    prefix makes that text sort match step order (0, 1, ... 7, 7b, 8, ...). The algorithm
-    id is unchanged."""
+    0.71.0: the toolbox sorts names as text, so '10' came before '2'. A step-id prefix
+    (07, 07b, 08) makes that text sort match step order. The algorithm id is unchanged."""
     wrapped = T.settings_aware(cls, PLUGIN, SG.family, SG.group_for(step) if step else None, step,
                                hidden=hidden)
     if not step:
         return wrapped
     from ..core import workflow as wf
     try:
-        rank = wf.RUN_ORDER.index(step)
+        wf.RUN_ORDER.index(step)
     except ValueError:
         return wrapped
-    prefix = "{:02d} ".format(rank)
+    # The prefix is the step id (07, 07b, 08), not the position in the list. "07 " sorts before
+    # "07b " (a space before a letter) and "07b " sorts before "08 ".
+    text = str(step)
+    prefix = "{:02d}b ".format(int(text[:-1])) if text.endswith("b") else "{:02d} ".format(int(text))
 
     def displayName(self):
         base = cls.displayName(self)

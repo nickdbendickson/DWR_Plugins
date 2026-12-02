@@ -227,7 +227,9 @@ def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None
                 raise Cancelled("cancelled")
             log(attempt_line(case["dam_id"], attempt, o["max_attempts"], radius, sim_s))
             if progress:
-                progress(0.0 if sim_s is None else float(sim_s), float(o["sim_max_s"] or 0.0))
+                # This attempt has not run yet. sim_s here is the clock about to be simulated
+                # (or None), not time already completed.
+                progress(0.0, float(o["sim_max_s"] or 0.0))
             dem, gt = load_dem(case["breach_xy"], radius, cell)
             valid0 = dem > NODATA + 1
             nvalid = int(valid0.sum()) * cell * cell
@@ -317,7 +319,19 @@ def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None
                             eng.set_reservoir(rset["reservoir"], case["start_elev"], rset["bed"])
                             eng.set_breach(rset["breach"], case["invert"], 0.0, case["tf_s"])
                     remaining = o["timeout_s"] - (time.time() - t_start)
-                    out = eng.run(sim_s, max_wall_s=max(remaining, 1.0), cancel=cancel)
+
+                    def _clock(frac, _end=float(sim_s), _cap=float(o["sim_max_s"] or 0.0)):
+                        # fv_engine calls this with the fraction of this solve already run.
+                        # A progress error must not fail the flood.
+                        if not progress:
+                            return
+                        try:
+                            progress(max(0.0, float(frac)) * _end, _cap)
+                        except Exception:                        # noqa
+                            pass
+
+                    out = eng.run(sim_s, max_wall_s=max(remaining, 1.0), cancel=cancel,
+                                  progress=_clock)
                     out["dv_kind"] = "exact (every time step)"
                     if rset and not isinstance(rset, str):     # report the downstream flood only
                         keep = ~out["initial_wet"]
@@ -328,10 +342,11 @@ def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None
                 depth, arrive = out["depth"], out["arrive_h"]
                 if dm.still_growing(np.where(arrive == NODATA, 0.0, arrive), depth, sim_s) \
                         and sim_s < o["sim_max_s"]:
+                    finished = float(sim_s)
                     sim_s = min(sim_s * 1.5, o["sim_max_s"])
                     log(f"{case['dam_id']}: flood still spreading, extending run to {sim_s / 3600:.1f} h")
                     if progress:
-                        progress(float(sim_s), float(o["sim_max_s"] or 0.0))
+                        progress(finished, float(o["sim_max_s"] or 0.0))
                     continue
                 break
 
