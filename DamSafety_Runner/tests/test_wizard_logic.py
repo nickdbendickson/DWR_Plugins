@@ -583,9 +583,12 @@ def wizard_estimate_session_uses_the_tools_own_setup():
         class Raster(object):
             def crs(self):
                 return fake_qgis.QgsCoordinateReferenceSystem("EPSG:26914")
+        # engine=0: an explicit LISFLOOD-FP choice must preview with the executable this
+        # test planted. The wizard's own default is Boann (FLOOD_ENGINE 1), which does not
+        # use that path; that case is asserted on the next plan.
         params = wl.build_rundam_params(valid_answers(
             dam={"DAM_ID": "W1", "HEIGHT_FT": 25.0, "STORAGE_ACFT": 20.0, "TOP_FT": 1850.0,
-                 "AREA_AC": 4.0}, cell_m=20.0))
+                 "AREA_AC": 4.0}, cell_m=20.0, engine=0))
         params["DEM"] = Raster()
         params["DAM_POINT"] = fake_qgis.QgsPointXY(0, 0)
         params["LISFLOOD_EXE"] = exe
@@ -593,6 +596,17 @@ def wizard_estimate_session_uses_the_tools_own_setup():
         plan, ctx = mod.EstimateSession._plan(params)
         assert plan["breach_occurs"] and plan["cell_m"] == 20.0 and plan["cells"] > 1000
         assert plan["size_mi"][0] < 2.0 and ctx["exe"] == exe
+        boann = wl.build_rundam_params(valid_answers(
+            dam={"DAM_ID": "W1", "HEIGHT_FT": 25.0, "STORAGE_ACFT": 20.0, "TOP_FT": 1850.0,
+                 "AREA_AC": 4.0}, cell_m=20.0))
+        boann["DEM"] = Raster()
+        boann["DAM_POINT"] = fake_qgis.QgsPointXY(0, 0)
+        boann["LISFLOOD_EXE"] = exe
+        boann["LENGTH_MI"], boann["HALF_WIDTH_MI"] = 1.0, 0.3
+        bplan, bctx = mod.EstimateSession._plan(boann)
+        from nd_breach_runner.core import lisflood as lfmod
+        assert bplan["breach_occurs"] and bplan["size_mi"][0] < 2.0
+        assert bctx["exe"] != exe and lfmod.is_gpu(bctx["exe"])
         # and through the cache: the rate comes from lisflood.calibrate (patched here)
         keep_rate = mod.EstimateSession._rate
         mod.EstimateSession._rate = staticmethod(lambda c: 5.0e7)
