@@ -385,21 +385,26 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free, fric2d=True):
     v = np.where(hf_x > H_DRY, qy_avg / hf_s, 0.0)
     fr = np.hypot(u, v) / np.sqrt(G * hf_s)
     beta = np.clip((fr - FR_LOW) / (FR_HIGH - FR_LOW), 0.0, 1.0)
-
-    uq = u * qx_c
-    uq_pad = np.pad(uq, ((0, 0), (1, 1)))
-    ax = np.where(u >= 0.0,
-                  (uq_pad[:, 1:-1] - uq_pad[:, :-2]) / dx,
-                  (uq_pad[:, 2:] - uq_pad[:, 1:-1]) / dx)
-    tqx = v * qx_c
-    tqx_n = np.vstack((np.zeros((1, tqx.shape[1])), tqx[:-1]))
-    tqx_s = np.vstack((tqx[1:], np.zeros((1, tqx.shape[1]))))
-    ax = ax + np.where(v >= 0.0, (tqx - tqx_n) / dy, (tqx_s - tqx) / dy)
-    ax = np.where(beta > 0.0, ax, 0.0)
-    # Own share of the upwind derivative is implicit. θ stays at 0.7 so the
-    # de Almeida stabilizer is not removed as Fr rises.
-    c_face = np.where(beta > 0.0, beta * (np.abs(u) / dx + np.abs(v) / dy), 0.0)
-    adv = beta * ax - c_face * qx_c
+    # Most valley faces are below the Froude ramp, where this term is multiplied by
+    # zero. Building it there does not change the discharge.
+    if np.any(beta > 0.0):
+        uq = u * qx_c
+        uq_pad = np.pad(uq, ((0, 0), (1, 1)))
+        ax = np.where(u >= 0.0,
+                      (uq_pad[:, 1:-1] - uq_pad[:, :-2]) / dx,
+                      (uq_pad[:, 2:] - uq_pad[:, 1:-1]) / dx)
+        tqx = v * qx_c
+        tqx_n = np.vstack((np.zeros((1, tqx.shape[1])), tqx[:-1]))
+        tqx_s = np.vstack((tqx[1:], np.zeros((1, tqx.shape[1]))))
+        ax = ax + np.where(v >= 0.0, (tqx - tqx_n) / dy, (tqx_s - tqx) / dy)
+        ax = np.where(beta > 0.0, ax, 0.0)
+        # Own share of the upwind derivative is implicit. θ stays at 0.7 so the
+        # de Almeida stabilizer is not removed as Fr rises.
+        c_face = np.where(beta > 0.0, beta * (np.abs(u) / dx + np.abs(v) / dy), 0.0)
+        adv = beta * ax - c_face * qx_c
+    else:
+        c_face = np.zeros_like(qx_c)
+        adv = c_face
 
     if qx_c.shape[1] > 0:
         q_w = _open_neighbour(qx[:, :-2], qx_c, (slice(None), 0))
@@ -427,19 +432,22 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free, fric2d=True):
     u = np.where(hf_y > H_DRY, qx_avg / hf_s, 0.0)
     fr = np.hypot(u, v) / np.sqrt(G * hf_s)
     beta = np.clip((fr - FR_LOW) / (FR_HIGH - FR_LOW), 0.0, 1.0)
-
-    vq = v * qy_c
-    vq_pad = np.pad(vq, ((1, 1), (0, 0)))
-    ay = np.where(v >= 0.0,
-                  (vq_pad[1:-1, :] - vq_pad[:-2, :]) / dy,
-                  (vq_pad[2:, :] - vq_pad[1:-1, :]) / dy)
-    tqy = u * qy_c
-    tqy_w = np.hstack((np.zeros((tqy.shape[0], 1)), tqy[:, :-1]))
-    tqy_e = np.hstack((tqy[:, 1:], np.zeros((tqy.shape[0], 1))))
-    ay = ay + np.where(u >= 0.0, (tqy - tqy_w) / dx, (tqy_e - tqy) / dx)
-    ay = np.where(beta > 0.0, ay, 0.0)
-    c_face = np.where(beta > 0.0, beta * (np.abs(v) / dy + np.abs(u) / dx), 0.0)
-    adv = beta * ay - c_face * qy_c
+    if np.any(beta > 0.0):
+        vq = v * qy_c
+        vq_pad = np.pad(vq, ((1, 1), (0, 0)))
+        ay = np.where(v >= 0.0,
+                      (vq_pad[1:-1, :] - vq_pad[:-2, :]) / dy,
+                      (vq_pad[2:, :] - vq_pad[1:-1, :]) / dy)
+        tqy = u * qy_c
+        tqy_w = np.hstack((np.zeros((tqy.shape[0], 1)), tqy[:, :-1]))
+        tqy_e = np.hstack((tqy[:, 1:], np.zeros((tqy.shape[0], 1))))
+        ay = ay + np.where(u >= 0.0, (tqy - tqy_w) / dx, (tqy_e - tqy) / dx)
+        ay = np.where(beta > 0.0, ay, 0.0)
+        c_face = np.where(beta > 0.0, beta * (np.abs(v) / dy + np.abs(u) / dx), 0.0)
+        adv = beta * ay - c_face * qy_c
+    else:
+        c_face = np.zeros_like(qy_c)
+        adv = c_face
 
     if qy_c.shape[0] > 0:
         q_n = _open_neighbour(qy[:-2, :], qy_c, (0, slice(None)))
