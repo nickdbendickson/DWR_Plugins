@@ -207,6 +207,46 @@ def dpc_when_the_check_runs_precedence_rows():
 
 
 @test
+def dpc_warn_reports_the_offset_when_geometry_is_supplied():
+    """D47 (2026-12-02): move mode still does not replace a supplied dam line, crest,
+    breach, inflow or top of dam. Warn mode runs the check and reports the offset,
+    and it does not move the point or replace the line."""
+    line = [(0.0, -40.0), (0.0, 40.0)]
+    assert dpc.should_check(_dam(crest_line_xy=list(line)), _st(), None, 1.0)[1] == \
+        "dam line given"
+    assert dpc.should_check(_dam(crest_line_xy=list(line)), _st(dam_point_check="warn"),
+                            None, 1.0) == (True, None)
+    st2 = _st(dam_point_check="warn")
+    st2.midcrest_line = [(0, 0), (1, 1)]
+    assert dpc.should_check(_dam(), st2, None, 1.0) == (True, None)
+    st3 = _st(dam_point_check="warn")
+    st3.breach_xy = (0.0, 0.0)
+    assert dpc.should_check(_dam(), st3, None, 1.0) == (True, None)
+    assert dpc.should_check(_dam(), _st(dam_point_check="warn"), (5.0, 5.0), 1.0) == (True, None)
+    assert dpc.should_check(_dam(top_of_dam_ft=1640.0), _st(dam_point_check="warn"),
+                            None, 1.0) == (True, None)
+    # a check that cannot run still skips, in warn mode too
+    assert dpc.should_check(_dam(crest_line_xy=list(line)), st2, None, 10.0)[1].startswith(
+        "DEM coarser than 5 m")
+    assert dpc.should_check(_dam(dam_height_ft=0.0, crest_line_xy=list(line)),
+                            _st(dam_point_check="warn"), None, 1.0)[1] == "no dam height"
+    # the pond point that move mode relocates: with a dam line and warn, it stays, and the
+    # offset is in the record
+    dpc.cache_clear()
+    rep, warnings, logs = {}, [], []
+    dam = _dam(crest_line_xy=list(line))
+    xy = workflow._dam_point_check(dam, _st(dam_point_check="warn"), (-120.0, 0.0), None,
+                                   S.DamTerrain(S.enclosed), 20.0, rep, warnings, logs.append)
+    assert xy == (-120.0, 0.0)
+    assert list(dam.crest_line_xy) == line
+    pc = rep["dam_point_check"]
+    assert pc["outcome"] not in ("skipped", "moved"), pc
+    dist = (pc.get("embankment") or {}).get("distance_m")
+    assert dist is not None and dist > 50, pc
+    assert not any(str(w).startswith(dpc.MOVED_PREFIX) for w in warnings)
+
+
+@test
 def dpc_dem_cell_unknown_is_skipped_in_the_run():
     from nd_breach_runner.tests.synthetic import SyntheticTerrain
     rep, w, logs = {}, [], []
