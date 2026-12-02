@@ -6,8 +6,8 @@
  * tests that still expect strings exactly what they had, and no threshold or wording moved.
  *
  *   code      where it is raised                         severity
- *   W-D1      engine.ts datum rules (DEM tie, VERTCON,   warn (stop when the crest could not be tied: the screen is
- *             local band, streambed replaced)            held at Review)
+ *   W-D1      engine.ts datum rules (DEM tie, VERTCON,   warn (stop when the crest could not be tied, or is over 5 ft
+ *             local band, streambed replaced)            from the DEM crest unconfirmed: the screen is held at Review)
  *   W-V1      engine.ts bounded() (an input outside the  warn (clamped to the desk range) / info (a missing input
  *             desk range) and inundation.ts volumeCheck  replaced by the placeholder, the volume band)
  *   W-R1      reach.ts / inundation.ts: the routed       warn

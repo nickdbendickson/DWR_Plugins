@@ -11,8 +11,8 @@ import { CREST_VERSION } from "./version.ts";
  * downstream direction (aoi.ts downstreamDirection: the dam segment nearest the breach, away from the reservoir), each
  * with a half-width halfM and a depth. This module draws exactly that strip: the wet stations (depth >= WET_FT),
  * offset ±halfM perpendicular to the same straight centreline, in the same local metres around the breach location
- * the engine's AOI clip uses, then back to WGS 84. When a drawn area (AOI) is applied, the strip is clipped to it (and
- * cut where the valley enters it, when the breach is outside), so it never extends past the drawn area limit.
+ * the engine's AOI clip uses, then back to WGS 84. When a downstream area (AOI) is applied, the strip is clipped to it (and
+ * cut where the valley enters it, when the breach is outside), so it never extends past the downstream area limit.
  *
  * It is a screening picture of a schematic valley, not a mapped flood extent: the real valley bends, the strip does not.
  */
@@ -230,19 +230,19 @@ export function floodStrip(dam: DamRecord, result: Analysis): FloodStripResult {
   if (aoi) {
     const shape = readAoi(dam.geometry?.aoi, loc);
     if (!shape.ok)
-      return { strip: null, reason: "No flood strip: the drawn area could not be read." };
+      return { strip: null, reason: "No flood strip: the downstream area could not be read." };
     if (aoi.reachBasis !== "downstream" || aoi.areaBasis !== "clipped") {
       return {
         strip: null,
         reason:
-          "No flood strip: the downstream direction is unknown, so the strip cannot be placed in the drawn area.",
+          "No flood strip: the downstream direction is unknown, so the strip cannot be placed in the downstream area.",
       };
     }
     if (flood.acres <= 0 || aoi.farKm <= aoi.nearKm) {
       return {
         strip: null,
         reason:
-          "No flood strip: the drawn area does not reach the wet valley downstream of the breach.",
+          "No flood strip: the downstream area does not reach the wet valley downstream of the breach.",
       };
     }
     parts = shape.parts;
@@ -324,7 +324,7 @@ export function floodStrip(dam: DamRecord, result: Analysis): FloodStripResult {
   if (features.length === 0)
     return {
       strip: null,
-      reason: "No flood strip: none of the wet strip lies inside the drawn area.",
+      reason: "No flood strip: none of the wet strip lies inside the downstream area.",
     };
 
   return {
@@ -379,7 +379,7 @@ export function exportFloodStripKml(strip: FloodStrip, extra: string[] = [], pla
     `Dam ${p.dam_id} (${p.dam_name}). Crest ${p.crest_navd88_ft.toFixed(2)} ft NAVD88. Peak ${p.peak_cfs.toLocaleString("en-US")} cfs.`,
     p.title
       ? `Terrain outline: ${p.strip_area_ac.toFixed(1)} ac (engine wet area ${p.engine_wet_area_ac.toFixed(1)} ac), desk max depth ${p.max_depth_ft.toFixed(2)} ft.`
-      : `Schematic desk valley: max depth ${p.max_depth_ft.toFixed(2)} ft, wet strip ${p.wet_reach_km.toFixed(2)} km, ${p.strip_area_ac.toFixed(1)} ac${p.clipped_to_aoi ? ", clipped to the drawn area" : ""}.`,
+      : `Schematic desk valley: max depth ${p.max_depth_ft.toFixed(2)} ft, wet strip ${p.wet_reach_km.toFixed(2)} km, ${p.strip_area_ac.toFixed(1)} ac${p.clipped_to_aoi ? ", clipped to the downstream area" : ""}.`,
     p.direction,
     `Engine: ${p.engine_version}. Written by Crest ${p.crest_version}.`,
     ...extra,

@@ -51,10 +51,13 @@ function buildInfoPlugin(): Plugin {
 /** build-info JSON: the repo files (not node_modules) that went into the bundle, with their hashes. */
 function buildInfo(moduleIds: Iterable<string>, builtBy = "npm run build:desktop"): string {
   const sources: Record<string, string> = {};
+  // Module ids use forward slashes on Windows too ("C:/...") while ROOT has backslashes: compare with "/" only, or a
+  // Windows build lists no sources at all (the same fix as DamIT Desk, 2026-12-01).
+  const root = ROOT.split("\\").join("/");
   for (const id of moduleIds) {
-    const file = id.split("?")[0];
-    if (!file.startsWith(ROOT) || file.includes("/node_modules/") || file.includes("\0")) continue;
-    const rel = relative(ROOT, file).split("\\").join("/");
+    const file = id.split("?")[0].split("\\").join("/");
+    if (!file.startsWith(root) || file.includes("/node_modules/") || file.includes("\0")) continue;
+    const rel = relative(root, file).split("\\").join("/");
     sources[rel] = sha256(file);
   }
   const sorted = Object.fromEntries(Object.entries(sources).sort(([a], [b]) => a.localeCompare(b)));

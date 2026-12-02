@@ -115,11 +115,11 @@ function assertInside(strip: FloodStrip, aoi: GeoJSONFeature) {
       for (const q of local(r))
         assert.ok(
           inPoly(a, q[0], q[1]) || distToRings(a, q) < 0.05,
-          `vertex outside the drawn area by ${distToRings(a, q)} m`,
+          `vertex outside the downstream area by ${distToRings(a, q)} m`,
         );
 }
 
-describe("flood strip on the ND00199 sample (no drawn area)", () => {
+describe("flood strip on the ND00199 sample (no downstream area)", () => {
   const result = analyze(ND);
   const s = floodStrip(ND, result);
   const strip = s.strip!;
@@ -181,7 +181,7 @@ describe("flood strip on the ND00199 sample (no drawn area)", () => {
   });
 });
 
-describe("flood strip with a drawn area on ND00199", () => {
+describe("flood strip with a downstream area on ND00199", () => {
   it("a corridor narrower than the strip and shorter than the reach: clipped, inside it, ratio reported", (t) => {
     const aoi = corridor(-0.05, 6, 0.4, 3);
     const d = withAoi(aoi);
@@ -201,7 +201,7 @@ describe("flood strip with a drawn area on ND00199", () => {
     assert.ok(ratio > 0.95 && ratio < 1.05, `ratio ${ratio}`);
   });
 
-  it("breach outside the drawn area: the strip starts where the valley enters it", (t) => {
+  it("breach outside the downstream area: the strip starts where the valley enters it", (t) => {
     const aoi = corridor(1.5, 5, 2);
     const d = withAoi(aoi);
     const r = analyze(d);
@@ -220,7 +220,7 @@ describe("flood strip with a drawn area on ND00199", () => {
   });
 
   // A hole across the centreline ends the engine's reach there (first exit along the axis), so this one sits to the side.
-  it("a hole in the drawn area is cut out of the strip", (t) => {
+  it("a hole in the downstream area is cut out of the strip", (t) => {
     const b = Math.atan2(U[0], U[1]);
     const u = [Math.sin(b), Math.cos(b)];
     const v = [u[1], -u[0]];
@@ -279,7 +279,7 @@ describe("flood strip with a drawn area on ND00199", () => {
   });
 });
 
-describe("no strip: no geometry, nothing wet, or nothing inside the drawn area", () => {
+describe("no strip: no geometry, nothing wet, or nothing inside the downstream area", () => {
   it("no breach location", () => {
     const d: DamRecord = { ...ND, lat: undefined, lon: undefined, geometry: undefined };
     const s = floodStrip(d, analyze(d));
@@ -302,7 +302,7 @@ describe("no strip: no geometry, nothing wet, or nothing inside the drawn area",
     assert.equal(s.strip, null);
     assert.match(s.reason!, /under 0\.1 ft/);
   });
-  it("a drawn area upstream of the dam", () => {
+  it("a downstream area upstream of the dam", () => {
     const d = withAoi(corridor(-5, -1, 1));
     const s = floodStrip(d, analyze(d));
     assert.equal(s.strip, null);

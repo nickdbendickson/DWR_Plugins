@@ -17,7 +17,7 @@ import { warning, type Warning } from "./warnings.ts";
  * depth. This lays that depth on real ground:
  *
  *  1. 3DEP DEM (about 10 m, metres NAVD88) over a box around the strip centreline, each side
- *     min(max(3 × halfM, 300 m), 2000 m) wide plus a 500 m margin for the trace, clipped to the drawn area when one
+ *     min(max(3 × halfM, 300 m), 2000 m) wide plus a 500 m margin for the trace, clipped to the downstream area when one
  *     is applied. Requested with adjustAspectRatio=false, so the grid covers exactly that box.
  *  2. Drainage on that DEM: a priority-flood (with a tiny epsilon) from the domain's edges fills pits and ponds to
  *     their spill level and gives every cell a downhill receiver. The channel is the drainage path followed from
@@ -28,7 +28,7 @@ import { warning, type Warning } from "./warnings.ts";
  *     downstream (the farthest distance reached so far along the channel; linear between stations).
  *  4. Wet cells: ground below the surface of the channel cell they connect to (4-neighbour spread from the channel)
  *     by at least 0.1 ft, up to min(max(3 × halfM, 300 m), 2000 m) from the channel, inside the DEM box (the
- *     corridor around the strip's centreline) and the drawn area. Wet patches under 20 cells are dropped and dry
+ *     corridor around the strip's centreline) and the downstream area. Wet patches under 20 cells are dropped and dry
  *     holes under 20 cells filled; one 3 × 3 mode filter on the depth bands.
  *  5. Cell edges traced to polygons per depth band, collinear points removed, rings of 4 cells or fewer dropped, one
  *     Chaikin smoothing pass.
@@ -570,7 +570,7 @@ export type ReachStop =
   | "round-cap"
   /** Growing the terrain again would coarsen its cells past the limit: incomplete downstream. */
   | "dem-limit"
-  /** The terrain could not grow (the drawn area clips it): incomplete downstream. */
+  /** The terrain could not grow (the downstream area clips it): incomplete downstream. */
   | "no-growth"
   /** The routed flood could not be rebuilt on the grown terrain; the previous round's layer is kept: incomplete. */
   | "trace-failed"
@@ -697,7 +697,7 @@ function interp(st: OutlineInputs["st"], x: number, key: "h" | "d"): number {
 }
 
 /**
- * DEM box and size: the corridor's extent (clipped to the drawn area's), at OUTLINE_CELL_M, or coarser when the box
+ * DEM box and size: the corridor's extent (clipped to the downstream area's), at OUTLINE_CELL_M, or coarser when the box
  * would hold more than maxPx² cells. With `shorten`, a box past the budget is cut short down the corridor instead
  * (the stations beyond where it fits at cellM are left out, at least the first two kept): the demand-driven reach
  * (reach.ts) grows it again along the channel itself, so the flood keeps the fine cell where it actually runs.
@@ -1559,7 +1559,7 @@ async function buildOutlineImpl(
   let missing = 0;
   for (let k = 0; k < N; k++) if (!valid(k)) missing++;
 
-  // Along (a) the centreline per cell, and the domain: valid ground, inside the drawn area, below the breach.
+  // Along (a) the centreline per cell, and the domain: valid ground, inside the downstream area, below the breach.
   const inAoi = aoiMask(g, inp, cellX, cellY);
   const along = new Float32Array(N);
   const dom = new Uint8Array(N);
@@ -1870,7 +1870,7 @@ async function buildOutlineImpl(
     for (let s = 1; s < dryC.sizes.length; s++) if (dryC.sizes[s] < MIN_CELLS && !dryC.border[s]) filledHoles++;
     // Fill a small interior dry pocket only where the cell is in the domain and has valid terrain. Without the
     // dom/valid guard the cleanup would wet a tiny NODATA hole or an out-of-AOI pocket, pushing the outline past
-    // the drawn area and over missing terrain — contradicting its own clipped_to_aoi provenance.
+    // the downstream area and over missing terrain — contradicting its own clipped_to_aoi provenance.
     for (let k = 0; k < N; k++)
       if (depth[k] < 0 && dom[k] && valid(k) && dryC.sizes[dryC.lab[k]] < MIN_CELLS && !dryC.border[dryC.lab[k]]) depth[k] = WET_M;
     await breathe(N);
