@@ -3116,6 +3116,11 @@ def _collect_facilities(run, clip, ext4326, got):
         elif not cfg.get("subject_dam_nid"):
             run.log(">>> The dam being classified was not found by name in the dam inventory "
                     "- enter its NID ID so it is not listed as a dam in series")
+        dismissed = FAC.read_dismissed_dams(cfg.get("dam_folder") or "")
+        if dismissed:
+            n = FAC.mark_dismissed_dams(dams, dismissed)
+            run.log(">>> {} dam(s) dismissed in the desk dam-in-series review - not counted "
+                    "(5.3(c))".format(n))
     user = cfg.get("lifeline_layer")
     if user is not None:
         lifelines += FAC.read_lifelines(user, "layer '{}'".format(user.name()), None, acrs,

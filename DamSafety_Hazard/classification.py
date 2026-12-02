@@ -443,6 +443,18 @@ def facility_criteria(nd, res, cfg, total=False):
                               "out (ADT >= {:,}: {}): {}".format(
                                   len(cross), ND_AADT_LOW_BELOW, len(busy),
                                   FAC.describe(cross, ev)))
+    # v2.x: a crossing the engineer confirmed washed out is a distinct state (the
+    # structure is gone, not merely overtopped) - its own judgment line. Still
+    # judgment only: no class change here (auto-raise is a separate gated feature).
+    washed = [r for r in cross if str(r.get("washed_out") or "").strip().lower() == "yes"]
+    if washed:
+        washed_busy = [r for r in washed if (r.get("adt") or 0) >= ND_AADT_LOW_BELOW]
+        nd["judgment"].append("{} bridge(s) / culvert(s) confirmed washed out in the "
+                              "engineer's review - the crossing is gone, not merely "
+                              "overtopped; confirm the loss of access and any life-safety "
+                              "effect (ADT >= {:,}: {}): {}".format(
+                                  len(washed), ND_AADT_LOW_BELOW, len(washed_busy),
+                                  FAC.describe(washed, ev)))
     if care:
         nd["judgment"].insert(at, "{} care facilit(ies) (nursing home / assisted living) "
                               "inundated - vulnerable occupants; confirm they are in the "

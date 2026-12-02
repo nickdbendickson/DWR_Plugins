@@ -2,6 +2,7 @@
 
     QT_QPA_PLATFORM=offscreen python3 DamSafety_Hazard/tests/test_heim_real.py
 """
+import json
 import os
 import sys
 import tempfile
@@ -137,6 +138,48 @@ def test_fa4_first_nid():
     assert dams[0]["subject"] and dams[1]["subject"] and not dams[2]["subject"]
 
 
+def test_fd1_mark_dismissed_dams():
+    # desk hookup: dismissed NIDs flag the matching, non-subject dams; the NID
+    # is matched on the desk's normalisation (punctuation / case stripped).
+    dams = [{"nid": "ND-00123", "name": "A"}, {"nid": "nd00123", "name": "A twin"},
+            {"nid": "ND00999", "name": "self", "subject": True},
+            {"nid": "ND00456", "name": "C"}]
+    FA.mark_subject_dam(dams, subject_nid="ND00999")   # mark the subject first
+    n = FA.mark_dismissed_dams(dams, {"ND00123", "ND00999"})
+    assert n == 2, n                                   # the two ND00123 records
+    assert dams[0].get("dismissed") and dams[1].get("dismissed")
+    assert not dams[2].get("dismissed")                # already the subject - never dismissed
+    assert not dams[3].get("dismissed")                # not in the dismissed set
+
+
+def test_fd2_read_dismissed_dams():
+    d = tempfile.mkdtemp()
+    os.makedirs(os.path.join(d, "reviews"))
+    with open(os.path.join(d, "reviews", "judgment_reviews.json"), "w", encoding="utf-8") as fh:
+        json.dump({"format": "damit-desk-judgment-reviews", "version": 1,
+                   "items": [{"kind": "dam", "key": "dam:ND00123", "nid": "ND-00123",
+                              "decision": "dismissed"},
+                             {"kind": "dam", "key": "dam:ND00456", "nid": "ND00456",
+                              "decision": "confirmed"},    # confirmed is a no-op
+                             {"kind": "rail", "nid": "RR1", "decision": "dismissed"}]}, fh)
+    assert FA.read_dismissed_dams(d) == {"ND00123"}
+    # missing file / folder -> empty set (safe fallback = current behaviour)
+    assert FA.read_dismissed_dams(os.path.join(d, "nope")) == set()
+    # malformed JSON -> empty set
+    bad = tempfile.mkdtemp()
+    os.makedirs(os.path.join(bad, "reviews"))
+    with open(os.path.join(bad, "reviews", "judgment_reviews.json"), "w", encoding="utf-8") as fh:
+        fh.write("{ this is not json")
+    assert FA.read_dismissed_dams(bad) == set()
+    # wrong format string -> empty set
+    bad2 = tempfile.mkdtemp()
+    os.makedirs(os.path.join(bad2, "reviews"))
+    with open(os.path.join(bad2, "reviews", "judgment_reviews.json"), "w", encoding="utf-8") as fh:
+        json.dump({"format": "something-else", "version": 1,
+                   "items": [{"kind": "dam", "nid": "ND1", "decision": "dismissed"}]}, fh)
+    assert FA.read_dismissed_dams(bad2) == set()
+
+
 def test_cl2_raised_wording():
     # positive margin = still below the line (raised to Judgment)
     structs = [{"habitable": "Yes", "dwelling_extra": False, "outcome": OUT_JUDGMENT,
@@ -171,6 +214,7 @@ def main():
              test_fp2_vrt_without_relative_attr_and_incomplete_flag,
              test_sc2_comparison_counts_outcome_not_stale_depth, test_sc3_fa2_notes,
              test_snapshot_has_cut_off, test_sc4_duplicate_baseline_note, test_fa4_first_nid,
+             test_fd1_mark_dismissed_dams, test_fd2_read_dismissed_dams,
              test_cl2_raised_wording, test_onepass_single_definition, test_sx6_sx7_claims]
     failed = 0
     for fn in tests:

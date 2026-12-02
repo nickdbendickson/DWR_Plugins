@@ -18,7 +18,9 @@ whether the flood overtops or fails the other dam); flooded lifelines make
 the dam at least ND Medium unless switched off.
 """
 
+import json
 import math
+import os
 import re
 
 import numpy as np
@@ -398,6 +400,57 @@ def mark_subject_dam(dams, subject_nid="", dam_name=""):
     return hit
 
 
+def _dismissed_nid_norm(nid):
+    """Normalise a dam NID ID exactly as the DamIT desk does
+    (judgment_review.nid_norm), so the two stores key on the same string."""
+    return re.sub(r"[^A-Z0-9]", "", (nid or "").upper())
+
+
+def read_dismissed_dams(dam_folder):
+    """The set of normalised NID IDs the DamIT desk marked 'dismissed' in the
+    dams-in-series review at <dam_folder>/reviews/judgment_reviews.json. A
+    missing, unreadable or wrong-format file gives an empty set - the safe
+    fallback that keeps the current behaviour (ndhazard decides dams in series
+    itself). Read-only."""
+    try:
+        path = os.path.join(dam_folder, "reviews", "judgment_reviews.json")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError, TypeError):
+        return set()
+    if not isinstance(data, dict) or data.get("format") != "damit-desk-judgment-reviews":
+        return set()
+    items = data.get("items")
+    if not isinstance(items, list):
+        return set()
+    out = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if item.get("kind") == "dam" and item.get("decision") == "dismissed":
+            nid = _dismissed_nid_norm(item.get("nid") or "")
+            if nid:
+                out.add(nid)
+    return out
+
+
+def mark_dismissed_dams(dams, dismissed_nids):
+    """Flag every dam record whose normalised NID is in `dismissed_nids` and
+    that is not already the subject of the run, so a dam the desk dismissed
+    drops out of the ND REG 5.3(c) dams-in-series count. Mirrors
+    mark_subject_dam (flag on the record, honoured by flooded()). Returns the
+    number flagged."""
+    n = 0
+    for d in dams:
+        if d.get("subject"):
+            continue
+        nid = _dismissed_nid_norm(d.get("nid") or "")
+        if nid and nid in dismissed_nids:
+            d["dismissed"] = True
+            n += 1
+    return n
+
+
 def mark_near_subject(records, crs, lat=None):
     """Lifelines within DAM_SEARCH_FT of the dam being classified (they may
     sit in the reservoir / at the dam itself): flagged for review."""
@@ -550,6 +603,8 @@ def flooded(records, ev, charged=None, kind=None, charged_only=True):
             continue
         if rec.get("subject"):
             continue
+        if rec.get("dismissed"):
+            continue
         if (ev.get(rec["id"]) or {}).get("depth") is None:
             continue
         if charged is not None and charged_only and not charged.get(rec["id"], (True,))[0]:
@@ -563,7 +618,8 @@ DAM_FIELDS = [("Dam_Name", FT_STRING), ("NID_ID", FT_STRING), ("Hazard_Potential
               ("Height_ft", FT_DOUBLE), ("Storage_acft", FT_DOUBLE), ("River", FT_STRING),
               ("EAP", FT_STRING), ("Flooded", FT_STRING), ("Max_Depth_ft", FT_DOUBLE),
               ("Arrival_hr", FT_DOUBLE), ("Base_Depth_ft", FT_DOUBLE), ("Charged", FT_STRING),
-              ("Note", FT_STRING), ("Basis", FT_STRING), ("Source", FT_STRING)]
+              ("Note", FT_STRING), ("Basis", FT_STRING), ("Source", FT_STRING),
+              ("Review_Decision", FT_STRING)]
 LIFELINE_FIELDS = [("Facility", FT_STRING), ("Category", FT_STRING), ("Lifeline", FT_STRING),
                    ("Detail", FT_STRING), ("Flooded", FT_STRING), ("Max_Depth_ft", FT_DOUBLE),
                    ("Arrival_hr", FT_DOUBLE), ("Base_Depth_ft", FT_DOUBLE),
@@ -579,7 +635,8 @@ CROSSING_FIELDS = [("Structure", FT_STRING), ("Category", FT_STRING),
                    ("Arrival_hr", FT_DOUBLE), ("Base_Depth_ft", FT_DOUBLE),
                    ("Charged", FT_STRING), ("Note", FT_STRING), ("Basis", FT_STRING),
                    ("Source", FT_STRING), ("Channel_Depth_1m_ft", FT_DOUBLE),
-                   ("Channel_Bed_ft", FT_DOUBLE), ("Channel_Basis", FT_STRING)]
+                   ("Channel_Bed_ft", FT_DOUBLE), ("Channel_Basis", FT_STRING),
+                   ("Washed_Out", FT_STRING)]
 
 
 def _round(v, n=2):
@@ -607,6 +664,8 @@ def facilities_layer(records, kind, ev, base_ev, charged, crs, name):
             note = "the dam being classified - not counted"
         elif ch is not None:
             note = ch[1]
+        if r.get("dismissed"):
+            note = (note + "; " if note else "") + "dismissed in the dam-in-series review"
         if r.get("near_subject"):
             note = (note + "; " if note else "") + \
                 "next to the dam being classified - may be in the reservoir; verify"
@@ -626,7 +685,8 @@ def facilities_layer(records, kind, ev, base_ev, charged, crs, name):
                              r.get("river") or NULL, r.get("eap") or NULL,
                              "Yes" if wet else "No", _round(e.get("depth")),
                              _round(e.get("arrival")), _round(b.get("depth")), charged_txt,
-                             note or NULL, r.get("basis") or NULL, r["source"]])
+                             note or NULL, r.get("basis") or NULL, r["source"],
+                             "dismissed" if r.get("dismissed") else NULL])
         elif kind == KIND_CROSSING:
             def _int(v):
                 return NULL if v in (None, "") else int(v)
@@ -639,7 +699,7 @@ def facilities_layer(records, kind, ev, base_ev, charged, crs, name):
                              _round(b.get("depth")), charged_txt, note or NULL,
                              r.get("basis") or NULL, r["source"],
                              _round(e.get("channel_depth")), _round(e.get("channel_bed")),
-                             e.get("channel_basis") or NULL])
+                             e.get("channel_basis") or NULL, r.get("washed_out") or NULL])
         else:
             f.setAttributes([r["name"], r["category"], "Yes" if r.get("lifeline") else "No",
                              r.get("detail") or NULL, "Yes" if wet else "No",
