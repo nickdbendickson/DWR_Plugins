@@ -3,4 +3,4 @@
 Bump it when anything in this folder changes what a run computes or what the command line accepts
 (minor for a new solver, option or output; patch for a fix; major when an existing result moves).
 """
-BOANN_VERSION = "8.2.2"   # 8.2.2: comments and a docstring example name the maintainer by handle (no code change). 8.2.1: kernels.metal restored (8.2.0 had left a stub, so nothing compiled). ACC keeps adaptive=convective=hybrid=0, so the face update is the 8.1.0 update. COA/COC/COH set those flags. NIT refuses to run until the subgrid tables exist.
+BOANN_VERSION = "8.2.3"   # 8.2.3: comments and a docstring example name the maintainer by handle (no code change). 8.2.2: COC/COH convective term is implicit upwind. The old (q - qup) form decayed a uniform discharge as q/(1+cx) and always used the lower-index neighbour. ACC still leaves the flag at 0.
