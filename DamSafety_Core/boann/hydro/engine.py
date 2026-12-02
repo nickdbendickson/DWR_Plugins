@@ -646,6 +646,10 @@ class Engine:
         p.theta, p.fric2d = d.theta, int(d.fric2d)
         p.src_cfl = int(d.source_cfl)
         p.advect = int(getattr(d, "advection", False))
+        # 0 unless run_par was entered through COA / COC / COH. Left 0, mf_face is the ACC update.
+        p.adaptive = int(getattr(d, "mf_adaptive", 0))
+        p.convective = int(getattr(d, "mf_convective", 0))
+        p.hybrid = int(getattr(d, "mf_hybrid", 0))
         p.inflow_lf_order = int(d.inflow_lf_order)
         p.rain = int(d.rain is not None)
         self.rain_area = float(d.valid.sum()) * d.dx * d.dx
@@ -716,14 +720,23 @@ class Engine:
         return out
 
 
-def run_par(par_path, progress=None, cancel=None, log=None, backend="auto"):
+def run_par(par_path, progress=None, cancel=None, log=None, backend="auto",
+            adaptive=0, convective=0, hybrid=0):
     """Run a .par file (paths in it are relative to its folder), the same call as
-    builtin_lisflood.run_par. backend: 'auto', 'metal' or 'cpu'. Returns a dict."""
+    builtin_lisflood.run_par. backend: 'auto', 'metal' or 'cpu'. Returns a dict.
+
+    adaptive / convective / hybrid are the COA / COC / COH face flags. All three stay 0
+    for an ACC call, and kernels.metal mf_face then takes the same path it did in 8.1.0.
+    """
     def say(msg):
         if log:
             log(msg)
 
     deck = Deck(par_path)
+    both = bool(hybrid)
+    deck.mf_adaptive = 1 if adaptive or both else 0
+    deck.mf_convective = 1 if convective or both else 0
+    deck.mf_hybrid = 1 if both else 0
     try:
         bk = be.make_backend(backend, log=say)
     except be.BackendError as e:
