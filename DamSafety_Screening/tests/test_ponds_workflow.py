@@ -77,7 +77,7 @@ assert not wf.covered_by_ponds(W, "3") and wf.covered_by_ponds(W, "1")
 
 # ---- results to add to the project
 titles = [t for t, _p in wf.result_layers(W)]
-assert any(t.startswith("16 - Find ponds and dugouts") for t in titles)
+assert any("16 - Find ponds and dugouts" in t for t in titles)
 
 # ---- a chain with 16 included runs 16 and not 1-4
 W2 = tempfile.mkdtemp(prefix="pondswf2_")

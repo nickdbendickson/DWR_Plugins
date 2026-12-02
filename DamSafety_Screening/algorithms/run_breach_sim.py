@@ -821,10 +821,26 @@ class RunBreachSim(UnitAlgorithm):
             else:
                 dem_cell = 1.0
 
-            logs = []                       # feedback is only touched on the main thread
+            logs = []                       # a parallel dam must not touch feedback itself
+            def note(m):
+                logs.append(m)
+                if workers <= 1:
+                    feedback.pushInfo(m)
+                else:
+                    log_q.put(m)
+
+            def on_progress(sim_s, sim_max_s, _dam=dam_id):
+                with prog_lock:
+                    prog["cap"] = float(sim_max_s or prog["cap"] or 1.0)
+                    cap = prog["cap"] or 1.0
+                    prog["live"][_dam] = min(1.0, max(0.0, float(sim_s or 0.0) / cap))
+                    done_n, live = prog["done"], dict(prog["live"])
+                if workers <= 1:
+                    feedback.setProgress(_bar(done_n, live, cap))
+
             def load_dem(center, half, c):
                 return loader.load(dam_id, center, half, c, rec["_streams"], rec["_protect"], rec["_roads"],
-                                   log=logs.append, cancel=feedback.isCanceled)
+                                   log=note, cancel=feedback.isCanceled)
 
             def load_man(gt, shape):
                 if nlcd_src is None:
@@ -839,12 +855,12 @@ class RunBreachSim(UnitAlgorithm):
                     raise RuntimeError("cached clips only; no 3DEP refill")
                 loader.load(case["dam_id"], case["breach_xy"], radius, cell,
                             case.get("_streams") or (), case.get("_protect") or (),
-                            case.get("_roads"), log=logs.append, cancel=feedback.isCanceled)
+                            case.get("_roads"), log=note, cancel=feedback.isCanceled)
             o = dict(opts, radius_m=r0, radius_max_m=rmax if tsrc != "cache" else r0, dem_cell=dem_cell,
                      bld_polys=rec.get("_bld"),
                      terrain_fetch=terrain_fetch if tsrc != "cache" else None)
-            r = rn.simulate(rec, load_dem, load_man, o, log=logs.append,
-                            cancel=feedback.isCanceled)
+            r = rn.simulate(rec, load_dem, load_man, o, log=note, cancel=feedback.isCanceled,
+                            progress=on_progress)
             r["log"] = logs
             if r.get("depth") is not None and r.get("gt") is not None:
                 for k, key in (("depth", "depth"), ("vel", "vel"), ("dv", "dv"), ("arrive", "arrive_h")):
@@ -872,12 +888,35 @@ class RunBreachSim(UnitAlgorithm):
         done = [0]
         counts = {"ok": 0, "cached": 0, "triage": 0, "noflood": 0, "excluded": 0, "flagged": 0, "FAILED": 0,
                   "cancelled": 0}
+        import queue
+        import threading
+        log_q = queue.Queue()
+        prog_lock = threading.Lock()
+        prog = {"cap": float(opts.get("sim_max_s") or 1.0), "done": 0, "live": {}}
+
+        def _bar(done_n, live, cap):
+            cap = cap or 1.0
+            frac = done_n + sum(min(1.0, v) for v in live.values())
+            return min(100.0, 100.0 * frac / total)
+
+        def tick():
+            while True:
+                try:
+                    msg = log_q.get_nowait()
+                except queue.Empty:
+                    break
+                feedback.pushInfo(msg)
+            with prog_lock:
+                done_n, live, cap = prog["done"], dict(prog["live"]), prog["cap"] or 1.0
+            feedback.setProgress(_bar(done_n, live, cap))
 
         def on_done(rec, r):
             done[0] += 1
-            feedback.setProgress(100.0 * done[0] / total)
-            for m in r.get("log") or []:
-                feedback.pushInfo(m)
+            with prog_lock:
+                prog["done"] = done[0]
+                prog["live"].pop(rec["dam_id"], None)
+                done_n, live, cap = prog["done"], dict(prog["live"]), prog["cap"] or 1.0
+            feedback.setProgress(_bar(done_n, live, cap))
             f = feats[rec["dam_id"]]
             a = cm.blank_attrs(fields, f)
             st = r.get("status", "FAILED")
@@ -940,7 +979,14 @@ class RunBreachSim(UnitAlgorithm):
             o = QgsFeature(fields); o.setGeometry(f.geometry()); o.setAttributes(a)
             sink.addFeature(o)
 
-        feedback.pushInfo(f"{len(cases)} dams, engine {engine}, {workers} at a time")
-        rn.run_batch(cases, worker, workers=workers, cancel=feedback.isCanceled, on_done=on_done)
+        reach_ft = rmax * 3.280839895
+        feedback.pushInfo(
+            "Step 7: each dam starts on its cached clip, or 1,500 m when it has none. "
+            "The clip can grow to {:.0f} ft ({:.1f} mi). Time limit {:.0f} min per dam. "
+            "A dam's lines are written while that dam runs.".format(
+                reach_ft, reach_ft / 5280.0, tmo / 60.0))
+        feedback.pushInfo("{} dams, engine {}, {} at a time".format(len(cases), engine, workers))
+        rn.run_batch(cases, worker, workers=workers, cancel=feedback.isCanceled, on_done=on_done,
+                     tick=tick)
         feedback.pushInfo("simulations: " + ", ".join(f"{k} {v}" for k, v in counts.items() if v))
         return {"OUT": dest}

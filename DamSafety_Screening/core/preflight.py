@@ -410,11 +410,16 @@ def run_checks(work, settings, steps=None, env=None, n_dams=None):
         eng = int(S.get("engine") or 0)
         if eng in LISFLOOD_ENGINES:
             exe = (S.get("exe") or "").strip()
-            if exe and os.path.isfile(exe):
-                out.append(check(OK, "LISFLOOD-FP", exe))
+            # The same search the flood uses (parameter, NDBREACH_LISFLOOD, then PATH). A check
+            # that only looked at the box used to fail a run that would have found the program.
+            from ..algorithms.run_breach_sim import _find_lisflood
+            found = _find_lisflood(exe, lambda _m: None)
+            if found and os.path.isfile(found):
+                out.append(check(OK, "LISFLOOD-FP", found))
             else:
                 out.append(check(FAIL, "LISFLOOD-FP", "executable not found: {}".format(exe or "(none)"),
-                                 "Give the LISFLOOD-FP executable, or choose the built-in engine."))
+                                 "Give the LISFLOOD-FP executable (the flood looks in that box, then "
+                                 "NDBREACH_LISFLOOD, then PATH), or choose the built-in engine."))
         elif eng == GPU_ENGINE:
             try:
                 from . import metalflood as _mf
@@ -446,12 +451,22 @@ def run_checks(work, settings, steps=None, env=None, n_dams=None):
                         "geometry": (packed.get("geometry") or "").split(",")[0].lower(),
                         "name": packed["name"], "source": "offline pack"}
             if slot == "waterbodies":
-                out.append(check(FAIL, label, "NHD waterbodies are not in the suite folder or the offline pack",
-                                 "Build or update the offline pack so it includes USGS NHD waterbodies, or pick a polygon layer under Override inputs on the Run tab."))
+                fix = ("Download offline layers for this county, or build the data package (step 0). "
+                       "Or pick a polygon layer under Override inputs on the Run tab.")
+            elif slot in ("dwr", "dam_lines"):
+                # The county download does not bring DWR dams or dam lines (that is the data
+                # package). Do not tell the user it does.
+                fix = ("Build the data package (step 0) for the DWR dams and dam lines. "
+                       "The county download does not bring those. "
+                       "Or pick the layer under Override inputs on the Run tab.")
             else:
-                out.append(check(FAIL if slot in ("dwr", "dam_lines") else WARN, label,
-                                 "no layer chosen (and none in the suite folder or the offline pack)",
-                                 "Pick it under Override inputs on the Run tab, or build the data package (step 0)."))
+                fix = ("Download offline layers for this county, or build the data package (step 0). "
+                       "Or pick it under Override inputs on the Run tab.")
+            out.append(check(FAIL if slot in ("dwr", "dam_lines", "waterbodies") else WARN, label,
+                             "NHD waterbodies are not in the suite folder or the offline pack"
+                             if slot == "waterbodies" else
+                             "no layer chosen (and none in the suite folder or the offline pack)",
+                             fix))
             return None
         info = env.layer_info(ref)
         if info is None:

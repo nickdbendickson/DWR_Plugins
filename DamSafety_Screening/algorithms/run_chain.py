@@ -242,8 +242,10 @@ class RunChain(UnitAlgorithm):
             live[0] = None
         if log_path and log_path.upper() != "TEMPORARY_OUTPUT":
             try:
+                text = "\n".join(lines) + "\n"
                 with open(log_path, "w", encoding="utf-8") as fh:
-                    fh.write("\n".join(lines) + "\n")
+                    fh.write(text)
+                self._copy_run_log(log_path, text)
             except OSError:
                 log_path = ""
         out = {"OK": bool(ok), "RAN": ",".join(ran), "RESULT": result, "LOG": log_path}
@@ -255,3 +257,19 @@ class RunChain(UnitAlgorithm):
                     result, " (log: {})".format(log_path) if log_path else "",
                     ", ".join(ran) or "none"))
         return out
+
+    @staticmethod
+    def _copy_run_log(log_path, text):
+        """Keep the stable chain log, and one file per run so the next run does not erase this one."""
+        import datetime
+        folder = os.path.join(os.path.dirname(os.path.abspath(log_path)) or ".", "_logs")
+        try:
+            os.makedirs(folder, exist_ok=True)
+            stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            dest = os.path.join(folder, "chain_{}.txt".format(stamp))
+            if os.path.exists(dest):
+                dest = os.path.join(folder, "chain_{}_{}.txt".format(stamp, os.getpid()))
+            with open(dest, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        except OSError:
+            pass
