@@ -11,7 +11,7 @@ from qgis.core import (QgsProcessingParameterFeatureSource,
                        QgsFeatureRequest, QgsRectangle, QgsCoordinateReferenceSystem,
                        QgsCoordinateTransform, QgsPointXY)
 
-from ..core import solver_io as sio, runner as rn, gridutil as gu
+from ..core import solver_io as sio, runner as rn, gridutil as gu, domain as dm
 from ..core.proposed import PHRASE as PROPOSED_PHRASE
 from . import _common as cm
 from ..compat import (FILE_FOLDER, FT_DOUBLE, FT_INT, FT_STRING, GEOM_POLYGON, NUM_DOUBLE, NUM_INT, SRC_LINE, SRC_POINT, SRC_POLYGON)
@@ -441,7 +441,13 @@ class RunBreachSim(UnitAlgorithm):
     def createInstance(self): return RunBreachSim()
 
     def shortHelpString(self):
-        return ("Runs a 2D dam-break flood for every dam, several dams at once.\n"
+        return ("Fill in the dams (tool 5 or tool 6), the breach points (tool 4) and the folder of "
+                "cached dam DEMs (tool 2). A fresh run uses Boann (engine index 4, code gpu). "
+                "With no cached terrain the first clip is 1,500 m up to 5,000 ac-ft, 3,000 m above that, "
+                "and 6,000 m above 20,000 ac-ft, never past the 42,240 ft cap. "
+                "ND00199 / DWR-2801 (1,615.5 ac-ft) stays at 1,500 m. A cached clip is used as it is. "
+                "The time limit is 120 minutes per dam.\n"
+                "Runs a 2D dam-break flood for every dam, several dams at once.\n"
                 "ENGINES: LISFLOOD-FP ACC (fastest; needs the LISFLOOD-FP program), LISFLOOD-FP FV1, "
                 "the GPU engine (LISFLOOD-FP 8.3's ACC scheme as GPU kernels: on the Apple GPU of a Mac, "
                 "elsewhere on the CPU build of the same kernels, which needs a C++ compiler; nothing to "
@@ -813,13 +819,15 @@ class RunBreachSim(UnitAlgorithm):
                     out["notes"].append("US raster write failed: {}".format(exc))
                 return out
             radius0 = 1500.0
+            cached_half = None
             cached = loader._cached(dam_id)
             if cached:
                 ds = cm.gdal_open(cached); g = ds.GetGeoTransform()
-                radius0 = 0.5 * min(ds.RasterXSize * g[1], ds.RasterYSize * abs(g[5])) - 50.0
+                cached_half = 0.5 * min(ds.RasterXSize * g[1], ds.RasterYSize * abs(g[5])) - 50.0
                 dem_cell = abs(g[1])
             else:
                 dem_cell = 1.0
+            radius0 = dm.first_clip_radius_m(rec.get("vw_m3"), rmax, cached_half)
 
             logs = []                       # a parallel dam must not touch feedback itself
             def note(m):
@@ -847,6 +855,9 @@ class RunBreachSim(UnitAlgorithm):
                     return None
                 return sio.manning_from_nlcd(cm.warp_to_grid(nlcd_src, gt, shape), ndef)
             r0 = min(max(radius0, 300.0), rmax)
+            if cached_half is None and r0 > 1500.0 + 1.0:
+                note("{}: first clip {:.0f} m (no cached terrain; reservoir above 5,000 ac-ft)".format(
+                    dam_id, r0))
             # with cached clips only there is no terrain beyond the clip: do not try to grow
             def terrain_fetch(case, radius):
                 # One refill: ask the loader for this clip again. 3DEP source fetches

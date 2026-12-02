@@ -21,6 +21,45 @@ def auto_cell(vw_m3, bavg_m=None, dem_cell=1.0, table=None, min_cells_across_bre
     return float(max(cell, dem_cell))
 
 
+def starting_radius_m(vw_m3=None, rmax_m=None, floor_m=1500.0):
+    """Half-width of the first terrain clip when no cached clip sets it, in metres.
+
+    1,500 m through 5,000 ac-ft (ND00199 / DWR-2801 is 1,615.5 ac-ft, so it stays
+    at 1,500 m). Above 5,000 ac-ft the start is 3,000 m, and above 20,000 ac-ft
+    it is 6,000 m. Never above ``rmax_m``. A missing volume stays at ``floor_m``.
+    A cached clip must not be passed through this: the caller keeps that clip.
+    """
+    try:
+        vw = float(vw_m3) if vw_m3 else 0.0
+    except (TypeError, ValueError):
+        vw = 0.0
+    if vw < 0.0:
+        vw = 0.0
+    af = vw / AF_M3
+    if af > 20000.0:
+        radius = 6000.0
+    elif af > 5000.0:
+        radius = 3000.0
+    else:
+        try:
+            radius = float(floor_m) if floor_m else 1500.0
+        except (TypeError, ValueError):
+            radius = 1500.0
+    if rmax_m is not None:
+        try:
+            radius = min(radius, float(rmax_m))
+        except (TypeError, ValueError):
+            pass
+    return float(radius)
+
+
+def first_clip_radius_m(vw_m3, radius_max_m, cached_half_m=None, floor_m=1500.0):
+    """First-clip half-width. A cached clip is kept; otherwise `starting_radius_m`."""
+    if cached_half_m is not None:
+        return float(cached_half_m)
+    return starting_radius_m(vw_m3, radius_max_m, floor_m)
+
+
 def corridor_mask(shape, cell, path_rc, keep_rc, half_width_m, keep_radius_m=150.0):
     """Cells within `half_width_m` of the downstream path, plus a disk at `keep_rc`.
 
