@@ -15,7 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.6"
+VERSION = "0.1.7"
 
 G = 9.81
 H_DRY = 1e-4
@@ -188,7 +188,7 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
         nonlocal vol_in
         q_now = 0.0
         for j, i, (ts, vals) in sources:
-            q = float(np.interp(tt, ts, vals))          # m2/s, per unit width
+            q = _q_at(ts, vals, tt)                        # m2/s, per unit width; 0 past the last time
             h[j, i] += q * dx * step_dt / (dx * dy)     # * cell size, as LISFLOOD QVAR
             vol_in += q * dx * step_dt
             q_now += q * dx
@@ -220,23 +220,28 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
             dt = min(dt, max(next_snap - t, 1e-6))
         if massint > 0:
             dt = min(dt, max(next_mass - t, 1e-6))
-        # A dry domain has no wave speed, so the inflow would otherwise land in one step.
-        # Same bound as kernels.metal mf_src_dt: q is already m2/s (a QVAR value).
-        for j, i, (ts, vals) in sources:
-            q_line = abs(float(np.interp(t, ts, vals)))
-            if not q_line > 0.0:
-                continue
-            hc = (q_line * q_line / G) ** (1.0 / 3.0)
-            hs = max(float(h[j, i]), hc)
-            dt = min(dt, ALPHA * dx / (q_line / hs + (G * hs) ** 0.5))
+        # Stay inside each series until its last time, then hold the step to the
+        # critical-depth inflow bound (kernels.metal mf_src_dt). q is already m2/s.
+        # The second pass uses the shortened step, which is the time the source is added at.
+        for _pass in (0, 1):
+            for _j, _i, (ts, _vals) in sources:
+                if ts.size and ts[-1] > t:
+                    dt = min(dt, max(float(ts[-1] - t), 1e-6))
+            for j, i, (ts, vals) in sources:
+                q_line = abs(_q_at(ts, vals, t + 0.5 * dt))
+                if not q_line > 0.0:
+                    continue
+                hc = (q_line * q_line / G) ** (1.0 / 3.0)
+                hs = max(float(h[j, i]), hc)
+                dt = min(dt, ALPHA * dx / (q_line / hs + (G * hs) ** 0.5))
 
         # Default is LISFLOOD's order: the limiter does not see this step's inflow
         # (physicalinflow puts it in before the step, which lowers the source cell).
-        qin = add_sources(t, dt) if physical else 0.0
+        qin = add_sources(t + 0.5 * dt, dt) if physical else 0.0
 
         qx, qy, h, q_out, speed = _step(h, z, n, valid, qx, qy, dx, dy, dt, free)
         if not physical:
-            qin = add_sources(t, dt)
+            qin = add_sources(t + 0.5 * dt, dt)
         vol_out += q_out
         qout = q_out / dt if dt > 0.0 else 0.0
         last_dt = dt
@@ -285,6 +290,17 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
         "mass_error_m3": mass_err,
         "cells": int(ny * nx),
     }
+
+
+def _q_at(ts, vals, tt):
+    """Per-unit-width discharge at tt. Nothing once tt is past the last time.
+
+    np.interp would hold the last value to the end of the run, so a hydrograph
+    that ends at a non-zero discharge keeps pouring in.
+    """
+    if ts.size == 0 or tt > ts[-1]:
+        return 0.0
+    return float(np.interp(tt, ts, vals))
 
 
 def _face_q(q, hf, q_tilde, adv, slope, n_face, qmag, dt, adv_c=0.0):
