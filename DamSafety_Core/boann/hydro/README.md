@@ -6,6 +6,6 @@
 - **COC** (`gpu-coc`) — partial / damped convective inertia. Sets `Params.convective`.
 - **COH** (`gpu-coh`) — both. Sets `Params.hybrid`.
 - **NIT** (`gpu-nit`) — name reserved for Nithila Devi et al. 2024 subgrid tables. Refuses to run. It does not publish an ACC depth under this name. Use `gpu` or `gpu-subli`.
-- **HYB** (`hyb`, `froude`) — Froude-switched local-inertial / convective, NumPy only. Not `gpu-hyb` (there is no Metal kernel). A missing inflow raises. FREE edges open without a `.bdy`.
+- **HYB** (`hyb`, `froude`) — Froude-switched local-inertial / convective, NumPy only. Not `gpu-hyb` (there is no Metal kernel). A missing inflow or start depth raises. FREE edges open without a `.bdy`. maxVc is the faster face speed. Nodata cells stay nodata.
 
 COA, COC and COH are the ACC face update with one flag. The flag stays 0 for ACC, SGC, FV, FV2 and DG2, so those results are unchanged. 8.2.0 had replaced `kernels.metal` with a stub that did not compile; 8.2.1 restores the kernel body.

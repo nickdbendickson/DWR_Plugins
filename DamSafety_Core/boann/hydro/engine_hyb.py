@@ -15,7 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 
 G = 9.81
 H_DRY = 1e-4
@@ -23,7 +23,6 @@ ALPHA = 0.5
 THETA = 0.7
 FR_LOW = 0.25
 FR_HIGH = 0.75
-VEL_MIN_DEPTH_M = deckio.VEL_MIN_DEPTH_M
 
 
 def _refuse_unsupported(par, wd):
@@ -96,27 +95,33 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     start = par.get("startfile") or par.get("start")
     if start:
         sp = os.path.join(wd, start)
-        if os.path.isfile(sp):
-            h_arr, *_rest, h_nodata = deckio._read_asc(sp, shape=(ny, nx))
-            good = np.isfinite(h_arr) & ~np.isclose(h_arr, h_nodata, rtol=0.0, atol=1e-4)
-            h = np.where(good, np.maximum(h_arr, 0.0), 0.0)
+        if not os.path.isfile(sp):
+            raise deckio.EngineError(
+                "start-depth file not found for HYB solver ({})".format(start))
+        h_arr, *_rest, h_nodata = deckio._read_asc(sp, shape=(ny, nx))
+        good = np.isfinite(h_arr) & ~np.isclose(h_arr, h_nodata, rtol=0.0, atol=1e-4)
+        h = np.where(good, np.maximum(h_arr, 0.0), 0.0)
     h = np.where(valid, h, 0.0)
 
     qx = np.zeros((ny, nx + 1), dtype=np.float64)
     qy = np.zeros((ny + 1, nx), dtype=np.float64)
 
     h_max = h.copy()
-    wse_max = np.full_like(h, nodata)
     vel_max = np.zeros_like(h)
     hv_max = np.zeros_like(h)
     t_arrival = np.full_like(h, -1.0)
-    t_max = np.full_like(h, nodata)
+    t_max = np.full_like(h, deckio.NODATA)
     arr_depth = _num(par, "inittm_depth", 0.0)
     arr_thresh = max(arr_depth, H_DRY)
     already = valid & (h >= arr_thresh)
     t_arrival[already] = 0.0
+    # The initial pond is a real maximum. Leaving its time as nodata drops it from .maxtm
+    # while .max still holds the depth.
+    t_max[valid & (h > 0.0)] = 0.0
 
-    sim_time = _num(par, "sim_time", _num(par, "simtime", 3600.0))
+    if "sim_time" not in par and "simtime" not in par:
+        raise deckio.EngineError("the .par file has no 'sim_time'")
+    sim_time = _num(par, "sim_time", _num(par, "simtime", 0.0))
     massint = _num(par, "massint", 0.0)
     saveint = _num(par, "saveint", sim_time + 10.0)
     dt_max = _num(par, "initial_tstep", 10.0)
@@ -199,10 +204,14 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
             dt = min(dt_max, sim_time - t)
         else:
             hc = np.maximum(h, H_DRY)
+            # |u|+|v| from the signed average misses a face whose neighbour cancels it,
+            # so the step also sees the faster face. That only shortens dt.
             u = np.where(wet, 0.5 * (qx[:, :-1] + qx[:, 1:]) / hc, 0.0)
             v = np.where(wet, 0.5 * (qy[:-1, :] + qy[1:, :]) / hc, 0.0)
+            u_f = np.where(wet, np.maximum(np.abs(qx[:, :-1]), np.abs(qx[:, 1:])) / hc, 0.0)
+            v_f = np.where(wet, np.maximum(np.abs(qy[:-1, :]), np.abs(qy[1:, :])) / hc, 0.0)
             c = np.sqrt(G * np.where(wet, h, 0.0))
-            speed = np.abs(u) + np.abs(v) + c
+            speed = np.maximum(np.abs(u) + np.abs(v), np.maximum(u_f, v_f)) + c
             dt = ALPHA * dx / float(max(speed.max(), 1e-9))
             dt = min(dt, dt_max, sim_time - t)
             if dt <= 0.0:
@@ -211,20 +220,21 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
             dt = min(dt, max(next_snap - t, 1e-6))
         if massint > 0:
             dt = min(dt, max(next_mass - t, 1e-6))
-        # A dry domain would otherwise take initial_tstep and dump the inflow into one cell.
-        src_speed = 0.0
+        # A dry domain has no wave speed, so the inflow would otherwise land in one step.
+        # Same bound as kernels.metal mf_src_dt: q is already m2/s (a QVAR value).
         for j, i, (ts, vals) in sources:
-            qabs = abs(float(np.interp(t, ts, vals)))
-            if qabs > 0.0:
-                src_speed = max(src_speed, qabs / max(float(h[j, i]), H_DRY))
-        if src_speed > 0.0:
-            dt = min(dt, ALPHA * dx / src_speed)
+            q_line = abs(float(np.interp(t, ts, vals)))
+            if not q_line > 0.0:
+                continue
+            hc = (q_line * q_line / G) ** (1.0 / 3.0)
+            hs = max(float(h[j, i]), hc)
+            dt = min(dt, ALPHA * dx / (q_line / hs + (G * hs) ** 0.5))
 
         # Default is LISFLOOD's order: the limiter does not see this step's inflow
         # (physicalinflow puts it in before the step, which lowers the source cell).
         qin = add_sources(t, dt) if physical else 0.0
 
-        qx, qy, h, q_out = _step(h, z, n, valid, qx, qy, dx, dy, dt, free)
+        qx, qy, h, q_out, speed = _step(h, z, n, valid, qx, qy, dx, dy, dt, free)
         if not physical:
             qin = add_sources(t, dt)
         vol_out += q_out
@@ -233,20 +243,15 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
         min_dt = min(min_dt, dt)
         h = np.where(valid, h, 0.0)
 
-        deep = h >= VEL_MIN_DEPTH_M
         deeper = h > h_max
         t_max[deeper] = (t + dt) / 3600.0
         h_max = np.maximum(h_max, h)
-        wse = np.where(valid, z + h, nodata)
-        wet_now = h > H_DRY
-        wse_max = np.where(wet_now, np.maximum(wse_max, wse), wse_max)
-        u = np.where(deep, 0.5 * (qx[:, :-1] + qx[:, 1:]) / np.maximum(h, H_DRY), 0.0)
-        v = np.where(deep, 0.5 * (qy[:-1, :] + qy[1:, :]) / np.maximum(h, H_DRY), 0.0)
-        vel = np.hypot(u, v)
-        vel_max = np.maximum(vel_max, vel)
-        hv_max = np.maximum(hv_max, np.where(deep, h * vel, 0.0))
         new_arr = (t_arrival < 0) & (h >= arr_thresh)
         t_arrival[new_arr] = (t + dt) / 3600.0
+        # LISFLOOD-FP UpdateV: the faster face, q / flow depth, not the average of the
+        # two signed discharges over the cell depth (that average cancels and lowers maxVc).
+        vel_max = np.maximum(vel_max, speed)
+        hv_max = np.maximum(hv_max, np.where(h > deckio.DRY_M, h * speed, 0.0))
 
         t += dt
         steps += 1
@@ -260,14 +265,15 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
     mass_f.close()
     vol = float(np.sum(h) * dx * dy)
     mass_err = (vol + vol_out) - (vol0 + vol_in)
-    deckio._write_asc(root + ".max", h_max, xll, yll, dx)
-    deckio._write_asc(root + ".maxVc", vel_max, xll, yll, dx)
-    deckio._write_asc(root + ".maxDV", hv_max, xll, yll, dx)
-    deckio._write_asc(root + ".inittm", np.where(valid & (t_arrival >= 0), t_arrival, nodata),
+    nod = deckio.NODATA
+    deckio._write_asc(root + ".max", np.where(valid, h_max, nod), xll, yll, dx)
+    deckio._write_asc(root + ".maxVc", np.where(valid, vel_max, nod), xll, yll, dx)
+    deckio._write_asc(root + ".maxDV", np.where(valid, hv_max, nod), xll, yll, dx)
+    deckio._write_asc(root + ".inittm", np.where(valid & (t_arrival >= 0), t_arrival, nod),
                       xll, yll, dx, fmt="%.4f")
-    deckio._write_asc(root + ".maxtm", np.where(valid & (h_max > 0) & (t_max > nodata / 2), t_max,
-                                                nodata), xll, yll, dx, fmt="%.4f")
-    deckio._write_asc(root + ".mxe", np.where(wse_max > nodata / 2, wse_max, nodata),
+    deckio._write_asc(root + ".maxtm", np.where(valid & (h_max > 0), t_max, nod),
+                      xll, yll, dx, fmt="%.4f")
+    deckio._write_asc(root + ".mxe", np.where(valid & (h_max > 0), z + h_max, nod),
                       xll, yll, dx)
 
     wall = time.time() - t0
@@ -291,8 +297,31 @@ def _face_q(q, hf, q_tilde, adv, slope, n_face, qmag, dt, adv_c=0.0):
     hf_m = np.minimum(np.maximum(hf, 0.0), deckio.MAX_HFLOW)
     hf_s = np.maximum(hf_m, H_DRY)
     denom = 1.0 + G * dt * (n_face ** 2) * qmag / (hf_s ** (7.0 / 3.0)) + dt * adv_c
-    q_new = (q_tilde - dt * (adv + G * hf_m * slope)) / denom
+    push = dt * (adv + G * hf_m * slope)
+    q_c = (q_tilde - push) / denom
+    # LISFLOOD-FP: where the centred value flows up the surface slope, use the
+    # semi-implicit update. Leaving the centred value in sends water uphill.
+    q_plain = (q - push) / denom
+    q_new = np.where(q_c * slope > 0.0, q_plain, q_c)
     return np.where(dry, 0.0, q_new)
+
+
+def _face_speed(q, hf):
+    """LISFLOOD-FP's recorded face velocity: discharge over the flow depth, before limiting."""
+    hf_c = np.minimum(hf, deckio.MAX_HFLOW)
+    out = np.zeros(q.shape, dtype=np.float64)
+    ok = (q != 0.0) & (hf_c > 0.0)
+    np.divide(q, hf_c, out=out, where=ok)
+    return out
+
+
+def _open_neighbour(q_nb, q_face, edge):
+    """At a wall the outside face is 0. ACC copies the face's own discharge into that slot
+    so the centred stencil does not diffuse toward a false zero (kernels.metal k_faces)."""
+    q_nb = np.array(q_nb, copy=True)
+    slot = q_nb[edge]
+    q_nb[edge] = np.where(slot == 0.0, q_face[edge], slot)
+    return q_nb
 
 
 def _free_out(q0, hc, etac, etain, nc, okc, dist, dt):
@@ -309,7 +338,7 @@ def _free_out(q0, hc, etac, etain, nc, okc, dist, dt):
 
 
 def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
-    """One HYB step. Returns (qx, qy, h, volume that left through FREE edges)."""
+    """One HYB step. Returns (qx, qy, h, volume out through FREE edges, cell speed)."""
     eta = np.where(valid, z + h, z)
     ny, nx = h.shape
 
@@ -341,8 +370,12 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
     c_face = np.where(beta > 0.0, beta * (np.abs(u) / dx + np.abs(v) / dy), 0.0)
     adv = beta * ax - c_face * qx_c
 
-    theta = THETA
-    qx_tilde = theta * qx_c + 0.5 * (1.0 - theta) * (qx[:, :-2] + qx[:, 2:])
+    if qx_c.shape[1] > 0:
+        q_w = _open_neighbour(qx[:, :-2], qx_c, (slice(None), 0))
+        q_e = _open_neighbour(qx[:, 2:], qx_c, (slice(None), -1))
+        qx_tilde = THETA * qx_c + 0.5 * (1.0 - THETA) * (q_w + q_e)
+    else:
+        qx_tilde = qx_c
     slope_x = (eta_r - eta_l) / dx
     n_x = 0.5 * (n[:, :-1] + n[:, 1:])
     qmag_x = np.hypot(qx_c, qy_avg)
@@ -377,8 +410,12 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
     c_face = np.where(beta > 0.0, beta * (np.abs(v) / dy + np.abs(u) / dx), 0.0)
     adv = beta * ay - c_face * qy_c
 
-    theta = THETA
-    qy_tilde = theta * qy_c + 0.5 * (1.0 - theta) * (qy[:-2, :] + qy[2:, :])
+    if qy_c.shape[0] > 0:
+        q_n = _open_neighbour(qy[:-2, :], qy_c, (0, slice(None)))
+        q_s = _open_neighbour(qy[2:, :], qy_c, (-1, slice(None)))
+        qy_tilde = THETA * qy_c + 0.5 * (1.0 - THETA) * (q_n + q_s)
+    else:
+        qy_tilde = qy_c
     slope_y = (eta_s - eta_n) / dy
     n_y = 0.5 * (n[:-1, :] + n[1:, :])
     qmag_y = np.hypot(qx_avg, qy_c)
@@ -424,4 +461,14 @@ def _step(h, z, n, valid, qx, qy, dx, dy, dt, free):
              + float(np.maximum(-qx_next[:, 0], 0.0).sum()) * dy
              + float(np.maximum(qy_next[-1, :], 0.0).sum()) * dx
              + float(np.maximum(-qy_next[0, :], 0.0).sum()) * dx) * dt
-    return qx_next, qy_next, h_new, q_out
+    # Face speed from the unlimited discharge (mf_vface). Boundary faces stay 0, as in ACC.
+    vxf = np.zeros_like(qx)
+    vyf = np.zeros_like(qy)
+    if qx_new.size:
+        vxf[:, 1:-1] = _face_speed(qx_new, hf_x)
+    if qy_new.size:
+        vyf[1:-1, :] = _face_speed(qy_new, hf_y)
+    vx = np.maximum(np.abs(vxf[:, :-1]), np.abs(vxf[:, 1:]))
+    vy = np.maximum(np.abs(vyf[:-1, :]), np.abs(vyf[1:, :]))
+    speed = np.where(valid, np.hypot(vx, vy), 0.0)
+    return qx_next, qy_next, h_new, q_out, speed
