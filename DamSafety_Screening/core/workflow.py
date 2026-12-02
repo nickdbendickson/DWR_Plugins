@@ -460,18 +460,37 @@ def _remove_file(root, path, removed, failed):
                 pass
 
 
+def _restore_moved(pairs):
+    """Put folders back after a clear that did not remove the done mark. Paths that stayed
+    aside are returned; a folder that was only renamed is not a deletion."""
+    stuck = []
+    for original, dest in reversed(pairs):
+        if not os.path.lexists(dest):
+            continue
+        if os.path.lexists(original):
+            stuck.append(original)
+            continue
+        try:
+            os.rename(dest, original)
+        except OSError:
+            stuck.append(dest)
+    return stuck
+
+
 def clear_step_outputs(work, step):
     """Delete one step's outputs so the next run does that step again.
 
-    The done mark (the file or folder is_done looks at) goes first. If that cannot be
-    removed, nothing else is deleted and the step still counts as done. A step folder is
-    renamed aside before its files are deleted, so one locked file does not leave a
-    half-deleted folder that still counts as done. The Dams folder is never deleted.
-    A path that resolves outside `work` is left alone.
+    A folder that is not the done mark (step 7's rasters, beside the GeoPackage) is moved
+    aside first. If the done mark cannot be removed, that folder is moved back and nothing
+    is deleted: the step stays done, and a later run does not lose the rasters. The done
+    mark itself is removed before any file is deleted. A folder that is the done mark
+    (step 2's terrain) is moved aside and an empty folder put back; if that move fails,
+    every file stays. The slow delete of the copy runs after the done mark is gone. The
+    Dams folder is never deleted. A path that resolves outside `work` is left alone.
 
     Returns the paths removed. Raises ClearIncomplete when the done mark is gone but some
-    other file could not be deleted. Raises OSError when the done mark itself could not
-    be removed (the other outputs are then unchanged).
+    other file could not be deleted. Raises OSError when the done mark could not be
+    removed (the other outputs are then unchanged).
     """
     if step not in LAYOUT:
         raise ValueError("unknown step {!r}".format(step))
@@ -484,6 +503,13 @@ def clear_step_outputs(work, step):
     def same(a, b):
         return bool(a) and bool(b) and (
             os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b)))
+
+    def holds_mark(folder):
+        """True when the done mark is a file inside this folder (step 10's index)."""
+        if not folder or not mark:
+            return False
+        return os.path.normcase(os.path.abspath(mark)).startswith(
+            os.path.normcase(os.path.abspath(folder) + os.sep))
 
     def take(path, early):
         if not path or not os.path.lexists(path):
@@ -504,20 +530,63 @@ def clear_step_outputs(work, step):
                     "could not clear step {} (nothing else was deleted): {}".format(step, exc)) from exc
             failed.append(real)
 
-    if mark:
-        take(mark, True)
+    # Move sibling folders aside before the done mark is touched. A locked folder or a
+    # locked done mark then leaves the step as it was, instead of a done mark with no
+    # rasters or rasters with no done mark.
+    parked = []
+    try:
+        for param, rel in LAYOUT[step].items():
+            if step == "7b" and param == "DAMS_FOLDER":
+                continue
+            path = os.path.join(work, rel)
+            if same(path, mark) or holds_mark(path):
+                continue
+            if not (os.path.lexists(path) and os.path.isdir(path) and not os.path.islink(path)):
+                continue
+            if _realpath_inside(root, path) is None:
+                continue
+            parked.append((path, _rename_aside(root, path)))
+    except OSError as exc:
+        stuck = _restore_moved(parked)
+        extra = ""
+        if stuck:
+            extra = " (could not move back: {})".format(
+                ", ".join(os.path.basename(p) for p in stuck[:4]))
+        raise OSError(
+            "could not clear step {} (nothing else was deleted): {}{}".format(step, exc, extra)) from exc
+
+    try:
+        if mark and os.path.lexists(mark):
+            take(mark, True)
+    except OSError:
+        stuck = _restore_moved(parked)
+        if stuck:
+            raise OSError(
+                "could not clear step {} and could not move {} back".format(
+                    step, ", ".join(os.path.basename(p) for p in stuck[:4])))
+        raise
+
+    for path, dest in parked:
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError:
+            failed.append(path)
+        dest_real = _realpath_inside(root, dest)
+        if dest_real is not None:
+            _unlink_tree(root, dest_real, removed, failed)
+        _sweep_trash(root, os.path.dirname(path),
+                     os.path.basename(path.rstrip(os.sep)), removed)
+
     for param, rel in LAYOUT[step].items():
         if step == "7b" and param == "DAMS_FOLDER":
             continue
         path = os.path.join(work, rel)
-        if same(path, mark):
+        if same(path, mark) or any(same(path, original) for original, _dest in parked):
             continue
-        # A done-mark file that lives inside this folder (step 10's index.html) was already
-        # removed. Retire the folder only after that, so a lock on the index leaves the rest.
-        if mark and os.path.normcase(os.path.abspath(mark)).startswith(
-                os.path.normcase(os.path.abspath(path) + os.sep)):
-            if os.path.lexists(mark):
-                continue
+        # A done-mark file inside this folder (step 10) was already removed. Retire the
+        # folder only then, so a lock on the index leaves the rest.
+        if holds_mark(path) and os.path.lexists(mark):
+            continue
         take(path, False)
     mark_file = running_mark(work, step)
     if os.path.isfile(mark_file):

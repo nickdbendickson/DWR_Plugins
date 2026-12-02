@@ -57,7 +57,12 @@ _remove = os.remove
 def _spy_remove(path):
     order.append(os.path.basename(path))
     if os.path.basename(path) == "7_simulations.gpkg":
-        assert os.path.isfile(tif), "rasters were deleted before the done mark"
+        found = False
+        for dirpath, _dirs, files in os.walk(work):
+            if "D1_td_depth.tif" in files:
+                found = True
+                break
+        assert found, "rasters were deleted before the done mark"
     return _remove(path)
 
 wf.os.remove = _spy_remove
@@ -107,7 +112,7 @@ assert os.path.isfile(os.path.join(locked, "7_simulations.gpkg"))
 assert os.path.isfile(os.path.join(locked, "7_simulations", "D1_td_depth.tif"))
 assert wf.is_done(locked, "7")
 
-# Done mark gone, step folder still locked: not done, rasters left for a retry.
+# Done mark gone only after the raster folder is safely aside. A locked folder leaves both.
 half = tempfile.mkdtemp(prefix="clear_half_")
 os.makedirs(os.path.join(half, "7_simulations"))
 open(os.path.join(half, "7_simulations.gpkg"), "w").write("x")
@@ -124,13 +129,13 @@ try:
     try:
         wf.clear_step_outputs(half, "7")
         raise SystemExit("a locked simulation folder was cleared")
-    except wf.ClearIncomplete as exc:
-        assert exc.removed and not any(p.endswith("D1_td_depth.tif") for p in exc.removed)
+    except OSError as exc:
+        assert "nothing else was deleted" in str(exc), exc
 finally:
     wf.os.rename = _rename
-assert not os.path.exists(os.path.join(half, "7_simulations.gpkg"))
+assert os.path.isfile(os.path.join(half, "7_simulations.gpkg"))
 assert os.path.isfile(os.path.join(half, "7_simulations", "D1_td_depth.tif"))
-assert not wf.is_done(half, "7")
+assert wf.is_done(half, "7")
 
 # Step 2's done mark is the folder. If it cannot be moved, every file stays and it stays done.
 terrain = tempfile.mkdtemp(prefix="clear_terrain_")

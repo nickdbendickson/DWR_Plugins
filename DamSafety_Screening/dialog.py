@@ -206,8 +206,10 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         """Delete one step's outputs and open it. The Dams folder is not touched.
 
         The delete is not done on this thread: a county terrain cache can be large enough
-        to freeze the window. The done mark is removed first (core/workflow.clear_step_outputs),
-        so a file that is still open does not leave the step looking done."""
+        to freeze the window. A folder that is not the done mark is moved aside first and
+        put back if the done mark cannot be removed (core/workflow.clear_step_outputs),
+        so a file that is still open does not leave the step half deleted. A run waits
+        until this clear finishes."""
         if getattr(self, "_clearing", False):
             self._log("A clear is already running.")
             return
@@ -253,7 +255,15 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
 
         bridge = _ClearBridge(self)
         self._clear_bridge = bridge
-        bridge.finished.connect(finish)
+        # A plain threading.Thread is not a Qt thread. Auto connection would then run
+        # finish() there and touch these widgets off the window thread. Queue it.
+        queued = getattr(Qt, "QueuedConnection", None)
+        if queued is None:
+            queued = getattr(getattr(Qt, "ConnectionType", None), "QueuedConnection", None)
+        if queued is None:
+            bridge.finished.connect(finish)
+        else:
+            bridge.finished.connect(finish, queued)
 
         def work_fn(folder=work, step=key, done=bridge):
             removed, failed, err = [], [], None
@@ -1569,6 +1579,8 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
     def _run_chain(self, preflight=False):
         """Run the steps in order; with `preflight` (the Simple tab's Run all) the check list runs
         first and a FAIL stops it."""
+        if getattr(self, "_clearing", False):
+            return self._refuse_run("A step is still being cleared. Wait, then run.")
         work = self.work_edit.text().strip()
         if not work or not os.path.isdir(work):
             return self._refuse_run("Choose a work folder first.")
@@ -1661,6 +1673,8 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
 
     # ----------------------------------------------------------------- one dam --
     def _run_one_dam(self, dam_id=None):
+        if getattr(self, "_clearing", False):
+            return self._refuse_run("A step is still being cleared. Wait, then run.")
         work = self.work_edit.text().strip()
         if not work or not os.path.isdir(work):
             return self._refuse_run("Choose a work folder first.")
@@ -1714,6 +1728,8 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
 
     def _run_selected_dams(self):
         """Pick several dams and run the county chain for those dams only."""
+        if getattr(self, "_clearing", False):
+            return self._refuse_run("A step is still being cleared. Wait, then run.")
         work = self.work_edit.text().strip()
         if not work or not os.path.isdir(work):
             return self._refuse_run("Choose a work folder first.")
