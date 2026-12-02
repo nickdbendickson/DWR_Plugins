@@ -127,6 +127,7 @@ def boann_standalone_copy_runs_bit_for_bit():
 def boann_cli_solver_words_and_sgc_guard():
     for word, key in (("gpu", "acc"), ("GPU-FV", "fv"), ("gpu-fv2", "fv2"), ("gpu-dg2", "dg2"),
                       ("gpu-sgc", "sgc"), ("gpu-subfv", "subfv"), ("gpu-subli", "subli"),
+                      ("gpu-cos", "cos"), ("gpu-cop", "cop"), ("gpu-coh", "coh"),
                       ("shock", "fv")):
         assert cli.solver_key(word) == key, (word, cli.solver_key(word))
     try:
