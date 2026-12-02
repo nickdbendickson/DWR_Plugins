@@ -227,6 +227,59 @@ class NDBreachRunnerDialog(QDialog):
         grid.addWidget(QLabel("DEM:"), 2, 0)
         grid.addWidget(self.dem_combo, 2, 1, 1, 2)
         grid.addWidget(b, 2, 3)
+        self.engine_combo = QComboBox()
+        self.engine_combo.setToolTip(
+            "The flood engine for Run this dam. Starts on Boann, fast, which needs no separate "
+            "install. The list order is the run tool's, so a saved index still means the same "
+            "engine.")
+        try:
+            from .algorithms import FLOOD_ENGINES_TEXT
+            for label in FLOOD_ENGINES_TEXT:
+                self.engine_combo.addItem(label)
+        except Exception:                                        # noqa
+            self.engine_combo.addItem("Boann, fast")
+        # Set the index before the signals: index 1 is not the combo's first row, and a change
+        # during _build would refresh the window before the Advanced widgets exist.
+        self.engine_combo.setCurrentIndex(1 if self.engine_combo.count() > 1 else 0)
+        self.engine_combo.currentIndexChanged.connect(self._changed)
+        self.engine_combo.currentIndexChanged.connect(self._show_engine)
+        self.engine_note = QLabel("")
+        self.engine_note.setWordWrap(True)
+        self.engine_note.setStyleSheet("color: {};".format(TOKENS["muted"]))
+        grid.addWidget(QLabel("Engine:"), 3, 0)
+        grid.addWidget(self.engine_combo, 3, 1, 1, 3)
+        grid.addWidget(self.engine_note, 4, 1, 1, 3)
+        self.scenario_combo = QComboBox()
+        self.scenario_combo.addItem("Sunny day (no inflow)")
+        self.scenario_combo.addItem("Flood, with the breach")
+        self.scenario_combo.addItem("Flood, the dam stands")
+        self.scenario_combo.setToolTip(
+            "Sunny day is the starting choice (ND 5.1.1). Flood needs the inflow file and the "
+            "normal pool or a spillway rating. A flood left on the 12 h starting clock uses an "
+            "automatic duration so the breach is not cut off.")
+        self.scenario_combo.currentIndexChanged.connect(self._sync_scenario)
+        self.scenario_combo.currentIndexChanged.connect(self._changed)
+        grid.addWidget(QLabel("Scenario:"), 5, 0)
+        grid.addWidget(self.scenario_combo, 5, 1, 1, 3)
+        self.flood_box = QWidget()
+        flood = QGridLayout(self.flood_box)
+        flood.setContentsMargins(0, 0, 0, 0)
+        self.inflow_edit = QLineEdit()
+        self.inflow_edit.setPlaceholderText("PMF inflow CSV (hours, cfs)")
+        self.pool_edit = QLineEdit()
+        self.pool_edit.setPlaceholderText("normal pool, ft")
+        self.spill_edit = QLineEdit()
+        self.spill_edit.setPlaceholderText("spillway rating CSV, optional")
+        for ed in (self.inflow_edit, self.pool_edit, self.spill_edit):
+            ed.editingFinished.connect(self._changed)
+        flood.addWidget(QLabel("Inflow:"), 0, 0)
+        flood.addWidget(self.inflow_edit, 0, 1)
+        flood.addWidget(QLabel("Normal pool (ft):"), 1, 0)
+        flood.addWidget(self.pool_edit, 1, 1)
+        flood.addWidget(QLabel("Spillway:"), 2, 0)
+        flood.addWidget(self.spill_edit, 2, 1)
+        grid.addWidget(self.flood_box, 6, 0, 1, 4)
+        self.flood_box.setVisible(False)
         # 3.10.39 (#107): the dam rows, Download a DEM, Advanced and the Run/Tools tabs sit in a
         # scroll area; the action bar, the Log and Close stay below it. The window has an explicit
         # minimum size (fit_window), so Qt no longer raises it to the layout's minimum; opening
@@ -334,8 +387,9 @@ class NDBreachRunnerDialog(QDialog):
         engines.setStyleSheet("color:{};".format(TOKENS["muted"]))
         run_row.addWidget(engines)
         self.lis_chip = EngineChip("LISFLOOD-FP")       # status labels, not buttons
+        self.boann_chip = EngineChip("Boann")
         self.anuga_chip = EngineChip("ANUGA")
-        for chip in (self.lis_chip, self.anuga_chip):
+        for chip in (self.lis_chip, self.boann_chip, self.anuga_chip):
             run_row.addWidget(chip)
         run_row.addStretch(1)
         self.run_dam_btn = QPushButton("Run this dam")
@@ -527,7 +581,7 @@ class NDBreachRunnerDialog(QDialog):
         self.contents_edit = QPlainTextEdit()
         self.contents_edit.setReadOnly(True)
         self.contents_edit.setMinimumHeight(150)
-        self.contents_section = Collapsible("Folder contents (0)", self.contents_edit)
+        self.contents_section = Collapsible("Run outputs (0)", self.contents_edit)
         card.add_section(self.contents_section)
         card.layout_.addStretch(1)
         # the amber warnings above the scrolled card, so they are read without scrolling
@@ -841,7 +895,18 @@ class NDBreachRunnerDialog(QDialog):
                "settings_file": self.settings_file_edit.text().strip(),
                "grid_m": float(self.grid_m.value()), "simh": float(self.simh.value()),
                "simmax": float(self.simmax.value()),
-               "force_anuga": bool(self.force_anuga.isChecked())}
+               "force_anuga": bool(self.force_anuga.isChecked()),
+               "engine": int(self.engine_combo.currentIndex()) if hasattr(self, "engine_combo") else 1,
+               "scenario": int(self.scenario_combo.currentIndex()) if hasattr(self, "scenario_combo") else 0}
+        if out.get("scenario"):
+            out["inflow_csv"] = self.inflow_edit.text().strip()
+            out["spillway_csv"] = self.spill_edit.text().strip()
+            pool = self.pool_edit.text().strip()
+            if pool:
+                try:
+                    out["normal_pool_ft"] = float(pool)
+                except ValueError:
+                    out["normal_pool_ft"] = pool
         carve = self.carve_combo.currentData() or "off"
         if carve != "off":                  # Off (the default) leaves the saved state as before
             out["reservoir_carve"] = carve
@@ -884,6 +949,26 @@ class NDBreachRunnerDialog(QDialog):
         self.simh.setValue(float(s.get("simh", pl.DEFAULT_SETTINGS["simh"])))
         self.simmax.setValue(float(s.get("simmax", pl.DEFAULT_SETTINGS["simmax"])))
         self.force_anuga.setChecked(bool(s.get("force_anuga", False)))
+        if hasattr(self, "engine_combo"):
+            try:
+                eng = int(s.get("engine", pl.DEFAULT_SETTINGS["engine"]))
+            except (TypeError, ValueError):
+                eng = 1
+            if 0 <= eng < self.engine_combo.count():
+                self.engine_combo.setCurrentIndex(eng)
+        if hasattr(self, "scenario_combo"):
+            try:
+                scen = int(s.get("scenario", 0))
+            except (TypeError, ValueError):
+                scen = 0
+            if 0 <= scen < self.scenario_combo.count():
+                self.scenario_combo.setCurrentIndex(scen)
+            self.inflow_edit.setText(s.get("inflow_csv") or "")
+            self.spill_edit.setText(s.get("spillway_csv") or "")
+            pool = s.get("normal_pool_ft")
+            self.pool_edit.setText("" if pool in (None, "") else str(pool))
+            self._sync_scenario()
+        self._show_engine()
         self.crest_burn.setChecked(bool(s.get("crest_burn", True)))
         self.grid_refine.setChecked(bool(s.get("grid_refine", True)))
         dpc = pl.dam_point_check_choice(s.get("dam_point_check"))
@@ -1102,7 +1187,7 @@ class NDBreachRunnerDialog(QDialog):
         self.card.set_rows(rows)
         lines = pl.status_lines(rows)
         self.contents_edit.setPlainText("\n".join(lines))
-        self.contents_section.set_title("Folder contents ({})".format(
+        self.contents_section.set_title("Run outputs ({})".format(
             sum(1 for _k, _l, v, _d in rows if v != "no")))
         self.contents_section.setVisible(have)
         states = pl.stage_states(rows, have, has_json, s["dem"], did)
@@ -1124,9 +1209,42 @@ class NDBreachRunnerDialog(QDialog):
             self.anuga_chip.set_state(bool(m.get("anuga")), "" if m.get("anuga") else
                                       "only the ANUGA tier needs it", hint=MODEL_HINT,
                                       optional=True)
+            self._set_boann_chip()
         except Exception:                                        # noqa
             self.lis_chip.set_state(None, hint=MODEL_HINT)
             self.anuga_chip.set_state(None, hint=MODEL_HINT)
+            if hasattr(self, "boann_chip"):
+                self.boann_chip.set_state(None, hint=MODEL_HINT)
+
+    def _show_engine(self, *args):
+        if not hasattr(self, "engine_note"):
+            return
+        try:
+            cell = float(self.grid_m.value())
+        except Exception:                                        # noqa
+            cell = None
+        self.engine_note.setText(pl.engine_note(self.engine_combo.currentIndex(), cell))
+
+    def _sync_scenario(self, *args):
+        if hasattr(self, "flood_box"):
+            self.flood_box.setVisible(self.scenario_combo.currentIndex() != 0)
+
+    def _set_boann_chip(self):
+        if not hasattr(self, "boann_chip"):
+            return
+        try:
+            from .core.metalflood import backends as mfb
+            gpu, why = mfb.metal_available()
+            cpu = bool(mfb.prebuilt_available() or mfb.find_compiler())
+            if gpu:
+                self.boann_chip.set_state(True, "on this Mac's GPU", hint=why)
+            elif cpu:
+                self.boann_chip.set_state(True, "on the CPU", hint="Boann needs no separate install")
+            else:
+                self.boann_chip.set_state(False, "no CPU build and no Apple GPU",
+                                          hint="Boann needs no separate install")
+        except Exception:                                        # noqa
+            self.boann_chip.set_state(None, hint=MODEL_HINT)
 
     def eventFilter(self, obj, event):
         from qgis.PyQt.QtCore import QEvent

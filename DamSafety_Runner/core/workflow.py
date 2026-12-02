@@ -3403,11 +3403,23 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     width = hy.params.get("avg_breach_width_ft")
     inlet_w = st.inflow_width_m or max(cs, (width or 100.0) * FT)
     inline = anmod.inlet_line(inflow_xy, direction, inlet_w)
-    if st.sim_time_hr and st.sim_time_hr * 3600.0 < duration_s:
-        warnings.append("The simulation duration ({:.1f} h) is shorter than the breach "
-                        "hydrograph ({:.1f} h); the rest of the breach volume never enters the "
-                        "model. Leave the duration automatic or lengthen it.".format(
-                            st.sim_time_hr, duration_s / 3600.0))
+    if st.sim_time_hr:
+        clock_s = st.sim_time_hr * 3600.0
+        # 3.125.0 (D37): stop only when the outflow has not peaked yet. A 6 h clock on a flood
+        # whose breach opens at 30 h used to finish as a success with no water. A clock that
+        # covers the peak and only clips the tail still warns, as before, and still runs.
+        peak_s = float(hy.t_s[int(hy.q_cms.argmax())]) if len(getattr(hy, "q_cms", ())) else 0.0
+        if clock_s + 1.0 < peak_s:
+            raise brmod.BreachInputError(
+                "The simulation duration ({:.1f} h) ends before the breach hydrograph peaks "
+                "({:.1f} h), so the breach would not reach the valley. Leave the duration "
+                "automatic, or set it at least as long as the hydrograph. Nothing was solved."
+                .format(st.sim_time_hr, peak_s / 3600.0))
+        if clock_s < duration_s:
+            warnings.append("The simulation duration ({:.1f} h) is shorter than the breach "
+                            "hydrograph ({:.1f} h); the rest of the breach volume never enters the "
+                            "model. Leave the duration automatic or lengthen it.".format(
+                                st.sim_time_hr, duration_s / 3600.0))
     if st.structures:
         report["structures"] = structmod.describe(st.structures)
         # v3.10.16: the structures as the run used them (inverts after the LiDAR check, matched
