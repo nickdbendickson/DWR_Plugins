@@ -127,8 +127,7 @@ def boann_standalone_copy_runs_bit_for_bit():
 def boann_cli_solver_words_and_sgc_guard():
     for word, key in (("gpu", "acc"), ("GPU-FV", "fv"), ("gpu-fv2", "fv2"), ("gpu-dg2", "dg2"),
                       ("gpu-sgc", "sgc"), ("gpu-subfv", "subfv"), ("gpu-subli", "subli"),
-                      ("gpu-coa", "coa"), ("gpu-coc", "coc"), ("gpu-coh", "coh"),
-                      ("gpu-nit", "nit"), ("shock", "fv")):
+                      ("shock", "fv")):
         assert cli.solver_key(word) == key, (word, cli.solver_key(word))
     # HYB (Froude-switched) moved to the independent Segais repository (78220141): its words are unknown here
     for word in ("hyb", "froude", "gpu-hyb"):
@@ -169,19 +168,3 @@ def boann_version_is_in_the_run_manifest():
         assert b["engine_version"], b
     assert "boann" not in provenance.software_versions("/opt/lisflood/lisflood")
     assert "boann" not in provenance.software_versions(lf.BUILTIN_EXE)
-
-
-@test
-def boann_nit_refuses_and_face_flags_default_off():
-    """8.2.1: NIT must not publish an ACC depth under its name, and a plain Params
-    leaves the COA/COC/COH switches off (ACC's face update)."""
-    from nd_breach_runner.core.metalflood.deckio import EngineError
-    from nd_breach_runner.core.metalflood import engine_nit
-    p = mfb.Params()
-    assert (p.adaptive, p.convective, p.hybrid, p.advect) == (0, 0, 0, 0)
-    try:
-        engine_nit.run_par("no-such.par")
-    except EngineError as e:
-        assert "not implemented" in str(e)
-    else:
-        raise AssertionError("NIT ran")

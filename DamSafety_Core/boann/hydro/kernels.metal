@@ -116,9 +116,6 @@ struct Params {
     uint advect;          // 1: the advection (convective acceleration) term in the face update
                           // ("advection" in the .par; Boann 8.1.0): see mf_adv_x. 0 (default):
                           // LISFLOOD-FP 8.3's local-inertial update, which leaves it out
-    uint adaptive;        // 1: COA, Sridharan adaptive θ in mf_face. 0 (ACC): the deck's theta
-    uint convective;      // 1: COC, depth-ramped upwind convective term in mf_face
-    uint hybrid;          // 1: COH, both of the above. ACC leaves all three 0
 };
 inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
 
@@ -213,29 +210,8 @@ inline float mf_face(float q, float qup, float qdn, float qperp, float zl, float
         push -= anum;           // implicit
         den += aden;
     }
-    // COC / COH only. ACC leaves convective and hybrid at 0, so this block is not taken and
-    // the arithmetic below is the 8.1.0 face update.
-    // Implicit upwind, same shape as mf_adv: (q + cx q_up - P) / (1 + cx + friction).
-    // cx (q - qup) is the wrong sign: uniform flow decayed as q/(1+cx), and qup is only
-    // the lower-index neighbour. q_up follows the sign of u.
-    if (p.convective != 0u || p.hybrid != 0u) {
-        float u = q / fmax(hf, p.dry);
-        float cx = fabs(u) * dt / p.dx;
-        float damp = fmin(1.0f, hf / 0.05f);
-        float qu = u >= 0.0f ? qup : qdn;
-        push -= damp * cx * qu;
-        den += damp * cx;
-    }
-    float theta = p.theta;
-    // COA / COH: θ = max(0, 1 - min(|u|, c) * dt / dx) (Sridharan et al. 2020). ACC keeps the deck θ.
-    if (p.adaptive != 0u || p.hybrid != 0u) {
-        float u = fabs(q) / fmax(hf, p.dry);
-        float c = sqrt(p.g * hf);
-        float cfl_local = fmin(u, c) * dt / p.dx;
-        theta = fmax(0.0f, 1.0f - cfl_local);
-    }
-    if (theta < 1.0f) {
-        float qc = (theta * q + 0.5f * (1.0f - theta) * (qup + qdn) - push) / den;
+    if (p.theta < 1.0f) {
+        float qc = (p.theta * q + 0.5f * (1.0f - p.theta) * (qup + qdn) - push) / den;
         // LISFLOOD-FP: where the centred value flows uphill, the semi-implicit one is used
         if (!(qc * ds > 0.0f)) {
             return qc;
