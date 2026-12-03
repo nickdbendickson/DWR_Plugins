@@ -129,6 +129,13 @@ def boann_cli_solver_words_and_sgc_guard():
                       ("gpu-sgc", "sgc"), ("gpu-subfv", "subfv"), ("gpu-subli", "subli"),
                       ("shock", "fv")):
         assert cli.solver_key(word) == key, (word, cli.solver_key(word))
+    # HYB (Froude-switched) moved to the independent Segais repository (78220141): its words are unknown here
+    for word in ("hyb", "froude", "gpu-hyb"):
+        try:
+            cli.solver_key(word)
+            assert False, "expected CliError for {!r}".format(word)
+        except cli.CliError as e:
+            assert "unknown solver" in str(e) and "hyb" not in str(e).split("one of:")[1].lower(), str(e)
     try:
         cli.solver_key("lisflood")
         assert False, "expected CliError"
