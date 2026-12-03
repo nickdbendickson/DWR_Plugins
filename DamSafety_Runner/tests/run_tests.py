@@ -1148,7 +1148,7 @@ def anuga_with_culvert_breakline_pond_and_baseline():
         1846.0, 20.0), normal_pool_ft=1846.0)
     st = workflow.RunSettings(
         tier=workflow.TIER_BOTH, cell_size_m=20.0, initial_length_mi=2.5, half_width_mi=0.5,
-        max_iterations=1, sim_time_hr=3.0, lisflood_exe=_exe(), anuga_python=py, threads=2,
+        max_iterations=1, sim_time_hr=6.0, lisflood_exe=_exe(), anuga_python=py, threads=2,   # 6 h: covers the 5 h breach peak (3.125.0 guard)
         anuga_fine_area_m2=400, anuga_coarse_area_m2=4000, anuga_near_field_mi=0.5,
         structures=[cul], edits=cond.Edits(ponds=[cond.PondLower(poly, depth_m=1.0)]),
         refine_lines=[np.array([[2500.0, -600.0], [2500.0, 600.0]])], products=False,
@@ -1489,7 +1489,7 @@ def batch_matches_fields_by_name_and_reads_dam_inputs():
     fb = fq.QgsProcessingFeedback()
     r = a.processAlgorithm({"DAMS": src, "SCENARIO": 2, "DEM": _FakeRaster(), "CELL": 20.0,
                             "LENGTH_MI": 1.5, "HALF_WIDTH_MI": 0.5, "MAX_RUNS": 1,
-                            "DURATION_HR": 5.0, "LISFLOOD_EXE": _exe(), "DAMS_FOLDER": d,
+                            "DURATION_HR": 6.0, "LISFLOOD_EXE": _exe(), "DAMS_FOLDER": d,
                             "F_POOL": "NORMAL_POOL", "PRODUCTS": False, "SKIP_DONE": False},
                            fq.QgsProcessingContext(), fb)
     import csv as _csv
