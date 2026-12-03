@@ -15,7 +15,7 @@ import numpy as np
 from . import deckio
 
 NAME = "Boann HYB (Froude-switched local-inertial)"
-VERSION = "0.1.11"  # 0.1.11: a negative inflow stops at a dry cell. 0.1.10 floors face speed at 1 cm.
+VERSION = "0.1.12"  # 0.1.12: the step stops at each inflow sample. 0.1.11: a negative inflow stops at a dry cell.
 G = 9.81
 H_DRY = 1e-4
 ALPHA = 0.5
@@ -240,14 +240,20 @@ def run_par(par_path, backend="auto", log=None, progress=None, **_kw):
             dt = min(dt, max(next_snap - t, 1e-6))
         if massint > 0:
             dt = min(dt, max(next_mass - t, 1e-6))
-        # Land on the last sample so a long step does not replace the limb with the
-        # held end value, then hold the step to the critical-depth inflow bound
-        # (kernels.metal mf_src_dt). q is already m2/s. The second pass uses the
-        # shortened step, which is the time the source is added at.
+        # Stop at the next hydrograph sample, then at the critical-depth inflow
+        # bound (kernels.metal mf_src_dt). One step across a corner uses a single
+        # ordinate for the whole step, so a limb is replaced by whatever the
+        # midpoint hits: an early peak sampled after it has fallen becomes 0.
+        # q is already m2/s. The second pass uses the shortened step, which is
+        # the time the source is added at.
         for _pass in (0, 1):
             for _j, _i, (ts, _vals) in sources:
-                if ts.size and ts[-1] > t:
-                    dt = min(dt, max(float(ts[-1] - t), 1e-6))
+                if ts.size:
+                    ahead = ts[ts > t + 1e-9]
+                    if ahead.size:
+                        gap = float(ahead.min() - t)
+                        if gap > 0.0:
+                            dt = min(dt, gap)
             for j, i, (ts, vals) in sources:
                 q_line = abs(_q_at(ts, vals, t + 0.5 * dt))
                 if not q_line > 0.0:

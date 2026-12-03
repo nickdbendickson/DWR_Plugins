@@ -168,7 +168,8 @@ def read_bdy(path):
         p = lines[i].split()
         i += 1
         n, unit = int(float(p[0])), (p[1].lower() if len(p) > 1 else "seconds")
-        scale = {"hours": 3600.0, "days": 86400.0}.get(unit, 1.0)
+        scale = {"minute": 60.0, "minutes": 60.0, "hour": 3600.0, "hours": 3600.0,
+                 "day": 86400.0, "days": 86400.0}.get(unit, 1.0)
         vals, ts = [], []
         for _ in range(n):
             v, t = lines[i].split()[:2]
@@ -193,7 +194,8 @@ def read_rain(path):
         i += 1
     p = lines[i].split()
     n, unit = int(float(p[0])), (p[1].lower() if len(p) > 1 else "seconds")
-    scale = {"minutes": 60.0, "hours": 3600.0, "days": 86400.0}.get(unit, 1.0)
+    scale = {"minute": 60.0, "minutes": 60.0, "hour": 3600.0, "hours": 3600.0,
+             "day": 86400.0, "days": 86400.0}.get(unit, 1.0)
     vals, ts = [], []
     for ln in lines[i + 1:]:
         if len(vals) == n:
