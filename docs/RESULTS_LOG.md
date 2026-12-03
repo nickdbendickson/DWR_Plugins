@@ -2,6 +2,8 @@
 
 Absaraka = DWR-2801. Unless noted, these runs used the old trusted baseline settings with NDBREACH_DEM_RESAMPLE=average. Source: `/workspace/dwr_test/pr12_15_progress.md` on the shared box.
 
+The Soukup deck kit (`make_decks.py`, `section_check.py`) now lives in `tools/soukup_kit/`; its strip deck draws the 200 m channel with 20 % banks at every dx (the old 8 m deck was 208 m wide, +2.4 % conveyance).
+
 ## Boann Dec 3: ACC advection kept as merged 8.1.0; FV2 bed v2 (8.3.8); mile-14 2 m reference; Segais HYB bit-identical (added 2026-12-03)
 
 Sources: `/workspace/acc_adv_deep_20261202/REPORT_final.md` and `docs/ACC_advection_final_20261202.docx` (the sibling `.md` is byte-identical to the report; the docx tables carry the same numbers). `/workspace/fv2_bed_deep_20261202/FINDINGS.md`. `/workspace/fv2_mile14_ref_20261203/analysis/mile14_table.txt`. `/workspace/boann838_checks_20261203/logs` (8.3.8 checks at `1e24be1f`). `/workspace/fv2_v2_lag_study_20261203/FINDINGS_aligned.md` and `analysis/aligned8_table.txt`. `/workspace/segais_hyb_cmp_20261203/full_t8/stats.json`, `COMPARISON.txt` and `compare.py` (Segais compared to `/workspace/hyb_omp_speed_20261203`). GitHub: DWR_Plugins **#569** (`f157d0c2`), **#598** (`1e24be1f`), and tests-only **#601** (`9714d55a`, merged as `82b615b`). Times below are CST (UTC−6); box and kit logs are UTC. Arrival is the earliest 0.1 ft.
