@@ -155,6 +155,8 @@ def fetch_3dep_tile(extent, cell, out_path, retries=None, timeout=120, waits=Non
             break
         except Exception as e:  # noqa: BLE001
             last = e
+            if isinstance(e, urllib.error.HTTPError):
+                e.close()            # 0.76.0: kept as `last`, it would hold the connection open (ResourceWarning)
             if attempt >= len(waits) or not _retryable(e):
                 break
             if log:

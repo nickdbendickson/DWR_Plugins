@@ -150,7 +150,9 @@ class QgisEnv(pf.Env):
         if lyr is None:
             return None
         names = lyr.fields().names()
-        return [tuple(f[x] if x in names else None for x in fields) for f in lyr.getFeatures()]
+        lower = dict((n.lower(), n) for n in reversed(names))      # 0.76.0: STRUCTURE_ID = structure_id
+        want = [x if x in names else lower.get(str(x).lower()) for x in fields]
+        return [tuple(f[x] if x else None for x in want) for f in lyr.getFeatures()]
 
 
 class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTabMixin):
@@ -295,6 +297,8 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self.suite_edit.setToolTip("One folder. An offline pack or GeoPackages in it are filled in. Results do not go here.")
         self.suite_browse = browse = QPushButton("Browse\u2026")
         browse.clicked.connect(self._browse_suite)
+        # 0.76.0: a pasted or typed folder is read like a Browse… pick (it was only saved)
+        self.suite_edit.editingFinished.connect(self._suite_edited)
         grid.addWidget(self.suite_edit, 0, 1)
         grid.addWidget(browse, 0, 2)
         self.data_hint = QLabel("not set yet")
@@ -438,6 +442,7 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         bar = QHBoxLayout()
         bar.addWidget(self.next_hint, 1)
         bar.addWidget(self.preflight_btn)
+        bar.addWidget(self.quick_dam_btn)
         bar.addWidget(self.one_dam_btn)
         bar.addWidget(self.stop_btn)
         bar.addWidget(self.run_all_btn)
@@ -590,13 +595,19 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self.run_all_btn.setDefault(True)
         self.run_all_btn.setToolTip("Checks the folder, then screens the county. Does not start the Runner.")
         self.run_all_btn.clicked.connect(lambda _c=False: self._run_chain(preflight=True))
-        self.one_dam_btn = QPushButton("One dam\u2026")
+        self.quick_dam_btn = QPushButton("Quick screen\u2026")
+        self.quick_dam_btn.setToolTip("Quick screen of ONE dam. Steps 1 to 6 for it: a few minutes, no flood simulation. It says whether the "
+                                      "dam can be cleared or needs the 2D flood model.")
+        self.quick_dam_btn.clicked.connect(lambda _c=False: self._run_one_dam(quick=True))
+        self.one_dam_btn = QPushButton("One dam (flood)\u2026")
+        self.one_dam_btn.setToolTip("The whole chain for one dam, including the 2D flood simulation. This can take an "
+                                    "hour or more. For a fast answer use Quick screen.")
         self.one_dam_btn.clicked.connect(lambda _c=False: self._run_one_dam())
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setEnabled(False)
         self.stop_btn.setStyleSheet("QPushButton:enabled {{ color: {}; }}".format(TOKENS["error"]))
         self.stop_btn.clicked.connect(lambda _c=False: self._stop_chain())
-        for b in (self.one_dam_btn, self.stop_btn):
+        for b in (self.quick_dam_btn, self.one_dam_btn, self.stop_btn):
             b.setAutoDefault(False)
         lay.addLayout(run)                    # the three run buttons are in the action bar
         grid = QGridLayout()
@@ -729,7 +740,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
             "Step 7 caps, unchanged unless you set them in that tool: terrain clip 42,240 ft "
             "(8 mi) half-width, 120 minutes per dam. With no cached terrain the first clip is "
             "1,500 m up to 5,000 ac-ft, 3,000 m above that, and 6,000 m above 20,000 ac-ft. "
-            "ND00199 stays at 1,500 m. A cached clip is used as it is.")
+            "That is only where it starts: when the flood reaches the edge of the clip, the clip "
+            "doubles (ND00199 starts at 1,500 m and can grow to the 42,240 ft cap, 12,874 m). "
+            "A cached clip is used as it is.")
         self.limits_label.setWordWrap(True)
         self.limits_label.setStyleSheet("color: {};".format(TOKENS["muted"]))
         inner.addWidget(self.limits_label)
@@ -739,10 +752,10 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         store.addWidget(self.storage_choice, 1)
         inner.addLayout(store)
         inner.addLayout(self._more_grid)
-        extra = QHBoxLayout()
-        for b in (self.selected_dams_btn, self.to_runner_btn,
-                  self.handoff_runner_btn, self.handoff_hazard_btn):
-            extra.addWidget(b)
+        extra = QGridLayout()          # 0.76.0: two by two (four in a row cut the labels off)
+        for i, b in enumerate((self.selected_dams_btn, self.to_runner_btn,
+                               self.handoff_runner_btn, self.handoff_hazard_btn)):
+            extra.addWidget(b, i // 2, i % 2)
         inner.addLayout(extra)
         inner.addWidget(self.preflight_label)
         inner.addWidget(self.preflight_text)
@@ -1131,7 +1144,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         if lyr is None:
             return None
         names = lyr.fields().names()
-        return [tuple(f[x] if x in names else None for x in fields) for f in lyr.getFeatures()]
+        lower = dict((n.lower(), n) for n in reversed(names))      # 0.76.0: STRUCTURE_ID = structure_id
+        want = [x if x in names else lower.get(str(x).lower()) for x in fields]
+        return [tuple(f[x] if x else None for x in want) for f in lyr.getFeatures()]
 
     def _fill_layers(self):
         """Fill every layer list with the project's layers, keeping what is chosen (also a file
@@ -1310,6 +1325,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
                 hint.setText("Choose a work folder, a data folder, and a county.")
             elif busy_now:
                 hint.setText("Screen running.")
+            elif self._quick_screen_only(work):
+                hint.setText(wf.triage_text(self._quick_screen_only(work)).split(". It is a")[0] +
+                             ". See the Results tab.")
             elif os.path.isfile(os.path.join(work, "7_results.gpkg")) or (have and wf.one_dam_runs(work)):
                 counts = wf.summary_counts(work) or {}
                 high, med = counts.get("High", 0), counts.get("Medium", 0)
@@ -1324,7 +1342,7 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         for k in wf.KEYS:
             self.step_button[k].setEnabled(have and not busy)
         self.next_btn.setEnabled(bool(nxt) and not busy)
-        for b in (self.chain_btn, self.run_all_btn, self.one_dam_btn, self.preflight_btn):
+        for b in (self.chain_btn, self.run_all_btn, self.one_dam_btn, self.quick_dam_btn, self.preflight_btn):
             b.setEnabled(have and not busy)
         panel = getattr(self, "check_panel", None)
         if panel is not None and panel.blocked:          # 0.18.19: red check results block Screen
@@ -1347,7 +1365,12 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self.simple_hint.setText(text if not have else
                                  ("Next: {}. {}".format(SG.plain(nxt, wf.TITLE[nxt]), wf.HINT[nxt]) if nxt
                                   else "Everything required is done. Results tab: report and layers."))
-        self.counts_label.setText(wf.counts_text(wf.summary_counts(work)))
+        runs0 = wf.one_dam_runs(work) if have else []
+        tri = self._fill_triage_table(work, runs0) if have else []
+        counts = wf.summary_counts(work)
+        # 0.76.0: a quick screen alone (no step 10 report yet) says what it found, not "No report yet"
+        self.counts_label.setText(wf.counts_text(counts) if counts or not tri else
+                                  wf.triage_text(tri) + " No flood report yet (step 10).")
         self.record_label.setText(wf.dam_record_text(wf.dams_folder(work, s)) if have else "")
         self.report_btn.setEnabled(have and os.path.isfile(os.path.join(work, wf.REPORT_INDEX)))
         self.add_btn.setEnabled(have and bool(wf.result_layers(work)))
@@ -1562,11 +1585,17 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self._task = task
         QgsApplication.taskManager().addTask(task)
 
+    def _progress_text(self, progress):
+        """0.76.0: the line for the running step's progress; it said "Cache terrain" whatever ran."""
+        cur = getattr(self.chain, "current", None) if self.chain is not None else None
+        name = SG.plain(cur, wf.TITLE[cur]) if cur in wf.TITLE else "The step"
+        return "{} is running: {:.0f}%".format(name, float(progress))
+
     def _bridge_progress(self, progress):
         try:
             from qgis.PyQt.QtCore import QTimer
-            QTimer.singleShot(0, lambda p=float(progress): self.hint_label.setText(
-                "Cache terrain is running: {:.0f}%".format(p)))
+            text = self._progress_text(progress)
+            QTimer.singleShot(0, lambda t=text: self.hint_label.setText(t))
         except Exception:
             pass
 
@@ -1658,6 +1687,19 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
     def _chain_ended(self, ok, text):
         one = self._one_dam
         self._one_dam = None
+        if one and len(one) > 2:                                 # 0.76.0: a quick screen of one dam
+            self.refresh()
+            if not ok:
+                self._show_checks([], extra_errors=[text])
+                self._log("!!! " + text)
+                return
+            dam_id, folder = one[0], one[1]
+            rows = wf.triage_rows(folder)
+            self._log("Quick screen finished: {} -> {}".format(dam_id, folder))
+            for r in rows:
+                self._log("    {}: {} ({})".format(r[0] or dam_id, r[3], r[4]))
+            self.tabs.setCurrentIndex(2)
+            return
         self.refresh()
         if not ok:
             # 0.18.19: the step that failed, in the red panel next to the Run button (the log
@@ -1674,7 +1716,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
             self._add_results(work=folder, title="DamSafety Screening - {}".format(dam_id))
 
     # ----------------------------------------------------------------- one dam --
-    def _run_one_dam(self, dam_id=None):
+    def _run_one_dam(self, dam_id=None, quick=False):
+        """The chain for one dam. `quick`: steps 1 to 6 only (the quick screen), no flood, no question; the
+        full chain asks first, saying what a flood simulation costs."""
         if getattr(self, "_clearing", False):
             return self._refuse_run("A step is still being cleared. Wait, then run.")
         work = self.work_edit.text().strip()
@@ -1707,26 +1751,60 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         include = tuple(k for k in ("16", "18") if (k == "16" and what in (1, 2)) or (k == "18" and what == 2))
         if "0" in (S.get("chain") or []) and not wf.package_path(work):
             include = ("0",) + include
+        if quick:
+            include = include + ("6",)
         plan = wf.chain_plan(folder, S1, include)
+        if quick:
+            plan = [k for k in plan if wf.KEYS.index(k) <= wf.KEYS.index("6")]
         if not plan:
             return self._refuse_run("Nothing to run for {}: every step is done in {}.".format(dam_id, folder))
-        text = "Run the whole chain for {} alone?\n\nFolder: {}\nSteps: {}\n\nThe quick screen (6) is skipped so " \
-               "the flood is simulated; the result is a screening of one dam, not the batch.".format(
-                   dam_id, folder, ", ".join(SG.plain(k, wf.TITLE[k]) for k in plan))
-        if QMessageBox.question(self, TITLE, text) != self._yes():
-            return False
+        if not quick:
+            text = self._one_dam_confirm_text(dam_id, folder, plan, S)
+            if QMessageBox.question(self, TITLE, text) != self._yes():
+                return False
         self._save_state()
         try:
             wf.write_run_settings(folder, S1, self._log)
         except Exception:                                        # noqa
             pass
-        self._one_dam = (dam_id, folder)
+        self._one_dam = (dam_id, folder, True) if quick else (dam_id, folder)
         self.chain = wf.Chain(folder, lambda: wf.one_dam_settings(self.settings(), work, dam_id), include,
                               self._start_algorithm, log=self._log, problems=self._chain_problems,
-                              on_end=self._chain_ended)
+                              on_end=self._chain_ended, stop_after="6" if quick else None)
         self.chain.begin()
         self.refresh()
         return True
+
+    def _quick_screen_only(self, work):
+        """The quick-screen rows (the work folder's and the One-dam folders') when that is all there is: no flood
+        results and no report yet. [] otherwise."""
+        runs = wf.one_dam_runs(work)
+        folders = [work] + [f for _d, f in runs]
+        if os.path.isfile(os.path.join(work, "7_results.gpkg")) or any(
+                os.path.isfile(os.path.join(f, wf.REPORT_INDEX)) for f in folders):
+            return []
+        rows = []
+        for f in folders:
+            rows += wf.triage_rows(f)
+        return rows
+
+    def _one_dam_confirm_text(self, dam_id, folder, plan, S):
+        """What the full one-dam run is, in plain words: a 2D flood simulation, with the engine named."""
+        try:
+            from .algorithms.run_breach_sim import ENGINES
+            engine = str(ENGINES[int(S.get("engine", 4))]).split(" - ")[0].split(" (")[0]
+        except Exception:                                        # noqa
+            engine = "the chosen flood engine"
+        return ("Run the FULL chain for {dam} alone?\n\n"
+                "This simulates the dam-break flood in 2D with {engine}. That can take a long time: minutes for a "
+                "small pond, an hour or more for a large reservoir. Stop ends the run, but the flood step then starts "
+                "over.\n\n"
+                "Only want a fast answer? Choose No, then use Quick screen\u2026 (steps 1 to 6, a few minutes, "
+                "no flood). It says whether {dam} can be cleared or needs the 2D model.\n\n"
+                "Folder: {folder}\nSteps: {steps}\n\nThe quick screen (6) is not part of this run. The result is a "
+                "screening of one dam, not the batch.").format(
+                    dam=dam_id, engine=engine, folder=folder,
+                    steps=", ".join(SG.plain(k, wf.TITLE[k]) for k in plan))
 
     def _run_selected_dams(self):
         """Pick several dams and run the county chain for those dams only."""

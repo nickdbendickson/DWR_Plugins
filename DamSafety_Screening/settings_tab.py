@@ -243,7 +243,21 @@ class SettingsTabMixin(object):
         if folder:
             self.suite_edit.setText(folder)
             self.suite_folder = folder
+            self._suite_read = folder
             self._fill_suite_edit()
+
+    def _suite_edited(self):
+        """0.76.0: the Data folder box was pasted or typed (not picked): fill the layers the same way. Does
+        nothing when the box is empty, the same as before, or already read."""
+        folder = self.suite_edit.text().strip()
+        if not folder or folder == getattr(self, "_suite_read", None):
+            return
+        if not os.path.isdir(folder):
+            self.data_status.setText("That folder was not found: {}".format(folder))
+            self.data_status.setVisible(True)
+            return
+        self._suite_read = folder
+        self._fill_suite_edit()
 
     def _fill_suite_edit(self):
         folder = self.suite_edit.text().strip()
@@ -346,6 +360,7 @@ class SettingsTabMixin(object):
             folder = os.path.dirname(os.path.abspath(saved))
             self.suite_edit.setText(folder)
             self.suite_folder = folder
+            self._suite_read = folder
             self._fill_suite_edit()
 
     def _build_settings_tab(self):

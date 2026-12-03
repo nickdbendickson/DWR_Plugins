@@ -49,7 +49,7 @@ assert dlg.settings_page is dlg.grid                     # the existing grid, mo
 assert set(dlg.step_button) == set(wf.KEYS)              # every numbered step is still there
 if REAL:                                                 # the mock's buttons keep no text
     assert dlg.work_browse.text() == dlg.suite_browse.text() == "Browse\u2026"
-    assert dlg.one_dam_btn.text() == "One dam\u2026"
+    assert dlg.one_dam_btn.text() == "One dam (flood)\u2026" and dlg.quick_dam_btn.text() == "Quick screen\u2026"   # 0.76.0
 
 # 2. nothing set: hints show, strip all open
 dlg.refresh()

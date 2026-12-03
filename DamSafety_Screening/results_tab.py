@@ -33,11 +33,25 @@ class ResultsTabMixin(object):
         lay.addWidget(self.record_label)
         self.results_table = QTableWidget(0, 7)
         self.results_table.setHorizontalHeaderLabels(
-            ["Dam", "Name", "Status", "Peak cfs", "Flooded ac", "Max depth ft", "Edge"])
+            ["Dam", "Name", "Status", "Peak cfs", "Flooded (ac)", "Max depth (ft)", "Edge"])
         self.results_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.results_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.results_table.setMaximumHeight(220)
         lay.addWidget(self.results_table)
+        # 0.76.0: a quick screen (step 6) on its own has no flood results yet; its answer is shown here
+        self.triage_label = QLabel("Quick screen (step 6), one row per dam. Dams in the One dam runs are included.")
+        self.triage_label.setWordWrap(True)
+        self.triage_table = QTableWidget(0, 5)
+        self.triage_table.setHorizontalHeaderLabels(["Dam", "Name", "Hazard (DWR)", "Quick screen", "Why"])
+        self.triage_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.triage_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.triage_table.setMaximumHeight(160)
+        self._stretch_last_column(self.triage_table)
+        self._stretch_last_column(self.results_table, fit=True)
+        self.triage_label.setVisible(False)
+        self.triage_table.setVisible(False)
+        lay.addWidget(self.triage_label)
+        lay.addWidget(self.triage_table)
         row = QHBoxLayout()
         self.report_btn = QPushButton("Open the report (index.html)")
         self.report_btn.clicked.connect(self._open_report)
@@ -178,6 +192,40 @@ class ResultsTabMixin(object):
             self._log("Hazard opened on {}".format(folder or work))
         except Exception as e:
             QMessageBox.information(self, TITLE, "Hazard could not be opened ({}).".format(e))
+
+    @staticmethod
+    def _stretch_last_column(table, fit=False):
+        """0.76.0: column widths that fit their text (Results headers were cut off), the last one taking
+        the rest. Ignored where the toolkit has no header view (the test mock)."""
+        try:
+            from qgis.PyQt.QtWidgets import QHeaderView
+            head = table.horizontalHeader()
+            mode = getattr(QHeaderView, "ResizeMode", QHeaderView)
+            head.setSectionResizeMode(mode.ResizeToContents)
+            if not fit:
+                head.setStretchLastSection(True)
+        except Exception:                                        # noqa
+            pass
+
+    def _fill_triage_table(self, work, runs):
+        """The quick screen's answer per dam: the work folder's step 6 layer and each One-dam folder's."""
+        table = getattr(self, "triage_table", None)
+        if table is None:
+            return []
+        seen, rows = set(), []
+        for folder in [work] + [f for _d, f in (runs or [])]:
+            for r in wf.triage_rows(folder):
+                key = (r[0], folder)
+                if key not in seen:
+                    seen.add(key)
+                    rows.append(r)
+        table.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            for c, val in enumerate(r):
+                table.setItem(i, c, QTableWidgetItem(str(val)))
+        self.triage_label.setVisible(bool(rows))
+        table.setVisible(bool(rows))
+        return rows
 
     def _fill_results_table(self, work):
         table = getattr(self, "results_table", None)
