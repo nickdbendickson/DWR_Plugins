@@ -3,4 +3,4 @@
 Bump it when anything in this folder changes what a run computes or what the command line accepts
 (minor for a new solver, option or output; patch for a fix; major when an existing result moves).
 """
-BOANN_VERSION = "8.3.8"   # 8.3.8: FV2 hydrostatic bed reconstruction at faces (Audusse 2004, well-balanced form). 8.3.7: HYB stops a negative inflow at a dry cell. 8.3.6 zeros faces under 1 cm, counts boundary faces, and drains a 1-wide FREE edge.
+BOANN_VERSION = "8.4.0"   # 8.4.0: COA, COC, COH, HYB and the NIT name-only stub are removed. The solvers are again ACC, SGC, FV1, FV2, DG2, sub-grid FV and sub-grid local inertial, which is the set from before those were added. The CO face flags are out of Params; they were 0 for every remaining solver, so those results do not move. FV2 keeps the 8.3.8 hydrostatic bed reconstruction.

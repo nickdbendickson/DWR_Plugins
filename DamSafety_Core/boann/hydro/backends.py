@@ -90,9 +90,7 @@ class Params(ctypes.Structure):
         "fric2d", "clip_end", "inflow_lf_order")] + [(n, ctypes.c_float) for n in (
             "dx", "dt0", "alpha", "g", "dry", "maxhflow", "velmin", "arr_depth", "t0", "t_end",
             "theta")] + [("rain", ctypes.c_uint32), ("n_wl", ctypes.c_uint32),
-                         ("src_cfl", ctypes.c_uint32), ("advect", ctypes.c_uint32),
-                         ("adaptive", ctypes.c_uint32), ("convective", ctypes.c_uint32),
-                         ("hybrid", ctypes.c_uint32)]
+                         ("src_cfl", ctypes.c_uint32), ("advect", ctypes.c_uint32)]
     # "rain" is kernels.metal's rainfall switch (ACC and FV1; FV2 / DG2 / SGC declare that word
     # as an unused float pad4, left 0 = 0.0f). "n_wl" (Boann 6.8.0) counts the water-level (HFIX /
     # HVAR) boundary faces, listed in s_cell / s_series after the n_src point sources; 0 in every
@@ -100,9 +98,6 @@ class Params(ctypes.Structure):
     # on the ACC engine's inflow-aware time step ("sourcecfl" in the .par); FV1 / FV2 / DG2 / SGC
     # declare it to keep the layout and never read it. "advect" (Boann 8.1.0) turns on the ACC
     # engine's advection term ("advection" in the .par); FV1 / FV2 / DG2 / SGC declare it the same way.
-    # "adaptive" / "convective" / "hybrid" (Boann 8.2.1) are the COA / COC / COH face-update switches.
-    # They stay 0 for ACC, so mf_face is the 8.1.0 update. FV1 / FV2 / DG2 / SGC declare the words
-    # and never read them.
 
 
 def _wl_counts(ny, nx, n_src, n_wl):

@@ -1,12 +1,10 @@
 """Boann's command line: run a LISFLOOD-FP-style deck with any Boann solver, no QGIS needed.
 
-    boann run DECK.par [--solver acc|sgc|fv|fv2|dg2|subfv|subli|coa|coc|coh|nit] [--backend auto|metal|cpu]
+    boann run DECK.par [--solver acc|sgc|fv|fv2|dg2|subfv|subli] [--backend auto|metal|cpu]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
     boann check          which device a run would use here (Apple GPU, shipped CPU build, compiler)
     boann solvers        the solvers and the Runner engine words that pick each
     boann version        Boann's version and each solver's
-
-HYB (Froude-switched) has moved to the independent Segais repository.
 """
 import argparse
 import importlib
@@ -32,14 +30,6 @@ SOLVERS = (
     ("subli", "engine_subli", "sub-grid local inertial (coarse ACC with fine sub-cells, after "
      "Devi & Kuiry 2024; 'subgrid <r>' in the .par, default 4; 'upwind' for the paper's flux "
      "weighting)", ("gpu-subli", "subli")),
-    ("coa", "engine_coa", "local inertial with Sridharan adaptive-θ (2020)",
-     ("gpu-coa", "coa")),
-    ("coc", "engine_coc", "local inertial + partial / damped convective inertia",
-     ("gpu-coc", "coc")),
-    ("coh", "engine_coh", "hybrid adaptive-θ + damped convective",
-     ("gpu-coh", "coh")),
-    ("nit", "engine_nit", "subgrid local-inertial name only; refuses to run until the "
-     "volume and face-area tables exist", ("gpu-nit", "nit")),
 )
 _KEYS = {k: k for k, _m, _d, _w in SOLVERS}
 for _k, _m, _d, _words in SOLVERS:
@@ -235,8 +225,8 @@ def _parser():
     r = sub.add_parser("run", help="run a .par deck")
     r.add_argument("par", help="the LISFLOOD-FP .par file (paths in it are relative to its folder)")
     r.add_argument("--solver", "-s", default="acc",
-                   help="acc (default), sgc, fv, fv2, dg2, subfv, subli, coa, coc, coh or nit; the Runner's words "
-                        "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-sgc, gpu-subfv, gpu-subli, gpu-coa, gpu-coc, gpu-coh, gpu-nit) work too")
+                   help="acc (default), sgc, fv, fv2, dg2, subfv or subli; the Runner's words "
+                        "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-sgc, gpu-subfv, gpu-subli) work too")
     r.add_argument("--backend", "-b", default=os.environ.get("DAMSAFETY_MF_BACKEND") or "auto",
                    choices=("auto", "metal", "cpu", "opencl"),
                    help="auto (Apple GPU when there is one, else the CPU build), metal, cpu, or opencl")
