@@ -1,4 +1,4 @@
-"""Aerial base map under the QA maps (3.11.0; Docs & QA spec SPEC_aerial_basemap_outputs, Nick).
+"""Aerial base map under the QA maps (3.11.0; Docs & QA spec SPEC_aerial_basemap_outputs, PierreD).
 
 qa_inflow_map.png and qa_depth_map.png are drawn over a recent aerial photo with street and town
 labels, a scale bar (m and ft), a true-north arrow and a credit line naming the imagery, its

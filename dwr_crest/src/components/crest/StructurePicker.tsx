@@ -1,5 +1,5 @@
 /**
- * Record step: "Fill from DWR dams / dugouts / unknown structures" (Nick, 2026-11-05). The NID picker above covers the
+ * Record step: "Fill from DWR dams / dugouts / unknown structures" (PierreD, 2026-11-05). The NID picker above covers the
  * NID main dams; this one lists every other DWR dam, every DWR dugout and the DWR Unknown Structures from the batch
  * screen's structure list (nd_structures.json; an UNK- number DWR has since moved into the Dams layer finds that
  * record, and the few that sit on an NID dam find the NID dam) and

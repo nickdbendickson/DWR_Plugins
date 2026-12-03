@@ -103,7 +103,7 @@ def test_match_count_text():
 
 
 def test_dwr_record_fills_the_embankment_but_not_its_elevations(tmp_path):
-    """3.20.8 (Nick, 2026-11-16): a DWR record's crest width, slopes and crest length fill the
+    """3.20.8 (PierreD, 2026-11-16): a DWR record's crest width, slopes and crest length fill the
     page; its elevations (NGVD 29 or a local datum) never do, so the top of dam and the breach
     bottom stay blank and come from the DEM. A text such as "2.5;3" (two slopes) is left blank."""
     folder = tmp_path / "suite"

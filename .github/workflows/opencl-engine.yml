@@ -4,7 +4,7 @@ name: GPU flood engine (OpenCL)
 # translated to OpenCL C, for GPUs that are not Apple's: Intel Arc, AMD, NVIDIA) on PoCL, a CPU
 # implementation of OpenCL, so it runs on a plain Ubuntu runner with no GPU. It checks the
 # translation compiles and runs, each solver against the CPU build with the Metal GPU's
-# tolerances, repeat runs bit for bit and the dry-tile skip on == off. A real GPU (Nick's Arc PC)
+# tolerances, repeat runs bit for bit and the dry-tile skip on == off. A real GPU (PierreD's Arc PC)
 # is checked by hand with the same test file. Not a merge gate.
 #
 # When it runs: on a pull request that changes the engine or this file, and by hand.

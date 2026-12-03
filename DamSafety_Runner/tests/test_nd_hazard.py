@@ -80,7 +80,7 @@ def nd_hazard_structures_follow_5_2_1_1_and_5_3():
     c = nh.classify([S("a", 1.0, 1.0)], charts=cs)
     assert c.hazard_class == nh.MEDIUM and c.governing[0].section == "5.2.2"
     assert any("Engineer" in n for n in c.notes)
-    # 1.3.0 (Nick): a habitable structure in the judgment zone is MEDIUM by rule
+    # 1.3.0 (PierreD): a habitable structure in the judgment zone is MEDIUM by rule
     c = nh.classify([S("a", 1.0, 1.0), S("b", 4.0, 1.0)], charts=cs)
     assert c.hazard_class == nh.MEDIUM and not c.borderline_raised
     assert c.counts["judgment_zone"] == 1 and c.counts["habitable_lethal"] == 0
@@ -328,8 +328,8 @@ def nd_hazard_charts_need_a_signing_engineer():
 def nd_hazard_shipped_charts_are_signed_off():
     from nd_breach_runner.damsuite import tm11_curves as tm
     cs = nh.load_charts()                         # the file shipped with the plugin
-    assert cs.ready and cs.status == "digitized" and cs.signer == "Nicholas Bendickson"
-    assert cs.signed_on == "2026-10-12" and cs.info()["signed_off_by"] == "Nicholas Bendickson"
+    assert cs.ready and cs.status == "digitized" and cs.signer == "Dam safety engineer"
+    assert cs.signed_on == "2026-10-12" and cs.info()["signed_off_by"] == "Dam safety engineer"
     names = {tm.LOW: nh.ZONE_LOW, tm.JUDGMENT: nh.ZONE_JUDGMENT, tm.HIGH: nh.ZONE_HIGH}
     n = 0
     for kind, key in (("house", nh.CHART_HOUSE), ("mobile", nh.CHART_MOBILE)):
@@ -349,7 +349,7 @@ def nd_hazard_sampling_matches_the_runner_tool():
     """The shared samplers (Screening, Runner core/nd_hazard.py) and the runner tool's Sampler
     give the same depth and the same classifying velocity for the same raster and footprint:
     the peak depth and the peak velocity over the wet cells, even from different cells (TM 11
-    practice, Nick 2026-11-01, option C; reverts db9c665's same-cell pairing that #246 /
+    practice, PierreD 2026-11-01, option C; reverts db9c665's same-cell pairing that #246 /
     3af4328 copied into the Runner). vel_at_max_fts (the deepest cell's) is information only."""
     import numpy as np
     from nd_breach_runner.tests import fake_qgis

@@ -1,4 +1,4 @@
-"""3.116.0 (Nick 2026-12-01, Soukup DWR-2653 on HEC-RAS 6.6): the HEC-RAS export holds the
+"""3.116.0 (PierreD 2026-12-01, Soukup DWR-2653 on HEC-RAS 6.6): the HEC-RAS export holds the
 reservoir inside the 2D area (its bed carved to the storage curve where the DEM holds less, an
 IC point at the starting pool, the dam a 2D-to-2D connection on the crest), the breach starts
 at 0:00 after the 2D warm-up, the 2D area below the dam is split along the dam line only (the

@@ -94,7 +94,7 @@ def _touch(path):
 def anuga_candidates_windows_layout():
     d = tempfile.mkdtemp()
     try:
-        home = os.path.join(d, "Users", "nick")
+        home = os.path.join(d, "Users", "pierred")
         local = os.path.join(home, "AppData", "Local")
         a = os.path.join(home, "miniforge3", "envs", "anuga", "python.exe")
         b = os.path.join(local, "miniforge3", "envs", "anuga-4", "python.exe")

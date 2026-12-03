@@ -97,7 +97,7 @@ def hecras_timing_sunny_day_breach_starts_after_the_warm_up():
         base = _build(d, breach_start="wse")         # 3.10.20's plan: trigger 0.01 below
         assert _lines(os.path.join(d, "model", base["model"].name + ".p01"),
                       "Breach Start=")[0].startswith("Breach Start=True,")
-        # 3.116.0 (Nick 2026-12-01: "The breach needs to occur at 0, after the warmup"): the
+        # 3.116.0 (PierreD 2026-12-01: "The breach needs to occur at 0, after the warmup"): the
         # breach at 0:00; the 2D warm-up runs before t = 0
         r = _build(d)
         m, info = r["model"], r["info"]

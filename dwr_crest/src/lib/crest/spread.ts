@@ -1,5 +1,5 @@
 /**
- * Quasi-dynamic 2-D volume spread (the successor to the routed stage fill, Nick, 2026-11-03).
+ * Quasi-dynamic 2-D volume spread (the successor to the routed stage fill, PierreD, 2026-11-03).
  *
  * The routed stage fill (fill.ts) seeds the channel with a 1-D Manning stage and carries that surface across the
  * terrain. The 2026-11-03 fill review showed why that can't work: the carried surface runs down the valley with no
@@ -78,7 +78,7 @@ export type SpreadOptions = {
 };
 
 /**
- * Window (m) the slices are smoothed over along the channel before the pour (Nick, 2026-11-18: still patchy below
+ * Window (m) the slices are smoothed over along the channel before the pour (PierreD, 2026-11-18: still patchy below
  * Sanford on Edenville). The routed stage on cut sections zig-zags from one section to the next (a narrows, then a
  * section topping its bank: 604, 622, 621, 610, 618, 606 ft within 2 km), so the slices did too, and each stretch's
  * pool stood high or low on its own wedge of ground: beads of deep water with dry gaps between. 300 m spans a few
@@ -907,7 +907,7 @@ export type SettleLayer = {
 };
 
 /**
- * Let the poured pools find one water surface (Nick, 2026-11-05: the routed flood looked "patchy").
+ * Let the poured pools find one water surface (PierreD, 2026-11-05: the routed flood looked "patchy").
  *
  * Each stretch of the spread is about one routing step long (tens of metres) while its ground reaches up to
  * maxLateralM sideways, so on a plain or round a bend its ground is a long thin wedge fanning out from the channel, and

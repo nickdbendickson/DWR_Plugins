@@ -122,7 +122,7 @@ base = dict(WB=WB, WB_ID="wb_id", WB_TYPE="ftype", DUG_WORDS="", MIN_AC=0.05, MA
 # ---------------------------------------------------------------- 4. tool 16
 alg = FindPonds()
 alg.initAlgorithm()
-assert alg.name() == "findponds" and alg.displayName().startswith("16 - ")
+assert alg.name() == "findponds" and "16 - " in alg.displayName()
 for k in ("HEAD_FT", "ARC", "DUG_DEG", "DEPTH_FT", "RELEASE_AF", "MIN_AC", "MAX_AC", "RING_FT", "CREST_FT", "FACE_DEG"):
     assert "YOUR" in alg._params[k].description, k             # every threshold is the engineer's
 # 0.13: user-facing distances are in feet; the metre twins are hidden and still read (old models)

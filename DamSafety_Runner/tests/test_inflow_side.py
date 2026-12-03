@@ -1,4 +1,4 @@
-"""3.20.12 (Nick, 2026-11-17: "Do breach inflow in res next"): with a dam line given, the toe-band
+"""3.20.12 (PierreD, 2026-11-17: "Do breach inflow in res next"): with a dam line given, the toe-band
 breach inflow landed on the reservoir of tall dams with a full hydro-flattened pond (DWR-2624,
 2979, 2983, 2791, 2713, 2824, 2635, 2662, 2809, 2760 ...). The pond drains at its own level, so
 pool_mask does not see it; pool_at_dam took a borrow pit below the dam as the pool, or

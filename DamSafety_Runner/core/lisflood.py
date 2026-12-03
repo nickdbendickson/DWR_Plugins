@@ -78,7 +78,7 @@ SOLVER_ACC = "acceleration"
 SOLVER_FV1 = "fv1"
 # 3.16.0: the main run's solver is a choice among the solvers that write everything the
 # hazard classification needs - maximum velocity (.maxVc) and arrival time honouring the
-# arrival-depth patch (inittm_depth) - with ACC the default (Nick, 2026-11-06). FV2 is the
+# arrival-depth patch (inittm_depth) - with ACC the default (PierreD, 2026-11-06). FV2 is the
 # second-order finite-volume and MWDG2 the adaptive multiwavelet DG2 solver of LISFLOOD-FP 8;
 # both run with the slope limiter ("limitslopes") unless limit_slopes is off. FV1 is NOT
 # offered for the main run: LISFLOOD-FP 8.1 writes no maximum velocity and no arrival time for
@@ -576,7 +576,7 @@ GPU_SUBLI_WORDS = ("gpu-subli", "metal-subli", "subli", "subgrid-li", "sub-grid 
 # other computer runs LISFLOOD-FP when one is installed, else Boann ACC on its CPU build. The run
 # report names the engine that ran, so the choice is always on the record.
 AUTO_WORDS = ("auto", "recommended", "recommended (auto)", "automatic")
-# 3.91.0 (Nick 2026-11-24, on the DWR-2801 2 m LiDAR test): where "Recommended (auto)" would run
+# 3.91.0 (PierreD 2026-11-24, on the DWR-2801 2 m LiDAR test): where "Recommended (auto)" would run
 # Boann ACC and the model cell is this fine or finer, it runs Boann's sub-grid local inertial at its
 # default r = 4 instead (solver cells 4 x the model cell, depths still written at the model cell).
 # DWR-2801 at 2 m (88 M cells, 24 h, M2 Pro): against the plain 2 m run (121 min) sub-grid r4 was

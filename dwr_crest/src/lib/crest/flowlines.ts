@@ -1,5 +1,5 @@
 /**
- * Mapped flowlines through lakes, to steer the drainage trace across them (Nick, 2026-11-18).
+ * Mapped flowlines through lakes, to steer the drainage trace across them (PierreD, 2026-11-18).
  *
  * 3DEP lidar shows a lake as one flat surface. The drainage trace (outline.ts) crosses a flat by the order the
  * priority-flood reaches its cells, which is the shortest way across, not where the river runs: it can hug a shore or

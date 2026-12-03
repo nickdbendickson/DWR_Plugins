@@ -1,5 +1,5 @@
 /**
- * Lakes on the traced channel, routed as level pools (Nick, 2026-11-18).
+ * Lakes on the traced channel, routed as level pools (PierreD, 2026-11-18).
  *
  * 3DEP lidar shows a lake or reservoir as its water surface, hydro-flattened to one elevation. Muskingum-Cunge on
  * cross-sections cut across that flat treats the lake as a very wide, very flat river: normal depth needs little rise

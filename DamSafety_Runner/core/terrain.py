@@ -433,12 +433,12 @@ def find_inflow_point(grid, dam_xy, dam_height_m, top_m, radius_m=None, downstre
     return pt, note
 
 
-INFLOW_TOE_INNER_M = 5.0         # v3.13.0 (Nick, "would do 2"): the toe search runs from this far
+INFLOW_TOE_INNER_M = 5.0         # v3.13.0 (PierreD, "would do 2"): the toe search runs from this far
                                  # downstream of the dam line ...
 INFLOW_TOE_DS_SLOPE_DEFAULT = 3.0  # ... out to H x (downstream slope + 1), H the dam height (m) and
                                  # the slope H:1V (the dam's ds_slope_h; 3:1, i.e. 4H, unknown)
 INFLOW_TOE_MIN_OUTER_M = 15.0    # the outer limit is never nearer than this (a low dam: 5-15 m,
-                                 # Nick's earlier strip) ...
+                                 # PierreD's earlier strip) ...
 INFLOW_TOE_BAND_M = (5.0, 30.0)  # ... and is this band, with a warning, when the dam height is not
                                  # known (also toe_band_mask's default)
 INFLOW_TOE_CELL_M = 1.0          # ... read at this cell (or the DEM's own, when coarser)
@@ -455,7 +455,7 @@ NO_TOE = "no toe band"
 
 
 def toe_band_for_dam(h_m, ds_slope_h=None, inner_m=None, min_outer_m=None, cap_m=None):
-    """v3.13.0 (Nick: the toe search's outer limit is H x (downstream slope + 1)): the toe band
+    """v3.13.0 (PierreD: the toe search's outer limit is H x (downstream slope + 1)): the toe band
     (inner, outer) m downstream of the dam line for a dam `h_m` high with a downstream slope of
     `ds_slope_h`:1 (INFLOW_TOE_DS_SLOPE_DEFAULT when unknown). The outer limit is at least
     `min_outer_m` (INFLOW_TOE_MIN_OUTER_M) and more than the inner limit, and never past `cap_m`
@@ -556,7 +556,7 @@ def toe_band_mask(grid, crest_line, downstream, band_m=None):
 
 def toe_band_inflow(grid, crest_line, downstream, dam_height_m, top_m, band_m=None,
                     pool=None, max_from_dam_m=None, dam_xy=None):
-    """v3.12.10 (Nick, DWR-4031: "the inflow point at the dam toe at the lowest elevation";
+    """v3.12.10 (PierreD, DWR-4031: "the inflow point at the dam toe at the lowest elevation";
     v3.13.0, "would do 2"): the lowest cell of the toe band (toe_band_mask: `band_m`, by default
     toe_band_for_dam - 5 m to H x (3 + 1) - downstream of the dam line along its full length;
     workflow passes the dam's own downstream slope) on `grid`, which should be the fine DEM

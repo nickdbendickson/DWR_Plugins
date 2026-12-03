@@ -347,7 +347,7 @@ describe("committed bundle", () => {
   });
 });
 
-// ---- the two-pass aim (Nick 2026-11-05): the strip down the traced channel, not the first few hundred metres of it.
+// ---- the two-pass aim (PierreD 2026-11-05): the strip down the traced channel, not the first few hundred metres of it.
 
 describe("channelAim", () => {
   // A channel leaving the dam north for 1.5 km, then east (DWR-2662 / ND00049: Buffalo Creek leaves north and bends east).

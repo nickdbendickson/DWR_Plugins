@@ -1,4 +1,4 @@
-"""3.20.11: the dam point checked on the run's own DEM before it is used (Nick, batch of 44,
+"""3.20.11: the dam point checked on the run's own DEM before it is used (PierreD, batch of 44,
 2026-11-16: "Auto-move clear cases, warn").
 
 The DWR inventory point of a dam is often off the embankment: on the reservoir water, on a knoll
@@ -35,9 +35,9 @@ ACRE = 4046.8564224
 
 VERSION = 1
 MODES = ("off", "warn", "move")
-# Nick 2026-11-16 chose "move" (auto-move clear cases, warn); the hold-out validation of
+# PierreD 2026-11-16 chose "move" (auto-move clear cases, warn); the hold-out validation of
 # 2026-11-17 left one move 30 m off the dam line (DWR-2713, a side dike of the same pond) that
-# no principled gate removes, so 3.20.11 shipped "warn". 3.20.13 (Nick 2026-11-17: "dam point
+# no principled gate removes, so 3.20.11 shipped "warn". 3.20.13 (PierreD 2026-11-17: "dam point
 # should be at the center of the embankment in most all cases"): "move" is the default again
 # (the hold-out's 2 wrong moves of 43 were both DWR-2713), and a batch dam with a DWR dam line
 # uses that line instead (core/dwr_lines.py: the check is then skipped, "dam line given")
@@ -148,7 +148,7 @@ def _supplied_geometry(dam, st, inflow_xy):
     A dam line, a crest line, a breach position, an inflow point or a top of dam
     is the user's geometry. Move mode leaves it (it does not auto-move). Warn mode
     still measures how far the inventory point sits from the embankment and reports
-    that offset (D47, Nick 2026-12-02). A top the run filled from the DEM
+    that offset (D47, PierreD 2026-12-02). A top the run filled from the DEM
     (dam._top_from_dem) is not user geometry."""
     if getattr(dam, "crest_line_xy", None):
         return "dam line given"

@@ -1,5 +1,5 @@
 {
- "_about": "Runner 3.12.3 culvert prep test fixture: 8 culverts of DWR-2801's structures layer (structures_2801_with9122221.gpkg, built from the public NDDOT pipe and NBI inventories by ND Dam Hazard runnerculverts), the lowest native 1 m 3DEP LiDAR ground within 5 m of each end from the 2026-10-24 pre-check (fix5m/check_with9122221_fix, composite_1m_native36_over_5m_fix.vrt), and the inverts after the Nick-approved manual invfix / invfix2 (2026-10-25). fid 253 (09-122-22.1) carries a synthetic 10-vertex, 71.2 m line between its real ends, standing in for the line that was simplified by hand. No DEM data: the test builds small synthetic tiles from ground_m.",
+ "_about": "Runner 3.12.3 culvert prep test fixture: 8 culverts of DWR-2801's structures layer (structures_2801_with9122221.gpkg, built from the public NDDOT pipe and NBI inventories by ND Dam Hazard runnerculverts), the lowest native 1 m 3DEP LiDAR ground within 5 m of each end from the 2026-10-24 pre-check (fix5m/check_with9122221_fix, composite_1m_native36_over_5m_fix.vrt), and the inverts after the PierreD-approved manual invfix / invfix2 (2026-10-25). fid 253 (09-122-22.1) carries a synthetic 10-vertex, 71.2 m line between its real ends, standing in for the line that was simplified by hand. No DEM data: the test builds small synthetic tiles from ground_m.",
  "fields": [
   [
    "name",

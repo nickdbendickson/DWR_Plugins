@@ -573,7 +573,7 @@ class Sampler:
     def polygon(self, rings, centroid, structure=False):
         """Deepest cell whose centre is inside any of the outer rings; velocity is the
         maximum over the footprint's wet cells, even from another cell (TM 11 practice,
-        Nick 2026-11-01). vel_at_max_fts, the deepest cell's velocity, is information only.
+        PierreD 2026-11-01). vel_at_max_fts, the deepest cell's velocity, is information only.
         structure (3.16.9, audit P1): a building outline also reads the cells within
         EDGE_RING_FT of its wall - the Hazard's outline + edge ring, so both plugins read the
         same cells; more cells can only raise the zone."""

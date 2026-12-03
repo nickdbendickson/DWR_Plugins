@@ -1,4 +1,4 @@
-"""3.10.85: tighter HEC-RAS solver and plan settings for the generated model (Nick, 2026-10-26:
+"""3.10.85: tighter HEC-RAS solver and plan settings for the generated model (PierreD, 2026-10-26:
 "max iterations 40-50, computation step 2-3 s, refine the 2D-to-structure/SA connection and
 breach settings, normal-depth outflow where the water reaches the perimeter or clip the 2D area
 to the ANUGA mesh").

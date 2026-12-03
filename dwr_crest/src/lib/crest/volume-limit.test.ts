@@ -42,7 +42,7 @@ async function build(dam: DamRecord, g: DemGrid = DEM) {
   return { result, released: result.breach.volumeAcFt, stats: b.cache.stats, outline: b.cache.outline, centerline: b.centerline };
 }
 
-describe("volume soft limit: about 5× the release (Nick, 2026-11-03)", () => {
+describe("volume soft limit: about 5× the release (PierreD, 2026-11-03)", () => {
   it("the target and the trigger are 5× and 6×, and saved layers rebuild (trace version 6)", () => {
     assert.equal(VOLUME_TARGET_RATIO, 5);
     assert.equal(VOLUME_SHRINK_ABOVE, 6);
@@ -103,7 +103,7 @@ describe("volume soft limit: about 5× the release (Nick, 2026-11-03)", () => {
     assert.equal(volumeCheck(310, 71, { rawLaidAcFt: 400 })!.warn, false);
   });
 
-  it("neutral vs amber (Nick, 2026-11-03 22:43 CST): limited into the band is neutral; small or still outside stays amber", () => {
+  it("neutral vs amber (PierreD, 2026-11-03 22:43 CST): limited into the band is neutral; small or still outside stays amber", () => {
     // Limited from 9× to 5× on 100 ac-ft: neutral.
     const ok = volumeCheck(500, 100, { rawLaidAcFt: 900 })!;
     assert.equal(ok.warn, false);
@@ -147,7 +147,7 @@ describe('releases under 25 ac-ft: "volume-limited, run the Runner"', () => {
   });
 });
 
-describe("channel pits count only up to the release (Nick, 2026-11-03)", () => {
+describe("channel pits count only up to the release (PierreD, 2026-11-03)", () => {
   const cellM2 = 100;
   // Two pits in channel order: 1 m and 2 m deep, 10 and 5 cells: bowls of 1000 m³ each.
   const p1 = { z: Array(10).fill(9), spill: Array(10).fill(10) };

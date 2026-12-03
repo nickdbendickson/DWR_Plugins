@@ -73,7 +73,7 @@ describe("NGVD29 to NAVD88 (VERTCON)", () => {
   });
 });
 
-describe("ND00199 sample (Nick, 2026-10-29: crest 1071.09 NAVD88 from NGVD29 1070.0)", () => {
+describe("ND00199 sample (PierreD, 2026-10-29: crest 1071.09 NAVD88 from NGVD29 1070.0)", () => {
   const sample = SAMPLE_DAMS.find((d) => d.nid === "ND00199")!;
 
   it("carries crest 1071.09 / bottom 1043.59 ft NAVD88, H 27.50 ft, piping, with the conversion noted", () => {

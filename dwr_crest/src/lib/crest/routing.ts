@@ -1,5 +1,5 @@
 /**
- * Hydraulic routing for the terrain flood (step 3 and 4 of the terrain-inundation plan, Nick, 2026-11-01).
+ * Hydraulic routing for the terrain flood (step 3 and 4 of the terrain-inundation plan, PierreD, 2026-11-01).
  *
  * The breach hydrograph (breach.ts routedHydrograph) is routed down the traced channel with Muskingum-Cunge
  * (Cunge 1969; Ponce & Yevjevich 1978) on cross-sections cut from the DEM. The parameters vary in space, reach to

@@ -19,7 +19,7 @@ Inputs
 
 Rules (REG_05.2026 Section 5.2, as used by the ND Dam Hazard plugin)
   High    habitable structure in the high danger zone of Fig. 5.1 (houses) / 5.2 (mobile
-          homes) [5.2.1.1]; the judgment zone is ND MEDIUM by rule (0.1.2, Nick: any house in
+          homes) [5.2.1.1]; the judgment zone is ND MEDIUM by rule (0.1.2, PierreD: any house in
           the judgment zone is Medium; houses above the high line drive High). The old
           "count the judgment zone as High" setting stays as an option, off by default
           overtopped Interstate or road with AADT > 2,000 [5.2.1.2]
@@ -368,7 +368,7 @@ def structures(grid, bounds, address_path, outline_path, judgment_high=False, ex
 def peak_zone(kind, d, v):
     """(zone, depth ft, velocity ft/s) a structure is classified on: its peak depth with the
     peak velocity over its wet cells (depth >= WET_FT), even when they come from different
-    cells (Nick, 2026-11-01, TM 11 practice, option C). Never less severe than any one wet
+    cells (PierreD, 2026-11-01, TM 11 practice, option C). Never less severe than any one wet
     cell (dry cells, depth < WET_FT, are not read). When no wet cell has a velocity (all NaN)
     the zone is read on depth alone and the velocity is None (velocity unknown, flagged in the
     summary as the Screening Feinberg path does); a dry cell's velocity is never used."""
@@ -732,7 +732,7 @@ def classify(structs, rds, rails, judgment_high=False):
     if hi:
         reasons.append(("High", "5.2.1.1", "{} habitable structure(s) in the high danger zone".format(len(hi))))
     if jz:
-        # 0.1.2 (Nick, 2026-11-03): ND puts judgment-zone houses at MEDIUM by rule, as Hazard
+        # 0.1.2 (PierreD, 2026-11-03): ND puts judgment-zone houses at MEDIUM by rule, as Hazard
         # does; counting them as High is the old conservative option, off by default
         reasons.append(("High" if judgment_high else "Medium", "5.2.1.1",
                         "{} habitable structure(s) in the judgment zone{}".format(

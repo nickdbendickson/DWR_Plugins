@@ -271,7 +271,7 @@ def _preprocess(env, default_timeout=None):
 
 @test
 def hecras_preprocess_has_no_limit_without_a_value():
-    """Nick, 2026-10-21: no 1,800 s cap on terrain / mesh / drv / Ras.exe -c either."""
+    """PierreD, 2026-10-21: no 1,800 s cap on terrain / mesh / drv / Ras.exe -c either."""
     for env in ({}, {he.ENV_TIMEOUT: ""}, {he.ENV_TIMEOUT: "0"}, {he.ENV_TIMEOUT: "off"},
                 {he.ENV_TIMEOUT: "soon"}):
         tos, logs = _preprocess(env)

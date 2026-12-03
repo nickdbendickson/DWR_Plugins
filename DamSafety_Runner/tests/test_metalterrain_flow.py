@@ -79,7 +79,7 @@ def flow_cpu_build_matches_oracle():
 
 
 def _kahn_accum(direction, valid):
-    """Kahn topological in-degree accumulation on the D4 direction field (adapted from Nick's
+    """Kahn topological in-degree accumulation on the D4 direction field (adapted from PierreD's
     acc_oracle to 4-connectivity): acc = 1 + sum of donors, cells drained in index order once
     their in-degree hits zero. A genuinely different algorithm from both the descending-elevation
     oracle and the GPU fixed-point iteration. Returns (acc, every_valid_cell_drained)."""
@@ -114,7 +114,7 @@ def _kahn_accum(direction, valid):
 
 @test
 def flow_accum_matches_kahn_oracle():
-    """A third, independent accumulation algorithm (Kahn topological in-degree, from Nick's
+    """A third, independent accumulation algorithm (Kahn topological in-degree, from PierreD's
     oracle, adapted to D4) agrees with the GPU accumulation exactly, and the drainage network has
     no cycles - the GPU-fixed-point vs CPU-Kahn pairing is two different algorithms, not one spec
     twice."""

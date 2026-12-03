@@ -137,8 +137,15 @@ def test_dropped_changelog_entries_fail():
                    for x in p), p
         assert any("DamSafety_Runner: changelog entries on basemain are missing: 3.10.52" in x
                    for x in p), p
-        assert any("docs/CHANGELOG.md: 1 entr(ies)" in x and "Runner 3.10.53: arrival." in x
+        assert any("docs/CHANGELOG.md: 1 entr(ies)" in x and "Runner 3.10.53" in x
                    for x in p), p
+
+
+def test_reworded_changelog_summary_is_not_dropped():
+    # an entry is keyed by its versions (before ":" or " ("), so rewording the rest is fine
+    assert C.changelog_md_entries("- **Runner 3.10.53: arrival.** t") == \
+        C.changelog_md_entries("- **Runner 3.10.53: arrival time, reworded.** t")
+    assert C.changelog_md_entries("- **Colours (Hazard 2.18.46; a: b):** t") == {"Colours"}
 
 
 def test_no_base_branch_is_a_notice_not_a_failure():

@@ -97,22 +97,22 @@ HIFLD = (
 _HSDL = "HIFLD (Homeland Infrastructure Foundation-Level Data) national shapefile from hsdl.org"
 HIFLD_KNOWN = {
     "ef17c81b73a723daa9be38773aa6f8a35af2a8a17dba19ad15c295dd741c6a30": {
-        "source": _HSDL + ", uploaded by Nick to the project (2026-10-06); clipped to North "
+        "source": _HSDL + ", uploaded by PierreD to the project (2026-10-06); clipped to North "
                           "Dakota + 0.1 degree (the reference pack's file)",
         "source_url": C.HIFLD_PORTAL_URL, "source_origin": "hsdl.org"},
     "9867bb5f83c654e65783e259cd2ed1837e0e9352fe3bd8f93d3025a70f59612d": {
-        "source": _HSDL + ", uploaded by Nick to the project (2026-10-06); clipped to North "
+        "source": _HSDL + ", uploaded by PierreD to the project (2026-10-06); clipped to North "
                           "Dakota + 0.1 degree (the reference pack's file)",
         "source_url": C.HIFLD_PORTAL_URL, "source_origin": "hsdl.org"},
     "51f7c2114a2f0c51e288b162da00c3e5c91f8ead71cee19003f11926015db552": {
-        "source": _HSDL + ", uploaded by Nick to the project (2026-10-06); clipped to North "
+        "source": _HSDL + ", uploaded by PierreD to the project (2026-10-06); clipped to North "
                           "Dakota + 0.1 degree (the reference pack's file)",
         "source_url": C.HIFLD_PORTAL_URL, "source_origin": "hsdl.org"},
-    # the reference manifest says "DataLumos, project 239290, downloaded by Nick 2026-10-06";
+    # the reference manifest says "DataLumos, project 239290, downloaded by PierreD 2026-10-06";
     # DataLumos lists 239290 as the layer's SIC-code table (a 47 KB zip, no points) and 239262
     # as the point layer this file holds (375 ND points, NPDES_ID / CWP_* fields): flagged
     "a35916420f516b9f088c8b0b0c0779fe653a720cf7b04f55b9010d8ed4046e4b": {
-        "source": "HIFLD Open ICIS wastewater treatment plants on DataLumos, downloaded by Nick "
+        "source": "HIFLD Open ICIS wastewater treatment plants on DataLumos, downloaded by PierreD "
                   "2026-10-06; 375 North Dakota points (NAME and CATEGORY fields added) (the "
                   "reference pack's file)",
         "source_url": DATALUMOS.format(239262), "source_origin": "DataLumos",

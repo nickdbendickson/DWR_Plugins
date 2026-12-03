@@ -1,14 +1,14 @@
 import type { DamGeometry, GeoJSONFeature } from "./types.ts";
 
 /**
- * Drawn area of interest (AOI) as seen from the breach (Nick 2026-10-29, round 3).
+ * Downstream area (AOI) as seen from the breach (PierreD 2026-10-29, round 3).
  *
  * The desk valley is schematic: a straight 1-D valley with distance downstream and no drawn
  * centreline. Its direction is taken from the record's geometry (`downstreamDirection`): the dam
  * line's segment nearest the breach, pointing away from the reservoir point, else the bearing from the reservoir point
  * to the breach location. The reach ends where a ray from the breach along that direction leaves the
  * AOI (its nearest downstream exit), the wet area is the schematic strip clipped to the AOI polygon,
- * and receptors past the exit are outside the drawn area.
+ * and receptors past the exit are outside the downstream area.
  *
  * With no usable direction the fallback is conservative: from a breach inside the AOI the reach
  * ends at the nearest AOI boundary in any direction (the shortest possible exit); from a breach
@@ -24,7 +24,7 @@ const ACRE_M2 = 4046.8564224;
 const M_PER_DEG_LAT = 110574;
 const M_PER_DEG_LON_EQ = 111320;
 const RAY_M = 1_000_000;
-/** Smaller than this is reported as a tiny drawn area. */
+/** Smaller than this is reported as a tiny downstream area. */
 export const TINY_AOI_AC = 1;
 export const TINY_AOI_M = 100;
 /** A breach within this distance (m) of the AOI's edge counts as on it: drawn from the dam, not beside it. */
@@ -313,7 +313,7 @@ function partsOverlap(a: Part, b: Part) {
 
 /** Read and check the drawn AOI feature in local metres around `o`. */
 export function readAoi(f: GeoJSONFeature | undefined, o: LonLat): AoiShape {
-  if (!f || !f.geometry) return { ok: false, reason: "no drawn area" };
+  if (!f || !f.geometry) return { ok: false, reason: "no downstream area" };
   const type = f.geometry.type as string;
   let polys: unknown[];
   if (type === "Polygon") polys = [f.geometry.coordinates];
@@ -322,7 +322,7 @@ export function readAoi(f: GeoJSONFeature | undefined, o: LonLat): AoiShape {
   else
     return {
       ok: false,
-      reason: `Drawn area not applied: it is a ${type || "shape"}, not a polygon. Draw the area as a polygon.`,
+      reason: `Downstream area not applied: it is a ${type || "shape"}, not a polygon. Draw the area as a polygon.`,
     };
   const warnings: string[] = [];
   const multi = type === "MultiPolygon";
@@ -330,7 +330,7 @@ export function readAoi(f: GeoJSONFeature | undefined, o: LonLat): AoiShape {
   polys.forEach((rings, k) => {
     const rs = Array.isArray(rings) ? rings : [];
     const outer = project(cleanRing(rs[0]), o);
-    const what = multi ? `Part ${k + 1} of the drawn area` : "The drawn area";
+    const what = multi ? `Part ${k + 1} of the downstream area` : "The downstream area";
     const bad = ringProblem(outer);
     if (bad) {
       warnings.push(`${what} ${bad}${multi ? "; that part is left out" : ""}.`);
@@ -351,11 +351,11 @@ export function readAoi(f: GeoJSONFeature | undefined, o: LonLat): AoiShape {
   });
   if (parts.length === 0) {
     const reason =
-      warnings.find((w) => w.startsWith("The drawn area")) ??
-      "every part of the drawn area is unusable";
+      warnings.find((w) => w.startsWith("The downstream area")) ??
+      "every part of the downstream area is unusable";
     return {
       ok: false,
-      reason: `Drawn area not applied: ${reason.replace(/^The drawn area /, "it ").replace(/\.$/, "")}. Redraw it as a simple polygon.`,
+      reason: `Downstream area not applied: ${reason.replace(/^The downstream area /, "it ").replace(/\.$/, "")}. Redraw it as a simple polygon.`,
     };
   }
   if (parts.length > 1) {
@@ -366,7 +366,7 @@ export function readAoi(f: GeoJSONFeature | undefined, o: LonLat): AoiShape {
     if (overlap) {
       const largest = parts.reduce((a, b) => (partArea(b) > partArea(a) ? b : a));
       warnings.push(
-        `The drawn area has ${parts.length} overlapping parts; only the largest is used. Merge them into one polygon.`,
+        `The downstream area has ${parts.length} overlapping parts; only the largest is used. Merge them into one polygon.`,
       );
       parts = [largest];
     }
@@ -504,17 +504,17 @@ export function aoiExtent(shape: Extract<AoiShape, { ok: true }>, dir: Downstrea
     reachBasis = "nearest-boundary";
     farM = nearestM;
     warnings.push(
-      `${dir.note} The reach is cut at the drawn area's nearest edge in any direction (${fmtKm(nearestM)} from the breach), the shortest it could be, and the wet area is cut by distance only.`,
+      `${dir.note} The reach is cut at the outlined area's nearest edge in any direction (${fmtKm(nearestM)} from the breach), the shortest it could be, and the wet area is cut by distance only.`,
     );
   } else if (!axis) {
-    // No direction and the breach outside (or on the edge): nothing says whether the drawn area is
+    // No direction and the breach outside (or on the edge): nothing says whether the downstream area is
     // downstream or upstream (round 3 assumed downstream, so an upstream AOI counted 487 ac).
     // Conservative: the AOI is not applied, so the flood and every receptor are screened in full,
     // exactly as with no AOI, and the warning says why.
     reachBasis = "unplaced";
     coversDownstream = false;
     breachInside = false;
-    unplacedReason = `Drawn area not applied. ${dir.note} The breach location is ${onEdge || strictlyInside ? "on the drawn area's edge" : `outside the drawn area (${fmtKm(nearestM)} from it)`}, so there is no way to tell whether the area is downstream or upstream of the dam; the flood and every receptor are screened in full, as with no drawn area.`;
+    unplacedReason = `Downstream area not applied. ${dir.note} The breach location is ${onEdge || strictlyInside ? "on the downstream area's edge" : `outside the downstream area (${fmtKm(nearestM)} from it)`}, so there is no way to tell whether the area is downstream or upstream of the dam; the flood and every receptor are screened in full, as with no downstream area.`;
   } else {
     const iv = insideIntervals(parts, es, [0, 0], [axis[0] * RAY_M, axis[1] * RAY_M]);
     // The first stretch of the downstream ray inside the AOI. One that starts within
@@ -527,7 +527,7 @@ export function aoiExtent(shape: Extract<AoiShape, { ok: true }>, dir: Downstrea
     } else {
       coversDownstream = false;
       warnings.push(
-        "The drawn area does not reach the valley downstream of the breach: it is upstream or off to the side. Nothing is counted inside it, and every receptor is outside the drawn area.",
+        "The downstream area does not reach the valley downstream of the breach: it is upstream or off to the side. Nothing is counted inside it, and every receptor is outside the downstream area.",
       );
     }
   }
@@ -539,14 +539,14 @@ export function aoiExtent(shape: Extract<AoiShape, { ok: true }>, dir: Downstrea
     upstreamFrac = Math.max(0, Math.min(1, up / filledM2));
     if (upstreamFrac > 0.5) {
       warnings.push(
-        `Most of the drawn area (${Math.round(upstreamFrac * 100)}%) is upstream of the breach. The flood runs downstream; check the drawn area covers the valley below the dam.`,
+        `Most of the downstream area (${Math.round(upstreamFrac * 100)}%) is upstream of the breach. The flood runs downstream; check the downstream area covers the valley below the dam.`,
       );
     }
   }
   const areaAc = areaM2 / ACRE_M2;
   if (areaAc < TINY_AOI_AC || (coversDownstream && farM - nearM < TINY_AOI_M)) {
     warnings.push(
-      `The drawn area is tiny (${fmtKm(Math.max(0, farM - nearM))} along the valley, ${fmtAc(areaAc)} ac). It probably does not cover the flood; redraw it.`,
+      `The downstream area is tiny (${fmtKm(Math.max(0, farM - nearM))} along the valley, ${fmtAc(areaAc)} ac). It probably does not cover the flood; redraw it.`,
     );
   }
   const strip = reachBasis === "downstream" ? axis : null;

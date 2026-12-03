@@ -1,4 +1,4 @@
-"""0.17.54: tool 16 on a big water-body layer (Nick, Absaraka DWR-2801: 'tool 16 stalled out and didn't
+"""0.17.54: tool 16 on a big water-body layer (PierreD, Absaraka DWR-2801: 'tool 16 stalled out and didn't
 find ponds').
 
 - a local DEM: only the water bodies over its extent are read (a statewide layer gave one error per
