@@ -2,6 +2,66 @@
 
 Absaraka = DWR-2801. Unless noted, these runs used the old trusted baseline settings with NDBREACH_DEM_RESAMPLE=average. Source: `/workspace/dwr_test/pr12_15_progress.md` on the shared box.
 
+## Boann Dec 3: ACC advection kept as merged 8.1.0; FV2 bed v2 (8.3.8); mile-14 2 m reference; Segais HYB bit-identical (added 2026-12-03)
+
+Sources: `/workspace/acc_adv_deep_20261202/REPORT_final.md` and `docs/ACC_advection_final_20261202.docx` (the sibling `.md` is byte-identical to the report; the docx tables carry the same numbers). `/workspace/fv2_bed_deep_20261202/FINDINGS.md`. `/workspace/fv2_mile14_ref_20261203/analysis/mile14_table.txt`. `/workspace/boann838_checks_20261203/logs` (8.3.8 checks at `1e24be1f`). `/workspace/fv2_v2_lag_study_20261203/FINDINGS_aligned.md` and `analysis/aligned8_table.txt`. `/workspace/segais_hyb_cmp_20261203/full_t8/stats.json`, `COMPARISON.txt` and `compare.py` (Segais compared to `/workspace/hyb_omp_speed_20261203`). GitHub: DWR_Plugins **#569** (`f157d0c2`), **#598** (`1e24be1f`), and tests-only **#601** (`9714d55a`, merged as `82b615b`). Times below are CST (UTC−6); box and kit logs are UTC. Arrival is the earliest 0.1 ft.
+
+**ACC advection is settled: keep merged Boann 8.1.0 (`f157d0c2`, #569, merged 1:09 PM CST on 2026-12-01). Drop the m2 depth gate.** Nick's ruling, 12:30 PM CST on Dec 2. The last ACC check ended at 12:34:28 PM CST that day. Merged 8.1.0 is a different scheme from the round-4 draft (m0): a semi-implicit `u dq/dx + v dq/dy` term on neighbour discharges, with a depth ramp × bed-step ramp, and a bare `advection` key (no Froude cap). The draft was an explicit velocity-form term, and that is what produced the miles 6–7 overshoot. The merged bed-step ramp already zeros the staircase bank faces that m2 would gate, which is why 8.1.0 does not overshoot. Without the `advection` key, merged main is byte-identical to 8.0.0 ACC (`cmp` of all 20 result files on 8 m `ravine_bd`). m2 on main (`diff/m2_on_main_f157d0c2_EXPERIMENT.diff`) is not recommended: it makes every number slightly worse.
+
+| ravine_bd 4 m, 6 h, CFL 0.6 | peak ravine vol m³ | vol / FV1 | V at 3.0 h | V at 3.5 h | vol err m³ | steps |
+|---|---|---|---|---|---|---|
+| FV1 | 1,039,337 | 1.000 | 444,858 | 216,588 | -1.21 | 82,143 |
+| ACC 8.0.0 | 774,313 | 0.745 | 262,026 | 164,292 | +4.37 | 40,943 |
+| draft m0 (advection 1) | 1,023,085 | 0.984 | 619,410 | 377,650 | -1.51 | 46,653 |
+| main 8.1.0 + advection | 940,390 | 0.905 | 366,008 | 192,446 | +6.83 | 43,089 (427 s) |
+| main + m2 | 935,215 | 0.900 | 344,927 | 191,536 | +7.97 | 42,943 (414 s) |
+
+Arrival minus FV1 on `ravine_bd` 4 m, miles 1–7 (h; FV1 0.76 / 1.16 / 1.51 / 1.91 / 2.62 / 3.28 / 3.92): main −0.02 / −0.05 / −0.10 / −0.15 / −0.17 / −0.11 / −0.08. Draft m0 was late at miles 6–7 (+0.10 / +0.16). On the 8 m screening deck, main's peak ratio is 0.921 and miles 6 / 7 are −0.06 / −0.04 h. Merged 8.1.0 with `advection` is stable at CFL 0.65 on the 4 m 45° valley (plain ACC spikes there: 6.28 / 11.99 ft and 11.24 / 20.42 ft/s at miles 4–5). The CFL 0.6 default stays. A lake at rest stays as still as plain ACC (no shoreline moved; 0.1–0.3 mm of surface noise is float32 round-off already in 8.0.0).
+
+**FV2 bed v2 (Audusse 2004 hydrostatic reconstruction) is merged as Boann 8.3.8 in #598.** Merge commit `1e24be1f` (two parents, `78220141` and `b6b6f791`; this is a merge commit, not a squash), merged at 9:06 AM CST on 2026-12-03. The patch is `fv2_bed_v2.diff` only (per-stage friction, `fv2_fric_stage.diff`, is excluded). It reconstructs the edge depth as well as the surface, sets `z+ = eta+ − h+`, and writes the cell bed term as `g hbar s_eta`, so a lake at rest is exact in float32 (1 h volume error −1.07e−4 m³, flat over 10 h; v1 had been −3.35e−3 m³ and drifted). On the investigation's same-grid FV1, the pristine lag at mile 14 fell from +0.489 h to +0.126 h at 20 m and from +0.184 h to +0.039 h at 8 m. OpenCL/PoCL matched the CPU build on the lake (bit-identical depths) and the 20 m strip in that investigation. DG2 is unchanged (it does not mix a 2nd-order eta with a 1st-order bed).
+
+**The `metalflood_fv2_has_no_velocity_spikes` depth-agreement bound was loosened from 10 cm to 20 cm.** On the repo's bump-rich 20 m `valley_deck`, v2 sits about 15 cm shallower than FV1 (mean signed −14.8 cm, mean abs 15.7 cm). That gap was about 7 cm with the first-order face bed; the 20 cm bound keeps a few cm of headroom, as 10 cm did for the old 7 cm gap. The velocity-spike checks themselves are unchanged. This loosening is in the #598 test comment in `DamSafety_Runner/tests/test_metalflood.py`; FINDINGS.md does not mention it.
+
+**8.3.8 repo checks** (`/workspace/boann838_checks_20261203/logs`, commit `1e24be1f`, conda qgis334, 10:04 to 10:31 AM CST on Dec 3). A Metal run is still pending.
+- Full `python -m nd_breach_runner.tests.run_tests`: 1,971 tests, 2 failed, 28 skipped. Both failures are stale tests that also fail on 8.3.7 (`78220141`): `boann_cli_solver_words_and_sgc_guard` still asks for the removed `hyb` solver, and `boann_fast_is_the_default_and_the_index_order_is_unchanged`. Tests-only commit `9714d55a` fixes them on later main (commit message: tests only; no code, version, or flood-result changes). It was merged in **#601** as `82b615b` at 12:33 PM CST on Dec 3. That commit updates four stale tests, including these two; the other two are model-test clock guards and were not run in this suite.
+- Tile bit-for-bit (`test_boann_fv_tiles`): 4 passed, 1 skipped (Metal). `boann_fv_tiles_give_the_same_answer_bit_for_bit_on_the_cpu_build` passed.
+- OpenCL match (`test_boann_opencl`): 9 of 9 passed, including `boann_opencl_solvers_match_cpu_build`. FV2 against CPU had a worst-case max of 0.001 m (maxVc also 0.001; inittm 0.0003).
+- A 9:52 AM CST first attempt ran without `conda activate` and failed with PROJ errors. That was environmental and was superseded by the 10:04 conda run.
+
+**Mile-14 fine reference, and why the 8 m decks can't judge v2 at the 0.05 h level.** The 24 km FV1 2 m run arrives at 6.169 h at mile 14 (`/workspace/fv2_mile14_ref_20261203/analysis/mile14_table.txt`). The original 8 m v2 result of +0.049 h versus that reference is **not a clean verdict**: channel rasterization moves mile 14 by about 0.10 h. On an aligned 8 m deck (R1/R2, 10:32–10:40 AM CST; `/workspace/fv2_v2_lag_study_20261203/FINDINGS_aligned.md` and `analysis/aligned8_table.txt`), v2 is 6.114 h (−0.055) and FV1 is 6.078 h (−0.091), versus 6.217 (+0.049) and 6.178 (+0.009) on the original 8 m deck. The two 8 m decks bracket the 2 m / 4 m reference (those finer decks carry the 20% bank wedge; no 8 m grid can, because a 20% bank rises 0.8–1.6 m in one 8 m cell). Geometry uncertainty is about ±0.05 h, as large as the effect being tested.
+
+Comparing v2 with FV1 on the same deck cancels the geometry: v2 minus FV1 at mile 14 is +0.040 h on the original 8 m deck and +0.036 h on the aligned one (4 m +0.016; 20 m +0.126). Subtracting the rounded absolutes 6.217 − 6.178 would give +0.039 h; the +0.040 h is from the unrounded minus-reference row. The leftover difference shrinks with dx, and most of it is FV1 being early. The rectangle-deck verdict (geometry-identical 200 m sections at 2, 4, 8 and 20 m) is still to come; those decks are built but have not been run.
+
+| run at mile 14 | arrival (h) | minus FV1 2 m 24 km (h) |
+|---|---|---|
+| FV1 2 m 24 km (reference) | 6.169 | 0 |
+| FV1 4 m 24 km | 6.164 | −0.005 |
+| v2 4 m | 6.180 | +0.012 |
+| v2 8 m original | 6.217 | +0.049 |
+| FV1 8 m original | 6.178 | +0.009 |
+| v2 8 m aligned | 6.114 | −0.055 |
+| FV1 8 m aligned | 6.078 | −0.091 |
+| pristine FV2 8 m (original deck) | 6.362 | +0.193 |
+| v2 20 m | 6.100 | −0.069 |
+| pristine FV2 20 m | 6.463 | +0.294 |
+
+Round 3 / round 4: FV1 at 8 m, mile 14, on the original deck was 6.178 h, with pristine FV2 +0.184 h versus that same-grid FV1 (6.362 − 6.178). Those two absolute times are unchanged.
+
+**Segais HYB on Absaraka ND00199, full case.** Segais at `d5bd95b` (`/workspace/segais_hyb_cmp_20261203/repo` HEAD; 70,902 steps, 959 s; `full_t8/stats.json` wall 958.989 s; the run finished at 8:59 AM CST on Dec 3). Compared with Boann HYB 8.4.0 at `8a5a2de5` in `/workspace/swe_hyb_compile_20261202/repo` (local branch `swe/hyb-compiled`; that commit is not on GitHub `nickdbendickson/DWR_Plugins` as of this check), 8-thread OpenMP run in `/workspace/hyb_omp_speed_20261203/full_t8` (70,902 steps, 548.1 s, `boann_version` 8.4.0).
+
+`stats.json` itself records only the Segais counts (steps, wall, mass, CFL, volumes). Bit-identity is from `compare.py` writing `COMPARISON.txt`: `numpy.array_equal` on `run.max` and `run.maxVc` (max |d| = 0, cells_differ = 0) for both the 12 h and the full 69.53 h cases. Steps, mean / min / last dt, max depth 3.692000 m, max velocity 4.823000 m/s, wet cells 42,970 (9,556.31 ac at 0.0305 m), mass error 9.31e-09 m³, and volume in 1,989,107.018 m³ also match exactly. Volume out is 0.0 on both. Wall time does not match on the full case (Segais 959.0 s vs Boann 548.1 s); the 12 h case is close (77.7 vs 78.7 s).
+
+**QA notes (engineering):**
+- **Merged 8.1.0 does not close the storage gap the way the round-4 draft did.** Peak ravine volume is 0.905 of FV1 (draft 0.984; plain ACC 0.745). It still arrives early on the plain (0.08–0.17 h on `ravine_bd` 4 m; up to 1.8 h early at 12–15 mi on the iMac Soukup lidar, peak envelope 0.99). The draft's post-peak hold (935k vs 796k m³ at 2.5 h; late +0.10 / +0.16 h at miles 6–7) is a draft-only defect.
+- **ACC ravine speed bias remains.** Miles 1–3 on `ravine_bd` 4 m: main 8.7 / 11.6 / 11.4 ft/s vs FV1 7.3 / 8.3 / 9.1; plain ACC 13.1 / 16.1 / 19.5. On Soukup, plain ACC is as fast as ACC + advection (12.7 vs 12.6 ft/s at 3.5 mi, against FV1 9.0). The report treats this as a property of the local-inertial family, not of the advection term or m2.
+- **The positive volume error after inflow ends is float32 rounding in `k_cont`**, confirmed by an instrumented build whose residuals match the volume error to 0.02 m³. At 8 m, ACC CFL 0.3 is +20.909 m³ vs +1.637 at CFL 0.6 (12× the error at 2× the steps). Advection does not remove it (main +1.030 m³). About 1e-6 of the 1.37e6 m³ flood.
+- **FV2 depth-bound loosening (flag):** `metalflood_fv2_has_no_velocity_spikes` now allows a 20 cm mean |h_FV2 − h_FV1| (was 10 cm) because v2 is 15.7 cm shallower in the mean-abs sense (−14.8 cm signed) on the 20 m valley deck. The spike checks (max speed ≤ 1.25× FV1, and the count of cells > 5 m/s) were not relaxed. FV1 is the deep one on that bump-rich deck (it loses bed force over each bump). Per the #598 description, v2 maxVc is 6.24 vs FV1 7.83 m/s, still slower than a spiked scheme.
+- **8.3.8 checks:** the two `run_tests` failures are stale tests that also fail on 8.3.7, not a regression from #598. They are fixed on later main by tests-only `9714d55a` (#601). Tile bit-for-bit on the CPU build and OpenCL solvers-match-CPU both passed. A Metal run is still pending.
+- **An 8 m strip deck can't judge v2 at the 0.05 h level.** Rasterizing the 20% bank moves mile 14 by about 0.10 h (v2 6.217 to 6.114; FV1 6.178 to 6.078), so the original +0.049 h versus the 2 m reference is not a clean numerical verdict. Same-deck v2 minus FV1 is geometry-insensitive (+0.040 / +0.036 h at 8 m) and shrinks with dx. FINDINGS_aligned estimates v2's own error at about +0.005 to +0.016 h at 8 m and +0.006 h at 4 m; that is an extrapolation, not a measured rectangle-deck result. The rectangle decks that would settle it have not been run.
+- **Original 8 m FV1 is oddly deep at mile 14:** peak depth 4.295 ft versus v2 2.175 ft on the same deck (same-deck difference −2.119 ft) and versus 2.247 ft on the 2 m reference. On the aligned 8 m deck the same-deck depth difference is only −0.023 ft. Likely the closed downstream boundary on the original deck; not interpreted as a v2 kernel defect.
+- **v2 at 4 m on the 24 km strip has volume error 5.263 m³** (table footer; FV1 2 m 24 km is 0.230 m³, v2 8 m is −0.014 m³). Not interpreted here.
+- **Segais HYB is bit-identical in the grids and the step counts, not in wall time.** The full case is 1.75× slower than Boann (959 vs 548 s) at the same 70,902 steps; the 12 h case is not. Segais's Metal path has not been compiled or run (kernel README). `8a5a2de5` is a local Boann 8.4.0 commit and is not on GitHub at this check; HYB was later removed from Boann on main (`7822014`).
+
 ## Soukup Boann round 4: ACC under-stores on bends; advection fix tested; FV2 lag; CFL 0.6 margin (added 2026-12-01)
 
 Source: `/workspace/soukup_round4_20261129/grok-round4.md` (Grok Bot; the kit finished `### exit 0` at 12:57 AM CST on 2026-12-01). Supplement zip: `/workspace/soukup_round4_20261129/results_for_claude_round4.zip`. Kit: Boann 8.0.0, DWR_Plugins `4a020cdd` (the CFL 0.6 branch later merged as **#552**, `01113cb`). PierreD approved three changes to the planned runs: DG2 only on `ravine_bd` (`ravine_b` DG2 was stopped at 2.5 h); `ravine_bd` FV2 was stopped at about 3.3 h (Nov 30, 8 AM CST); real-deck FV2 was skipped. `BIG=1` was not set. Times below are CST (UTC−6); box and kit logs are UTC. Arrival is the earliest 0.1 ft.

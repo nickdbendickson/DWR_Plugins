@@ -32,6 +32,7 @@ import os
 import re
 import shutil
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -108,9 +109,14 @@ class UrlHttp:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
         try:
             from ..damsuite import netproxy
-            return netproxy.urlopen(req, timeout=self.timeout)
+            opener = netproxy.urlopen
         except ImportError:
-            return urllib.request.urlopen(req, timeout=self.timeout)
+            opener = urllib.request.urlopen
+        try:
+            return opener(req, timeout=self.timeout)
+        except urllib.error.HTTPError as e:
+            e.close()            # 0.76.0: the error holds the open connection; its code and reason stay readable
+            raise
 
     def get_json(self, url):
         with self._open(url) as r:

@@ -214,6 +214,7 @@ class Env(object):
                 detail = "HTTP {}".format(code)
             except urllib.error.HTTPError as e:
                 detail = "HTTP {}".format(e.code)
+                e.close()            # 0.76.0: the error holds the open connection (a ResourceWarning: unclosed SSLSocket)
                 if e.code < 500 and e.code not in (408, 429):
                     return False, detail
             except Exception as e:                               # noqa - URLError, socket timeout
@@ -321,6 +322,23 @@ def _dem_reachable(path):
     return True, ""
 
 
+def dams_in_scope(env, dwr_ref, S, total):
+    """0.76.0: how many DWR dams the run is about. With a county chosen, only that county's dams
+    (the layer's own `county` field; a dam with no county is counted), so the disk estimate for
+    Cass is not the estimate for the whole state. `total` when there is no county, no such field,
+    or the layer cannot be read."""
+    county = str((S or {}).get("inventory_county") or "").strip().lower()
+    if not county or not total:
+        return total
+    try:
+        rows = env.rows(dwr_ref, ("county",))
+    except Exception:                                            # noqa - a layer that cannot be read
+        return total
+    if not rows or all(r[0] is None for r in rows):
+        return total
+    return sum(1 for (c,) in rows if c is None or str(c).strip() == "" or str(c).strip().lower() == county)
+
+
 def only_ids_count(S):
     """How many dams settings['only_ids'] names (comma separated, as tool
     1's ONLY_IDS reads them; 0 = no filter)."""
@@ -406,8 +424,10 @@ def run_checks(work, settings, steps=None, env=None, n_dams=None):
         if free is not None:
             need_dams = n_dams
             if need_dams is None:
-                info = env.layer_info(_slot(S, work, "dwr")) if "1" in steps else None
+                dwr_ref = _slot(S, work, "dwr")
+                info = env.layer_info(dwr_ref) if "1" in steps else None
                 need_dams = info["count"] if info else None
+                need_dams = dams_in_scope(env, dwr_ref, S, need_dams)
                 only = only_ids_count(S)
                 if only and "1" in steps:
                     # 0.18.1: a one-dam (only_ids) run needs room for those dams, not the layer

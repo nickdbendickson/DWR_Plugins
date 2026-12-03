@@ -17,12 +17,15 @@
 //     and its neighbours' velocities. Reconstructing eta (not h) is what keeps a lake at rest at 2nd order; the
 //     minmod limiter is TVD, so no new extrema and no spurious oscillation at the front;
 //   - Audusse et al. (2004) hydrostatic reconstruction at each face on the *reconstructed* states:
-//     face bed z_face = max(z_L+, z_R-); h*_L = max(0, eta_L+ - z_face), h*_R = max(0, eta_R- -
-//     z_face). Positivity-preserving over a wet/dry front;
+//     the edge depth h is reconstructed too (minmod slope of h) and the edge bed is z+ = eta+ - h+
+//     (2nd-order hydrostatic reconstruction, fv2_bed; it was the cell-centre bed before), face bed
+//     z_face = max(z_L+, z_R-); h*_L = max(0, eta_L+ - z_face), h*_R = max(0, eta_R- - z_face).
+//     Positivity-preserving over a wet/dry front;
 //   - HLLC approximate Riemann flux (Toro) with Einfeldt-style wave speeds (identical mf_hllc as
 //     FV1); the tangential momentum rides the contact;
 //   - the Audusse bed source (0.5 g (h_rec^2 - h*^2)) added per face, built from the *reconstructed*
-//     cell-edge depths so a lake at rest stays still at 2nd order;
+//     cell-edge depths, plus the centred term -g hbar (z+ - z-) of the 2nd-order scheme, written as
+//     g hbar s_eta so a lake at rest stays still in float32 (fv2_bed v2);
 //   - SSP-RK2 (Heun) in time: U* = U^n + dt L(U^n); U^{n+1} = 1/2 U^n + 1/2 (U* + dt L(U*)). Each
 //     stage is a full slopes -> faces -> cont sweep; dt is set once from U^n. The source, friction,
 //     depth>=0 clip and the running maxima are applied as in FV1, the maxima on the final stage;
@@ -130,9 +133,6 @@ struct Params {
     uint n_wl;            // water-level (HFIX / HVAR) edge faces, s_cell / s_series [n_src ..)
     uint src_cfl;         // unused (the ACC engine's inflow-aware step; keeps the layout)
     uint advect;          // unused (the ACC engine's advection term, Boann 8.1.0; keeps the layout)
-    uint adaptive;        // unused (COA; 0). Keeps Params the size backends.Params is
-    uint convective;      // unused (COC; 0)
-    uint hybrid;          // unused (COH; 0)
 };
 
 // Buffer layout for the FV2 scheme (its own order, 0..29; Params at 30, the last Metal slot).
@@ -232,6 +232,13 @@ inline float mf_sle_d(device const float* z, uint i, uint lo, uint hi, float hc,
     return mf_minmod(dl, dh);
 }
 
+// fv2_bed: minmod-limited slope of the DEPTH from given depths (k_cont_fv2's stage-start depths)
+inline float mf_slh_d(float hc, float hlo_d, float hhi_d, bool hlo, bool hhi) {
+    float dl = hlo ? (hc - hlo_d) : 0.0f;
+    float dh = hhi ? (hhi_d - hc) : 0.0f;
+    return mf_minmod(dl, dh);
+}
+
 // minmod-limited slope of the VELOCITY q / h across cell i (primitive variable): the face velocity
 // is then bounded by the cell's and its neighbours' velocities (TVD in u), however thin the
 // reconstructed depth at the face.
@@ -243,7 +250,7 @@ inline float mf_slv(device const float* q, device const float* h, uint i, uint l
     return mf_minmod(dl, dh);
 }
 
-struct Slp { float e, u, v; };
+struct Slp { float e, u, v, h; };   // slopes of eta, u, v and (fv2_bed) the depth h
 
 // the reconstructed face velocity: the cell's velocity plus half its limited slope, or 0 where the
 // reconstructed depth at the face (eta_face - bed) leaves no water to carry it.
@@ -257,6 +264,7 @@ inline Slp mf_slopes(device const float* z, device const float* h, device const 
     s.e = mf_sle(z, h, i, lo, hi, hlo, hhi);
     s.u = mf_slv(hu, h, i, lo, hi, hlo, hhi);
     s.v = mf_slv(hv, h, i, lo, hi, hlo, hhi);
+    s.h = mf_sl(h, i, lo, hi, hlo, hhi);   // fv2_bed: depth slope, for the reconstructed bed
     return s;
 }
 
@@ -507,8 +515,9 @@ inline float mf_free_und(float etac, float etain, float hc, float n2c, float dx)
 // every face of the window: HLLC flux of the MUSCL-reconstructed, hydrostatically reconstructed
 // states. Same face ownership and domain-edge ghosting as kernels_fv.metal, but each side's state
 // is extrapolated a half cell with its limited slope. The Audusse bed source is added in k_cont_fv2
-// (it recomputes the cell's own reconstructed edge depths from the same slopes), well-balanced at
-// 2nd order because the eta-slope vanishes at rest and FV2 then reduces exactly to FV1.
+// (it recomputes the cell's own reconstructed edge depths and edge beds from the same slopes),
+// well balanced at 2nd order: at rest the eta-slope vanishes, both face depths are min(h_L+, h_R-),
+// and the cell terms reduce to g hbar s_eta = 0 (fv2_bed v2).
 kernel void k_faces_fv2(MF_ARGS_FV2) {
     device float* sf = (device float*)st;
     float dt = sf[S_DT];
@@ -541,13 +550,18 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
                 // reconstructed free surface at the shared face: L from its +x edge, R from its -x
                 float etaL = (z[l] + h[l]) + 0.5f * sL.e;
                 float etaR = (z[rr] + h[rr]) - 0.5f * sR.e;
-                float zf = fmax(z[l], z[rr]);     // first-order face bed (eta-slope is 0 at rest)
+                // fv2_bed: second-order hydrostatic reconstruction (Audusse et al. 2004): the edge
+                // depth is reconstructed too, and the edge bed is eta - h there, so the face bed
+                // matches the reconstructed surface (it was the first-order max(z_l, z_r))
+                float hLe = h[l] + 0.5f * sL.h;
+                float hRe = h[rr] - 0.5f * sR.h;
+                float zf = fmax(etaL - hLe, etaR - hRe);
                 float hLs = fmax(0.0f, etaL - zf);
                 float hRs = fmax(0.0f, etaR - zf);
-                float uL = mf_fvel(hu[l], h[l], 0.5f * sL.u, etaL - z[l]);
-                float vL = mf_fvel(hv[l], h[l], 0.5f * sL.v, etaL - z[l]);
-                float uR = mf_fvel(hu[rr], h[rr], -0.5f * sR.u, etaR - z[rr]);
-                float vR = mf_fvel(hv[rr], h[rr], -0.5f * sR.v, etaR - z[rr]);
+                float uL = mf_fvel(hu[l], h[l], 0.5f * sL.u, hLe);
+                float vL = mf_fvel(hv[l], h[l], 0.5f * sL.v, hLe);
+                float uR = mf_fvel(hu[rr], h[rr], -0.5f * sR.u, hRe);
+                float vR = mf_fvel(hv[rr], h[rr], -0.5f * sR.v, hRe);
                 fl = mf_hllc(hLs, uL, vL, hRs, uR, vR, g);
             } else if (ok[l] != 0 && h[l] > MF_HVEL) {  // NoData on the right: a wall, as at the domain edge
                 float wn = mf_vel(hu[l], h[l]);
@@ -633,13 +647,15 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
                 Slp sD = mf_slopes(z, h, hu, hv, d, u, (r + 1u < ny) ? d + nx : d, true, hhD);
                 float etaU = (z[u] + h[u]) + 0.5f * sU.e;
                 float etaD = (z[d] + h[d]) - 0.5f * sD.e;
-                float zf = fmax(z[u], z[d]);
+                float hUe = h[u] + 0.5f * sU.h;   // fv2_bed: reconstructed edge depths and bed
+                float hDe = h[d] - 0.5f * sD.h;
+                float zf = fmax(etaU - hUe, etaD - hDe);
                 float hUs = fmax(0.0f, etaU - zf);
                 float hDs = fmax(0.0f, etaD - zf);
-                float nU = mf_fvel(hv[u], h[u], 0.5f * sU.v, etaU - z[u]);
-                float tU = mf_fvel(hu[u], h[u], 0.5f * sU.u, etaU - z[u]);
-                float nD = mf_fvel(hv[d], h[d], -0.5f * sD.v, etaD - z[d]);
-                float tD = mf_fvel(hu[d], h[d], -0.5f * sD.u, etaD - z[d]);
+                float nU = mf_fvel(hv[u], h[u], 0.5f * sU.v, hUe);
+                float tU = mf_fvel(hu[u], h[u], 0.5f * sU.u, hUe);
+                float nD = mf_fvel(hv[d], h[d], -0.5f * sD.v, hDe);
+                float tD = mf_fvel(hu[d], h[d], -0.5f * sD.u, hDe);
                 fl = mf_hllc(hUs, nU, tU, hDs, nD, tD, g);
             } else if (ok[u] != 0 && h[u] > MF_HVEL) {  // NoData on the south: a wall, as at the domain edge
                 float wn = mf_vel(hv[u], h[u]);
@@ -768,35 +784,77 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
     float hS = (r + 1u < ny) ? mf_hstart(h, hs, r + 1u, c, nx, p) : h0c;
     float sye_i = mf_sle_d(z, i, (r > 0u) ? i - nx : i, (r + 1u < ny) ? i + nx : i, h0c, hN, hS,
                            hly, hhy);
-    // reconstructed cell-edge depths for the Audusse source, consistent with k_faces_fv2
+    // fv2_bed: second-order hydrostatic reconstruction (Audusse et al. 2004), consistent with
+    // k_faces_fv2. The cell's edge depths are reconstructed (depth slope shx_i / shy_i) and its edge
+    // beds are eta - h there; each face bed is the max of the two cells' reconstructed edge beds
+    // (the neighbour's from its own slopes, stage-start depths two cells out); the Audusse terms
+    // S = g/2 (h_edge^2 - h*^2) at each face plus the centred term Sc = -g hbar (z_edge+ - z_edge-).
+    float shx_i = mf_slh_d(h0c, hW, hE, hlx, hhx);
+    float shy_i = mf_slh_d(h0c, hN, hS, hly, hhy);
     float etaxR = etaI + 0.5f * sxe_i;
     float etaxL = etaI - 0.5f * sxe_i;
     float etayD = etaI + 0.5f * sye_i;
     float etayU = etaI - 0.5f * sye_i;
-    float zxR = fmax(z[i], (c + 1u < nx) ? z[i + 1u] : z[i]);
-    float zxL = fmax((c > 0u) ? z[i - 1u] : z[i], z[i]);
-    float zyD = fmax(z[i], (r + 1u < ny) ? z[i + nx] : z[i]);
-    float zyU = fmax((r > 0u) ? z[i - nx] : z[i], z[i]);
+    float hcxR = h0c + 0.5f * shx_i;
+    float hcxL = h0c - 0.5f * shx_i;
+    float hcyD = h0c + 0.5f * shy_i;
+    float hcyU = h0c - 0.5f * shy_i;
+    float zexR = etaxR - hcxR;          // the cell's own reconstructed edge beds
+    float zexL = etaxL - hcxL;
+    float zeyD = etayD - hcyD;
+    float zeyU = etayU - hcyU;
+    float zxR = zexR, zxL = zexL, zyD = zeyD, zyU = zeyU;
+    if (hhx) {                          // east neighbour i+1: its west edge bed
+        bool h2 = (c + 2u < nx) && ok[i + 2u] != 0;
+        float hEE = (c + 2u < nx) ? mf_hstart(h, hs, r, c + 2u, nx, p) : hE;
+        float se = mf_sle_d(z, i + 1u, i, (c + 2u < nx) ? i + 2u : i + 1u, hE, h0c, hEE, true, h2);
+        float sh = mf_slh_d(hE, h0c, hEE, true, h2);
+        zxR = fmax(zexR, ((z[i + 1u] + hE) - 0.5f * se) - (hE - 0.5f * sh));
+    }
+    if (hlx) {                          // west neighbour i-1: its east edge bed
+        bool h2 = (c > 1u) && ok[i - 2u] != 0;
+        float hWW = (c > 1u) ? mf_hstart(h, hs, r, c - 2u, nx, p) : hW;
+        float se = mf_sle_d(z, i - 1u, (c > 1u) ? i - 2u : i - 1u, i, hW, hWW, h0c, h2, true);
+        float sh = mf_slh_d(hW, hWW, h0c, h2, true);
+        zxL = fmax(((z[i - 1u] + hW) + 0.5f * se) - (hW + 0.5f * sh), zexL);
+    }
+    if (hhy) {                          // south neighbour i+nx: its north edge bed
+        bool h2 = (r + 2u < ny) && ok[i + 2u * nx] != 0;
+        float hSS = (r + 2u < ny) ? mf_hstart(h, hs, r + 2u, c, nx, p) : hS;
+        float se = mf_sle_d(z, i + nx, i, (r + 2u < ny) ? i + 2u * nx : i + nx, hS, h0c, hSS, true, h2);
+        float sh = mf_slh_d(hS, h0c, hSS, true, h2);
+        zyD = fmax(zeyD, ((z[i + nx] + hS) - 0.5f * se) - (hS - 0.5f * sh));
+    }
+    if (hly) {                          // north neighbour i-nx: its south edge bed
+        bool h2 = (r > 1u) && ok[i - 2u * nx] != 0;
+        float hNN = (r > 1u) ? mf_hstart(h, hs, r - 2u, c, nx, p) : hN;
+        float se = mf_sle_d(z, i - nx, (r > 1u) ? i - 2u * nx : i - nx, i, hN, hNN, h0c, h2, true);
+        float sh = mf_slh_d(hN, hNN, h0c, h2, true);
+        zyU = fmax(((z[i - nx] + hN) + 0.5f * se) - (hN + 0.5f * sh), zeyU);
+    }
     float hxR = fmax(0.0f, etaxR - zxR);
     float hxL = fmax(0.0f, etaxL - zxL);
     float hyD = fmax(0.0f, etayD - zyD);
     float hyU = fmax(0.0f, etayU - zyU);
-    float hcxR = fmax(0.0f, etaxR - z[i]);
-    float hcxL = fmax(0.0f, etaxL - z[i]);
-    float hcyD = fmax(0.0f, etayD - z[i]);
-    float hcyU = fmax(0.0f, etayU - z[i]);
     float half_g = 0.5f * g;
-    float SxR = half_g * (hcxR * hcxR - hxR * hxR);
-    float SxL = half_g * (hcxL * hcxL - hxL * hxL);
-    float SyD = half_g * (hcyD * hcyD - hyD * hyD);
-    float SyU = half_g * (hcyU * hcyU - hyU * hyU);
+    // the Audusse cell terms: per face -g/2 h*^2 (taking the hydrostatic pressure back out of the
+    // face flux), and for the cell g/2 (h_edge+^2 - h_edge-^2) - Sc with the centred bed term
+    // Sc = -g hbar (z_edge+ - z_edge-). Since z_edge = eta_edge - h_edge, that sum is exactly
+    // g hbar (eta_edge+ - eta_edge-) = g hbar s_eta: written so, it is 0 in float32 whenever the
+    // eta-slope is 0 (a lake at rest), as the first-order-bed form was. (fv2_bed v2)
+    float SxR = -half_g * (hxR * hxR);
+    float SxL = -half_g * (hxL * hxL);
+    float SyD = -half_g * (hyD * hyD);
+    float SyU = -half_g * (hyU * hyU);
+    float Scx = g * 0.5f * (hcxL + hcxR) * sxe_i;
+    float Scy = g * 0.5f * (hcyU + hcyD) * sye_i;
 
     float invdx = dt / dx;
     float dh  = -invdx * ((fxh[fx + 1u] - fxh[fx]) + (fyh[i + nx] - fyh[i]));
-    float dhu = -invdx * (((fxhu[fx + 1u] + SxR) - (fxhu[fx] + SxL))
+    float dhu = -invdx * (((fxhu[fx + 1u] + SxR) - (fxhu[fx] + SxL) + Scx)
                           + (fyhu[i + nx] - fyhu[i]));
     float dhv = -invdx * ((fxhv[fx + 1u] - fxhv[fx])
-                          + ((fyhv[i + nx] + SyD) - (fyhv[i] + SyU)));
+                          + ((fyhv[i + nx] + SyD) - (fyhv[i] + SyU) + Scy));
 
     float srcterm = src[i] * dt / (dx * dx);
     float huL, hvL;

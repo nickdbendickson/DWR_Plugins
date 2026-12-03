@@ -22,6 +22,8 @@ def boann_fast_is_the_default_and_the_index_order_is_unchanged():
     a.initAlgorithm()
     p = a.parameterDefinition("FLOOD_ENGINE")
     assert p.defaultValue() == 1, p.defaultValue()
-    # the wizard must not force an engine; the tool default is the one place it is set
+    # Runner 3.125.0 (D37): the wizard sends Boann, fast (index 1) itself, the same as the tool default; an answer
+    # that names an engine wins
     params = wl.build_rundam_params({})
-    assert "FLOOD_ENGINE" not in params
+    assert params["FLOOD_ENGINE"] == p.defaultValue() == 1, params.get("FLOOD_ENGINE")
+    assert wl.build_rundam_params({"engine": 0})["FLOOD_ENGINE"] == 0

@@ -155,7 +155,7 @@ def metalflood_params_layout_matches_kernels():
     _need_cpu_build()
     import ctypes
     lib = ctypes.CDLL(mfb.build_cpu_library())
-    assert lib.mf_params_size() == ctypes.sizeof(mfb.Params) == 120  # 6.8.0 n_wl, 6.13.0 src_cfl, 8.1.0 advect, 8.2.1 coa/coc/coh
+    assert lib.mf_params_size() == ctypes.sizeof(mfb.Params) == 108  # 6.8.0 n_wl, 6.13.0 src_cfl, 8.1.0 advect; 8.4.0 dropped coa/coc/coh
     names = [n for n, _, _ in mfb.buffer_layout(3, 4, 1, 1, 2)]
     with open(mfb.KERNEL_SOURCE, encoding="utf-8") as f:
         src = f.read()
@@ -1231,7 +1231,7 @@ def metalflood_sgc_params_layout_matches_kernels():
     _need_cpu_build()
     import ctypes
     lib = ctypes.CDLL(mfb.build_cpu_library(mfb.SGC_SPEC))
-    assert lib.mf_params_size() == ctypes.sizeof(mfb.Params) == 120  # 6.8.0 n_wl, 6.13.0 src_cfl, 8.1.0 advect, 8.2.1 coa/coc/coh
+    assert lib.mf_params_size() == ctypes.sizeof(mfb.Params) == 108  # 6.8.0 n_wl, 6.13.0 src_cfl, 8.1.0 advect; 8.4.0 dropped coa/coc/coh
     names = [n for n, _, _ in mfb.sgc_buffer_layout(3, 4, 1, 1, 2)]
     assert len(names) == 30, len(names)
     assert names[:3] == ["z", "n2", "h"] and names[-3:] == ["w", "Dd", "nc2"]
@@ -1633,11 +1633,15 @@ def metalflood_fv2_has_no_velocity_spikes():
         assert (v[2][m] > 5.0).sum() <= (v[1][m] > 5.0).sum() + 2, ((v[2][m] > 5.0).sum(),
                                                                      (v[1][m] > 5.0).sum())
         wet = m & (h[1] > 0.01)
-        # Boann 7.0.0: with friction once per step (it was ~1.5x) FV2 sits 7 cm below FV1 on this
+        # Boann 7.0.0: with friction once per step (it was ~1.5x) FV2 sat 7 cm below FV1 on this
         # 20 m deck of grid-scale bumps, as DG2 does (FV2 - DG2 3 cm, ACC 16 cm below FV1): FV1's
         # hydrostatic reconstruction loses bed force over each bump, so FV1 is the deep one here.
-        # The 5 cm bound fitted the over-damped FV2; a spiky FV2 still fails 10 cm.
-        assert np.abs(h[2] - h[1])[wet].mean() < 0.10, np.abs(h[2] - h[1])[wet].mean()
+        # The 5 cm bound fitted the over-damped first-order-bed FV2; a spiky FV2 still fails 10 cm.
+        # Boann 8.3.8: the 2nd-order hydrostatic face bed (Audusse 2004, well-balanced form) puts
+        # the same force on the bumps, so FV2 sits about 15 cm below FV1 (mean signed -14.8 cm,
+        # mean abs 15.7 cm) on this deck. The velocity-spike checks above are unchanged. Bound
+        # 20 cm keeps a few cm of headroom, as 10 cm did for the old 7 cm gap.
+        assert np.abs(h[2] - h[1])[wet].mean() < 0.20, np.abs(h[2] - h[1])[wet].mean()
     finally:
         shutil.rmtree(d, True)
 

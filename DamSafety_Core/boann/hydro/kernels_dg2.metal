@@ -146,9 +146,6 @@ struct Params {
     uint n_wl;            // water-level (HFIX / HVAR) edge faces, s_cell / s_series [n_src ..)
     uint src_cfl;         // unused (the ACC engine's inflow-aware step; keeps the layout)
     uint advect;          // unused (the ACC engine's advection term, Boann 8.1.0; keeps the layout)
-    uint adaptive;        // unused (COA; 0). Keeps Params the size backends.Params is
-    uint convective;      // unused (COC; 0)
-    uint hybrid;          // unused (COH; 0)
 };
 
 // Buffer layout for the DG2 scheme (its own order, 0..28; Params at 29). The three conserved
