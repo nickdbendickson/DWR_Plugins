@@ -1,5 +1,5 @@
 {
- "boann_version": "8.3.7",
+ "boann_version": "8.3.8",
  "files": {
   "__init__.py": "1fdf88fe49f3237719f5d9164c5e06f47f085b56c7c2c09208c6b90b54ed0ecc",
   "grid/README.md": "d8b6307a5f7d64a1d89be9233599e664cbf56061e12b741059cb3496e5fb85a3",
@@ -27,7 +27,7 @@
   "hydro/bench.py": "e62d9e0b20cc6887ecd22509529985cb9cd1ce9b07471752bf74b4f7ebd5fd71",
   "hydro/boann.py": "111e69067dfd44ec4c2209e9071845f98558ceb1e6cb77dc35228143f2c1c01a",
   "hydro/cases.py": "b891a03392938fada602cfaf9f65d654f941197831ed4ba480d61829cf1df408",
-  "hydro/cli.py": "4787b43455a1f798d2488a60b15630b107eed6b8f610672959c828b089352d9e",
+  "hydro/cli.py": "df401a0f77535824299a52ae1859a51f91f89e301affda8dc5597ee0b25934ca",
   "hydro/cpu_kernels.cpp": "573485c2c23070811bb3dd0ca3dc7552051ef558fe1b04f8c1a18b0b054ad4b5",
   "hydro/cpu_kernels_dg2.cpp": "ba0fe2b258760557a73dc6751acc14cd5d138ef987dcaffbaef71cea91810a09",
   "hydro/cpu_kernels_fv.cpp": "9aed26dd0cf5368ddb3430b7d014ad63002473f457954c47932a611de8496a61",
@@ -55,7 +55,7 @@
   "hydro/kernels_cos.metal": "5c3dd0368e4ea82fd4da93c96dabb401e3ae20ea6daa885ff9f6e34a84adcc03",
   "hydro/kernels_dg2.metal": "295a781646979ba052a7889bfefc145bd6daa678f906e492e861b288afc35b64",
   "hydro/kernels_fv.metal": "e87783974cde38b958bf6ca01d6c6c3ead483a3f06d34ebaf6b48b55f6fa2881",
-  "hydro/kernels_fv2.metal": "b6fa7201b91762ccdd7548e38aeded8b895ea7ecb033a7c20ce25c283ce02029",
+  "hydro/kernels_fv2.metal": "5fb2f72e6db2e379a22f7f67a5730d24d8f8586a3d9c81b44dec8b5cfa807721",
   "hydro/kernels_sgc.metal": "e8279f088a19b9f3a274619fa64d26646b938d480811145af3c97c7ef3c42613",
   "hydro/kernels_subfv.metal": "2e301d57bdde01b0cba9a48b6892189705af3ca64336cd077dec20f94d566a74",
   "hydro/kernels_subli.metal": "125e2852819688e9a3517f62321dacbf88bdf8c946f7b9538ede1c5f75ae84c4",
@@ -69,6 +69,6 @@
   "hydro/subgrid.py": "b1628d034525588d6e8c5281a0b6e804c0e4a9887cd6779ce56cdc0ad11c013d",
   "hydro/subli_backend.py": "a8736f719a642ebfcd72980d9078dc26533534d19d20f73a451aefd15eb7c218",
   "hydro/subli_ref.py": "d3a71e4eacec2dcfc88154bf255426d189822f9468f5394ddc5210bff9868103",
-  "hydro/version.py": "8a15cd6af8a0f9acedea86fc126604b093420b4f24354d8e768b7b478bf1fd5d"
+  "hydro/version.py": "d332fd0392e9adae3884afb87700a9af110750657f8faba0acecde494144a755"
  }
 }
