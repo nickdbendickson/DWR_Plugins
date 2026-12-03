@@ -1,34 +1,13 @@
 """Boann's command line: run a LISFLOOD-FP-style deck with any Boann solver, no QGIS needed.
 
-    boann run DECK.par [--solver acc|sgc|fv|fv2|dg2|subfv|subli|coa|coc|coh|nit|hyb] [--backend auto|metal|cpu]
+    boann run DECK.par [--solver acc|sgc|fv|fv2|dg2|subfv|subli|coa|coc|coh|nit] [--backend auto|metal|cpu]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
     boann check          which device a run would use here (Apple GPU, shipped CPU build, compiler)
     boann solvers        the solvers and the Runner engine words that pick each
     boann version        Boann's version and each solver's
 
-`boann` is the launcher beside this file (python boann.py ...), or
-`python -m <package>.metalflood ...` from inside a plugin. It needs Python 3 and numpy only; the
-CPU build also needs a C++ compiler unless the plugin shipped one prebuilt for this computer.
-
-The deck is the one the Runner writes for LISFLOOD-FP (.par, .dem.asc, .bci, .bdy, optional
-.n.asc, .start, .gauge, SGC channel files); the results are LISFLOOD-FP's files, written where the
-.par's dirroot / resroot say: .max (maximum depth), .maxVc (maximum velocity), .maxDV (maximum
-depth x velocity at one step: total water depth, not depth above the arrival depth, and not
-shifted by a breach-initiation time), .inittm (arrival
-time), .mxe (maximum water-surface elevation), .maxtm, .mass, .discharge and -NNNN.wd snapshots.
-The Runner turns those into Depth / Velocity / Arrival Time / WSE GeoTIFFs exactly as it does
-LISFLOOD-FP's.
-
---profile (Boann 5.2.0) reports where the run's time went: the GPU's own time per step and per
-kernel, the time Python spent encoding the GPU's commands, and how much of the window the
-kernels ran was wet (what a dry-cell or dry-tile skip would save). It changes no result; the
-numbers go to the screen and into --stats-json under "profile".
-
-The older form `python -m ...metalflood run.par [-backend cpu] [-v] [-version]` (the ACC solver)
-still works unchanged.
-
-This module imports nothing outside this folder (no QGIS, no Runner); see tests
-test_boann_cli.py."""
+HYB (Froude-switched) has moved to the independent Segais repository.
+"""
 import argparse
 import importlib
 import json
@@ -37,7 +16,6 @@ import sys
 
 from .version import BOANN_VERSION
 
-# solver key -> (module in this folder, short description, Runner engine words that pick it)
 SOLVERS = (
     ("acc", "engine", "local inertial (LISFLOOD-FP 8.3's ACC scheme); the default",
      ("gpu", "metal", "metalflood")),
@@ -62,16 +40,12 @@ SOLVERS = (
      ("gpu-coh", "coh")),
     ("nit", "engine_nit", "subgrid local-inertial name only; refuses to run until the "
      "volume and face-area tables exist", ("gpu-nit", "nit")),
-    ("hyb", "engine_hyb", "Froude-switched local-inertial / convective, NumPy only "
-     "(ground-up; β blend Fr 0.25–0.75; not derived from ACC)",
-     ("hyb", "froude")),
 )
 _KEYS = {k: k for k, _m, _d, _w in SOLVERS}
 for _k, _m, _d, _words in SOLVERS:
     for _w in _words:
         _KEYS[_w] = _k
 COMMANDS = ("run", "check", "solvers", "version")
-# what each result file is, in the words the Runner's rasters use
 OUTPUTS = ((".max", "maximum depth (Depth)"), (".maxVc", "maximum velocity (Velocity)"),
            (".maxDV", "maximum depth x velocity, m2/s, at the same step "
             "(total water depth, not above the arrival depth)"),
@@ -88,7 +62,6 @@ class CliError(RuntimeError):
 
 
 def solver_key(word):
-    """The solver key ('acc', 'fv2', ...) for a key or a Runner engine word; CliError if unknown."""
     k = _KEYS.get(str(word or "").strip().lower())
     if not k:
         raise CliError("unknown solver {!r}; one of: {}".format(
@@ -97,8 +70,6 @@ def solver_key(word):
 
 
 def solver_module(key):
-    """The solver's module. CliError when this copy of Boann does not carry it (Screening's copy
-    has no sub-grid FV or sub-grid local inertial)."""
     mod = dict((k, m) for k, m, _d, _w in SOLVERS)[solver_key(key)]
     try:
         return importlib.import_module("." + mod, __package__)
@@ -108,7 +79,6 @@ def solver_module(key):
 
 
 def solver_versions():
-    """{key: (NAME, VERSION)} of every solver this copy carries."""
     out = {}
     for k, _m, _d, _w in SOLVERS:
         try:
@@ -120,7 +90,6 @@ def solver_versions():
 
 
 def result_root(par_path):
-    """The path prefix the results are written to (dirroot / resroot, as the engines read them)."""
     from . import deckio
     par = deckio.read_par(par_path)
     wd = os.path.dirname(os.path.abspath(par_path))
@@ -128,9 +97,6 @@ def result_root(par_path):
 
 
 def _sgc_check(par_path):
-    """The SGC solver builds its channels from the DEM with the host plugin's channel builder
-    (host.py; the Runner lends its core/sgc) when the deck carries no SGC channel files. Standalone
-    there is no host, and the engine would quietly run as plain ACC, so refuse instead."""
     from . import deckio, host
     par = deckio.read_par(par_path)
     if "sgcwidth" in par and "sgcbed" in par:
@@ -143,7 +109,6 @@ def _sgc_check(par_path):
 
 
 def profile_lines(stats):
-    """The profile in a run's stats as lines of text (empty when the run kept none)."""
     pr = (stats or {}).get("profile") or {}
     if not pr:
         return []
@@ -214,8 +179,6 @@ def profile_lines(stats):
 
 def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, quiet=False,
         stats_json=None, out=print, profile=False):
-    """Run one deck. Returns the engine's stats dict (with 'boann_version' and 'solver' added).
-    profile: keep the full profile (backends.Profile) for this run; no result changes."""
     key = solver_key(solver)
     mod = solver_module(key)
     if not os.path.isfile(par_path):
@@ -272,20 +235,18 @@ def _parser():
     r = sub.add_parser("run", help="run a .par deck")
     r.add_argument("par", help="the LISFLOOD-FP .par file (paths in it are relative to its folder)")
     r.add_argument("--solver", "-s", default="acc",
-                   help="acc (default), sgc, fv, fv2, dg2, subfv, subli, coa, coc, coh, nit or hyb; the Runner's words "
+                   help="acc (default), sgc, fv, fv2, dg2, subfv, subli, coa, coc, coh or nit; the Runner's words "
                         "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-sgc, gpu-subfv, gpu-subli, gpu-coa, gpu-coc, gpu-coh, gpu-nit) work too")
     r.add_argument("--backend", "-b", default=os.environ.get("DAMSAFETY_MF_BACKEND") or "auto",
                    choices=("auto", "metal", "cpu", "opencl"),
-                   help="auto (Apple GPU when there is one, else the CPU build), metal, cpu, or opencl "
-                        "(a GPU that is not Apple's: Intel Arc, AMD, NVIDIA)")
+                   help="auto (Apple GPU when there is one, else the CPU build), metal, cpu, or opencl")
     r.add_argument("--no-limiter", action="store_true",
                    help="dg2 only: the raw, unlimited scheme (same as 'nolimitslopes' in the .par)")
     r.add_argument("--progress", "-v", action="store_true", help="print the simulated time")
     r.add_argument("--quiet", "-q", action="store_true", help="print nothing but errors")
     r.add_argument("--stats-json", metavar="PATH", help="write the run's statistics as JSON")
     r.add_argument("--profile", action="store_true",
-                   help="report where the time went: GPU time per step and per kernel, Python's "
-                        "encoding time, and the wet share of the window (changes no result)")
+                   help="report where the time went (changes no result)")
     sub.add_parser("check", help="which device a run would use here")
     sub.add_parser("solvers", help="list the solvers")
     sub.add_parser("version", help="Boann's version and each solver's")
@@ -293,7 +254,6 @@ def _parser():
 
 
 def _legacy(argv):
-    """argv[1] is not a command: the older `-m metalflood run.par [-backend ..] [-v]` form (ACC)."""
     from . import engine
     return engine.main(argv)
 
@@ -319,11 +279,10 @@ def main(argv=None):
         from . import available
         ok, why = available()
         print(("ready: " if ok else "cannot run here: ") + why)
-        # the OpenCL devices --backend opencl can use (DAMSAFETY_MF_CL_DEVICE counts in this order)
         from . import opencl_backend as ob
         try:
             ds = ob.devices()
-        except Exception as e:  # noqa: BLE001 - an absent or broken runtime is only reported
+        except Exception as e:
             ds = None
             print("OpenCL: none ({})".format(e))
         if ds == []:
