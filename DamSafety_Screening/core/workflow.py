@@ -1308,9 +1308,22 @@ def dam_choices(work, settings, read_rows):
                 if did not in (None, ""):
                     found.append((str(did), "{} {}".format(did, name or "").strip()))
         if not found and slot_source("dwr", work, S):
-            for sid, name in read_rows(slot_source("dwr", work, S), ("structure_", "dam_name")) or []:
-                if sid not in (None, ""):
-                    found.append(("DWR-{}".format(sid), "DWR-{} {}".format(sid, name or "").strip()))
+            # 0.76.0: the suite GeoPackage names the id field structure_id, the DWR shapefile export
+            # structure_ (10 characters); read every spelling, case does not matter (see _read_rows).
+            from .inventory import DWR_ALIASES
+            id_names = tuple(DWR_ALIASES["ID"][:2]) + ("structure_i",)
+            name_names = tuple(DWR_ALIASES["NAME"])
+            county = (S.get("inventory_county") or "").strip().lower()
+            rows = read_rows(slot_source("dwr", work, S), id_names + name_names + ("county",)) or []
+            for row in rows:
+                sid = next((v for v in row[:len(id_names)] if v not in (None, "")), None)
+                if sid in (None, ""):
+                    continue
+                name = next((v for v in row[len(id_names):len(id_names) + len(name_names)]
+                             if v not in (None, "")), "")
+                if county and str(row[-1] or "").strip().lower() not in ("", county):
+                    continue                      # another county (a dam with no county stays listed)
+                found.append(("DWR-{}".format(sid), "DWR-{} {}".format(sid, name or "").strip()))
         ponds = out(work, "16") if work else None
         if ponds:
             for did, name in read_rows(ponds, ("dam_id", "name")) or []:
@@ -1675,6 +1688,46 @@ SIM_FLOODED = ("ok", "cached")
 SIM_LEFT_OUT = ("triage", "noflood", "excluded", "flagged")   # left out on purpose (tool 6, flags)
 
 
+def triage_rows(work):
+    """[(dam id, name, DWR hazard class, tri_result, tri_reason)] from step 6's output layer, or [] when it
+    is not there or cannot be read (0.76.0: the Results tab shows a quick screen on its own). Pure sqlite3."""
+    p = path(work, "6", "OUT") if work else ""
+    if not p or not os.path.isfile(p) or os.path.getsize(p) == 0:
+        return []
+    try:
+        con = sqlite3.connect("file:{}?mode=ro".format(p), uri=True)
+    except sqlite3.Error:
+        return []
+    try:
+        for (table,) in con.execute("SELECT table_name FROM gpkg_contents WHERE data_type = 'features'").fetchall():
+            cols = [c[1] for c in con.execute('PRAGMA table_info("{}")'.format(table.replace('"', '""')))]
+            if "tri_result" not in cols:
+                continue
+            pick = ", ".join('"{}"'.format(c) if c in cols else "NULL"
+                             for c in ("dam_id", "name", "haz_existing", "tri_result", "tri_reason"))
+            return [tuple("" if v is None else str(v) for v in r)
+                    for r in con.execute('SELECT {} FROM "{}"'.format(pick, table.replace('"', '""')))]
+        return []
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+
+
+def triage_text(rows):
+    """One plain sentence about a quick screen: how many dams it cleared and how many need the flood
+    model. '' for no rows."""
+    if not rows:
+        return ""
+    cleared = sum(1 for r in rows if r[3].strip().lower().startswith("clear"))
+    need = sum(1 for r in rows if "2d" in r[3].lower())
+    other = len(rows) - cleared - need
+    text = "Quick screen (step 6): {} dam(s), {} cleared, {} need the 2D flood model".format(len(rows), cleared, need)
+    if other:
+        text += ", {} other".format(other)
+    return text + ". It is a screen, not a hazard class: the class comes from step 8 after the flood run."
+
+
 def sim_rows(work):
     """[(sim_status, dam id, sim_notes)] from step 7's output layer, or None when it cannot be read (no file, not a
     GeoPackage, no sim_status field). Pure sqlite3: the chain runs off the main thread."""
@@ -1776,8 +1829,10 @@ class Chain(object):
     ends; this class decides the order, stops at the first problem and checks each step wrote its
     output. Pure Python (the tests drive it with a synchronous `start`)."""
 
-    def __init__(self, work, get_settings, include, start, log=None, problems=None, on_end=None):
+    def __init__(self, work, get_settings, include, start, log=None, problems=None, on_end=None,
+                 stop_after=None):
         self.work, self.get_settings, self.include = work, get_settings, tuple(include)
+        self.stop_after = stop_after       # 0.76.0: a step key; the chain ends well before any later step
         self._start, self.log, self.problems, self.on_end = start, log or (lambda m: None), problems, on_end
         self.ran, self.active, self.current = [], False, None
         self.result = ""
@@ -1805,6 +1860,9 @@ class Chain(object):
         step, problem = chain_next(self.work, S, self.include, self.ran)
         if problem:
             return self._end(False, problem[0].upper() + problem[1:] + ".")
+        if step is not None and self.stop_after and KEYS.index(step) > KEYS.index(self.stop_after):
+            return self._end(True, "Ran step(s) {}; stopped before step {} ({}) as asked.".format(
+                ", ".join(self.ran) or "none (all were done)", step, TITLE[step]))
         if step is None:
             flood = flood_problem(self.work)
             if flood:

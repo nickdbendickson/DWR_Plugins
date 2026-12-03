@@ -99,7 +99,13 @@ class InfoBanner(QFrame):
                            % (T["subtle"], T["frame"], T["muted"]))
         h = QHBoxLayout(self)
         h.setContentsMargins(10, 6, 10, 6)
-        h.addWidget(QLabel("\u2139"))
+        icon = QLabel("\u2139")
+        top = _flag("AlignTop")
+        if top is not None:        # Core 1.17.10: the icon sits level with the first line of a long text
+            icon.setAlignment(top)
+            h.addWidget(icon, 0, top)
+        else:
+            h.addWidget(icon)
         self.label = QLabel(text)
         self.label.setWordWrap(True)
         h.addWidget(self.label, 1)

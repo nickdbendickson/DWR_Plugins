@@ -150,6 +150,20 @@ def file_label_text(path, n_changed):
             "New writes a file you can edit. ({} changed)".format(n_changed))
 
 
+def _narrow_enum_combo(combo, chars=28):
+    """Core 1.17.10: an enum cell sized to its longest option (one reads 1,579 px) made the whole settings window
+    1,400 px wide. It is sized to `chars` characters; the open list and the tooltip show the whole option."""
+    try:
+        combo.setSizeAdjustPolicy(getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(chars)
+        # Qt 5 still reports the longest item as the minimum size hint; an explicit minimum is what the layout uses
+        combo.setMinimumWidth(combo.sizeHint().width())
+        combo.setToolTip(combo.currentText())
+        combo.currentTextChanged.connect(lambda t, _c=combo: _c.setToolTip(t))
+    except Exception:                                            # noqa - a test double has no such combo
+        pass
+
+
 class SettingsGrid(QWidget):
     """The grid. `catalog` = [damsuite.settings.Setting] of this plugin's tools (in tab order),
     `settings` = the damsuite.settings.Settings object edited in place. `on_change(settings)` is
@@ -198,7 +212,8 @@ class SettingsGrid(QWidget):
         bar.addWidget(self.only_changed)
         bar.addStretch(1)
         self.file_label = QLabel("")
-        bar.addWidget(self.file_label)
+        self.file_label.setWordWrap(True)      # Core 1.17.10: "No settings file yet ..." was 832 px on one line
+        bar.addWidget(self.file_label, 2)
         lay.addLayout(bar)
         self.tabs = QTabWidget()
         for title, widget in self.extra_tabs:
@@ -316,6 +331,7 @@ class SettingsGrid(QWidget):
                         if idx is not None and 0 <= idx < max(len(s.options), 1):
                             combo.setCurrentIndex(idx)
                         combo.currentIndexChanged.connect(lambda j, sid=s.id: self._combo_changed(sid, j))
+                        _narrow_enum_combo(combo)
                         _set_flags(value, FLAGS_FIXED)
                         t.setItem(i, C_VALUE, value)
                         t.setCellWidget(i, C_VALUE, combo)
