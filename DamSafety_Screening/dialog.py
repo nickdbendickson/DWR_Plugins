@@ -189,17 +189,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self.refresh()
 
     def resizeEvent(self, event):
-        """D23: below about 1,100 px the Run tab's two columns stack. Wider, they sit side by side."""
-        row = getattr(self, "_run_row", None)
-        if row is not None:
-            try:
-                from qgis.PyQt.QtWidgets import QBoxLayout
-                wide = self.width() >= 1100
-                want = QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom
-                if row.direction() != want:
-                    row.setDirection(want)
-            except Exception:                                    # noqa - a test double
-                pass
+        """The Run tab's two columns stack or sit side by side by what fits the page (0.76.0: _reflow_run; D23 used
+        a fixed 1,100 px window width, and the columns needed 1,600 px)."""
+        self._reflow_run()
         try:
             super(NDDamScreeningDialog, self).resizeEvent(event)
         except Exception:                                        # noqa
@@ -370,6 +362,10 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self.tabs.addTab(self._build_results_tab(), "Results")
         self.tabs.setCornerWidget(self._build_gear())
         wrap_tabs(self.tabs)
+        try:                                                     # 0.76.0: the Run tab reflows (see _reflow_run)
+            self.tabs.widget(0).viewport().installEventFilter(self)
+        except Exception:                                        # noqa
+            pass
         lay.addWidget(self.tabs, 1)
         lay.addWidget(self._build_action_bar())
         try:
@@ -513,7 +509,7 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         """Simple + All steps: run buttons on the left, the numbered steps and the input
         overrides on the right."""
         w = QWidget()
-        row = QHBoxLayout()
+        row = QHBoxLayout()                    # it also stacks: _reflow_run sets its direction
         self._run_row = row
         # GUI lint 2026-11-08 (1080p xvfb): the two columns' minimum widths plus the default
         # layout gutters came to 950 px in a 940 px scroll viewport, so the Run page scrolled
@@ -521,7 +517,8 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         # between the columns - the columns keep their own internal padding - so the page fits.
         row.setContentsMargins(2, 2, 2, 2)
         row.setSpacing(6)
-        row.addWidget(self._build_simple_tab(), 1)
+        self._left_col = self._build_simple_tab()
+        row.addWidget(self._left_col, 1)
         right = QGroupBox("Steps")
         v = QVBoxLayout()
         v.addWidget(self._build_workflow_tab())
@@ -532,7 +529,61 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         right.setLayout(v)
         row.addWidget(right, 2)
         w.setLayout(row)
+        self._run_columns = (row, self._left_col, right)
+        self._shrink_combos(w)
         return w
+
+    @staticmethod
+    def _shrink_combos(root):
+        """0.76.0: a combo that sizes itself to its longest item (a layer name such as
+        'file.gpkg:layername=...') was 1,063 px wide and made the Run tab scroll sideways. It shrinks to the column
+        and elides the item; the full text is in the drop-down."""
+        try:
+            policy = getattr(QComboBox, "SizeAdjustPolicy", QComboBox).AdjustToMinimumContentsLengthWithIcon
+            for c in root.findChildren(QComboBox):
+                c.setSizeAdjustPolicy(policy)
+                c.setMinimumContentsLength(14)
+                sp = c.sizePolicy()
+                sp.setHorizontalPolicy(getattr(QSizePolicy, "Policy", QSizePolicy).Expanding)
+                c.setSizePolicy(sp)
+            for lab in root.findChildren(QLabel):               # a long caption wraps instead of fixing the width
+                if len(lab.text()) > 28 and not lab.wordWrap():
+                    lab.setWordWrap(True)
+        except Exception:                                        # noqa
+            pass
+
+    def _reflow_run(self, width=None):
+        """0.76.0: the Run tab's two columns (the run options and the Steps) side by side when the page is wide
+        enough for both, one under the other when it is not, so it never scrolls sideways."""
+        cols = getattr(self, "_run_columns", None)
+        if not cols:
+            return
+        row, left, right = cols
+        try:
+            if width is None:
+                width = self.tabs.widget(0).viewport().width()
+            m = row.contentsMargins()
+            need = (left.minimumSizeHint().width() + right.minimumSizeHint().width() + row.spacing() +
+                    m.left() + m.right())
+            from qgis.PyQt.QtWidgets import QBoxLayout
+            direction = getattr(QBoxLayout, "Direction", QBoxLayout)
+            want = direction.TopToBottom if width < need else direction.LeftToRight
+            if row.direction() != want:
+                row.setDirection(want)
+                row.setStretch(0, 1 if want == direction.LeftToRight else 0)
+                row.setStretch(1, 2 if want == direction.LeftToRight else 0)
+        except Exception:                                        # noqa
+            pass
+
+    def eventFilter(self, obj, event):
+        try:
+            sa = self.tabs.widget(0)
+            from qgis.PyQt.QtCore import QEvent
+            if obj is getattr(sa, "viewport", lambda: None)() and event.type() == getattr(QEvent, "Type", QEvent).Resize:
+                self._reflow_run(event.size().width())
+        except Exception:                                        # noqa
+            pass
+        return super().eventFilter(obj, event)
 
     def _build_settings_window(self):
         """Core 1.6.0: the settings page (the grid with Run options) is Screening's tab of the one
@@ -546,9 +597,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         except Exception:                                        # noqa
             pass
         try:
-            page = self.grid.tabs.widget(0)
             _adj = getattr(QComboBox, "SizeAdjustPolicy", QComboBox)
-            for combo in page.findChildren(QComboBox):
+            # 0.76.0: every tab of the grid, not only Run options (the Runner engine combo of another tab read 977 px)
+            for combo in self.grid.findChildren(QComboBox):
                 combo.setSizeAdjustPolicy(_adj.AdjustToMinimumContentsLengthWithIcon)
                 combo.setMinimumContentsLength(24)
                 combo.setMinimumWidth(200)      # Qt5 keeps the old minimum hint; this overrides it
@@ -613,14 +664,13 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         grid = QGridLayout()
         r = 0
         grid.addWidget(QLabel("What to screen"), r, 0)
-        box = QHBoxLayout()
+        box = QVBoxLayout()            # 0.76.0: one under the other (in a row they were 1,000 px wide)
         self.screen_radio = []
         for i, label in enumerate(SCREEN_WHAT):
             rb = QRadioButton(label)
             rb.toggled.connect(lambda on, idx=i: self._screen_toggled(idx, on))
             self.screen_radio.append(rb)
             box.addWidget(rb)
-        box.addStretch(1)
         grid.addLayout(box, r, 1)
         r += 1
         grid.addWidget(QLabel("Data package (step 0)"), r, 0)
@@ -802,6 +852,15 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
             grid.addWidget(state, i, 0)
             grid.addWidget(btn, i, 1)
             grid.addWidget(note, i, 2)
+        # 0.76.0: wide enough for the longest title (270 px cut "4 - Breach point and flow direction..." off at both
+        # ends). The Run tab reflows to one column when its two columns do not fit, so this does not widen the window.
+        try:
+            fm = next(iter(self.step_button.values())).fontMetrics()
+            need = max(fm.horizontalAdvance(b.text()) for b in self.step_button.values()) + 28
+            for b in self.step_button.values():
+                b.setFixedWidth(max(STEP_BTN_W, need))
+        except Exception:                                        # noqa
+            pass
         grid.setColumnStretch(2, 1)
         lay.addLayout(grid)
         grp = QGroupBox("Run the steps in order")
@@ -826,7 +885,7 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
             row.addWidget(c, (len(self.chain_check) - 1) // 2,
                           (len(self.chain_check) - 1) % 2)
         g.addLayout(row)
-        row = QHBoxLayout()
+        row = QGridLayout()                # 0.76.0: two rows (one row of five widgets was 1,000 px wide)
         self.chain_btn = QPushButton("Run the steps in order")
         self.chain_btn.clicked.connect(lambda _c=False: self._run_chain())
         self.chain_stop_btn = QPushButton("Stop")
@@ -836,9 +895,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self.export_btn.setToolTip("Writes this window's choices as the JSON the headless tool (15) also "
                                    "reads; the suite settings file (.xlsx) is the usual way now.")
         self.export_btn.clicked.connect(lambda _c=False: self._export_settings())
-        row.addWidget(self.chain_btn)
-        row.addWidget(self.chain_stop_btn)
-        row.addWidget(self.export_btn)
+        row.addWidget(self.chain_btn, 0, 0)
+        row.addWidget(self.chain_stop_btn, 0, 1)
+        row.addWidget(self.export_btn, 0, 2)
         self.rerun_step = QComboBox()
         for key in wf.RUN_ORDER:
             self.rerun_step.addItem("{} - {}".format(key, wf.TITLE[key]), key)
@@ -849,9 +908,9 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
             "The Dams folder is not deleted. Later steps are not deleted; a run in order "
             "re-does a later step when this one has changed.")
         self.rerun_btn.clicked.connect(lambda _c=False: self._clear_step_and_open())
-        row.addWidget(self.rerun_step)
-        row.addWidget(self.rerun_btn)
-        row.addStretch(1)
+        row.addWidget(self.rerun_step, 1, 0, 1, 2)
+        row.addWidget(self.rerun_btn, 1, 2)
+        row.setColumnStretch(3, 1)
         g.addLayout(row)
         grp.setLayout(g)
         lay.addWidget(grp)
@@ -1328,7 +1387,7 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
             elif self._quick_screen_only(work):
                 hint.setText(wf.triage_text(self._quick_screen_only(work)).split(". It is a")[0] +
                              ". See the Results tab.")
-            elif os.path.isfile(os.path.join(work, "7_results.gpkg")) or (have and wf.one_dam_runs(work)):
+            elif os.path.isfile(os.path.join(work, "7_results.gpkg")) or (have and self._one_dam_has_result(work)):
                 counts = wf.summary_counts(work) or {}
                 high, med = counts.get("High", 0), counts.get("Medium", 0)
                 if high or med:
@@ -1774,6 +1833,16 @@ class NDDamScreeningDialog(QDialog, SettingsTabMixin, ReviewTabMixin, ResultsTab
         self.chain.begin()
         self.refresh()
         return True
+
+    @staticmethod
+    def _one_dam_has_result(work):
+        """0.76.0: a One-dam folder that holds a result (a report, flood results or a quick screen), not just the
+        steps run so far. The hint said "Screen done" for any folder."""
+        for _d, folder in wf.one_dam_runs(work):
+            if (os.path.isfile(os.path.join(folder, wf.REPORT_INDEX)) or
+                    wf.is_done(folder, "7") or wf.triage_rows(folder)):
+                return True
+        return False
 
     def _quick_screen_only(self, work):
         """The quick-screen rows (the work folder's and the One-dam folders') when that is all there is: no flood

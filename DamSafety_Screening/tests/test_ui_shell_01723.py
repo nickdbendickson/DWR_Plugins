@@ -116,4 +116,20 @@ if REAL:
     assert d2.pipe_btn["data"].text() == "\u2713 Data", d2.pipe_btn["data"].text()
     assert d2.continue_btn.isHidden()
     assert len({b.minimumWidth() for b in d2.step_button.values()}) == 1
+    # 0.76.0: with every fold open the Run tab never scrolls sideways at 1200 or 800 px (the columns stack when they
+    # do not fit), and the step buttons are as wide as their titles
+    from qgis.PyQt.QtWidgets import QBoxLayout
+    from nd_dam_screening.ui_widgets import Collapsible
+    d2.show()
+    for c in d2.findChildren(Collapsible):
+        c.set_expanded(True)
+    for width in (1200, 800):
+        d2.resize(width, 1300)
+        for _ in range(30):
+            app.processEvents()
+        sa = d2.tabs.widget(0)
+        assert sa.horizontalScrollBar().maximum() == 0, (width, sa.horizontalScrollBar().maximum(), sa.widget().width())
+    assert d2._run_columns[0].direction() == QBoxLayout.Direction.TopToBottom       # 800 px: stacked
+    fm = d2.step_button["4"].fontMetrics()
+    assert all(fm.horizontalAdvance(b.text()) + 8 <= b.width() for b in d2.step_button.values())
 print("ok layout round 2")

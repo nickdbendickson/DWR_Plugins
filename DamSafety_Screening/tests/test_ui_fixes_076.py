@@ -158,6 +158,34 @@ assert "Cache terrain" not in dlg._progress_text(5) and "Quick screen" in dlg._p
 dlg.chain = None
 assert dlg._progress_text(5) == "The step is running: 5%"
 
+# ---- 7. the hint says "Screen done" only when a result exists; the Run tab columns reflow
+Wh = os.path.join(ROOT, "w_hint")
+os.makedirs(os.path.join(Wh, "one_dam", "DWR-1"))
+open(os.path.join(Wh, "one_dam", "DWR-1", "1_dams.gpkg"), "wb").write(b"x")            # steps run so far, no result
+dlg.work_edit.setText(Wh)
+dlg.refresh()
+assert "Screen done" not in dlg.next_hint.text(), dlg.next_hint.text()
+assert not dlg._one_dam_has_result(Wh)
+_gpkg.write(wf.path(os.path.join(Wh, "one_dam", "DWR-1"), "6", "OUT"), {"6_triage": ("Point", fields, [
+    (("Point", (0.0, 0.0)), {"dam_id": "DWR-1", "name": "A", "haz_existing": "Low", "tri_result": "clear",
+                             "tri_reason": "no habitable structure"})])})
+dlg.refresh()
+assert dlg._one_dam_has_result(Wh) and "Quick screen (step 6): 1 dam(s), 1 cleared" in dlg.next_hint.text(), dlg.next_hint.text()
+os.makedirs(os.path.join(Wh, "one_dam", "DWR-2"))
+os.makedirs(os.path.join(Wh, "one_dam", "DWR-2", os.path.dirname(wf.REPORT_INDEX)), exist_ok=True)
+open(os.path.join(Wh, "one_dam", "DWR-2", wf.REPORT_INDEX), "w").write("x")
+assert dlg._one_dam_has_result(Wh)
+try:
+    from qgis.PyQt.QtWidgets import QBoxLayout
+except ImportError:                                                                    # the mock has no layouts to stack
+    QBoxLayout = None
+row = getattr(dlg, "_run_columns", (None,))[0]
+if QBoxLayout is not None and row is not None and hasattr(row, "direction"):
+    dlg._reflow_run(300)
+    assert row.direction() == QBoxLayout.Direction.TopToBottom
+    dlg._reflow_run(5000)
+    assert row.direction() == QBoxLayout.Direction.LeftToRight
+
 # ---- 3b. the full one-dam question says what it costs, names the engine, and points to the quick screen
 S = dict(wf.DEFAULT_SETTINGS)
 S["engine"] = 4
@@ -208,6 +236,19 @@ try:
         except Exception as e:                                                        # noqa - refused / failed: expected
             assert str(code) in str(e), (code, e)
         assert conn.closed, code
+    # 0.76.0: the TNM client closes an HTTP error answer too, and the error is still raised with its code
+    from nd_dam_screening.core import lidar_tnm  # noqa: E402
+    for code in (404, 500):
+        err, conn = http_error(code)
+
+        def fake3(*a, **k):
+            raise err
+        urllib.request.urlopen = fake3
+        try:
+            lidar_tnm.UrlHttp()._open("https://example.invalid/x")
+            raise AssertionError("no error")
+        except urllib.error.HTTPError as e:
+            assert e.code == code and conn.closed, (code, conn.closed)
 finally:
     urllib.request.urlopen = real_urlopen
 print("ok")

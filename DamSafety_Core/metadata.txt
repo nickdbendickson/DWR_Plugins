@@ -13,7 +13,7 @@ tags=dam,dam safety,north dakota,library
 experimental=True
 deprecated=False
 hasProcessingProvider=no
-changelog=1.17.10 - (2026-12-03) The info icon in the shared info banner sits at the top, level with the first line of a long text. For Screening 0.76.0. No flood result change in Core.
+changelog=1.17.10 - (2026-12-03) The info icon in the shared info banner sits at the top, level with the first line of a long text. In the suite settings window, drop-down cells and the settings-file line shrink or wrap, so the window is 677 px wide at its smallest instead of 1,400. For Screening 0.76.0. No flood result change in Core.
     1.17.9 - (2026-12-02) A Processing tool with more than 20 parameters keeps required inputs, everyday names and a your-value label on the main list, and puts the other optional inputs under Advanced. A long label's detail moves to that parameter's help. No flood result change in Core.
     1.17.8 - (2026-12-02) Plugins > Dam safety is ordered Start here, Dam suite home, Screen a county, Run a dam, Classify, then Data, StreamStats, Hazard Lite, then settings and About. One toolbar button opens Dam suite home. No flood result change.
     1.17.7 - (2026-12-02) The settings window says when there is no settings file yet, and Processing Help buttons open the user guide. No flood result change.
