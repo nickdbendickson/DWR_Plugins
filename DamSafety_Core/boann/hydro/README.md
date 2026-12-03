@@ -442,6 +442,14 @@ forward Euler in time:
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
   explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
   edges are reflective walls.
+- **FV2 only: thin-film step cap.** A film a millimetre deep has almost no wave speed, so the step
+  stays at `initial_tstep`, but the RK2 predictor takes no friction and accelerates a film cell by
+  `g S dt` on a slope `S`; past about two cells of travel per step (`g S dt² > 2 dx`) a cell sends
+  out more than it holds and the `depth >= 0` clip books the difference as volume (5.07 m³ on the
+  4 m strip, 1.03 m³ at 2 m, none at 8 m). The host therefore lowers FV2's `initial_tstep` to
+  `sqrt(dx / (g S))`, `S` the steepest drop from an inflow cell to a neighbour (stats:
+  `film_dt_cap_s`, `initial_tstep_used_s`; a log line when it binds). FV1 and DG2 are unchanged;
+  `DAMSAFETY_FV2_FILMDT=0` restores the uncapped step.
 
 Same float32 care as the ACC scheme (bed relative to the lowest cell; host volumes in float64),
 same wet-window batching, same fixed-point atomic reductions.

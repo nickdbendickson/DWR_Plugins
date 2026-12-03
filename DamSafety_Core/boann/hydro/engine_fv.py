@@ -48,6 +48,36 @@ S_RAIN, S_RAIND = 16, 17        # FV1 rainfall: rate this step, depth this batch
 MF_FIX = 1.0e-4
 
 
+FILM_ENV = "DAMSAFETY_FV2_FILMDT"      # "0" turns the FV2 thin-film step cap off (the 8.4.0 behaviour)
+
+
+def film_dt_cap(d):
+    """FV2's longest safe first step for the thin film at an inflow (None: no cap needed).
+
+    A film this thin carries almost no wave speed (sqrt(g h) of a millimetre is 0.1 m/s), so the
+    step is set by initial_tstep alone. The SSP-RK2 predictor takes no friction (it is applied once
+    per step, on the blend), so on a bed of slope S a film cell is accelerated by g S dt in the
+    predictor whatever its depth, and the corrector then moves the film by (g S dt) dt / dx cells.
+    Past about two cells (g S dt^2 > 2 dx; measured on the 1 % strip at dx 2, 4 and 8 m: clips from
+    dt 6.4, 9 and 13 s) a cell sends out more than it holds and the depth >= 0 clip books the
+    difference as volume. One cell per step, dt <= sqrt(dx / (g S)), keeps a 1.4 x margin. S is the
+    steepest drop from any inflow cell to a neighbour; the film runs down it from the source.
+    """
+    if not d.src_cells or os.environ.get(FILM_ENV, "1").strip() == "0":
+        return None
+    ny, nx, z, ok = d.ny, d.nx, d.z, d.valid
+    s_max = 0.0
+    for r, c, _k in d.src_cells:
+        if not ok[r, c]:
+            continue
+        for rr, cc in ((r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)):
+            if 0 <= rr < ny and 0 <= cc < nx and ok[rr, cc]:
+                s_max = max(s_max, float(z[r, c] - z[rr, cc]) / d.dx)
+    if s_max <= 0.0:
+        return None
+    return math.sqrt(d.dx / (G * s_max))
+
+
 class Engine:
     def __init__(self, deck, backend, limiter=None):
         self.d = d = deck
@@ -111,7 +141,11 @@ class Engine:
         p.free_mask = sum(_FREE_BITS[e] for e in d.free)
         p.n_src, p.n_series = len(d.src_cells), len(d.series)
         p.n_wl = len(mfe.wl_faces(d))
-        p.dx, p.dt0, p.alpha, p.g = d.dx, d.dt0, d.cfl, G
+        # FV2 only: DG2 halves its step already and FV1 applies friction every step (neither clips
+        # the film), so their step, and with it every FV1 / DG2 result, is untouched
+        self.film_dt = film_dt_cap(d) if self.scheme == "fv2" else None
+        self.dt0 = d.dt0 if self.film_dt is None else min(d.dt0, self.film_dt)
+        p.dx, p.dt0, p.alpha, p.g = d.dx, self.dt0, d.cfl, G
         p.dry, p.arr_depth = DRY_M, d.arr_depth
         p.rain = int(d.rain is not None)          # FV1 rainfall (ACC-matched); FV2/DG2 refuse it
         self.rain_area = float(d.valid.sum()) * d.dx * d.dx
@@ -212,6 +246,10 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", orde
 
 def _run(d, bk, progress, cancel, say, limiter=False):
     eng = Engine(d, bk, limiter=limiter)
+    if eng.film_dt is not None and eng.film_dt < d.dt0:
+        say("FV2: initial_tstep {:g} s lowered to {:.2f} s, the longest step that keeps the thin film at the "
+            "inflow from emptying its cells (g S dt^2 <= dx on the steepest source slope).".format(
+                d.dt0, eng.dt0))
     a = eng.a
     ny, nx, dx = d.ny, d.nx, d.dx
     xll, yll = d.xll, d.yll
@@ -256,8 +294,8 @@ def _run(d, bk, progress, cancel, say, limiter=False):
                     + "\n")
 
     t = 0.0
-    steps, min_dt, last_dt = 0, 1e9, d.dt0
-    mean_dt = d.dt0
+    steps, min_dt, last_dt = 0, 1e9, eng.dt0
+    mean_dt = eng.dt0
     next_mass = massint
     snap_k = 0
     next_snap = 0.0 if saveint <= sim else None
@@ -377,6 +415,9 @@ def _run(d, bk, progress, cancel, say, limiter=False):
              "final_volume_m3": vol, "mass_error_m3": vol - (vol0 + vin - vout),
              "clipped_m3": clip, "rain_m3": vrain,
              "cell_steps": getattr(bk, "cells_run", None)}
+    if eng.film_dt is not None:
+        stats["film_dt_cap_s"] = eng.film_dt
+        stats["initial_tstep_used_s"] = eng.dt0
     # where the time went (backends.Profile); timing only, no result depends on it
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     if br is not None:
