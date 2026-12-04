@@ -45,9 +45,9 @@ def _spec(solver):
     if solver == "subfv":
         from . import subfv_backend
         return subfv_backend.SUBFV_SPEC
-    if solver == "subli":
-        from . import subli_backend
-        return subli_backend.SUBLI_SPEC
+    if solver in ("nit", "subli"):
+        from . import nit_backend
+        return nit_backend.NIT_SPEC
     return {"sgc": be.SGC_SPEC, "fv": be.FV_SPEC, "fv2": be.FV2_SPEC,
             "dg2": be.DG2_SPEC}.get(solver, be.FLOOD_SPEC)
 

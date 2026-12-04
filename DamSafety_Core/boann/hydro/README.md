@@ -57,7 +57,7 @@ float atomics are used, so the paravirtual GPU of a macOS virtual machine works 
 **As a program of its own (Runner 3.62.0, Boann 1.0.0)** - no QGIS, only Python 3 and numpy:
 
 ```
-python3 boann.py run DECK.par [--solver acc|sgc|fv|fv2|dg2|subfv|subli] [--backend auto|metal|cpu]
+python3 boann.py run DECK.par [--solver acc|sgc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu]
                               [--no-limiter] [--progress] [--quiet] [--stats-json stats.json]
                               [--profile]
 python3 boann.py check        # the device a run would use here
@@ -215,8 +215,8 @@ it). With `sourcecfl` the step is also held, at every source cell, to
 
     dt <= cfl dx / (q / h_s + sqrt(g h_s)),   q = Q / dx,   h_s = max(depth, (q^2 / g)^(1/3))
 
-(`mf_src_dt` in `kernels.metal` and `kernels_subli.metal`, in the one-thread `k_begin`; the
-sub-grid engine uses the coarse cell width and the depth above the cell's lowest sub-cell). It
+(`mf_src_dt` in `kernels.metal`, in the one-thread `k_begin`. NIT ignores the word: it always
+counts the step's inflow as available water). It
 cuts the step only while a source pours in faster than the deepest water's wave speed and moves
 only the source cells and their near field. Off, nothing changes.
 
@@ -284,7 +284,7 @@ FV1's volume, 1.03, but built 15 m depths and 100+ m/s spikes on the ravine floo
 to `max(|V| + sqrt(g h))` (about 3x the steps). The sub-grid local-inertial engine has no
 advection term.
 
-## The Boann 9 local-inertial engine (`acc9`, Boann 8.6.0)
+## The Boann 9 local-inertial engine (`acc9`, Boann 8.7.0)
 
 A preview of the ACC engine Boann 9.0 ships, beside `acc`, written clean-room from the signed
 Boann 9.0 clean-engine spec, Segais's clean-room core and the papers it cites (Bates, Horritt &
@@ -348,121 +348,73 @@ term in `avail`), the cell settles where outflow balances inflow (2.09 m here) t
 a mass-conserving order that differs from LISFLOOD-FP at the breach cell and its next cells by up to
 0.2 m, under 4 mm beyond about 300 m.
 
-## The sub-grid local-inertial scheme (`gpu-subli`, Runner 3.79.0, Boann 5.3.0)
+## NIT, the sub-grid local-inertial scheme (`--solver nit`, Boann 8.6.0)
 
-The ACC scheme run on **coarse cells that keep the DEM's detail**. The deck's DEM is the fine grid;
-`subgrid <r>` in the `.par` (1 to 8, default 4) makes each solver cell r x r DEM cells. A coarse
-cell holds one water level and knows, from its own DEM cells, how much water that level stores and
-how much of each of its four edges is under water. The step is r times longer and there are r x r
-fewer cells, and every result raster is still written at the DEM cell. It follows Nithila Devi and
-Kuiry (2024, *Water Resources Research* 60, e2023WR035334), with two departures made on purpose:
+The local-inertial scheme run on **coarse cells that keep the DEM's detail**, after Nithila Devi
+and Kuiry (2024, *Water Resources Research* 60, e2023WR035334), written clean-room from the Boann
+9.0 clean-engine spec and Segais's NIT. It replaced the 3.79-8.4 sub-grid local inertial in 8.6.0:
+`--solver subli` and the Runner's `gpu-subli` now run NIT (the CLI prints a deprecation note).
+The deck's DEM is the fine grid; `subgrid <r>` (1 to 16, default 4) makes each solver cell r x r
+DEM cells.
 
-- **Exact stage curves.** The paper fits a polynomial per cell (level against volume, face area
-  against level). Here both come from the cell's sorted DEM cells, so level is the exact inverse of
-  volume and there is no fit to check.
-- **Compound-channel friction.** The paper applies Manning to one mean depth across the whole face,
-  which spreads a channel narrower than the cell over the full cell width and runs it
-  (cell width / channel width)^0.4 too deep in bank (1.74 times for a channel a quarter of the
-  cell). Here the face's conveyance is the sum over its sub-segments, `K = sum w h^(5/3) / n`, and
-  an in-bank channel runs at the Manning normal depth (`subli_narrow_channel_runs_at_manning_normal_depth`).
+- **Volume tables.** A cell's volume is `a_f sum max(eta - s_k, 0)` over its sorted fine beds; the
+  level is the exact inverse (no fit), so a lake at rest stays at rest bit for bit in float64.
+- **Faces.** Each of a face's r sub-edges has a sill, the higher of the two pixels across it. The
+  face level is the higher cell level, lowered on a slope by half the upstream cell's mean-bed fall
+  (`facerule slope`, default; `facerule subedge` = no drop). Conveyance is the sum over the
+  sub-edges, `K = sum d^(5/3) w / dx`, with the semi-implicit Manning friction.
+- **Hidden barriers** (on; `nitcrests 0` turns it off): a road or levee crest a sub-cell path
+  climbs over between two coarse cells is raised into the face sills when it stands 0.15 m or more
+  above the lowest path (`nitcrestheight`).
+- **Channel sinuosity** (off; `nitsinuosity 1`): n x sinuosity^1.5 in channel cells. Off by default
+  because on Lake Delhi it raised the surveyed marks by 0.45 ft (the fine pixels already hold the
+  meander).
+- **Time step** `alpha dx / max(sqrt(g h) + |u|)`, alpha = min(cfl, 0.7), also held by each wet
+  face's storage; the step's inflow counts as available water, so a breach cell's depth does not
+  depend on cfl. Not for in-terrain breaches (`breachfile` is refused).
+- One kernel source (`kernels_nit.metal`) runs float32 on the Apple GPU and float64 on the CPU
+  (`cpu_kernels_nit.cpp`; `cpu_kernels_nit_f32.cpp` is the float32 CPU build the tests compare).
+  Reductions run row by row, so the CPU build equals one core bit for bit at any thread count.
 
 | File | What it is |
 |---|---|
-| `subgrid.py` | Builds the per-cell and per-face tables from the fine DEM (shared with sub-grid FV). |
-| `subli_ref.py` | The float64 reference: states the scheme, the paper's equations and the departures. |
-| `kernels_subli.metal`, `cpu_kernels_subli.cpp` | The kernels (six per step, plus three tile kernels, 30 buffers) and their CPU build. |
-| `subli_backend.py` | The kernel's `Params`, buffer layout and dispatch plan (Runner only, not in Screening). |
-| `engine_subli.py` | The driver: reads an ordinary deck, runs on the wet window, writes fine rasters. |
+| `nit_tables.py` | Volume tables, face sills and crests from the fine DEM. |
+| `nit_ref.py` | The float64 reference step (the kernels equal it to 1e-10 m). |
+| `kernels_nit.metal`, `cpu_kernels_nit.cpp`, `cpu_kernels_nit_f32.cpp` | The kernels. |
+| `nit_backend.py` | Params, buffer layout, dispatch plan; Metal float32, CPU float64. |
+| `nit_terrain.py`, `cpu_nit_flow.cpp` | Hidden-barrier scan and channel sinuosity. |
+| `engine_nit.py` | The driver: reads an ordinary deck, writes the usual result files at the DEM cell. |
 
-**Deck keywords** beyond the ACC engine's: `subgrid <r>`; `upwind` turns on the paper's flux
-weighting (its Eq. 7 and 8, adaptive theta after Sridharan et al. 2020). `cfl`, `1Dfriction`,
-`physicalinflow` work as for ACC. `theta` is ignored. In the Runner: Flood engine "Advanced:
-Boann, sub-grid local inertial", the engine word `gpu-subli`, `SUBGRID_R` / `model.subgrid_r`, and
-`model.subgrid_upwind` for the weighting.
+**Outputs** are the usual files at the deck's own cell: depth and level per fine pixel from the
+coarse cell's highest level; arrival per fine pixel (the first time the coarse level stands
+`inittm_depth` over that pixel); velocity and time of peak of the coarse cell. `nitcoarse` also
+writes the coarse `.coarse.max` / `.coarse.inittm`.
 
-**Dry tiles on the GPU.** The same skip the ACC engine uses: before every 8 steps the window's
-16 x 16 coarse tiles are marked, a tile that holds water, a face still carrying flow or a source
-runs together with the 8 tiles around it, and the grid kernels leave the rest out. After the
-first redraw of a batch, a cell in a tile that was off is not scanned again; every source is
-still marked. The result files are byte-identical with the skip on and off. `DAMSAFETY_MF_TILES=0` turns it off.
-`DAMSAFETY_MF_CPU_TILES=1` runs the same tile kernels on the CPU build, which is how the cloud
-checks them. The CPU build's own dry-cell skip is unchanged and stays its default.
+**Checks (cloud, CPU build, 2026-12-04).** Lake Delhi 2010, 30 m deck, r = 4, n 0.06, 48 h,
+observed breach; model minus surveyed at the 8 marks below the dam (feet):
 
-**The flux weighting is off by default** (Nick, 2026-11-23, on these numbers). It blends each
-face's discharge with the face upwind along the grid axis. On a reach that crosses the grid at an
-angle that neighbour lies partly outside the channel, and the blend takes momentum out of the flow.
-Two more things it needed before it ran a breach deck at all, both in the code: an open edge takes
-the same blend with the next face inward (otherwise a reach ponds level behind the edge and
-empties in surges), and the faces of a cell a point source is feeding are not weighted (otherwise
-the source cell mounds by metres).
-
-**Checks (cloud, CPU build, 2026-11-23).** Maximum depth against the 5 m plain ACC run of the same
-meandering test valley (0.9 km, slope 0.004, 250 m3/s peak), where that run is over 0.1 m:
-
-| Run | Mean difference | Median size | Steps (5 m run: 3,549) |
+| Run | Mean | Mean size | Largest |
 |---|---|---|---|
-| sub-grid, 10 m cells (r = 2) | -0.004 m | 0.009 m | 1,495 |
-| sub-grid, 20 m cells (r = 4) | -0.014 m | 0.024 m | 713 |
-| sub-grid, 40 m cells (r = 8) | -0.022 m | 0.057 m | 357 |
-| sub-grid, 20 m cells, `upwind` | +0.227 m | 0.231 m | 740 |
-| plain ACC on a 20 m DEM | +0.223 m | 0.232 m | |
+| old SGC | +1.20 | | |
+| old sub-grid local inertial (8.4) | +1.60 | 1.60 | +3.29 |
+| NIT (8.6.0 defaults) | +1.39 | 1.43 | +3.20 |
+| NIT with sinuosity on | +1.84 | 1.93 | +3.82 |
+| NIT, crests and sinuosity off, `subedge` | +1.18 | 1.26 | +2.89 |
 
-- r = 1 gives the plain ACC engine's flood on a whole deck (same steps, maximum depths within
-  1 mm), and the kernel on flat cells is the shipped ACC kernel to 1e-4 m.
-- The kernel matches the float64 reference to 5e-7 m over a dam break with a source and an open
-  edge on terrain 1,400 m up, with and without the weighting; a lake at rest stays at rest; a
-  closed basin keeps its volume at the full CFL step with nothing clipped.
-- The wet window changes no number; the multi-core CPU build equals one core bit for bit.
-- Lake Delhi 2010 (the validation gate's 30 m case, 8 surveyed high-water marks below the dam,
-  cloud CPU build on 2 cores; model minus surveyed, feet):
+At n 0.05 (the CI gate's case) NIT scores +0.56 mean, 0.86 mean size (old: +0.76, 0.94).
 
-  | Run | Mean | Mean size | Largest | Steps | Whole run |
-  |---|---|---|---|---|---|
-  | Boann ACC, 30 m cells | +1.24 | 1.28 | 2.67 | | 36 min |
-  | sub-grid, 60 m cells (r = 2) | +1.13 | 1.19 | 2.55 | 34,625 | 4.3 min |
-  | sub-grid, 120 m cells (r = 4, the gate's run) | +0.76 | 0.94 | 2.25 | 17,733 | 2.0 min |
-  | sub-grid, 240 m cells (r = 8) | +0.39 | 0.82 | 1.56 | 17,280 | 0.7 min |
-  | sub-grid, 120 m cells, `upwind` | +1.88 | 1.88 | 3.69 | | 2.0 min |
-  | sub-grid FV (`gpu-subfv`), 120 m cells | +1.57 | 1.61 | 4.31 | | 2.8 min |
+DWR-2801 (Absaraka) 30 m deck, 12 h, against Boann FV1 on the same 30 m deck (CSI at 0.1 ft /
+1 ft, median arrival difference): plain ACC 0.742 / 0.865, +21 min; old sub-grid local inertial
+r = 4 0.657 / 0.731, -52 min; NIT r = 4 0.611 / 0.718, +7 min; NIT `subedge` 0.689 / 0.776,
+-69 min. NIT wets less than FV1 at 30 m (1,904 vs 2,472 ha) where the old engine wet more
+(2,653). FV1 at 30 m over-wets this plain about twice against FV1 at 10 m (Segais, 2026-12-04),
+so the 10 m reference is the one to judge by; it has not been run for NIT yet.
 
-  Read it with care. The coarse runs sit LOWER than the 30 m run as the cells grow (0.11, 0.48,
-  0.85 ft lower), and the 30 m run reads high against the survey, so the coarser runs land closer
-  to the marks. That is the coarse cells drifting from the fine answer in a helpful direction on
-  this reach, not the method getting more accurate with bigger cells: r = 2 is the honest "same
-  flood, 8 times sooner" case, r = 4 trades half a foot for another factor of two. Volume error
-  5 to 10 m3 of 1.11e8 m3 at every r. The weighting reads 1.1 ft higher than without it.
-- Lake Delhi 2010 at 10 m, the DEM's own cell, on an Apple M2 Pro GPU (Nick's MacBook, 2026-11-23;
-  whole 48 h event, 4.6 million DEM cells). The reference is plain ACC at 10 m with `cfl 0.5`;
-  feet, coarse minus reference over every cell wet in either run:
-
-  | Run | Solve | Marks, mean / mean size | Median cell | 90% within | 99% within | Same flooded area |
-  |---|---|---|---|---|---|---|
-  | plain ACC, 10 m cells, `cfl 0.5` | 9.5 min | +0.34 / 0.95 | | | | |
-  | sub-grid, 20 m cells (r = 2) | 5.0 min | +0.30 / 0.95 | 0.036 | 0.085 | 0.200 | 99.8 % |
-  | sub-grid, 40 m cells (r = 4) | 2.5 min | +0.08 / 0.97 | 0.157 | 0.410 | 0.823 | 97.5 % |
-  | plain ACC, 10 m cells, `cfl` 0.7 (LISFLOOD-FP's default; Boann's before 8.0.0, now 0.6) | 18.1 min | +8.11 / 10.61 | 3.022 | 20.9 | 43.2 | 84.9 % |
-
-  So on a real dam break the coarse run gives the fine run's flood: 1 cm in the median cell at
-  r = 2 in half the time, 5 cm at r = 4 in a quarter. The Metal kernels equal their CPU build on
-  that GPU to the last printed digit (largest depth difference 0.00000 m on the 30 m deck).
-  The last row is NOT this engine: plain ACC at LISFLOOD-FP's default Courant number goes unstable
-  at the breach peak on this 10 m deck (a checkerboard peak surface, 126 ft of water at its
-  deepest, 8 ft high at the marks) and keeps its volume while it does, so the Runner's re-run of a
-  run that lost its balance does not fire. `cfl 0.5` alone steadies it and `cfl 0.35` gives the
-  same flood. The sub-grid runs above use the default `cfl` and are smooth.
-
-**What a fine cell is given.** Depth and water surface: the coarse cell's highest level less the
-DEM cell's own ground, for water over 1 mm. Arrival time, time of maximum and maximum velocity:
-those of the coarse cell the DEM cell lies in, where the DEM cell got wet. So arrival is a little
-early for DEM cells high in a coarse cell (1.6 min early at r = 2, 4.3 at r = 4, 7.4 at r = 8 on
-the test valley) and the velocity is the coarse cell's fastest face (discharge over the WET face
-area), which is high for DEM cells at the water's edge (+0.07, +0.22 and +0.42 m/s on average
-against 1.69 m/s; the 99th percentile agrees within 2 %).
-
-**Not done.** The Apple-GPU build has run only in the macOS CI job, not on a real dam; there is no
-3 m or 1 m real-dam run yet (the gain is there: a 10 m or 30 m DEM has already averaged the
-channel away). One level per coarse cell cannot hold a leveed or perched channel apart from the
-land beside it inside the same cell. No per-sub-segment velocity. Not in Screening.
+The
+spec gates are tests in `DamSafety_Runner/tests/test_boann_nit.py`: lake at rest with every edge
+kind, closed-box mass, FREE / HFIX / HVAR / inflow / rain balance, breach cell depth at cfl 0.5 vs
+0.7, Manning normal depth at r = 1, kernel = reference, 1 vs 4 cores bit for bit, float32 within
+1 cm of float64, and the Metal GPU against the CPU build (macOS CI).
 
 ## Not done (phase 2 and later)
 

@@ -222,8 +222,8 @@ def main():
         check("AADT from the station on the same road: Medium", m.get("aadt") == 1500 and m.get("nd_class") == "Medium")
         c5 = r.get("COUNTY ROAD 5", {})
         check("a station on another road is not used", c5.get("aadt") is None and c5.get("verify"))
-        check("public road with no AADT is Medium, not Low",
-              c5.get("nd_class") == "Medium" and "assumed Medium" in (c5.get("basis") or ""), c5)
+        check("public road with no AADT is Low pending a real count",
+              c5.get("nd_class") == "Low" and "assumed Low" in (c5.get("basis") or ""), c5)
         check("US / State highway: Medium", r.get("HIGHWAY 2", {}).get("nd_class") == "Medium")
         check("road spot at the deepest point, hmax 4 ft", r.get("INTERSTATE 94", {}).get("hmax_ft") == 4.0)
         check("wet length counted", 1400 * 3.28 < r.get("INTERSTATE 94", {}).get("length_ft", 0) < 1600 * 3.29,

@@ -668,8 +668,8 @@ def best_aadt(candidates):
 def _counted_aadt(aadt):
     """Positive AADT, or None when the count is missing, blank, NaN, zero or negative.
 
-    Zero and negative are not traffic (the same rule as nd_hazard.aadt_value). A private
-    road with no count is Low. A public road with no count is not.
+    Zero and negative are not traffic (the same rule as nd_hazard.aadt_value). A road with
+    no count is Low (public or private) pending a real count.
     """
     if aadt is None or isinstance(aadt, bool):
         return None
@@ -709,9 +709,10 @@ def nd_road_class(road_class, aadt):
         return ND_LOW, "private road - AADT under 500 assumed when none is given", False
     if aadt is not None:
         return ND_LOW, "AADT {:,.0f} < 500 - no probable loss of life".format(aadt), False
-    # Public local / county / other road with no usable count. nd_hazard assumes
-    # unknown_aadt (Medium) and records a data gap. Publishing Low here under-classed the dam.
-    return ND_MEDIUM, "no AADT found - assumed Medium for a public road (verify traffic)", True
+    # Public local / county / other road with no usable count. nd_hazard's unknown_aadt
+    # default is Low: a road with no count is Low pending a real count, with the data gap
+    # recorded and flagged to verify.
+    return ND_LOW, "no AADT found - assumed Low for a public road, pending a real count (verify traffic)", True
 
 
 def analyze_roads(road_layer, samplers, analysis_crs, transform_ctx, filter_rect=None,

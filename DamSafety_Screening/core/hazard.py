@@ -76,7 +76,7 @@ def rail_passenger(value, codes=PAX_CODES):
     return nh.passenger_from_value(value, tuple(codes))
 
 
-def road_level(aadt=None, road_class="", unknown=nh.MEDIUM, sole_access=False):
+def road_level(aadt=None, road_class="", unknown=nh.Settings().unknown_aadt, sole_access=False):
     """ND 5.2.1.2 class of an overtopped road (nd_hazard.road_class). A missing, NaN or
     non-positive AADT is unknown: `unknown` is assumed (a data gap in tool 8)."""
     r = nh.Road("r", 1.0, aadt=nh.aadt_value(aadt), interstate=is_interstate(road_class),
@@ -451,8 +451,9 @@ def _comparison_finding(s, criterion, rule_depth_m, curve, wet_ft):
 
 
 def classify_nd(structures=(), roads=(), railroads=(), method=nh.LETHALITY_CHARTS,
-                wet_m=DEFAULT_WET_M, rule_depth_ft=2.0, unknown_aadt=nh.MEDIUM, charts=None,
-                curve=None, lifelines=(), downstream_dams=(), unknown_trains=nh.MEDIUM,
+                wet_m=DEFAULT_WET_M, rule_depth_ft=2.0, unknown_aadt=nh.Settings().unknown_aadt,
+                charts=None, curve=None, lifelines=(), downstream_dams=(),
+                unknown_trains=nh.Settings().unknown_trains,
                 judgment_zone_high=False, near_ft=nh.DEFAULT_NEAR_FT, borderline_higher=False):
     """Classify one dam through nd_hazard.classify.
 
