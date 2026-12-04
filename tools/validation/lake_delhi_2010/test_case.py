@@ -5,7 +5,6 @@ flood the way it says. No internet, no QGIS, no GDAL: numpy only.
 
     python3 -W error tools/validation/lake_delhi_2010/test_case.py"""
 import json
-import math
 import os
 import sys
 import tempfile

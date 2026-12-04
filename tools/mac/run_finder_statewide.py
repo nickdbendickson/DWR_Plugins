@@ -1643,7 +1643,7 @@ def run_tile(job):
     parent = os.getppid()
     gdal, _o, _s = gdal_mods()
     t0 = time.time()
-    tid, box, out = job["id"], tuple(job["box"]), job["out"]
+    tid, out = job["id"], job["out"]
     finder = load_engine(job["plugins"])
     work = os.path.join(out, "work", "{}.{}".format(tid, os.getpid()))
     os.makedirs(work)
