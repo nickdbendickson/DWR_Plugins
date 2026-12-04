@@ -8,7 +8,7 @@ import type { DamGeometry, GeoJSONFeature } from "./types.ts";
  * line's segment nearest the breach, pointing away from the reservoir point, else the bearing from the reservoir point
  * to the breach location. The reach ends where a ray from the breach along that direction leaves the
  * AOI (its nearest downstream exit), the wet area is the schematic strip clipped to the AOI polygon,
- * and receptors past the exit are outside the downstream area.
+ * and receptors past the exit are outside the AOI.
  *
  * With no usable direction the fallback is conservative: from a breach inside the AOI the reach
  * ends at the nearest AOI boundary in any direction (the shortest possible exit); from a breach

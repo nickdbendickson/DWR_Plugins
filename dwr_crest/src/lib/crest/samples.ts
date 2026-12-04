@@ -50,14 +50,6 @@ const PRAIRIE_GEOMETRY: DamGeometry = {
 const ILLUSTRATIVE_NOTE =
   "Fictional dam. Its map placement (an east-west dam line with the pool to the north, so the valley runs south) is illustrative, not a surveyed site.";
 
-const VALLEY_PREFIXES = ["abs", "loc", "new"];
-const VALLEY_KEYS = ["road-1", "farm", "barn", "road-2", "house"];
-
-/** True for one of the generic valley seeds a sample or a new record starts with (not a surveyed receptor). */
-export function isGenericSeed(r: Pick<ReceptorSeed, "id">): boolean {
-  const i = r.id.indexOf("-");
-  return i > 0 && VALLEY_PREFIXES.includes(r.id.slice(0, i)) && VALLEY_KEYS.includes(r.id.slice(i + 1));
-}
 
 function valley(prefix: string): ReceptorSeed[] {
   return [

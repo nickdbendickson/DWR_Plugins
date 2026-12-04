@@ -1,0 +1,19 @@
+{
+  "engineVersion": "crest-desk-engine 2026.12.01",
+  "files": {
+    "acer.ts": "b9fb2c2a0b0ee409f80429aded694f1b6871c2524c90ff40aabc3c0458308c2a",
+    "aoi.ts": "4fe5bd1ce74f69e3d92509fb9ef7b85c2a9c15aa08ea5ed1e092e31dd2d9fce1",
+    "breach.ts": "ee4a3fca420c0639128ac031ab5d219e7541c8be2421a0b2c98de68b17aea0e7",
+    "engine.ts": "a8f1a6ead70ebd5676c4cb2638118bd10b397636f8e572636e95b805fb1d1fd3",
+    "extent.ts": "8a57eab56a21317c63717c75e0c065056922c6aeca3b483adb63da7e311e95e4",
+    "fill.ts": "ed8f231aeb2c05e97beb8b4068bfff44a5f526bad50a3ea70f68eff4d10a5253",
+    "floodstrip.ts": "d0e1ac44ad7af9e8f3bd303d5f8d91cc56dde73cbe474233f8f159a80e850728",
+    "flowlines.ts": "72afa6dc3d34bb47cf0e4fe27b3d96eaded31eebe3c61fa7e8e2627949009b82",
+    "outline.ts": "1141592145a35ccf309371e51473a00bcdce26d2098fbc661e47000967dbf165",
+    "routing.ts": "0a5fb4cef7e1f9ffedb4baf202f62370e5b95bbea5b94b5a4c346122047bd272",
+    "sections.ts": "9dc3c13e7adb166b13bc87b1ea1fa5567111b7236feb6acbcfe5f5ebfeecc82d",
+    "seeds.ts": "8a3d1cf39db26afb80f2a1af1c2540b852b715fa671ca9e735dad0923ad3ba22",
+    "spread.ts": "1ccc728e760c9996d8783ee749920f31be95de4f67270ef151ff15806419437a",
+    "warnings.ts": "c13500d30fb1397ec21800f9175928681a9c68b4d4e64c0e4867f2251e6d8f51"
+  }
+}
