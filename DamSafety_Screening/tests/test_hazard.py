@@ -17,9 +17,9 @@ assert not hz.is_interstate("N Interstate Avenue")
 assert hz.is_interstate("BUS Interstate 94") and hz.road_level(100, "BUS Interstate 94") == "High"
 assert hz.is_interstate("Interstate")
 assert hz.road_level(100, "Interstate Ave") == "Low"
-# a missing, NaN, zero or negative AADT is UNKNOWN (assumed Medium by default), never Low
+# a missing, NaN, zero or negative AADT is UNKNOWN (assumed Low by default, pending a real count)
 for bad in (None, float("nan"), 0, -3, "", "n/a"):
-    assert hz.road_level(bad, "county road") == "Medium", bad
+    assert hz.road_level(bad, "county road") == "Low", bad
     # Screening 0.17.38 / nd_hazard 1.2.0: a US / State highway is at least Medium (5.2.1.2(b))
     # whatever the AADT assumption
     assert hz.road_level(bad, "State Highway 6", unknown="Low") == "Medium", bad

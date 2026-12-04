@@ -272,17 +272,16 @@ def test_tool8():
         rows, imp = _tool8(work, ng, more)
         d = rows["DWR-1"]
         assert d["hz_class"] == "Low" and d["n_road_wet"] == 2, d
-        assert d["hz_conf"] == "review" and d["hz_border"] == "no" and not d["hz_gaps"], d
-        assert d["hz_aadt_review"].startswith("Class Low rests on traffic counts matched from other layers for 1 "
-                                              "road(s) (87TH ST NW (road 2): AADT 83 (2023) from ND county roads "
-                                              "(ND_county_roads.gpkg) (Low instead of Medium)); without them it "
-                                              "would be Medium: review"), d["hz_aadt_review"]
-        assert d["hz_aadt"].startswith("1 of 1 overtopped road(s) without AADT matched; 87TH ST NW (road 2): AADT 83"), \
-            d["hz_aadt"]
+        # a matched count of 83 no longer lowers the class: a no-count public road is already Low pending a
+        # real count (REG_05.2026 5.2.1.2), so the count confirms Low rather than lowering it - nothing to review
+        assert d["hz_conf"] == "medium" and d["hz_border"] == "no" and not d["hz_gaps"], d
+        assert d["hz_aadt_review"] is None, d["hz_aadt_review"]
+        assert re.match(r"1 of 1 overtopped road\(s\) without AADT matched; 87TH ST NW \(road \d+\): AADT 83",
+                        d["hz_aadt"]), d["hz_aadt"]
         assert "[count from ND county roads]" in d["hz_reason"], d["hz_reason"]
         assert sorted(imp) == [("road", "Low", "AADT 83 (2023) from ND county roads (ND_county_roads.gpkg)"),
                                ("road", "Low", "own AADT field")], imp
-        # today's result: the join off, or no traffic files anywhere -> Medium by assumption, nothing flagged
+        # today's result: the join off, or no traffic files anywhere -> Low by assumption, gap recorded
         for kw, roads in (({"AADT_JOIN": False}, ng), ({}, None)):
             if roads is None:
                 lone = os.path.join(work, "lone")
@@ -290,9 +289,9 @@ def test_tool8():
                 roads = _ng911(os.path.join(lone, "ND_roads_NG911.gpkg"), [(local, "87TH ST NW", "")])
             rows, imp = _tool8(work, roads, more if kw else "", **kw)
             d = rows["DWR-1"]
-            assert d["hz_class"] == "Medium" and d["hz_conf"] == "medium", d
-            assert d["hz_aadt_review"] is None and "AADT not given; classified Medium by assumption" in d["hz_gaps"]
-            assert ("road", "Medium", "no AADT; no traffic layer") in imp, imp
+            assert d["hz_class"] == "Low" and d["hz_conf"] == "medium", d
+            assert d["hz_aadt_review"] is None and "AADT not given; classified Low by assumption" in d["hz_gaps"]
+            assert ("road", "Low", "no AADT; no traffic layer") in imp, imp
             assert d["hz_aadt"] is None
         # 2. NG911 US highway (SHIELD USHY) + HPMS 5,784 -> High; raised, so no review flag
         hw = [(x0, y), (x1, y)]                                  # along the band
@@ -312,7 +311,7 @@ def test_tool8():
         rows, imp = _tool8(work, ng2)
         assert rows["DWR-1"]["hz_class"] == "High", rows["DWR-1"]
         assert imp[0][2].startswith("AADT 4,108 (2023) from an NDDOT count station"), imp
-        # 4. unmatched (the station 200 m off): Medium as today, the gap kept, nothing flagged
+        # 4. unmatched (the station 200 m off): a US / State highway keeps its Medium floor, gap kept, nothing flagged
         _stations_file(os.path.join(roads_dir, "NDDOT_traffic_counts.gpkg"), [((XY(0, 10)[0], y + 200.0), 4108.0, 2023)])
         rows, imp = _tool8(work, ng2)
         d = rows["DWR-1"]
@@ -333,7 +332,7 @@ def test_tool8():
         assert d["hz_class"] == "Low" and d["hz_conf"] == "triage" and d["hz_aadt_review"].startswith("Triage clear")
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    print("OK tool 8: county twin 83 -> Low (flagged), HPMS 5,784 -> High, station -> High, unmatched -> Medium")
+    print("OK tool 8: county twin 83 -> Low (confirmed), HPMS 5,784 -> High, station -> High, unmatched -> Low")
 
 
 # ---------------------------------------------------------------------------------------- tool 6 (mock)
@@ -408,9 +407,9 @@ def test_tool6():
         ng = _ng911(os.path.join(roads_dir, "ND_roads_NG911.gpkg"), [(local, "87TH ST NW", "")])
         cty = _lines_file(os.path.join(roads_dir, "ND_county_roads.gpkg"), "ND_county_roads",
                           [([(p[0] + 5.0, p[1]) for p in local], 83.0, 2023, "")]) + "|layername=ND_county_roads"
-        r = w.run(ROADS=ng, ROADS_MORE=cty, AADT_JOIN=False)              # today: the NG911 copy is Medium
+        r = w.run(ROADS=ng, ROADS_MORE=cty, AADT_JOIN=False)              # triage keeps a no-count road at Medium
         assert r["tri_result"] == "needs 2D" and r["tri_reason"].startswith("1 road(s) inside the envelope"), r
-        r = w.run(ROADS=ng, ROADS_MORE=cty)
+        r = w.run(ROADS=ng, ROADS_MORE=cty)                               # a real matched count (83) proves it Low
         assert r["tri_result"] == "clear" and "rests on matched traffic counts for 1 road(s)" in r["tri_reason"], r
         assert re.match(r"Triage clear rests on traffic counts matched from other layers for 1 road\(s\) \(87TH ST NW "
                         r"\(road \d+\): AADT 83 \(2023\) from ND county roads \(ND_county_roads\.gpkg\) \(Low instead "
@@ -639,12 +638,15 @@ def test_tool8_review_fixes():
         ng = _ng911x(os.path.join(roads_dir, "ND_roads_NG911.gpkg"), [(local, "RAMP", "Local", 7, "I")])
         rows, imp = _tool8(work, ng)
         d = rows["DWR-1"]
-        assert d["hz_class"] == "Medium" and d["hz_aadt_review"] is None, d
-        assert imp[0][2].startswith("no AADT; interstate shield (SHIELD I / EXIT), so not lowered by the matched "
-                                    "AADT 41 (2024) from HPMS"), imp
-        assert d["hz_aadt"] == "0 of 1 overtopped road(s) without AADT matched", d["hz_aadt"]
+        # a SHIELD I ramp with no route number is not Interstate: a no-count public road is now Low pending a
+        # real count (REG_05.2026 5.2.1.2). The shield's "a count never lowers it" guard is inert now that the
+        # base is already Low, so the matched 41 is simply applied and the ramp is Low (no review).
+        assert d["hz_class"] == "Low" and d["hz_aadt_review"] is None, d
+        assert imp == [("road", "Low", "AADT 41 (2024) from HPMS (HPMS_ND_2024.gpkg)")], imp
+        assert re.match(r"1 of 1 overtopped road\(s\) without AADT matched; RAMP \(road \d+\): "
+                        r"AADT 41 \(2024\) from HPMS \(HPMS_ND_2024\.gpkg\)$", d["hz_aadt"]), d["hz_aadt"]
         ng = _ng911x(os.path.join(roads_dir, "ND_roads_NG911.gpkg"), [(local, "RAMP", "Ramp", 7)])
-        assert _tool8(work, ng)[0]["DWR-1"]["hz_class"] == "Low"           # no FUNC_SYS 1, no shield: lowered, flagged
+        assert _tool8(work, ng)[0]["DWR-1"]["hz_class"] == "Low"           # no FUNC_SYS 1, no shield: Low by rule
         # ... a count over 2,000 still raises it (High), no flag
         _lines_file(hp, "HPMS_ND_2024", [([(p[0] + 1.0, p[1]) for p in local], 12550.0, 2024, "")], year_field="DATA_YEAR")
         ng = _ng911x(os.path.join(roads_dir, "ND_roads_NG911.gpkg"), [(local, "RAMP", "Local", 7, "I")])
@@ -663,15 +665,15 @@ def test_tool8_review_fixes():
         assert ("road", "High", "AADT 2,265 (2025) from an NDDOT count station (NDDOT_traffic_counts.gpkg, ASH COULEE "
                                 "DR) (not the AADT 311 from ND county roads: the higher count on the same road)") in imp, imp
         os.remove(st)
-        # 3. one street cut into 2 NG911 segments, both matched to 28: one road, 2 segments in the review flag
+        # 3. one street cut into 2 NG911 segments, both matched to 28: the count confirms Low (a no-count public
+        #    road is already Low pending a real count), so it is not lowered and there is nothing to review
         half = (local[0][0], XY(20, 0)[1])
         ng = _ng911x(os.path.join(roads_dir, "ND_roads_NG911.gpkg"), [([local[0], half], "98TH ST SE", "Local", 7),
                                                                       ([half, local[1]], "98TH ST SE", "Local", 7)])
         _lines_file(cty, "ND_county_roads", [([(p[0] + 2.7, p[1]) for p in local], 28.0, 2023, "")])
         d = _tool8(work, ng)[0]["DWR-1"]
         assert d["hz_class"] == "Low", d
-        assert d["hz_aadt_review"].startswith("Class Low rests on traffic counts matched from other layers for 1 road(s), "
-                                              "2 segments (98TH ST SE (2 segments): AADT 28 (2023)"), d["hz_aadt_review"]
+        assert d["hz_aadt_review"] is None, d["hz_aadt_review"]
         assert d["hz_aadt"].startswith("2 of 2 overtopped road(s) without AADT matched; 98TH ST SE (2 segments): AADT 28")
     finally:
         shutil.rmtree(work, ignore_errors=True)

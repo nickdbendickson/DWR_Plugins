@@ -1,7 +1,7 @@
 """DWR-3161: the Runner's ND 5.2.1.2 road rule must use the same AADT data as the Hazard plugin.
 
 The Runner read AADT only from the roads layer's own field; the NG911 roads carry none, so every
-overtopped road was 'AADT unknown (assumed Medium)' and the Runner said MEDIUM while Hazard
+overtopped road was 'AADT unknown (assumed Low)' and the Runner said LOW while Hazard
 (which joins HPMS / NDDOT counts / county roads) said HIGH (39TH ST NW 10,113; HIGHWAY 23 8,501).
 core/aadt_join.py joins those layers; without AADT the class is labelled preliminary and the
 Hazard plugin's class (when its results exist) is the one to use."""
@@ -54,9 +54,9 @@ def aadt_dwr3161_joined_aadt_over_2000_gives_high():
         c = nh.classify([], [r], [], [], [])
         assert c.hazard_class == "High", c.hazard_class
         assert AJ.class_status(c.hazard_class, c.data_gaps) == AJ.STATUS_COMPLETE
-        # the same road without the join: the old Runner result (Medium, by assumption)
+        # the same road without the join: no count, so Low by assumption (pending a real count)
         c0 = nh.classify([], [nh.Road("39TH ST NW", 0.8)], [], [], [])
-        assert c0.hazard_class == "Medium"
+        assert c0.hazard_class == "Low"
         assert AJ.class_status(c0.hazard_class, c0.data_gaps) == AJ.STATUS_PRELIMINARY
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -122,12 +122,12 @@ def aadt_ndhazard_tool_dwr3161_end_to_end():
         assert js["aadt_joined"][0]["aadt"] == 10113.0
         assert any("AADT joined" in m for m in fb.info)
         assert "Road / AADT check" in open(res["REPORT"], encoding="utf-8").read()
-        # no AADT data: the old Medium, but labelled preliminary everywhere
+        # no AADT data: Low by assumption (pending a real count), labelled preliminary everywhere
         res, ctx, fb = _run(an, fq, {"DAM_FOLDER": h.folder, "ROADS": roads, "LETHALITY": i1d})
         js = json.load(open(res["JSON"]))
-        assert res["CLASS"] == "Medium"
+        assert res["CLASS"] == "Low"
         assert js["hazard_class_status"] == "preliminary (no AADT road check)"
-        assert js["class_to_use"] == "Medium" and js["hazard_module_class"] is None
+        assert js["class_to_use"] == "Low" and js["hazard_module_class"] is None
         assert any("preliminary (no AADT road check)" in e for e in fb.errors)
         assert "preliminary (no AADT road check)" in open(res["REPORT"], encoding="utf-8").read()
         # Hazard's results exist: defer to them

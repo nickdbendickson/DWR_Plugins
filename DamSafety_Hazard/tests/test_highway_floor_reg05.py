@@ -111,10 +111,10 @@ def roads_part():
     check("private road with no AADT -> Low", LN.nd_road_class(LN.ROAD_PRIVATE, None)[0] == ND_LOW)
     check("private road AADT 0 is not a count -> Low",
           LN.nd_road_class(LN.ROAD_PRIVATE, 0)[0] == ND_LOW)
-    check("public road with no AADT -> Medium (Runner assumption)",
-          LN.nd_road_class(LN.ROAD_OTHER, None)[0] == ND_MEDIUM)
-    check("public road AADT 0 is not a count -> Medium",
-          LN.nd_road_class(LN.ROAD_OTHER, 0)[0] == ND_MEDIUM)
+    check("public road with no AADT -> Low pending a real count",
+          LN.nd_road_class(LN.ROAD_OTHER, None)[0] == ND_LOW)
+    check("public road AADT 0 is not a count -> Low",
+          LN.nd_road_class(LN.ROAD_OTHER, 0)[0] == ND_LOW)
     # ND NG9-1-1 roads: SHIELD USHY / STHY (US 83 through a town is 'S WASHINGTON ST')
     lyr = QgsVectorLayer("LineString?crs=EPSG:5070", "ng911", "memory")
     lyr.dataProvider().addAttributes([QgsField("FULL_NAME", FT_STRING), QgsField("SHIELD", FT_STRING),
@@ -148,7 +148,7 @@ def roads_part():
     check("local road AADT 66 alone -> Low", nd0["cls"] == ND_LOW, nd0["cls"])
     nd_none = CL.classify_nd([], [road("30TH ST SE", LN.ROAD_OTHER, None)], [],
                              structs_evaluated=False)
-    check("public road with no AADT alone -> Medium", nd_none["cls"] == ND_MEDIUM, nd_none["cls"])
+    check("public road with no AADT alone -> Low", nd_none["cls"] == ND_LOW, nd_none["cls"])
     nd_priv = CL.classify_nd([], [road("field lane", LN.ROAD_PRIVATE, None)], [],
                              structs_evaluated=False)
     check("private road alone -> Low", nd_priv["cls"] == ND_LOW, nd_priv["cls"])

@@ -204,7 +204,7 @@ assert hz.classify_nd(roads=[R("1", 800, "")], method=L1).hazard_class == "Mediu
 assert hz.classify_nd(roads=[R("1", 2500, "county")], method=L1).hazard_class == "High"
 assert hz.classify_nd(roads=[R("1", None, "I 94")], method=L1).hazard_class == "High"
 c = hz.classify_nd(roads=[R("17", NAN, "county road")], method=L1)
-assert c.hazard_class == "Medium" and c.data_gaps == ["road 17: AADT not given; classified Medium by assumption"]
+assert c.hazard_class == "Low" and c.data_gaps == ["road 17: AADT not given; classified Low by assumption"]
 c = hz.classify_nd(roads=[R("17", None, "State Highway 6")], method=L1, unknown_aadt="Low")
 # 0.17.38 / nd_hazard 1.2.0: REG_05.2026 5.2.1.2(b) - a US / State highway is at least Medium
 # whatever its AADT (was: Low here, "not promoted by its name"); the gap says to verify the AADT
@@ -222,7 +222,7 @@ c = hz.classify_nd(downstream_dams=[hz.nd_downstream_dam("DWR-7", "High", 1.0)],
 assert c.hazard_class == "High" and c.governing[0].section == "5.3 cascading"
 c = hz.classify_nd(downstream_dams=[hz.nd_downstream_dam("DWR-8", "", 1.0)], method=L1)
 assert c.hazard_class == "Medium" and "not recognised" in c.data_gaps[0]
-gaps = ["road {}: AADT not given; classified Medium by assumption".format(i) for i in range(40)]
+gaps = ["road {}: AADT not given; classified Low by assumption".format(i) for i in range(40)]
 t = hz.limit_text(gaps)
 assert len(t) <= hz.FIELD_MAX and t.endswith("more)") and t.startswith("road 0:")
 print("OK (roads, railroads, lifelines, downstream dams, data gaps)")
@@ -307,14 +307,14 @@ print("tool 8 (TEST charts):", {k: d1[k] for k in ("hz_class", "hz_border", "hz_
 assert d1["hz_class"] == "High" and d1["hz_border"] == "no"        # a High downstream dam governs too
 assert d1["hz_criterion"] == nh.LETHALITY_CHARTS and d1["hz_basis"] == hz.METHOD_LABELS[nh.LETHALITY_CHARTS]
 assert d1["hz_chart"] == "digitized " + CS.sha256[:12]
-assert "AADT not given; classified Medium by assumption" in d1["hz_gaps"]      # NaN AADT: not Low
+assert "AADT not given; classified Low by assumption" in d1["hz_gaps"]      # NaN AADT: Low pending a real count
 assert d1["n_bldg_wet"] == 2 and d1["n_bldg_lethal"] == 0 and d1["n_road_wet"] == 1   # judgment: Medium
 assert "5.3 cascading" in d1["hz_reason"] and "DWR-7" in d1["hz_reason"]
 assert d1["hz_vs_existing"] == "higher than existing"
 assert rows["DWR-9"]["hz_class"] == "Low" and rows["DWR-9"]["hz_conf"] == "triage"
 assert rows["DWR-7"]["hz_class"] == "NoData"
 lev = sorted((f["kind"], f["lethal"], f["level"]) for f in imp)
-assert lev == [("dam", "n/a", "High"), ("lifeline", "n/a", "Medium"), ("road", "n/a", "Medium"),
+assert lev == [("dam", "n/a", "High"), ("lifeline", "n/a", "Medium"), ("road", "n/a", "Low"),
                ("structure", "no", "Medium"), ("structure", "no (judgment zone, MEDIUM by rule)", "Medium"),
                ("uninhabited building", "n/a", "Low")], lev
 # without the other dam's class the downstream dam is Medium + a data gap; lifeline raises to Medium

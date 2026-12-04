@@ -6,7 +6,7 @@
   * LISFLOOD-FP passes are numbered, and a clock extension (same domain run, by design) is
     marked, so the report no longer shows "run 1" twice;
   * the ND hazard AADT join reads the ROADS_MORE GeoPackages (ND county roads) too, so
-    87TH ST NW takes AADT 60 as in the Hazard plugin, not "AADT unknown (assumed Medium)".
+    87TH ST NW takes AADT 60 as in the Hazard plugin, not "AADT unknown (assumed Low)".
 
     python3 -m nd_breach_runner.tests.run_tests
 """
