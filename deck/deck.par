@@ -1,0 +1,15 @@
+DEMfile dem.asc
+dirroot res
+sim_time 86400
+initial_tstep 10
+massint 600
+saveint 87000
+bcifile run.bci
+bdyfile run.bdy
+acceleration
+elevoff
+depthoff
+inittm_depth 0.0305
+fpfric 0.06
+cfl 0.7
+resroot run
