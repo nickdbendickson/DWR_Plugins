@@ -125,8 +125,9 @@ struct Params {
     uint advect;          // unused (the ACC engine's advection term, Boann 8.1.0; keeps the layout)
 };
 
-// Buffer layout for the FV scheme (its own order, 0..25; Params at 26). tseed and ton are the
-// dry-tile skip (see MF_TILE): one uint per tile of the whole grid.
+// Buffer layout for the FV scheme (its own order, 0..27; Params at 28). fxs / fys are the
+// thin-film face bed terms (see mf_film_face), one float per x-face / y-face; tseed and ton are
+// the dry-tile skip (see MF_TILE): one uint per tile of the whole grid.
 inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
 
 #define MF_ARGS_FV \
@@ -154,9 +155,11 @@ inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
     device float* fyh B(21), \
     device float* fyhu B(22), \
     device float* fyhv B(23), \
-    device uint* tseed B(24), \
-    device uint* ton B(25), \
-    constant Params& p B(26), \
+    device float* fxs B(24), \
+    device float* fys B(25), \
+    device uint* tseed B(26), \
+    device uint* ton B(27), \
+    constant Params& p B(28), \
     uint2 gid GID
 
 struct F3 { float h, mn, mt; };   // flux: mass, normal momentum, tangential momentum
@@ -166,6 +169,20 @@ struct F3 { float h, mn, mt; };   // flux: mass, normal momentum, tangential mom
 // velocity from a discharge, desingularised so a near-dry film stays bounded (no 0/0)
 inline float mf_vel(float hq, float hh) {
     return (hh > MF_HVEL) ? hq / hh : 0.0f;
+}
+
+// Thin-film face (Boann 9.0.0). Audusse's reconstruction puts the face bed at max(zL, zR), so on a
+// slope where the bed falls more across a face than the water is deep (both cells wet, the lower
+// cell's surface below the upper cell's bed) the lower side reads as dry. Every face of a sheet
+// flow down such a slope then acts as a small dam break: the discharge is set by the depth alone,
+// q ~ (2/3) sqrt(g) h^1.5, whatever the slope and the roughness (Delestre et al. 2012). On a 2 %
+// plane under rain that gives depths about 28 % too shallow at 0.5-10 m cells. At such a face the
+// two cells' own depths are used (no hydrostatic cut) and the bed acts through the centred term
+// X = g (hL + hR) / 2 * (zR - zL) / 2, half to each cell. It is never a lake at rest (at rest with
+// both cells wet the surface is above both beds), so the scheme stays well balanced; a face with
+// a dry side keeps Audusse, so a shoreline stays put.
+inline bool mf_film_face(float zL, float hL, float zR, float hR) {
+    return hL > MF_HVEL && hR > MF_HVEL && fmin(zL + hL, zR + hR) < fmax(zL, zR);
 }
 
 // HLLC flux across a face, in the face-normal frame: the + side moves in +normal. hn is the
@@ -418,6 +435,7 @@ kernel void k_faces_fv(MF_ARGS_FV) {
 
     if (xon) {                        // x-face at (row r, face column c), 0..nx
         uint f = r * (nx + 1u) + c;
+        float xs = 0.0f;              // thin-film face bed term (0: an Audusse face)
         F3 fl;
         fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
         if (c > 0u && c < nx) {       // interior face between l and rr
@@ -427,6 +445,11 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                 float zf = fmax(z[l], z[rr]);
                 float hLs = fmax(0.0f, z[l] + h[l] - zf);
                 float hRs = fmax(0.0f, z[rr] + h[rr] - zf);
+                if (mf_film_face(z[l], h[l], z[rr], h[rr])) {
+                    hLs = h[l];
+                    hRs = h[rr];
+                    xs = 0.25f * g * (h[l] + h[rr]) * (z[rr] - z[l]);
+                }
                 float uL = mf_vel(hu[l], h[l]);
                 float vL = mf_vel(hv[l], h[l]);
                 float uR = mf_vel(hu[rr], h[rr]);
@@ -499,10 +522,12 @@ kernel void k_faces_fv(MF_ARGS_FV) {
         fxh[f] = fl.h;
         fxhu[f] = fl.mn;             // normal = x-momentum
         fxhv[f] = fl.mt;             // tangential = y-momentum
+        fxs[f] = xs;
     }
 
     if (yon) {                        // y-face at (face row r, col c), 0..ny. Normal = y (south +).
         uint f = r * nx + c;
+        float ys = 0.0f;              // thin-film face bed term (0: an Audusse face)
         F3 fl;
         fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
         if (r > 0u && r < ny) {
@@ -512,6 +537,11 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                 float zf = fmax(z[u], z[d]);
                 float hUs = fmax(0.0f, z[u] + h[u] - zf);
                 float hDs = fmax(0.0f, z[d] + h[d] - zf);
+                if (mf_film_face(z[u], h[u], z[d], h[d])) {
+                    hUs = h[u];
+                    hDs = h[d];
+                    ys = 0.25f * g * (h[u] + h[d]) * (z[d] - z[u]);
+                }
                 // normal velocity is +y (toward larger row index = south); tangential is +x
                 float nU = mf_vel(hv[u], h[u]);
                 float tU = mf_vel(hu[u], h[u]);
@@ -585,6 +615,7 @@ kernel void k_faces_fv(MF_ARGS_FV) {
         fyh[f] = fl.h;
         fyhu[f] = fl.mt;             // tangential = x-momentum
         fyhv[f] = fl.mn;             // normal = y-momentum
+        fys[f] = ys;
     }
 
     float tot = simd_sum(outflow);
@@ -640,6 +671,13 @@ kernel void k_cont_fv(MF_ARGS_FV) {
     float SxL = half_g * (h0 * h0 - hxL * hxL);   // added to the left  x-face normal momentum
     float SyD = half_g * (h0 * h0 - hyD * hyD);
     float SyU = half_g * (h0 * h0 - hyU * hyU);
+    // a thin-film face (mf_film_face) replaces its Audusse term by the centred bed term: the cell
+    // on the - side adds +X, the cell on the + side -X, so both are pushed down the slope
+    float xsR = fxs[fx + 1u], xsL = fxs[fx], ysD = fys[i + nx], ysU = fys[i];
+    if (xsR != 0.0f) { SxR = xsR; }
+    if (xsL != 0.0f) { SxL = -xsL; }
+    if (ysD != 0.0f) { SyD = ysD; }
+    if (ysU != 0.0f) { SyU = -ysU; }
 
     float invdx = dt / dx;
     float dh  = -invdx * ((fxh[fx + 1u] - fxh[fx]) + (fyh[i + nx] - fyh[i]));
@@ -658,13 +696,17 @@ kernel void k_cont_fv(MF_ARGS_FV) {
         hun = 0.0f;
         hvn = 0.0f;
     } else {
-        // semi-implicit Manning friction on the updated momentum (unconditionally stable); the
+        // implicit Manning friction on the updated momentum (Boann 9.0.0): q solves
+        // q = q* - dt g n^2 |q| q / h^(7/3) exactly, i.e. q = q* / cf with cf = (1 + sqrt(1 + 4a)) / 2,
+        // a = g n^2 dt |u*| / h^(4/3). The old semi-implicit cf = 1 + a took the friction speed from
+        // the predicted momentum q*, which over-damps whenever a is not small (thin films, long
+        // steps): at steady state the friction came out 1 / (1 - a u / u*) times too strong. The
         // momentum is kept down to a desingularisation floor so the wet/dry front is not stalled
         float un = mf_vel(hun, hn);
         float vn = mf_vel(hvn, hn);
         float spd = sqrt(un * un + vn * vn);
         if (spd > 0.0f && hn > MF_HVEL) {
-            float cf = 1.0f + g * n2[i] * dt * spd / pow(hn, 4.0f / 3.0f);
+            float cf = 0.5f + 0.5f * sqrt(1.0f + 4.0f * g * n2[i] * dt * spd / pow(hn, 4.0f / 3.0f));
             hun /= cf;
             hvn /= cf;
         }

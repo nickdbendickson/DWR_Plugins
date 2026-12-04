@@ -437,8 +437,20 @@ forward Euler in time:
 - **HLLC** approximate Riemann flux (Toro) with Einfeldt-style wave speeds; the tangential
   momentum rides the contact (HLL would smear the shear).
 - The **Audusse bed source** `½ g (h² − h*²)` added per face so still water stays still.
-- Semi-implicit Manning friction (unconditionally stable); a velocity desingularisation floor far
-  finer than the 1 mm output "dry", so a dam-break film's momentum is not thrown away at the front.
+- **Thin-film faces (Boann 9.0.0).** Where both cells are wet but the bed step across a face is
+  taller than the lower water surface sits above it (`min(η_L, η_R) < max(z_L, z_R)`), the Audusse
+  reconstruction turns every face of a steep, thinly wet slope into a small dam break: the face
+  depth on the low side goes to zero, the flux to `h(u+2c)/3`, and the depth to `(1.5 q/√g)^(2/3)`
+  whatever the slope or Manning n (Delestre et al. 2012). On a 2 % plane at 1 m cells that ran
+  28 % too fast and too shallow. Such a face now uses the cells' own depths and the centred bed
+  term `¼ g (h_L + h_R)(z_R − z_L)`; a lake at rest never meets the test, so the scheme stays well
+  balanced, and deep flow is untouched. FV1 only; FV2, DG2 and subfv keep plain Audusse.
+- **Implicit Manning friction (Boann 9.0.0)**, also in FV2, DG2 and subfv: the friction factor
+  solves `cf² − cf = a` with `a = g n² dt |u*| / h^(4/3)`, i.e. `cf = (1 + √(1 + 4a))/2`. The old
+  semi-implicit `cf = 1 + a` took the speed from the friction-free predictor, so it over-damped
+  whenever friction was strong (up to ~20 % slow on thin steep flow). Unconditionally stable as
+  before. A velocity desingularisation floor far finer than the 1 mm output "dry" keeps a
+  dam-break film's momentum at the front.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
   explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
   edges are reflective walls.
