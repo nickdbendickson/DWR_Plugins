@@ -31,7 +31,7 @@
     "batch:dams": "node --experimental-strip-types scripts/batch-dams.mjs",
     "test:desktop": "python3 crest-desktop/tests/test_smoke.py",
     "validate:crest": "node --experimental-strip-types scripts/validate-crest.mjs",
-    "check:engine-sync": "node scripts/check-engine-sync.mjs",
+    "check:engine": "node scripts/check-engine-core.mjs",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
