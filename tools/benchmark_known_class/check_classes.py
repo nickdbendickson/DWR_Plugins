@@ -52,13 +52,15 @@ def _screening_core():
 # ------------------------------------------------------------------ the DWR presets --
 # Every lethality method of Screening tool 8 (core/hazard.METHODS) except the user-digitised
 # curve (no curve ships), and the options that move a class: the judgment zone as High (the
-# old reading), borderline-higher (ND 5.3(f)), and a missing road AADT assumed Medium instead of Low.
+# old reading), borderline-higher (ND 5.3(f)), and the unknown-count knobs at non-default values -
+# a missing road AADT assumed Medium instead of Low, and a missing rail train count assumed Low
+# instead of Medium (so this preset exercises BOTH unknown_aadt and unknown_trains).
 # "nd" is the suite's default and the one compared with the class of record.
 ND_PRESETS = {
     "nd": {},
     "nd_judgment_zone_high": {"judgment_zone_high": True},
     "nd_borderline_higher": {"borderline_higher": True},
-    "nd_unknown_aadt_medium": {"unknown_aadt": "Medium"},
+    "nd_unknown_aadt_medium": {"unknown_aadt": "Medium", "unknown_trains": "Low"},
     "nd_all_wet": {"method": "all_wet"},
     "nd_1d_rule": {"method": "depth_rule_1d"},
     "cmp_feinberg": {"method": "feinberg"},
@@ -77,9 +79,10 @@ def nd_classify(fx, preset):
     dd = [nh.DownstreamDam(**d) for d in fx.get("downstream_dams") or []]
     c = hz.classify_nd(fx["structures"], fx["roads"], fx["railroads"], method=method,
                        wet_m=float(s["wet_m"]), rule_depth_ft=float(s.get("rule_depth_ft") or 2.0),
-                       unknown_aadt=s.get("unknown_aadt") or nh.LOW, charts=charts,
+                       unknown_aadt=s.get("unknown_aadt") or nh.Settings().unknown_aadt,
+                       charts=charts,
                        lifelines=fx.get("lifelines") or [], downstream_dams=dd,
-                       unknown_trains=s.get("unknown_trains") or nh.MEDIUM,
+                       unknown_trains=s.get("unknown_trains") or nh.Settings().unknown_trains,
                        judgment_zone_high=bool(s.get("judgment_zone_high")),
                        borderline_higher=bool(s.get("borderline_higher")))
     return c

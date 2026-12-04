@@ -284,7 +284,7 @@ def ndhazard_tool_chart_method_end_to_end():
         lv = lambda k, i: _find(js, k, i)["level"]
         assert lv("road", "Hwy 1") == "High" and lv("road", "I- 94") == "High"
         assert "interstate" in _find(js, "road", "I- 94")["reason"]
-        assert lv("road", "County 5") == "Medium" and lv("road", "Farm Rd") == "Low"
+        assert lv("road", "County 5") == "Low" and lv("road", "Farm Rd") == "Low"   # no-count public road: Low pending a real count
         assert _find(js, "road", "Hwy 1")["depth_ft"] == 0.5
         assert not [f for f in js["findings"] if f["id"] == "Dry Rd"]
         assert lv("railroad", "BNSF") == "High" and lv("railroad", "Spur") == "High"
