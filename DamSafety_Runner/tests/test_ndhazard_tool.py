@@ -532,8 +532,10 @@ def ndhazard_tool_is_defined_registered_and_ids_are_unique():
     le = a.parameterDefinition("LETHALITY")
     assert le.args[0] == [nh.LETHALITY_LABELS[m] for m in nh.LETHALITY_METHODS]
     assert nh.LETHALITY_METHODS[le.kwargs["defaultValue"]] == nh.LETHALITY_CHARTS
-    for k in ("UNKNOWN_AADT", "UNKNOWN_TRAINS"):
-        assert nh.CLASSES[a.parameterDefinition(k).kwargs["defaultValue"]] == nh.MEDIUM
+    # UNKNOWN_AADT defaults to Low (a public road with no count is Low pending a real count, REG_05.2026
+    # 5.2.1.2); UNKNOWN_TRAINS still defaults to Medium. Both read nd_hazard.Settings so they can't drift.
+    assert nh.CLASSES[a.parameterDefinition("UNKNOWN_AADT").kwargs["defaultValue"]] == nh.LOW
+    assert nh.CLASSES[a.parameterDefinition("UNKNOWN_TRAINS").kwargs["defaultValue"]] == nh.MEDIUM
     assert a.parameterDefinition("WET_FT").kwargs["defaultValue"] == 0.1
     h = a.shortHelpString()
     assert "READ FIRST" in h and "not digitized" in h and "Department of Water Resources" in h
