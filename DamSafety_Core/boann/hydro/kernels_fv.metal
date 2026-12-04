@@ -658,13 +658,19 @@ kernel void k_cont_fv(MF_ARGS_FV) {
         hun = 0.0f;
         hvn = 0.0f;
     } else {
-        // semi-implicit Manning friction on the updated momentum (unconditionally stable); the
-        // momentum is kept down to a desingularisation floor so the wet/dry front is not stalled
+        // implicit Manning friction on the updated momentum (Boann 8.5.0): q solves
+        // q = q* - dt g n^2 |q| q / h^(7/3) exactly, i.e. q = q* / cf with cf = (1 + sqrt(1 + 4a)) / 2,
+        // a = g n^2 dt |u*| / h^(4/3). The old semi-implicit cf = 1 + a took the friction speed from
+        // the predicted momentum q*, which over-damps whenever a is not small (thin films, long
+        // steps): at steady state the friction came out 1 / (1 - a u / u*) times too strong.
+        // Unconditionally stable as before. The momentum is kept down to a desingularisation floor
+        // so the wet/dry front is not stalled
         float un = mf_vel(hun, hn);
         float vn = mf_vel(hvn, hn);
         float spd = sqrt(un * un + vn * vn);
         if (spd > 0.0f && hn > MF_HVEL) {
-            float cf = 1.0f + g * n2[i] * dt * spd / pow(hn, 4.0f / 3.0f);
+            float a = g * n2[i] * dt * spd / pow(hn, 4.0f / 3.0f);
+            float cf = 1.0f + 2.0f * a / (1.0f + sqrt(1.0f + 4.0f * a));   // = (1 + sqrt(1 + 4a)) / 2, no cancellation near 1
             hun /= cf;
             hvn /= cf;
         }

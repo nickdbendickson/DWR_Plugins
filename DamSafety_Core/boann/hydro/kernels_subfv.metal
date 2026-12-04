@@ -13,7 +13,7 @@
 //     face discharge / momentum;
 //   - well-balanced Audusse bed source g*(I1 at the +face - I1 at the -face), recomputed in k_cont
 //     from the cell's own eta; keeps a lake at rest over any sub-grid topography;
-//   - semi-implicit Manning friction on the updated momentum, cell hydraulic depth V/P and the
+//   - implicit Manning friction on the updated momentum (Boann 8.5.0: the exact pointwise solve), cell hydraulic depth V/P and the
 //     per-cell composite roughness nc2;
 //   - positivity (Runner 3.59.0): a cell's outgoing face fluxes may not move more water in one step
 //     than it holds. k_limit_subfv sets lim = min(1, V / (dt * outflow)) per cell and every face
@@ -483,7 +483,8 @@ kernel void k_cont_subfv(MF_ARGS_SUBFV) {
     float hR = (P > 0.0f) ? Vn / fmax(P, 1.0e-12f) : 0.0f;
     float spd = sqrt(un * un + vn * vn);
     if (spd > 0.0f && hR > MF_HVEL) {
-        float cf = 1.0f + g * nc2[i] * dt * spd / pow(fmax(hR, MF_HVEL), 4.0f / 3.0f);
+        float a = g * nc2[i] * dt * spd / pow(fmax(hR, MF_HVEL), 4.0f / 3.0f);
+        float cf = 1.0f + 2.0f * a / (1.0f + sqrt(1.0f + 4.0f * a));   // = (1 + sqrt(1 + 4a)) / 2, no cancellation near 1
         Pxn /= cf; Pyn /= cf;
     }
     if (Vn <= vfloor) { Pxn = 0.0f; Pyn = 0.0f; }   // near-dry cell carries no momentum (matches ref)

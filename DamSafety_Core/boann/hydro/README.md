@@ -437,8 +437,12 @@ forward Euler in time:
 - **HLLC** approximate Riemann flux (Toro) with Einfeldt-style wave speeds; the tangential
   momentum rides the contact (HLL would smear the shear).
 - The **Audusse bed source** `½ g (h² − h*²)` added per face so still water stays still.
-- Semi-implicit Manning friction (unconditionally stable); a velocity desingularisation floor far
-  finer than the 1 mm output "dry", so a dam-break film's momentum is not thrown away at the front.
+- **Implicit Manning friction (Boann 8.5.0)**, also in FV2, DG2 and sub-grid FV: the friction
+  factor solves `cf² − cf = a` with `a = g n² dt |u*| / h^(4/3)`, i.e. `cf = (1 + √(1 + 4a))/2`.
+  The old semi-implicit `cf = 1 + a` took the speed from the friction-free predictor, so it
+  over-damped whenever friction was strong (thin films on slopes, long steps). Unconditionally
+  stable as before. A velocity desingularisation floor far finer than the 1 mm output "dry" keeps
+  a dam-break film's momentum at the front.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
   explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
   edges are reflective walls.
