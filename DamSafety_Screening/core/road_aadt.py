@@ -19,7 +19,7 @@ module is what the two Processing tools need around it:
   * describe(), review_text()  the text the tools write.
 
 A road keeps its own count; one that matches nothing stays 'AADT unknown' (the ND rule's
-assumption, Medium by default): nd_hazard is not changed. QGIS-free: the tools give the
+assumption, Low by default pending a real count): nd_hazard is not changed. QGIS-free: the tools give the
 coordinate transforms.
 
 Around the Runner's match (its file is not changed), Join.match makes three checks (0.58.0 review):

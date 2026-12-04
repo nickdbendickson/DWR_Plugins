@@ -236,7 +236,7 @@ def sgc_settings_key_and_solver_gate():
 
 @test
 def sgc_in_process_engines_are_refused_by_the_solver_gate():
-    """3.130.0: Boann's sub-grid-channel engine (gpu-sgc) is retired, so sub-grid channels run in
+    """3.131.0: Boann's sub-grid-channel engine (gpu-sgc) is retired, so sub-grid channels run in
     LISFLOOD-FP only. Every in-process engine (none has a channel model) is refused clearly,
     without a LISFLOOD-FP binary-patch check."""
     from nd_breach_runner.core import workflow, breach as br, lisflood as lf

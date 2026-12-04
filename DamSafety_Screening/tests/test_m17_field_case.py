@@ -63,7 +63,7 @@ roads = make_layer([("AADT", Dd), ("road_class", Sx)],
 rowA = tool8(ROADS=ctx.add(roads), ROAD_AADT="aadt", ROAD_CLASS="road_class")
 print("A roads AADT (case):", {k: rowA[k] for k in ("hz_class", "n_road_wet", "hz_gaps")})
 # AADT 2,500 > 2,000 -> High. Before the fix the column is missed (case), the AADT reads
-# as unknown and the road is classified Medium by assumption, with a data gap.
+# as unknown and the road is classified Low by assumption (pending a real count), with a data gap.
 assert rowA["hz_class"] == "High", rowA["hz_class"]
 assert rowA["n_road_wet"] == 1, rowA["n_road_wet"]
 assert "AADT not given" not in (rowA["hz_gaps"] or ""), rowA["hz_gaps"]

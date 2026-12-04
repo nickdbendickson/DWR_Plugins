@@ -1176,7 +1176,7 @@ def find_models(cfg, opts, need_lisflood=True, need_anuga=None):
     # gpu-dg2 / gpu-subfv / gpu-subli. (Inlining the word list once left an engine unreachable
     # from the CLI, the same bug #450 fixed in the QGIS run tool's find_lisflood.) resolve_exe
     # returns a real engine .py path for a word and the string unchanged for a path, so a true
-    # executable path falls through to the file resolution below. 3.130.0: the retired gpu-sgc
+    # executable path falls through to the file resolution below. 3.131.0: the retired gpu-sgc
     # engine raises ModelError, reported as a CliError.
     try:
         resolved = lfmod.resolve_exe(raw) if raw else ""

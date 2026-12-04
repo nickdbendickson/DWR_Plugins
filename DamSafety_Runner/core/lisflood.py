@@ -545,14 +545,14 @@ GPU_FV2_WORDS = ("gpu-fv2", "metal-fv2", "fv2", "muscl", "shock2", "gpu shock 2"
 GPU_DG2_EXE = os.path.join(BOANN_DIR, "engine_dg2.py")
 GPU_DG2_WORDS = ("gpu-dg2", "metal-dg2", "dg2", "rkdg2", "galerkin", "gpu dg2",
                  "discontinuous galerkin")
-# 3.36.0-3.129.0: Boann had a sub-grid-channel solver (gpu-sgc). 3.130.0 (Boann 8.7.0) retires it
+# 3.36.0-3.130.0: Boann had a sub-grid-channel solver (gpu-sgc). 3.131.0 (Boann 8.7.0) retires it
 # (step 4 of the Boann 9.0 clean-engine plan). Its words and its old engine file stay known so a
 # saved setting, script or older manifest gets SGC_RETIRED_MSG instead of being read as a path.
 # LISFLOOD-FP's own sub-grid channels (the SGC tick box, run by LISFLOOD-FP) are not affected.
 GPU_SGC_WORDS = ("gpu-sgc", "metal-sgc", "sgc", "boann-sgc", "gpu sgc", "subgrid channels",
                  "sub-grid channels")
 SGC_RETIRED_MSG = (
-    "Boann's sub-grid channels engine (gpu-sgc) was retired in Runner 3.130.0 (Boann 8.7.0). "
+    "Boann's sub-grid channels engine (gpu-sgc) was retired in Runner 3.131.0 (Boann 8.7.0). "
     "Choose \"Boann, sub-grid local inertial\" (gpu-subli), which keeps a coarse cell's fine "
     "terrain, or a full-resolution Boann engine on a cell fine enough to resolve the channel. "
     "LISFLOOD-FP's own sub-grid channels (the Sub-grid river channels tick box with LISFLOOD-FP "
@@ -792,7 +792,7 @@ def _legacy_boann(v):
 
 
 def _is_retired_sgc(v):
-    """3.130.0: True for a word or a saved engine path that picks the retired gpu-sgc engine."""
+    """3.131.0: True for a word or a saved engine path that picks the retired gpu-sgc engine."""
     if v.lower() in GPU_SGC_WORDS:
         return True
     norm = v.replace("\\", "/")
@@ -803,7 +803,7 @@ def resolve_exe(exe):
     """The flood engine for a setting or parameter value. The word "builtin" (any BUILTIN_WORDS
     spelling) selects the built-in engine; anything else is returned verbatim. An empty value
     stays empty on purpose: the caller's guard then raises, so the built-in is never used unless
-    the user asked for it. 3.130.0: the retired gpu-sgc engine raises ModelError(SGC_RETIRED_MSG)."""
+    the user asked for it. 3.131.0: the retired gpu-sgc engine raises ModelError(SGC_RETIRED_MSG)."""
     v = (str(exe).strip() if exe else "")
     if _is_retired_sgc(v):
         raise ModelError(SGC_RETIRED_MSG)

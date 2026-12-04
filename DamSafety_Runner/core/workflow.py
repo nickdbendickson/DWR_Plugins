@@ -651,7 +651,7 @@ def _check_solver(st, model_dir, log=None):
             # them is a configuration error, not a binary to test.
             raise brmod.BreachInputError(
                 "Sub-grid channels need LISFLOOD-FP; {} has no channel model (Boann's sub-grid "
-                "channels engine was retired in Runner 3.130.0). Choose LISFLOOD-FP, or turn "
+                "channels engine was retired in Runner 3.131.0). Choose LISFLOOD-FP, or turn "
                 "sub-grid channels off and use Boann sub-grid local inertial.".format(
                     lfmod.engine_name(st.lisflood_exe)))
         else:

@@ -141,7 +141,7 @@ class HazardClassification(UnitAlgorithm):
           "ROADS", "road_class")
         F("R_SOLE", "Roads: sole access to an occupied location field (yes/no)", "ROADS", "sole_access")
         P(QgsProcessingParameterEnum("UNKNOWN_AADT", "Class of an overtopped road with no AADT (a data gap)",
-                                     list(nh.CLASSES), defaultValue=nh.CLASSES.index(nh.MEDIUM)))
+                                     list(nh.CLASSES), defaultValue=nh.CLASSES.index(nh.Settings().unknown_aadt)))
         P(QgsProcessingParameterFeatureSource("RAIL", "Railroads (lines)", [ln], optional=True))
         F("RAIL_TRAINS", "Railroads: trains per day field", "RAIL", "trains_day")
         F("RAIL_PAX", "Railroads: passenger field (FRA PASSNGR or yes/no)", "RAIL", "PASSNGR")
