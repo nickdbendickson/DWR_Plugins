@@ -16,20 +16,20 @@
 #define A9_F64 1
 #include "kernels_acc9.metal"
 
-template <void (*K)(const double*, const double*, const uchar*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, const uint*, const uint*, const uint*, const double*, const uint*, const uint*, double*, uint*, double*, uint*, const Params&, uint2)>
+template <void (*K)(const double*, const double*, const uchar*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, const uint*, const uint*, const uint*, const double*, const uint*, const uint*, double*, uint*, double*, uint*, double*, const Params&, uint2)>
 static void a9_dispatch(void** b, const Params& p, uint w, uint hgt) {
     A9_PAR_FOR
     for (uint y = 0; y < hgt; ++y) {
         for (uint x = 0; x < w; ++x) {
             uint2 g = {x, y};
-            K((const double*)b[0], (const double*)b[1], (const uchar*)b[2], (double*)b[3], (double*)b[4], (double*)b[5], (double*)b[6], (double*)b[7], (double*)b[8], (double*)b[9], (double*)b[10], (double*)b[11], (double*)b[12], (double*)b[13], (double*)b[14], (double*)b[15], (const uint*)b[16], (const uint*)b[17], (const uint*)b[18], (const double*)b[19], (const uint*)b[20], (const uint*)b[21], (double*)b[22], (uint*)b[23], (double*)b[24], (uint*)b[25], p, g);
+            K((const double*)b[0], (const double*)b[1], (const uchar*)b[2], (double*)b[3], (double*)b[4], (double*)b[5], (double*)b[6], (double*)b[7], (double*)b[8], (double*)b[9], (double*)b[10], (double*)b[11], (double*)b[12], (double*)b[13], (double*)b[14], (double*)b[15], (const uint*)b[16], (const uint*)b[17], (const uint*)b[18], (const double*)b[19], (const uint*)b[20], (const uint*)b[21], (double*)b[22], (uint*)b[23], (double*)b[24], (uint*)b[25], (double*)b[26], p, g);
         }
     }
 }
 
 // the same, leaving out the tiles k_tiles did not mark for this step (the dry-tile skip): the
 // kernels would return at once there, so this changes the time only, not a bit of the result
-template <void (*K)(const double*, const double*, const uchar*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, const uint*, const uint*, const uint*, const double*, const uint*, const uint*, double*, uint*, double*, uint*, const Params&, uint2)>
+template <void (*K)(const double*, const double*, const uchar*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, const uint*, const uint*, const uint*, const double*, const uint*, const uint*, double*, uint*, double*, uint*, double*, const Params&, uint2)>
 static void a9_dispatch_run(void** b, const Params& p, uint w, uint hgt) {
     const uint* tile = (const uint*)b[25];
     const uint nc = a9_tcols(p);
@@ -44,7 +44,7 @@ static void a9_dispatch_run(void** b, const Params& p, uint w, uint hgt) {
             if (rr[c >> A9_TSH] != 0u) {
                 for (; x < xe; ++x) {
                     uint2 g = {x, y};
-                    K((const double*)b[0], (const double*)b[1], (const uchar*)b[2], (double*)b[3], (double*)b[4], (double*)b[5], (double*)b[6], (double*)b[7], (double*)b[8], (double*)b[9], (double*)b[10], (double*)b[11], (double*)b[12], (double*)b[13], (double*)b[14], (double*)b[15], (const uint*)b[16], (const uint*)b[17], (const uint*)b[18], (const double*)b[19], (const uint*)b[20], (const uint*)b[21], (double*)b[22], (uint*)b[23], (double*)b[24], (uint*)b[25], p, g);
+                    K((const double*)b[0], (const double*)b[1], (const uchar*)b[2], (double*)b[3], (double*)b[4], (double*)b[5], (double*)b[6], (double*)b[7], (double*)b[8], (double*)b[9], (double*)b[10], (double*)b[11], (double*)b[12], (double*)b[13], (double*)b[14], (double*)b[15], (const uint*)b[16], (const uint*)b[17], (const uint*)b[18], (const double*)b[19], (const uint*)b[20], (const uint*)b[21], (double*)b[22], (uint*)b[23], (double*)b[24], (uint*)b[25], (double*)b[26], p, g);
                 }
             }
             x = xe;
@@ -60,27 +60,27 @@ int mf_params_size(void) { return (int)sizeof(Params); }
 
 int a9_real_size(void) { return (int)sizeof(real); }
 
-// n steps of the plan in backends.acc9_plan (mode 0), or the t = 0 sample (mode 1)
+// n steps of the plan in acc9_backend._plan (mode 0), the t = 0 sample (mode 1), or the end of
+// the last step (mode 2)
 int mf_run_batch(void** b, const Params* pp, int nsteps) {
     const Params& p = *pp;
-    if (p.mode != 0u) {
+    if (p.mode == 1u) {
         a9_dispatch<k_obs>(b, p, p.wc, p.wr);
-        a9_dispatch<k_end>(b, p, 1, 1);
+        a9_dispatch<k_head>(b, p, 1, 1);
+        return 0;
+    }
+    if (p.mode == 2u) {
+        a9_dispatch<k_head>(b, p, 1, 1);
         return 0;
     }
     for (int s = 0; s < nsteps; ++s) {
-        a9_dispatch<k_begin>(b, p, 1, 1);
+        a9_dispatch<k_head>(b, p, 1, 1);
         a9_dispatch<k_tiles>(b, p, ((p.c0 + p.wc) >> A9_TSH) - (p.c0 >> A9_TSH) + 1,
                              ((p.r0 + p.wr) >> A9_TSH) - (p.r0 >> A9_TSH) + 1);
         a9_dispatch_run<k_faces>(b, p, p.wc + 1, p.wr + 1);
         a9_dispatch_run<k_scale>(b, p, p.wc, p.wr);
-        a9_dispatch_run<k_limit>(b, p, p.wc + 1, p.wr + 1);
-        a9_dispatch_run<k_cont>(b, p, p.wc, p.wr);
-        a9_dispatch<k_src>(b, p, 1, 1);
-        a9_dispatch_run<k_post>(b, p, p.wc, p.wr);
-        a9_dispatch<k_lvl>(b, p, 1, 1);
+        a9_dispatch_run<k_update>(b, p, p.wc, p.wr);
         a9_dispatch_run<k_obs>(b, p, p.wc, p.wr);
-        a9_dispatch<k_end>(b, p, 1, 1);
     }
     return 0;
 }

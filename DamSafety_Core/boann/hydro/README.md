@@ -316,8 +316,15 @@ decks. `python3 boann.py run DECK.par --solver acc9 [--backend cpu|metal|opencl]
   a point source or a level edge always run; rain runs every tile. The CPU build leaves skipped
   tiles out of the loop entirely, hands rows to cores a few at a time, and stores a row total
   only where it is not 0. The friction power h^(-7/3) is a division-free Newton inverse cube
-  root. DWR-2801 30 m 24 h on 4 cloud cores: 81 s before, 37 s now (Boann 8.4 `acc` 27 s; acc9
+  root. DWR-2801 30 m 24 h on 4 cloud cores: 81 s before, 30 s now (Boann 8.4 `acc` 27 s; acc9
   takes 17 % more steps because its time step counts the flow speed).
+- **Six GPU launches a step** (`k_head`, `k_tiles`, `k_faces`, `k_scale`, `k_update`, `k_obs`).
+  On an Intel Arc under Windows a launch costs more than the work in it (about 50 us), so the
+  step's single-thread end and start share `k_head`, and everything a cell does after the limiter
+  (face scaling, continuity, its point inflows, rain, clamp, point levels) is `k_update`; point
+  volumes go through `sdh` and are summed in deck order, so the results are the same bits as the
+  eleven-launch version. A batch is sized to the next event or mass row, so few steps are
+  launched past its end.
 - **Checked** (`DamSafety_Runner/tests/test_boann_acc9.py`, and black-box DWR-2801 30 m 24 h
   against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
   the same at cfl 0.5 and 0.7).

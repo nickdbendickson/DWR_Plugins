@@ -10,7 +10,7 @@
 //   - Metal (Apple GPU) and OpenCL (opencl_backend.translate): real = float;
 //   - CPU, float64 (cpu_kernels_acc9.cpp, A9_F64): the reference and the CPU engine;
 //   - CPU, float32 (cpu_kernels_acc9_f32.cpp): the GPU's arithmetic on the CPU, for tests.
-// On the CPU every reduction is a per-row accumulator summed in row order by k_end, so a run is
+// On the CPU every reduction is a per-row accumulator summed in row order by k_head, so a run is
 // bit-identical at any thread count (spec: Reductions). On a GPU the totals are summed with
 // integer (fixed-point) atomics and the maximum wave speed with an atomic max on float bits.
 //
@@ -19,19 +19,18 @@
 // positive south. Kernels run on a window (r0, c0, wr, wc) of the grid that holds every cell that
 // can get wet within the batch; faces run on the window's closure.
 //
-// One step (spec: One step, in order), one dispatch each:
-//   k_begin  dt from the last observed state, cut to land on the batch's end time; sample every
+// One step (spec: One step, in order), in six dispatches (each dispatch costs a GPU launch, which
+// on some GPUs takes longer than the work, so the per-cell work after the limiter is one kernel):
+//   k_head   one thread: the end of the last step (totals, step count), then the start of this
+//            one: dt from the last observed state, cut to land on the batch's end time; every
 //            series at mid-step; each cell's positive point inflow for the limiter
 //   k_tiles  which tiles of the grid can see water this step (the dry-tile skip, below)
 //   k_faces  every interior and open edge face from the old state (Jacobi)
 //   k_scale  positivity factor of each cell (available water = held + this step's inflow + rain)
-//   k_limit  every face scaled by its donor cell's factor; edge inflow / outflow totals
-//   k_cont   continuity
-//   k_src    point inflows in deck order
-//   k_post   rainfall on every valid cell, then the clamp at 0 (clamped volume reported)
-//   k_lvl    point levels (only when the deck has them)
+//   k_update every face scaled by its donor cell's factor; continuity; the cell's point inflows
+//            in deck order; rain; the clamp at 0 (clamped volume reported); point levels
 //   k_obs    maxima, arrival, and the wave speed that sets the next dt
-//   k_end    time, totals
+// After a batch's last step, k_head alone (mode 2) ends it.
 //
 // Dry-tile skip (speed only; the result is the same bit for bit with it off, which
 // DAMSAFETY_ACC9_SKIP=0 does). The grid is cut into A9_TS x A9_TS tiles. k_obs stamps a tile
@@ -72,6 +71,10 @@ typedef float real;
 // point source kinds
 #define A9_QVAR 0u
 #define A9_PLEVEL 1u
+// bits of ok (per cell): a valid cell; a cell with a point inflow; a cell with a point level
+#define A9_OK_VALID 1u
+#define A9_OK_QVAR 2u
+#define A9_OK_LEVEL 4u
 
 // words of st (real)
 #define S_T 0         // time since the batch started (s), at the end of the last step
@@ -124,7 +127,7 @@ struct Params {
     uint n_series;
     uint fric2d;          // 1: 2-D friction magnitude; 0: |q| (spec: ACC face update)
     uint rain;            // series index + 1 of the rainfall rate (m/s); 0: no rain
-    uint mode;            // 0: steps; 1: observe only (the t = 0 sample)
+    uint mode;            // 0: steps; 1: observe only (the t = 0 sample); 2: end the last step
     uint pad;
     real dx;
     real dt_max;          // initial_tstep
@@ -167,7 +170,8 @@ struct Params {
     device uint* ust B(23), \
     device real* rows B(24), \
     device uint* tile B(25), \
-    constant Params& p B(26), \
+    device real* sdh B(26), \
+    constant Params& p B(27), \
     uint2 gid GID
 
 // -- helpers -----------------------------------------------------------------------------------
@@ -278,12 +282,14 @@ inline bool a9_run(device uint* tile, uint r, uint c, constant Params& p) {
 
 // -- the step ----------------------------------------------------------------------------------
 
-kernel void k_begin(A9_ARGS) {
-    if (gid.x != 0u || gid.y != 0u) {
-        return;
-    }
+// The start of a step (spec: Time step, Time series): dt from the last observed state, cut to
+// land on the batch's end time; every series at mid-step; each cell's positive point inflow for
+// the limiter.
+inline void a9_begin(device real* st, device real* inq, device const uint* s_cell,
+                     device const uint* s_kind, device const uint* s_ser,
+                     device const real* ser_ab, constant Params& p) {
     st[S_DT] = RL(0.0);
-    if (p.mode != 0u || st[S_DONE] != RL(0.0)) {
+    if (st[S_DONE] != RL(0.0)) {
         return;                       // S_LAST keeps saying whether the batch landed on t_end
     }
     st[S_LAST] = RL(0.0);
@@ -324,6 +330,85 @@ kernel void k_begin(A9_ARGS) {
         rd = a9_max(a9_series(ser_ab, p.rain - 1u, tm), RL(0.0)) * dt;
     }
     st[S_RDEPTH] = rd;
+}
+
+// The end of a step: totals, the step count, and whether the batch is done. Point-source volumes
+// are summed here in deck order (sdh: each source's signed volume, written by k_update).
+inline void a9_end(device real* st, device uint* ust, device real* rows, device const uint* s_kind,
+                   device const real* sdh, constant Params& p) {
+    real ein = RL(0.0), eout = RL(0.0), clip = RL(0.0), smax = RL(0.0);
+#if defined(A9_ROWS)
+    for (uint y = 0u; y <= p.wr; ++y) {
+        device real* rw = rows + y * A9_RW;
+        ein += rw[R_EIN];
+        eout += rw[R_EOUT];
+        clip += rw[R_CLIP];
+        smax = a9_max(smax, rw[R_SMAX]);
+        rw[R_EIN] = RL(0.0);
+        rw[R_EOUT] = RL(0.0);
+        rw[R_CLIP] = RL(0.0);
+        rw[R_SMAX] = RL(0.0);
+    }
+#else
+    ein = (real)(ust[U_EIN]) * A9_FIXQ;
+    eout = (real)(ust[U_EOUT]) * A9_FIXQ;
+    clip = (real)(ust[U_CLIP]) * A9_FIXV;
+    smax = as_type<float>(ust[U_SMAX]);
+    ust[U_EIN] = 0u;
+    ust[U_EOUT] = 0u;
+    ust[U_CLIP] = 0u;
+    ust[U_SMAX] = 0u;
+#endif
+    if (p.mode == 1u) {
+        st[S_SMAX] = smax;               // the t = 0 sample
+        return;
+    }
+    real dt = st[S_DT];
+    if (dt <= RL(0.0)) {
+        return;                          // no step since the last end
+    }
+    real vsrc = RL(0.0), vlvl = RL(0.0);
+    for (uint s = 0u; s < p.n_src; ++s) {
+        if (s_kind[s] == A9_QVAR) {
+            vsrc += sdh[s];
+        }
+    }
+    for (uint s = 0u; s < p.n_src; ++s) {
+        if (s_kind[s] == A9_PLEVEL) {
+            vlvl += sdh[s];
+        }
+    }
+    st[S_VIN] += vsrc;
+    st[S_VIN] += vlvl;
+    st[S_SMAX] = smax;
+    ust[U_NSTEP] = ust[U_NSTEP] + 1u;
+    st[S_T] = st[S_T] + dt;
+    st[S_STEPS] = st[S_STEPS] + RL(1.0);
+    st[S_MINDT] = st[S_STEPS] > RL(1.0) ? a9_min(st[S_MINDT], dt) : dt;
+    st[S_LASTDT] = dt;
+    st[S_VIN] += ein * dt;
+    st[S_VOUT] += eout * dt;
+    st[S_CLIP] += clip;
+    st[S_RAIN] += st[S_RDEPTH];
+    st[S_QIN] = st[S_QSRC] + ein;
+    st[S_QOUT] = eout;
+    if (st[S_LAST] != RL(0.0)) {
+        st[S_DONE] = RL(1.0);
+    }
+    st[S_DT] = RL(0.0);                  // ended: a second end (mode 2 after a batch) does nothing
+}
+
+// One thread: the end of the last step (when there was one), then the start of the next.
+// mode 0: a step's first dispatch; mode 1: after the t = 0 sample (the wave speed only);
+// mode 2: after a batch's last step (its end only).
+kernel void k_head(A9_ARGS) {
+    if (gid.x != 0u || gid.y != 0u) {
+        return;
+    }
+    a9_end(st, ust, rows, s_kind, sdh, p);
+    if (p.mode == 0u) {
+        a9_begin(st, inq, s_cell, s_kind, s_ser, ser_ab, p);
+    }
 }
 
 // one thread per tile of the window's faces: run it this step? (the dry-tile skip, above)
@@ -370,7 +455,7 @@ kernel void k_faces(A9_ARGS) {
         real qn = RL(0.0);
         if (c > 0u && c < nx) {
             uint L = r * nx + c - 1u, R = L + 1u;
-            if (ok[L] != 0 && ok[R] != 0) {
+            if ((ok[L] & A9_OK_VALID) != 0 && (ok[R] & A9_OK_VALID) != 0) {
                 real qp = (((qy[r * nx + c - 1u] + qy[(r + 1u) * nx + c - 1u]) + qy[r * nx + c]) +
                            qy[(r + 1u) * nx + c]) * RL(0.25);
                 real nf = RL(0.5) * (nm[L] + nm[R]);
@@ -384,11 +469,11 @@ kernel void k_faces(A9_ARGS) {
             uint C = r * nx + cc;
             uint pos = west ? a9_epos_w(r, nx) : a9_epos_e(r, nx, ny);
             uint kind = ekind[pos];
-            if (kind != A9_CLOSED && ok[C] != 0) {
+            if (kind != A9_CLOSED && (ok[C] & A9_OK_VALID) != 0) {
                 real eta_in = z[C];
                 if (nx >= 2u) {
                     uint I = west ? C + 1u : C - 1u;
-                    if (ok[I] != 0) {
+                    if ((ok[I] & A9_OK_VALID) != 0) {
                         eta_in = z[I] + h[I];
                     }
                 }
@@ -407,7 +492,7 @@ kernel void k_faces(A9_ARGS) {
         real qn = RL(0.0);
         if (r > 0u && r < ny) {
             uint L = (r - 1u) * nx + c, R = r * nx + c;
-            if (ok[L] != 0 && ok[R] != 0) {
+            if ((ok[L] & A9_OK_VALID) != 0 && (ok[R] & A9_OK_VALID) != 0) {
                 uint wf = (r - 1u) * (nx + 1u) + c;      // x faces of the north cell
                 uint sf = r * (nx + 1u) + c;             // x faces of the south cell
                 real qp = (((qx[wf] + qx[wf + 1u]) + qx[sf]) + qx[sf + 1u]) * RL(0.25);
@@ -422,11 +507,11 @@ kernel void k_faces(A9_ARGS) {
             uint C = rr * nx + c;
             uint pos = north ? a9_epos_n(c, nx) : a9_epos_s(c, nx);
             uint kind = ekind[pos];
-            if (kind != A9_CLOSED && ok[C] != 0) {
+            if (kind != A9_CLOSED && (ok[C] & A9_OK_VALID) != 0) {
                 real eta_in = z[C];
                 if (ny >= 2u) {
                     uint I = north ? C + nx : C - nx;
-                    if (ok[I] != 0) {
+                    if ((ok[I] & A9_OK_VALID) != 0) {
                         eta_in = z[I] + h[I];
                     }
                 }
@@ -456,7 +541,7 @@ kernel void k_scale(A9_ARGS) {
     }
     const uint C = r * nx + c;
     real f = RL(1.0);
-    if (ok[C] != 0) {
+    if ((ok[C] & A9_OK_VALID) != 0) {
         uint xw = r * (nx + 1u) + c;
         real qw = qxn[xw], qe = qxn[xw + 1u], qn = qyn[C], qs = qyn[C + nx];
         real out = ((a9_max(-qw, RL(0.0)) + a9_max(qe, RL(0.0))) + a9_max(-qn, RL(0.0))) +
@@ -471,70 +556,139 @@ kernel void k_scale(A9_ARGS) {
     fac[C] = f;
 }
 
-kernel void k_limit(A9_ARGS) {
+// Everything a cell does after the limiter, one thread per cell (spec: One step, items 6-9):
+// its faces scaled by their donor cell's factor (each face written by the cell west / north of
+// it is the one east / south of it, edge faces by the cell next to them), continuity, its point
+// inflows in deck order, rain, the clamp at 0, then its point levels.
+// Spec gap, chose to clamp after the inflow and rain rather than straight after continuity: the
+// positivity limiter counts the step's point inflow and rain as the cell's water (spec: One step,
+// item 5), so after continuity alone a breach cell can sit below 0 by up to that inflow; clamping
+// before the inflow is added would throw it away. Clamped here, the clamp removes rounding only,
+// as the spec intends, and what it adds is still reported (vol_clipped).
+kernel void k_update(A9_ARGS) {
     if (!a9_stepping(st, p)) {
         return;
     }
     const uint nx = p.nx, ny = p.ny;
-    const uint r = p.r0 + gid.y, c = p.c0 + gid.x;
-    const bool in_win = gid.x <= p.wc && gid.y <= p.wr;
-    const bool go = in_win && a9_run(tile, r, c, p);
-    real ein = RL(0.0), eout = RL(0.0);     // edge rates (m3/s) through this thread's faces
-    if (go && gid.y < p.wr) {
-        uint f = r * (nx + 1u) + c;
-        real q = qxn[f];
+    real ein = RL(0.0), eout = RL(0.0), clip = RL(0.0);   // edge rates (m3/s), clamped volume
+    if (gid.x < p.wc && gid.y < p.wr && a9_run(tile, p.r0 + gid.y, p.c0 + gid.x, p)) {
+        const uint r = p.r0 + gid.y, c = p.c0 + gid.x;
+        const uint C = r * nx + c;
+        const uint xw = r * (nx + 1u) + c;
+        const real fc = fac[C];
+        // west face (this cell's own)
+        real qw = qxn[xw];
         if (c == 0u) {
-            if (q < RL(0.0)) {
-                q *= fac[r * nx];
-                eout += -q * p.dx;
+            if (qw < RL(0.0)) {
+                qw *= fc;
+                eout += -qw * p.dx;
             } else {
-                ein += q * p.dx;
-            }
-        } else if (c == nx) {
-            if (q > RL(0.0)) {
-                q *= fac[r * nx + nx - 1u];
-                eout += q * p.dx;
-            } else {
-                ein += -q * p.dx;
+                ein += qw * p.dx;
             }
         } else {
-            q *= q > RL(0.0) ? fac[r * nx + c - 1u] : fac[r * nx + c];
+            qw *= qw > RL(0.0) ? fac[C - 1u] : fc;
         }
-        qx[f] = q;
-    }
-    if (go && gid.x < p.wc) {
-        uint f = r * nx + c;
-        real q = qyn[f];
+        qx[xw] = qw;
+        // east face (the next cell's, or the E edge's)
+        real qe = qxn[xw + 1u];
+        if (c + 1u == nx) {
+            if (qe > RL(0.0)) {
+                qe *= fc;
+                eout += qe * p.dx;
+            } else {
+                ein += -qe * p.dx;
+            }
+            qx[xw + 1u] = qe;
+        } else {
+            qe *= qe > RL(0.0) ? fc : fac[C + 1u];
+        }
+        // north face (this cell's own)
+        real qn = qyn[C];
         if (r == 0u) {
-            if (q < RL(0.0)) {
-                q *= fac[c];
-                eout += -q * p.dx;
+            if (qn < RL(0.0)) {
+                qn *= fc;
+                eout += -qn * p.dx;
             } else {
-                ein += q * p.dx;
-            }
-        } else if (r == ny) {
-            if (q > RL(0.0)) {
-                q *= fac[(ny - 1u) * nx + c];
-                eout += q * p.dx;
-            } else {
-                ein += -q * p.dx;
+                ein += qn * p.dx;
             }
         } else {
-            q *= q > RL(0.0) ? fac[(r - 1u) * nx + c] : fac[r * nx + c];
+            qn *= qn > RL(0.0) ? fac[C - nx] : fc;
         }
-        qy[f] = q;
+        qy[C] = qn;
+        // south face (the next cell's, or the S edge's)
+        real qs = qyn[C + nx];
+        if (r + 1u == ny) {
+            if (qs > RL(0.0)) {
+                qs *= fc;
+                eout += qs * p.dx;
+            } else {
+                ein += -qs * p.dx;
+            }
+            qy[C + nx] = qs;
+        } else {
+            qs *= qs > RL(0.0) ? fc : fac[C + nx];
+        }
+        const uchar okc = ok[C];
+        const real dt = st[S_DT];
+        const real a = p.dx * p.dx;
+        real hc = h[C];
+        if ((okc & A9_OK_VALID) != 0) {
+            real div = ((qe - qw) + qs) - qn;
+            hc = hc - (dt / p.dx) * div;     // no clamp yet (see above)
+        }
+        if ((okc & A9_OK_QVAR) != 0) {
+            const real tm = st[S_TMID];
+            for (uint s = 0u; s < p.n_src; ++s) {
+                if (s_cell[s] != C || s_kind[s] != A9_QVAR) {
+                    continue;
+                }
+                real dh = a9_series(ser_ab, s_ser[s], tm) * p.dx * dt / a;
+                real held = a9_max(hc, RL(0.0));
+                if (dh < -held) {
+                    dh = -held;              // a negative source cannot take more than the cell holds
+                }
+                hc = hc + dh;
+                sdh[s] = dh * a;
+            }
+            inq[C] = RL(0.0);
+        }
+        if ((okc & A9_OK_VALID) != 0) {
+            real hn = hc + st[S_RDEPTH];
+            if (hn < RL(0.0)) {
+                clip = -hn * a;
+                hn = RL(0.0);
+            }
+            hc = hn;
+        }
+        if ((okc & A9_OK_LEVEL) != 0) {
+            const real tm = st[S_TMID];
+            for (uint s = 0u; s < p.n_src; ++s) {
+                if (s_cell[s] != C || s_kind[s] != A9_PLEVEL) {
+                    continue;
+                }
+                real hn = a9_max(a9_series(ser_ab, s_ser[s], tm) - z[C], RL(0.0));
+                sdh[s] = (hn - hc) * a;
+                hc = hn;
+            }
+        }
+        h[C] = hc;
     }
 #if defined(A9_ROWS)
-    if (ein != RL(0.0)) {                // only edge faces carry a total: no store elsewhere
+    if (ein != RL(0.0)) {
         rows[gid.y * A9_RW + R_EIN] += ein;
     }
     if (eout != RL(0.0)) {
         rows[gid.y * A9_RW + R_EOUT] += eout;
     }
+    if (clip != RL(0.0)) {
+        rows[gid.y * A9_RW + R_CLIP] += clip;
+    }
 #else
     uint ui = uint(ein / A9_FIXQ + 0.5f), uo = uint(eout / A9_FIXQ + 0.5f);
+    uint uc = uint(clip / A9_FIXV + 0.5f);
     ui = simd_sum(ui);
     uo = simd_sum(uo);
+    uc = simd_sum(uc);
     if (simd_is_first()) {
         if (ui != 0u) {
             atomic_fetch_add_explicit((device atomic_uint*)&ust[U_EIN], ui, memory_order_relaxed);
@@ -542,107 +696,11 @@ kernel void k_limit(A9_ARGS) {
         if (uo != 0u) {
             atomic_fetch_add_explicit((device atomic_uint*)&ust[U_EOUT], uo, memory_order_relaxed);
         }
+        if (uc != 0u) {
+            atomic_fetch_add_explicit((device atomic_uint*)&ust[U_CLIP], uc, memory_order_relaxed);
+        }
     }
 #endif
-}
-
-kernel void k_cont(A9_ARGS) {
-    if (!a9_stepping(st, p)) {
-        return;
-    }
-    if (gid.x >= p.wc || gid.y >= p.wr) {
-        return;
-    }
-    const uint nx = p.nx;
-    const uint r = p.r0 + gid.y, c = p.c0 + gid.x;
-    const uint C = r * nx + c;
-    if (ok[C] != 0 && a9_run(tile, r, c, p)) {
-        uint xw = r * (nx + 1u) + c;
-        real div = ((qx[xw + 1u] - qx[xw]) + qy[C + nx]) - qy[C];
-        // no clamp yet: the limiter let the cell pass on this step's inflow and rain, which
-        // k_src and k_post add next; k_post clamps (spec gap, see k_post)
-        h[C] = h[C] - (st[S_DT] / p.dx) * div;
-    }
-}
-
-// point inflows, in deck order (spec: Sources); one thread
-kernel void k_src(A9_ARGS) {
-    if (gid.x != 0u || gid.y != 0u || !a9_stepping(st, p)) {
-        return;
-    }
-    real dt = st[S_DT], tm = st[S_TMID];
-    real a = p.dx * p.dx;
-    real vin = RL(0.0);
-    for (uint s = 0u; s < p.n_src; ++s) {
-        if (s_kind[s] != A9_QVAR) {
-            continue;
-        }
-        uint C = s_cell[s];
-        real dh = a9_series(ser_ab, s_ser[s], tm) * p.dx * dt / a;
-        real held = a9_max(h[C], RL(0.0));
-        if (dh < -held) {
-            dh = -held;                  // a negative source cannot take more than the cell holds
-        }
-        h[C] = h[C] + dh;
-        vin += dh * a;
-        inq[C] = RL(0.0);
-    }
-    st[S_VIN] += vin;
-}
-
-// rainfall on every valid cell, then the clamp at 0 (spec: Dry cells, positivity and continuity).
-// Spec gap, chose to clamp here rather than straight after continuity: the positivity limiter
-// counts the step's point inflow and rain as the cell's water (spec: One step, item 5), so after
-// continuity alone a breach cell can sit below 0 by up to that inflow; clamping before the inflow
-// is added would throw it away. Clamped here, after inflow and rain, the clamp removes rounding
-// only, as the spec intends, and what it adds is still reported (vol_clipped).
-kernel void k_post(A9_ARGS) {
-    if (!a9_stepping(st, p)) {
-        return;
-    }
-    real clip = RL(0.0);
-    if (gid.x < p.wc && gid.y < p.wr && a9_run(tile, p.r0 + gid.y, p.c0 + gid.x, p)) {
-        const uint C = (p.r0 + gid.y) * p.nx + p.c0 + gid.x;
-        if (ok[C] != 0) {
-            real hn = h[C] + st[S_RDEPTH];
-            if (hn < RL(0.0)) {
-                clip = -hn * p.dx * p.dx;
-                hn = RL(0.0);
-            }
-            h[C] = hn;
-        }
-    }
-#if defined(A9_ROWS)
-    if (clip != RL(0.0)) {
-        rows[gid.y * A9_RW + R_CLIP] += clip;
-    }
-#else
-    uint uc = uint(clip / A9_FIXV + 0.5f);
-    uc = simd_sum(uc);
-    if (simd_is_first() && uc != 0u) {
-        atomic_fetch_add_explicit((device atomic_uint*)&ust[U_CLIP], uc, memory_order_relaxed);
-    }
-#endif
-}
-
-// point levels (spec: Point boundaries): the cell's surface is set to max(level, bed); one thread
-kernel void k_lvl(A9_ARGS) {
-    if (gid.x != 0u || gid.y != 0u || !a9_stepping(st, p)) {
-        return;
-    }
-    real tm = st[S_TMID];
-    real a = p.dx * p.dx;
-    real vin = RL(0.0);
-    for (uint s = 0u; s < p.n_src; ++s) {
-        if (s_kind[s] != A9_PLEVEL) {
-            continue;
-        }
-        uint C = s_cell[s];
-        real hn = a9_max(a9_series(ser_ab, s_ser[s], tm) - z[C], RL(0.0));
-        vin += (hn - h[C]) * a;
-        h[C] = hn;
-    }
-    st[S_VIN] += vin;
 }
 
 // speed |q| / hf of one face, 0 when hf <= H_VEL (spec: Outputs, .maxVc)
@@ -661,7 +719,7 @@ kernel void k_obs(A9_ARGS) {
         (p.mode != 0u || a9_run(tile, p.r0 + gid.y, p.c0 + gid.x, p))) {
         const uint r = p.r0 + gid.y, c = p.c0 + gid.x;
         const uint C = r * nx + c;
-        if (ok[C] != 0) {
+        if ((ok[C] & A9_OK_VALID) != 0) {
             real hc = h[C], zc = z[C], etac = zc + hc;
             uint xw = r * (nx + 1u) + c;
             real hw = hc, he = hc, hn = hc, hs = hc;       // edge faces: the cell's own depth
@@ -725,56 +783,4 @@ kernel void k_obs(A9_ARGS) {
                                   memory_order_relaxed);
     }
 #endif
-}
-
-kernel void k_end(A9_ARGS) {
-    if (gid.x != 0u || gid.y != 0u) {
-        return;
-    }
-    real ein = RL(0.0), eout = RL(0.0), clip = RL(0.0), smax = RL(0.0);
-#if defined(A9_ROWS)
-    for (uint y = 0u; y <= p.wr; ++y) {
-        device real* rw = rows + y * A9_RW;
-        ein += rw[R_EIN];
-        eout += rw[R_EOUT];
-        clip += rw[R_CLIP];
-        smax = a9_max(smax, rw[R_SMAX]);
-        rw[R_EIN] = RL(0.0);
-        rw[R_EOUT] = RL(0.0);
-        rw[R_CLIP] = RL(0.0);
-        rw[R_SMAX] = RL(0.0);
-    }
-#else
-    ein = (real)(ust[U_EIN]) * A9_FIXQ;
-    eout = (real)(ust[U_EOUT]) * A9_FIXQ;
-    clip = (real)(ust[U_CLIP]) * A9_FIXV;
-    smax = as_type<float>(ust[U_SMAX]);
-    ust[U_EIN] = 0u;
-    ust[U_EOUT] = 0u;
-    ust[U_CLIP] = 0u;
-    ust[U_SMAX] = 0u;
-#endif
-    if (p.mode != 0u) {
-        st[S_SMAX] = smax;               // the t = 0 sample
-        return;
-    }
-    real dt = st[S_DT];
-    if (dt <= RL(0.0)) {
-        return;
-    }
-    st[S_SMAX] = smax;
-    ust[U_NSTEP] = ust[U_NSTEP] + 1u;
-    st[S_T] = st[S_T] + dt;
-    st[S_STEPS] = st[S_STEPS] + RL(1.0);
-    st[S_MINDT] = st[S_STEPS] > RL(1.0) ? a9_min(st[S_MINDT], dt) : dt;
-    st[S_LASTDT] = dt;
-    st[S_VIN] += ein * dt;
-    st[S_VOUT] += eout * dt;
-    st[S_CLIP] += clip;
-    st[S_RAIN] += st[S_RDEPTH];
-    st[S_QIN] = st[S_QSRC] + ein;
-    st[S_QOUT] = eout;
-    if (st[S_LAST] != RL(0.0)) {
-        st[S_DONE] = RL(1.0);
-    }
 }

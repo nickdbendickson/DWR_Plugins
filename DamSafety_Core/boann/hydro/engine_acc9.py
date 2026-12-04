@@ -31,7 +31,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial, clean-room 9.0 engine)"
-VERSION = "9.0.0-dev2"
+VERSION = "9.0.0-dev3"
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -238,7 +238,10 @@ class Engine:
         cells = d.ny * d.nx
         a["z"][:cells] = d.z.ravel()
         a["nm"][:cells] = d.n.ravel()
-        a["ok"][:cells] = d.valid.ravel().astype(np.uint8)
+        ok = d.valid.ravel().astype(np.uint8) * np.uint8(ab.OK_VALID)
+        for c, k in zip(s_cell, s_kind):          # cells k_update runs point sources in
+            ok[int(c)] |= ab.OK_QVAR if k == ab.QVAR else ab.OK_LEVEL
+        a["ok"][:cells] = ok
         a["h"][:cells] = d.h0.ravel()
         a["fac"][:] = 1.0
         a["tmax"][:] = -1.0
@@ -457,9 +460,12 @@ def _run(d, bk, progress, cancel, say):
         t_end = float(events[ei]) if ei < len(events) else d.sim_time
         # a front moves at most one cell a step, so a window grown by the batch's step count
         # (+2) holds every cell the batch can wet; the batch's steps are capped to that count
+        # steps to the batch's end or the next mass row, whichever is first (a step past either
+        # is a wasted launch on a GPU); a short guess only costs another batch
         smax = float(bk.arrays["st"][ab.S_SMAX])
-        est = (t_end - t) / min(d.dt_max, d.alpha * d.dx / smax) if smax > 0.0 else 1.0
-        nst = int(min(BATCH_STEPS, math.ceil(est) + 4))
+        stop = min(t_end, next_mass) if next_mass > t else t_end
+        est = (stop - t) / min(d.dt_max, d.alpha * d.dx / smax) if smax > 0.0 else 1.0
+        nst = int(min(BATCH_STEPS, math.ceil(est) + 2))
         if not eng.set_window(nst + 2):
             # nothing wet and nothing that can wet: jump to the next event
             t_new, landed, bt = t_end, True, dict(vin=0.0, vout=0.0, clip=0.0, rain=0.0,

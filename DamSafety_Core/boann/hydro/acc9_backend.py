@@ -24,8 +24,7 @@ KERNEL_SOURCE = os.path.join(HERE, "kernels_acc9.metal")
 CPU_SOURCE = os.path.join(HERE, "cpu_kernels_acc9.cpp")
 CPU32_SOURCE = os.path.join(HERE, "cpu_kernels_acc9_f32.cpp")
 
-KERNELS = ("k_begin", "k_tiles", "k_faces", "k_scale", "k_limit", "k_cont", "k_src", "k_post", "k_lvl",
-           "k_obs", "k_end")
+KERNELS = ("k_head", "k_tiles", "k_faces", "k_scale", "k_update", "k_obs")
 
 # words of st (kernels_acc9.metal S_*)
 S_T, S_DT, S_TMID, S_SMAX, S_DONE, S_LAST, S_RDEPTH = 0, 1, 2, 3, 4, 5, 6
@@ -40,6 +39,7 @@ RW = 8                       # row accumulator words (A9_RW)
 
 CLOSED, FREE, LEVEL = 0, 1, 2          # edge kinds (A9_CLOSED / A9_FREE / A9_LEVEL)
 QVAR, PLEVEL = 0, 1                    # point kinds
+OK_VALID, OK_QVAR, OK_LEVEL = 1, 2, 4  # bits of ok (A9_OK_*)
 
 
 def _params_cls(real):
@@ -58,7 +58,7 @@ Params32 = _params_cls(ctypes.c_float)
 
 
 def layout(ny, nx, n_src, n_series, real):
-    """[(name, dtype, count)] in the order of kernels_acc9.metal's buffer indices 0..25."""
+    """[(name, dtype, count)] in the order of kernels_acc9.metal's buffer indices 0..26."""
     cells = ny * nx
     xf, yf = ny * (nx + 1), (ny + 1) * nx
     f, u = real, np.uint32
@@ -69,7 +69,8 @@ def layout(ny, nx, n_src, n_series, real):
             ("s_cell", u, n_src), ("s_kind", u, n_src), ("s_ser", u, n_src),
             ("ser_ab", f, 2 * n_series), ("ekind", u, 2 * (nx + ny)),
             ("eser", u, 2 * (nx + ny)), ("st", f, S_WORDS), ("ust", u, U_WORDS),
-            ("rows", f, (ny + 1) * RW), ("tile", u, 2 * n_tiles(ny, nx))]
+            ("rows", f, (ny + 1) * RW), ("tile", u, 2 * n_tiles(ny, nx)),
+            ("sdh", f, n_src)]
 
 
 def n_tiles(ny, nx):
@@ -78,17 +79,18 @@ def n_tiles(ny, nx):
 
 
 def _plan(p):
+    """One step's dispatches (mode 0), the t = 0 sample (mode 1) or a batch's end (mode 2)."""
     one = (1, 1, 1)
     faces = (p.wc + 1, p.wr + 1, 1)
     cells = (p.wc, p.wr, 1)
-    if p.mode != 0:
-        return [("k_obs", cells), ("k_end", one)]
+    if p.mode == 1:
+        return [("k_obs", cells), ("k_head", one)]
+    if p.mode == 2:
+        return [("k_head", one)]
     tiles = (((p.c0 + p.wc) >> TSH) - (p.c0 >> TSH) + 1,
              ((p.r0 + p.wr) >> TSH) - (p.r0 >> TSH) + 1, 1)
-    out = [("k_begin", one), ("k_tiles", tiles), ("k_faces", faces), ("k_scale", cells), ("k_limit", faces),
-           ("k_cont", cells), ("k_src", one), ("k_post", cells), ("k_lvl", one),
-           ("k_obs", cells), ("k_end", one)]
-    return out
+    return [("k_head", one), ("k_tiles", tiles), ("k_faces", faces), ("k_scale", cells),
+            ("k_update", cells), ("k_obs", cells)]
 
 
 ACC9_SPEC = be.Spec("acc9", KERNEL_SOURCE, be.SHIM, CPU_SOURCE, KERNELS, Params64, _plan)
@@ -121,7 +123,15 @@ class Backend:
         return self.inner.allocate(lay)
 
     def run_batch(self, params, nsteps):
+        """nsteps steps, then the last step's end (each step's first dispatch ends the step
+        before it, which saves a GPU launch a step)."""
         self.inner.run_batch(params, nsteps, 0)
+        if params.mode == 0:
+            params.mode = 2
+            try:
+                self.inner.run_batch(params, 1, 0)
+            finally:
+                params.mode = 0
 
     def profile(self):
         try:
