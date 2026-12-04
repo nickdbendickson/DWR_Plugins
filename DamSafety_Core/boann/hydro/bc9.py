@@ -5,7 +5,7 @@ the solver grid.
 Written fresh from the Boann 9.0 clean-engine spec (sections "Grid, state and constants",
 "Boundaries", "Time series, sources and step order", "Outputs and maxima" and "Breach in the terrain
 and gauges"). Nothing here was taken from the 8.x engine's boundary code. The file layouts are the
-deck interface the Runner writes (DamSafety_Runner/core/lisflood.py, core/terrain_breach.py).
+deck interface the Runner writes (its deck writer and core/terrain_breach.py).
 
 numpy only. No solver state lives here: a solver asks this module which cells and faces a deck
 opens, and what each series is worth at a step's midpoint.
