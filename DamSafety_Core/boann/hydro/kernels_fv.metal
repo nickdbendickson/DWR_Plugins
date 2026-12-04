@@ -213,11 +213,16 @@ inline SRM mf_srm(float zL, float hL, float zR, float hR, float mL, float mR, fl
     float dzsL = wL * fmax(0.0f, fmin(clip, zf - etaL)) + (1.0f - wL) * dryL;
     float dzsR = wR * fmax(0.0f, fmin(-clip, zf - etaR)) + (1.0f - wR) * dryR;
     float hg = 0.5f * g;
-    // where nothing is raised and the face is either all above this side's water (dzs = 0) or a
-    // plain wall (s = 0, w = 0), the term is Audusse's exactly: keep its float form so a lake at
-    // rest and every such face stay bit for bit as before
-    bool audL = detaL == 0.0f && (dzsL == 0.0f || (o.sL == 0.0f && wL == 0.0f));
-    bool audR = detaR == 0.0f && (dzsR == 0.0f || (o.sR == 0.0f && wR == 0.0f));
+    // Audusse's float form wherever the SRM term equals it: nothing raised and the face all above
+    // this side's water (dzs = 0), or a plain wall (s = 0 beside a dry neighbour, w = 0: then
+    // dzs = zf - eta and (s + h)(zf - dzs - z) = h^2 exactly, but not in float32 at a high bed,
+    // where the rounding drove a still puddle in a hollow on a hillside at ~1e-5 m/s^2). A lake at
+    // rest and every such face stay bit for bit as before. A film at or below MF_HVEL also keeps
+    // Audusse's (~0) term: it carries no velocity, so friction never acts on it, and the SRM slope
+    // force would pile up momentum there step after step and release it as a speed spike when the
+    // cell rewets (1-D film of 5e-7 m on a 10 % slope: hu/h ~1600 m/s after 1000 s).
+    bool audL = hL <= MF_HVEL || (detaL == 0.0f && dzsL == 0.0f) || (o.sL == 0.0f && wL == 0.0f);
+    bool audR = hR <= MF_HVEL || (detaR == 0.0f && dzsR == 0.0f) || (o.sR == 0.0f && wR == 0.0f);
     o.bL = audL ? hg * (hL * hL - o.sL * o.sL) : hg * (o.sL + hL) * (zf - dzsL - zL);
     o.bR = audR ? hg * (hR * hR - o.sR * o.sR) : hg * (o.sR + hR) * (zf - dzsR - zR);
     return o;
