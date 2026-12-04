@@ -178,8 +178,8 @@ def nd_hazard_roads_railroads_lifelines_and_cascade():
     assert k(roads=[R("r", 0.5, private=True)]).hazard_class == nh.LOW
     assert k(roads=[R("r", 0.5, aadt=50, sole_access=True)]).hazard_class == nh.MEDIUM
     assert k(roads=[R("r", 0.05, aadt=9000)]).hazard_class == nh.LOW       # not overtopped
-    c = k(roads=[R("r", 0.5)])
-    assert c.hazard_class == nh.MEDIUM and c.data_gaps and c.borderline_raised
+    c = k(roads=[R("r", 0.5)])        # no-count public road: Low pending a real count (REG_05.2026 5.2.1.2)
+    assert c.hazard_class == nh.LOW and c.data_gaps and c.borderline_raised
     c = nh.classify(roads=[R("r", 0.5)], charts=cs, settings=nh.Settings(unknown_aadt=nh.HIGH))
     assert c.hazard_class == nh.HIGH
     assert k(railroads=[RR("x", 0.2, trains_per_day=3)]).hazard_class == nh.MEDIUM
@@ -293,7 +293,7 @@ def nd_hazard_attribute_rules_shared_by_both_plugins():
 def nd_hazard_nan_aadt_unknown_velocity_and_zero_wet_depth():
     cs = test_charts()
     c = nh.classify(roads=[nh.Road("r", 0.5, aadt=float("nan"))], charts=cs)
-    assert c.hazard_class == nh.MEDIUM and c.data_gaps                    # not Low
+    assert c.hazard_class == nh.LOW and c.data_gaps      # NaN AADT: Low pending a real count, still a data gap
     c = nh.classify([nh.Structure("a", 1.0, float("nan"))], charts=cs)
     assert c.hazard_class == nh.HIGH and c.data_gaps and c.borderline_raised
     c = nh.classify([nh.Structure("a", 1.0, None)], charts=cs)

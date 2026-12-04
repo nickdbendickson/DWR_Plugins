@@ -815,16 +815,20 @@ class Triage(UnitAlgorithm):
                         if oid != dam_id and inside(x, y):
                             found.append("dam")
                     def env_road(r, ta, nms, faadt, frcls, fsole):
-                        """A road inside the envelope that could raise the class above Low. Same rule as tool 8
-                        (nd_hazard): only a road KNOWN to be low (AADT < 500, not interstate, not US / State, not
-                        sole access) cannot; an unknown AADT is assumed Medium there, so it counts here too -
-                        0.58.0: unless the road takes a count from the traffic layers where the envelope
-                        crosses it."""
+                        """A road inside the envelope that could raise the class above Low, so the dam needs the
+                        2D model. This is the SKIP decision, not the class rule: an unknown AADT is kept at a
+                        Medium assumption here (so the road counts, needs 2D) even though tool 8 now assigns a
+                        no-count public road Low pending a real count (REG_05.2026 5.2.1.2) - triage stays
+                        conservative because the cheap envelope can stop short of a real flood and a provisional
+                        Low should not skip the 2D safety net until a real count confirms it. 0.58.0: a road is
+                        skipped only when a real matched count from the traffic layers proves it Low (AADT < 500,
+                        not interstate, not US / State, not sole access) where the envelope crosses it."""
                         rd = hz.nd_road("r", 1.0, cm.fval(r, nms, faadt, float),
                                         str(r[frcls]) if frcls and r[frcls] else "",
                                         sole_access=hz.nh.yes_no(r[fsole]) is True if fsole else False,
                                         name=_road_name(r), interstate_system=cm.interstate_system(r))
-                        lvl = hz.nh.road_class(rd, hz.nh.Settings())[0]
+                        st_env = hz.nh.Settings(unknown_aadt=hz.nh.MEDIUM)   # skip decision stays conservative
+                        lvl = hz.nh.road_class(rd, st_env)[0]
                         if lvl == "Low":
                             return False                # cannot raise the class above Low
                         gl = r.geometry(); gl.transform(ta)

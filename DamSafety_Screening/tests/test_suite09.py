@@ -91,7 +91,9 @@ sv = [f.attributes() for f in w["structures"].feats]
 assert [a[:2] for a in sv] == [[0, 0], [1, 0], [1, 1]], sv          # ND flags kept; blank flag computed
 assert [f.geometry().kind for f in w["structure_points"].feats] == ["point"] * 3
 rv = [f.attributes() for f in w["roads"].feats]
-assert rv == [[None, "Local/County", "Medium"], [4500.0, "US Highway", "High"], [None, "Interstate", "High"]], rv
+# a Local/County road with no AADT is Low pending a real count (REG_05.2026 5.2.1.2); US Highway keeps its
+# Medium floor and here reads 4,500 -> High; Interstate is High
+assert rv == [[None, "Local/County", "Low"], [4500.0, "US Highway", "High"], [None, "Interstate", "High"]], rv
 tv = [f.attributes() for f in w["railroads"].feats]
 assert tv == [[1, 12.0, "High"], [0, None, "Medium"]], tv
 assert w["lifelines"].feats[0]["category"] == "Hospital" and w["dams"].feats[0]["nid_id"] == "ND00123"

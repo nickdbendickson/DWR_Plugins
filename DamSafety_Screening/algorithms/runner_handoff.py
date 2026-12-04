@@ -296,7 +296,7 @@ class RunnerHandoff(UnitAlgorithm):
                                      [nh.LETHALITY_LABELS[m] for m in nh.LETHALITY_METHODS],
                                      defaultValue=nh.LETHALITY_METHODS.index(nh.LETHALITY_CHARTS)))
         P(QgsProcessingParameterEnum("UNKNOWN_AADT", "Runner classification: class of a road with no AADT "
-                                     "(a data gap)", list(nh.CLASSES), defaultValue=nh.CLASSES.index(nh.MEDIUM)))
+                                     "(a data gap)", list(nh.CLASSES), defaultValue=nh.CLASSES.index(nh.Settings().unknown_aadt)))
         P(QgsProcessingParameterEnum("UNKNOWN_TRAINS", "Runner classification: class of a railroad with no "
                                      "trains a day (a data gap)", list(nh.CLASSES),
                                      defaultValue=nh.CLASSES.index(nh.MEDIUM)))
