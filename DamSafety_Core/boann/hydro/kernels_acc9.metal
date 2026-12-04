@@ -22,6 +22,7 @@
 // One step (spec: One step, in order), one dispatch each:
 //   k_begin  dt from the last observed state, cut to land on the batch's end time; sample every
 //            series at mid-step; each cell's positive point inflow for the limiter
+//   k_tiles  which tiles of the grid can see water this step (the dry-tile skip, below)
 //   k_faces  every interior and open edge face from the old state (Jacobi)
 //   k_scale  positivity factor of each cell (available water = held + this step's inflow + rain)
 //   k_limit  every face scaled by its donor cell's factor; edge inflow / outflow totals
@@ -31,6 +32,17 @@
 //   k_lvl    point levels (only when the deck has them)
 //   k_obs    maxima, arrival, and the wave speed that sets the next dt
 //   k_end    time, totals
+//
+// Dry-tile skip (speed only; the result is the same bit for bit with it off, which
+// DAMSAFETY_ACC9_SKIP=0 does). The grid is cut into A9_TS x A9_TS tiles. k_obs stamps a tile
+// when one of its cells is wet (h > H_DRY) in the state it observes. A step runs a tile only when
+// a tile in its 3 x 3 block was wet in the step's starting state or the state before it; every
+// other tile is skipped by k_faces .. k_obs. Why nothing changes: a face carries water only when
+// the cell on its higher side is wet (hf <= that cell's depth), so every face touching a skipped
+// tile would come out 0 this step; and the step before it already set them to 0 (its starting
+// state was dry there too), so the stored discharges the skipped faces keep are the 0 a full
+// step would write. A tile with a point source or an edge held at a level is always run (the
+// host stamps it UINT_MAX), and with rain every tile is run.
 
 #ifndef MF_CPU
 #include <metal_stdlib>
@@ -86,6 +98,7 @@ typedef float real;
 #define U_EIN 1       // edge inflow rate, A9_FIXQ units
 #define U_EOUT 2      // edge outflow rate, A9_FIXQ units
 #define U_CLIP 3      // clamped volume, A9_FIXV units
+#define U_NSTEP 4     // steps taken since the run started, plus 2 (the host starts it at 2)
 #define U_WORDS 8
 #define A9_FIXQ 1.0e-4f   // m3/s per unit of the edge rate totals
 #define A9_FIXV 1.0e-6f   // m3 per unit of the clamped total
@@ -95,7 +108,14 @@ typedef float real;
 #define R_EOUT 1
 #define R_CLIP 2
 #define R_SMAX 3
-#define A9_RW 4
+#define A9_RW 8       // a 64-byte line per row of doubles, so cores do not share lines
+
+// dry-tile skip: tiles of A9_TS x A9_TS cells, aligned to the grid; the faces of row ny / column
+// nx fall in tile row ny / A9_TS (column nx / A9_TS). tile[t] holds tile t's stamp (the state
+// index + 1 of the last state it was wet in; UINT_MAX: always run), tile[NT + t] whether this
+// step runs it.
+#define A9_TSH 3u
+#define A9_TS 8u
 
 struct Params {
     uint nx, ny;
@@ -146,7 +166,8 @@ struct Params {
     device real* st B(22), \
     device uint* ust B(23), \
     device real* rows B(24), \
-    constant Params& p B(25), \
+    device uint* tile B(25), \
+    constant Params& p B(26), \
     uint2 gid GID
 
 // -- helpers -----------------------------------------------------------------------------------
@@ -154,24 +175,24 @@ struct Params {
 inline real a9_max(real a, real b) { return a >= b ? a : b; }
 inline real a9_min(real a, real b) { return a <= b ? a : b; }
 
-// h^(7/3) = h * h * cbrt(h) for h in (H_DRY, H_MAX]: the cube root by Newton's method from an
-// exponent-bit seed, so every build uses only IEEE +, *, / (no library pow, whose accuracy
-// differs between GPUs).
-inline real a9_pow73(real hh) {
+// h^(-7/3) for h in (H_DRY, H_MAX], the friction term's depth power: y = h^(-1/3) by Newton's
+// method from an exponent-bit seed (y <- y (4 - h y^3) / 3, which needs no division), then y^7.
+// Every build uses only IEEE + and * (no library pow or cbrt, whose accuracy differs between
+// GPUs). The seed is within 3.5 % on every h; four steps reach float64 rounding, three float32.
+inline real a9_inv73(real hh) {
 #if defined(A9_F64)
-    a9_u64 bits = as_type<a9_u64>(hh);
-    real x = as_type<double>(bits / 3ull + 0x2A9F7893782DA1CEull);
-    for (int k = 0; k < 5; ++k) {
-        x = (RL(2.0) * x + hh / (x * x)) / RL(3.0);
+    real y = as_type<double>(0x553EF0D844D013AAull - as_type<a9_u64>(hh) / 3ull);
+    for (int k = 0; k < 4; ++k) {
+        y = y * (RL(4.0) - hh * (y * y * y)) * RL(0.3333333333333333);
     }
 #else
-    uint bits = as_type<uint>(hh);
-    real x = as_type<float>(bits / 3u + 0x2A555555u);
-    for (int k = 0; k < 5; ++k) {
-        x = (RL(2.0) * x + hh / (x * x)) / RL(3.0);
+    real y = as_type<float>(0x54A22F00u - as_type<uint>(hh) / 3u);
+    for (int k = 0; k < 3; ++k) {
+        y = y * (RL(4.0) - hh * (y * y * y)) * RL(0.33333334);
     }
 #endif
-    return (hh * hh) * x;
+    real y2 = y * y;
+    return y * (y2 * y2 * y2);
 }
 
 // value of series s at time t since the batch start (the host gives each series' straight line
@@ -199,7 +220,7 @@ inline real a9_face(real etaL, real etaR, real zL, real zR, real q, real qa, rea
     real hc = a9_min(hf, p.h_max);
     real S = (etaR - etaL) / p.dx;
     real Q = p.fric2d != 0u ? sqrt(q * q + qp * qp) : fabs(q);
-    real denom = RL(1.0) + p.g * dt * nf2 * Q / a9_pow73(hc);
+    real denom = RL(1.0) + p.g * dt * nf2 * Q * a9_inv73(hc);
     real press = p.g * hc * dt * S;
     real th = p.theta;
     real qw = th * q + (RL(1.0) - th) * RL(0.5) * (qa + qb);
@@ -235,7 +256,7 @@ inline real a9_edge(uint kind, real level, real hcell, real zc, real eta_in, rea
     real hc = a9_min(hf, p.h_max);
     real So = (etac - eg) / p.dx;       // outward surface fall over one cell
     real Q = p.fric2d != 0u ? sqrt(qprev * qprev + qp * qp) : fabs(qprev);
-    real qn = (qprev + p.g * hc * dt * So) / (RL(1.0) + p.g * dt * n2c * Q / a9_pow73(hc));
+    real qn = (qprev + p.g * hc * dt * So) / (RL(1.0) + p.g * dt * n2c * Q * a9_inv73(hc));
     if (qn < RL(0.0) && (kind == A9_FREE || level < zc)) {
         qn = RL(0.0);                   // FREE: out only; a level under the bed only drains
     }
@@ -244,6 +265,15 @@ inline real a9_edge(uint kind, real level, real hcell, real zc, real eta_in, rea
 
 inline bool a9_stepping(device real* st, constant Params& p) {
     return p.mode == 0u && st[S_DT] > RL(0.0);
+}
+
+inline uint a9_tcols(constant Params& p) { return (p.nx >> A9_TSH) + 1u; }
+inline uint a9_trows(constant Params& p) { return (p.ny >> A9_TSH) + 1u; }
+
+// whether this step runs the tile holding cell (or face) r, c
+inline bool a9_run(device uint* tile, uint r, uint c, constant Params& p) {
+    uint nc = a9_tcols(p);
+    return tile[a9_trows(p) * nc + (r >> A9_TSH) * nc + (c >> A9_TSH)] != 0u;
 }
 
 // -- the step ----------------------------------------------------------------------------------
@@ -296,6 +326,31 @@ kernel void k_begin(A9_ARGS) {
     st[S_RDEPTH] = rd;
 }
 
+// one thread per tile of the window's faces: run it this step? (the dry-tile skip, above)
+kernel void k_tiles(A9_ARGS) {
+    if (!a9_stepping(st, p)) {
+        return;
+    }
+    const uint tr = (p.r0 >> A9_TSH) + gid.y, tc = (p.c0 >> A9_TSH) + gid.x;
+    if (tr > ((p.r0 + p.wr) >> A9_TSH) || tc > ((p.c0 + p.wc) >> A9_TSH)) {
+        return;
+    }
+    const uint nr = a9_trows(p), nc = a9_tcols(p);
+    uint run = p.rain != 0u ? 1u : 0u;
+    const uint need = ust[U_NSTEP];        // wet in state need - 1 or need (stamps are index + 1)
+    const uint ra = tr > 0u ? tr - 1u : 0u, rb = tr + 1u < nr ? tr + 1u : tr;
+    const uint ca = tc > 0u ? tc - 1u : 0u, cb = tc + 1u < nc ? tc + 1u : tc;
+    for (uint y = ra; y <= rb && run == 0u; ++y) {
+        for (uint x = ca; x <= cb; ++x) {
+            if (tile[y * nc + x] >= need) {
+                run = 1u;
+                break;
+            }
+        }
+    }
+    tile[nr * nc + tr * nc + tc] = run;
+}
+
 kernel void k_faces(A9_ARGS) {
     if (!a9_stepping(st, p)) {
         return;
@@ -305,6 +360,9 @@ kernel void k_faces(A9_ARGS) {
     }
     const uint nx = p.nx, ny = p.ny;
     const uint r = p.r0 + gid.y, c = p.c0 + gid.x;
+    if (!a9_run(tile, r, c, p)) {
+        return;                          // every face here is 0 and stays 0 (dry-tile skip)
+    }
     const real dt = st[S_DT];
     // x face west of cell (r, c)
     if (gid.y < p.wr) {
@@ -393,6 +451,9 @@ kernel void k_scale(A9_ARGS) {
     }
     const uint nx = p.nx;
     const uint r = p.r0 + gid.y, c = p.c0 + gid.x;
+    if (!a9_run(tile, r, c, p)) {
+        return;
+    }
     const uint C = r * nx + c;
     real f = RL(1.0);
     if (ok[C] != 0) {
@@ -415,10 +476,11 @@ kernel void k_limit(A9_ARGS) {
         return;
     }
     const uint nx = p.nx, ny = p.ny;
-    const bool in_win = gid.x <= p.wc && gid.y <= p.wr;
     const uint r = p.r0 + gid.y, c = p.c0 + gid.x;
+    const bool in_win = gid.x <= p.wc && gid.y <= p.wr;
+    const bool go = in_win && a9_run(tile, r, c, p);
     real ein = RL(0.0), eout = RL(0.0);     // edge rates (m3/s) through this thread's faces
-    if (in_win && gid.y < p.wr) {
+    if (go && gid.y < p.wr) {
         uint f = r * (nx + 1u) + c;
         real q = qxn[f];
         if (c == 0u) {
@@ -440,7 +502,7 @@ kernel void k_limit(A9_ARGS) {
         }
         qx[f] = q;
     }
-    if (in_win && gid.x < p.wc) {
+    if (go && gid.x < p.wc) {
         uint f = r * nx + c;
         real q = qyn[f];
         if (r == 0u) {
@@ -463,8 +525,10 @@ kernel void k_limit(A9_ARGS) {
         qy[f] = q;
     }
 #if defined(A9_ROWS)
-    if (in_win) {
+    if (ein != RL(0.0)) {                // only edge faces carry a total: no store elsewhere
         rows[gid.y * A9_RW + R_EIN] += ein;
+    }
+    if (eout != RL(0.0)) {
         rows[gid.y * A9_RW + R_EOUT] += eout;
     }
 #else
@@ -492,7 +556,7 @@ kernel void k_cont(A9_ARGS) {
     const uint nx = p.nx;
     const uint r = p.r0 + gid.y, c = p.c0 + gid.x;
     const uint C = r * nx + c;
-    if (ok[C] != 0) {
+    if (ok[C] != 0 && a9_run(tile, r, c, p)) {
         uint xw = r * (nx + 1u) + c;
         real div = ((qx[xw + 1u] - qx[xw]) + qy[C + nx]) - qy[C];
         // no clamp yet: the limiter let the cell pass on this step's inflow and rain, which
@@ -537,7 +601,7 @@ kernel void k_post(A9_ARGS) {
         return;
     }
     real clip = RL(0.0);
-    if (gid.x < p.wc && gid.y < p.wr) {
+    if (gid.x < p.wc && gid.y < p.wr && a9_run(tile, p.r0 + gid.y, p.c0 + gid.x, p)) {
         const uint C = (p.r0 + gid.y) * p.nx + p.c0 + gid.x;
         if (ok[C] != 0) {
             real hn = h[C] + st[S_RDEPTH];
@@ -549,7 +613,7 @@ kernel void k_post(A9_ARGS) {
         }
     }
 #if defined(A9_ROWS)
-    if (gid.x < p.wc && gid.y < p.wr) {
+    if (clip != RL(0.0)) {
         rows[gid.y * A9_RW + R_CLIP] += clip;
     }
 #else
@@ -593,7 +657,8 @@ kernel void k_obs(A9_ARGS) {
     }
     const uint nx = p.nx, ny = p.ny;
     real s = RL(0.0);
-    if (gid.x < p.wc && gid.y < p.wr) {
+    if (gid.x < p.wc && gid.y < p.wr &&
+        (p.mode != 0u || a9_run(tile, p.r0 + gid.y, p.c0 + gid.x, p))) {
         const uint r = p.r0 + gid.y, c = p.c0 + gid.x;
         const uint C = r * nx + c;
         if (ok[C] != 0) {
@@ -639,6 +704,13 @@ kernel void k_obs(A9_ARGS) {
                     emax[C] = etac;
                 }
                 s = sqrt(p.g * hc) + a9_max(ux, uy);
+                // stamp the tile wet in the state seen here: index ust[U_NSTEP] + 1 after a
+                // step, ust[U_NSTEP] at the t = 0 sample; stamps are index + 1
+                uint stamp = ust[U_NSTEP] + (p.mode == 0u ? 2u : 1u);
+                uint t = (r >> A9_TSH) * a9_tcols(p) + (c >> A9_TSH);
+                if (tile[t] < stamp) {
+                    tile[t] = stamp;     // every writer of this step writes the same stamp
+                }
             }
         }
     }
@@ -691,6 +763,7 @@ kernel void k_end(A9_ARGS) {
         return;
     }
     st[S_SMAX] = smax;
+    ust[U_NSTEP] = ust[U_NSTEP] + 1u;
     st[S_T] = st[S_T] + dt;
     st[S_STEPS] = st[S_STEPS] + RL(1.0);
     st[S_MINDT] = st[S_STEPS] > RL(1.0) ? a9_min(st[S_MINDT], dt) : dt;

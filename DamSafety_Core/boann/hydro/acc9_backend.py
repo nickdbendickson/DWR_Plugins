@@ -24,7 +24,7 @@ KERNEL_SOURCE = os.path.join(HERE, "kernels_acc9.metal")
 CPU_SOURCE = os.path.join(HERE, "cpu_kernels_acc9.cpp")
 CPU32_SOURCE = os.path.join(HERE, "cpu_kernels_acc9_f32.cpp")
 
-KERNELS = ("k_begin", "k_faces", "k_scale", "k_limit", "k_cont", "k_src", "k_post", "k_lvl",
+KERNELS = ("k_begin", "k_tiles", "k_faces", "k_scale", "k_limit", "k_cont", "k_src", "k_post", "k_lvl",
            "k_obs", "k_end")
 
 # words of st (kernels_acc9.metal S_*)
@@ -32,8 +32,11 @@ S_T, S_DT, S_TMID, S_SMAX, S_DONE, S_LAST, S_RDEPTH = 0, 1, 2, 3, 4, 5, 6
 S_VIN, S_VOUT, S_CLIP, S_RAIN, S_STEPS, S_MINDT, S_LASTDT = 7, 8, 9, 10, 11, 12, 13
 S_QIN, S_QOUT, S_QSRC = 14, 15, 16
 S_WORDS = 24
+U_NSTEP = 4                  # ust word: steps taken + 2 (the dry-tile skip's state index)
 U_WORDS = 8
-RW = 4                       # row accumulator words (A9_RW)
+TSH = 3                      # tiles of 2**TSH cells a side (A9_TSH)
+TILE_ALWAYS = 0xFFFFFFFF     # a tile stamp that keeps the tile running every step
+RW = 8                       # row accumulator words (A9_RW)
 
 CLOSED, FREE, LEVEL = 0, 1, 2          # edge kinds (A9_CLOSED / A9_FREE / A9_LEVEL)
 QVAR, PLEVEL = 0, 1                    # point kinds
@@ -55,7 +58,7 @@ Params32 = _params_cls(ctypes.c_float)
 
 
 def layout(ny, nx, n_src, n_series, real):
-    """[(name, dtype, count)] in the order of kernels_acc9.metal's buffer indices 0..24."""
+    """[(name, dtype, count)] in the order of kernels_acc9.metal's buffer indices 0..25."""
     cells = ny * nx
     xf, yf = ny * (nx + 1), (ny + 1) * nx
     f, u = real, np.uint32
@@ -66,7 +69,12 @@ def layout(ny, nx, n_src, n_series, real):
             ("s_cell", u, n_src), ("s_kind", u, n_src), ("s_ser", u, n_src),
             ("ser_ab", f, 2 * n_series), ("ekind", u, 2 * (nx + ny)),
             ("eser", u, 2 * (nx + ny)), ("st", f, S_WORDS), ("ust", u, U_WORDS),
-            ("rows", f, (ny + 1) * RW)]
+            ("rows", f, (ny + 1) * RW), ("tile", u, 2 * n_tiles(ny, nx))]
+
+
+def n_tiles(ny, nx):
+    """Tiles of the dry-tile skip: they cover every face, row ny and column nx included."""
+    return ((ny >> TSH) + 1) * ((nx >> TSH) + 1)
 
 
 def _plan(p):
@@ -75,7 +83,9 @@ def _plan(p):
     cells = (p.wc, p.wr, 1)
     if p.mode != 0:
         return [("k_obs", cells), ("k_end", one)]
-    out = [("k_begin", one), ("k_faces", faces), ("k_scale", cells), ("k_limit", faces),
+    tiles = (((p.c0 + p.wc) >> TSH) - (p.c0 >> TSH) + 1,
+             ((p.r0 + p.wr) >> TSH) - (p.r0 >> TSH) + 1, 1)
+    out = [("k_begin", one), ("k_tiles", tiles), ("k_faces", faces), ("k_scale", cells), ("k_limit", faces),
            ("k_cont", cells), ("k_src", one), ("k_post", cells), ("k_lvl", one),
            ("k_obs", cells), ("k_end", one)]
     return out

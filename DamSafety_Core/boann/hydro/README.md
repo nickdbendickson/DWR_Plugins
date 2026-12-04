@@ -306,8 +306,17 @@ decks. `python3 boann.py run DECK.par --solver acc9 [--backend cpu|metal|opencl]
   writes the line only for theta < 1); cfl defaults to 0.7 and is capped there. `advection` and
   `sourcecfl` are not part of this engine (noted in the log).
 - **Window.** Each batch runs on the box of wet cells (plus sources and level edges) grown by the
-  batch's step count; it only grows. Rain runs the whole grid. There is no dry skip inside the
-  window yet, so `acc9` is slower than `acc` on a large mostly dry grid.
+  batch's step count; it only grows. Rain runs the whole grid.
+- **Dry-tile skip** (every backend). The grid is cut into 8 x 8 tiles; `k_obs` stamps a tile
+  when one of its cells is wet, and a step runs only the tiles whose 3 x 3 block was wet in the
+  step's starting state or the one before it (`k_tiles`). A face carries water only when the cell
+  on its higher side is wet, so a skipped tile's faces are the 0 a full step would write: the
+  result is the same bit for bit with the skip off (`DAMSAFETY_ACC9_SKIP=0`; tested). Tiles with
+  a point source or a level edge always run; rain runs every tile. The CPU build leaves skipped
+  tiles out of the loop entirely, hands rows to cores a few at a time, and stores a row total
+  only where it is not 0. The friction power h^(-7/3) is a division-free Newton inverse cube
+  root. DWR-2801 30 m 24 h on 4 cloud cores: 81 s before, 37 s now (Boann 8.4 `acc` 27 s; acc9
+  takes 17 % more steps because its time step counts the flow speed).
 - **Checked** (`DamSafety_Runner/tests/test_boann_acc9.py`, and black-box DWR-2801 30 m 24 h
   against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
   the same at cfl 0.5 and 0.7).

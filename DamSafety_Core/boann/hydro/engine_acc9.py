@@ -31,7 +31,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial, clean-room 9.0 engine)"
-VERSION = "9.0.0-dev1"
+VERSION = "9.0.0-dev2"
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -251,6 +251,16 @@ class Engine:
         a["ekind"][:] = ekind
         a["eser"][:] = eser
         self.always = _always_cells(d, s_cell, ekind)
+        # dry-tile skip (kernels_acc9.metal): the step counter starts at 2 so a never-wet tile's
+        # stamp 0 is always old; tiles with a point source or a level edge run every step, and
+        # DAMSAFETY_ACC9_SKIP=0 runs every tile (same result, slower)
+        a["ust"][ab.U_NSTEP] = 2
+        ntc = (d.nx >> ab.TSH) + 1
+        if os.environ.get("DAMSAFETY_ACC9_SKIP", "1").strip() == "0":
+            a["tile"][:ab.n_tiles(d.ny, d.nx)] = ab.TILE_ALWAYS
+        else:
+            ar, ac = self.always
+            a["tile"][(ar >> ab.TSH) * ntc + (ac >> ab.TSH)] = ab.TILE_ALWAYS
         self.p = backend.params()
         p = self.p
         p.nx, p.ny = d.nx, d.ny

@@ -266,6 +266,35 @@ def boann9_acc_cpu_threads_bit_identical():
         c.close()
 
 
+def boann9_acc_dry_tile_skip_changes_nothing():
+    """The dry-tile skip (kernels_acc9.metal) is speed only: with it off (DAMSAFETY_ACC9_SKIP=0)
+    both CPU builds give the same bits. A wide dry valley, so most tiles start skipped."""
+    z = _valley(ny=40, nx=120)
+    c = Case(z, bci="P 15 205 QVAR breach\nE 0 999 FREE\n", bdy=BREACH_BDY)
+    was = os.environ.get("DAMSAFETY_ACC9_SKIP")
+    try:
+        for be in ("cpu", "cpu32"):
+            outs = []
+            for flag in ("1", "0"):
+                os.environ["DAMSAFETY_ACC9_SKIP"] = flag
+                res = "{}{}".format(be, flag)
+                c.run(be, res=res)
+                outs.append([c.out(e, res=res) for e in (".max", ".maxVc", ".inittm", ".mxe")])
+                with open(os.path.join(c.d, res, "run.mass")) as f:
+                    outs[-1].append(f.read())
+            for a, b in zip(*outs):
+                if isinstance(a, str):
+                    assert a == b, be
+                else:
+                    assert np.array_equal(np.nan_to_num(a), np.nan_to_num(b)), be
+    finally:
+        if was is None:
+            os.environ.pop("DAMSAFETY_ACC9_SKIP", None)
+        else:
+            os.environ["DAMSAFETY_ACC9_SKIP"] = was
+        c.close()
+
+
 def _gpu_vs_cpu(backend):
     z = _valley()
     c = Case(z, bci="P 15 155 QVAR breach\nE 0 999 FREE\n", bdy=BREACH_BDY)
@@ -315,6 +344,7 @@ if __name__ == "__main__":
                boann9_acc_manning_normal_depth, boann9_acc_level_edge_fills_and_drains,
                boann9_acc_breach_in_terrain_writes_bed_and_pool,
                boann9_acc_gauges_measure_the_8x_faces, boann9_acc_cpu_threads_bit_identical,
+               boann9_acc_dry_tile_skip_changes_nothing,
                boann9_acc_float32_cpu_build_matches_float64, boann9_acc_opencl_matches_float64,
                boann9_acc_metal_matches_float64):
         try:
