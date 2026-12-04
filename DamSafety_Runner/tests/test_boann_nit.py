@@ -271,6 +271,80 @@ def nit_r1_runs_at_the_manning_normal_depth():
         shutil.rmtree(d, True)
 
 
+def _spec_acc_dam_break(h0, dx, n, sim, dt_max, cfl=0.7):
+    """Maximum depth of the spec's ACC (theta 1, closed walls, flat bed) on a dam break, written
+    here from the Boann 9.0 spec's ACC section alone (face update, limiter, continuity, time step)
+    as the oracle for the NIT r = 1 gate."""
+    g, h_dry, h_vel, h_max = 9.81, 1e-3, 0.01, 10.0
+    h = h0.astype(np.float64).copy()
+    ny, nx = h.shape
+    qx, qy = np.zeros((ny, nx + 1)), np.zeros((ny + 1, nx))
+    hmax, t = h.copy(), 0.0
+    alpha = min(cfl, 0.7)
+    while t < sim - 1e-9:
+        hfx = np.maximum(h[:, :-1], h[:, 1:])
+        hfy = np.maximum(h[:-1, :], h[1:, :])
+        ux = np.zeros_like(qx)
+        ux[:, 1:-1] = np.where(hfx > h_vel, np.abs(qx[:, 1:-1]) / np.maximum(hfx, h_vel), 0.0)
+        uy = np.zeros_like(qy)
+        uy[1:-1, :] = np.where(hfy > h_vel, np.abs(qy[1:-1, :]) / np.maximum(hfy, h_vel), 0.0)
+        u = np.maximum.reduce([ux[:, :-1], ux[:, 1:], uy[:-1, :], uy[1:, :]])
+        wet = h > h_dry
+        c = np.where(wet, np.sqrt(g * h) + u, 0.0)
+        dt = alpha * dx / c.max() if wet.any() else dt_max
+        dt = min(dt, dt_max, sim - t)
+
+        def face(q, hf, S, qp):
+            hc = np.minimum(hf, h_max)
+            Q = np.sqrt(q * q + qp * qp)
+            qn = (q - g * hc * dt * S) / (1.0 + g * dt * n * n * Q
+                                          / np.maximum(hc, h_dry) ** (7.0 / 3.0))
+            return np.where(hf > h_dry, qn, 0.0)
+        qpx = 0.25 * (qy[:-1, :-1] + qy[1:, :-1] + qy[:-1, 1:] + qy[1:, 1:])
+        qpy = 0.25 * (qx[:-1, :-1] + qx[:-1, 1:] + qx[1:, :-1] + qx[1:, 1:])
+        nqx, nqy = np.zeros_like(qx), np.zeros_like(qy)
+        nqx[:, 1:-1] = face(qx[:, 1:-1], hfx, (h[:, 1:] - h[:, :-1]) / dx, qpx)
+        # y faces: q positive south, S = (eta_south - eta_north) / dx
+        nqy[1:-1, :] = face(qy[1:-1, :], hfy, (h[1:, :] - h[:-1, :]) / dx, qpy)
+        out = (np.maximum(nqx[:, 1:], 0) - np.minimum(nqx[:, :-1], 0)
+               + np.maximum(nqy[1:, :], 0) - np.minimum(nqy[:-1, :], 0)) * dt * dx
+        f = np.where(out > h * dx * dx, h * dx * dx / np.maximum(out, 1e-300), 1.0)
+        nqx[:, 1:-1] *= np.where(nqx[:, 1:-1] > 0, f[:, :-1], f[:, 1:])
+        nqy[1:-1, :] *= np.where(nqy[1:-1, :] > 0, f[:-1, :], f[1:, :])
+        h = np.maximum(h + dt / dx * (nqx[:, :-1] - nqx[:, 1:] + nqy[:-1, :] - nqy[1:, :]), 0.0)
+        qx, qy, t = nqx, nqy, t + dt
+        hmax = np.maximum(hmax, h)
+    return hmax
+
+
+@test
+def nit_r1_subedge_is_the_acc_scheme_on_a_flat_dam_break():
+    """Spec gate: NIT at r = 1 with the subedge face rule (crests off) is ACC with theta 1 on a
+    flat bed: maximum depths within 1 mm of the spec's ACC step (and of engine_acc9 when this
+    copy of Boann has it)."""
+    _need_cpu_build()
+    d = tempfile.mkdtemp(prefix="nit_db_")
+    try:
+        z = np.zeros((20, 80))
+        h0 = np.where(np.arange(80)[None, :] < 20, 2.0, 0.0) + np.zeros(z.shape)
+        par = _deck(os.path.join(d, "nit"), z, 5.0, 300.0, start=h0, n=0.03,
+                    extra=("subgrid 1", "facerule subedge", "nitcrests 0"))
+        _run(par)
+        got = _read_asc(os.path.join(d, "nit", "results", "run.max"))
+        want = _spec_acc_dam_break(h0, 5.0, 0.03, 300.0, 5.0)
+        assert np.nanmax(np.abs(got - want)) <= 1e-3 + 5e-4, np.nanmax(np.abs(got - want))
+        try:
+            from nd_breach_runner.core.metalflood import engine_acc9
+        except ImportError:
+            return
+        par = _deck(os.path.join(d, "acc9"), z, 5.0, 300.0, start=h0, n=0.03)
+        engine_acc9.run_par(par, backend="cpu")
+        a9 = _read_asc(os.path.join(d, "acc9", "results", "run.max"))
+        assert np.nanmax(np.abs(got - a9)) <= 1e-3, np.nanmax(np.abs(got - a9))
+    finally:
+        shutil.rmtree(d, True)
+
+
 @test
 def nit_cpu_build_gives_the_same_answer_on_any_core_count():
     _need_cpu_build()

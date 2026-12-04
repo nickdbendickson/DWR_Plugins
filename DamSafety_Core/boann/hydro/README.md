@@ -353,7 +353,16 @@ observed breach; model minus surveyed at the 8 marks below the dam (feet):
 | NIT with sinuosity on | +1.84 | 1.93 | +3.82 |
 | NIT, crests and sinuosity off, `subedge` | +1.18 | 1.26 | +2.89 |
 
-At n 0.05 (the CI gate's case) NIT scores +0.56 mean, 0.86 mean size (old: +0.76, 0.94). The
+At n 0.05 (the CI gate's case) NIT scores +0.56 mean, 0.86 mean size (old: +0.76, 0.94).
+
+DWR-2801 (Absaraka) 30 m deck, 12 h, against Boann FV1 on the same 30 m deck (CSI at 0.1 ft /
+1 ft, median arrival difference): plain ACC 0.742 / 0.865, +21 min; old sub-grid local inertial
+r = 4 0.657 / 0.731, -52 min; NIT r = 4 0.611 / 0.718, +7 min; NIT `subedge` 0.689 / 0.776,
+-69 min. NIT wets less than FV1 at 30 m (1,904 vs 2,472 ha) where the old engine wet more
+(2,653). FV1 at 30 m over-wets this plain about twice against FV1 at 10 m (Segais, 2026-12-04),
+so the 10 m reference is the one to judge by; it has not been run for NIT yet.
+
+The
 spec gates are tests in `DamSafety_Runner/tests/test_boann_nit.py`: lake at rest with every edge
 kind, closed-box mass, FREE / HFIX / HVAR / inflow / rain balance, breach cell depth at cfl 0.5 vs
 0.7, Manning normal depth at r = 1, kernel = reference, 1 vs 4 cores bit for bit, float32 within

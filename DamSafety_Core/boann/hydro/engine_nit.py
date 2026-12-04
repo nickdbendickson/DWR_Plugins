@@ -529,8 +529,13 @@ def _run(d, bk, progress, cancel, say):
                     d.valid, m.fine_depth(m.eta()), NODATA), xll, yll, dxf)
                 snap_k += 1
                 next_snap = snap_k * saveint if snap_k * saveint <= sim + 1e-9 else None
-            t_event = min(sim, next_mass, next_snap if next_snap is not None else sim)
-            want = int(math.ceil((t_event - t) / max(mean_dt, 1e-6))) + 1
+            # the step is cut only at a snapshot and at sim_time (and, inside the kernel, at
+            # series knots): spec "Time step". The .mass / .discharge rows are written at the
+            # first step end at or after each massint, so they do not shorten a step.
+            t_event = min(sim, next_snap if next_snap is not None else sim)
+            # aim short (80 % of the way at the larger of the last and the mean step) and top
+            # up, so the row lands on the first step end past massint
+            want = int(0.8 * (min(t_event, next_mass) - t) / max(mean_dt, st["last_dt"], 1e-6))
             n = max(1, min(BATCH_STEPS, want))
             out = m.batch(t, t_event, n)
             st["batches"] += 1
@@ -555,7 +560,8 @@ def _run(d, bk, progress, cancel, say):
                 write_mass(t)
                 if dis_f:
                     dis_f.write(gauge_row(t))
-                next_mass += massint
+                while next_mass <= t + 1e-6:
+                    next_mass += massint
             now = time.time()
             if progress and now - last_prog > 2.0:
                 progress(t, sim)
