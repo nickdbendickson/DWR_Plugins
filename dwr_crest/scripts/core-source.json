@@ -1,0 +1,9 @@
+{
+  "role": "downstream",
+  "remote": {
+    "repo": "nickdbendickson/damit",
+    "ref": "main",
+    "path": "damit_crest/scripts/core-manifest.json"
+  },
+  "note": "damit is the canonical source of the shared crest engine core. scripts/check-engine-source.mjs fetches the manifest above (damit is public, so no token) and fails if this repo's core-manifest.json has drifted from it."
+}
