@@ -645,15 +645,14 @@ def _check_solver(st, model_dir, log=None):
         if str(getattr(st, "sgc_start", "auto")) not in sgcmod.START_MODES:
             raise brmod.BreachInputError("Sub-grid channel start must be auto, empty or full.")
         if lfmod.is_inprocess(st.lisflood_exe):
-            # Boann's sub-grid-channel engine (gpu-sgc) runs the channels natively - there is no
-            # LISFLOOD-FP binary in the loop, so there is no arrival-depth patch to check. The
-            # built-in engine and the other in-process engines (ACC / FV / DG2) have no channel
-            # model, so sub-grid channels with them is a configuration error, not a binary to test.
-            if not lfmod.is_gpu_sgc(st.lisflood_exe):
-                raise brmod.BreachInputError(
-                    "Sub-grid channels need LISFLOOD-FP or the Boann sub-grid-channel engine "
-                    "(gpu-sgc); {} has no channel model. Choose one of those or turn sub-grid "
-                    "channels off.".format(lfmod.engine_name(st.lisflood_exe)))
+            # The built-in engine and Boann's in-process engines have no channel model (3.128.0:
+            # Boann's sub-grid-channel engine, gpu-sgc, is retired), so sub-grid channels with
+            # them is a configuration error, not a binary to test.
+            raise brmod.BreachInputError(
+                "Sub-grid channels need LISFLOOD-FP; {} has no channel model (Boann's sub-grid "
+                "channels engine was retired in Runner 3.128.0). Choose LISFLOOD-FP, or turn "
+                "sub-grid channels off and use Boann sub-grid local inertial.".format(
+                    lfmod.engine_name(st.lisflood_exe)))
         else:
             key = (os.path.abspath(str(st.lisflood_exe or "")), "sgc")
             chk = _SOLVER_CHECKED.get(key)
@@ -4810,9 +4809,6 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                               if _builtin_run else
                               "Boann (ACC scheme on the GPU; NOT LISFLOOD-FP)"
                               if lfmod.is_gpu(st.lisflood_exe) else
-                              "Boann, sub-grid channels (ACC + LISFLOOD-FP sub-grid channels; "
-                              "NOT LISFLOOD-FP)"
-                              if lfmod.is_gpu_sgc(st.lisflood_exe) else
                               "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells; "
                               "NOT LISFLOOD-FP)"
                               if lfmod.is_gpu_subfv(st.lisflood_exe) else

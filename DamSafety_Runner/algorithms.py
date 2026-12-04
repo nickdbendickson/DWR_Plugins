@@ -84,7 +84,9 @@ FLOOD_ENGINES_TEXT = [
     "Boann, shock-capturing (HLLC; sharp dam-break fronts and jumps)",
     "Advanced: Boann, shock-capturing 2nd order (MUSCL + SSP-RK2)",
     "Advanced: Boann, discontinuous Galerkin 2nd order (RKDG2)",
-    "Boann, sub-grid channels (narrow rivers the grid cannot resolve)",
+    # 3.128.0: index 5 (gpu-sgc) is retired but keeps its slot so later indices do not move;
+    # choosing it stops with lisflood.SGC_RETIRED_MSG
+    "Retired: Boann, sub-grid channels (use sub-grid local inertial instead)",
     "Advanced: Boann, sub-grid finite volume (coarse grid; research, can over-pond narrow channels)",
     "Recommended (auto): picks for this computer",
     # 3.79.0, appended (indices 0-7 unchanged)
@@ -1205,25 +1207,32 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                 parameters.get("FLOOD_ENGINE") not in (None, ""):
             _eng = FLOOD_ENGINES[self.parameterAsEnum(parameters, "FLOOD_ENGINE", context)]
             # Delegate to resolve_exe so every Boann engine the dropdown offers (gpu / gpu-fv /
-            # gpu-fv2 / gpu-dg2 / gpu-sgc) maps from one list. Inlining the branches here is what
-            # left gpu-sgc unreachable from the dropdown when #446 added it (Runner 3.38.0).
+            # gpu-fv2 / gpu-dg2 / gpu-subfv / gpu-subli) maps from one list. Inlining the branches
+            # here once left an engine unreachable from the dropdown (Runner 3.38.0). 3.128.0: the
+            # retired gpu-sgc slot raises ModelError, shown as a Processing error.
             if _eng == "auto":
                 _lf = exe if exe and os.path.isfile(exe) else nd_data.detect_lisflood()
                 return lfmod.choose_auto(_lf, _cell)[0]
             if _eng != "lisflood":
-                return lfmod.resolve_exe(_eng)
+                try:
+                    return lfmod.resolve_exe(_eng)
+                except ModelError as e:
+                    raise QgsProcessingException(str(e))
         # Opt in to the built-in screening engine ONLY by an explicit act: the word "builtin" in
         # the field, or the provider flag. It is never selected just because the field is empty,
         # so the numpy approximation can never silently stand in for LISFLOOD-FP (M5 safety).
         # 3.22.0: an engine named by word in the executable field (builtin, or a Boann engine:
-        # gpu / gpu-fv / gpu-fv2 / gpu-dg2 / gpu-sgc). resolve_exe owns the one word->engine list,
-        # so a new engine never has to be added here too. An empty field stays empty (resolve_exe
+        # gpu / gpu-fv / gpu-fv2 / gpu-dg2 / gpu-subfv / gpu-subli). resolve_exe owns the one
+        # word->engine list, so a new engine never has to be added here too. An empty field stays empty (resolve_exe
         # returns it unchanged), so the built-in numpy approximation is never silently selected
         # (M5 safety) and a real path falls through to the file check below.
         if exe and lfmod.is_auto_word(exe):
             return lfmod.choose_auto(nd_data.detect_lisflood(), _cell)[0]
         if exe:
-            _resolved = lfmod.resolve_exe(exe)
+            try:
+                _resolved = lfmod.resolve_exe(exe)
+            except ModelError as e:                 # 3.128.0: the retired gpu-sgc engine
+                raise QgsProcessingException(str(e))
             if _resolved != str(exe).strip():
                 return _resolved
         if not exe or not os.path.isfile(exe):

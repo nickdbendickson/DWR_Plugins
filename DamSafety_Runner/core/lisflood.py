@@ -184,8 +184,8 @@ def acc_default_cfl(exe):
 
 def is_acc_family(exe, solver=None):
     """3.114.0: True for the runs whose Courant number defaults to ACC_CFL: Boann ACC, Boann
-    sub-grid channels (SGC), Boann sub-grid local inertial, and LISFLOOD-FP's own exe on its ACC
-    solver (with or without its sub-grid channels). False for the built-in engine (its own fixed
+    sub-grid local inertial, and LISFLOOD-FP's own exe on its ACC solver (with or without its
+    sub-grid channels). False for the built-in engine (its own fixed
     step), Boann's shock-capturing engines (FV1, FV2, DG2, sub-grid FV: their kernels cap the CFL
     lower) and LISFLOOD-FP's FV2 / MWDG2 solvers."""
     if not exe or is_builtin(exe):
@@ -193,7 +193,7 @@ def is_acc_family(exe, solver=None):
     if (solver or SOLVER_ACC) != SOLVER_ACC:
         return False
     if is_gpu_any(exe):
-        return is_gpu(exe) or is_gpu_sgc(exe) or is_gpu_subli(exe)
+        return is_gpu(exe) or is_gpu_subli(exe)
     return True
 
 
@@ -545,14 +545,18 @@ GPU_FV2_WORDS = ("gpu-fv2", "metal-fv2", "fv2", "muscl", "shock2", "gpu shock 2"
 GPU_DG2_EXE = os.path.join(BOANN_DIR, "engine_dg2.py")
 GPU_DG2_WORDS = ("gpu-dg2", "metal-dg2", "dg2", "rkdg2", "galerkin", "gpu dg2",
                  "discontinuous galerkin")
-# 3.36.0: Boann's sub-grid-channel solver (core/metalflood/engine_sgc): the ACC local-inertial
-# scheme WITH LISFLOOD-FP's sub-grid channels (Neal et al. 2012) - a rectangular channel narrower
-# than the cell and below the DEM conveys and stores a flood the grid cannot resolve, from the same
-# SGCwidth/SGCbank/SGCbed rasters LISFLOOD-FP reads (or built from the DEM). ACC-family, not
-# shock-capturing. Chosen only by name, never as a fallback.
-GPU_SGC_EXE = os.path.join(BOANN_DIR, "engine_sgc.py")
+# 3.36.0-3.127.0: Boann had a sub-grid-channel solver (gpu-sgc). 3.128.0 (Boann 8.5.0) retires it
+# (step 4 of the Boann 9.0 clean-engine plan). Its words and its old engine file stay known so a
+# saved setting, script or older manifest gets SGC_RETIRED_MSG instead of being read as a path.
+# LISFLOOD-FP's own sub-grid channels (the SGC tick box, run by LISFLOOD-FP) are not affected.
 GPU_SGC_WORDS = ("gpu-sgc", "metal-sgc", "sgc", "boann-sgc", "gpu sgc", "subgrid channels",
                  "sub-grid channels")
+SGC_RETIRED_MSG = (
+    "Boann's sub-grid channels engine (gpu-sgc) was retired in Runner 3.128.0 (Boann 8.5.0). "
+    "Choose \"Boann, sub-grid local inertial\" (gpu-subli), which keeps a coarse cell's fine "
+    "terrain, or a full-resolution Boann engine on a cell fine enough to resolve the channel. "
+    "LISFLOOD-FP's own sub-grid channels (the Sub-grid river channels tick box with LISFLOOD-FP "
+    "as the engine) still run.")
 # 3.42.0: Boann's sub-grid finite-volume solver (core/metalflood/engine_subfv): the HLLC
 # shock-capturing scheme run on a COARSE grid whose cells each keep their r x r fine (LiDAR)
 # sub-cells as stage tables (Devi & Kuiry 2024), so a coarse run conveys and stores the channel a
@@ -700,10 +704,6 @@ def is_gpu_dg2(exe):
     return bool(exe) and os.path.abspath(str(exe)) == GPU_DG2_EXE
 
 
-def is_gpu_sgc(exe):
-    return bool(exe) and os.path.abspath(str(exe)) == GPU_SGC_EXE
-
-
 def is_gpu_subfv(exe):
     return bool(exe) and os.path.abspath(str(exe)) == GPU_SUBFV_EXE
 
@@ -725,9 +725,9 @@ def is_gpu_shock(exe):
 
 
 def is_gpu_any(exe):
-    """Any GPU engine: the ACC scheme, the sub-grid-channel ACC scheme, the sub-grid local-inertial
-    scheme, or any shock-capturing scheme (FV1, FV2, DG2 or sub-grid FV)."""
-    return (is_gpu(exe) or is_gpu_sgc(exe) or is_gpu_fv(exe) or is_gpu_fv2(exe)
+    """Any GPU engine: the ACC scheme, the sub-grid local-inertial scheme, or any shock-capturing
+    scheme (FV1, FV2, DG2 or sub-grid FV)."""
+    return (is_gpu(exe) or is_gpu_fv(exe) or is_gpu_fv2(exe)
             or is_gpu_dg2(exe) or is_gpu_subfv(exe) or is_gpu_subli(exe))
 
 
@@ -739,7 +739,7 @@ def boann_info(exe):
         return None
     from .metalflood.version import BOANN_VERSION
     from .metalflood import cli as _cli
-    key = ("dg2" if is_gpu_dg2(exe) else "sgc" if is_gpu_sgc(exe) else
+    key = ("dg2" if is_gpu_dg2(exe) else
            "subfv" if is_gpu_subfv(exe) else "subli" if is_gpu_subli(exe) else
            "fv2" if is_gpu_fv2(exe) else
            "fv" if is_gpu_fv(exe) else "acc")
@@ -783,16 +783,26 @@ def _legacy_boann(v):
     if not norm.endswith("core/metalflood/" + base):
         return None
     new = os.path.join(BOANN_DIR, base)
-    return new if new in (GPU_EXE, GPU_FV_EXE, GPU_FV2_EXE, GPU_DG2_EXE, GPU_SGC_EXE,
+    return new if new in (GPU_EXE, GPU_FV_EXE, GPU_FV2_EXE, GPU_DG2_EXE,
                           GPU_SUBFV_EXE, GPU_SUBLI_EXE) else None
+
+
+def _is_retired_sgc(v):
+    """3.128.0: True for a word or a saved engine path that picks the retired gpu-sgc engine."""
+    if v.lower() in GPU_SGC_WORDS:
+        return True
+    norm = v.replace("\\", "/")
+    return norm.endswith(("core/metalflood/engine_sgc.py", "boann/hydro/engine_sgc.py"))
 
 
 def resolve_exe(exe):
     """The flood engine for a setting or parameter value. The word "builtin" (any BUILTIN_WORDS
     spelling) selects the built-in engine; anything else is returned verbatim. An empty value
     stays empty on purpose: the caller's guard then raises, so the built-in is never used unless
-    the user asked for it."""
+    the user asked for it. 3.128.0: the retired gpu-sgc engine raises ModelError(SGC_RETIRED_MSG)."""
     v = (str(exe).strip() if exe else "")
+    if _is_retired_sgc(v):
+        raise ModelError(SGC_RETIRED_MSG)
     legacy = _legacy_boann(v)
     if legacy:
         return legacy
@@ -804,8 +814,6 @@ def resolve_exe(exe):
         return GPU_SUBFV_EXE
     if v.lower() in GPU_SUBLI_WORDS:
         return GPU_SUBLI_EXE
-    if v.lower() in GPU_SGC_WORDS:
-        return GPU_SGC_EXE
     if v.lower() in GPU_FV2_WORDS:
         return GPU_FV2_EXE
     if v.lower() in GPU_FV_WORDS:
@@ -821,9 +829,6 @@ def describe_exe(exe):
         return "the built-in engine (local inertial, in numpy; NOT LISFLOOD-FP)"
     if is_gpu(exe):
         return "Boann (LISFLOOD-FP 8.3's ACC scheme on the GPU; NOT LISFLOOD-FP)"
-    if is_gpu_sgc(exe):
-        return ("Boann, sub-grid channels (ACC scheme with LISFLOOD-FP sub-grid channels on the "
-                "GPU; NOT LISFLOOD-FP)")
     if is_gpu_subfv(exe):
         return ("Boann, sub-grid finite volume (coarse HLLC with per-cell LiDAR sub-cells on the "
                 "GPU; NOT LISFLOOD-FP)")
@@ -852,8 +857,6 @@ def engine_label(exe):
         return "built-in engine (local inertial, numpy; NOT LISFLOOD-FP)"
     if is_gpu(exe):
         return "Boann (ACC scheme on the GPU; NOT LISFLOOD-FP)"
-    if is_gpu_sgc(exe):
-        return "Boann, sub-grid channels (ACC + LISFLOOD-FP sub-grid channels; NOT LISFLOOD-FP)"
     if is_gpu_subfv(exe):
         return "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells; NOT LISFLOOD-FP)"
     if is_gpu_subli(exe):
@@ -879,8 +882,6 @@ def engine_name(exe):
         return "Boann (sub-grid finite volume)"
     if is_gpu_subli(exe):
         return "Boann (sub-grid local inertial)"
-    if is_gpu_sgc(exe):
-        return "Boann (sub-grid channels)"
     if is_gpu(exe):
         return "Boann"
     return "the built-in engine" if is_builtin(exe) else "LISFLOOD-FP"
@@ -1489,9 +1490,6 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
     if is_gpu_dg2(exe):
         runner, name, version = mf.run_par_dg2, mf.DG2_NAME, mf.DG2_VERSION
         tag = "Boann (discontinuous Galerkin, 2nd order)"
-    elif is_gpu_sgc(exe):
-        runner, name, version = mf.run_par_sgc, mf.SGC_NAME, mf.SGC_VERSION
-        tag = "Boann (sub-grid channels)"
     elif is_gpu_subfv(exe):
         # engine_subfv is Runner-only research, not re-exported from metalflood/__init__ (which
         # stays byte-identical with Screening, where this solver does not exist), so import direct.

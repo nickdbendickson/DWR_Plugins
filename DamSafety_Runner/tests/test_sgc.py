@@ -235,24 +235,21 @@ def sgc_settings_key_and_solver_gate():
 
 
 @test
-def sgc_gpu_sgc_engine_passes_the_solver_gate():
-    """Boann's sub-grid-channel engine (gpu-sgc) runs channels natively, so sub-grid channels with
-    it must NOT be refused for a missing LISFLOOD-FP arrival-depth patch (there is no binary in the
-    loop). The other in-process engines, which have no channel model, are still refused clearly."""
+def sgc_in_process_engines_are_refused_by_the_solver_gate():
+    """3.128.0: Boann's sub-grid-channel engine (gpu-sgc) is retired, so sub-grid channels run in
+    LISFLOOD-FP only. Every in-process engine (none has a channel model) is refused clearly,
+    without a LISFLOOD-FP binary-patch check."""
     from nd_breach_runner.core import workflow, breach as br, lisflood as lf
     d = _tmp()
     try:
-        # gpu-sgc + sub-grid channels: accepted (no LISFLOOD-FP binary patch check)
-        workflow._check_solver(
-            workflow.RunSettings(lisflood_sgc=True, lisflood_exe=lf.GPU_SGC_EXE), d)
-        # a non-channel in-process engine (here DG2) + sub-grid channels: refused, and the message
-        # names the engine and points at LISFLOOD-FP or gpu-sgc instead of a binary-patch failure
-        try:
-            workflow._check_solver(
-                workflow.RunSettings(lisflood_sgc=True, lisflood_exe=lf.GPU_DG2_EXE), d)
-            raise AssertionError("gpu-dg2 + sub-grid channels was accepted")
-        except br.BreachInputError as e:
-            assert "no channel model" in str(e) and "gpu-sgc" in str(e), str(e)
+        for exe in (lf.GPU_EXE, lf.GPU_DG2_EXE, lf.GPU_SUBLI_EXE, lf.BUILTIN_EXE):
+            try:
+                workflow._check_solver(
+                    workflow.RunSettings(lisflood_sgc=True, lisflood_exe=exe), d)
+                raise AssertionError("{} + sub-grid channels was accepted".format(exe))
+            except br.BreachInputError as e:
+                assert "no channel model" in str(e) and "LISFLOOD-FP" in str(e), str(e)
+                assert "retired" in str(e), str(e)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

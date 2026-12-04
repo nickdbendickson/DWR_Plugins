@@ -33,8 +33,8 @@ from nd_breach_runner.core.metalflood.cases import (
 from nd_breach_runner.tests.registry import Skip, test
 
 RESULTS = ("max", "maxVc", "maxDV", "inittm", "maxtm", "mxe", "mass")
-SOLVERS = ("acc", "sgc", "fv", "fv2", "dg2", "subfv", "subli")
-SPECS = {"acc": mfb.FLOOD_SPEC, "sgc": mfb.SGC_SPEC, "fv": mfb.FV_SPEC, "fv2": mfb.FV2_SPEC,
+SOLVERS = ("acc", "fv", "fv2", "dg2", "subfv", "subli")
+SPECS = {"acc": mfb.FLOOD_SPEC, "fv": mfb.FV_SPEC, "fv2": mfb.FV2_SPEC,
          "dg2": mfb.DG2_SPEC, "subfv": sfb.SUBFV_SPEC,
          "subli": slb.SUBLI_SPEC}
 
@@ -129,20 +129,12 @@ def boann_profile_wet_shares_count_what_a_skip_keeps():
 
 
 def _run_pair(d, solver, backend, sim_s=900.0):
-    """The same deck with the profile off, then on. Returns (stats off, stats on), or None when
-    this Python cannot run the solver (sgc builds its channels with the Runner's core/sgc, which
-    the numpy-only Metal CI job cannot import)."""
+    """The same deck with the profile off, then on. Returns (stats off, stats on)."""
     out = []
     for tag, prof in (("off", False), ("on", True)):
         par = valley_deck(os.path.join(d, solver, tag), sim_s=sim_s)
         with _Env(DAMSAFETY_MF_PROFILE=None):
-            try:
-                out.append(cli.run(par, solver=solver, backend=backend, quiet=True,
-                                   profile=prof))
-            except (cli.CliError, ImportError):
-                if solver != "sgc":
-                    raise
-                return None
+            out.append(cli.run(par, solver=solver, backend=backend, quiet=True, profile=prof))
     _same_files(os.path.join(d, solver, "off"), os.path.join(d, solver, "on"))
     return out
 

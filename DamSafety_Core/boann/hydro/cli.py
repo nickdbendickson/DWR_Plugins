@@ -1,6 +1,6 @@
 """Boann's command line: run a LISFLOOD-FP-style deck with any Boann solver, no QGIS needed.
 
-    boann run DECK.par [--solver acc|sgc|fv|fv2|dg2|subfv|subli] [--backend auto|metal|cpu]
+    boann run DECK.par [--solver acc|fv|fv2|dg2|subfv|subli] [--backend auto|metal|cpu]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
     boann check          which device a run would use here (Apple GPU, shipped CPU build, compiler)
     boann solvers        the solvers and the Runner engine words that pick each
@@ -17,8 +17,6 @@ from .version import BOANN_VERSION
 SOLVERS = (
     ("acc", "engine", "local inertial (LISFLOOD-FP 8.3's ACC scheme); the default",
      ("gpu", "metal", "metalflood")),
-    ("sgc", "engine_sgc", "local inertial + LISFLOOD-FP sub-grid channels",
-     ("gpu-sgc", "sgc", "boann-sgc")),
     ("fv", "engine_fv", "shock-capturing HLLC finite volume, 1st order",
      ("gpu-fv", "shock", "fv1")),
     ("fv2", "engine_fv2", "shock-capturing HLLC finite volume, 2nd order (MUSCL + SSP-RK2)",
@@ -51,8 +49,20 @@ class CliError(RuntimeError):
     pass
 
 
+# Boann 8.5.0: the sub-grid-channel solver (sgc) is retired. Its words stay known so an old deck,
+# script or saved Runner setting gets this pointer instead of "unknown solver".
+SGC_WORDS = ("sgc", "gpu-sgc", "boann-sgc", "metal-sgc")
+SGC_RETIRED_MSG = ("the sgc (sub-grid channels) solver was retired in Boann 8.5.0. Run the deck "
+                   "with the sub-grid local-inertial solver instead (--solver subli; the NIT "
+                   "sub-grid solver from Boann 9), which keeps a coarse cell's fine terrain, or "
+                   "with acc / fv on a cell fine enough to resolve the channel.")
+
+
 def solver_key(word):
-    k = _KEYS.get(str(word or "").strip().lower())
+    w = str(word or "").strip().lower()
+    if w in SGC_WORDS:
+        raise CliError(SGC_RETIRED_MSG)
+    k = _KEYS.get(w)
     if not k:
         raise CliError("unknown solver {!r}; one of: {}".format(
             word, ", ".join(k for k, _m, _d, _w in SOLVERS)))
@@ -84,18 +94,6 @@ def result_root(par_path):
     par = deckio.read_par(par_path)
     wd = os.path.dirname(os.path.abspath(par_path))
     return os.path.join(wd, str(par.get("dirroot", "results")), str(par.get("resroot", "run")))
-
-
-def _sgc_check(par_path):
-    from . import deckio, host
-    par = deckio.read_par(par_path)
-    if "sgcwidth" in par and "sgcbed" in par:
-        return
-    if host.get("channel_builder") is not None:
-        return
-    raise CliError("the sgc solver needs channel files in the deck (SGCwidth / SGCbed / SGCbank, "
-                   "as the Runner writes them); standalone Boann cannot build channels from the "
-                   "DEM. Add them, or run the deck from the Runner.")
 
 
 def profile_lines(stats):
@@ -173,8 +171,6 @@ def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, qu
     mod = solver_module(key)
     if not os.path.isfile(par_path):
         raise CliError("no such .par file: {}".format(par_path))
-    if key == "sgc":
-        _sgc_check(par_path)
     kw = {"backend": backend, "log": None if quiet else out}
     if progress:
         kw["progress"] = lambda t, s: out("t = {:.2f} h of {:.2f} h".format(t / 3600.0,
@@ -225,8 +221,8 @@ def _parser():
     r = sub.add_parser("run", help="run a .par deck")
     r.add_argument("par", help="the LISFLOOD-FP .par file (paths in it are relative to its folder)")
     r.add_argument("--solver", "-s", default="acc",
-                   help="acc (default), sgc, fv, fv2, dg2, subfv or subli; the Runner's words "
-                        "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-sgc, gpu-subfv, gpu-subli) work too")
+                   help="acc (default), fv, fv2, dg2, subfv or subli; the Runner's words "
+                        "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-subfv, gpu-subli) work too")
     r.add_argument("--backend", "-b", default=os.environ.get("DAMSAFETY_MF_BACKEND") or "auto",
                    choices=("auto", "metal", "cpu", "opencl"),
                    help="auto (Apple GPU when there is one, else the CPU build), metal, cpu, or opencl")

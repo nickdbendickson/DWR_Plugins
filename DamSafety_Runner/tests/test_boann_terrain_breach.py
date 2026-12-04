@@ -1,7 +1,7 @@
 """Boann in-terrain breach: a notch lowered into the bed between batches.
 
 With no breach file every existing result is unchanged. The notch is opt-in, host-side, and
-the bed only falls. SGC and the sub-grid solvers refuse a breach file.
+the bed only falls. The sub-grid solvers refuse a breach file.
 
     python3 -m nd_breach_runner.tests.test_boann_terrain_breach
 """
@@ -215,15 +215,9 @@ def boann_breach_file_is_refused_when_it_is_malformed_or_the_solver_cannot_use_i
             f.write("rainfall run.rain\n")
         _write_breach(sub, _spec(cells))
         assert mfe.Deck(os.path.join(sub, "run.par")).rain is not None
-        folder = os.path.join(d, "sgc")
+        folder = os.path.join(d, "subgrid")
         _ridge_deck(folder, sim_s=5.0, h0=0.0)
         _write_breach(folder, _spec([[1, 8, 0.0]], formation_s=0.0, update_s=1.0))
-        try:
-            cli.run(os.path.join(folder, "run.par"), solver="sgc", backend="cpu", quiet=True)
-        except Exception as e:
-            assert "breachfile" in str(e)
-        else:
-            raise AssertionError("SGC ran a breach deck")
         try:
             cli.run(os.path.join(folder, "run.par"), solver="subfv", backend="cpu", quiet=True)
         except Exception as e:

@@ -2,8 +2,8 @@
 the GPU kernels) must stay within a band of the recorded baseline at the USGS high-water marks.
 
     <QGIS python> tools/validation/lake_delhi_2010/boann_gate.py make CASE_FOLDER
-        writes boann_acc.json, boann_sgc.json, boann_subfv.json and boann_subli.json beside the
-        case's as_observed.json
+        writes boann_acc.json, boann_subfv.json and boann_subli.json beside the case's
+        as_observed.json (boann_sgc went with Boann's sub-grid-channel engine, retired in 8.5.0)
     <QGIS python> tools/validation/lake_delhi_2010/boann_gate.py check CASE_FOLDER
         reads CASE_FOLDER/Lake_Delhi_2010_Score.json (score.py) and boann_baseline.json here
 
@@ -22,8 +22,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BASELINE = os.path.join(HERE, "boann_baseline.json")
 RUNS = {
     "boann_acc": {"lisflood_exe": "gpu"},
-    "boann_sgc": {"lisflood_exe": "gpu-sgc", "lisflood_sgc": True, "sgc_upstream_sqmi": 347.0,
-                  "sgc_min_area_km2": 2.0, "sgc_channel_n": 0.035},
     # sub-grid FV at its default coarsening factor (r = 4: 120 m cells over the 30 m case)
     "boann_subfv": {"lisflood_exe": "gpu-subfv"},
     # sub-grid local inertial at its default r = 4 as well (flux weighting off, its default)

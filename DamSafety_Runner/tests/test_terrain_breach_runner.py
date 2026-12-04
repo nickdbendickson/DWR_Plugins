@@ -96,7 +96,6 @@ def terrain_breach_is_refused_unless_the_run_can_lower_the_bed():
     tb.refuse(workflow.RunSettings())                       # off: nothing to check
     tb.refuse(_settings())                                  # the one combination that runs
     cases = (
-        {"lisflood_exe": lf.GPU_SGC_EXE},
         {"lisflood_exe": lf.GPU_SUBFV_EXE},
         {"lisflood_exe": lf.GPU_SUBLI_EXE},
         {"lisflood_exe": lf.BUILTIN_EXE},

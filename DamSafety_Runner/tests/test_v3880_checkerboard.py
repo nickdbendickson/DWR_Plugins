@@ -196,7 +196,7 @@ def v3105_acc_default_cfl_is_0_6_for_every_local_inertial_engine():
     from nd_breach_runner.core.metalflood import engine as mfe
     assert lf.ACC_CFL == mfe.ACC_CFL == 0.6 and lf.DEFAULT_CFL == 0.7
     assert lf.acc_default_cfl(lf.BUILTIN_EXE) == 0.7
-    for exe in ("/x/lisflood", lf.GPU_EXE, lf.GPU_SGC_EXE, lf.GPU_SUBLI_EXE):
+    for exe in ("/x/lisflood", lf.GPU_EXE, lf.GPU_SUBLI_EXE):
         assert lf.acc_default_cfl(exe) == 0.6, exe
     assert lf.checker_cfl() == 0.5 < lf.ACC_CFL
 

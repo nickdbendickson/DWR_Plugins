@@ -18,7 +18,6 @@ from nd_breach_runner.core import builtin_lisflood as bl
 from nd_breach_runner.core.metalflood import backends as mfb
 from nd_breach_runner.core.metalflood import engine as mfe
 from nd_breach_runner.core.metalflood import engine_fv as fve
-from nd_breach_runner.core.metalflood import engine_sgc as sgce
 from nd_breach_runner.core.metalflood import engine_subfv as sfe
 from nd_breach_runner.core.metalflood.cases import read_asc, valley_deck, diagonal_valley_deck
 from nd_breach_runner.core.metalflood.cases import write_asc as _write_asc
@@ -30,7 +29,7 @@ from DamSafety_Core.boann.hydro import opencl_backend as ob
 # every engine's kernel file translates to OpenCL C (kernels_subfv.metal's one reference out-param
 # became a pointer, valid in Metal and OpenCL alike, so sub-grid FV translates now too)
 TRANSLATED = ("kernels.metal", "kernels_fv.metal", "kernels_fv2.metal", "kernels_dg2.metal",
-              "kernels_sgc.metal", "kernels_subli.metal", "kernels_subfv.metal")
+              "kernels_subli.metal", "kernels_subfv.metal")
 TOL = (("max", 0.01), ("maxVc", 0.1), ("inittm", 0.01))
 
 
@@ -52,8 +51,6 @@ def _res(folder, ext):
 def _run(solver, deck, backend):
     if solver == "acc":
         return mfe.run_par(deck, backend=backend)
-    if solver == "sgc":
-        return sgce.run_par(deck, backend=backend)
     if solver == "subli":
         from DamSafety_Core.boann.hydro import engine_subli
         return engine_subli.run_par(deck, backend=backend)
@@ -92,13 +89,13 @@ def boann_opencl_translates_every_kernel_file():
 
 @test
 def boann_opencl_solvers_match_cpu_build():
-    """ACC, SGC, FV1, FV2 and DG2 on the OpenCL device against the CPU build of the same kernels,
+    """ACC, FV1, FV2 and DG2 on the OpenCL device against the CPU build of the same kernels,
     on the test valley: the Metal GPU's tolerances (1 cm depth, 0.1 m/s velocity, 0.01 h arrival,
     steps within 0.5%), the run reports the OpenCL backend, and water is kept."""
     _need_opencl()
     d = tempfile.mkdtemp(prefix="boann_ocl_")
     try:
-        for solver in ("acc", "sgc", "fv1", "fv2", "dg2"):
+        for solver in ("acc", "fv1", "fv2", "dg2"):
             a = valley_deck(os.path.join(d, solver + "_cpu"))
             b = valley_deck(os.path.join(d, solver + "_ocl"))
             sa = _run(solver, a, "cpu")
@@ -267,11 +264,11 @@ def _modes_agree(make_deck, run, what):
 def boann_opencl_copy_modes_agree():
     """Zero-copy buffers (a GPU sharing host memory), copies on demand (only the state words read
     back each batch; a grid read back when the engine looks it up) and the full read-back every
-    batch give every result file byte for byte: ACC, SGC, FV1, FV2, DG2 and sub-grid local
+    batch give every result file byte for byte: ACC, FV1, FV2, DG2 and sub-grid local
     inertial on the test valley with a start depth, a gauge and snapshots (the engine reads h,
     the fluxes and the maxima between batches)."""
     _need_opencl_device()
-    for solver in ("acc", "sgc", "fv1", "fv2", "dg2", "subli"):
+    for solver in ("acc", "fv1", "fv2", "dg2", "subli"):
         extra = ("subgrid 4",) if solver == "subli" else ()
         used = _modes_agree(
             lambda f, x=extra: valley_deck(f, saveint=1800.0, sim_s=2 * 3600.0, extra=x),

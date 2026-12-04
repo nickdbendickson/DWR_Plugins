@@ -4,8 +4,8 @@ unless DAMSAFETY_MF_THREADS says otherwise (backends.default_threads / threads_w
 - boann_cpu_threads_default_to_the_performance_cores: the choice from the core counts, the
   environment variable over it, and the CPU backend reporting what it got.
 - boann_cpu_build_gives_the_same_answer_on_any_core_count: the reason the default can change
-  freely: every solver's result files are byte-identical on 1, 3 and 4 cores (FV1, FV2, DG2, SGC
-  and sub-grid FV run the static row split; ACC's dry-cell skip is tested in test_boann_dry_skip)."""
+  freely: every solver's result files are byte-identical on 1, 3 and 4 cores (FV1, FV2, DG2 and
+  sub-grid FV run the static row split; ACC's dry-cell skip is tested in test_boann_dry_skip)."""
 import filecmp
 import os
 import shutil
@@ -93,18 +93,13 @@ def boann_cpu_build_gives_the_same_answer_on_any_core_count():
     _need_omp_build()
     d = tempfile.mkdtemp(prefix="boann_pcores_")
     try:
-        for solver in ("fv", "fv2", "dg2", "subfv", "subli", "sgc"):
+        for solver in ("fv", "fv2", "dg2", "subfv", "subli"):
             runs = []
             for threads in ("1", "3", "4"):
                 f = os.path.join(d, solver, threads)
                 par = valley_deck(f, sim_s=900.0)
                 with _Env(DAMSAFETY_MF_OPENMP="1", DAMSAFETY_MF_THREADS=threads):
-                    try:
-                        st = cli.run(par, solver=solver, backend="cpu", quiet=True)
-                    except (cli.CliError, ImportError):
-                        if solver == "sgc":         # needs the Runner's core/sgc
-                            break
-                        raise
+                    st = cli.run(par, solver=solver, backend="cpu", quiet=True)
                 runs.append((threads, st, f))
             if not runs:
                 continue
