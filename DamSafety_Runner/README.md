@@ -106,7 +106,9 @@ existing tools; it adds no model of its own. Run it with the suite's QGIS Python
 
 * **queue**: the dams to model (`--pilot`, `--ids`, `--hazard`, `--county`, `--max-storage`,
   `--limit`) from DamIT Desk's bundled NID + DWR tables (DWR's height, storage, area and NAVD 88 top
-  of dam win), or `--inventory` a CSV with the same columns. Writes `queue.csv` and `dams.gpkg`.
+  of dam win), or `--inventory` a CSV with the same columns. `--class-of-record` takes DWR's class
+  from a CSV such as `tools/benchmark_known_class/dams.csv` (the NID's class otherwise). Writes
+  `queue.csv` and `dams.gpkg`.
 * **terrain**: 10 m USGS 3DEP, `--radius-mi` (16) each way from every dam, through the suite's
   terrain tile cache, and one `terrain/batch_dem.vrt` over all of it.
 * **run**: `ndbreach:batch` with skip-done, resume and classify (Boann by default, `--engine

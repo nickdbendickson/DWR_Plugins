@@ -32,7 +32,8 @@ CLASSIFIED_CSV = "Batch_Breach_Runs_Classified.csv"
 HAZARD_CSV = "Batch_Hazard_Classification.csv"
 
 QUEUE_FIELDS = ("dam_id", "name", "county", "lat", "lon", "height_ft", "storage_acft", "top_ft",
-                "datum", "area_ac", "hazard_of_record", "eap", "dwr_id", "source")
+                "datum", "area_ac", "hazard_of_record", "record_source", "eap", "dwr_id",
+                "source")
 
 # The pilot of 2026-12-04: ND00199 (the reference dam) and ten NID dams of all three hazards,
 # each with a DWR top of dam in NAVD 88 and a storage under 2,100 ac-ft (a night's work).
@@ -101,9 +102,33 @@ def desk_inventory(data_dir):
                                    n.get("maxStorageAcFt")),
             "top_ft": top, "datum": "NAVD88" if top else "auto",
             "area_ac": _first(w.get("maxPoolAreaAc"), n.get("surfaceAreaNormalAc")),
-            "hazard_of_record": n.get("nidHazard") or "", "eap": n.get("eap") or "",
+            "hazard_of_record": n.get("nidHazard") or "",
+            "record_source": "NID" if n.get("nidHazard") else "", "eap": n.get("eap") or "",
             "dwr_id": w.get("dwrId") or "", "source": "NID + DWR (desk tables)"}
     return out
+
+
+def apply_class_of_record(records, path):
+    """Take the class of record from a CSV that has it from the regulator, e.g. the known-class
+    benchmark's tools/benchmark_known_class/dams.csv (DWR's class: dwr_hazard_class, else
+    expected_nd_class), matched on nid_id or dam_id. DWR's review is the class of record where it
+    and the NID disagree (Crown Butte ND00190: DWR High 2023, NID Significant). Returns the number
+    of records changed."""
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    n = 0
+    for r in rows:
+        cls = (r.get("dwr_hazard_class") or r.get("expected_nd_class") or "").strip()
+        if not cls:
+            continue
+        for key in (r.get("nid_id"), r.get("dam_id")):
+            rec = records.get((key or "").strip())
+            if rec is not None:
+                rec["hazard_of_record"] = "Significant" if cls.lower() == "medium" else cls
+                rec["record_source"] = "DWR"
+                n += 1
+                break
+    return n
 
 
 def select(records, ids=None, hazards=None, counties=None, max_storage=None, limit=None):

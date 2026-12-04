@@ -55,6 +55,25 @@ def reclass_desk_inventory_prefers_dwr_values():
 
 
 @test
+def reclass_class_of_record_from_dwr():
+    d = tempfile.mkdtemp()
+    try:
+        _desk_data(d)
+        inv = RB.desk_inventory(d)
+        assert inv["ND1"]["record_source"] == "NID"
+        p = os.path.join(d, "cor.csv")
+        with open(p, "w", newline="") as f:
+            f.write("dam_id,nid_id,dwr_hazard_class,expected_nd_class\n"
+                    "DWR-1,ND1,High,High\nDWR-3,ND3,,Medium\nDWR-9,ND9,Low,Low\n")
+        assert RB.apply_class_of_record(inv, p) == 2
+        assert (inv["ND1"]["hazard_of_record"], inv["ND1"]["record_source"]) == ("High", "DWR")
+        assert inv["ND3"]["hazard_of_record"] == "Significant"
+        assert inv["ND2"]["hazard_of_record"] == "High" and inv["ND2"]["record_source"] == "NID"
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
 def reclass_select_order_and_filters():
     recs = {i: {"dam_id": i, "hazard_of_record": h, "county": c, "lat": 47, "lon": -100,
                 "storage_acft": s}

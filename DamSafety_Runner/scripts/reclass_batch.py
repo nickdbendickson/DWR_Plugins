@@ -78,6 +78,9 @@ def cmd_queue(a):
         rows = RB.desk_inventory(a.desk_data)
     else:
         sys.exit("queue: give --desk-data DIR or --inventory FILE.csv")
+    if a.class_of_record:
+        log(a.work, "queue: class of record from {} for {} dams".format(
+            a.class_of_record, RB.apply_class_of_record(rows, a.class_of_record)))
     ids = list(RB.PILOT_IDS) if a.pilot else [i.strip() for i in (a.ids or "").split(",") if i.strip()]
     try:
         q = RB.select(rows, ids=ids or None, hazards=_split(a.hazard), counties=_split(a.county),
@@ -267,6 +270,8 @@ def main(argv=None):
     p = common(sub.add_parser("queue", help="the dams to model"))
     p.add_argument("--desk-data", help="DamIT Desk's app/src/lib/crest/data folder")
     p.add_argument("--inventory", help="a CSV with the queue's columns instead")
+    p.add_argument("--class-of-record", help="a CSV with the regulator's class (nid_id or dam_id, "
+                   "dwr_hazard_class), e.g. tools/benchmark_known_class/dams.csv")
     p.add_argument("--pilot", action="store_true", help="the 11 pilot dams")
     p.add_argument("--ids", help="dam IDs, comma separated")
     p.add_argument("--hazard", help="hazards of record, e.g. High,Significant")
