@@ -95,6 +95,28 @@ the Hazard window (it fills itself from the project: scenario table, folders, op
 
 With HEC-RAS 6.6 installed on Windows (`Ras.exe` in `C:\Program Files (x86)\HEC\HEC-RAS\6.6`, or the folder in `NDBREACH_HECRAS_WINDOWS_DIR`), **Run** launches the plan itself: first headless (`Ras.exe -c`, then `RasUnsteady.exe`), then the HEC-RAS Controller COM object (`RAS66.HECRASController`, needs pywin32) as a fallback (`NDBREACH_HECRAS_WIN_METHODS=headless,com` to change the order or drop one). Both need the **terrain**: the package's Terrain folder has to hold the .hdf. If it does not, the dam goes to 'waiting': open the package in RAS Mapper, make the terrain, then run the chain again (it takes the finished `.p##.hdf`). Any launcher error falls back to the same wait. It has only been tested against mocks.
 
+## Overnight batch reclassification of inventory dams (2026-12-04)
+
+`scripts/reclass_batch.py` runs a list of inventory dams through the breach model and the ND hazard
+classification overnight, then lists them for review against their hazard of record. It drives the
+existing tools; it adds no model of its own. Run it with the suite's QGIS Python (GDAL):
+
+    python -I scripts/reclass_batch.py queue --work W --desk-data <damit-desk>/app/src/lib/crest/data --pilot
+    python -I scripts/reclass_batch.py all   --work W --qgis-process <suite>/qgis-process-damsafety.cmd
+
+* **queue**: the dams to model (`--pilot`, `--ids`, `--hazard`, `--county`, `--max-storage`,
+  `--limit`) from DamIT Desk's bundled NID + DWR tables (DWR's height, storage, area and NAVD 88 top
+  of dam win), or `--inventory` a CSV with the same columns. Writes `queue.csv` and `dams.gpkg`.
+* **terrain**: 10 m USGS 3DEP, `--radius-mi` (16) each way from every dam, through the suite's
+  terrain tile cache, and one `terrain/batch_dem.vrt` over all of it.
+* **run**: `ndbreach:batch` with skip-done, resume and classify (Boann by default, `--engine
+  lisflood`), the computer kept awake; `--param KEY=VALUE` passes any other batch parameter.
+* **report**: `Reclass_Review_Queue.csv` / `.html`, in review order: failed or not run, modelled
+  class above the class of record, below it, no class of record, same class with judgment items,
+  same class. These are screening classes; an engineer confirms each one.
+
+Every step can be stopped and run again. `all` = terrain, run, report.
+
 ## ANUGA checkpoints and partial results (3.10.38: on for long runs)
 
 A long ANUGA run used to keep its maxima only in memory and write `anuga_result.npz` at
