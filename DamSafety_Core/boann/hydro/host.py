@@ -3,7 +3,7 @@
 Until Boann moved into DamSafety Core, BoannGrid's `verify` command checked its fill against the
 Runner's core/terrain.priority_flood by relative import. From Core that import points nowhere, so
 the Runner now hands the function in here instead (DamSafety_Runner/core/__init__.py registers it,
-lazily). Without a host it is absent and `verify` skips the outside oracle. (Boann 8.5.0: the
+lazily). Without a host it is absent and `verify` skips the outside oracle. (Boann 8.6.0: the
 sub-grid-channel engine's channel builder, the other hook, went with that solver.)
 
     priority_flood(dem) -> filled dem (NaN = outlet)

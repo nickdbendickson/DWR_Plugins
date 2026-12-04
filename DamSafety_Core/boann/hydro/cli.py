@@ -49,10 +49,10 @@ class CliError(RuntimeError):
     pass
 
 
-# Boann 8.5.0: the sub-grid-channel solver (sgc) is retired. Its words stay known so an old deck,
+# Boann 8.6.0: the sub-grid-channel solver (sgc) is retired. Its words stay known so an old deck,
 # script or saved Runner setting gets this pointer instead of "unknown solver".
 SGC_WORDS = ("sgc", "gpu-sgc", "boann-sgc", "metal-sgc")
-SGC_RETIRED_MSG = ("the sgc (sub-grid channels) solver was retired in Boann 8.5.0. Run the deck "
+SGC_RETIRED_MSG = ("the sgc (sub-grid channels) solver was retired in Boann 8.6.0. Run the deck "
                    "with the sub-grid local-inertial solver instead (--solver subli; the NIT "
                    "sub-grid solver from Boann 9), which keeps a coarse cell's fine terrain, or "
                    "with acc / fv on a cell fine enough to resolve the channel.")

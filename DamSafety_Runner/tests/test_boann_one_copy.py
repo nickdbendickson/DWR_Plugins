@@ -2,7 +2,7 @@
 
 - the Runner's core.metalflood / core.metalterrain are the very Core packages (one module object)
 - `python -m <runner>.core.metalflood ...` and `-m ...core.metalterrain verify` still run (paste kits)
-- the Runner lends Boann its fill oracle (hydro/host.py); Boann 8.5.0 retired the SGC engine, whose
+- the Runner lends Boann its fill oracle (hydro/host.py); Boann 8.6.0 retired the SGC engine, whose
   channel builder was the other hook, and an old engine_sgc.py path stops with a pointer
 - the engine "executables" are the Core files; an old core/metalflood/engine*.py path maps to them"""
 import os

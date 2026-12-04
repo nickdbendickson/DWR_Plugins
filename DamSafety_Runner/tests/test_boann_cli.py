@@ -9,7 +9,7 @@
   are byte-identical to the in-plugin run_par's (the standalone path changes no number).
 - boann_cli_solver_words_and_sgc_retired: the Runner's engine words pick the same solvers, the
   retired sgc solver's words stop with a pointer to the sub-grid local-inertial solver (Boann
-  8.5.0), the old `-m metalflood run.par` form still runs the ACC solver.
+  8.6.0), the old `-m metalflood run.par` form still runs the ACC solver.
 - boann_version_is_in_the_run_manifest: provenance.software_versions records software.boann for a
   Boann engine and nothing for LISFLOOD-FP."""
 import ast
@@ -128,7 +128,7 @@ def boann_cli_solver_words_and_sgc_retired():
     for word, key in (("gpu", "acc"), ("GPU-FV", "fv"), ("gpu-fv2", "fv2"), ("gpu-dg2", "dg2"),
                       ("gpu-subfv", "subfv"), ("gpu-subli", "subli"), ("shock", "fv")):
         assert cli.solver_key(word) == key, (word, cli.solver_key(word))
-    # Boann 8.5.0: the sub-grid-channel solver is retired; its words point to sub-grid LI
+    # Boann 8.6.0: the sub-grid-channel solver is retired; its words point to sub-grid LI
     assert "sgc" not in [k for k, _m, _d, _w in cli.SOLVERS]
     for word in ("sgc", "gpu-sgc", "boann-sgc", "SGC"):
         try:

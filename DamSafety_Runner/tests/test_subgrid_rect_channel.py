@@ -1,7 +1,7 @@
 """The sub-grid tables and solvers on a rectangular channel (RESEARCH).
 
 The sub-grid FV tables (subgrid.py) and solvers (subfv_ref.py local-inertial, subfv_hllc_ref.py
-HLLC) resolve whatever channel the fine DEM holds. On a rectangular channel (Boann 8.5.0: these
+HLLC) resolve whatever channel the fine DEM holds. On a rectangular channel (Boann 8.6.0: these
 checks used to lean on the retired sub-grid-channel engine's reference; they now stand alone):
 
   - STORAGE is the rectangular closed form exactly, below AND above bank (below bank

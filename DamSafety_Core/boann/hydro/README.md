@@ -65,7 +65,7 @@ python3 boann.py version      # Boann's version (version.py) and each solver's
 
 `boann.py` loads this folder as a package named `boann`; nothing here imports from outside it
 (`cli.py`, `tests/test_boann_cli.py`). The sub-grid-channel solver (`sgc`) was retired in Boann
-8.5.0; `--solver sgc` now stops with a pointer to the sub-grid local-inertial solver. Boann's version is recorded in the Runner's `run_manifest.json`
+8.6.0; `--solver sgc` now stops with a pointer to the sub-grid local-inertial solver. Boann's version is recorded in the Runner's `run_manifest.json`
 as `software.boann`.
 
 From inside a plugin (and the older ACC-only form):
@@ -180,10 +180,11 @@ line covers are LISFLOOD-FP 8.3's (its boundary index from the coordinate range,
 exclusive), and the last line covering a cell wins; a FREE line still frees its whole edge and
 also takes its cells back from an earlier water-level line. ACC drives the edge face with
 LISFLOOD-FP's acceleration boundary (`boundary.cpp`: `hflow = max(h, level - z)`, the surface step
-over `dx`, 1-D Manning). FV1 / FV2 / DG2 put LISFLOOD-FP's ghost cell outside the face (`fv1.cpp`:
-depth `max(0, level - z)` over the edge cell's bed) with the edge cell's velocity carried over
-(LISFLOOD-FP carries the discharge; the velocity keeps a shallow ghost bounded), and their own HLLC
-flux lets water in or out. Water in through the edge is booked as inflow (`Qin`, injected volume),
+over `dx`, 1-D Manning). FV1 / FV2 / DG2 (Boann 8.5.0, restated from the Boann 9 spec's edge
+table, Toro 2001) put a ghost cell outside the face: depth `max(0, level - z)` over the edge
+cell's bed, normal velocity from the outgoing Riemann invariant (`u_g = u + 2(sqrt(g h) -
+sqrt(g h_g))` in the outward direction; supercritical outflow copies the cell; a dry ghost or a
+dry edge cell is at rest), and the same HLLC flux as an interior face lets water in or out. Water in through the edge is booked as inflow (`Qin`, injected volume),
 water out as edge outflow, so the mass balance closes. A point water level (`P x y HFIX`) is
 refused, and the sub-grid engines (sub-grid FV, sub-grid local inertial) refuse a deck with a
 water level rather than run the edge as a wall. EA 2D benchmark Test 1 (a water level on the west

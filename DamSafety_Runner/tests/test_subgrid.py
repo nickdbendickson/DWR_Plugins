@@ -42,7 +42,7 @@ class _FlatLocalInertial:
     """Plain flat-cell local inertial (Bates, Horritt and Fewtrell 2010, theta 1), float64: per-face
     discharge Q (m3/s), flow depth = higher surface - bed, semi-implicit Manning friction with
     K = dx h^(5/3) / n, a FREE east edge driven by the surface slope to the inner neighbour, and a
-    donor-cell limiter so no cell sends more than it holds. (Boann 8.5.0: this replaces the retired
+    donor-cell limiter so no cell sends more than it holds. (Boann 8.6.0: this replaces the retired
     sub-grid-channel reference, which with no channel was the same step.)"""
 
     def __init__(self, ny, nx, dx, z0, n):

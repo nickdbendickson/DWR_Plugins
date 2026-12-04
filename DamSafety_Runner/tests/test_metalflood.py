@@ -962,7 +962,7 @@ def dg2_engine_is_a_runner_engine_choice():
 
 @test
 def sgc_engine_is_retired_and_its_slot_kept():
-    """Runner 3.128.0 / Boann 8.5.0: Boann's sub-grid-channel engine (gpu-sgc, Runner 3.36.0) is
+    """Runner 3.128.0 / Boann 8.6.0: Boann's sub-grid-channel engine (gpu-sgc, Runner 3.36.0) is
     retired. Its words and old engine paths stop with SGC_RETIRED_MSG; the FLOOD_ENGINE slot 5 stays
     (labelled Retired) so saved indices do not move; an old manifest still reads as that engine."""
     from nd_breach_runner.core import lisflood as lf

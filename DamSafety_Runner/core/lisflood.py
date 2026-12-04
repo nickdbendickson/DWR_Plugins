@@ -545,14 +545,14 @@ GPU_FV2_WORDS = ("gpu-fv2", "metal-fv2", "fv2", "muscl", "shock2", "gpu shock 2"
 GPU_DG2_EXE = os.path.join(BOANN_DIR, "engine_dg2.py")
 GPU_DG2_WORDS = ("gpu-dg2", "metal-dg2", "dg2", "rkdg2", "galerkin", "gpu dg2",
                  "discontinuous galerkin")
-# 3.36.0-3.127.0: Boann had a sub-grid-channel solver (gpu-sgc). 3.128.0 (Boann 8.5.0) retires it
+# 3.36.0-3.127.0: Boann had a sub-grid-channel solver (gpu-sgc). 3.128.0 (Boann 8.6.0) retires it
 # (step 4 of the Boann 9.0 clean-engine plan). Its words and its old engine file stay known so a
 # saved setting, script or older manifest gets SGC_RETIRED_MSG instead of being read as a path.
 # LISFLOOD-FP's own sub-grid channels (the SGC tick box, run by LISFLOOD-FP) are not affected.
 GPU_SGC_WORDS = ("gpu-sgc", "metal-sgc", "sgc", "boann-sgc", "gpu sgc", "subgrid channels",
                  "sub-grid channels")
 SGC_RETIRED_MSG = (
-    "Boann's sub-grid channels engine (gpu-sgc) was retired in Runner 3.128.0 (Boann 8.5.0). "
+    "Boann's sub-grid channels engine (gpu-sgc) was retired in Runner 3.128.0 (Boann 8.6.0). "
     "Choose \"Boann, sub-grid local inertial\" (gpu-subli), which keeps a coarse cell's fine "
     "terrain, or a full-resolution Boann engine on a cell fine enough to resolve the channel. "
     "LISFLOOD-FP's own sub-grid channels (the Sub-grid river channels tick box with LISFLOOD-FP "
