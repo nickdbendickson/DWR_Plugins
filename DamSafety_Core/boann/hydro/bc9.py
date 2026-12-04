@@ -518,8 +518,11 @@ def load_gauges(path, grid):
     """[Gauge] of a .gauge file: the gauge count, then one 'x y DIR length' line per gauge, x and
     y in metres from the grid's lower-left corner. E/W sections run south from (x, y), N/S
     sections run east; a section covers ceil(length/dx) cells (at least 1) from the cell holding
-    (x, y), clipped at the grid's far edge. It measures the face on the named side of each cell:
-    E = qx[j, c+1], W = -qx[j, c], S = qy[j+1, i], N = -qy[j, i]."""
+    (x, y), clipped at the grid's far edge. Every section cell is measured on its west face (E/W)
+    or north face (N/S), with the sign of the direction: E = +qx[j, c], W = -qx[j, c],
+    S = +qy[j, i], N = -qy[j, i]. The spec first named the east/south face for E/S; a black-box
+    run of Boann 8.4 measures the west/north face for both, and the spec says the .discharge
+    interface follows 8.x where they differ."""
     lines = _data_lines(path)
     if not lines:
         raise DeckError("{}: empty gauge file".format(path))
@@ -557,12 +560,12 @@ def load_gauges(path, grid):
             rows = np.arange(j0, min(j0 + ncell, grid.ny))
             cols = np.full(rows.size, i0)
             fj = rows.copy()
-            fi = cols + 1 if d == "E" else cols.copy()
+            fi = cols.copy()                # west face for E and W alike (8.4 black-box match)
         else:
             cols = np.arange(i0, min(i0 + ncell, grid.nx))
             rows = np.full(cols.size, j0)
             fi = cols.copy()
-            fj = rows + 1 if d == "S" else rows.copy()
+            fj = rows.copy()                # north face for N and S alike (8.4 black-box match)
         sign = 1.0 if d in ("E", "S") else -1.0
         out.append(Gauge(k, x, y, d, length, rows, cols, fj, fi, sign, n))
     return out

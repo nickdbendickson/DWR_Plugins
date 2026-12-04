@@ -1,7 +1,7 @@
 """Boann 9 boundary loader (DamSafety_Core/boann/hydro/bc9.py), written fresh from the Boann 9.0
 clean-engine spec: which edge cells a .bci line opens (centre in range, valid cells only, last
 line wins, a line covering nothing is an error), point lines, .bdy / .rain series with midpoint
-sampling and their event times, .gauge sections and the face each direction measures, and the
+sampling and their event times, .gauge sections and the face each direction measures (west/north face, as Boann 8.4 does), and the
 breach file (notch law, bed updates, .bed and .pool outputs). Loader only: no solver runs here."""
 import json
 import os
@@ -172,27 +172,27 @@ def boann9_bc_gauges_measure_the_named_face():
     try:
         g = _grid(nx=6, ny=6, dx=10.0)             # y from lower-left: row j = floor((60-y)/10)
         p = _write(d, "a.gauge", "4\n"
-                                 "15 55 E 30\n"     # (0,1) south 3 cells, east faces qx[j, 2]
+                                 "15 55 E 30\n"     # (0,1) south 3 cells, west faces +qx[j, 1]
                                  "15 55 W 25\n"     # same cells (ceil 2.5 = 3), -qx[j, 1]
-                                 "5 25 S 20\n"      # (3,0) east 2 cells, qy[4, i]
+                                 "5 25 S 20\n"      # (3,0) east 2 cells, north faces +qy[3, i]
                                  "45 25 N 100\n")   # (3,4) east, clipped to 2 cells, -qy[3, i]
         gs = bc9.load_gauges(p, g)
         e, w, s, n = gs
         assert list(e.rows) == [0, 1, 2] and list(e.cols) == [1, 1, 1]
-        assert list(e.fj) == [0, 1, 2] and list(e.fi) == [2, 2, 2] and e.sign == 1.0
+        assert list(e.fj) == [0, 1, 2] and list(e.fi) == [1, 1, 1] and e.sign == 1.0
         assert list(w.fi) == [1, 1, 1] and w.sign == -1.0 and len(w.rows) == 3
-        assert list(s.cols) == [0, 1] and list(s.fj) == [4, 4] and s.sign == 1.0
+        assert list(s.cols) == [0, 1] and list(s.fj) == [3, 3] and s.sign == 1.0
         assert list(n.cols) == [4, 5] and list(n.fj) == [3, 3] and n.sign == -1.0
         qx = np.zeros((6, 7))
         qy = np.zeros((7, 6))
-        qx[:, 2] = 1.5                             # eastward through column 2's west faces
+        qx[:, 2] = 7.0                             # column 2's west faces: not measured
         qx[:, 1] = -0.5                            # westward through column 1's west faces
-        qy[4, :] = 2.0
-        qy[3, 4:] = -1.0                           # northward
-        assert abs(e.discharge(qx, qy, 10.0) - 3 * 1.5 * 10.0) < 1e-12
+        qy[4, :] = 9.0                             # row 3's south faces: not measured
+        qy[3, :] = 2.0                             # southward through row 3's north faces
+        assert abs(e.discharge(qx, qy, 10.0) + 3 * 0.5 * 10.0) < 1e-12
         assert abs(w.discharge(qx, qy, 10.0) - 3 * 0.5 * 10.0) < 1e-12
         assert abs(s.discharge(qx, qy, 10.0) - 2 * 2.0 * 10.0) < 1e-12
-        assert abs(n.discharge(qx, qy, 10.0) - 2 * 1.0 * 10.0) < 1e-12
+        assert abs(n.discharge(qx, qy, 10.0) + 2 * 2.0 * 10.0) < 1e-12
         # an exact multiple of dx does not round up a cell; zero length measures one cell
         z = bc9.load_gauges(_write(d, "b.gauge", "2\n5 55 E 20.000000001\n5 55 S 0\n"), g)
         assert len(z[0].rows) == 2 and len(z[1].rows) == 1
