@@ -461,11 +461,11 @@ inline float mf_free_und(float etac, float etain, float hc, float n2c, float dx)
 // the ghost on the outward side. lev: the face's water level (> MF_WL_CUT on an HFIX / HVAR face);
 // fr: the edge is FREE (else closed); hi, un, ut, zi, n2i: the edge cell (grid-axis velocities);
 // etain: the surface of the cell one step inward, has_in false on a one-cell-wide grid; sgn: the
-// outward sign. The flux is in grid axes. out / in collect the volume rate per unit width that
+// outward sign. The flux is in grid axes. qout / qin collect the volume rate per unit width that
 // leaves / enters through the face (FREE and water-level faces; a closed face passes none).
 inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zi, float hi, float un,
                        float ut, float n2i, float sgn, float dx, float g,
-                       thread float& out, thread float& in) {
+                       thread float* qout, thread float* qin) {
     F3 fl;
     fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
     bool level = lev > MF_WL_CUT;
@@ -487,9 +487,9 @@ inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zi, f
                     : mf_hllc(gq.h, gq.un, gq.ut, hi, un, ut, g);
     if (level || fr) {
         float qo = sgn > 0.0f ? fl.h : -fl.h;      // mass flux out of the domain
-        out += fmax(qo, 0.0f);
+        *qout += fmax(qo, 0.0f);
         if (level) {
-            in += fmax(-qo, 0.0f);
+            *qin += fmax(-qo, 0.0f);
         }
     }
     return fl;
@@ -553,7 +553,7 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                 fl = mf_edge_face(lev, (p.free_mask & (west ? MF_W : MF_E)) != 0u, nx > 1u,
                                   z[jn] + h[jn], z[i], hi, mf_vel(hu[i], hi),
                                   mf_vel(hv[i], hi), n2[i], west ? -1.0f : 1.0f, p.dx, g,
-                                  outflow, wlin);
+                                  &outflow, &wlin);
             }
         }
         fxh[f] = fl.h;
@@ -597,7 +597,7 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                 fl = mf_edge_face(lev, (p.free_mask & (north ? MF_N : MF_S)) != 0u, ny > 1u,
                                   z[jn] + h[jn], z[i], hi, mf_vel(hv[i], hi),
                                   mf_vel(hu[i], hi), n2[i], north ? -1.0f : 1.0f, p.dx, g,
-                                  outflow, wlin);
+                                  &outflow, &wlin);
             }
         }
         fyh[f] = fl.h;
