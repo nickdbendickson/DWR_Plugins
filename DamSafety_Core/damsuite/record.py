@@ -37,7 +37,7 @@ FV2_MARK = ("metalflood/engine_fv2.py", "boann/hydro/engine_fv2.py")     # ... B
 DG2_MARK = ("metalflood/engine_dg2.py", "boann/hydro/engine_dg2.py")     # ... Boann, discontinuous Galerkin 2nd order (Runner 3.34.0)
 SGC_MARK = ("metalflood/engine_sgc.py", "boann/hydro/engine_sgc.py")     # ... Boann, sub-grid channels (Runner 3.36.0)
 SUBFV_MARK = ("metalflood/engine_subfv.py", "boann/hydro/engine_subfv.py")  # ... Boann, sub-grid finite volume (Runner 3.42.0)
-SUBLI_MARK = ("metalflood/engine_subli.py", "boann/hydro/engine_subli.py")  # ... Boann, sub-grid local inertial (Runner 3.79.0)
+SUBLI_MARK = ("metalflood/engine_subli.py", "boann/hydro/engine_subli.py", "boann/hydro/engine_nit.py")  # ... Boann, sub-grid local inertial (Runner 3.79.0)
 
 
 def _digest(body):

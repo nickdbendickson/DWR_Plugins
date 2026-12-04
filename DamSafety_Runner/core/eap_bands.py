@@ -112,7 +112,7 @@ def arrival_basis(st):
                         "so its arrival times are not full-resolution FV1. Use FV1 arrival times "
                         "for the EAP"}
     if lfmod.is_gpu_subli(exe):
-        s = "Boann sub-grid local inertial (ACC)"
+        s = "Boann sub-grid local inertial NIT (ACC family)"
     elif lfmod.is_gpu_sgc(exe):
         s = "Boann sub-grid channels (ACC)"
     elif lfmod.is_gpu(exe):
