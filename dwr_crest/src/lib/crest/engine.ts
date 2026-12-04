@@ -1,7 +1,7 @@
 import { AXES, rankReceptor } from "./acer.ts";
 import { type AoiExtent, aoiExtent, downstreamDirection, fmtAc, fmtKm, hasAoi, readAoi } from "./aoi.ts";
-import { isGenericSeed } from "./samples.ts";
-import { cachedVertconShiftFt } from "./vertcon_nd.ts";
+import { engineConfig } from "./engine-config.ts";
+import { isGenericSeed } from "./seeds.ts";
 import { warning, warningTexts, type Warning } from "./warnings.ts";
 import { ACFT, ACRE, CFS, FT, froehlich1995Peak, froehlich2008, Reservoir, routedHydrograph, thin } from "./breach.ts";
 import type {
@@ -404,7 +404,7 @@ export function analyze(dam: DamRecord): Analysis {
     const loc = damLocation(dam);
     const manual = finite(dam.datumOffsetFt ?? NaN, NaN);
     // The server's US-wide VERTCON when it was fetched for this point (vertcon.ts prefetchVertcon), else the ND grid.
-    const grid = loc ? cachedVertconShiftFt(loc.lon, loc.lat) : null;
+    const grid = loc ? engineConfig.vertconShiftFt(loc.lon, loc.lat) : null;
     if (Number.isFinite(manual) && manual !== 0) {
       offsetFt = manual;
       rule = `NGVD29 to NAVD88 by the offset you entered, ${signed(manual)} ft.`;
@@ -1048,6 +1048,6 @@ export function screenReceptors(
         : "Medium by rule (not probable loss of life)"
     }; any inundated habitable structure is at least Medium (economic, 5.2.2); roads by AADT and class. Barns and sheds are not habitable and do not count.`,
   );
-  reasons.push("This is a desk screen on a schematic valley. It is not an ND Dam Safety classification of record.");
+  reasons.push(engineConfig.disclaimerLine);
   return { level, label, judgmentAsProbable, classOfRecord: null, acerLevel, reasons, judgment };
 }
