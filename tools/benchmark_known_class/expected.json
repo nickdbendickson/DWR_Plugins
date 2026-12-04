@@ -322,7 +322,7 @@
      "governing": {}
     }
    },
-   "nd_unknown_aadt_low": {
+   "nd_unknown_aadt_medium": {
     "class": "Low",
     "drivers": {
      "borderline_raised": false,
@@ -671,7 +671,7 @@
      }
     }
    },
-   "nd_unknown_aadt_low": {
+   "nd_unknown_aadt_medium": {
     "class": "Medium",
     "drivers": {
      "borderline_raised": true,
@@ -686,7 +686,7 @@
      },
      "data_gaps": 3,
      "governing": {
-      "road 5.2.1.2": 1
+      "road 5.2.1.2": 3
      }
     }
    }
@@ -1038,7 +1038,7 @@
      }
     }
    },
-   "nd_unknown_aadt_low": {
+   "nd_unknown_aadt_medium": {
     "class": "Medium",
     "drivers": {
      "borderline_raised": false,
@@ -1053,7 +1053,7 @@
      },
      "data_gaps": 7,
      "governing": {
-      "road 5.2.1.2": 3,
+      "road 5.2.1.2": 8,
       "structure 5.2.1.1 Fig. 5.1": 4,
       "structure 5.2.2": 12
      }
@@ -1413,7 +1413,7 @@
      }
     }
    },
-   "nd_unknown_aadt_low": {
+   "nd_unknown_aadt_medium": {
     "class": "High",
     "drivers": {
      "borderline_raised": false,
@@ -1793,7 +1793,7 @@
      }
     }
    },
-   "nd_unknown_aadt_low": {
+   "nd_unknown_aadt_medium": {
     "class": "High",
     "drivers": {
      "borderline_raised": false,

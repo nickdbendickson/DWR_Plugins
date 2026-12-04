@@ -232,7 +232,7 @@ assert p1["HEIGHT_FT"] == round(7.0 / FT, 3) and p1["STORAGE_ACFT"] == 500.0 and
 assert p1["RECEPTOR_POINTS"] == BLD and "TOP_FT" not in p1 and p1["DEM"] == "nd_dem.vrt"
 assert haz[0][1] == {"DAM_FOLDER": os.path.join(folder, "DWR-1"), "LETHALITY": 1, "STRUCTURES": BLD,
                      "S_OCC": "OCC_CLS", "R_SOLE": "sole", "DOWNSTREAM_DAMS": DAMS, "D_ID": "dam_id",
-                     "D_CLASS": "haz_existing", "UNKNOWN_AADT": 1, "UNKNOWN_TRAINS": 1, "WET_FT": 0.1,
+                     "D_CLASS": "haz_existing", "UNKNOWN_AADT": 0, "UNKNOWN_TRAINS": 1, "WET_FT": 0.1,
                      "UNINHABITED_WORDS": ", ".join(nh.UNINHABITED_KEYWORDS),
                      "PASSENGER_CODES": "A, B, C"}, haz[0][1]
 print("OK (7b: done / failed / skipped, the batch continues)")
