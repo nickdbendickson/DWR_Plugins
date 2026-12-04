@@ -22,6 +22,7 @@ from DamSafety_Core.boann.hydro import engine as mfe, engine_fv as fve, engine_f
 from DamSafety_Core.boann.hydro import engine_dg2 as dg2e, engine_sgc as sgce             # noqa: E402
 from DamSafety_Core.boann.hydro import engine_subfv as sfve, subfv_backend as sfb         # noqa: E402
 from DamSafety_Core.boann.hydro import engine_subli as slie, subli_backend as slb         # noqa: E402
+from DamSafety_Core.boann.hydro import engine_nit as nie, nit_backend as nib               # noqa: E402
 from DamSafety_Core.boann.hydro.cases import valley_deck                                # noqa: E402
 from DamSafety_Core.boann.grid import cases as mt_cases                                 # noqa: E402
 from DamSafety_Core.boann.grid import fill as mt_fill                                   # noqa: E402
@@ -30,7 +31,7 @@ from DamSafety_Core.boann.grid import flow as mt_flow                           
 ENGINES = (("acc", mfe.run_par, be.FLOOD_SPEC), ("fv", fve.run_par, be.FV_SPEC),
            ("fv2", fv2e.run_par, be.FV2_SPEC), ("dg2", dg2e.run_par, be.DG2_SPEC),
            ("sgc", sgce.run_par, be.SGC_SPEC), ("subfv", sfve.run_par, sfb.SUBFV_SPEC),
-           ("subli", slie.run_par, slb.SUBLI_SPEC))
+           ("subli", slie.run_par, slb.SUBLI_SPEC), ("nit", nie.run_par, nib.NIT_SPEC))
 
 
 def _boanngrid_checks(dest):

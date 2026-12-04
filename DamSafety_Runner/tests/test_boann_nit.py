@@ -292,23 +292,62 @@ def nit_cpu_build_gives_the_same_answer_on_any_core_count():
         shutil.rmtree(d, True)
 
 
-@test
-def nit_float32_build_stays_within_a_centimetre_of_float64():
-    _need_cpu_build()
+def _f64_vs(run32, tag):
+    """CSI at 0.1 m and the largest depth difference of a float32 run against the float64 CPU
+    build on the test valley (r = 4, 30 min)."""
     from nd_breach_runner.core.metalflood.cases import valley_deck
-    d = tempfile.mkdtemp(prefix="nit_f32_")
+    d = tempfile.mkdtemp(prefix="nit_" + tag + "_")
     try:
-        res = []
-        for prec in ("float64", "float32"):
-            f = os.path.join(d, prec)
+        res, stats = [], []
+        for name, fn in (("f64", lambda p: _run(p)), (tag, run32)):
+            f = os.path.join(d, name)
             par = valley_deck(f, sim_s=1800.0, extra=("subgrid 4",))
-            _run(par, precision=prec)
+            stats.append(fn(par))
             res.append(_read_asc(os.path.join(f, "results", "run.max")))
         a, b = (np.nan_to_num(x) for x in res)
         wa, wb = a >= 0.1, b >= 0.1
-        csi = (wa & wb).sum() / max((wa | wb).sum(), 1)
-        assert csi >= 0.99, csi
-        assert np.abs(a - b)[wa | wb].max() < 0.01 + 1e-9, np.abs(a - b)[wa | wb].max()
+        return (wa & wb).sum() / max((wa | wb).sum(), 1), float(np.abs(a - b)[wa | wb].max()), stats
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def nit_float32_build_stays_within_a_centimetre_of_float64():
+    """The float32 CPU build (the same kernel source the Apple GPU runs) against float64."""
+    _need_cpu_build()
+    csi, worst, st = _f64_vs(lambda p: _run(p, precision="f32"), "f32")
+    assert st[0]["precision"] == "float64" and st[1]["precision"] == "float32", st
+    assert csi >= 0.99 and worst < 0.01, (csi, worst)
+
+
+@test
+def nit_metal_gpu_stays_within_a_centimetre_of_the_cpu_build():
+    from nd_breach_runner.core.metalflood import backends as mfb
+    ok, why = mfb.metal_available()
+    if not ok:
+        raise Skip("no Metal GPU here ({})".format(why))
+    _need_cpu_build()
+    en = _mods()[0]
+    csi, worst, st = _f64_vs(lambda p: en.run_par(p, backend="metal"), "metal")
+    assert st[1]["backend"] == "metal", st[1]
+    print("  NIT Metal vs CPU float64: CSI {:.4f}, largest depth difference {:.4f} m".format(
+        csi, worst))
+    assert csi >= 0.99 and worst < 0.01, (csi, worst)
+
+
+@test
+def nit_sinuosity_is_opt_in_and_the_barrier_scan_on():
+    """Channel sinuosity friction runs only with "nitsinuosity 1" (Lake Delhi: it raised the
+    surveyed marks 0.45 ft); the hidden-barrier scan runs by default."""
+    _need_cpu_build()
+    from nd_breach_runner.core.metalflood.cases import valley_deck
+    d = tempfile.mkdtemp(prefix="nit_sin_")
+    try:
+        s0 = _run(valley_deck(os.path.join(d, "a"), sim_s=600.0, extra=("subgrid 4",)))
+        s1 = _run(valley_deck(os.path.join(d, "b"), sim_s=600.0,
+                              extra=("subgrid 4", "nitsinuosity 1")))
+        assert s0["sinuosity"] == "off" and isinstance(s1["sinuosity"], dict), (s0, s1)
+        assert isinstance(s0["auto_crests"], dict), s0["auto_crests"]
     finally:
         shutil.rmtree(d, True)
 
@@ -323,3 +362,21 @@ def nit_replaces_the_old_subgrid_words():
     assert lf.GPU_SUBLI_EXE.endswith("engine_nit.py")
     assert lf.resolve_exe(os.path.join(lf.BOANN_DIR, "engine_subli.py")) == lf.GPU_SUBLI_EXE
     assert lf.boann_info(lf.GPU_SUBLI_EXE)["solver"] == "nit"
+
+
+if __name__ == "__main__":
+    import sys
+    bad = 0
+    for _name, _fn in sorted((k, v) for k, v in dict(globals()).items()
+                             if k.startswith("nit_") and callable(v)):
+        try:
+            _fn()
+            print("ok  ", _name)
+        except Skip as e:
+            print("skip", _name, e)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            print("FAIL", _name)
+            bad += 1
+    sys.exit(1 if bad else 0)

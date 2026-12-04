@@ -22,7 +22,8 @@ The coarse grids (spec "Outputs": eta - zbed) are in the run's stats (coarse_* k
 
 Deck words read: DEMfile, fpfric, manningfile, startfile, bcifile, bdyfile, rainfall, gaugefile,
 sim_time, initial_tstep, cfl, massint, saveint, inittm_depth, dirroot, resroot, subgrid,
-facerule slope|subedge, nitcrests 0|1, nitcrestheight <m>, nitsinuosity 0|1, nitcoarse.
+facerule slope|subedge, nitcrests 0|1, nitcrestheight <m>, nitsinuosity 0|1 (default 0, see
+SINUOSITY_DEFAULT), nitcoarse.
 Refused: breachfile (the tables are built from the bed at the start; spec "Breach file").
 Ignored with a note: upwind (spec decision 5: no flux weighting in NIT), sourcecfl (NIT always
 counts the step's inflow as available water), theta, advection.
@@ -53,6 +54,12 @@ VERSION = "1.0.0"
 DEFAULT_R = 4
 MAX_R = 16
 BATCH_STEPS = 256
+# Channel sinuosity friction (n x sinuosity^1.5) is OFF unless the deck says "nitsinuosity 1".
+# Spec gap, chose off because on Lake Delhi 2010 (30 m deck, r = 4, n 0.06, the SGC-retirement
+# gate) it raised the 8 high-water marks by 0.45 ft (mean error +1.84 ft with it, +1.39 ft
+# without; old SGC +1.20 ft): the fine pixels of a 4 x 4 cell already carry the meander, so the
+# n boost counts it twice on a broad valley. Segais tuned it on narrow ravines at 30-90 m.
+SINUOSITY_DEFAULT = False
 NODATA = dio.NODATA
 EngineError = dio.EngineError
 Cancelled = dio.Cancelled
@@ -120,7 +127,7 @@ class Deck:
         self.rule = rule
         self.crests = _flag(par, "nitcrests", True)
         self.crest_height = float(par.get("nitcrestheight", 0.15))
-        self.sinuosity = _flag(par, "nitsinuosity", True)
+        self.sinuosity = _flag(par, "nitsinuosity", SINUOSITY_DEFAULT)
         self.coarse_out = _flag(par, "nitcoarse", False)
         for k, why in (("upwind", "NIT has no flux weighting (spec decision 5)"),
                        ("sourcecfl", "NIT always counts the step's inflow as available water"),

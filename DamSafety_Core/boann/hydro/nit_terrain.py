@@ -29,6 +29,12 @@ FLOW_SOURCE = os.path.join(HERE, "cpu_nit_flow.cpp")
 _LIB = {}
 
 
+def flow_spec():
+    """The kernel Spec of the flow-tree / barrier library (tools/build_boann_cpu.py ships it)."""
+    from . import backends as be
+    return be.Spec("nitflow", FLOW_SOURCE, be.SHIM, FLOW_SOURCE, (), be.Params, lambda p: [])
+
+
 def _lib():
     """The compiled flow-tree / barrier library (cached like the kernels), or None."""
     if "lib" in _LIB:
@@ -36,8 +42,7 @@ def _lib():
     lib = None
     try:
         from . import backends as be
-        spec = be.Spec("nitflow", FLOW_SOURCE, be.SHIM, FLOW_SOURCE, (), be.Params, lambda p: [])
-        lib = ctypes.CDLL(be.build_cpu_library(spec))
+        lib = ctypes.CDLL(be.build_cpu_library(flow_spec()))
         P = ctypes.POINTER
         lib.flow_tree8.argtypes = [P(ctypes.c_double), ctypes.c_int, ctypes.c_int,
                                    P(ctypes.c_int64), P(ctypes.c_double)]
