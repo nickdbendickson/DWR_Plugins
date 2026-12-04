@@ -489,7 +489,7 @@ class Settings:
     lethality: str = LETHALITY_CHARTS
     wet_ft: float = 0.1              # "any depth", less model noise
     rule_depth_ft: float = 2.0       # 1D rule
-    unknown_aadt: str = MEDIUM       # class used for an overtopped road with no AADT
+    unknown_aadt: str = LOW          # class used for an overtopped road with no AADT (a public road with no count is Low pending a real count)
     unknown_trains: str = MEDIUM     # class used for a railroad with no train count
     # 1.3.0 (PierreD): a habitable structure in the ACER judgment zone is MEDIUM by rule. True is
     # the old option: the judgment zone counts as potentially lethal (HIGH, 5.3 borderline).

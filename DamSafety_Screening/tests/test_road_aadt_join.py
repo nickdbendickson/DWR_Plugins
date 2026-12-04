@@ -290,9 +290,9 @@ def test_tool8():
                 roads = _ng911(os.path.join(lone, "ND_roads_NG911.gpkg"), [(local, "87TH ST NW", "")])
             rows, imp = _tool8(work, roads, more if kw else "", **kw)
             d = rows["DWR-1"]
-            assert d["hz_class"] == "Medium" and d["hz_conf"] == "medium", d
-            assert d["hz_aadt_review"] is None and "AADT not given; classified Medium by assumption" in d["hz_gaps"]
-            assert ("road", "Medium", "no AADT; no traffic layer") in imp, imp
+            assert d["hz_class"] == "Low" and d["hz_conf"] == "medium", d
+            assert d["hz_aadt_review"] is None and "AADT not given; classified Low by assumption" in d["hz_gaps"]
+            assert ("road", "Low", "no AADT; no traffic layer") in imp, imp
             assert d["hz_aadt"] is None
         # 2. NG911 US highway (SHIELD USHY) + HPMS 5,784 -> High; raised, so no review flag
         hw = [(x0, y), (x1, y)]                                  # along the band
@@ -312,13 +312,13 @@ def test_tool8():
         rows, imp = _tool8(work, ng2)
         assert rows["DWR-1"]["hz_class"] == "High", rows["DWR-1"]
         assert imp[0][2].startswith("AADT 4,108 (2023) from an NDDOT count station"), imp
-        # 4. unmatched (the station 200 m off): Medium as today, the gap kept, nothing flagged
+        # 4. unmatched (the station 200 m off): Low pending a real count, the gap kept, nothing flagged
         _stations_file(os.path.join(roads_dir, "NDDOT_traffic_counts.gpkg"), [((XY(0, 10)[0], y + 200.0), 4108.0, 2023)])
         rows, imp = _tool8(work, ng2)
         d = rows["DWR-1"]
-        assert d["hz_class"] == "Medium" and d["hz_aadt_review"] is None, d
+        assert d["hz_class"] == "Low" and d["hz_aadt_review"] is None, d
         assert d["hz_aadt"] == "0 of 1 overtopped road(s) without AADT matched", d["hz_aadt"]
-        assert imp == [("road", "Medium", "no AADT; no traffic count matched within 30 m")], imp
+        assert imp == [("road", "Low", "no AADT; no traffic count matched within 30 m")], imp
         # 5. an explicit AADT_LAYERS list replaces the files next to the roads layer
         alt = _lines_file(os.path.join(work, "my_counts.gpkg"), "counts", [([(p[0], p[1] + 3.0) for p in hw], 300.0,
                                                                             2022, "")])
