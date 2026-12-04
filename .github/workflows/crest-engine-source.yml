@@ -1,0 +1,33 @@
+name: Crest engine source
+
+# The shared crest engine core is byte-identical across damit (the canonical source), damit-desk and Crest (dwr_crest/).
+# crest-engine-sync.yml proves this repo's core files match THIS repo's dwr_crest/scripts/core-manifest.json. That
+# cannot catch cross-repo drift on its own: editing a core file here and regenerating this repo's manifest with
+# --write would still pass while the three copies silently diverge. This job closes that gap —
+# dwr_crest/scripts/check-engine-source.mjs fetches damit's canonical manifest (damit is public, so no token) and
+# fails if this repo's manifest has drifted from it. The daily schedule is the sentinel for "damit moved ahead and
+# this repo has not been resynced yet", which no push to this repo would otherwise reveal.
+on:
+  push:
+    branches: [main]
+    paths: ["dwr_crest/src/lib/crest/**", "dwr_crest/scripts/**", ".github/workflows/crest-engine-source.yml"]
+  pull_request:
+    paths: ["dwr_crest/src/lib/crest/**", "dwr_crest/scripts/**", ".github/workflows/crest-engine-source.yml"]
+  schedule:
+    - cron: "17 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  crest-engine-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Compare the engine core to the canonical source (damit)
+        run: node dwr_crest/scripts/check-engine-source.mjs
