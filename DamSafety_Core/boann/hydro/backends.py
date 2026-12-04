@@ -126,9 +126,10 @@ def buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
 
 
 def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
-    """[(name, dtype, count)] in the order of kernels_fv.metal's buffer indices 0..25.
-    tseed and ton are the dry-tile skip (one uint per tile of the whole grid). Params is bound
-    at 26."""
+    """[(name, dtype, count)] in the order of kernels_fv.metal's buffer indices 0..27.
+    fxs / fys are the normal momentum flux + bed term seen by the face's + side cell (Boann 8.5.0,
+    Xia et al. 2017 surface reconstruction: fxhu / fyhv carry the - side's), one float per face;
+    tseed and ton are the dry-tile skip (one uint per tile of the whole grid). Params is bound at 28."""
     cells = ny * nx
     nsrcb, n_src = _wl_counts(ny, nx, n_src, n_wl)
     xf, yf = ny * (nx + 1), (ny + 1) * nx
@@ -140,6 +141,7 @@ def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
             ("ser_t", f, n_values), ("ser_q", f, n_values), ("cursor", u, n_series),
             ("st", u, S_WORDS), ("fxh", f, xf), ("fxhu", f, xf), ("fxhv", f, xf),
             ("fyh", f, yf), ("fyhu", f, yf), ("fyhv", f, yf),
+            ("fxs", f, xf), ("fys", f, yf),
             ("tseed", u, tile_count(ny, nx)), ("ton", u, tile_count(ny, nx))]
 
 
@@ -151,7 +153,7 @@ def fv2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
     cells = ny * nx
     f, u = np.float32, np.uint32
     base = [b for b in fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl)
-            if b[0] not in ("tseed", "ton")]
+            if b[0] not in ("tseed", "ton", "fxs", "fys")]
     return base + [("h0", f, cells), ("hu0", f, cells), ("hv0", f, cells), ("hs", f, cells),
                    ("tseed", u, tile_count(ny, nx)), ("ton", u, tile_count(ny, nx))]
 
