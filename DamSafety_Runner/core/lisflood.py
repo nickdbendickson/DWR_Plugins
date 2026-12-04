@@ -545,14 +545,14 @@ GPU_FV2_WORDS = ("gpu-fv2", "metal-fv2", "fv2", "muscl", "shock2", "gpu shock 2"
 GPU_DG2_EXE = os.path.join(BOANN_DIR, "engine_dg2.py")
 GPU_DG2_WORDS = ("gpu-dg2", "metal-dg2", "dg2", "rkdg2", "galerkin", "gpu dg2",
                  "discontinuous galerkin")
-# 3.36.0-3.127.0: Boann had a sub-grid-channel solver (gpu-sgc). 3.128.0 (Boann 8.6.0) retires it
+# 3.36.0-3.129.0: Boann had a sub-grid-channel solver (gpu-sgc). 3.130.0 (Boann 8.7.0) retires it
 # (step 4 of the Boann 9.0 clean-engine plan). Its words and its old engine file stay known so a
 # saved setting, script or older manifest gets SGC_RETIRED_MSG instead of being read as a path.
 # LISFLOOD-FP's own sub-grid channels (the SGC tick box, run by LISFLOOD-FP) are not affected.
 GPU_SGC_WORDS = ("gpu-sgc", "metal-sgc", "sgc", "boann-sgc", "gpu sgc", "subgrid channels",
                  "sub-grid channels")
 SGC_RETIRED_MSG = (
-    "Boann's sub-grid channels engine (gpu-sgc) was retired in Runner 3.128.0 (Boann 8.6.0). "
+    "Boann's sub-grid channels engine (gpu-sgc) was retired in Runner 3.130.0 (Boann 8.7.0). "
     "Choose \"Boann, sub-grid local inertial\" (gpu-subli), which keeps a coarse cell's fine "
     "terrain, or a full-resolution Boann engine on a cell fine enough to resolve the channel. "
     "LISFLOOD-FP's own sub-grid channels (the Sub-grid river channels tick box with LISFLOOD-FP "
@@ -565,14 +565,16 @@ SGC_RETIRED_MSG = (
 GPU_SUBFV_EXE = os.path.join(BOANN_DIR, "engine_subfv.py")
 GPU_SUBFV_WORDS = ("gpu-subfv", "metal-subfv", "subfv", "subgrid-fv", "sub-grid fv", "gpu subfv",
                    "subgrid finite volume")
-# 3.79.0: Boann's sub-grid LOCAL-INERTIAL solver (core/metalflood/engine_subli): the ACC scheme run
-# on a COARSE grid whose cells each keep their r x r fine (LiDAR) sub-cells as stage tables, after
-# Devi & Kuiry (2024) with exact stage curves and the face's compound Manning conveyance. The deck
-# DEM is the fine grid; 'subgrid <r>' sets the coarsening factor (as for sub-grid FV) and 'upwind'
-# turns the paper's flux weighting on (off by default). ACC family, not shock-capturing. By name only.
-GPU_SUBLI_EXE = os.path.join(BOANN_DIR, "engine_subli.py")
-GPU_SUBLI_WORDS = ("gpu-subli", "metal-subli", "subli", "subgrid-li", "sub-grid li", "gpu subli",
-                   "subgrid local inertial", "sub-grid local inertial")
+# 3.79.0: Boann's sub-grid LOCAL-INERTIAL solver: the local-inertial scheme run on a COARSE grid
+# whose cells each keep their r x r fine (LiDAR) sub-cells as stage tables, after Nithila Devi &
+# Kuiry (2024). The deck DEM is the fine grid; 'subgrid <r>' sets the coarsening factor (as for
+# sub-grid FV). ACC family, not shock-capturing. By name only.
+# Boann 9.0.0: the engine behind these words is NIT (engine_nit.py, clean-room, same paper, plus the
+# hidden-barrier scan and channel sinuosity); the old subli words select it. 'upwind' is ignored.
+GPU_SUBLI_EXE = os.path.join(BOANN_DIR, "engine_nit.py")
+GPU_SUBLI_OLD_EXE = os.path.join(BOANN_DIR, "engine_subli.py")
+GPU_SUBLI_WORDS = ("gpu-nit", "nit", "metal-nit", "gpu-subli", "metal-subli", "subli", "subgrid-li",
+                   "sub-grid li", "gpu subli", "subgrid local inertial", "sub-grid local inertial")
 
 # 3.44.0: "Recommended (auto)": the engine is picked for this computer, by an explicit choice only
 # (never as a silent fallback for a named engine). A Mac with an Apple GPU runs Boann's ACC scheme
@@ -740,7 +742,7 @@ def boann_info(exe):
     from .metalflood.version import BOANN_VERSION
     from .metalflood import cli as _cli
     key = ("dg2" if is_gpu_dg2(exe) else
-           "subfv" if is_gpu_subfv(exe) else "subli" if is_gpu_subli(exe) else
+           "subfv" if is_gpu_subfv(exe) else "nit" if is_gpu_subli(exe) else
            "fv2" if is_gpu_fv2(exe) else
            "fv" if is_gpu_fv(exe) else "acc")
     info = {"version": BOANN_VERSION, "solver": key}
@@ -783,12 +785,14 @@ def _legacy_boann(v):
     if not norm.endswith("core/metalflood/" + base):
         return None
     new = os.path.join(BOANN_DIR, base)
+    if new == GPU_SUBLI_OLD_EXE:
+        return GPU_SUBLI_EXE
     return new if new in (GPU_EXE, GPU_FV_EXE, GPU_FV2_EXE, GPU_DG2_EXE,
                           GPU_SUBFV_EXE, GPU_SUBLI_EXE) else None
 
 
 def _is_retired_sgc(v):
-    """3.128.0: True for a word or a saved engine path that picks the retired gpu-sgc engine."""
+    """3.130.0: True for a word or a saved engine path that picks the retired gpu-sgc engine."""
     if v.lower() in GPU_SGC_WORDS:
         return True
     norm = v.replace("\\", "/")
@@ -799,13 +803,15 @@ def resolve_exe(exe):
     """The flood engine for a setting or parameter value. The word "builtin" (any BUILTIN_WORDS
     spelling) selects the built-in engine; anything else is returned verbatim. An empty value
     stays empty on purpose: the caller's guard then raises, so the built-in is never used unless
-    the user asked for it. 3.128.0: the retired gpu-sgc engine raises ModelError(SGC_RETIRED_MSG)."""
+    the user asked for it. 3.130.0: the retired gpu-sgc engine raises ModelError(SGC_RETIRED_MSG)."""
     v = (str(exe).strip() if exe else "")
     if _is_retired_sgc(v):
         raise ModelError(SGC_RETIRED_MSG)
     legacy = _legacy_boann(v)
     if legacy:
         return legacy
+    if v and os.path.abspath(v) == GPU_SUBLI_OLD_EXE:
+        return GPU_SUBLI_EXE  # Boann 9.0.0: a saved path to the old sub-grid LI engine runs NIT
     if v.lower() in BUILTIN_WORDS:
         return BUILTIN_EXE
     if v.lower() in GPU_DG2_WORDS:
@@ -833,8 +839,8 @@ def describe_exe(exe):
         return ("Boann, sub-grid finite volume (coarse HLLC with per-cell LiDAR sub-cells on the "
                 "GPU; NOT LISFLOOD-FP)")
     if is_gpu_subli(exe):
-        return ("Boann, sub-grid local inertial (coarse ACC with per-cell LiDAR sub-cells on the "
-                "GPU; NOT LISFLOOD-FP)")
+        return ("Boann, sub-grid local inertial NIT (coarse local inertial with per-cell LiDAR "
+                "sub-cells on the GPU; NOT LISFLOOD-FP)")
     if is_gpu_dg2(exe):
         return ("Boann, discontinuous Galerkin 2nd order (RKDG2 shallow water on the GPU; "
                 "NOT LISFLOOD-FP)")
@@ -860,7 +866,8 @@ def engine_label(exe):
     if is_gpu_subfv(exe):
         return "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells; NOT LISFLOOD-FP)"
     if is_gpu_subli(exe):
-        return "Boann, sub-grid local inertial (coarse ACC with LiDAR sub-cells; NOT LISFLOOD-FP)"
+        return ("Boann, sub-grid local inertial NIT (coarse local inertial with LiDAR sub-cells; "
+                "NOT LISFLOOD-FP)")
     if is_gpu_dg2(exe):
         return "Boann, discontinuous Galerkin 2nd order (RKDG2; NOT LISFLOOD-FP)"
     if is_gpu_fv2(exe):
@@ -1497,9 +1504,9 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
         runner, name, version = _subfv.run_par, _subfv.NAME, _subfv.VERSION
         tag = "Boann (sub-grid finite volume)"
     elif is_gpu_subli(exe):
-        # Runner-only as well (see sub-grid FV above), so imported direct
-        from .metalflood import engine_subli as _subli
-        runner, name, version = _subli.run_par, _subli.NAME, _subli.VERSION
+        # Runner-only as well (see sub-grid FV above), so imported direct. Boann 9.0.0: NIT.
+        from .metalflood import engine_nit as _nit
+        runner, name, version = _nit.run_par, _nit.NAME, _nit.VERSION
         tag = "Boann (sub-grid local inertial)"
     elif is_gpu_fv2(exe):
         runner, name, version = mf.run_par_fv2, mf.FV2_NAME, mf.FV2_VERSION
@@ -1969,8 +1976,8 @@ def check_lisflood(exe, workdir, solver=SOLVER_ACC, sgc=False):
         msg += (" This is Boann, sub-grid finite volume (coarse HLLC with per-cell LiDAR sub-cells "
                 "on {}), NOT LISFLOOD-FP itself.".format(gpu_backend_note()))
     if is_gpu_subli(exe):
-        msg += (" This is Boann, sub-grid local inertial (coarse ACC with per-cell LiDAR sub-cells "
-                "on {}), NOT LISFLOOD-FP itself.".format(gpu_backend_note()))
+        msg += (" This is Boann, sub-grid local inertial NIT (coarse local inertial with per-cell "
+                "LiDAR sub-cells on {}), NOT LISFLOOD-FP itself.".format(gpu_backend_note()))
     if not patched and not is_inprocess(exe):
         msg += (" The arrival-depth patch is NOT active (arrival time will be the first "
                 "wetting, about 1 mm). Rebuild with scripts/build_lisflood_linux.sh on Linux or "

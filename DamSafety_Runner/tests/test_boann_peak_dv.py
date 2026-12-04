@@ -35,7 +35,7 @@ SOLVERS = ("acc", "fv", "fv2", "dg2", "subfv", "subli")
 # Result files a Boann release MEANT to move, so they are not held byte-identical to origin/main
 # while the change is on its branch (once it is on main the two trees agree again and this set
 # changes nothing). Boann 8.0.0: the ACC family runs at CFL 0.6 when the deck names none (every
-# ACC and sub-grid local-inertial file moves; Boann 8.6.0 retired SGC).
+# ACC and sub-grid local-inertial file moves; Boann 8.7.0 retired SGC).
 MOVED = {"acc": set(OLD_EXTS), "subli": set(OLD_EXTS)}
 # 3-decimal ASCII (deckio._write_asc): dv <= h*v plus half a count in each factor, plus one count
 ROUND = 0.0005

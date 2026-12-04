@@ -91,10 +91,10 @@ def _run_alone(launcher, args, cwd):
 @test
 def boann_standalone_copy_runs_bit_for_bit():
     _need_cpu_build()
-    from nd_breach_runner.core.metalflood import engine_subfv, engine_subli
+    from nd_breach_runner.core.metalflood import engine_nit, engine_subfv
     runners = {"acc": mf.run_par, "fv": mf.run_par_fv, "fv2": mf.run_par_fv2,
                "dg2": mf.run_par_dg2, "subfv": engine_subfv.run_par,
-               "subli": engine_subli.run_par}
+               "nit": engine_nit.run_par}
     tmp = tempfile.mkdtemp(prefix="boann_cli_")
     try:
         launcher = _standalone_copy(tmp)
@@ -126,9 +126,10 @@ def boann_standalone_copy_runs_bit_for_bit():
 @test
 def boann_cli_solver_words_and_sgc_retired():
     for word, key in (("gpu", "acc"), ("GPU-FV", "fv"), ("gpu-fv2", "fv2"), ("gpu-dg2", "dg2"),
-                      ("gpu-subfv", "subfv"), ("gpu-subli", "subli"), ("shock", "fv")):
+                      ("gpu-subfv", "subfv"), ("gpu-subli", "nit"), ("nit", "nit"),
+                      ("shock", "fv")):
         assert cli.solver_key(word) == key, (word, cli.solver_key(word))
-    # Boann 8.6.0: the sub-grid-channel solver is retired; its words point to sub-grid LI
+    # Boann 8.7.0: the sub-grid-channel solver is retired; its words point to sub-grid LI
     assert "sgc" not in [k for k, _m, _d, _w in cli.SOLVERS]
     for word in ("sgc", "gpu-sgc", "boann-sgc", "SGC"):
         try:
@@ -169,7 +170,7 @@ def boann_cli_solver_words_and_sgc_retired():
 def boann_version_is_in_the_run_manifest():
     for exe, key in ((lf.GPU_EXE, "acc"), (lf.GPU_FV_EXE, "fv"), (lf.GPU_FV2_EXE, "fv2"),
                      (lf.GPU_DG2_EXE, "dg2"),
-                     (lf.GPU_SUBFV_EXE, "subfv"), (lf.GPU_SUBLI_EXE, "subli")):
+                     (lf.GPU_SUBFV_EXE, "subfv"), (lf.GPU_SUBLI_EXE, "nit")):
         b = provenance.software_versions(exe).get("boann")
         assert b and b["version"] == mf.BOANN_VERSION and b["solver"] == key, (exe, b)
         assert b["engine_version"], b

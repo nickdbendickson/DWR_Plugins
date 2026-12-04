@@ -1,6 +1,6 @@
 """Boann's command line: run a LISFLOOD-FP-style deck with any Boann solver, no QGIS needed.
 
-    boann run DECK.par [--solver acc|fv|fv2|dg2|subfv|subli] [--backend auto|metal|cpu]
+    boann run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
     boann check          which device a run would use here (Apple GPU, shipped CPU build, compiler)
     boann solvers        the solvers and the Runner engine words that pick each
@@ -25,10 +25,12 @@ SOLVERS = (
      ("gpu-dg2", "dg2")),
     ("subfv", "engine_subfv", "sub-grid finite volume (coarse HLLC with fine sub-cells; "
      "'subgrid <r>' in the .par, default 4)", ("gpu-subfv", "subfv")),
-    ("subli", "engine_subli", "sub-grid local inertial (coarse ACC with fine sub-cells, after "
-     "Devi & Kuiry 2024; 'subgrid <r>' in the .par, default 4; 'upwind' for the paper's flux "
-     "weighting)", ("gpu-subli", "subli")),
+    ("nit", "engine_nit", "NIT sub-grid local inertial (coarse local inertial with fine "
+     "sub-cells, after Nithila Devi & Kuiry 2024, with the barrier scan and channel sinuosity; "
+     "'subgrid <r>' in the .par, default 4)", ("gpu-nit", "gpu-subli", "subli")),
 )
+# Boann 9.0.0: the old sub-grid local-inertial solver is gone; its words run NIT
+DEPRECATED = {"subli": "nit", "gpu-subli": "nit"}
 _KEYS = {k: k for k, _m, _d, _w in SOLVERS}
 for _k, _m, _d, _words in SOLVERS:
     for _w in _words:
@@ -49,12 +51,12 @@ class CliError(RuntimeError):
     pass
 
 
-# Boann 8.6.0: the sub-grid-channel solver (sgc) is retired. Its words stay known so an old deck,
+# Boann 8.7.0: the sub-grid-channel solver (sgc) is retired. Its words stay known so an old deck,
 # script or saved Runner setting gets this pointer instead of "unknown solver".
 SGC_WORDS = ("sgc", "gpu-sgc", "boann-sgc", "metal-sgc")
-SGC_RETIRED_MSG = ("the sgc (sub-grid channels) solver was retired in Boann 8.6.0. Run the deck "
-                   "with the sub-grid local-inertial solver instead (--solver subli; the NIT "
-                   "sub-grid solver from Boann 9), which keeps a coarse cell's fine terrain, or "
+SGC_RETIRED_MSG = ("the sgc (sub-grid channels) solver was retired in Boann 8.7.0. Run the deck "
+                   "with the sub-grid local-inertial solver instead (--solver nit, or its alias "
+                   "subli), which keeps a coarse cell's fine terrain, or "
                    "with acc / fv on a cell fine enough to resolve the channel.")
 
 
@@ -168,6 +170,9 @@ def profile_lines(stats):
 def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, quiet=False,
         stats_json=None, out=print, profile=False):
     key = solver_key(solver)
+    if str(solver or "").strip().lower() in DEPRECATED and not quiet:
+        out("note: '{}' is deprecated since Boann 9.0.0 and runs NIT (the clean-room sub-grid local "
+            "inertial solver that replaced it); use --solver nit".format(solver))
     mod = solver_module(key)
     if not os.path.isfile(par_path):
         raise CliError("no such .par file: {}".format(par_path))
@@ -221,8 +226,9 @@ def _parser():
     r = sub.add_parser("run", help="run a .par deck")
     r.add_argument("par", help="the LISFLOOD-FP .par file (paths in it are relative to its folder)")
     r.add_argument("--solver", "-s", default="acc",
-                   help="acc (default), fv, fv2, dg2, subfv or subli; the Runner's words "
-                        "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-subfv, gpu-subli) work too")
+                   help="acc (default), fv, fv2, dg2, subfv or nit; the Runner's words "
+                        "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-subfv, gpu-subli) work too; "
+                        "subli is a deprecated alias of nit")
     r.add_argument("--backend", "-b", default=os.environ.get("DAMSAFETY_MF_BACKEND") or "auto",
                    choices=("auto", "metal", "cpu", "opencl"),
                    help="auto (Apple GPU when there is one, else the CPU build), metal, cpu, or opencl")

@@ -535,8 +535,10 @@ def subli_engine_is_a_runner_engine_choice():
         assert "NOT LISFLOOD-FP" in text and "sub-grid local inertial" in text, text
     assert lf.engine_name(e) == "Boann (sub-grid local inertial)"
     info = lf.boann_info(e)
-    assert info["solver"] == "subli" and info["engine"] == le.NAME, info
-    assert cli.solver_key("gpu-subli") == "subli" and cli.solver_module("subli") is le
+    # Boann 8.6.0: the sub-grid local-inertial words run NIT (engine_nit.py), not this module
+    from nd_breach_runner.core.metalflood import engine_nit as nie
+    assert info["solver"] == "nit" and info["engine"] == nie.NAME, info
+    assert cli.solver_key("gpu-subli") == "nit" and cli.solver_module("subli") is nie
     for path in (e, "C:\\x\\core\\metalflood\\engine_subli.py"):
         blk = record._engine_block(None, {"software": {"lisflood_exe": {"path": path}}})
         assert blk["model"].startswith("Boann, sub-grid local inertial"), blk

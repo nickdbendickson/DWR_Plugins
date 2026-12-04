@@ -84,7 +84,7 @@ FLOOD_ENGINES_TEXT = [
     "Boann, shock-capturing (HLLC; sharp dam-break fronts and jumps)",
     "Advanced: Boann, shock-capturing 2nd order (MUSCL + SSP-RK2)",
     "Advanced: Boann, discontinuous Galerkin 2nd order (RKDG2)",
-    # 3.128.0: index 5 (gpu-sgc) is retired but keeps its slot so later indices do not move;
+    # 3.130.0: index 5 (gpu-sgc) is retired but keeps its slot so later indices do not move;
     # choosing it stops with lisflood.SGC_RETIRED_MSG
     "Retired: Boann, sub-grid channels (use sub-grid local inertial instead)",
     "Advanced: Boann, sub-grid finite volume (coarse grid; research, can over-pond narrow channels)",
@@ -1231,7 +1231,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         if exe:
             try:
                 _resolved = lfmod.resolve_exe(exe)
-            except ModelError as e:                 # 3.128.0: the retired gpu-sgc engine
+            except ModelError as e:                 # 3.130.0: the retired gpu-sgc engine
                 raise QgsProcessingException(str(e))
             if _resolved != str(exe).strip():
                 return _resolved

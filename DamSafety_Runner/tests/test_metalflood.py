@@ -962,7 +962,7 @@ def dg2_engine_is_a_runner_engine_choice():
 
 @test
 def sgc_engine_is_retired_and_its_slot_kept():
-    """Runner 3.128.0 / Boann 8.6.0: Boann's sub-grid-channel engine (gpu-sgc, Runner 3.36.0) is
+    """Runner 3.130.0 / Boann 8.7.0: Boann's sub-grid-channel engine (gpu-sgc, Runner 3.36.0) is
     retired. Its words and old engine paths stop with SGC_RETIRED_MSG; the FLOOD_ENGINE slot 5 stays
     (labelled Retired) so saved indices do not move; an old manifest still reads as that engine."""
     from nd_breach_runner.core import lisflood as lf
@@ -1039,7 +1039,7 @@ def recommended_auto_engine_choice():
     if algs is not None:
         assert algs.FLOOD_ENGINES[:7] == ("lisflood", "gpu", "gpu-fv", "gpu-fv2", "gpu-dg2",
                                           "gpu-sgc", "gpu-subfv")   # saved indices unchanged
-        # (index 5, gpu-sgc, is retired since 3.128.0 but keeps its slot)
+        # (index 5, gpu-sgc, is retired since 3.130.0 but keeps its slot)
         assert algs.FLOOD_ENGINES[7] == "auto"
         assert algs.FLOOD_ENGINES[8] == "gpu-subli"                 # 3.79.0, appended
         assert len(algs.FLOOD_ENGINES_TEXT) == len(algs.FLOOD_ENGINES)

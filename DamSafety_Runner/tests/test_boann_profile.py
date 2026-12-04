@@ -27,16 +27,18 @@ import numpy as np
 from nd_breach_runner.core.metalflood import backends as mfb
 from nd_breach_runner.core.metalflood import cli
 from nd_breach_runner.core.metalflood import subfv_backend as sfb
-from nd_breach_runner.core.metalflood import subli_backend as slb
+from nd_breach_runner.core.metalflood import nit_backend as nib
 from nd_breach_runner.core.metalflood.cases import (
     compact_deck, diagonal_valley_deck, valley_deck)
 from nd_breach_runner.tests.registry import Skip, test
 
 RESULTS = ("max", "maxVc", "maxDV", "inittm", "maxtm", "mxe", "mass")
-SOLVERS = ("acc", "fv", "fv2", "dg2", "subfv", "subli")
+SOLVERS = ("acc", "fv", "fv2", "dg2", "subfv", "nit")
+# Boann 8.6.0: NIT (which "subli" now runs) steps the whole grid; it has no wet window to report
+NO_WINDOW = ("nit",)
 SPECS = {"acc": mfb.FLOOD_SPEC, "fv": mfb.FV_SPEC, "fv2": mfb.FV2_SPEC,
          "dg2": mfb.DG2_SPEC, "subfv": sfb.SUBFV_SPEC,
-         "subli": slb.SUBLI_SPEC}
+         "nit": nib.NIT_SPEC}
 
 
 def _need_cpu_build():
@@ -159,22 +161,23 @@ def boann_profile_changes_no_result_on_the_cpu_build():
             assert pn["mode"] == "full" and pn["backend"] == "cpu", (solver, pn)
             assert pn["batches"] == on["batches"], (solver, pn)
             assert pn["steps_dispatched"] >= on["steps"], (solver, pn)
-            assert pn["window_cell_steps"] > 0, (solver, pn)
-            # the cell updates the kernels really ran: the window's, less what the dry-cell skip
-            # of the ACC solver (Runner 3.76.0) and the sub-grid local inertial (3.92.0) left out
-            assert 0.0 < pn["host"]["run_share_of_window"] <= 1.0, (solver, pn)
-            skips = solver in ("acc", "subli")
-            assert pn["host"]["cell_updates_run"] == on["cell_steps"] if skips \
-                else pn["host"]["run_share_of_window"] == 1.0, (solver, pn)
-            wet = pn["wet"]
-            assert wet["looks"] >= 1, (solver, wet)
-            assert 0.0 < wet["wet"] < 1.0, (solver, wet)
-            assert wet["wet"] <= wet["row_ranges"] <= 1.0, (solver, wet)
-            assert wet["wet"] <= wet["tiles_16"] <= wet["tiles_32"] <= wet["tiles_64"] <= 1.0, \
-                (solver, wet)
-            assert 0.0 < wet["window_share_of_grid"] <= 1.0, (solver, wet)
-            assert len(wet["series"]) <= mfb.PROFILE_SERIES_MAX, solver
-            assert len(wet["series"][0]) == len(wet["series_columns"]), solver
+            if solver not in NO_WINDOW:
+                assert pn["window_cell_steps"] > 0, (solver, pn)
+                # the cell updates the kernels really ran: the window's, less what the dry-cell skip
+                # of the ACC solver (Runner 3.76.0) and the sub-grid local inertial (3.92.0) left out
+                assert 0.0 < pn["host"]["run_share_of_window"] <= 1.0, (solver, pn)
+                skips = solver == "acc"
+                assert pn["host"]["cell_updates_run"] == on["cell_steps"] if skips \
+                    else pn["host"]["run_share_of_window"] == 1.0, (solver, pn)
+                wet = pn["wet"]
+                assert wet["looks"] >= 1, (solver, wet)
+                assert 0.0 < wet["wet"] < 1.0, (solver, wet)
+                assert wet["wet"] <= wet["row_ranges"] <= 1.0, (solver, wet)
+                assert wet["wet"] <= wet["tiles_16"] <= wet["tiles_32"] <= wet["tiles_64"] <= 1.0, \
+                    (solver, wet)
+                assert 0.0 < wet["window_share_of_grid"] <= 1.0, (solver, wet)
+                assert len(wet["series"]) <= mfb.PROFILE_SERIES_MAX, solver
+                assert len(wet["series"][0]) == len(wet["series_columns"]), solver
             assert cli.profile_lines(on) and cli.profile_lines(off), solver
             json.dumps(pn)                                   # JSON-ready
         assert len(ran) >= len(SOLVERS) - 1, ran
@@ -284,7 +287,8 @@ def boann_profile_changes_no_result_on_the_gpu():
             assert min(k["net_us_per_call"] for k in pn["kernels"]) == 0.0, (solver, pn)
             nets = sum(k["net_share"] for k in pn["kernels"])
             assert nets == 0.0 or abs(nets - 1.0) < 1e-3, (solver, pn)
-            assert pn["wet"]["looks"] >= 1 and 0.0 < pn["wet"]["wet"] < 1.0, (solver, pn)
+            assert solver in NO_WINDOW or (pn["wet"]["looks"] >= 1 and 0.0 < pn["wet"]["wet"] < 1.0), \
+                (solver, pn)
             assert pn["threadgroup"], (solver, pn)
         assert len(ran) >= len(SOLVERS) - 1, ran
     finally:

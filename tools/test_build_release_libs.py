@@ -14,7 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import build_release as br  # noqa: E402
 
-ALL = ("mf", "fv", "fv2", "dg2", "subfv", "subli", "mt", "mf4", "mf8")
+ALL = ("mf", "fv", "fv2", "dg2", "subfv", "subli", "nit", "nit32", "nitflow", "mt", "mf4",
+       "mf8")
 
 
 class BoannLibraries(unittest.TestCase):
