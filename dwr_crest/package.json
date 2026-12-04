@@ -42,10 +42,10 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.0",
-    "@tanstack/react-router": "^1.170.0",
-    "@tanstack/react-start": "^1.168.60",
+    "@tanstack/react-router": "^1.170.46",
+    "@tanstack/react-start": "^1.170.0",
     "@tanstack/react-table": "^8.21.0",
-    "@tanstack/router-plugin": "^1.168.0",
+    "@tanstack/router-plugin": "^1.170.0",
     "@types/leaflet": "^1.9.20",
     "@vitejs/plugin-react": "^6.3.0",
     "fflate": "^0.8.3",
@@ -54,7 +54,7 @@
     "leaflet": "^1.9.4",
     "leaflet-draw": "^1.0.4",
     "lightningcss": "^1.28.0",
-    "lucide-react": "^1.79.0",
+    "lucide-react": "^1.85.0",
     "nitro": "3.0.260610-beta",
     "proj4": "^2.22.0",
     "react": "^19.2.0",
@@ -78,7 +78,7 @@
     "eslint-plugin-react-refresh": "^0.4.20",
     "globals": "^17.14.0",
     "playwright": "1.63.0",
-    "prettier": "^3.9.10",
+    "prettier": "^3.10.1",
     "typescript-eslint": "^8.74.0"
   }
 }
