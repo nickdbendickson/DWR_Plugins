@@ -27,11 +27,13 @@ sys.path.insert(0, REPO)
 from DamSafety_Core.boann.hydro import backends as be          # noqa: E402
 from DamSafety_Core.boann.hydro import subfv_backend as sfb    # noqa: E402
 from DamSafety_Core.boann.hydro import subli_backend as slb    # noqa: E402
+from DamSafety_Core.boann.hydro import acc9_backend as a9b     # noqa: E402
 from DamSafety_Core.boann.grid import fill as mt_fill          # noqa: E402
 from DamSafety_Core.boann.grid import flow as mt_flow          # noqa: E402
 
 SPECS = (be.FLOOD_SPEC, be.FV_SPEC, be.FV2_SPEC, be.DG2_SPEC, be.SGC_SPEC, sfb.SUBFV_SPEC,
-         slb.SUBLI_SPEC, mt_fill.SPEC, mt_flow.SPEC, mt_flow.SPEC8)
+         slb.SUBLI_SPEC, a9b.ACC9_SPEC, a9b.ACC9_GPU_SPEC, mt_fill.SPEC, mt_flow.SPEC,
+         mt_flow.SPEC8)
 
 
 def main(argv=None):

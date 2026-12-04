@@ -1,5 +1,5 @@
 {
- "boann_version": "8.4.1",
+ "boann_version": "8.5.0",
  "files": {
   "__init__.py": "1fdf88fe49f3237719f5d9164c5e06f47f085b56c7c2c09208c6b90b54ed0ecc",
   "grid/README.md": "d8b6307a5f7d64a1d89be9233599e664cbf56061e12b741059cb3496e5fb85a3",
@@ -20,16 +20,19 @@
   "grid/kernels_flow.metal": "e534dbade18e05120823cf3ca0290120b176cdcd9725cb0e99a79325c23bd2b1",
   "grid/kernels_flow8.metal": "d57bd0ba59070acbf019b3d223e47c86d5cadef6c7a5b1508298e5dff0cff38f",
   "grid/prism.py": "b56f19a08fe516a3386674223a3f2ba09ca43728de6b3b7fdef6257df6877f5f",
-  "hydro/README.md": "fecbecb74252e39681830062d306e3e1f6708c9ed251b3f9bc095395ec37c108",
+  "hydro/README.md": "cd49290209ceed2a9fe1178774a1fea71b7e87cb10f2d5cbb6e8dde9d22317b8",
   "hydro/__init__.py": "3975488cf1e995eba23fbfa4589bfe4f92f45d4f89a027e5c723334d4bd814ec",
   "hydro/__main__.py": "84cb653f103583bcd92c9586eefc69f92603fc5f9431cf25196f1aa880b97fae",
+  "hydro/acc9_backend.py": "a3029b61922d2ff2283afd470f87794d20e3f5634c34f68e0ed8da7331ae9673",
   "hydro/backends.py": "bafa22f5ea162750e5caa24b77bc58f91872ca35ad12f1166b750b80f32641f5",
   "hydro/bc9.py": "231cd5d8cd7ea11d33f4456bdb3aef8510cb1fdefbd04058509ea8ce83fa7cb2",
   "hydro/bench.py": "e62d9e0b20cc6887ecd22509529985cb9cd1ce9b07471752bf74b4f7ebd5fd71",
   "hydro/boann.py": "111e69067dfd44ec4c2209e9071845f98558ceb1e6cb77dc35228143f2c1c01a",
   "hydro/cases.py": "b891a03392938fada602cfaf9f65d654f941197831ed4ba480d61829cf1df408",
-  "hydro/cli.py": "ec5b43911ee33688f9090bd1c9d410e93d14a8408c235dc82f8ea892d96cc7c5",
+  "hydro/cli.py": "bc0d6fe6085c5e245169d3e19c76a6a208834edbb721f58c6f20d69f0e4f5193",
   "hydro/cpu_kernels.cpp": "573485c2c23070811bb3dd0ca3dc7552051ef558fe1b04f8c1a18b0b054ad4b5",
+  "hydro/cpu_kernels_acc9.cpp": "50bdd2b28b749672368636917f1c163bcc85c1dd38210d27e9a198f54b1f4e29",
+  "hydro/cpu_kernels_acc9_f32.cpp": "41bbf63d6bccb185feb050e6b0c88e2ac5fd4aa385853d8dc54219f1430bc226",
   "hydro/cpu_kernels_dg2.cpp": "ba0fe2b258760557a73dc6751acc14cd5d138ef987dcaffbaef71cea91810a09",
   "hydro/cpu_kernels_fv.cpp": "9aed26dd0cf5368ddb3430b7d014ad63002473f457954c47932a611de8496a61",
   "hydro/cpu_kernels_fv2.cpp": "52e5f6501604ee5ea70d38d636813a7c9d1459247e1974033a73980573769f90",
@@ -38,6 +41,7 @@
   "hydro/cpu_kernels_subli.cpp": "36ac4f20c25e8d1d70a68e4805a09efeb539092d70a081d7bb122f905cea517c",
   "hydro/deckio.py": "f80b36f22ec63f64c01debef983baf04da414b13246c2538ec68b7d6a6fed5ef",
   "hydro/engine.py": "1fde2442747e1b0697d08738edefa98aa259db18b1e909caa445a097ebc9486c",
+  "hydro/engine_acc9.py": "d97573247fc8bd06d9bc05eac45eac9919d23fcdd068b4f4fe9c9647fc4765dd",
   "hydro/engine_dg2.py": "0d233c17e5c94382a15f89788977e407d0c6d740def0a0f0a507f349f7cf7e8f",
   "hydro/engine_fv.py": "7980a2cbf52a57ec19eb60503609a49c21c1d08c66ea31ca2c2585d6819689aa",
   "hydro/engine_fv2.py": "a8035c4704367743474314fb1c6432148c851b9b7e2b1efb4f507df350803ac9",
@@ -46,6 +50,7 @@
   "hydro/engine_subli.py": "32c8e1f555415ac445ab2c963cb8e815612f40e9540f5da2d7f97cecd470c330",
   "hydro/host.py": "8bc125e0dfe74564d206a9e23cd8189509af17aadc3cb958f25b4eed7559394e",
   "hydro/kernels.metal": "57e04350dc93156cc0c969a38c2194ec82068d3f78a5e5e6772709784e1fd4c6",
+  "hydro/kernels_acc9.metal": "fd36c7ba231343ac54fa285607b263ec51265c3d91c705dc85c7b530d446e81e",
   "hydro/kernels_dg2.metal": "178f5ea7e5abe4a45ae3df783199696ce291f8697da649b75dbe8b64cc6e43ae",
   "hydro/kernels_fv.metal": "3f3b14ab437ac93bbeeaa25f25593c50add23f3f420c633632129208c735aa14",
   "hydro/kernels_fv2.metal": "a65226f4105e42f936e1800d37b70dcc1e8a012cd59d1b447790c58223783e37",
@@ -62,6 +67,6 @@
   "hydro/subgrid.py": "b1628d034525588d6e8c5281a0b6e804c0e4a9887cd6779ce56cdc0ad11c013d",
   "hydro/subli_backend.py": "a8736f719a642ebfcd72980d9078dc26533534d19d20f73a451aefd15eb7c218",
   "hydro/subli_ref.py": "d3a71e4eacec2dcfc88154bf255426d189822f9468f5394ddc5210bff9868103",
-  "hydro/version.py": "e0287d899368d17023d1f7d1d4d374578eda8f3d2846f3bac36696ba0d5b452c"
+  "hydro/version.py": "b5b5ac7143d3f1421913d2887ded5f46d11ac02201826fd2cd6d6074eefaa89c"
  }
 }

@@ -43,6 +43,8 @@ name them and say so. Confirm a final hazard classification with a LISFLOOD-FP r
 | `cases.py` | Synthetic valley decks for the tests and the speed test. |
 | `bench.py` | The speed test (GPU, CPU build, LISFLOOD-FP if found), with `--profile`. |
 | `cli.py`, `boann.py`, `version.py` | The standalone command line, its launcher, and Boann's own version number. |
+| `kernels_acc9.metal`, `cpu_kernels_acc9.cpp`, `cpu_kernels_acc9_f32.cpp`, `acc9_backend.py`, `engine_acc9.py` | The Boann 9 local-inertial engine (`--solver acc9`), written clean-room from the Boann 9.0 spec: see the section below. |
+| `bc9.py` | The Boann 9 boundary loader (edges, points, series, gauges, breach notch), written fresh from the same spec. |
 
 Nothing to install on a Mac: Metal compiles the kernel source at run time, and the framework is
 called with `ctypes` (no PyObjC, no Xcode). It needs a Mac with a Metal GPU (Apple silicon; no
@@ -280,6 +282,35 @@ Rejected on the same decks: an explicit conservative flux form, `d(q u)/dx + d(q
 FV1's volume, 1.03, but built 15 m depths and 100+ m/s spikes on the ravine floor), and a step held
 to `max(|V| + sqrt(g h))` (about 3x the steps). The sub-grid local-inertial engine has no
 advection term.
+
+## The Boann 9 local-inertial engine (`acc9`, Boann 8.5.0)
+
+A preview of the ACC engine Boann 9.0 ships, beside `acc`, written clean-room from the signed
+Boann 9.0 clean-engine spec, Segais's clean-room core and the papers it cites (Bates, Horritt &
+Fewtrell 2010; de Almeida, Bates, Freer & Souvignet 2012). Its authors did not open the 8.x ACC
+kernels or the other model's source; it was compared with Boann 8.4 by running both on the same
+decks. `python3 boann.py run DECK.par --solver acc9 [--backend cpu|metal|opencl]`.
+
+- **One kernel source, three builds.** `kernels_acc9.metal` runs on Metal and OpenCL in float32,
+  and is compiled as C++ in float64 (`cpu_kernels_acc9.cpp`), which is the reference and the CPU
+  engine, and in float32 (`cpu_kernels_acc9_f32.cpp`) to check the GPU arithmetic without a GPU.
+  On the CPU every total is summed per row, then in row order, so a run is the same bit for bit on
+  any number of cores. On a GPU the totals use fixed-point atomics.
+- **Step** (spec order): dt from the last state, alpha dx / max(sqrt(g h) + |u|), cut to land
+  on the next knot, snapshot, bed update or sim_time; every series at mid-step; every face from the
+  old state ([A12] weighting, semi-implicit Manning friction, no flow up the surface gradient,
+  FREE / HFIX / HVAR edges); the positivity limiter with the step's point inflow and rain counted
+  as the cell's water; continuity; point inflows in deck order; rain; the clamp at 0 (reported);
+  point levels; maxima and arrival.
+- **Deck keywords** as the Runner writes them. A deck without `theta` runs theta 1 (the Runner
+  writes the line only for theta < 1); cfl defaults to 0.7 and is capped there. `advection` and
+  `sourcecfl` are not part of this engine (noted in the log).
+- **Window.** Each batch runs on the box of wet cells (plus sources and level edges) grown by the
+  batch's step count; it only grows. Rain runs the whole grid. There is no dry skip inside the
+  window yet, so `acc9` is slower than `acc` on a large mostly dry grid.
+- **Checked** (`DamSafety_Runner/tests/test_boann_acc9.py`, and black-box DWR-2801 30 m 24 h
+  against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
+  the same at cfl 0.5 and 0.7).
 
 ## Checks (cloud, CPU build of the kernels, 2026-11-18)
 

@@ -1,0 +1,52 @@
+// CPU build of kernels_acc9.metal (float64: the reference and the CPU engine).
+// Each kernel is called once per "thread" in the order a GPU runs the dispatches of one step;
+// rows of a dispatch are spread over the cores with OpenMP (mf_shim.h). Every total the kernels
+// make is summed per row and then in row order (kernels_acc9.metal, k_end), so the result is the
+// same bit for bit on any number of cores. backends.CpuBackend compiles this file at first use.
+#include <algorithm>
+#include "mf_shim.h"
+#define A9_F64 1
+#include "kernels_acc9.metal"
+
+template <void (*K)(const double*, const double*, const uchar*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, double*, const uint*, const uint*, const uint*, const double*, const uint*, const uint*, double*, uint*, double*, const Params&, uint2)>
+static void a9_dispatch(void** b, const Params& p, uint w, uint hgt) {
+    MF_PAR_FOR
+    for (uint y = 0; y < hgt; ++y) {
+        for (uint x = 0; x < w; ++x) {
+            uint2 g = {x, y};
+            K((const double*)b[0], (const double*)b[1], (const uchar*)b[2], (double*)b[3], (double*)b[4], (double*)b[5], (double*)b[6], (double*)b[7], (double*)b[8], (double*)b[9], (double*)b[10], (double*)b[11], (double*)b[12], (double*)b[13], (double*)b[14], (double*)b[15], (const uint*)b[16], (const uint*)b[17], (const uint*)b[18], (const double*)b[19], (const uint*)b[20], (const uint*)b[21], (double*)b[22], (uint*)b[23], (double*)b[24], p, g);
+        }
+    }
+}
+
+extern "C" {
+
+int mf_abi_version(void) { return 1; }
+
+int mf_params_size(void) { return (int)sizeof(Params); }
+
+int a9_real_size(void) { return (int)sizeof(real); }
+
+// n steps of the plan in backends.acc9_plan (mode 0), or the t = 0 sample (mode 1)
+int mf_run_batch(void** b, const Params* pp, int nsteps) {
+    const Params& p = *pp;
+    if (p.mode != 0u) {
+        a9_dispatch<k_obs>(b, p, p.wc, p.wr);
+        a9_dispatch<k_end>(b, p, 1, 1);
+        return 0;
+    }
+    for (int s = 0; s < nsteps; ++s) {
+        a9_dispatch<k_begin>(b, p, 1, 1);
+        a9_dispatch<k_faces>(b, p, p.wc + 1, p.wr + 1);
+        a9_dispatch<k_scale>(b, p, p.wc, p.wr);
+        a9_dispatch<k_limit>(b, p, p.wc + 1, p.wr + 1);
+        a9_dispatch<k_cont>(b, p, p.wc, p.wr);
+        a9_dispatch<k_src>(b, p, 1, 1);
+        a9_dispatch<k_post>(b, p, p.wc, p.wr);
+        a9_dispatch<k_lvl>(b, p, 1, 1);
+        a9_dispatch<k_obs>(b, p, p.wc, p.wr);
+        a9_dispatch<k_end>(b, p, 1, 1);
+    }
+    return 0;
+}
+}

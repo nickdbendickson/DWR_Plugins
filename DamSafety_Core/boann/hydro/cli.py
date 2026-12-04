@@ -1,6 +1,6 @@
 """Boann's command line: run a LISFLOOD-FP-style deck with any Boann solver, no QGIS needed.
 
-    boann run DECK.par [--solver acc|sgc|fv|fv2|dg2|subfv|subli] [--backend auto|metal|cpu]
+    boann run DECK.par [--solver acc|acc9|sgc|fv|fv2|dg2|subfv|subli] [--backend auto|metal|cpu|opencl]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
     boann check          which device a run would use here (Apple GPU, shipped CPU build, compiler)
     boann solvers        the solvers and the Runner engine words that pick each
@@ -17,6 +17,9 @@ from .version import BOANN_VERSION
 SOLVERS = (
     ("acc", "engine", "local inertial (LISFLOOD-FP 8.3's ACC scheme); the default",
      ("gpu", "metal", "metalflood")),
+    ("acc9", "engine_acc9", "local inertial, the Boann 9 engine written clean-room from the 9.0 "
+     "spec (preview beside acc; the step's inflow counts as the cell's water, series sampled at "
+     "mid-step, float64 on the CPU)", ("gpu-acc9", "boann9-acc")),
     ("sgc", "engine_sgc", "local inertial + LISFLOOD-FP sub-grid channels",
      ("gpu-sgc", "sgc", "boann-sgc")),
     ("fv", "engine_fv", "shock-capturing HLLC finite volume, 1st order",
@@ -225,7 +228,7 @@ def _parser():
     r = sub.add_parser("run", help="run a .par deck")
     r.add_argument("par", help="the LISFLOOD-FP .par file (paths in it are relative to its folder)")
     r.add_argument("--solver", "-s", default="acc",
-                   help="acc (default), sgc, fv, fv2, dg2, subfv or subli; the Runner's words "
+                   help="acc (default), acc9, sgc, fv, fv2, dg2, subfv or subli; the Runner's words "
                         "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-sgc, gpu-subfv, gpu-subli) work too")
     r.add_argument("--backend", "-b", default=os.environ.get("DAMSAFETY_MF_BACKEND") or "auto",
                    choices=("auto", "metal", "cpu", "opencl"),
