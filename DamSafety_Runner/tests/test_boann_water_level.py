@@ -1,8 +1,8 @@
 """Boann water-level (stage) boundary (Boann 6.8.0): LISFLOOD-FP's HFIX / HVAR .bci edge lines,
 "W <y1> <y2> HFIX <level>" and "W <y1> <y2> HVAR <series>" (likewise N / S / E), which hold the
 edge cells they cover at a water-surface elevation that water flows across both ways. ACC uses
-LISFLOOD-FP 8.3's acceleration boundary face (boundary.cpp); FV1 / FV2 / DG2 use its ghost cell
-(fv1.cpp set_boundary_values) and their own HLLC flux. Checked on the CPU build of the kernels:
+LISFLOOD-FP 8.3's acceleration boundary face (boundary.cpp); FV1 / FV2 / DG2 use a Riemann-invariant
+water-level ghost cell (Boann 9 spec edge table, Toro 2001; Boann 8.5.0) and their own HLLC flux. Checked on the CPU build of the kernels:
 
 - the .bci reader and LISFLOOD-FP's edge-cell selection (coordinate range, last line wins, a FREE
   line takes cells back, a point water level is refused);
