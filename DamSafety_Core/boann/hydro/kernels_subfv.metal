@@ -13,7 +13,7 @@
 //     face discharge / momentum;
 //   - well-balanced Audusse bed source g*(I1 at the +face - I1 at the -face), recomputed in k_cont
 //     from the cell's own eta; keeps a lake at rest over any sub-grid topography;
-//   - implicit Manning friction on the updated momentum (Boann 8.5.0: the exact pointwise solve), cell hydraulic depth V/P and the
+//   - implicit Manning friction on the updated momentum (Boann 8.7.0: the exact pointwise solve), cell hydraulic depth V/P and the
 //     per-cell composite roughness nc2;
 //   - positivity (Runner 3.59.0): a cell's outgoing face fluxes may not move more water in one step
 //     than it holds. k_limit_subfv sets lim = min(1, V / (dt * outflow)) per cell and every face

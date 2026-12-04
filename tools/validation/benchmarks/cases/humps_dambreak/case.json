@@ -7,7 +7,7 @@
  "reference": {
   "kind": "grid",
   "file": "reference.max",
-  "of": "Boann 8.5.0 FV1 CPU build, frozen on this deck (drift self-reference; re-frozen from 6.0.0 for the FV1 surface reconstruction, which moved it RMSE 2.3 cm, max 0.31 m, and left it as close to DG2 as before: RMSE 7.08 vs 7.10 cm)"
+  "of": "Boann 8.7.0 FV1 CPU build, frozen on this deck (drift self-reference; re-frozen from 6.0.0 for the FV1 surface reconstruction, which moved it RMSE 2.3 cm, max 0.31 m, and left it as close to DG2 as before: RMSE 7.08 vs 7.10 cm)"
  },
  "wet_threshold_m": 0.05,
  "tol": {

@@ -127,7 +127,7 @@ def buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
 
 def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
     """[(name, dtype, count)] in the order of kernels_fv.metal's buffer indices 0..27.
-    fxs / fys are the normal momentum flux + bed term seen by the face's + side cell (Boann 8.5.0,
+    fxs / fys are the normal momentum flux + bed term seen by the face's + side cell (Boann 8.7.0,
     Xia et al. 2017 surface reconstruction: fxhu / fyhv carry the - side's), one float per face;
     tseed and ton are the dry-tile skip (one uint per tile of the whole grid). Params is bound at 28."""
     cells = ny * nx

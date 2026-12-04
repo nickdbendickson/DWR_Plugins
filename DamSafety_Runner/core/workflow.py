@@ -395,7 +395,8 @@ class RunSettings:
         # own default (4). The QGIS run tool sets it from SUBGRID_R, the CLI from model.subgrid_r.
         self.user_subgrid_r = None
         # 3.79.0: Boann sub-grid local inertial (gpu-subli) only: the paper's upwind flux weighting
-        # (off by default). The CLI sets it from model.subgrid_upwind.
+        # (off by default). The CLI sets it from model.subgrid_upwind. Boann 9.0.0: the NIT engine
+        # behind gpu-subli has no weighting and ignores the deck word.
         self.user_subgrid_upwind = False
         # 3.104.0: Boann's inflow-aware time step ("sourcecfl"; ACC and sub-grid local inertial
         # only), off by default. The CLI sets it from model.source_cfl.
@@ -3879,15 +3880,15 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             warnings.append(gmsg)
             log(gmsg)
     if lfmod.is_gpu_subli(st.lisflood_exe):
-        lmsg = ("This run uses Boann, sub-grid local inertial (on {}), not LISFLOOD-FP itself: the "
-                "ACC scheme on cells {} times the DEM cell, each keeping its DEM sub-cells as "
-                "stage tables (after Nithila Devi & Kuiry 2024, with exact stage curves and "
-                "compound-channel friction). Depth and water-surface rasters are written at the "
-                "DEM cell; arrival time and velocity are those of the coarse cell a DEM cell lies "
-                "in. On flat sub-cells it is the Boann ACC engine exactly, and on the meandering "
-                "test valley it matched the fine run within centimetres, but it is new and has "
-                "not been checked against surveyed marks: confirm a final hazard classification "
-                "with a LISFLOOD-FP run.".format(
+        lmsg = ("This run uses Boann NIT, sub-grid local inertial (on {}), not LISFLOOD-FP "
+                "itself: the local-inertial scheme on cells {} times the DEM cell, each keeping "
+                "its DEM sub-cells as exact stage tables (after Nithila Devi & Kuiry 2024), with "
+                "hidden road and levee crests raised into the faces and the friction of winding "
+                "channels raised by their sinuosity. Depth and water-surface rasters are written "
+                "at the DEM cell; arrival time is that of the DEM cell's own level in its coarse "
+                "cell and velocity that of the coarse cell. It arrives early in steep, narrow "
+                "ravines: confirm a final hazard classification with a LISFLOOD-FP or FV1 run."
+                .format(
                     lfmod.gpu_backend_note(), getattr(st, "user_subgrid_r", None) or 4))
         if lmsg not in warnings:
             warnings.append(lmsg)
@@ -4816,8 +4817,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                               "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells; "
                               "NOT LISFLOOD-FP)"
                               if lfmod.is_gpu_subfv(st.lisflood_exe) else
-                              "Boann, sub-grid local inertial (coarse ACC with LiDAR sub-cells; "
-                              "NOT LISFLOOD-FP)"
+                              "Boann, sub-grid local inertial NIT (coarse local inertial with "
+                              "LiDAR sub-cells; NOT LISFLOOD-FP)"
                               if lfmod.is_gpu_subli(st.lisflood_exe) else
                               "Boann, discontinuous Galerkin 2nd order (RKDG2; NOT LISFLOOD-FP)"
                               if lfmod.is_gpu_dg2(st.lisflood_exe) else

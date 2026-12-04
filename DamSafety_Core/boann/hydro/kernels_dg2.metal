@@ -6,8 +6,8 @@
 // 2nd-order representation: DG2 carries, per cell and per conserved variable, a local planar
 // expansion (an element-average coefficient and an x- and a y-slope coefficient) that is EVOLVED as
 // its own unknown through the Galerkin weak form, rather than reconstructed from the neighbours each
-// step (MUSCL). This is the "slope-decoupled" DG2 of Kesserwani et al. (2018), the scheme in
-// LISFLOOD-FP 8.0: the x-slope evolves from the x-direction fluxes, the y-slope from the y-direction
+// step (MUSCL). This is the "slope-decoupled" DG2 of Kesserwani et al. (2018) and Shaw et al.
+// (2021): the x-slope evolves from the x-direction fluxes, the y-slope from the y-direction
 // fluxes, so it maps onto the raster the same way the finite-volume schemes do.
 //
 // Numerics:
@@ -38,18 +38,19 @@
 //     on a steep bank collapses to a few mm under a full cell's discharge: the velocity (and so the
 //     result) swung with the last bit of float32 rounding, which is why DG2 on the Metal GPU differed
 //     from the CPU build by ~1 cm. This is the FV2 fix of Runner 3.66.0, carried to DG2;
-//   - an optional local slope limiter (Params.limiter != 0, the LISFLOOD-FP "limitslopes" option):
+//   - an optional local slope limiter (Params.limiter != 0, deck keyword "limitslopes"):
 //     a minmod limiter of the modal slopes against the neighbour element-average jumps, limiting the
 //     free surface eta for mass (so it stays well balanced) and the discharge slopes directly. Off
-//     by default, which is what LISFLOOD-FP's plain dg2 uses and what Kesserwani et al. report is
+//     by default in the plain scheme, which Kesserwani et al. (2018) report is
 //     better for typical flood flows; on, it is applied only where it actually clips a slope;
 //   - SSP-RK2 (Heun) in time, exactly as kernels_fv2.metal: U* = U^n + dt L(U^n);
 //     U^{n+1} = 1/2 U^n + 1/2 (U* + dt L(U*)); dt set once from U^n;
 //   - dt = min(initial_tstep, cfl dx / max_cell(|u|+c, |v|+c)), cfl capped at MF_DG2_CFL = 1/3 (the
 //     RKDG2 linear-stability limit, below the finite-volume 0.45), computed on the GPU every step;
-//   - FREE domain edges are transmissive (zero-gradient ghost) for OUTFLOW only: an inward velocity
-//     is cut to 0, so no water enters from outside the model (as ACC / LISFLOOD-FP FREE edges);
-//     closed edges are reflective walls.
+//   - domain edges use first-order ghost cells (Boann 9 spec, "FV1, FV2 and DG2 edge rules"; see
+//     mf_edge_face): closed = reflective wall; FREE = transmissive for OUTFLOW only (an inward
+//     velocity is cut to 0); HFIX / HVAR = a water-level ghost from the outgoing Riemann
+//     invariant [Toro 2001];
 //
 // Compiled two ways, exactly like kernels_fv2.metal: by Metal at run time on a Mac, and as C++ with
 // mf_shim.h (cpu_kernels_dg2.cpp) everywhere else. Every kernel shares one argument list
@@ -207,7 +208,7 @@ inline float mf_minmod3(float a, float b, float c) {
 }
 
 // one implicit Manning retardation of the discharge q (tangential discharge qt) at depth h over dt
-// (Boann 8.5.0): q / cf, cf = (1 + sqrt(1 + 4a)) / 2, a = g n^2 dt |u| / h^(4/3), the exact solve of
+// (Boann 8.7.0): q / cf, cf = (1 + sqrt(1 + 4a)) / 2, a = g n^2 dt |u| / h^(4/3), the exact solve of
 // q = q* - dt g n^2 |q| q / h^(7/3) (was 1 + a, which over-damps thin films); 0 velocity at or
 // below MF_HVEL (the FV form, so a uniform cell gives exactly what the element average gets).
 // gauss = true at a Gauss point: a point whose clamped depth is at or below MF_HVEL carries no
@@ -267,7 +268,7 @@ inline F3 mf_hllc(float hL, float hnL, float htL, float hR, float hnR, float htR
     return f;
 }
 
-// -- water-level (stage) boundary, Boann 6.8.0 ----------------------------------------------
+// -- water-level (stage) boundary --------------------------------------------------------
 // As kernels.metal: water-level face j (0 <= j < n_wl) is s_cell[n_src + j] = its edge position
 // (W: row, E: ny + row, N: 2 ny + column, S: 2 ny + nx + column) and s_series[n_src + j] = its
 // level series (relative to the bed reference). k_begin writes each face's level into
@@ -294,33 +295,102 @@ inline uint mf_wl_cell(uint pos, constant Params& p) {
     return (p.ny - 1u) * p.nx + (pos - p.nx);                // S
 }
 
-// the flux through a water-level edge face: LISFLOOD-FP 8.3's HFIX / HVAR ghost cell (fv1.cpp
-// set_boundary_values), depth hg = max(0, level - bed of the edge cell) over that same bed, with
-// the edge cell's velocity carried over (LISFLOOD-FP carries the discharge over; carrying the
-// velocity keeps a shallow ghost's speed bounded, and the two agree once the ghost and the cell
-// hold the same depth). The HLLC flux between it and the edge cell lets water in when the level is
-// above the cell's surface and out when below. At rest (level = surface, no velocity) both states
-// are equal and the flux is the still-water pressure a wall gives: a lake at rest stays at rest.
-// minus: the ghost is on the - side (W / N edges).
-inline F3 mf_wl_hllc(float hg, float hi, float ni, float ti, bool minus, float g) {
-    return minus ? mf_hllc(hg, ni, ti, hi, ni, ti, g) : mf_hllc(hi, ni, ti, hg, ni, ti, g);
+// -- domain-edge ghost cells (Boann 9 spec, "FV1, FV2 and DG2 edge rules") ------------------
+// An edge face is solved exactly like an interior face: a ghost state is built outside the grid
+// from the edge cell's own state, and the face takes the same HLLC flux [Toro 2001] between the
+// two. The ghost bed is the edge cell's bed, so the Audusse reconstruction [Audusse et al. 2004]
+// leaves both depths as they are. The ghost is piecewise constant, so an FV2 / DG2 edge face is
+// first order. Velocities are in grid axes; sgn is +1 when the outward normal points along the
+// + axis (E and S edges) and -1 when it points along the - axis (W and N edges).
+struct Gh { float h, un, ut; };   // ghost depth, normal velocity, tangential velocity
+
+// closed edge: the mirror image of the edge cell (reflection: normal velocity reversed)
+inline Gh mf_ghost_wall(float hi, float un, float ut) {
+    Gh q;
+    q.h = hi;
+    q.un = -un;
+    q.ut = ut;
+    return q;
 }
 
+// FREE edge, outflow only: the normal velocity both sides of the face carry. The outward part is
+// kept, raised to the normal-depth floor und >= 0 (mf_free_und) and an inward part is cut to 0,
+// so the face passes the physical flux of the edge cell's state and never draws water in.
+inline float mf_free_un(float un, float und, float sgn) {
+    float uo = un;
+    if (und > 0.0f) {
+        uo = sgn > 0.0f ? fmax(un, und) : fmin(un, -und);
+    }
+    return sgn > 0.0f ? fmax(uo, 0.0f) : fmin(uo, 0.0f);
+}
+
+// HFIX / HVAR edge: water level lev over the edge cell's bed zi. Ghost depth max(lev - zi, 0).
+// Subcritical flow: the characteristic leaving the domain carries the Riemann invariant
+// u_out + 2 sqrt(g h) to the boundary, so the ghost's outward velocity is
+// u_out + 2 (sqrt(g hi) - sqrt(g hg)) [Toro 2001, boundary conditions]. Supercritical outflow
+// (u_out >= sqrt(g hi)) takes no condition from outside: the ghost copies the cell. A dry ghost,
+// or a ghost next to a dry cell, is at rest (the HLLC dry-bed solution then fills the cell).
+// At rest with the level equal to the surface the ghost equals the cell: a lake stays at rest.
+inline Gh mf_ghost_level(float lev, float zi, float hi, float un, float ut, float sgn, float g) {
+    Gh q;
+    q.ut = ut;
+    float uo = sgn * un;                      // the cell's normal velocity, + out of the domain
+    float ci = sqrt(g * hi);
+    if (hi > MF_HVEL && uo >= ci) {
+        q.h = hi;
+        q.un = un;
+        return q;
+    }
+    q.h = fmax(lev - zi, 0.0f);
+    if (q.h <= 0.0f || hi <= MF_HVEL) {
+        q.un = 0.0f;
+        return q;
+    }
+    q.un = sgn * (uo + 2.0f * (ci - sqrt(g * q.h)));
+    return q;
+}
+
+// a water-level face's outward sign (edge position: W rows, then E rows, then N, then S columns)
+inline float mf_wl_sgn(uint pos, constant Params& p) {
+    return (pos < p.ny || (pos >= 2u * p.ny && pos < 2u * p.ny + p.nx)) ? -1.0f : 1.0f;
+}
+
+// whether a water-level face's normal is the x axis (W / E) rather than y (N / S)
+inline bool mf_wl_xnormal(uint pos, constant Params& p) {
+    return pos < 2u * p.ny;
+}
+
+// time series k at time tm (s): linear between the two knots that bracket tm, held at the first
+// and last values outside the series, 0 for an empty series. cursor[k] remembers the bracket of
+// the previous call (time only moves forward), so a long series is not searched from the start.
 inline float mf_series(uint k, float tm, device const uint* ser_off,
                        device const float* ser_t, device const float* ser_q,
                        device uint* cursor) {
-    uint a = ser_off[k];
-    uint b = ser_off[k + 1];
-    if (b <= a) { return 0.0f; }
-    if (tm >= ser_t[b - 1]) { return ser_q[b - 1]; }
-    if (tm <= ser_t[a]) { return ser_q[a]; }
-    uint j = cursor[k];
-    if (j < a || j + 1 >= b || ser_t[j] > tm) { j = a; }
-    while (j + 2 < b && ser_t[j + 1] < tm) { j += 1u; }
-    cursor[k] = j;
-    float span = ser_t[j + 1] - ser_t[j];
-    float ff = span > 0.0f ? (tm - ser_t[j]) / span : 1.0f;
-    return ser_q[j] + ff * (ser_q[j + 1] - ser_q[j]);
+    uint first = ser_off[k];
+    uint end = ser_off[k + 1];
+    if (end <= first) {
+        return 0.0f;
+    }
+    uint last = end - 1u;
+    if (tm <= ser_t[first]) {
+        return ser_q[first];
+    }
+    if (tm >= ser_t[last]) {
+        return ser_q[last];
+    }
+    // bracket [a, a + 1] with ser_t[a] < tm <= ser_t[a + 1]; restart if the remembered one is past tm
+    uint a = cursor[k];
+    if (a < first || a >= last || ser_t[a] > tm) {
+        a = first;
+    }
+    while (a + 1u < last && ser_t[a + 1u] < tm) {
+        a += 1u;
+    }
+    cursor[k] = a;
+    float t0 = ser_t[a];
+    float span = ser_t[a + 1u] - t0;
+    float w = span > 0.0f ? (tm - t0) / span : 1.0f;
+    return ser_q[a] + w * (ser_q[a + 1u] - ser_q[a]);
 }
 
 // the modal slope of a cell's variable, read as 0 when the cell is at or below the dry depth (a
@@ -396,16 +466,20 @@ kernel void k_begin_dg2(MF_ARGS_DG2) {
             return;
         }
         float wm = as_type<float>(st[S_WMAX]);
-        // water levels at the step start (Boann 6.8.0); a ghost's wave speed counts in the CFL
+        // water levels at the step start, written where k_faces reads them
         for (uint j = 0; j < p.n_wl; ++j) {
             uint k = p.n_src + j;
             float lev = mf_series(s_series[k], p.t0 + t, ser_off, ser_t, ser_q, cursor);
             src[mf_cells(p) + s_cell[k]] = lev;
             uint e = mf_wl_cell(s_cell[k], p);
-            float hg = fmax(0.0f, lev - z[e]);
-            float ue = mf_vel(Uhu[3u * e], Uh[3u * e]);
-            float ve = mf_vel(Uhv[3u * e], Uh[3u * e]);
-            wm = fmax(wm, sqrt(ue * ue + ve * ve) + sqrt(p.g * hg));
+            // the ghost's own wave speed counts in the CFL (spec ghost, see mf_ghost_level)
+            float he = Uh[3u * e];
+            bool xn = mf_wl_xnormal(s_cell[k], p);
+            float ue = mf_vel(Uhu[3u * e], he);
+            float ve = mf_vel(Uhv[3u * e], he);
+            Gh gq = mf_ghost_level(lev, z[e], he, xn ? ue : ve, xn ? ve : ue,
+                                   mf_wl_sgn(s_cell[k], p), p.g);
+            wm = fmax(wm, sqrt(gq.un * gq.un + gq.ut * gq.ut) + sqrt(p.g * gq.h));
         }
         float cfl = fmin(p.alpha, MF_DG2_CFL);
         float dt = p.dt0;
@@ -520,6 +594,44 @@ inline float mf_free_und(float etac, float etain, float hc, float n2c, float dx)
     return sqrt(slope) * pow(hc, 2.0f / 3.0f) / sqrt(fmax(n2c, 1e-12f));
 }
 
+// one domain-edge face, built from the spec's ghost table and solved with the interior HLLC flux,
+// the ghost on the outward side. lev: the face's water level (> MF_WL_CUT on an HFIX / HVAR face);
+// fr: the edge is FREE (else closed); hi, un, ut, zi, n2i: the edge cell (grid-axis velocities);
+// etain: the surface of the cell one step inward, has_in false on a one-cell-wide grid; sgn: the
+// outward sign. The flux is in grid axes. qout / qin collect the volume rate per unit width that
+// leaves / enters through the face (FREE and water-level faces; a closed face passes none).
+inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zi, float hi, float un,
+                       float ut, float n2i, float sgn, float dx, float g,
+                       thread float* qout, thread float* qin) {
+    F3 fl;
+    fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
+    bool level = lev > MF_WL_CUT;
+    Gh gq;
+    if (level) {
+        gq = mf_ghost_level(lev, zi, hi, un, ut, sgn, g);
+    } else if (!(hi > MF_HVEL)) {
+        return fl;                    // a dry cell at a FREE or closed edge: nothing crosses
+    } else if (fr) {
+        float und = has_in ? mf_free_und(zi + hi, etain, hi, n2i, dx) : 0.0f;
+        un = mf_free_un(un, und, sgn);
+        gq.h = hi;
+        gq.un = un;
+        gq.ut = ut;
+    } else {
+        gq = mf_ghost_wall(hi, un, ut);
+    }
+    fl = sgn > 0.0f ? mf_hllc(hi, un, ut, gq.h, gq.un, gq.ut, g)
+                    : mf_hllc(gq.h, gq.un, gq.ut, hi, un, ut, g);
+    if (level || fr) {
+        float qo = sgn > 0.0f ? fl.h : -fl.h;      // mass flux out of the domain
+        *qout += fmax(qo, 0.0f);
+        if (level) {
+            *qin += fmax(-qo, 0.0f);
+        }
+    }
+    return fl;
+}
+
 // every face of the window: HLLC flux of the DG2 modal edge states, Audusse hydrostatically
 // reconstructed. Same face ownership and domain-edge ghosting as kernels_fv2.metal; each side's edge
 // value is w0 +/- sqrt(3) w1 (the modal value at the shared edge). The Audusse bed source is added in
@@ -536,7 +648,7 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
     uint c = p.c0 + gid.x;
     float g = p.g;
     float outflow = 0.0f;
-    float wlin = 0.0f;               // water in through a water-level edge (Boann 6.8.0)
+    float wlin = 0.0f;               // water in through a water-level edge
     bool xon = mf_face_x(st, ton, gid.x, gid.y, p);
     bool yon = mf_face_y(st, ton, gid.x, gid.y, p);
 
@@ -569,61 +681,17 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
                 float wt = mf_vel(Uhv[3u * rr], Uh[3u * rr]);
                 fl = mf_hllc(Uh[3u * rr], -wn, wt, Uh[3u * rr], wn, wt, g);
             }
-        } else if (c == 0u) {         // left domain edge, cell i is the + side
-            uint ii = r * nx;
-            float h0i = Uh[3u * ii];
-            float lev = p.n_wl != 0u ? src[mf_cells(p) + r] : MF_WL_NONE;
-            if (lev > MF_WL_CUT) {      // water-level edge face (Boann 6.8.0)
-                if (ok[ii] != 0) {
-                    float hi = Uh[3u * ii];
-                    fl = mf_wl_hllc(fmax(0.0f, lev - z[ii]), hi, mf_vel(Uhu[3u * ii], hi), mf_vel(Uhv[3u * ii], hi),
-                                    true, g);
-                    wlin += fmax(fl.h, 0.0f);
-                    outflow += fmax(-fl.h, 0.0f);
-                }
-            } else if (ok[ii] != 0 && h0i > MF_HVEL) {
-                float ui = mf_vel(Uhu[3u * ii], h0i);
-                float vi = mf_vel(Uhv[3u * ii], h0i);
-                if ((p.free_mask & MF_W) != 0u) {
-                    float uo = ui;
-                    if (nx > 1u) {
-                        float und = mf_free_und(z[ii] + h0i, z[ii + 1u] + Uh[3u * (ii + 1u)], h0i, n2[ii], p.dx);
-                        if (und > 0.0f) uo = fmin(ui, -und);          // at least und outward (-x)
-                    }
-                    uo = fmin(uo, 0.0f);                     // outflow only: nothing enters from outside
-                    fl = mf_hllc(h0i, uo, vi, h0i, uo, vi, g);
-                    outflow += fmax(-fl.h, 0.0f);
-                } else {
-                    fl = mf_hllc(h0i, -ui, vi, h0i, ui, vi, g);
-                }
-            }
-        } else {                      // c == nx, right domain edge, cell i is the - side
-            uint ii = r * nx + nx - 1u;
-            float h0i = Uh[3u * ii];
-            float lev = p.n_wl != 0u ? src[mf_cells(p) + ny + r] : MF_WL_NONE;
-            if (lev > MF_WL_CUT) {      // water-level edge face (Boann 6.8.0)
-                if (ok[ii] != 0) {
-                    float hi = Uh[3u * ii];
-                    fl = mf_wl_hllc(fmax(0.0f, lev - z[ii]), hi, mf_vel(Uhu[3u * ii], hi), mf_vel(Uhv[3u * ii], hi),
-                                    false, g);
-                    wlin += fmax(-fl.h, 0.0f);
-                    outflow += fmax(fl.h, 0.0f);
-                }
-            } else if (ok[ii] != 0 && h0i > MF_HVEL) {
-                float ui = mf_vel(Uhu[3u * ii], h0i);
-                float vi = mf_vel(Uhv[3u * ii], h0i);
-                if ((p.free_mask & MF_E) != 0u) {
-                    float uo = ui;
-                    if (nx > 1u) {
-                        float und = mf_free_und(z[ii] + h0i, z[ii - 1u] + Uh[3u * (ii - 1u)], h0i, n2[ii], p.dx);
-                        if (und > 0.0f) uo = fmax(ui, und);           // at least und outward (+x)
-                    }
-                    uo = fmax(uo, 0.0f);                     // outflow only: nothing enters from outside
-                    fl = mf_hllc(h0i, uo, vi, h0i, uo, vi, g);
-                    outflow += fmax(fl.h, 0.0f);
-                } else {
-                    fl = mf_hllc(h0i, ui, vi, h0i, -ui, vi, g);
-                }
+        } else {                      // domain edge: W (c == 0, cell on the + side) or E (c == nx)
+            bool west = c == 0u;
+            uint ii = west ? r * nx : r * nx + nx - 1u;
+            if (ok[ii] != 0) {
+                float lev = p.n_wl != 0u ? src[mf_cells(p) + (west ? r : ny + r)] : MF_WL_NONE;
+                float hi = Uh[3u * ii];
+                uint jn = nx > 1u ? (west ? ii + 1u : ii - 1u) : ii;   // one step inward
+                fl = mf_edge_face(lev, (p.free_mask & (west ? MF_W : MF_E)) != 0u, nx > 1u,
+                                  z[jn] + Uh[3u * jn], z[ii], hi, mf_vel(Uhu[3u * ii], hi),
+                                  mf_vel(Uhv[3u * ii], hi), n2[ii], west ? -1.0f : 1.0f, p.dx, g,
+                                  &outflow, &wlin);
             }
         }
         fxh[f] = fl.h;
@@ -660,61 +728,17 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
                 float wt = mf_vel(Uhu[3u * d], Uh[3u * d]);
                 fl = mf_hllc(Uh[3u * d], -wn, wt, Uh[3u * d], wn, wt, g);
             }
-        } else if (r == 0u) {         // north domain edge, cell i is the + (south) side
-            uint ii = c;
-            float h0i = Uh[3u * ii];
-            float lev = p.n_wl != 0u ? src[mf_cells(p) + 2u * ny + c] : MF_WL_NONE;
-            if (lev > MF_WL_CUT) {      // water-level edge face (Boann 6.8.0)
-                if (ok[ii] != 0) {
-                    float hi = Uh[3u * ii];
-                    fl = mf_wl_hllc(fmax(0.0f, lev - z[ii]), hi, mf_vel(Uhv[3u * ii], hi), mf_vel(Uhu[3u * ii], hi),
-                                    true, g);
-                    wlin += fmax(fl.h, 0.0f);
-                    outflow += fmax(-fl.h, 0.0f);
-                }
-            } else if (ok[ii] != 0 && h0i > MF_HVEL) {
-                float ni = mf_vel(Uhv[3u * ii], h0i);
-                float ti = mf_vel(Uhu[3u * ii], h0i);
-                if ((p.free_mask & MF_N) != 0u) {
-                    float no = ni;
-                    if (ny > 1u) {
-                        float und = mf_free_und(z[ii] + h0i, z[ii + nx] + Uh[3u * (ii + nx)], h0i, n2[ii], p.dx);
-                        if (und > 0.0f) no = fmin(ni, -und);          // at least und outward (-y)
-                    }
-                    no = fmin(no, 0.0f);                     // outflow only: nothing enters from outside
-                    fl = mf_hllc(h0i, no, ti, h0i, no, ti, g);
-                    outflow += fmax(-fl.h, 0.0f);
-                } else {
-                    fl = mf_hllc(h0i, -ni, ti, h0i, ni, ti, g);
-                }
-            }
-        } else {                      // r == ny, south domain edge, cell i is the - side
-            uint ii = (ny - 1u) * nx + c;
-            float h0i = Uh[3u * ii];
-            float lev = p.n_wl != 0u ? src[mf_cells(p) + 2u * ny + nx + c] : MF_WL_NONE;
-            if (lev > MF_WL_CUT) {      // water-level edge face (Boann 6.8.0)
-                if (ok[ii] != 0) {
-                    float hi = Uh[3u * ii];
-                    fl = mf_wl_hllc(fmax(0.0f, lev - z[ii]), hi, mf_vel(Uhv[3u * ii], hi), mf_vel(Uhu[3u * ii], hi),
-                                    false, g);
-                    wlin += fmax(-fl.h, 0.0f);
-                    outflow += fmax(fl.h, 0.0f);
-                }
-            } else if (ok[ii] != 0 && h0i > MF_HVEL) {
-                float ni = mf_vel(Uhv[3u * ii], h0i);
-                float ti = mf_vel(Uhu[3u * ii], h0i);
-                if ((p.free_mask & MF_S) != 0u) {
-                    float no = ni;
-                    if (ny > 1u) {
-                        float und = mf_free_und(z[ii] + h0i, z[ii - nx] + Uh[3u * (ii - nx)], h0i, n2[ii], p.dx);
-                        if (und > 0.0f) no = fmax(ni, und);           // at least und outward (+y)
-                    }
-                    no = fmax(no, 0.0f);                     // outflow only: nothing enters from outside
-                    fl = mf_hllc(h0i, no, ti, h0i, no, ti, g);
-                    outflow += fmax(fl.h, 0.0f);
-                } else {
-                    fl = mf_hllc(h0i, ni, ti, h0i, -ni, ti, g);
-                }
+        } else {                      // domain edge: N (r == 0, cell on the + side) or S (r == ny)
+            bool north = r == 0u;
+            uint ii = north ? c : (ny - 1u) * nx + c;
+            if (ok[ii] != 0) {
+                float lev = p.n_wl != 0u ? src[mf_cells(p) + 2u * ny + (north ? c : nx + c)] : MF_WL_NONE;
+                float hi = Uh[3u * ii];
+                uint jn = ny > 1u ? (north ? ii + nx : ii - nx) : ii;   // one step inward
+                fl = mf_edge_face(lev, (p.free_mask & (north ? MF_N : MF_S)) != 0u, ny > 1u,
+                                  z[jn] + Uh[3u * jn], z[ii], hi, mf_vel(Uhv[3u * ii], hi),
+                                  mf_vel(Uhu[3u * ii], hi), n2[ii], north ? -1.0f : 1.0f, p.dx, g,
+                                  &outflow, &wlin);
             }
         }
         fyh[f] = fl.h;
@@ -857,7 +881,7 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
         nhy = 0.0f; nhuy = 0.0f; nhvy = 0.0f;
     } else if (stage != 0u) {
         // implicit Manning friction (mf_fric_q) ONCE per step (stage 1, on the blended U^{n+1}), applied
-        // piecewise-planar as LISFLOOD-FP 8.0 (Shaw et al. 2021, Eq. 12a-c): the average from the
+        // piecewise-planar (Shaw et al. 2021, Eq. 12a-c): the average from the
         // element-centre state, each discharge slope from the retarded discharges at its two
         // Gauss points (w0 -/+ w1).  Before: both stages, average only, slopes never retarded.
         float hcxm = fmax(0.0f, nh0 - nhx), hcxp = fmax(0.0f, nh0 + nhx);
