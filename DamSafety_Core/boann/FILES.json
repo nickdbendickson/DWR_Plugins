@@ -30,7 +30,7 @@
   "hydro/bench.py": "2198193f5c48e84d613117b36911fb7e6f399375c41387941042117a4de4c13d",
   "hydro/boann.py": "1b443d42a8e3497b950f08b94356f23ab02e8ff0184b3b36641c75eb4380fd1d",
   "hydro/cases.py": "4bc084d4804fd9c7e94ab4ae92c776c2e4a667cdbbc2fd1ff0e167a9794913c6",
-  "hydro/cli.py": "7417e17b7f7bd279822a4444acc44beb021652ce4ad7d034d9a0cf8d97df6776",
+  "hydro/cli.py": "44e41770886b3f4fa7def024f2e3c45a25566faf8900153ff4d489b49981e6cf",
   "hydro/cpu_kernels_acc9.cpp": "058efc67bbc9734ccb79cc049b4b982a323ececdc4b31bb68d28829b5aadb823",
   "hydro/cpu_kernels_acc9_f32.cpp": "cd1d15e6f5c0bc14cc1dcb4f578c403b0a0ee46a79d99c3512839286a0d9649b",
   "hydro/cpu_kernels_dg2.cpp": "ba0fe2b258760557a73dc6751acc14cd5d138ef987dcaffbaef71cea91810a09",

@@ -347,3 +347,8 @@ def main(argv=None):
         print("cancelled", file=sys.stderr)
         return 130
     return 0
+
+
+def main_entry():
+    """The installed `boann` command (pyproject.toml [project.scripts])."""
+    sys.exit(main(["boann"] + sys.argv[1:]))
