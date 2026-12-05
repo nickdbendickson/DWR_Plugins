@@ -513,7 +513,12 @@ forward Euler in time:
   SRM 0.0 %). At a shoreline (one side much shallower) the smooth-slope clip fades with the depth
   ratio across the face, so still water at a sloping edge does not start a false current. The face
   kernel stores both sides' normal momentum flux plus bed term (`fxhu`/`fxs` on x faces,
-  `fyhv`/`fys` on y faces); FV2, DG2 and sub-grid FV keep plain Audusse.
+  `fyhv`/`fys` on y faces); FV2, DG2 and sub-grid FV keep plain Audusse. **Boann 8.10.0:** the
+  raise fades out in still deep water, where it let two cells hold a surface step of up to the
+  resolved bed rise with no restoring force (a still 1.5 m pond over 4-9 cm bed pits drifted
+  1.1 cm in 3 h in float32). It is kept in full while the shallower side is within 3 face bed
+  steps of depth or either side moves at Froude >= 0.1, and is gone from 6 steps and Froude
+  0.05 (`mf_froude`); thin films and deep sheet flow keep the 8.9.0 answer.
 - **Implicit Manning friction (Boann 8.9.0)**, also in FV2, DG2 and sub-grid FV: the friction
   factor solves `cf² − cf = a` with `a = g n² dt |u*| / h^(4/3)`, i.e. `cf = (1 + √(1 + 4a))/2`.
   The old semi-implicit `cf = 1 + a` took the speed from the friction-free predictor, so it
