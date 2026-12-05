@@ -463,6 +463,11 @@ forward Euler in time:
   over-damped whenever friction was strong (thin films on slopes, long steps). Unconditionally
   stable as before. A velocity desingularisation floor far finer than the 1 mm output "dry" keeps
   a dam-break film's momentum at the front.
+- **FV2 friction inside each RK2 stage (Boann 8.11.0)**: `U* = F(U^n + dt L(U^n))`,
+  `U^{n+1} = ½ U^n + ½ F(U* + dt L(U*))`. With friction only on the blended step, the frictionless
+  predictor drove a thin sheet on a slope 10–20× past its steady speed and the corrector's fluxes
+  broke the CFL limit: an inflow-fed sheet of 1–50 mm sat 50–85 % too shallow and never settled.
+  Now within 0.1 % of Manning normal depth on 2 % and 30 % planes (1, 5 and 10 m cells).
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
   explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
   edges are reflective walls.
