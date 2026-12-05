@@ -23,6 +23,7 @@ member at or below the rank, so never-wet members stay never. With few members b
 """
 import csv
 import itertools
+import math
 import json
 import os
 import re
@@ -206,9 +207,9 @@ def run(case, vary=(), members_csv=None, solver="acc", backend="auto", out_dir=N
         tif("peak_depth_p{}".format(q), np.percentile(P, q, axis=0), "m",
             "P{} of peak depth over the members".format(q))
     tif("peak_depth_max", P.max(axis=0), "m", "largest peak depth of any member")
+    A_sorted = np.sort(A, axis=0)        # "lower" percentile, any NumPy (inf sorts last)
     for q in (10, 50, 90):
-        with np.errstate(invalid="ignore"):
-            a = np.percentile(A, q, axis=0, method="lower")
+        a = A_sorted[int(math.floor((len(members) - 1) * q / 100.0))]
         tif("arrival_p{}".format(q), np.where(np.isfinite(a), a, np.nan), "h",
             "P{} of arrival time over the members (never = no data)".format(q))
     summary = {"case": case, "solver": solver, "members": info, "depths_m": list(depths),
