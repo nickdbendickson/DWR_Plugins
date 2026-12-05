@@ -8,7 +8,7 @@
   "grid/audit.py": "9f39c282fd26ff8ae47439666e32da0b42cf6512f6b800729a7f041cbad84276",
   "grid/burn.py": "39c3512fa54f86e9a9eb1df8fb020ebae1cf32aa2170193c4a36b2f9398e7f3e",
   "grid/cases.py": "092290aefb9a0ef042def6144ef09b8d7840ae9885c77d41a19b606f7ffb7cc2",
-  "grid/condition.py": "c9127e873e86773ee30438f1d5096cb906b98df55fafa8d0d0342f7630db3f61",
+  "grid/condition.py": "1095661843d98696451d887b6f2a65fdd8beb13901fec66a71775c14600607ef",
   "grid/cpu_kernels_fill.cpp": "7e727aefdcc83428835a62cbdc995eef197fe80a9e82f858c6f16e99997d900d",
   "grid/cpu_kernels_flow.cpp": "577dd696431052281f5d40b9f031531c8d551a5fb3cc293431049eb88d8ddafa",
   "grid/cpu_kernels_flow8.cpp": "a0b61eb0002d106e66e864fde294d807c17df9d7e88d2ae09428c0e8655b8c13",
@@ -16,6 +16,7 @@
   "grid/delta_log.py": "30806586c1be6b94a63eacb0ecab03875ff183ddb03ff5d01ae2edd7640e640a",
   "grid/fill.py": "65a3889cc6f19336df13e808df8f0252e5de8dc61c41674d8a3923f69fb3c534",
   "grid/flow.py": "cb15b30ad7fbc7b82ade9d4be6ebd4014270ea182c81cacfafce8d40f6a5c724",
+  "grid/gdalsafe.py": "3613d1571e81d9135b6c22a198aaab002f0f5e389bfd77f6ca11a31bf892b183",
   "grid/kernels_fill.metal": "b4b51b2589f84ce78a4d59431fbb10128c8a3339df3421e376ced93c37f8ad85",
   "grid/kernels_flow.metal": "e534dbade18e05120823cf3ca0290120b176cdcd9725cb0e99a79325c23bd2b1",
   "grid/kernels_flow8.metal": "d57bd0ba59070acbf019b3d223e47c86d5cadef6c7a5b1508298e5dff0cff38f",
@@ -66,6 +67,6 @@
   "hydro/subfv_hllc_ref.py": "79d63cb843f4fabac0aaa3d69dd4353b333e8bdfa907b5f564ce11fd18c1ced2",
   "hydro/subfv_ref.py": "92a72bcad943443b981a57596748bf8fe4d8c790b524de447a6b14e4ec4ecf09",
   "hydro/subgrid.py": "2b784500e21f294b5faeb012ce01855631ea6697df530e71c8321bb0d03e7710",
-  "hydro/version.py": "d236ce77cc17b2869a8b7ffed9625d76f63794a67e1a6d3e1e68fc9cdf5757e0"
+  "hydro/version.py": "b824391b76407e6f0cab9efeb55bc1e10efd47842b1b51f13217f079159423a5"
  }
 }
