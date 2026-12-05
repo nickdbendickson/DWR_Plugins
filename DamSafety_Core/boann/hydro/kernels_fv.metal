@@ -176,12 +176,6 @@ inline float mf_mm(float a, float b) {          // minmod
     return (a * b <= 0.0f) ? 0.0f : ((fabs(a) < fabs(b)) ? a : b);
 }
 
-// mf_srm: face depths and bed terms for the surface reconstruction method of Xia, Liang, Ming &
-// Hou (2017, Water Resources Research 53:3730). CLEAN-ROOM STUB: the body below is plain Audusse
-// (2004) until it is rewritten from the paper and the functional spec. Contract: given the two
-// cells' bed z, depth h, minmod bed step along the face normal m (= dx * limited slope), the
-// faster side's Froude number fr and g, return the face depths sL / sR handed to the Riemann
-// solver and the bed terms bL / bR added to the - side's and + side's normal momentum flux.
 // The larger Froude number of a face's two sides (0 for a side at or below MF_HVEL): mf_srm
 // keeps the surface reconstruction in moving water and fades it in still deep water.
 inline float mf_froude(float uL, float vL, float hL, float uR, float vR, float hR, float g) {
@@ -190,16 +184,108 @@ inline float mf_froude(float uL, float vL, float hL, float uR, float vR, float h
     return fmax(fL, fR);
 }
 
+// fade of the surface raise in still deep water (project rule, Boann 8.10.0): full raise while the
+// shallower side is at most MF_SRM_D0 face bed steps deep or the faster side moves at Froude
+// MF_SRM_F1 or more; no raise from MF_SRM_D1 steps deep and below Froude MF_SRM_F0; linear between,
+// the larger of the two factors
+#define MF_SRM_D0 3.0f
+#define MF_SRM_D1 6.0f
+#define MF_SRM_F0 0.05f
+#define MF_SRM_F1 0.1f
+
+// one side's bed term for a face, as that side sees it (clean-room, Boann 10).
+//   h, s   the side's own depth and its Riemann (face) depth
+//   e      face bed above the side's own bed (max(zL, zR) - z, >= 0)
+//   db     magnitude of the bed jump left over by the two cells' limited slopes at the face
+//   ho     the other side's depth
+//   raised whether the surface reconstruction lifted this side's face depth
+// Xia et al. (2017) eq. (32)-(34): b = 1/2 g (h + s)(e - Db). Db, the local lowering of the face
+// bed, only acts when the side's own surface is below the face bed (lift = e - h > 0, a bank):
+// next to a wet neighbour Db = max(0, min(db, lift)) keeps a smooth slope's force and cuts a
+// genuine step at the side's own surface; next to a dry one Db = lift, a wall, which is the
+// Audusse form 1/2 g (h^2 - s^2) with s = 0. Below a bank the project blends the wet form with
+// the wall (Audusse) form by w = min(1, ho / h), so a lake under a thin beach film meets a wall
+// and a sheet keeps the slope force, instead of switching at a tiny neighbour depth. A surface at
+// or above the face bed takes the paper's form unblended (Db = 0), so moving deep water keeps the
+// whole drive of the lifted surface.
+inline float mf_srm_bed(float h, float s, float e, float db, float ho, bool raised, float hg) {
+    float aud = hg * (h * h - s * s);            // Audusse float form, also the wall form
+    if (h <= MF_HVEL) {                          // a film with no velocity: no slope force
+        return aud;
+    }
+    float lift = e - h;                          // face bed above the side's own surface
+    if (lift <= 0.0f) {
+        return raised ? hg * (h + s) * e : aud;  // Db = 0; unraised this IS Audusse (s = h - e)
+    }
+    float dbw = fmin(db, lift);                  // wet-neighbour lowering, > 0 unless db is 0
+    if (!raised && dbw >= lift) {
+        return aud;                              // the step is cut to a wall: Audusse, same bits
+    }
+    float wet = hg * (h + s) * (e - dbw);
+    float w = fmin(1.0f, ho / h);
+    return aud + w * (wet - aud);
+}
+
+// mf_srm: face depths and bed terms of the surface reconstruction method (SRM) of Xia, Liang,
+// Ming & Hou (2017, Water Resources Research 53:3730, section 4.2), written clean-room from the
+// paper and the project's functional spec (Boann 10).
+//   zL, hL / zR, hR  bed and depth of the - (L) and + (R) cells along the face normal
+//   mL, mR           each cell's minmod-limited bed change across one cell, signed L -> R
+//   fr               the faster side's Froude number (mf_froude)
+// Returns the face depths sL / sR handed to HLLC and the bed terms bL / bR added to the L cell's
+// and the R cell's normal momentum flux (the cell update subtracts its right / south face as L
+// and adds its left / north face as R).
+// The paper's steps, in face-relative terms (d = zR - zL, so only depth-sized numbers meet):
+//   (25)-(26) limited bed at the face from each side: zL + mL/2 and zR - mR/2; their jump
+//             db = d - (mL + mR)/2 has the sign of d and |db| <= |d| (minmod is monotone);
+//   (24)      lift the LOWER surface toward the higher one, by at most the part of the bed step
+//             the smooth slopes explain (|d| - |db|): a sheet on a resolved slope meets its
+//             neighbour at full depth instead of falling off a cliff ("waterfall effect");
+//   (28)-(30) face bed max(zL, zR) (unchanged by the lift), face depths max(0, eta' - z_face);
+//   (32)-(34) bed terms, mf_srm_bed.
+// Project rules on top: a flat face, equal surfaces, and the faded-out raise give Audusse to the
+// bit; the raise fades in still deep water (MF_SRM_*).
 struct SRM { float sL, sR, bL, bR; };
 inline SRM mf_srm(float zL, float hL, float zR, float hR, float mL, float mR, float fr, float g) {
-    // STUB (plain Audusse): mL, mR and fr are unused until the clean-room rewrite.
     SRM o;
-    float zf = fmax(zL, zR);
-    o.sL = fmax(0.0f, zL + hL - zf);
-    o.sR = fmax(0.0f, zR + hR - zf);
     float hg = 0.5f * g;
+    float zf = fmax(zL, zR);
+    float etaL = zL + hL;
+    float etaR = zR + hR;
+    // Audusse (2004): the answer for a flat face, a lake at rest and wherever nothing is raised
+    o.sL = fmax(0.0f, etaL - zf);
+    o.sR = fmax(0.0f, etaR - zf);
     o.bL = hg * (hL * hL - o.sL * o.sL);
     o.bR = hg * (hR * hR - o.sR * o.sR);
+    float d = zR - zL;
+    if (d == 0.0f || etaL == etaR || (hL <= 0.0f && hR <= 0.0f)) {
+        return o;
+    }
+    float ad = fabs(d);
+    float jump = d - 0.5f * (mL + mR);           // eq. (25), signed like d
+    float adb = fmin(ad, fmax(0.0f, jump * (d > 0.0f ? 1.0f : -1.0f)));
+    float deta = d + (hR - hL);                  // etaR - etaL, depth-sized arithmetic
+    bool rup = d > 0.0f;                         // R is the higher cell, L is lifted
+    float hlo = rup ? hL : hR;                   // the lower cell
+    float hhi = rup ? hR : hL;
+    float up = rup ? deta : -deta;               // how far the higher surface stands above
+    float raise = fmax(0.0f, fmin(ad - adb, up));  // eq. (24)
+    // project rule: fade the raise in still deep water
+    float hmin = fmin(hL, hR);
+    float fd = fmin(1.0f, fmax(0.0f, (MF_SRM_D1 * ad - hmin) / ((MF_SRM_D1 - MF_SRM_D0) * ad)));
+    float ff = fmin(1.0f, fmax(0.0f, (fr - MF_SRM_F0) / (MF_SRM_F1 - MF_SRM_F0)));
+    raise *= fmax(fd, ff);
+    // the lower side's face depth: its own depth plus the raise, less the step up to the face bed
+    float slo = raise > 0.0f ? fmax(0.0f, hlo + raise - ad) : (rup ? o.sL : o.sR);
+    float blo = mf_srm_bed(hlo, slo, ad, adb, hhi, raise > 0.0f, hg);
+    // the higher side is untouched: its face bed is its own bed, its face depth its own depth
+    if (rup) {
+        o.sL = slo;
+        o.bL = blo;
+    } else {
+        o.sR = slo;
+        o.bR = blo;
+    }
     return o;
 }
 

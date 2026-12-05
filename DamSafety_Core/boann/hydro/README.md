@@ -436,14 +436,24 @@ forward Euler in time:
 - **HLLC** approximate Riemann flux (Toro) with Einfeldt-style wave speeds; the tangential
   momentum rides the contact (HLL would smear the shear).
 - The **Audusse bed source** `½ g (h² − h*²)` added per face so still water stays still.
-- **Surface reconstruction for thin films on slopes (FV1)**, after Xia, Liang, Ming & Hou
-  (2017, *Water Resources Research* 53:3730). CLEAN-ROOM REWRITE IN PROGRESS: on this branch
-  `mf_srm` is plain Audusse. Wanted behaviour: a thin sheet down a resolved slope settles at
-  Manning normal depth (plain Audusse leaves it 20-45 % off on a 2 % plane and up to +160 % on a
-  30 % one); a pond whose surface is below a neighbour's bed still meets a wall; a lake at rest is
-  untouched bit for bit; still deep water and shorelines behave as under Audusse. The face kernel
-  stores both sides' normal momentum flux plus bed term (`fxhu`/`fxs` on x faces, `fyhv`/`fys` on
-  y faces).
+- **Surface reconstruction for thin films on slopes (FV1, Boann 10.0.0)**, the surface
+  reconstruction method of Xia, Liang, Ming & Hou (2017, *Water Resources Research* 53:3730,
+  section 4.2), written clean-room from the paper (`mf_srm`, `mf_srm_bed`). At each face the lower
+  water level is lifted toward the higher one by at most the part of the bed step the two cells'
+  minmod-limited bed slopes explain (eq. 24), so a sheet thinner than the bed step between two
+  cells meets its neighbour at full depth instead of dropping off a cliff (the paper's "waterfall
+  effect"). The face bed stays `max(z_L, z_R)`; the bed term of the lifted side is
+  `½ g (h + h*)(z_face − Δb − z)`, where the local face-bed lowering `Δb` cuts a genuine step (a
+  road fill, a bank) at the side's own surface and leaves a smooth slope's force alone (eqs. 32-34).
+  Project rules on top: the lift fades out in still deep water (shallower side 3-6 face bed steps
+  deep and Froude 0.1-0.05), so float32 rounding cannot random-walk a still pond over pits; below a
+  bank the bed term blends from the paper's wet-neighbour form to the wall form by the depth ratio
+  (a lake against a thin beach film meets a wall, sheet flow keeps the slope force); a flat face, a
+  lake at rest and any side the reconstruction leaves alone take the Audusse float form bit for
+  bit; a film at or below `MF_HVEL` takes no slope force. A sheet down a 2 % or 30 % plane sits at
+  Manning normal depth to 0.1 % (plain Audusse: −43 % to +159 %); a pond whose surface is below a
+  neighbour's bed still meets a wall. The face kernel stores both sides' normal momentum flux plus
+  bed term (`fxhu`/`fxs` on x faces, `fyhv`/`fys` on y faces).
 - **Implicit Manning friction (Boann 8.9.0)**, also in FV2, DG2 and sub-grid FV: the friction
   factor solves `cf² − cf = a` with `a = g n² dt |u*| / h^(4/3)`, i.e. `cf = (1 + √(1 + 4a))/2`.
   The old semi-implicit `cf = 1 + a` took the speed from the friction-free predictor, so it
