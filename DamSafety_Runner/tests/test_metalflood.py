@@ -1477,6 +1477,64 @@ def metalflood_fv1_deep_lake_over_a_rough_bed_stays_flat():
         shutil.rmtree(d, True)
 
 
+def _inflow_plane(folder, slope, dx, n, hn):
+    """An inflow-fed plane: a point source per row at the top feeds a sheet of Manning normal depth
+    hn (m) down a uniform slope to a FREE east edge. Returns (par path, plane length L)."""
+    os.makedirs(folder, exist_ok=True)
+    q = hn ** (5.0 / 3.0) * math.sqrt(slope) / n           # m2/s per unit width
+    L, W = max(100.0, 30 * dx), 3 * dx
+    nx, ny = int(round(L / dx)), int(round(W / dx))
+    sim = min(max(3.0 * L / (q / hn), 600.0), 6 * 3600.0)
+    x = (np.arange(nx) + 0.5) * dx
+    _write_asc(os.path.join(folder, "run.dem.asc"), np.tile(100.0 + slope * (L - x), (ny, 1)),
+               0.0, 0.0, dx)
+    with open(os.path.join(folder, "run.bci"), "w") as f:
+        for k in range(ny):
+            f.write("P {:.4f} {:.4f} QVAR s{}\n".format(0.5 * dx, (k + 0.5) * dx, k))
+        f.write("E -1e9 1e9 FREE\n")
+    with open(os.path.join(folder, "run.bdy"), "w") as f:
+        f.write("bdy\n")
+        for k in range(ny):
+            f.write("s{0}\n2 seconds\n{1:.9g} 0\n{1:.9g} 1e8\n".format(k, q))
+    with open(os.path.join(folder, "run.par"), "w") as f:
+        f.write("DEMfile run.dem.asc\nresroot run\ndirroot results\nsim_time {0:.1f}\n"
+                "initial_tstep 100\nmassint {1:.1f}\nsaveint {0:.1f}\nfpfric {2}\n"
+                "bcifile run.bci\nbdyfile run.bdy\n".format(sim, sim / 10.0, n))
+    return os.path.join(folder, "run.par"), L
+
+
+def _plane_check(folder, order, slope, dx, n, hn, limiter=None):
+    """Run an inflow-fed plane on the CPU build; return (mean depth error over 30-80 % of the
+    plane as a fraction of hn, last .mass Qout / Qin)."""
+    par, L = _inflow_plane(folder, slope, dx, n, hn)
+    fve.run_par(par, backend="cpu", order=order, limiter=limiter)
+    res = os.path.join(folder, "results")
+    h = read_asc(sorted(f for f in (os.path.join(res, g) for g in os.listdir(res))
+                        if f.endswith(".wd"))[-1])
+    xc = (np.arange(h.shape[1]) + 0.5) * dx
+    prof = h[h.shape[0] // 2, (xc > 0.3 * L) & (xc < 0.8 * L)]
+    m = np.loadtxt(os.path.join(res, "run.mass"), skiprows=1)
+    return float(prof.mean() / hn - 1.0), float(m[-1, 8] / m[-1, 6])
+
+
+@test
+def metalflood_fv2_thin_sheet_on_a_plane_is_at_normal_depth():
+    """Boann 8.11.0: FV2 applies Manning friction inside each SSP-RK2 stage. With friction once on
+    the blended step, a thin inflow-fed sheet ran far too shallow (2 % plane, 5 m cells, n 0.03,
+    5 mm normal depth: -69 %; 30 %, n 0.05: -61 %); now both are at Manning normal depth to 0.1 %.
+    The same run checks the .mass Qout: FV2 adds the free-edge outflow in both stages, and Qout
+    was the two-stage sum (Qout / Qin = 2 at steady state) until 8.11.0 halved it."""
+    _need_cpu_build()
+    d = _tmp()
+    try:
+        for i, (slope, n) in enumerate(((0.02, 0.03), (0.3, 0.05))):
+            err, qq = _plane_check(os.path.join(d, str(i)), 2, slope, 5.0, n, 0.005)
+            assert abs(err) < 0.01, (slope, n, err)
+            assert abs(qq - 1.0) < 0.01, (slope, n, qq)
+    finally:
+        shutil.rmtree(d, True)
+
+
 @test
 def metalflood_point_source_volume_matches_hydrograph():
     """A "P x y QVAR" point source puts in exactly its hydrograph volume, in every Boann engine and
