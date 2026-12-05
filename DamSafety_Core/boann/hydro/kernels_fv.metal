@@ -176,19 +176,12 @@ inline float mf_mm(float a, float b) {          // minmod
     return (a * b <= 0.0f) ? 0.0f : ((fabs(a) < fabs(b)) ? a : b);
 }
 
-// Face depths and bed terms of the surface reconstruction method (Boann 8.9.0; Xia, Liang, Ming
-// & Hou 2017, Water Resources Research 53:3730, as coded in their HiPIMS / SynxFlow GPU kernel).
-// Plain Audusse (2004) cuts the face depth to the water above max(zL, zR). Where a thin film runs
-// down a slope whose bed step per cell is taller than the film, that makes every face a small
-// dam break onto a dry bed and drops the slope force: sheet flow then sits at a depth set by the
-// depth alone (27 % too shallow on a 2 % plane, 70-80 % too deep at 30 %), and deep flow down a
-// slope runs ~2.5 % deep. SRM splits the bed step into the part a smooth slope explains (from each
-// cell's minmod bed slope, mL / mR = dx * slope along the face normal) and the unresolved
-// discontinuity (clip). Only the smooth part may raise a face depth (deta), and only toward the
-// lower surface, so a pond below a wet crest or a sharp embankment step still sees Audusse's wall:
-// no water climbs a step. A lake at rest has deta = 0 and dz* = 0 and takes the Audusse form
-// bit for bit. sL / sR are the face depths for the Riemann solver; bL / bR the bed terms added to
-// the - side (bL) and + side (bR) normal momentum flux.
+// mf_srm: face depths and bed terms for the surface reconstruction method of Xia, Liang, Ming &
+// Hou (2017, Water Resources Research 53:3730). CLEAN-ROOM STUB: the body below is plain Audusse
+// (2004) until it is rewritten from the paper and the functional spec. Contract: given the two
+// cells' bed z, depth h, minmod bed step along the face normal m (= dx * limited slope), the
+// faster side's Froude number fr and g, return the face depths sL / sR handed to the Riemann
+// solver and the bed terms bL / bR added to the - side's and + side's normal momentum flux.
 // The larger Froude number of a face's two sides (0 for a side at or below MF_HVEL): mf_srm
 // keeps the surface reconstruction in moving water and fades it in still deep water.
 inline float mf_froude(float uL, float vL, float hL, float uR, float vR, float hR, float g) {
@@ -199,54 +192,14 @@ inline float mf_froude(float uL, float vL, float hL, float uR, float vR, float h
 
 struct SRM { float sL, sR, bL, bR; };
 inline SRM mf_srm(float zL, float hL, float zR, float hR, float mL, float mR, float fr, float g) {
+    // STUB (plain Audusse): mL, mR and fr are unused until the clean-room rewrite.
     SRM o;
-    float etaL = zL + hL, etaR = zR + hR;
     float zf = fmax(zL, zR);
-    float clip = (zR - 0.5f * mR) - (zL + 0.5f * mL);    // unresolved step (- side's view)
-    float dz = 0.5f * (mL + mR);                          // resolved part, = zR - zL - clip
-    // Still deep water fades to Audusse (Boann 8.10.0). The raise below takes the surface to follow
-    // the bed, as in sheet flow; it also lets still water hold a surface step up to dz between two
-    // cells with no restoring force, so float32 noise random-walked the surface at bed pits under
-    // a still pond (I-94 fill deck, 1.5 m over 4-9 cm pits: 1.1 cm after 3 h, 3 mm/s; Audusse
-    // 1e-6 m). The raise stays in full where the shallower side is no deeper than 3 face steps
-    // |zR - zL| (every thin-film plane case: h / step <= 2.5) or the faster side's Froude number
-    // fr is 0.1 or more (sheet flow, a chute: deep supercritical flow on a 2 % plane went unsteady
-    // under Audusse, +34 %), and goes at 6 steps and Fr 0.05; a flat face (step 0) is Audusse.
-    float stepf = fabs(zR - zL);
-    float fdeep = (stepf > 0.0f)
-        ? fmin(1.0f, fmax(0.0f, (6.0f * stepf - fmin(hL, hR)) / (3.0f * stepf)))
-        : 0.0f;
-    float fmove = fmin(1.0f, fmax(0.0f, (fr - 0.05f) / 0.05f));
-    float fade = (stepf > 0.0f) ? fmax(fdeep, fmove) : 0.0f;
-    float detaL = fade * fmax(0.0f, fmin(dz, etaR - etaL));
-    float detaR = fade * fmax(0.0f, fmin(-dz, etaL - etaR));
-    o.sL = fmax(0.0f, etaL + detaL - zf);
-    o.sR = fmax(0.0f, etaR + detaR - zf);
-    // dzs: the part of the face bed above this side's water that exerts no pressure on it. Next to
-    // a dry neighbour it is all of it (Audusse's wall); next to wet water only the unresolved jump.
-    // SynxFlow switches at a neighbour depth of 1e-10 m, which leaves a lake whose beach carries
-    // any film (rain, a receding flood) with a permanent false shoreline current (0.13-0.2 m/s in
-    // a 1-D check, Audusse 1e-5). Blending by the depth ratio w = min(1, h_neighbour / h) keeps
-    // sheet flow (similar depths, w ~ 1) exact and gives a deep lake against a thin beach film
-    // (w ~ 0) the dry form; the residual then decays with the draining film like Audusse's.
-    float wL = (hR < 1.0e-10f) ? 0.0f : ((hL > 0.0f) ? fmin(1.0f, hR / hL) : 1.0f);
-    float wR = (hL < 1.0e-10f) ? 0.0f : ((hR > 0.0f) ? fmin(1.0f, hL / hR) : 1.0f);
-    float dryL = fmax(0.0f, zf - etaL), dryR = fmax(0.0f, zf - etaR);
-    float dzsL = wL * fmax(0.0f, fmin(clip, zf - etaL)) + (1.0f - wL) * dryL;
-    float dzsR = wR * fmax(0.0f, fmin(-clip, zf - etaR)) + (1.0f - wR) * dryR;
+    o.sL = fmax(0.0f, zL + hL - zf);
+    o.sR = fmax(0.0f, zR + hR - zf);
     float hg = 0.5f * g;
-    // Audusse's float form wherever the SRM term equals it: nothing raised and the face all above
-    // this side's water (dzs = 0), or a plain wall (s = 0 beside a dry neighbour, w = 0: then
-    // dzs = zf - eta and (s + h)(zf - dzs - z) = h^2 exactly, but not in float32 at a high bed,
-    // where the rounding drove a still puddle in a hollow on a hillside at ~1e-5 m/s^2). A lake at
-    // rest and every such face stay bit for bit as before. A film at or below MF_HVEL also keeps
-    // Audusse's (~0) term: it carries no velocity, so friction never acts on it, and the SRM slope
-    // force would pile up momentum there step after step and release it as a speed spike when the
-    // cell rewets (1-D film of 5e-7 m on a 10 % slope: hu/h ~1600 m/s after 1000 s).
-    bool audL = hL <= MF_HVEL || (detaL == 0.0f && dzsL == 0.0f) || (o.sL == 0.0f && wL == 0.0f);
-    bool audR = hR <= MF_HVEL || (detaR == 0.0f && dzsR == 0.0f) || (o.sR == 0.0f && wR == 0.0f);
-    o.bL = audL ? hg * (hL * hL - o.sL * o.sL) : hg * (o.sL + hL) * (zf - dzsL - zL);
-    o.bR = audR ? hg * (hR * hR - o.sR * o.sR) : hg * (o.sR + hR) * (zf - dzsR - zR);
+    o.bL = hg * (hL * hL - o.sL * o.sL);
+    o.bR = hg * (hR * hR - o.sR * o.sR);
     return o;
 }
 
