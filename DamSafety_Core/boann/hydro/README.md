@@ -81,6 +81,28 @@ From inside a plugin (and the older ACC-only form):
 (`nd_breach_runner` is the repository's test alias for `DamSafety_Runner`; inside QGIS it is
 `DamSafety_Runner.core.metalflood`.)
 
+## Standalone products (Boann 9.2.0)
+
+`boann.py run` writes these beside the engine's result grids (`outputs.py`, numpy and the standard
+library only). The engine's own files do not change.
+
+| File | What it holds |
+|---|---|
+| `<resroot>_peak_depth.tif`, `_peak_speed.tif`, `_peak_depth_x_velocity.tif`, `_arrival_time.tif`, `_time_of_peak.tif`, `_peak_wse.tif` (and `_final_bed.tif`, `_coarse_*.tif` when the run writes those grids) | Tiled, deflate-compressed float32 GeoTIFF with the coordinate system, nodata -9999 and units; BigTIFF past 4 GB. |
+| `<resroot>_mass.csv` | The mass log with headers, running inflow / outflow / rain totals and the cumulative volume error in per cent. |
+| `<resroot>_extent.geojson` | Polygons of the peak depth by class (`extent_depths`, default 0.001 0.3 0.6 1 2 3 m). |
+| `<resroot>_arrival.geojson` | Polygons of arrival-time bands (`arrival_bands`, default 0.25 0.5 1 2 4 8 12 24 48 h). |
+| `<resroot>_results.nc` | Only when asked for (`nc`): the peak grids in one CF-1.8 NetCDF (classic, 64-bit offsets). |
+| `<resroot>_run.json` | Always: Boann and solver versions, device, command, the case's settings, every input file with its SHA-256, every output with its SHA-256, the CRS, the mass balance, the smallest time step and when, and warnings (volume error over 1 %, clipped water over 0.1 %, no coordinate system). |
+
+Case keys: `crs` (`EPSG:26914`, `26914`, WKT, or a path to a .prj; without it a `.prj` beside the
+DEM is used), `outputs` (`tif`, `csv`, `geojson`, `nc`, `all` or `none`; default
+`tif csv geojson`), `extent_depths`, `arrival_bands`. `--outputs` on the command line overrides
+`outputs`. The GeoJSON polygons are traced cell by cell (cells that touch only at a corner are
+separate polygons; every ring is simple) in the case's own coordinates, named in the file's `crs`
+member. The NetCDF names its CRS with WKT, built in for WGS 84 / NAD83 geographic and their UTM
+zones, or taken from the `crs` key's WKT or .prj.
+
 ## Where the time goes (Runner 3.80.0, Boann 5.2.0)
 
 `--profile` on `boann.py run` and on the speed test (or `DAMSAFETY_MF_PROFILE=1` for a run from

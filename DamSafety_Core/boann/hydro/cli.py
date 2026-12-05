@@ -2,6 +2,7 @@
 
     boann run DECK.par [--solver acc|acc9|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu|opencl]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
+                       [--outputs tif,csv,geojson,nc|all|none]
     boann check          which device a run would use here (Apple GPU, shipped CPU build, compiler)
     boann solvers        the solvers and the Runner engine words that pick each
     boann version        Boann's version and each solver's
@@ -11,6 +12,7 @@ import importlib
 import json
 import os
 import sys
+import time
 
 from .version import BOANN_VERSION
 
@@ -94,6 +96,11 @@ def solver_versions():
     return out
 
 
+def deckio_par(par_path):
+    from . import deckio
+    return deckio.read_par(par_path)
+
+
 def result_root(par_path):
     from . import deckio
     par = deckio.read_par(par_path)
@@ -171,7 +178,7 @@ def profile_lines(stats):
 
 
 def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, quiet=False,
-        stats_json=None, out=print, profile=False):
+        stats_json=None, out=print, profile=False, products=None, command=None):
     key = solver_key(solver)
     if str(solver or "").strip().lower() in DEPRECATED and not quiet:
         out("note: '{}' is deprecated since Boann 9.0.0 and runs NIT (the clean-room sub-grid local "
@@ -187,6 +194,12 @@ def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, qu
         kw["limiter"] = limiter
     if not quiet:
         out("Boann {} - {} {}".format(BOANN_VERSION, mod.NAME, mod.VERSION))
+    from . import outputs
+    try:
+        outputs.products_wanted(deckio_par(par_path), products)    # a bad outputs word stops here
+    except ValueError as e:
+        raise CliError(str(e))
+    started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     from . import backends
     was = os.environ.get(backends.PROFILE_ENV)
     if profile:
@@ -205,11 +218,20 @@ def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, qu
     if stats_json:
         with open(stats_json, "w", encoding="utf-8") as f:
             json.dump(stats, f, indent=2, default=str)
+    # Boann 9.2.0: the standalone products (GeoTIFF, CSV, GeoJSON, run.json) from the result grids
+    manifest = outputs.post_run(par_path, stats, solver=key, products=products,
+                                command=command, started=started,
+                                log=None if quiet else out)
+    stats["run_json"] = manifest.get("_path")
     if not quiet:
         root = result_root(par_path)
         for ext, what in OUTPUTS:
             if os.path.isfile(root + ext):
                 out("  {:<40s} {}".format(os.path.relpath(root + ext), what))
+        for e in manifest.get("outputs", ()):
+            p = e["path"]
+            if not any(p == root + ext for ext, _w in OUTPUTS):
+                out("  {}".format(os.path.relpath(p)))
         if "mass_error_m3" in stats:
             out("wall {:.1f} s; volume error {:.3g} m3".format(float(stats.get("wall_s") or 0.0),
                                                               float(stats["mass_error_m3"])))
@@ -240,6 +262,10 @@ def _parser():
     r.add_argument("--progress", "-v", action="store_true", help="print the simulated time")
     r.add_argument("--quiet", "-q", action="store_true", help="print nothing but errors")
     r.add_argument("--stats-json", metavar="PATH", help="write the run's statistics as JSON")
+    r.add_argument("--outputs", metavar="KINDS",
+                   help="products beside the result grids, comma-separated: tif, csv, geojson, "
+                        "nc, all or none (default: the case's outputs key, else tif,csv,geojson); "
+                        "run.json is always written")
     r.add_argument("--profile", action="store_true",
                    help="report where the time went (changes no result)")
     sub.add_parser("check", help="which device a run would use here")
@@ -291,7 +317,8 @@ def main(argv=None):
     try:
         run(args.par, solver=args.solver, backend=args.backend,
             limiter=False if args.no_limiter else None, progress=args.progress,
-            quiet=args.quiet, stats_json=args.stats_json, profile=args.profile)
+            quiet=args.quiet, stats_json=args.stats_json, profile=args.profile,
+            products=args.outputs, command=" ".join(["boann"] + rest))
     except (CliError, EngineError, BackendError, OSError, ValueError) as e:
         print("ERROR: {}".format(e), file=sys.stderr)
         return 1
