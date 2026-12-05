@@ -168,6 +168,12 @@ def metalflood_gpu_matches_cpu_build():
             x = _res(os.path.join(d, "a"), ext)
             y = _res(os.path.join(d, "b"), ext)
             m = (x != bl.NODATA) & (y != bl.NODATA)
+            if ext == "inittm":
+                # arrival is compared where the water stands clear of the arrival depth: a cell
+                # whose peak only grazes it (2 mm on the valley's edge) can cross it hours apart
+                # in float32 and float64 (Boann 9.0.0: one such cell, 0.27 h)
+                hx = _res(os.path.join(d, "a"), "max")
+                m &= hx >= 0.01
             assert np.abs(x - y)[m].max() <= tol, (ext, np.abs(x - y)[m].max())
         assert abs(sb["mass_error_m3"]) < 1e-5 * sb["injected_m3"], sb
         # the same comparison on the diagnostic cases (still pool, short breach, short nest).

@@ -65,6 +65,10 @@ def _compare(da, db, sa, sb, what):
         x = _res(da, ext)
         y = _res(db, ext)
         m = (x != bl.NODATA) & (y != bl.NODATA)
+        if ext == "inittm":
+            # only where the peak stands clear of the arrival depth: a cell that just grazes it
+            # can cross it at very different times in float32 and float64
+            m &= _res(da, "max") >= 0.01
         d = float(np.abs(x - y)[m].max()) if m.any() else 0.0
         worst[ext] = d
         assert d <= tol, (what, ext, d)
