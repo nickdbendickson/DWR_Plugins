@@ -177,7 +177,7 @@ inline float mf_mm(float a, float b) {          // minmod
 }
 
 // Face depths and bed terms of the surface reconstruction method (Boann 8.9.0; Xia, Liang, Ming
-// & Hou 2017, Water Resources Research 53:3730, as coded in their HiPIMS / SynxFlow GPU kernel).
+// & Hou 2017, Water Resources Research 53:3730).
 // Plain Audusse (2004) cuts the face depth to the water above max(zL, zR). Where a thin film runs
 // down a slope whose bed step per cell is taller than the film, that makes every face a small
 // dam break onto a dry bed and drops the slope force: sheet flow then sits at a depth set by the
@@ -202,7 +202,7 @@ inline SRM mf_srm(float zL, float hL, float zR, float hR, float mL, float mR, fl
     o.sR = fmax(0.0f, etaR + detaR - zf);
     // dzs: the part of the face bed above this side's water that exerts no pressure on it. Next to
     // a dry neighbour it is all of it (Audusse's wall); next to wet water only the unresolved jump.
-    // SynxFlow switches at a neighbour depth of 1e-10 m, which leaves a lake whose beach carries
+    // Switching at a neighbour depth of 1e-10 m (the paper's dry tolerance) leaves a lake whose beach carries
     // any film (rain, a receding flood) with a permanent false shoreline current (0.13-0.2 m/s in
     // a 1-D check, Audusse 1e-5). Blending by the depth ratio w = min(1, h_neighbour / h) keeps
     // sheet flow (similar depths, w ~ 1) exact and gives a deep lake against a thin beach film

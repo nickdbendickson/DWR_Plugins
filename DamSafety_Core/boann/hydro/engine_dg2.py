@@ -1,6 +1,6 @@
 """Boann, discontinuous Galerkin 2nd order (DG2): the finite-volume engine's machinery run with the
 second-order Runge-Kutta discontinuous Galerkin scheme (the "slope-decoupled" RKDG2 of Kesserwani et
-al. 2018, the scheme in LISFLOOD-FP 8.0). A thin wrapper over engine_fv so the Runner's engine
+al. 2018). A thin wrapper over engine_fv so the Runner's engine
 selection can pick the discontinuous-Galerkin solver by its own path (core/metalflood/engine_dg2.py)
 the same way the finite-volume solvers are picked by engine_fv.py / engine_fv2.py. Everything else -
 the deck reader, the .mass/.max/.discharge writers, the batching and windowing, the Metal/CPU backend
@@ -8,7 +8,7 @@ the deck reader, the .mass/.max/.discharge writers, the batching and windowing, 
 a y-slope coefficient, evolved through the Galerkin weak form) rather than reconstructing the slopes
 from the neighbours (MUSCL), run with order=3 and kernels_dg2.metal.
 
-The local slope limiter (LISFLOOD-FP's "limitslopes") is on by default: Boann's float32 DG2 needs it
+The local slope limiter (the deck word "limitslopes") is on by default: Boann's float32 DG2 needs it
 to hold a lake at rest (the unlimited scheme slowly amplifies slope round-off at standing water).
 Put 'nolimitslopes' in the .par, or pass limiter=False, for the raw unlimited scheme (sharper on
 dynamic flows; not for long near-rest ponding).

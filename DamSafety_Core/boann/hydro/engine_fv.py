@@ -1,4 +1,4 @@
-"""Boann, shock-capturing: the HLLC finite-volume solver. The same LISFLOOD-FP input/output files as the
+"""Boann, shock-capturing: the HLLC finite-volume solver. The same .par deck and result files as the
 local-inertial engine (engine.py), but run with the well-balanced HLLC finite-volume scheme of
 kernels_fv.metal. It resolves hydraulic jumps and dam-break fronts the diffusive ACC scheme
 smooths, at the cost of a shorter time step (CFL on |u|+c, not sqrt(g h)).

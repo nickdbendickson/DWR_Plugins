@@ -1,4 +1,4 @@
-"""Small LISFLOOD-FP input decks for the GPU engine's tests (tests/test_metalflood.py) and its
+"""Small .par input decks for the GPU engine's tests (tests/test_metalflood.py) and its
 speed test (bench.py): a sloping valley with a dam-break inflow at the top, a
 DEM hole, a Manning's n file, a start-depth pond, FREE edges and a gauge.
 
@@ -11,7 +11,7 @@ CPU-build vs Metal on Mac):
   (mirrors metalterrain.cases.nested_basins geometry). Useful for verifying that
   the flood engine does not create artificial barriers after BoannGrid conditioning.
 - breach_inflow_cell: focused on the source cell and its immediate neighbours so the
-  intentional DryCheck vs donor-cell difference can be isolated and regression-tested.
+  order of the positivity limiter and the point inflow can be isolated and regression-tested.
 
 Two more for the speed test's profile (bench.py --case, Boann 5.2.0), the two ends of how much
 of the wet window is water:
@@ -74,7 +74,7 @@ def valley_deck(folder, ny=60, nx=90, dx=20.0, peak_cms=400.0, sim_s=3 * 3600.0,
     y_src = yll + ny * dx - (r_src + 0.5) * dx
     with open(os.path.join(folder, "run.bci"), "w") as f:
         f.write("P {:.3f} {:.3f} QVAR breach\n".format(x_src, y_src))
-        for e in free:               # LISFLOOD-FP needs the edge's extent (0 0 = no cells)
+        for e in free:               # a FREE line needs the edge's extent (0 0 = no cells)
             lo, hi = (xll, xll + nx * dx) if e in "NS" else (yll, yll + ny * dx)
             f.write("{} {:.3f} {:.3f} FREE\n".format(e, lo, hi))
     t = np.array([0.0, 0.25, 0.6, 1.0, 1.6, 2.2, 10.0]) * 3600.0
@@ -181,8 +181,7 @@ def nested_basin(folder, ny=30, nx=60, dx=10.0, high=350.0, inner_floor=310.0,
 def breach_inflow_cell(folder, n=21, dx=10.0, bed=100.0, peak_cms=200.0,
                        sim_s=1800.0, extra=()):
     """Tiny domain focused on the breach/source cell and its immediate neighbours.
-    Isolates the intentional difference between the donor-cell limiter and LISFLOOD-FP's
-    DryCheck ordering so it can be regression-tested without a large valley."""
+    Isolates the order of the positivity limiter and the point inflow at the source cell so it can be regression-tested without a large valley."""
     os.makedirs(folder, exist_ok=True)
     z = np.full((n, n), bed, dtype=float)
     # mild slope so water can leave the domain

@@ -321,6 +321,36 @@ def check_one_boann(problems, root=None, ref=None):
         _fail(problems, "one Boann copy: " + p)
 
 
+# Boann 9.0.1: Boann's own files name no other flood model (it is meant to stand alone, with a
+# clean provenance). Paper citations are fine; interop with other programs lives in the plugins.
+OTHER_MODELS_RE = re.compile(r"lisflood|hipims|synxflow|triton|hec[-_ ]?ras|anuga|tuflow|serghei|"
+                             r"geoclaw|telemac|flo-?2d|mike ?21|infoworks|\biber\b", re.I)
+BOANN_TEXT_EXT = (".py", ".metal", ".cpp", ".h", ".md", ".txt", ".toml", ".json", ".cl")
+
+
+def boann_name_problems(root=None):
+    root = root or ROOT
+    pkg = os.path.join(root, *BOANN_PACKAGE.split("/"))
+    out = []
+    for d, dirs, files in os.walk(pkg):
+        dirs[:] = [x for x in dirs if x not in ("__pycache__", "prebuilt")]
+        for f in sorted(files):
+            if not f.endswith(BOANN_TEXT_EXT):
+                continue
+            path = os.path.join(d, f)
+            for n, line in enumerate(_read(path).splitlines(), 1):
+                m = OTHER_MODELS_RE.search(line)
+                if m:
+                    out.append("{}:{} names another flood model ({!r})".format(
+                        os.path.relpath(path, root).replace(os.sep, "/"), n, m.group(0)))
+    return out
+
+
+def check_boann_names(problems, root=None):
+    for p in boann_name_problems(root):
+        _fail(problems, "Boann names no other model: " + p)
+
+
 def check_no_vendored_copy(problems, root=None):
     """Core 1.0.0: one copy of the shared code. Shims only in the plugins; the Core's
     FILES.json current; every plugin names the Core as a dependency."""
@@ -937,6 +967,7 @@ def main():
     problems = []
     for name, fn in (("no vendored copy (DamSafety Core)", check_no_vendored_copy),
                      ("one Boann copy (DamSafety Core)", check_one_boann),
+                     ("Boann names no other model", check_boann_names),
                      ("versions", check_versions),
                      ("version bookkeeping", check_version_bookkeeping),
                      ("versions and changelogs vs main", check_against_base),

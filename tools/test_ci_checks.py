@@ -414,6 +414,23 @@ def test_metadata_format():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def test_boann_names_no_other_model():
+    problems = []
+    C.check_boann_names(problems)
+    assert problems == [], problems
+    root = tempfile.mkdtemp()
+    try:
+        pkg = os.path.join(root, *C.BOANN_PACKAGE.split("/"))
+        os.makedirs(os.path.join(pkg, "hydro"))
+        with open(os.path.join(pkg, "hydro", "x.py"), "w") as f:
+            f.write("# fine: Bates et al. 2010\n# as LISFLOOD-FP does\n")
+        problems = []
+        C.check_boann_names(problems, root)
+        assert len(problems) == 1 and "hydro/x.py:2" in problems[0], problems
+    finally:
+        shutil.rmtree(root, True)
+
+
 def test_one_boann_copy_gate():
     problems = []                                 # the real tree: one copy, shims, FILES.json current
     C.check_one_boann(problems, ref="HEAD")
