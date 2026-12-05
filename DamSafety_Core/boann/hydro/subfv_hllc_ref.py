@@ -21,7 +21,7 @@ EXACTLY on a flat fine DEM, step for step, to ~float64 precision:
     from the cell's own eta. At rest this cancels the face pressure flux to machine precision over any
     sub-grid topography (lake at rest stays at rest), and reduces to the plain 0.5 g (h0^2 - h*^2)
     face source on a flat cell;
-  - friction : implicit Manning (Boann 8.7.0) on the updated cell momentum, with the cell hydraulic depth
+  - friction : implicit Manning (Boann 8.8.0) on the updated cell momentum, with the cell hydraulic depth
     V/P and the cell composite roughness tables.ncell. On uniform roughness this is the plain
     g n^2 |u| / h^{4/3} factor exactly, so a prismatic channel reaches the analytic Manning normal
     depth.
@@ -342,7 +342,7 @@ class SubFVHLLCRef:
         Px = np.where(neg, 0.0, Px)
         Py = np.where(neg, 0.0, Py)
 
-        # implicit Manning friction on the updated momentum (Boann 8.7.0): the exact pointwise solve
+        # implicit Manning friction on the updated momentum (Boann 8.8.0): the exact pointwise solve
         # of q = q* - dt g n^2 |q| q / h^(7/3), cf = (1 + sqrt(1 + 4a)) / 2 (was 1 + a)
         eta = sg.invert_eta(V, self.t.s, self.t.csum, self.t.asub)
         P = sg.cell_area(np.where(self.ok, eta, self.t.zbed), self.t.s, self.t.asub)

@@ -1619,7 +1619,7 @@ def metalflood_fv2_has_no_velocity_spikes():
     only the last bit of rounding changed (FMA on, or the Apple GPU against the CPU build). FV2 now
     reconstructs velocities, so a face velocity lies between its cells' velocities: its fastest
     cell is within a quarter of the faster of FV1 and DG2 and its depths stay close to FV1's.
-    Boann 8.7.0: FV1's 7.8 m/s cell was the Audusse thin-film artifact on the steep banks; with the
+    Boann 8.8.0: FV1's 7.8 m/s cell was the Audusse thin-film artifact on the steep banks; with the
     surface reconstruction (Xia 2017) FV1's fastest cell is 4.4 m/s (none over 5), FV2 6.5 (1 cell),
     DG2 7.3 (1 cell). FV1 is no longer the fast scheme here, so the yardstick is max(FV1, DG2)."""
     _need_cpu_build()

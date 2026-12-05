@@ -104,7 +104,7 @@ def subgrid_channel_matches_sgc_steady_depth():
     # SGC's own normal depth here is 0.4572 m (R = A/P, side walls); the sub-grid scheme takes the
     # hydraulic depth V/P (R = h, 0.4465 m), so 2.3 % of the gap is the conveyance definition. Up to
     # Boann 8.4.1 the semi-implicit friction (cf = 1 + a on the predictor speed) over-damped and lifted
-    # the HLLC depth 1.5 % (0.4371 m, -4.4 %); the exact implicit friction of 8.7.0 settles at 0.4304 m
+    # the HLLC depth 1.5 % (0.4371 m, -4.4 %); the exact implicit friction of 8.8.0 settles at 0.4304 m
     # (-5.9 %), uniform from the inflow to 15 cells above the free edge. The old over-damping had been
     # hiding a shallow bias of the sub-grid HLLC itself (test_subgrid_hllc's analytic normal depth:
     # +0.2 % before, -1.1 % now), so this is a looser band, not a looser scheme.

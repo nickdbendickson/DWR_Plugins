@@ -25,7 +25,7 @@ frozen Boann reference. It also backs the "no existing result moves" claim on sp
 |---|---|---|---|
 | `ea3` | FV1 | EA 2D benchmark test 3, dam break over a floodplain (5 m) | LISFLOOD-FP 8.3 FV1 on the same deck |
 | `ea5_valley` | ACC | EA 2D benchmark test 5, valley flooding (50 m) | LISFLOOD-FP 8.3 ACC on the same deck |
-| `humps_dambreak` | FV1 | three humps, dam break (LISFLOOD-FP test T03) | Boann 8.7.0 FV1, frozen (drift self-reference) |
+| `humps_dambreak` | FV1 | three humps, dam break (LISFLOOD-FP test T03) | Boann 8.8.0 FV1, frozen (drift self-reference) |
 | `humps_still` | ACC, FV1, DG2 | three humps, lake at rest (test T01): still water stays still | the deck's start surface |
 | `nodata_lake` | FV1, FV2, DG2 | a lake at rest beside NoData must stay still (direct NoData-wall guard) | the deck's start surface |
 
@@ -43,7 +43,7 @@ tolerances, wet threshold, volume-error cap, and a note).
   (`tests/data`). T03's reference is Boann's own FV1 output frozen on this deck, because the
   dam break over three hills is wave-dominated and any two codes differ by ~0.2 m in peak timing
   at a few cells; external agreement with LISFLOOD-FP is checked in the Mac/cloud kit instead.
-  Re-frozen at Boann 8.7.0 (was 6.0.0): FV1's surface reconstruction (Xia et al. 2017) moved
+  Re-frozen at Boann 8.8.0 (was 6.0.0): FV1's surface reconstruction (Xia et al. 2017) moved
   the peak depths by RMSE 2.3 cm (max 0.31 m at a wave front) and left FV1 as close to DG2 on
   this deck as before (RMSE 7.08 cm, was 7.10 cm).
 - **nodata_lake**: a synthetic 20x20 deck (a 1 m lake with a NoData column and block), the same
