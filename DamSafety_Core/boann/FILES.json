@@ -53,7 +53,7 @@
   "hydro/host.py": "4c2978ad952ef59d82fa68e03b0e1f4c0f4a9a1b4c3d44db89157b4d5407839b",
   "hydro/kernels.metal": "57e04350dc93156cc0c969a38c2194ec82068d3f78a5e5e6772709784e1fd4c6",
   "hydro/kernels_acc9.metal": "4bd9a5f404c3a41599a79bde459b6af514c9657876195f43cf8617eac799ce3e",
-  "hydro/kernels_dg2.metal": "e7807723561376efebeb0067467b6983b3207dca8e8e23f451698ec1a76a209a",
+  "hydro/kernels_dg2.metal": "1cef6a8fd04e1500e4a4dd0eb749fe30f2404a6c23245ab55bc0d6bb03559027",
   "hydro/kernels_fv.metal": "9aa56e19dc364cbf5a4d08e9ee86ad925b49d054d9a1d9c0158cba5ca88c9195",
   "hydro/kernels_fv2.metal": "4466cea5a65937d132ce182c1e13e3f8a1929a94424ca8a6ed6fda3b66c9a5d3",
   "hydro/kernels_nit.metal": "63908f5316133fc74fd25248c8c65f4d7766788c3667c4fac30a1194d5b50aec",
