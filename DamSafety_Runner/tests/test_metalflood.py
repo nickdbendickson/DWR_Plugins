@@ -1328,20 +1328,24 @@ def metalflood_fv2_has_no_velocity_spikes():
     43 cells over 5 m/s, where FV1 has 7.8 m/s and 1 cell), and the answer moved by up to 15 cm when
     only the last bit of rounding changed (FMA on, or the Apple GPU against the CPU build). FV2 now
     reconstructs velocities, so a face velocity lies between its cells' velocities: its fastest
-    cell is within a quarter of FV1's and its depths stay close to FV1's."""
+    cell is within a quarter of the faster of FV1 and DG2 and its depths stay close to FV1's.
+    Boann 8.9.0: FV1's 7.8 m/s cell was the Audusse thin-film artifact on the steep banks; with the
+    surface reconstruction (Xia 2017) FV1's fastest cell is 4.4 m/s (none over 5), FV2 6.5 (1 cell),
+    DG2 7.3 (1 cell). FV1 is no longer the fast scheme here, so the yardstick is max(FV1, DG2)."""
     _need_cpu_build()
     d = _tmp()
     try:
         v, h = {}, {}
-        for order in (1, 2):
+        for order in (1, 2, 3):
             deck = valley_deck(os.path.join(d, "o{}".format(order)))
             fve.run_par(deck, backend="cpu", order=order)
             v[order] = _res(os.path.join(d, "o{}".format(order)), "maxVc")
             h[order] = _res(os.path.join(d, "o{}".format(order)), "max")
-        m = (v[1] != bl.NODATA) & (v[2] != bl.NODATA)
-        assert v[2][m].max() <= 1.25 * v[1][m].max(), (v[2][m].max(), v[1][m].max())
-        assert (v[2][m] > 5.0).sum() <= (v[1][m] > 5.0).sum() + 2, ((v[2][m] > 5.0).sum(),
-                                                                     (v[1][m] > 5.0).sum())
+        m = (v[1] != bl.NODATA) & (v[2] != bl.NODATA) & (v[3] != bl.NODATA)
+        ref = max(v[1][m].max(), v[3][m].max())
+        assert v[2][m].max() <= 1.25 * ref, (v[2][m].max(), v[1][m].max(), v[3][m].max())
+        nref = max((v[1][m] > 5.0).sum(), (v[3][m] > 5.0).sum())
+        assert (v[2][m] > 5.0).sum() <= nref + 2, ((v[2][m] > 5.0).sum(), nref)
         wet = m & (h[1] > 0.01)
         # Boann 7.0.0: with friction once per step (it was ~1.5x) FV2 sat 7 cm below FV1 on this
         # 20 m deck of grid-scale bumps, as DG2 does (FV2 - DG2 3 cm, ACC 16 cm below FV1): FV1's

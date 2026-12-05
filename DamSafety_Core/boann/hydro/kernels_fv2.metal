@@ -892,7 +892,8 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
         huL = 0.0f;
         hvL = 0.0f;
     } else if (stage != 0u) {
-        // semi-implicit Manning friction ONCE per step, on the blended U^{n+1} (Lie split: the
+        // implicit Manning friction ONCE per step (Boann 8.9.0: the exact pointwise solve of
+        // q = q* - dt g n^2 |q| q / h^(7/3), as kernels_fv.metal), on the blended U^{n+1} (Lie split: the
         // SSP-RK2 stages advance flux + bed source only). Applying it in the predictor as well
         // divided the corrector's U^n half and the friction already in U* again: a steady
         // momentum of (2 + a) / (3 + 2a) of the true one, i.e. friction x ~1.5 (n x ~1.22).
@@ -901,7 +902,8 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
         float vn = mf_vel(hvL, hL);
         float spd = sqrt(un * un + vn * vn);
         if (spd > 0.0f && hL > MF_HVEL) {
-            float cf = 1.0f + g * n2[i] * dt * spd / pow(hL, 4.0f / 3.0f);
+            float a = g * n2[i] * dt * spd / pow(hL, 4.0f / 3.0f);
+            float cf = 1.0f + 2.0f * a / (1.0f + sqrt(1.0f + 4.0f * a));   // = (1 + sqrt(1 + 4a)) / 2, no cancellation near 1
             huL /= cf;
             hvL /= cf;
         }

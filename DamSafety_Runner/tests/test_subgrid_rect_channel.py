@@ -92,7 +92,10 @@ def subgrid_channel_solvers_agree_on_steady_depth():
     d_n = _manning_normal_depth(w, n, S0, Q)
     print("  local inertial {:.4f} m, HLLC {:.4f} m, Manning normal {:.4f} m".format(d_acc, d_fv, d_n))
     # 2026-12-04: local inertial 0.4465 m = normal depth to 4 dp; HLLC 0.4371 m (2.1% low, its
-    # wave-speed flux on a coarse face)
+    # wave-speed flux on a coarse face). Boann 8.9.0: the exact implicit friction settles the HLLC at
+    # 0.4304 m (3.6% low). The old semi-implicit cf = 1 + a over-damped and had been hiding part of the
+    # sub-grid HLLC's own shallow bias (test_subgrid_hllc's analytic normal depth: +0.2% before, -1.1%
+    # now), so the 4% bands below have less headroom, not a looser scheme.
     assert abs(d_acc - d_n) / d_n < 0.005, (d_acc, d_n)
     assert abs(d_fv - d_n) / d_n < 0.04, (d_fv, d_n)
     assert abs(d_acc - d_fv) / d_acc < 0.04, (d_acc, d_fv)

@@ -26,7 +26,7 @@ HVEL = hv.HVEL
 
 # --- a faithful float64 port of the plain well-balanced HLLC engine (kernels_fv.metal) -----------
 # Same Audusse hydrostatic reconstruction, same mf_hllc flux and Einfeldt wave speeds, same Audusse
-# bed source and semi-implicit friction. Boundaries match subfv_hllc_ref: a FREE edge is a
+# bed source and implicit friction (cf = (1 + sqrt(1 + 4a)) / 2). Boundaries match subfv_hllc_ref: a FREE edge is a
 # transmissive outflow with a Manning normal-depth floor (flat cell -> Rh = h, so it reduces to
 # subfv_hllc_ref's _free_und on flat tables), and a wall is ideal reflective (zero mass flux, pure
 # pressure).
@@ -188,7 +188,8 @@ class _PlainHLLC:
         hn = np.where(neg, 0.0, hn); hun = np.where(neg, 0.0, hun); hvn = np.where(neg, 0.0, hvn)
         un = _vel(hun, hn); vn = _vel(hvn, hn)
         spd = np.sqrt(un * un + vn * vn)
-        cf = 1.0 + G * self.n2 * dt * spd / np.maximum(hn, HVEL) ** (4.0 / 3.0)
+        a = G * self.n2 * dt * spd / np.maximum(hn, HVEL) ** (4.0 / 3.0)
+        cf = 1.0 + 2.0 * a / (1.0 + np.sqrt(1.0 + 4.0 * a))   # implicit, as kernels_fv.metal (Boann 8.9.0)
         cf = np.where((spd > 0.0) & (hn > HVEL), cf, 1.0)
         self.h = hn
         self.hu = hun / cf

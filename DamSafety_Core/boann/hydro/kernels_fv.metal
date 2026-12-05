@@ -126,8 +126,9 @@ struct Params {
     uint advect;          // unused (the ACC engine's advection term, Boann 8.1.0; keeps the layout)
 };
 
-// Buffer layout for the FV scheme (its own order, 0..25; Params at 26). tseed and ton are the
-// dry-tile skip (see MF_TILE): one uint per tile of the whole grid.
+// Buffer layout for the FV scheme (its own order, 0..27; Params at 28). fxs / fys hold each face's
+// normal momentum flux + bed term for its + side cell (fxhu / fyhv hold the - side's; Boann 8.9.0).
+// tseed and ton are the dry-tile skip (see MF_TILE): one uint per tile of the whole grid.
 inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
 
 #define MF_ARGS_FV \
@@ -155,9 +156,11 @@ inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
     device float* fyh B(21), \
     device float* fyhu B(22), \
     device float* fyhv B(23), \
-    device uint* tseed B(24), \
-    device uint* ton B(25), \
-    constant Params& p B(26), \
+    device float* fxs B(24), \
+    device float* fys B(25), \
+    device uint* tseed B(26), \
+    device uint* ton B(27), \
+    constant Params& p B(28), \
     uint2 gid GID
 
 struct F3 { float h, mn, mt; };   // flux: mass, normal momentum, tangential momentum
@@ -167,6 +170,62 @@ struct F3 { float h, mn, mt; };   // flux: mass, normal momentum, tangential mom
 // velocity from a discharge, desingularised so a near-dry film stays bounded (no 0/0)
 inline float mf_vel(float hq, float hh) {
     return (hh > MF_HVEL) ? hq / hh : 0.0f;
+}
+
+inline float mf_mm(float a, float b) {          // minmod
+    return (a * b <= 0.0f) ? 0.0f : ((fabs(a) < fabs(b)) ? a : b);
+}
+
+// Face depths and bed terms of the surface reconstruction method (Boann 8.9.0; Xia, Liang, Ming
+// & Hou 2017, Water Resources Research 53:3730, as coded in their HiPIMS / SynxFlow GPU kernel).
+// Plain Audusse (2004) cuts the face depth to the water above max(zL, zR). Where a thin film runs
+// down a slope whose bed step per cell is taller than the film, that makes every face a small
+// dam break onto a dry bed and drops the slope force: sheet flow then sits at a depth set by the
+// depth alone (27 % too shallow on a 2 % plane, 70-80 % too deep at 30 %), and deep flow down a
+// slope runs ~2.5 % deep. SRM splits the bed step into the part a smooth slope explains (from each
+// cell's minmod bed slope, mL / mR = dx * slope along the face normal) and the unresolved
+// discontinuity (clip). Only the smooth part may raise a face depth (deta), and only toward the
+// lower surface, so a pond below a wet crest or a sharp embankment step still sees Audusse's wall:
+// no water climbs a step. A lake at rest has deta = 0 and dz* = 0 and takes the Audusse form
+// bit for bit. sL / sR are the face depths for the Riemann solver; bL / bR the bed terms added to
+// the - side (bL) and + side (bR) normal momentum flux.
+struct SRM { float sL, sR, bL, bR; };
+inline SRM mf_srm(float zL, float hL, float zR, float hR, float mL, float mR, float g) {
+    SRM o;
+    float etaL = zL + hL, etaR = zR + hR;
+    float zf = fmax(zL, zR);
+    float clip = (zR - 0.5f * mR) - (zL + 0.5f * mL);    // unresolved step (- side's view)
+    float dz = 0.5f * (mL + mR);                          // resolved part, = zR - zL - clip
+    float detaL = fmax(0.0f, fmin(dz, etaR - etaL));
+    float detaR = fmax(0.0f, fmin(-dz, etaL - etaR));
+    o.sL = fmax(0.0f, etaL + detaL - zf);
+    o.sR = fmax(0.0f, etaR + detaR - zf);
+    // dzs: the part of the face bed above this side's water that exerts no pressure on it. Next to
+    // a dry neighbour it is all of it (Audusse's wall); next to wet water only the unresolved jump.
+    // SynxFlow switches at a neighbour depth of 1e-10 m, which leaves a lake whose beach carries
+    // any film (rain, a receding flood) with a permanent false shoreline current (0.13-0.2 m/s in
+    // a 1-D check, Audusse 1e-5). Blending by the depth ratio w = min(1, h_neighbour / h) keeps
+    // sheet flow (similar depths, w ~ 1) exact and gives a deep lake against a thin beach film
+    // (w ~ 0) the dry form; the residual then decays with the draining film like Audusse's.
+    float wL = (hR < 1.0e-10f) ? 0.0f : ((hL > 0.0f) ? fmin(1.0f, hR / hL) : 1.0f);
+    float wR = (hL < 1.0e-10f) ? 0.0f : ((hR > 0.0f) ? fmin(1.0f, hL / hR) : 1.0f);
+    float dryL = fmax(0.0f, zf - etaL), dryR = fmax(0.0f, zf - etaR);
+    float dzsL = wL * fmax(0.0f, fmin(clip, zf - etaL)) + (1.0f - wL) * dryL;
+    float dzsR = wR * fmax(0.0f, fmin(-clip, zf - etaR)) + (1.0f - wR) * dryR;
+    float hg = 0.5f * g;
+    // Audusse's float form wherever the SRM term equals it: nothing raised and the face all above
+    // this side's water (dzs = 0), or a plain wall (s = 0 beside a dry neighbour, w = 0: then
+    // dzs = zf - eta and (s + h)(zf - dzs - z) = h^2 exactly, but not in float32 at a high bed,
+    // where the rounding drove a still puddle in a hollow on a hillside at ~1e-5 m/s^2). A lake at
+    // rest and every such face stay bit for bit as before. A film at or below MF_HVEL also keeps
+    // Audusse's (~0) term: it carries no velocity, so friction never acts on it, and the SRM slope
+    // force would pile up momentum there step after step and release it as a speed spike when the
+    // cell rewets (1-D film of 5e-7 m on a 10 % slope: hu/h ~1600 m/s after 1000 s).
+    bool audL = hL <= MF_HVEL || (detaL == 0.0f && dzsL == 0.0f) || (o.sL == 0.0f && wL == 0.0f);
+    bool audR = hR <= MF_HVEL || (detaR == 0.0f && dzsR == 0.0f) || (o.sR == 0.0f && wR == 0.0f);
+    o.bL = audL ? hg * (hL * hL - o.sL * o.sL) : hg * (o.sL + hL) * (zf - dzsL - zL);
+    o.bR = audR ? hg * (hR * hR - o.sR * o.sR) : hg * (o.sR + hR) * (zf - dzsR - zR);
+    return o;
 }
 
 // HLLC flux across a face, in the face-normal frame: the + side moves in +normal. hn is the
@@ -522,18 +581,23 @@ kernel void k_faces_fv(MF_ARGS_FV) {
         uint f = r * (nx + 1u) + c;
         F3 fl;
         fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
+        float bxL = 0.0f, bxR = 0.0f;        // bed terms (interior faces only; 0 at walls and edges)
         if (c > 0u && c < nx) {       // interior face between l and rr
             uint l = r * nx + c - 1u;
             uint rr = l + 1u;
             if (ok[l] != 0 && ok[rr] != 0) {
-                float zf = fmax(z[l], z[rr]);
-                float hLs = fmax(0.0f, z[l] + h[l] - zf);
-                float hRs = fmax(0.0f, z[rr] + h[rr] - zf);
+                float zl = z[l], zr = z[rr];
+                // each cell's minmod bed slope along x (0 next to the edge or NoData)
+                float mL = (c >= 2u && ok[l - 1u] != 0) ? mf_mm(zl - z[l - 1u], zr - zl) : 0.0f;
+                float mR = (c + 1u < nx && ok[rr + 1u] != 0) ? mf_mm(zr - zl, z[rr + 1u] - zr) : 0.0f;
+                SRM s = mf_srm(zl, h[l], zr, h[rr], mL, mR, g);
                 float uL = mf_vel(hu[l], h[l]);
                 float vL = mf_vel(hv[l], h[l]);
                 float uR = mf_vel(hu[rr], h[rr]);
                 float vR = mf_vel(hv[rr], h[rr]);
-                fl = mf_hllc(hLs, uL, vL, hRs, uR, vR, g);
+                fl = mf_hllc(s.sL, uL, vL, s.sR, uR, vR, g);
+                bxL = s.bL;
+                bxR = s.bR;
             } else if (ok[l] != 0 && h[l] > MF_HVEL) {  // NoData on the right: a wall, as at the domain edge
                 float wn = mf_vel(hu[l], h[l]);
                 float wt = mf_vel(hv[l], h[l]);
@@ -557,7 +621,8 @@ kernel void k_faces_fv(MF_ARGS_FV) {
             }
         }
         fxh[f] = fl.h;
-        fxhu[f] = fl.mn;             // normal = x-momentum
+        fxhu[f] = fl.mn + bxL;       // normal = x-momentum, as the - side (left) cell sees it
+        fxs[f] = fl.mn + bxR;        // ... and as the + side (right) cell sees it
         fxhv[f] = fl.mt;             // tangential = y-momentum
     }
 
@@ -565,19 +630,24 @@ kernel void k_faces_fv(MF_ARGS_FV) {
         uint f = r * nx + c;
         F3 fl;
         fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
+        float byU = 0.0f, byD = 0.0f;        // bed terms (interior faces only; 0 at walls and edges)
         if (r > 0u && r < ny) {
             uint u = (r - 1u) * nx + c;
             uint d = u + nx;
             if (ok[u] != 0 && ok[d] != 0) {
-                float zf = fmax(z[u], z[d]);
-                float hUs = fmax(0.0f, z[u] + h[u] - zf);
-                float hDs = fmax(0.0f, z[d] + h[d] - zf);
+                float zu = z[u], zd = z[d];
+                // each cell's minmod bed slope along +y (south; 0 next to the edge or NoData)
+                float mU = (r >= 2u && ok[u - nx] != 0) ? mf_mm(zu - z[u - nx], zd - zu) : 0.0f;
+                float mD = (r + 1u < ny && ok[d + nx] != 0) ? mf_mm(zd - zu, z[d + nx] - zd) : 0.0f;
+                SRM s = mf_srm(zu, h[u], zd, h[d], mU, mD, g);
                 // normal velocity is +y (toward larger row index = south); tangential is +x
                 float nU = mf_vel(hv[u], h[u]);
                 float tU = mf_vel(hu[u], h[u]);
                 float nD = mf_vel(hv[d], h[d]);
                 float tD = mf_vel(hu[d], h[d]);
-                fl = mf_hllc(hUs, nU, tU, hDs, nD, tD, g);
+                fl = mf_hllc(s.sL, nU, tU, s.sR, nD, tD, g);
+                byU = s.bL;
+                byD = s.bR;
             } else if (ok[u] != 0 && h[u] > MF_HVEL) {  // NoData on the south: a wall, as at the domain edge
                 float wn = mf_vel(hv[u], h[u]);
                 float wt = mf_vel(hu[u], h[u]);
@@ -602,7 +672,8 @@ kernel void k_faces_fv(MF_ARGS_FV) {
         }
         fyh[f] = fl.h;
         fyhu[f] = fl.mt;             // tangential = x-momentum
-        fyhv[f] = fl.mn;             // normal = y-momentum
+        fyhv[f] = fl.mn + byU;       // normal = y-momentum, as the - side (north) cell sees it
+        fys[f] = fl.mn + byD;        // ... and as the + side (south) cell sees it
     }
 
     float tot = simd_sum(outflow);
@@ -643,28 +714,13 @@ kernel void k_cont_fv(MF_ARGS_FV) {
     float g = p.g;
 
     float h0 = h[i];
-    float etaI = z[i] + h0;
-    // Audusse bed source: reconstructed depths at the cell's own four faces
-    float zxR = fmax(z[i], (c + 1u < nx) ? z[i + 1u] : z[i]);
-    float zxL = fmax((c > 0u) ? z[i - 1u] : z[i], z[i]);
-    float zyD = fmax(z[i], (r + 1u < ny) ? z[i + nx] : z[i]);
-    float zyU = fmax((r > 0u) ? z[i - nx] : z[i], z[i]);
-    float hxR = fmax(0.0f, etaI - zxR);
-    float hxL = fmax(0.0f, etaI - zxL);
-    float hyD = fmax(0.0f, etaI - zyD);
-    float hyU = fmax(0.0f, etaI - zyU);
-    float half_g = 0.5f * g;
-    float SxR = half_g * (h0 * h0 - hxR * hxR);   // added to the right x-face normal momentum
-    float SxL = half_g * (h0 * h0 - hxL * hxL);   // added to the left  x-face normal momentum
-    float SyD = half_g * (h0 * h0 - hyD * hyD);
-    float SyU = half_g * (h0 * h0 - hyU * hyU);
-
+    // the bed source is already in the normal momentum fluxes, per side (k_faces_fv, mf_srm): the
+    // cell is the - side of its right / south face (fxhu, fyhv) and the + side of its left / north
+    // face (fxs, fys)
     float invdx = dt / dx;
     float dh  = -invdx * ((fxh[fx + 1u] - fxh[fx]) + (fyh[i + nx] - fyh[i]));
-    float dhu = -invdx * (((fxhu[fx + 1u] + SxR) - (fxhu[fx] + SxL))
-                          + (fyhu[i + nx] - fyhu[i]));
-    float dhv = -invdx * ((fxhv[fx + 1u] - fxhv[fx])
-                          + ((fyhv[i + nx] + SyD) - (fyhv[i] + SyU)));
+    float dhu = -invdx * ((fxhu[fx + 1u] - fxs[fx]) + (fyhu[i + nx] - fyhu[i]));
+    float dhv = -invdx * ((fxhv[fx + 1u] - fxhv[fx]) + (fyhv[i + nx] - fys[i]));
 
     hn = h0 + dh + src[i] * dt / (dx * dx) + sf[S_RAIN] * dt;
     float hun = hu[i] + dhu;
@@ -676,13 +732,19 @@ kernel void k_cont_fv(MF_ARGS_FV) {
         hun = 0.0f;
         hvn = 0.0f;
     } else {
-        // semi-implicit Manning friction on the updated momentum (unconditionally stable); the
-        // momentum is kept down to a desingularisation floor so the wet/dry front is not stalled
+        // implicit Manning friction on the updated momentum (Boann 8.9.0): q solves
+        // q = q* - dt g n^2 |q| q / h^(7/3) exactly, i.e. q = q* / cf with cf = (1 + sqrt(1 + 4a)) / 2,
+        // a = g n^2 dt |u*| / h^(4/3). The old semi-implicit cf = 1 + a took the friction speed from
+        // the predicted momentum q*, which over-damps whenever a is not small (thin films, long
+        // steps): at steady state the friction came out 1 / (1 - a u / u*) times too strong.
+        // Unconditionally stable as before. The momentum is kept down to a desingularisation floor
+        // so the wet/dry front is not stalled
         float un = mf_vel(hun, hn);
         float vn = mf_vel(hvn, hn);
         float spd = sqrt(un * un + vn * vn);
         if (spd > 0.0f && hn > MF_HVEL) {
-            float cf = 1.0f + g * n2[i] * dt * spd / pow(hn, 4.0f / 3.0f);
+            float a = g * n2[i] * dt * spd / pow(hn, 4.0f / 3.0f);
+            float cf = 1.0f + 2.0f * a / (1.0f + sqrt(1.0f + 4.0f * a));   // = (1 + sqrt(1 + 4a)) / 2, no cancellation near 1
             hun /= cf;
             hvn /= cf;
         }

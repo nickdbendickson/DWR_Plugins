@@ -7,11 +7,12 @@
 #include "kernels_fv.metal"
 
 // the kernel is a template argument, so the compiler inlines it into the loop.
-// tseed / ton (uint) are the dry-tile skip, buffers 24 and 25; Params is bound at 26.
+// fxs / fys (the thin-film face bed terms, Boann 9.0.0) are buffers 24 and 25; tseed / ton (uint)
+// are the dry-tile skip, buffers 26 and 27; Params is bound at 28.
 template <void (*K)(const float*, const float*, float*, float*, float*, float*, float*, float*,
                     float*, float*, const uchar*, const uint*, const uint*, const uint*,
                     const float*, const float*, uint*, uint*, float*, float*, float*, float*,
-                    float*, float*, uint*, uint*, const Params&, uint2)>
+                    float*, float*, float*, float*, uint*, uint*, const Params&, uint2)>
 static void mf_dispatch(void** b, const Params& p, uint w, uint hgt) {
     MF_PAR_FOR
     for (uint y = 0; y < hgt; ++y) {
@@ -22,7 +23,8 @@ static void mf_dispatch(void** b, const Params& p, uint w, uint hgt) {
               (float*)b[9], (const uchar*)b[10], (const uint*)b[11], (const uint*)b[12],
               (const uint*)b[13], (const float*)b[14], (const float*)b[15], (uint*)b[16],
               (uint*)b[17], (float*)b[18], (float*)b[19], (float*)b[20], (float*)b[21],
-              (float*)b[22], (float*)b[23], (uint*)b[24], (uint*)b[25], p, g);
+              (float*)b[22], (float*)b[23], (float*)b[24], (float*)b[25], (uint*)b[26],
+              (uint*)b[27], p, g);
         }
     }
 }
@@ -46,11 +48,11 @@ int mf_run_batch(void** b, const Params* pp, int nsteps) {
 }
 
 // mf_run_batch with the GPU's dry-tile skip (kernels_fv.metal MF_TILE). The host sets st[S_TILES].
-// ton is buffer 25. Returns the window cells the marked tiles held, summed over the steps.
+// ton is buffer 27. Returns the window cells the marked tiles held, summed over the steps.
 long long mf_run_batch_tiles(void** b, const Params* pp, int nsteps, int chunk) {
     const Params& p = *pp;
     const uint ntx = (p.wc + MF_TILE - 1u) / MF_TILE, nty = (p.wr + MF_TILE - 1u) / MF_TILE;
-    const uint* ton = (const uint*)b[25];
+    const uint* ton = (const uint*)b[27];
     long long run = 0;
     size_t cells = (size_t)p.wr * p.wc;
     if (chunk < 1) chunk = nsteps > 0 ? nsteps : 1;

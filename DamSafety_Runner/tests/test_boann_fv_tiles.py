@@ -30,7 +30,7 @@ _LAYOUT = {"fv": mfb.fv_buffer_layout, "fv2": mfb.fv2_buffer_layout,
            "dg2": mfb.dg2_buffer_layout}
 _KERNEL = {"fv": mfb.FV_KERNEL_SOURCE, "fv2": mfb.FV2_KERNEL_SOURCE,
            "dg2": mfb.DG2_KERNEL_SOURCE}
-_TON = {"fv": 25, "fv2": 29, "dg2": 28}          # buffer index of ton (ACC is 24)
+_TON = {"fv": 27, "fv2": 29, "dg2": 28}          # buffer index of ton (ACC is 24)
 ENVS = ("DAMSAFETY_MF_SKIP", "DAMSAFETY_MF_CPU_TILES", "DAMSAFETY_MF_TILES")
 STATS = ("steps", "batches", "injected_m3", "outflow_m3", "final_volume_m3", "clipped_m3",
          "mass_error_m3", "rain_m3")

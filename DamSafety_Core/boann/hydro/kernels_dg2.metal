@@ -207,15 +207,17 @@ inline float mf_minmod3(float a, float b, float c) {
     return mf_minmod(a, mf_minmod(b, c));
 }
 
-// one semi-implicit Manning retardation of the discharge q (tangential discharge qt) at depth h
-// over dt: q / (1 + g n^2 dt |u| / h^(4/3)), 0 velocity at or below MF_HVEL (the FV form, so a
-// uniform cell gives exactly what the element average gets).
+// one implicit Manning retardation of the discharge q (tangential discharge qt) at depth h over dt
+// (Boann 8.9.0): q / cf, cf = (1 + sqrt(1 + 4a)) / 2, a = g n^2 dt |u| / h^(4/3), the exact solve of
+// q = q* - dt g n^2 |q| q / h^(7/3) (was 1 + a, which over-damps thin films); 0 velocity at or
+// below MF_HVEL (the FV form, so a uniform cell gives exactly what the element average gets).
 // gauss = true at a Gauss point: a point whose clamped depth is at or below MF_HVEL carries no
 // discharge (as the depth clip), so a thin front edge keeps no unretarded discharge slope.
 inline float mf_fric_q(float q, float qt, float h, float n2, float dt, float g, bool gauss) {
     if (h <= MF_HVEL) { return gauss ? 0.0f : q; }
     float spd = sqrt(q * q + qt * qt) / h;
-    return q / (1.0f + g * n2 * dt * spd / pow(h, 4.0f / 3.0f));
+    float a = g * n2 * dt * spd / pow(h, 4.0f / 3.0f);
+    return q / (1.0f + 2.0f * a / (1.0f + sqrt(1.0f + 4.0f * a)));   // cf = (1 + sqrt(1 + 4a)) / 2, no cancellation near 1
 }
 
 // HLLC flux across a face, in the face-normal frame (identical to kernels_fv2.metal / kernels_fv.metal).
@@ -878,7 +880,7 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
         nhx = 0.0f; nhux = 0.0f; nhvx = 0.0f;
         nhy = 0.0f; nhuy = 0.0f; nhvy = 0.0f;
     } else if (stage != 0u) {
-        // semi-implicit Manning friction ONCE per step (stage 1, on the blended U^{n+1}), applied
+        // implicit Manning friction (mf_fric_q) ONCE per step (stage 1, on the blended U^{n+1}), applied
         // piecewise-planar (Shaw et al. 2021, Eq. 12a-c): the average from the
         // element-centre state, each discharge slope from the retarded discharges at its two
         // Gauss points (w0 -/+ w1).  Before: both stages, average only, slopes never retarded.
