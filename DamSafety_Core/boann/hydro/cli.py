@@ -204,9 +204,11 @@ def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, qu
     was = os.environ.get(backends.PROFILE_ENV)
     if profile:
         os.environ[backends.PROFILE_ENV] = "1"
+    outputs.ACTIVE = outputs.products_wanted(deckio_par(par_path), products)
     try:
         stats = mod.run_par(par_path, **kw)
     finally:
+        outputs.ACTIVE = None
         if profile:
             if was is None:
                 os.environ.pop(backends.PROFILE_ENV, None)

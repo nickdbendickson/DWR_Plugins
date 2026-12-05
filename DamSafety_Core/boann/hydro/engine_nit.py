@@ -48,6 +48,7 @@ from . import nit_ref as nref
 from . import nit_terrain as nterr
 from . import nit_backend as nb
 from . import backends as be
+from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
 VERSION = "1.0.0"
@@ -449,6 +450,7 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", prec
         if log:
             log(msg)
     d = Deck(par_path)
+    d.boann_par_path = os.path.abspath(par_path)        # for tracker.py's case keys
     for n_ in d.notes:
         say(n_)
     try:
@@ -514,6 +516,24 @@ def _run(d, bk, progress, cancel, say):
         mass_f.flush()
         last.update(t=tt, vin=tot["vin"], vout=tot["vout"], vrain=tot["vrain"], err=err)
 
+    trk = None
+    if getattr(d, "boann_par_path", None):
+        trk = tracker.for_run(d.boann_par_path, d.nyf, d.nxf, xll, yll, dxf,
+                              m.dem[:d.nyf, :d.nxf], d.valid, sim, saveint)
+
+    def track(tt):
+        # depth on the fine grid; velocity = the coarse cell's face discharges over its mean
+        # depth (volume / cell area), spread over its fine cells
+        hc = a["V"].reshape(nyc, nxc).astype(np.float64) / (dxc * dxc)
+        qx = a["qx"].reshape(nyc, nxc + 1).astype(np.float64)
+        qy = a["qy"].reshape(nyc + 1, nxc).astype(np.float64)
+        uc, vc = tracker.cell_velocity(qx, qy, hc)
+        upf = lambda x: np.repeat(np.repeat(x, r, axis=0), r, axis=1)[:d.nyf, :d.nxf]  # noqa
+        trk.sample(tt, m.fine_depth(m.eta()), upf(uc), upf(vc), faces=(qx, qy))
+
+    if trk is not None:
+        trk.set_face_grid(nyc, nxc, dxc)
+        track(0.0)
     snap_k = 0
     next_snap = 0.0 if 0.0 < saveint <= sim else None
     next_mass = massint
@@ -562,6 +582,8 @@ def _run(d, bk, progress, cancel, say):
                     dis_f.write(gauge_row(t))
                 while next_mass <= t + 1e-6:
                     next_mass += massint
+            if trk is not None and trk.due(t):
+                track(t)
             now = time.time()
             if progress and now - last_prog > 2.0:
                 progress(t, sim)
@@ -633,6 +655,8 @@ def _run(d, bk, progress, cancel, say):
              "auto_crests": m.records.get("auto_crests", "off"),
              "sinuosity": m.records.get("sinuosity", "off"), "notes": d.notes}
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
+    if trk is not None:
+        stats.update(trk.finish(root))
     say("Boann NIT ({}, {}): r = {}, {} coarse cells ({}x fewer), {} steps, {:.2f} h in {:.1f} min; "
         "volume error {:.3g} m3 of {:.4g} m3 in.".format(
             bk.kind, bk.device, r, nyc * nxc, r * r, st["steps"], t / 3600.0, wall / 60.0,

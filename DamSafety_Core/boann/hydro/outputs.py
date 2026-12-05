@@ -29,7 +29,12 @@ import zlib
 import numpy as np
 
 NODATA = -9999.0
+DRY = 0.001          # m: a cell holds water above this depth
 TILE = 256
+
+# the products `boann run` asked for, while it runs (None otherwise): the engines' samplers
+# (tracker.py) only run when this is set, so a run from a plugin does no extra work
+ACTIVE = None
 
 # what each engine result grid becomes: (extension, product name, units, description)
 GRIDS = (
@@ -911,6 +916,10 @@ def post_run(par_path, stats, solver=None, products=None, command=None, started=
         },
         "warnings": manifest_warnings(stats, mass_pct, crs),
     }
+    if stats.get("samples"):
+        run["sampling"] = {"sampleint_s": stats.get("sample_interval_s"),
+                           "samples": stats.get("samples"),
+                           "largest_gap_s": stats.get("sample_gap_max_s")}
     if os.path.isfile(root + ".mass"):
         m = read_mass(root + ".mass")
         if len(m):
