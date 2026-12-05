@@ -17,6 +17,8 @@ def boann_fast_is_the_default_and_the_index_order_is_unchanged():
     assert algs.FLOOD_ENGINES == ("lisflood", "gpu", "gpu-fv", "gpu-fv2", "gpu-dg2",
                                   "gpu-sgc", "gpu-subfv", "auto", "gpu-subli")
     assert algs.FLOOD_ENGINES[1] == "gpu"
+    # 3.131.0: index 5 (gpu-sgc) is retired but keeps its slot; choosing it stops with a pointer
+    assert algs.FLOOD_ENGINES_TEXT[5].startswith("Retired:")
     assert algs.FLOOD_ENGINES_TEXT[1].startswith("Boann, fast")
     a = algs.RunDamAlgorithm()
     a.initAlgorithm()

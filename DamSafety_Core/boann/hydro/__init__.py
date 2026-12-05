@@ -6,8 +6,7 @@ kernels for the Apple GPU, with a CPU build of the same kernels. See README.md.
 
 Boann has its own version (version.BOANN_VERSION, recorded in the Runner's run manifest) and a
 standalone command line that needs no QGIS: `python boann.py run DECK.par --solver fv2` (cli.py).
-Nothing in this folder imports from outside it; what a host plugin lends (the Runner's channel
-builder for engine_sgc) comes in through host.py.
+Nothing in this folder imports from outside it; what a host plugin lends comes in through host.py.
 
 This is the one copy (DamSafety_Core/boann/hydro since Core 1.7.0; it was the Runner's
 core/metalflood). The Runner's and Screening's core/metalflood are shims onto it
@@ -18,7 +17,6 @@ from .engine import NAME, VERSION, EngineError, Cancelled, run_par  # noqa: F401
 from .engine_fv import NAME as FV_NAME, VERSION as FV_VERSION, run_par as run_par_fv  # noqa: F401
 from .engine_fv2 import NAME as FV2_NAME, VERSION as FV2_VERSION, run_par as run_par_fv2  # noqa: F401,E501
 from .engine_dg2 import NAME as DG2_NAME, VERSION as DG2_VERSION, run_par as run_par_dg2  # noqa: F401,E501
-from .engine_sgc import NAME as SGC_NAME, VERSION as SGC_VERSION, run_par as run_par_sgc  # noqa: F401,E501
 from .backends import BackendError, metal_available, find_compiler, prebuilt_available  # noqa: F401
 
 

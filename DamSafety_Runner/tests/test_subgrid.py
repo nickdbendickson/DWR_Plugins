@@ -1,10 +1,10 @@
 """Validation of the sub-grid finite-volume tables + CPU reference (RESEARCH).
 
 Two decisive reductions, plus well-balancing and mass conservation:
-  - a FLAT fine DEM -> the sub-grid solver is identical to the plain ACC path (here: sgc_ref with no
-    channel), step for step, to ~float64 precision;
+  - a FLAT fine DEM -> the sub-grid solver is identical to the plain flat-cell local-inertial step
+    (Bates et al. 2010, theta 1, written out below in float64), step for step, to ~float64 precision;
   - a rectangular channel -> the steady in-channel depth is the analytic Manning normal depth, and
-    the below-bank storage matches the SGC closed form;
+    the below-bank storage matches the rectangular closed form;
   - a lake at rest stays at rest (v = 0, no drift);
   - a closed basin conserves volume.
 Run standalone:  PYTHONPATH=. python3 DamSafety_Runner/tests/test_subgrid.py
@@ -14,7 +14,6 @@ import numpy as np
 from nd_breach_runner.tests.registry import test
 from nd_breach_runner.core.metalflood import subgrid as sg
 from nd_breach_runner.core.metalflood import subfv_ref as sv
-from nd_breach_runner.core.metalflood import sgc_ref as sgc
 
 
 def _flat_tables(ny, nx, dx, r, z0, n):
@@ -39,20 +38,72 @@ def subgrid_tables_reduce_to_flat_cell():
     assert abs(K[0] - dx * 1.7 ** (5.0 / 3.0) / n) < 1e-6, K[0]
 
 
+class _FlatLocalInertial:
+    """Plain flat-cell local inertial (Bates, Horritt and Fewtrell 2010, theta 1), float64: per-face
+    discharge Q (m3/s), flow depth = higher surface - bed, semi-implicit Manning friction with
+    K = dx h^(5/3) / n, a FREE east edge driven by the surface slope to the inner neighbour, and a
+    donor-cell limiter so no cell sends more than it holds. (Boann 8.8.0: this replaces the retired
+    sub-grid-channel reference, which with no channel was the same step.)"""
+
+    def __init__(self, ny, nx, dx, z0, n):
+        self.ny, self.nx, self.dx, self.z0, self.n = ny, nx, dx, float(z0), float(n)
+        self.h = np.zeros((ny, nx))
+        self.qx = np.zeros((ny, nx + 1))
+        self.qy = np.zeros((ny + 1, nx))
+
+    def _q(self, hl, hr, q_old, dt):
+        g, dx = sg.G, self.dx
+        hf = np.maximum(hl, hr)                     # flat bed: max surface - bed
+        A = dx * hf
+        K = dx * hf ** (5.0 / 3.0) / self.n
+        S = (hr - hl) / dx
+        A_ = np.maximum(A, 1e-12)
+        K2 = np.maximum(K * K, 1e-18)
+        q = (q_old - g * A_ * dt * S) / (1.0 + g * A_ * dt * np.abs(q_old) / K2)
+        return np.where(A > 1e-9, q, 0.0)
+
+    def step(self, dt, src):
+        g, dx, h = sg.G, self.dx, self.h
+        ny, nx = self.ny, self.nx
+        qx = np.zeros((ny, nx + 1))
+        qy = np.zeros((ny + 1, nx))
+        qx[:, 1:nx] = self._q(h[:, :-1], h[:, 1:], self.qx[:, 1:nx], dt)
+        qy[1:ny, :] = self._q(h[:-1, :], h[1:, :], self.qy[1:ny, :], dt)
+        he = h[:, -1]                               # FREE east edge
+        A = dx * he
+        K = dx * he ** (5.0 / 3.0) / self.n
+        A_ = np.maximum(A, 1e-12)
+        K2 = np.maximum(K * K, 1e-18)
+        q_old = self.qx[:, nx]
+        qe = (np.abs(q_old) + g * A_ * dt * np.abs(he - h[:, -2]) / dx) / \
+            (1.0 + g * A_ * dt * np.abs(q_old) / K2)
+        qx[:, nx] = np.where(A > 1e-9, qe, 0.0)
+        V = h * dx * dx
+        out = (np.maximum(qx[:, 1:], 0.0) + np.maximum(-qx[:, :-1], 0.0)
+               + np.maximum(qy[1:, :], 0.0) + np.maximum(-qy[:-1, :], 0.0)) * dt
+        avail = V + np.maximum(src, 0.0) * dt
+        scl = np.minimum(np.where(out > avail, avail / np.maximum(out, 1e-30), 1.0), 1.0)
+        qx[:, 1:nx] *= np.where(qx[:, 1:nx] > 0, scl[:, :nx - 1], scl[:, 1:nx])
+        qx[:, nx] *= np.where(qx[:, nx] > 0, scl[:, nx - 1], 1.0)
+        qy[1:ny, :] *= np.where(qy[1:ny, :] > 0, scl[:ny - 1, :], scl[1:ny, :])
+        V = V + dt * (qx[:, :-1] - qx[:, 1:] + qy[:-1, :] - qy[1:, :]) + src * dt
+        self.h = V / (dx * dx)
+        self.qx, self.qy = qx, qy
+
+
 @test
 def subgrid_reduces_to_plain_acc():
-    """A flat sub-grid run equals sgc_ref with no channel (plain ACC), step for step."""
+    """A flat sub-grid run equals the plain flat-cell local-inertial step, step for step."""
     ny, nx, dx, r, z0, n = 4, 12, 10.0, 4, 20.0, 0.04
     t = _flat_tables(ny, nx, dx, r, z0, n)
     fv = sv.SubFVRef(t, free_mask=sv.FREE_E)
-    ref = sgc.SGCRef(np.full((ny, nx), z0), np.zeros((ny, nx)), np.zeros((ny, nx)), n, n, dx,
-                     free_mask=sgc.FREE_E)
+    ref = _FlatLocalInertial(ny, nx, dx, z0, n)
     # a water step (dam-break on flat ground), same state in both
     h0 = np.zeros((ny, nx))
     h0[:, :nx // 2] = 3.0
     h0[:, nx // 2:] = 0.5
     fv.set_eta(z0 + h0)
-    ref.set_h(h0.copy())
+    ref.h = h0.copy()
     src = np.zeros((ny, nx))
     src[1:3, 1] = 2.0
     worst = 0.0

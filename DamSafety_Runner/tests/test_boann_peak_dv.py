@@ -31,12 +31,12 @@ from nd_breach_runner.tests.synthetic import npy_writer
 
 
 OLD_EXTS = ("max", "maxVc", "inittm", "maxtm", "mxe", "mass")
-SOLVERS = ("acc", "sgc", "fv", "fv2", "dg2", "subfv", "subli")
+SOLVERS = ("acc", "fv", "fv2", "dg2", "subfv", "subli")
 # Result files a Boann release MEANT to move, so they are not held byte-identical to origin/main
 # while the change is on its branch (once it is on main the two trees agree again and this set
 # changes nothing). Boann 8.0.0: the ACC family runs at CFL 0.6 when the deck names none (every
-# ACC, SGC and sub-grid local-inertial file moves).
-MOVED = {"acc": set(OLD_EXTS), "sgc": set(OLD_EXTS), "subli": set(OLD_EXTS)}
+# ACC and sub-grid local-inertial file moves; Boann 8.8.0 retired SGC).
+MOVED = {"acc": set(OLD_EXTS), "subli": set(OLD_EXTS)}
 # 3-decimal ASCII (deckio._write_asc): dv <= h*v plus half a count in each factor, plus one count
 ROUND = 0.0005
 
@@ -68,8 +68,8 @@ def _env(**kv):
 
 
 def _small_deck(folder):
-    # hole=False: a NoData hole makes the SGC solver rebuild channels, and that fill asks for
-    # scipy when a cell is NoData. The Apple GPU job installs numpy only.
+    # hole=False: kept from when the (now retired) SGC solver rebuilt channels around a NoData
+    # hole, a fill that needs scipy; the Apple GPU job installs numpy only.
     return valley_deck(folder, ny=18, nx=28, dx=20.0, sim_s=400.0, peak_cms=120.0,
                        hole=False, pond=True, nfile=False, gauge=False)
 
@@ -137,7 +137,7 @@ root, dest = sys.argv[1], sys.argv[2]
 sys.path.insert(0, root)
 from nd_breach_runner.core.metalflood import cli
 from nd_breach_runner.core.metalflood.cases import valley_deck
-solvers = ("acc", "sgc", "fv", "fv2", "dg2", "subfv", "subli")
+solvers = ("acc", "fv", "fv2", "dg2", "subfv", "subli")
 for solver in solvers:
     folder = os.path.join(dest, solver)
     par = valley_deck(folder, ny=18, nx=28, dx=20.0, sim_s=400.0, peak_cms=120.0,

@@ -57,7 +57,7 @@ float atomics are used, so the paravirtual GPU of a macOS virtual machine works 
 **As a program of its own (Runner 3.62.0, Boann 1.0.0)** - no QGIS, only Python 3 and numpy:
 
 ```
-python3 boann.py run DECK.par [--solver acc|sgc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu]
+python3 boann.py run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu]
                               [--no-limiter] [--progress] [--quiet] [--stats-json stats.json]
                               [--profile]
 python3 boann.py check        # the device a run would use here
@@ -66,9 +66,8 @@ python3 boann.py version      # Boann's version (version.py) and each solver's
 ```
 
 `boann.py` loads this folder as a package named `boann`; nothing here imports from outside it
-(`cli.py`, `tests/test_boann_cli.py`), except that the `sgc` solver builds channels from the DEM
-with the host plugin's `core/sgc` when it is there. Standalone it needs the deck's SGC channel
-files and refuses without them. Boann's version is recorded in the Runner's `run_manifest.json`
+(`cli.py`, `tests/test_boann_cli.py`). The sub-grid-channel solver (`sgc`) was retired in Boann
+8.8.0; `--solver sgc` now stops with a pointer to the sub-grid local-inertial solver. Boann's version is recorded in the Runner's `run_manifest.json`
 as `software.boann`.
 
 From inside a plugin (and the older ACC-only form):
@@ -189,7 +188,7 @@ cell's bed, normal velocity from the outgoing Riemann invariant (`u_g = u + 2(sq
 sqrt(g h_g))` in the outward direction; supercritical outflow copies the cell; a dry ghost or a
 dry edge cell is at rest), and the same HLLC flux as an interior face lets water in or out. Water in through the edge is booked as inflow (`Qin`, injected volume),
 water out as edge outflow, so the mass balance closes. A point water level (`P x y HFIX`) is
-refused, and the sub-grid engines (SGC, sub-grid FV, sub-grid local inertial) refuse a deck with a
+refused, and the sub-grid engines (sub-grid FV, sub-grid local inertial) refuse a deck with a
 water level rather than run the edge as a wall. EA 2D benchmark Test 1 (a water level on the west
 edge filling a disconnected pond) runs with it. No buffer was added: the faces ride in
 `s_cell` / `s_series` after the point sources and each step's levels in `src` past its cells, so a

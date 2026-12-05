@@ -2,12 +2,11 @@
 
 A local-inertial (ACC-family) shallow-water solver whose cell storage and face conveyance come from
 the sub-grid stage tables of subgrid.py instead of a flat cell. It is the float64 oracle a Metal/CPU
-kernel will mirror, exactly as sgc_ref.py is for the sub-grid-channel engine - and it is built on the
-same local-inertial base as sgc_ref so the two reductions are provable to machine precision:
+kernel will mirror, and its two reductions are provable to machine precision:
 
   - FLAT sub-cells  -> identical to the plain ACC engine (no channels);
-  - a rectangular channel -> the SGC storage/area below bank, and the analytic Manning normal depth
-    at steady state.
+  - a rectangular channel -> the closed-form storage/area below bank, and the analytic Manning
+    normal depth at steady state.
 
 The HLLC finite-volume flux the spec names reads these SAME curves and is the next increment; the
 sub-grid tables (the novel part) are scheme-independent, so validating them on the proven local-
@@ -39,7 +38,7 @@ def _face_q(eta_l, eta_r, zf, nf2, q_old, dx, dt, wsub):
 
 def _free_q(eta_c, eta_in, zf, nf2, q_old, dx, dt, wsub):
     """FREE-edge outflow MAGNITUDE (>= 0): the edge cell drained by the surface slope to its
-    inner neighbour (mirrors sgc_ref._free_mag)."""
+    inner neighbour."""
     A, W, K = sg.face_hydraulics(eta_c, zf, nf2, wsub)
     slope = np.abs(eta_c - eta_in) / dx
     A_ = np.maximum(A, 1e-12)

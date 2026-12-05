@@ -264,14 +264,14 @@ def boann_water_level_skips_give_the_same_answer():
 
 @test
 def boann_water_level_subgrid_engines_refuse_it():
-    """The sub-grid engines (SGC, sub-grid FV, sub-grid local inertial) have no water-level
+    """The sub-grid engines (sub-grid FV, sub-grid local inertial) have no water-level
     boundary yet: they stop with a message rather than run the edge as a closed wall."""
-    from nd_breach_runner.core.metalflood import engine_sgc, engine_subfv, engine_subli
+    from nd_breach_runner.core.metalflood import engine_subfv, engine_subli
     d = tempfile.mkdtemp()
     try:
         z = np.zeros((8, 12))
         par = _deck(d, z, "W -1e9 1e9 HFIX 0.5\n", extra=("subgrid 2",))
-        for run in (engine_sgc.run_par, engine_subfv.run_par, engine_subli.run_par):
+        for run in (engine_subfv.run_par, engine_subli.run_par):
             try:
                 run(par, backend="cpu")
                 raise AssertionError("a sub-grid engine ran a deck with a water level")

@@ -2,14 +2,14 @@
 
 - boann_folder_imports_nothing_from_outside: every .py in Boann's engine folder (DamSafety_Core/
   boann/hydro since Runner 3.101.1; core/metalflood is the shim onto it) imports only the standard
-  library, numpy and its own folder, with no exception (engine_sgc's channel builder comes in
-  through hydro/host.py since 3.97.1, not by reaching up into the Runner).
+  library, numpy and its own folder, with no exception (what the host lends comes in through
+  hydro/host.py since 3.97.1, not by reaching up into the Runner).
 - boann_standalone_copy_runs_bit_for_bit: the folder COPIED ALONE to a temp directory runs a deck
   with `python -I boann.py run ...` for every solver it can run standalone, and its result files
   are byte-identical to the in-plugin run_par's (the standalone path changes no number).
-- boann_cli_solver_words_and_sgc_guard: the Runner's engine words pick the same solvers, the
-  standalone sgc solver refuses a deck without channel files, the old `-m metalflood run.par` form
-  still runs the ACC solver.
+- boann_cli_solver_words_and_sgc_retired: the Runner's engine words pick the same solvers, the
+  retired sgc solver's words stop with a pointer to the sub-grid local-inertial solver (Boann
+  8.6.0), the old `-m metalflood run.par` form still runs the ACC solver.
 - boann_version_is_in_the_run_manifest: provenance.software_versions records software.boann for a
   Boann engine and nothing for LISFLOOD-FP."""
 import ast
@@ -124,11 +124,19 @@ def boann_standalone_copy_runs_bit_for_bit():
 
 
 @test
-def boann_cli_solver_words_and_sgc_guard():
+def boann_cli_solver_words_and_sgc_retired():
     for word, key in (("gpu", "acc"), ("GPU-FV", "fv"), ("gpu-fv2", "fv2"), ("gpu-dg2", "dg2"),
-                      ("gpu-sgc", "sgc"), ("gpu-subfv", "subfv"), ("gpu-subli", "nit"), ("nit", "nit"),
+                      ("gpu-subfv", "subfv"), ("gpu-subli", "nit"), ("nit", "nit"),
                       ("shock", "fv")):
         assert cli.solver_key(word) == key, (word, cli.solver_key(word))
+    # Boann 8.8.0: the sub-grid-channel solver is retired; its words point to sub-grid LI
+    assert "sgc" not in [k for k, _m, _d, _w in cli.SOLVERS]
+    for word in ("sgc", "gpu-sgc", "boann-sgc", "SGC"):
+        try:
+            cli.solver_key(word)
+            assert False, "expected CliError for {!r}".format(word)
+        except cli.CliError as e:
+            assert "retired" in str(e) and "subli" in str(e), str(e)
     # HYB (Froude-switched) moved to the independent Segais repository (78220141): its words are unknown here
     for word in ("hyb", "froude", "gpu-hyb"):
         try:
@@ -147,7 +155,7 @@ def boann_cli_solver_words_and_sgc_guard():
         launcher = _standalone_copy(tmp)
         par = valley_deck(os.path.join(tmp, "sgc"), sim_s=300.0)
         r = _run_alone(launcher, ["run", par, "--solver", "sgc", "--backend", "cpu"], tmp)
-        assert r.returncode == 1 and "channel files" in r.stderr, (r.stdout, r.stderr)
+        assert r.returncode != 0 and "retired" in r.stderr, (r.stdout, r.stderr)
         assert not os.path.exists(os.path.join(tmp, "sgc", "results", "run.max"))
         # the older form: a .par first runs the ACC solver, as before
         par = valley_deck(os.path.join(tmp, "legacy"), sim_s=300.0)
@@ -161,7 +169,7 @@ def boann_cli_solver_words_and_sgc_guard():
 @test
 def boann_version_is_in_the_run_manifest():
     for exe, key in ((lf.GPU_EXE, "acc"), (lf.GPU_FV_EXE, "fv"), (lf.GPU_FV2_EXE, "fv2"),
-                     (lf.GPU_DG2_EXE, "dg2"), (lf.GPU_SGC_EXE, "sgc"),
+                     (lf.GPU_DG2_EXE, "dg2"),
                      (lf.GPU_SUBFV_EXE, "subfv"), (lf.GPU_SUBLI_EXE, "nit")):
         b = provenance.software_versions(exe).get("boann")
         assert b and b["version"] == mf.BOANN_VERSION and b["solver"] == key, (exe, b)

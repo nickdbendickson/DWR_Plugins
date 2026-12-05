@@ -1173,11 +1173,15 @@ def find_models(cfg, opts, need_lisflood=True, need_anuga=None):
     raw = str(getattr(opts, "lisflood", "") or cfg.get("model", "lisflood_exe", "") or "").strip()
     # 3.22.0: a word names a built-in engine instead of a file. Delegate to resolve_exe (the one
     # word->engine map) so every Boann engine is reachable here - builtin / gpu / gpu-fv / gpu-fv2 /
-    # gpu-dg2 / gpu-sgc. (Inlining the word list is what left gpu-sgc, added in 3.36.0, unreachable
+    # gpu-dg2 / gpu-subfv / gpu-subli. (Inlining the word list once left an engine unreachable
     # from the CLI, the same bug #450 fixed in the QGIS run tool's find_lisflood.) resolve_exe
     # returns a real engine .py path for a word and the string unchanged for a path, so a true
-    # executable path falls through to the file resolution below.
-    resolved = lfmod.resolve_exe(raw) if raw else ""
+    # executable path falls through to the file resolution below. 3.131.0: the retired gpu-sgc
+    # engine raises ModelError, reported as a CliError.
+    try:
+        resolved = lfmod.resolve_exe(raw) if raw else ""
+    except lfmod.ModelError as e:
+        raise CliError(str(e))
     if raw and lfmod.is_auto_word(raw):         # 3.44.0: "auto" / "recommended"
         # 3.91.0: on a model cell of 3 m or finer auto runs Boann sub-grid local inertial
         resolved, _why = lfmod.choose_auto(nd_data.detect_lisflood(),

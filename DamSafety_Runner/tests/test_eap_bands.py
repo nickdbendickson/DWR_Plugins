@@ -85,7 +85,7 @@ def eap_arrival_basis_names_the_schemes_that_confirm_arrivals():
         return em.arrival_basis(s)
     assert basis(lf.GPU_FV_EXE)["confirmed"] and basis(lf.GPU_FV_EXE)["scheme"] == "Boann FV1"
     assert basis(lf.GPU_DG2_EXE)["confirmed"] and basis(lf.GPU_FV2_EXE)["confirmed"]
-    for exe in (lf.GPU_EXE, lf.GPU_SUBLI_EXE, lf.GPU_SGC_EXE, lf.GPU_SUBFV_EXE, lf.BUILTIN_EXE,
+    for exe in (lf.GPU_EXE, lf.GPU_SUBLI_EXE, lf.GPU_SUBFV_EXE, lf.BUILTIN_EXE,
                 "/opt/lisflood"):
         b = basis(exe)
         assert not b["confirmed"] and "FV1" in b["note"], (exe, b)
