@@ -44,11 +44,14 @@ def dwr_layer(name, id_field, extra_county=True):
 dlg = NDDamScreeningDialog()
 
 # ---- 1. dam_choices: every id spelling, a county, a layer with no county field
-for idf in ("structure_id", "structure_", "STRUCTURE_ID", "structure_i"):
-    W = os.path.join(ROOT, "w_" + idf)
+# Numbered folders and packs: "structure_id" and "STRUCTURE_ID" are one name on a case-insensitive
+# file system (macOS, Windows), where os.makedirs failed with FileExistsError (release run of
+# v2026.12.05, macOS os-tests).
+for k, idf in enumerate(("structure_id", "structure_", "STRUCTURE_ID", "structure_i")):
+    W = os.path.join(ROOT, "w{}_{}".format(k, idf))
     os.makedirs(W)
     S = dict(wf.DEFAULT_SETTINGS)
-    S["dwr"] = dwr_layer("dwr_" + idf, idf)
+    S["dwr"] = dwr_layer("dwr{}_{}".format(k, idf), idf)
     S["inventory_county"] = ""
     got = wf.dam_choices(W, S, dlg._read_rows)
     assert [d for d, _l in got] == ["DWR-5289", "DWR-5290", "DWR-77", "DWR-88"], (idf, got)

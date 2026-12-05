@@ -210,6 +210,11 @@ def lisflood_smoke(exe, work=None):
         except subprocess.TimeoutExpired:
             return check("fail", "LISFLOOD 1-second check", "no answer in 60 s",
                          "The binary did not finish a 5 by 5 grid. Do not start the dam.")
+        except OSError as exc:
+            return check("fail", "LISFLOOD 1-second check",
+                         "could not start: {}".format(exc),
+                         "The file is not a program this computer can run. "
+                         "Give the real lisflood executable for this platform.")
         max_file = os.path.join(folder, "out", "run.max")
         if r.returncode != 0 or not os.path.isfile(max_file):
             err = (r.stderr or r.stdout or "").strip().splitlines()
