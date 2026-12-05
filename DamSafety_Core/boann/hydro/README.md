@@ -436,27 +436,14 @@ forward Euler in time:
 - **HLLC** approximate Riemann flux (Toro) with Einfeldt-style wave speeds; the tangential
   momentum rides the contact (HLL would smear the shear).
 - The **Audusse bed source** `½ g (h² − h*²)` added per face so still water stays still.
-- **Surface reconstruction for thin films on slopes (FV1, Boann 8.9.0)**, Xia, Liang, Ming & Hou
-  (2017, *Water Resources Research* 53:3730), as in their HiPIMS / SynxFlow GPU code. Where a thin
-  film runs down a slope whose bed step per cell is taller than the film, plain Audusse makes every
-  face a small dam break onto a dry bed and loses the slope force, so sheet flow sits at a depth set
-  by the depth alone (Delestre et al. 2012): rain on a 2 % plane came out 28 % too shallow, on a
-  30 % slope 66 % too deep. SRM splits each bed step into the part the two cells' minmod bed slopes
-  explain and the unresolved jump; only the smooth part may raise a face depth, and only toward the
-  lower water surface, so a pond below a wet crest or a sharp embankment still sees Audusse's wall
-  and no water climbs a step. The bed term per side is `½ g (h* + h)(z_face − δz − z)`, which is
-  Audusse's term exactly when nothing is raised, so a lake at rest is untouched bit for bit. Now:
-  2 % plane +0.4 to +3 %, 30 % slope +1.6 % (output rounding 0.5 mm). Deep flow on a resolved
-  slope moves by O(bed step) toward the exact answer (a 1-D normal-depth check: Audusse +2.5 %,
-  SRM 0.0 %). At a shoreline (one side much shallower) the smooth-slope clip fades with the depth
-  ratio across the face, so still water at a sloping edge does not start a false current. The face
-  kernel stores both sides' normal momentum flux plus bed term (`fxhu`/`fxs` on x faces,
-  `fyhv`/`fys` on y faces); FV2, DG2 and sub-grid FV keep plain Audusse. **Boann 8.10.0:** the
-  raise fades out in still deep water, where it let two cells hold a surface step of up to the
-  resolved bed rise with no restoring force (a still 1.5 m pond over 4-9 cm bed pits drifted
-  1.1 cm in 3 h in float32). It is kept in full while the shallower side is within 3 face bed
-  steps of depth or either side moves at Froude >= 0.1, and is gone from 6 steps and Froude
-  0.05 (`mf_froude`); thin films and deep sheet flow keep the 8.9.0 answer.
+- **Surface reconstruction for thin films on slopes (FV1)**, after Xia, Liang, Ming & Hou
+  (2017, *Water Resources Research* 53:3730). CLEAN-ROOM REWRITE IN PROGRESS: on this branch
+  `mf_srm` is plain Audusse. Wanted behaviour: a thin sheet down a resolved slope settles at
+  Manning normal depth (plain Audusse leaves it 20-45 % off on a 2 % plane and up to +160 % on a
+  30 % one); a pond whose surface is below a neighbour's bed still meets a wall; a lake at rest is
+  untouched bit for bit; still deep water and shorelines behave as under Audusse. The face kernel
+  stores both sides' normal momentum flux plus bed term (`fxhu`/`fxs` on x faces, `fyhv`/`fys` on
+  y faces).
 - **Implicit Manning friction (Boann 8.9.0)**, also in FV2, DG2 and sub-grid FV: the friction
   factor solves `cf² − cf = a` with `a = g n² dt |u*| / h^(4/3)`, i.e. `cf = (1 + √(1 + 4a))/2`.
   The old semi-implicit `cf = 1 + a` took the speed from the friction-free predictor, so it
