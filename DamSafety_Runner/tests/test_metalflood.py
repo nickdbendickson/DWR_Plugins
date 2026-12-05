@@ -1440,6 +1440,42 @@ def metalflood_shock_solvers_hold_a_lake_against_nodata():
         shutil.rmtree(d, True)
 
 @test
+def metalflood_fv1_deep_lake_over_a_rough_bed_stays_flat():
+    """Boann 8.10.0: FV1's surface reconstruction (8.9.0, Xia 2017) raises a face's lower water
+    level toward the higher one by up to the resolved bed rise, so the surface follows the bed in
+    sheet flow. In a still lake that same raise lets two cells hold a surface step of that size
+    with no restoring force, and float32 rounding random-walked the surface at bed pits: a 1.5 m
+    pond on the I-94 fill deck (lidar, 5 m) reached 1.1 cm at a pit after 3 h and 3 mm/s (8.8.0:
+    8e-7 m, 0.16 mm/s). The raise now fades to plain Audusse where the shallower side is deeper
+    than 3-6 face bed steps and the water is nearly still (Froude below 0.05-0.1). Here a 1.5 m lake over a 0-10 cm random bed, 1 h, three beds: the
+    surface relief at the end was 0.6 / 53 / 15 um on 8.9.0 (a random walk: one bed stayed
+    flat), 0.5-0.6 um on 8.8.0 and 8.10.0 (float32 rounding of z + h near 101.5 m)."""
+    _need_cpu_build()
+    d = _tmp()
+    try:
+        for seed in (1, 2, 3):
+            rng = np.random.default_rng(seed)
+            z = 100.0 + rng.uniform(0.0, 0.1, (40, 40))
+            sub = os.path.join(d, "s{}".format(seed))
+            sim = 3600.0
+            eng = fve.Engine(fve.Deck(_fv_deck(sub, z, 101.5 - z, dx=5.0, sim=sim, n=0.03)),
+                             mfb.CpuBackend(mfb.FV_SPEC))
+            t, vmax = 0.0, 0.0
+            while t < sim - 1e-3:
+                t += eng.batch(t, sim, 256, True)["t_local"]
+                h = eng.h2()
+                hu = eng.a["hu"].reshape(h.shape)
+                hv = eng.a["hv"].reshape(h.shape)
+                vmax = max(vmax, float((np.hypot(hu, hv) / h).max()))
+            eta = read_asc(os.path.join(sub, "run.dem.asc")) + eng.h2()
+            relief = float(eta.max() - eta.min())
+            assert relief < 3e-6, (seed, relief)
+            assert vmax < 1e-4, (seed, vmax)
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
 def metalflood_point_source_volume_matches_hydrograph():
     """A "P x y QVAR" point source puts in exactly its hydrograph volume, in every Boann engine and
     at any cell size. The .bdy value is a discharge per unit width (m2/s), as LISFLOOD-FP 8.3
