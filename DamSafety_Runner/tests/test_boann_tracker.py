@@ -43,6 +43,12 @@ def _need_cpu_build():
         raise Skip("no C++ compiler for the engine's CPU build")
 
 
+
+def _trap(y, x):
+    """Trapezoid integral (np.trapz is gone in NumPy 2, np.trapezoid new in 2.0)."""
+    y, x = np.asarray(y, float), np.asarray(x, float)
+    return float(np.sum(0.5 * (y[1:] + y[:-1]) * np.diff(x)))
+
 @test
 def boann_tracker_threshold_times_exact():
     ny, nx = 1, 3
@@ -87,8 +93,8 @@ def boann_flow_line_matches_the_gauge():
             r = os.path.join(f, "results")
             fl = np.genfromtxt(os.path.join(r, "run_flowlines.csv"), delimiter=",", names=True)
             g = np.genfromtxt(os.path.join(r, "run.discharge"), skip_header=1)
-            vg = np.trapz(g[:, 1], g[:, 0])
-            vf = np.trapz(fl["xs_q_m3s"], fl["time_s"])
+            vg = _trap(g[:, 1], g[:, 0])
+            vf = _trap(fl["xs_q_m3s"], fl["time_s"])
             assert vg > 1e5 and abs(vf / vg - 1.0) < 0.005, (solver, vg, vf)
             assert np.array_equal(fl["rev_q_m3s"], -fl["xs_q_m3s"])
     finally:
