@@ -74,6 +74,19 @@ class Smoke(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("not found", out)
 
+    def test_a_file_that_is_not_runnable_fails_without_a_traceback(self):
+        # A file that exists but is not a program this computer can start: on Windows a
+        # non-binary raises OSError [WinError 193] "not a valid Win32 application"; on POSIX an
+        # executable file with no shebang and junk bytes raises OSError [Errno 8] Exec format
+        # error. Either way the smoke check must report a clean failure, not crash (Runner 3.132.0).
+        bad = os.path.join(self.tmp.name, "not_a_program")
+        with open(bad, "wb") as fh:
+            fh.write(b"\xff\xfe\x00\x01not a program\n")
+        os.chmod(bad, os.stat(bad).st_mode | stat.S_IXUSR)
+        rc, out = run([bad])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("could not start", out)
+
     def test_the_skip_switch_cannot_pass_a_bad_build(self):
         os.environ["ND_DAM_PRE_RUN_SMOKE"] = "0"
         try:
