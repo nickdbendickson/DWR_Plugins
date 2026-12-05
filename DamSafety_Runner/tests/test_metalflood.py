@@ -1507,7 +1507,15 @@ def _plane_check(folder, order, slope, dx, n, hn, limiter=None):
     """Run an inflow-fed plane on the CPU build; return (mean depth error over 30-80 % of the
     plane as a fraction of hn, last .mass Qout / Qin)."""
     par, L = _inflow_plane(folder, slope, dx, n, hn)
-    fve.run_par(par, backend="cpu", order=order, limiter=limiter)
+    # The snapshots' default 3 decimals is 1 mm, 20 % of a 5 mm sheet: a 1 % band read through
+    # it is really +/-10 % (the pre-fix DG2 +8 % plane read 0). Write them with 7 for this run.
+    wa = fve.bl._write_asc
+    old = wa.__defaults__
+    wa.__defaults__ = ("%.7f",)
+    try:
+        fve.run_par(par, backend="cpu", order=order, limiter=limiter)
+    finally:
+        wa.__defaults__ = old
     res = os.path.join(folder, "results")
     h = read_asc(sorted(f for f in (os.path.join(res, g) for g in os.listdir(res))
                         if f.endswith(".wd"))[-1])
