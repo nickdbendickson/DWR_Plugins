@@ -34,7 +34,7 @@ STDLIB_OK = {"argparse", "ast", "ctypes", "ctypes.util", "dataclasses", "functoo
              "hashlib", "importlib", "importlib.util", "json", "math", "os", "platform", "re",
              "shutil", "struct", "subprocess", "sys", "sysconfig", "tempfile", "textwrap",
              "threading", "time", "typing", "warnings", "collections", "itertools", "heapq",
-             "contextlib", "pathlib", "io", "uuid", "datetime", "logging", "site", "zlib",
+             "contextlib", "pathlib", "io", "uuid", "csv", "datetime", "logging", "site", "zlib",
              "numpy", "random", "fcntl", "errno", "stat", "traceback", "copy", "string", "atexit"}
 
 

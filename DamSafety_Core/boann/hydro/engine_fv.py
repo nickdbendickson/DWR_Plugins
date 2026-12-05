@@ -17,6 +17,7 @@ import numpy as np
 
 from . import deckio as bl
 from . import backends as be
+from . import restart
 from . import tracker
 from . import engine as mfe
 from .engine import Deck, _f, _setf
@@ -311,6 +312,42 @@ def _run(d, bk, progress, cancel, say, limiter=False):
             dis_f.flush()
     write_mass.last_err = 0.0
     write_mass.last_t = 0.0
+    ck = None
+    if getattr(d, "boann_par_path", None):
+        ck = restart.for_run(d.boann_par_path, root, eng.scheme, (ny, nx), np.float32,
+                             breach=br is not None)
+    if ck is not None and ck.resume_path:
+        t, saved, rs, logs, tstate = ck.load()
+        restart.restore_arrays(a, saved)
+        eng.win = tuple(rs["win"])
+        (steps, min_dt, last_dt, mean_dt, next_mass, snap_k, next_snap, vol0, vin, vout, clip,
+         vrain, qin, qout, batches) = (rs[k] for k in (
+             "steps", "min_dt", "last_dt", "mean_dt", "next_mass", "snap_k", "next_snap", "vol0",
+             "vin", "vout", "clip", "vrain", "qin", "qout", "batches"))
+        write_mass.last_err, write_mass.last_t = rs["last_err"], rs["last_t"]
+        mass_f.seek(0)
+        mass_f.truncate()
+        mass_f.write(logs.get("mass", ""))
+        if dis_f:
+            dis_f.seek(0)
+            dis_f.truncate()
+            dis_f.write(logs.get("discharge", ""))
+        if trk is not None and tstate:
+            trk.restore(tstate)
+        say("resumed from {} at t = {:.1f} s".format(ck.resume_path, t))
+
+    def checkpoint(tt):
+        mass_f.flush()
+        logs = {"mass": open(root + ".mass", encoding="utf-8").read()}
+        if dis_f:
+            dis_f.flush()
+            logs["discharge"] = open(root + ".discharge", encoding="utf-8").read()
+        ck.save(tt, a, {"win": eng.win, "steps": steps, "min_dt": min_dt, "last_dt": last_dt,
+                        "mean_dt": mean_dt, "next_mass": next_mass, "snap_k": snap_k,
+                        "next_snap": next_snap, "vol0": vol0, "vin": vin, "vout": vout,
+                        "clip": clip, "vrain": vrain, "qin": qin, "qout": qout,
+                        "batches": batches, "last_err": write_mass.last_err,
+                        "last_t": write_mass.last_t}, logs=logs, tracker=trk)
 
     try:
         while t < sim - 1e-6:
@@ -357,6 +394,8 @@ def _run(d, bk, progress, cancel, say, limiter=False):
                 next_mass += massint
             if trk is not None and trk.due(t):
                 track(t)
+            if ck is not None and ck.interval > 0 and ck.due(t) and t < sim - 1e-6:
+                checkpoint(t)
             now = time.time()
             if progress and now - last_prog > 2.0:
                 progress(t, sim)
