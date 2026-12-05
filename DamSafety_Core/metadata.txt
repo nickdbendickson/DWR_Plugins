@@ -13,7 +13,7 @@ tags=dam,dam safety,north dakota,library
 experimental=True
 deprecated=False
 hasProcessingProvider=no
-changelog=1.20.0 - (2026-12-04) Boann 8.7.0: the sub-grid-channel solver (engine_sgc.py, kernels_sgc.metal, cpu_kernels_sgc.cpp, sgc_ref.py) is removed, step 4 of the Boann 9.0 clean-engine plan; boann run --solver sgc stops with a pointer to the sub-grid local-inertial solver. The channel-builder host hook went with it. Runner 3.131.0 retires the matching engine choice. No other solver's result moves.
+changelog=1.20.0 - (2026-12-04) Boann 8.8.0: the sub-grid-channel solver (engine_sgc.py, kernels_sgc.metal, cpu_kernels_sgc.cpp, sgc_ref.py) is removed, step 4 of the Boann 9.0 clean-engine plan; boann run --solver sgc stops with a pointer to the sub-grid local-inertial solver. The channel-builder host hook went with it. Runner 3.131.0 retires the matching engine choice. No other solver's result moves.
     1.19.1 - (2026-12-04) The version book (versions.py RELEASE) records Runner 3.130.0, Screening 0.77.0 and Hazard 2.27.0 for the public-road-no-count rule change (an overtopped public road with no AADT is Low pending a real count). No Core code or flood result change.
     1.19.0 - (2026-12-04) Boann 8.6.0: NIT, the clean-room sub-grid local-inertial solver, replaces the old one behind --solver subli / gpu-subli. The run record labels an engine_nit.py run as the sub-grid local inertial.
     1.17.10 - (2026-12-03) The info icon in the shared info banner sits at the top, level with the first line of a long text. In the suite settings window, drop-down cells and the settings-file line shrink or wrap, so the window is 677 px wide at its smallest instead of 1,400. For Screening 0.76.0. No flood result change in Core.

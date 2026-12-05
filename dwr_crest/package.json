@@ -32,6 +32,7 @@
     "test:desktop": "python3 crest-desktop/tests/test_smoke.py",
     "validate:crest": "node --experimental-strip-types scripts/validate-crest.mjs",
     "check:engine": "node scripts/check-engine-core.mjs",
+    "check:engine:source": "node scripts/check-engine-source.mjs",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",

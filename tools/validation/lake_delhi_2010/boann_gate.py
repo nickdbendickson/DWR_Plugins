@@ -3,7 +3,7 @@ the GPU kernels) must stay within a band of the recorded baseline at the USGS hi
 
     <QGIS python> tools/validation/lake_delhi_2010/boann_gate.py make CASE_FOLDER
         writes boann_acc.json, boann_subfv.json and boann_subli.json beside the case's
-        as_observed.json (boann_sgc went with Boann's sub-grid-channel engine, retired in 8.7.0)
+        as_observed.json (boann_sgc went with Boann's sub-grid-channel engine, retired in 8.8.0)
     <QGIS python> tools/validation/lake_delhi_2010/boann_gate.py check CASE_FOLDER
         reads CASE_FOLDER/Lake_Delhi_2010_Score.json (score.py) and boann_baseline.json here
 

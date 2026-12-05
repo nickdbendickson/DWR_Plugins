@@ -238,7 +238,7 @@ checks, so a renamed Runner setting or a changed routing shows there.
 `boann_gate.py make CASE` writes `boann_acc.json`, `boann_subfv.json` and `boann_subli.json`
 beside `as_observed.json` (the observed breach with Boann ACC, and with Boann sub-grid FV and
 Boann sub-grid local inertial, each at its default r = 4, so 120 m cells that keep their 30 m
-sub-cells; the Boann sub-grid channels run went with that engine, retired in Boann 8.7.0). After
+sub-cells; the Boann sub-grid channels run went with that engine, retired in Boann 8.8.0). After
 `score.py CASE --runs boann_acc,boann_subfv,boann_subli`,
 `boann_gate.py check CASE` compares each run with `boann_baseline.json` and exits 1 when it got
 worse by more than the band.

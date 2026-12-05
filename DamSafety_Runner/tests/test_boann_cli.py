@@ -129,7 +129,7 @@ def boann_cli_solver_words_and_sgc_retired():
                       ("gpu-subfv", "subfv"), ("gpu-subli", "nit"), ("nit", "nit"),
                       ("shock", "fv")):
         assert cli.solver_key(word) == key, (word, cli.solver_key(word))
-    # Boann 8.7.0: the sub-grid-channel solver is retired; its words point to sub-grid LI
+    # Boann 8.8.0: the sub-grid-channel solver is retired; its words point to sub-grid LI
     assert "sgc" not in [k for k, _m, _d, _w in cli.SOLVERS]
     for word in ("sgc", "gpu-sgc", "boann-sgc", "SGC"):
         try:

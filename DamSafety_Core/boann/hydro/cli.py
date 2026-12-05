@@ -1,6 +1,6 @@
 """Boann's command line: run a LISFLOOD-FP-style deck with any Boann solver, no QGIS needed.
 
-    boann run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu]
+    boann run DECK.par [--solver acc|acc9|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu|opencl]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
     boann check          which device a run would use here (Apple GPU, shipped CPU build, compiler)
     boann solvers        the solvers and the Runner engine words that pick each
@@ -17,6 +17,9 @@ from .version import BOANN_VERSION
 SOLVERS = (
     ("acc", "engine", "local inertial (LISFLOOD-FP 8.3's ACC scheme); the default",
      ("gpu", "metal", "metalflood")),
+    ("acc9", "engine_acc9", "local inertial, the Boann 9 engine written clean-room from the 9.0 "
+     "spec (preview beside acc; the step's inflow counts as the cell's water, series sampled at "
+     "mid-step, float64 on the CPU)", ("gpu-acc9", "boann9-acc")),
     ("fv", "engine_fv", "shock-capturing HLLC finite volume, 1st order",
      ("gpu-fv", "shock", "fv1")),
     ("fv2", "engine_fv2", "shock-capturing HLLC finite volume, 2nd order (MUSCL + SSP-RK2)",
@@ -51,10 +54,10 @@ class CliError(RuntimeError):
     pass
 
 
-# Boann 8.7.0: the sub-grid-channel solver (sgc) is retired. Its words stay known so an old deck,
+# Boann 8.8.0: the sub-grid-channel solver (sgc) is retired. Its words stay known so an old deck,
 # script or saved Runner setting gets this pointer instead of "unknown solver".
 SGC_WORDS = ("sgc", "gpu-sgc", "boann-sgc", "metal-sgc")
-SGC_RETIRED_MSG = ("the sgc (sub-grid channels) solver was retired in Boann 8.7.0. Run the deck "
+SGC_RETIRED_MSG = ("the sgc (sub-grid channels) solver was retired in Boann 8.8.0. Run the deck "
                    "with the sub-grid local-inertial solver instead (--solver nit, or its alias "
                    "subli), which keeps a coarse cell's fine terrain, or "
                    "with acc / fv on a cell fine enough to resolve the channel.")
@@ -226,7 +229,7 @@ def _parser():
     r = sub.add_parser("run", help="run a .par deck")
     r.add_argument("par", help="the LISFLOOD-FP .par file (paths in it are relative to its folder)")
     r.add_argument("--solver", "-s", default="acc",
-                   help="acc (default), fv, fv2, dg2, subfv or nit; the Runner's words "
+                   help="acc (default), acc9, fv, fv2, dg2, subfv or nit; the Runner's words "
                         "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-subfv, gpu-subli) work too; "
                         "subli is a deprecated alias of nit")
     r.add_argument("--backend", "-b", default=os.environ.get("DAMSAFETY_MF_BACKEND") or "auto",
