@@ -26,9 +26,10 @@
 //   - the Audusse bed source (0.5 g (h_rec^2 - h*^2)) added per face, built from the *reconstructed*
 //     cell-edge depths, plus the centred term -g hbar (z+ - z-) of the 2nd-order scheme, written as
 //     g hbar s_eta so a lake at rest stays still in float32 (fv2_bed v2);
-//   - SSP-RK2 (Heun) in time: U* = U^n + dt L(U^n); U^{n+1} = 1/2 U^n + 1/2 (U* + dt L(U*)). Each
-//     stage is a full slopes -> faces -> cont sweep; dt is set once from U^n. The source, friction,
-//     depth>=0 clip and the running maxima are applied as in FV1, the maxima on the final stage;
+//   - SSP-RK2 (Heun) in time: U* = F(U^n + dt L(U^n)); U^{n+1} = 1/2 U^n + 1/2 F(U* + dt L(U*)),
+//     F the implicit Manning friction, inside each stage (Boann 8.11.0). Each stage is a full
+//     slopes -> faces -> cont sweep; dt is set once from U^n. The source, depth>=0 clip and the
+//     running maxima are applied as in FV1, the maxima on the final stage;
 //   - dt = min(initial_tstep, cfl dx / max_cell(|u|+c, |v|+c)), cfl capped at MF_CFL_CAP, computed
 //     on the GPU every step from the wave speeds of U^n;
 //   - domain edges use first-order ghost cells (Boann 9 spec, "FV1, FV2 and DG2 edge rules"; see
@@ -758,11 +759,11 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
     }
 }
 
-// every cell of the window: the RK2 update. At stage 0 this forms U* = U^n + dt L(U^n) and saves it
-// in place (U^n having been copied to h0/hu0/hv0 by the driver before stage 0). At stage 1 it forms
-// U^{n+1} = 1/2 U^n + 1/2 (U* + dt L(U*)). The Audusse bed source uses the reconstructed cell-edge
-// depths of the *current* stage's state. Source, friction, clip and maxima as in FV1; maxima and
-// the next wave speed are taken on the corrector (stage 1) only.
+// every cell of the window: the RK2 update. At stage 0 this forms U* = F(U^n + dt L(U^n)) and saves
+// it in place (U^n having been copied to h0/hu0/hv0 by the driver before stage 0). At stage 1 it
+// forms U^{n+1} = 1/2 U^n + 1/2 F(U* + dt L(U*)), F the implicit friction. The Audusse bed source
+// uses the reconstructed cell-edge depths of the *current* stage's state. Source, clip and maxima
+// as in FV1; maxima and the next wave speed are taken on the corrector (stage 1) only.
 kernel void k_cont_fv2(MF_ARGS_FV2) {
     device float* sf = (device float*)st;
     float dt = sf[S_DT];
@@ -875,15 +876,55 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
                           + ((fyhv[i + nx] + SyD) - (fyhv[i] + SyU) + Scy));
 
     float srcterm = src[i] * dt / (dx * dx);
+    // this stage's forward-Euler state U + dt L(U) + source, then the implicit Manning friction on
+    // it (the exact pointwise solve of q = q* - dt g n^2 |q| q / h^(7/3), as kernels_fv.metal), and
+    // only then the SSP-RK2 blend: predictor U* = F(U^n + dt L(U^n)), corrector
+    // U^{n+1} = 1/2 U^n + 1/2 F(U* + dt L(U*)) (Boann 8.11.0). Friction inside each stage keeps the
+    // predictor's velocities at the friction-bounded value: with friction only on the blended
+    // U^{n+1} (8.9.0) the predictor ran a whole step frictionless, and on a thin sheet down a slope
+    // (dt ~ 7 s, friction time ~ 0.1 s) it reached 10-20x the steady speed, the corrector's fluxes
+    // then broke the CFL limit and the sheet never settled (inflow-fed plane, 1-50 mm: 50-85 % too
+    // shallow, depth jumping cell to cell, water made by the depth clip). A steady uniform sheet is
+    // a fixed point of either stage (F(U + dt g h S) = U, the FV1 balance), so normal depth comes
+    // out exact. Friction applied to the blended U^{n+1} after the predictor's (the form before
+    // 8.9.0) is the one that doubled it: a steady momentum of (2 + a) / (3 + 2a) of the true one.
+    float hSt = h0c + dh + srcterm;
+    float huSt = hu[i] + dhu;
+    float hvSt = hv[i] + dhv;
+    if (hSt > MF_HVEL) {
+        float un = mf_vel(huSt, hSt);
+        float vn = mf_vel(hvSt, hSt);
+        float spd = sqrt(un * un + vn * vn);
+        if (spd > 0.0f) {
+            float a = g * n2[i] * dt * spd / pow(hSt, 4.0f / 3.0f);
+            float cf = 1.0f + 2.0f * a / (1.0f + sqrt(1.0f + 4.0f * a));   // = (1 + sqrt(1 + 4a)) / 2, no cancellation near 1
+            huSt /= cf;
+            hvSt /= cf;
+        }
+    } else {                         // a stage state with no water carries no momentum (else the
+        huSt = 0.0f;                 // blend below divides an unretarded discharge by a film:
+        hvSt = 0.0f;                 // 89 m/s in a 0.1 mm cell on the valley deck)
+    }
     float huL, hvL;
-    if (stage == 0u) {               // predictor: U* = U^n + dt L(U^n) + source
-        hL = h0c + dh + srcterm;
-        huL = hu[i] + dhu;
-        hvL = hv[i] + dhv;
-    } else {                         // corrector: U^{n+1} = 1/2 U^n + 1/2 (U* + dt L(U*) + source)
-        hL = 0.5f * (h0[i] + (h0c + dh + srcterm));
-        huL = 0.5f * (hu0[i] + (hu[i] + dhu));
-        hvL = 0.5f * (hv0[i] + (hv[i] + dhv));
+    if (stage == 0u) {               // predictor: U* = F(U^n + dt L(U^n) + source)
+        hL = hSt;
+        huL = huSt;
+        hvL = hvSt;
+    } else {                         // corrector: U^{n+1} = 1/2 U^n + 1/2 F(U* + dt L(U*) + source)
+        hL = 0.5f * (h0[i] + hSt);
+        huL = 0.5f * (hu0[i] + huSt);
+        hvL = 0.5f * (hv0[i] + hvSt);
+        if (hSt <= MF_HVEL && hL > MF_HVEL) {   // overdrawn stage: retard the blend instead
+            float un = mf_vel(huL, hL);
+            float vn = mf_vel(hvL, hL);
+            float spd = sqrt(un * un + vn * vn);
+            if (spd > 0.0f) {
+                float a = g * n2[i] * dt * spd / pow(hL, 4.0f / 3.0f);
+                float cf = 1.0f + 2.0f * a / (1.0f + sqrt(1.0f + 4.0f * a));
+                huL /= cf;
+                hvL /= cf;
+            }
+        }
     }
 
     if (hL <= 0.0f) {
@@ -891,22 +932,6 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
         hL = 0.0f;
         huL = 0.0f;
         hvL = 0.0f;
-    } else if (stage != 0u) {
-        // implicit Manning friction ONCE per step (Boann 8.9.0: the exact pointwise solve of
-        // q = q* - dt g n^2 |q| q / h^(7/3), as kernels_fv.metal), on the blended U^{n+1} (Lie split: the
-        // SSP-RK2 stages advance flux + bed source only). Applying it in the predictor as well
-        // divided the corrector's U^n half and the friction already in U* again: a steady
-        // momentum of (2 + a) / (3 + 2a) of the true one, i.e. friction x ~1.5 (n x ~1.22).
-        // The friction term is now first order in time (semi-implicit, once per step); flux and bed stay 2nd order.
-        float un = mf_vel(huL, hL);
-        float vn = mf_vel(hvL, hL);
-        float spd = sqrt(un * un + vn * vn);
-        if (spd > 0.0f && hL > MF_HVEL) {
-            float a = g * n2[i] * dt * spd / pow(hL, 4.0f / 3.0f);
-            float cf = 1.0f + 2.0f * a / (1.0f + sqrt(1.0f + 4.0f * a));   // = (1 + sqrt(1 + 4a)) / 2, no cancellation near 1
-            huL /= cf;
-            hvL /= cf;
-        }
     }
     if (ok[i] == 0) {
         hL = 0.0f; huL = 0.0f; hvL = 0.0f;
