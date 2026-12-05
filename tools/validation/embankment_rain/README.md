@@ -52,3 +52,48 @@ where the maximum depth stays under 1 cm.
 
 `test_embankment_rain.py` checks the builder and scorer offline on a synthetic two-carriageway
 fill.
+
+## Results (2026-12-05, 5 m, CPU build, one core per run)
+
+| Case | FV1 8.8.0 | FV1 8.9.0 | FV1 8.10.0 | ACC 8.9.0 |
+|---|---|---|---|---|
+| A: pond drift (m) / pond maxVc (m/s) | 8.0e-7 / 1.6e-4 PASS | 1.1e-2 / 3.4e-3 **FAIL** | 8.0e-7 / 6.7e-5 PASS | 1.9e-5 / 1.5e-3 FAIL (1 mm/s band) |
+| B: water across (m3) / volume error | 0 / +0.165 % | 0 / +0.165 % | 0 / +0.165 % | 0 / -0.033 % PASS |
+| C: water across (m3) | 31,650 | 25,250 | 25,330 | 28,560 |
+
+- Case A found the FV1 8.9.0 still-water drift that Boann 8.10.0 fixed.
+- Case B: no solver moves water across the fill; the pond rises 4 cm and stays 26 cm under the
+  spill. FV1's volume error fails the 0.1 % band at +0.165 %: float32 rain on deep cells, older
+  than 8.8.0.
+- Case C: every solver crosses, about 20 min before the median pond surface reaches the spill (the
+  pond is not flat under rain, and the lowest pass fills first), so `crossing_on_time` fails for
+  all of them; read it as a test-design limit. FV1 8.9.0+ carries 20 % less than 8.8.0, ACC sits
+  between. The 1-D check below has the two FV1 versions equal on a flat crest, so the difference
+  comes from the 2-D fill (crown, cross-fall, side slopes), and there is no 2-D reference to say
+  which is right.
+
+## Steady overtopping in 1-D (`overtop_1d.py`)
+
+A flat 40 m road crest, 1:4 faces, n 0.05, a fixed upstream level, and steady 1-D theory as the
+answer (see the script's docstring). Discharge error against theory, at 2 cm and 10 cm over the
+crest:
+
+| Solver | 1 m | 2 m | 5 m | 10 m |
+|---|---|---|---|---|
+| FV1 8.10.0, 2 cm | +14 % | +32 % | +91 % | +189 % |
+| FV1 8.10.0, 10 cm | -2 % | 0 % | +13 % | +41 % |
+| FV1 8.8.0, 2 cm / 10 cm | +13 % / -3 % | +31 % / -1 % | +88 % / +13 % | +185 % / +38 % |
+| FV2 8.11.0, 2 cm / 10 cm | -3 % / -4 % | -2 % / -7 % | +9 % / -6 % | +29 % / -6 % |
+| DG2 8.12.0, 2 cm / 10 cm | -7 % / -9 % | -8 % / -13 % | -11 % / -15 % | -15 % / -19 % |
+| ACC, 2 cm / 10 cm | +3 % / +6 % | +6 % / +8 % | +14 % / +14 % | +25 % / +22 % |
+
+FV1 over-carries a thin sheet over a flat crest on coarse cells, in 8.8.0 and 8.10.0 alike: on a
+flat face nothing but the first-order Riemann flux's numerical diffusion acts, and with the depth
+falling along the crest that diffusive mass flux is about as large as the real one at 5 m and
+2 cm. It converges with the cell size. FV2's second-order faces stay within 10 % to 5 m; DG2
+under-carries by 7-19 %.
+
+```
+python3 overtop_1d.py OUT --solver fv1 --dx 5 --n 0.05 --head 0.02
+python3 overtop_1d.py --reference 0.05 0.02          # theory only
+```

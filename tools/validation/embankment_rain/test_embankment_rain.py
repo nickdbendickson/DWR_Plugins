@@ -9,6 +9,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_deck  # noqa: E402
+import overtop_1d  # noqa: E402
 import score  # noqa: E402
 
 
@@ -78,6 +79,21 @@ def test_rain_file_steps():
         ts, rs = score.rain_series(d)
         assert abs(score.rain_depth(ts, rs, 7200.0) - 0.1) < 1e-12
         assert abs(score.rain_depth(ts, rs, 14400.0) - 0.1) < 1e-5     # the 1 s ramp down
+
+
+def test_overtop_reference_is_critical_flow_without_friction():
+    """n -> 0: the energy integration gives the broad-crested weir q = sqrt(g) (2E/3)^1.5."""
+    for head in (0.02, 0.1):
+        q0 = overtop_1d.q_for_level(overtop_1d.ZC + head, 0.0)
+        qs = overtop_1d.q_for_level(overtop_1d.ZC + head, 1e-4)
+        assert abs(qs / q0 - 1) < 2e-3, (head, qs, q0)
+
+
+def test_overtop_reference_inverts_and_friction_holds_water_back():
+    q = overtop_1d.q_for_level(2.02, 0.05)
+    assert abs(overtop_1d.level_for_q(q, 0.05) - 2.02) < 1e-6
+    assert q < 0.1 * overtop_1d.q_for_level(2.02, 0.0)       # a 40 m crest at 2 cm: friction rules
+    assert 3.0e-4 < q < 3.3e-4
 
 
 if __name__ == "__main__":
