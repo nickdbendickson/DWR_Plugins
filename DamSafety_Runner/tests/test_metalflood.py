@@ -1526,6 +1526,24 @@ def _plane_check(folder, order, slope, dx, n, hn, limiter=None):
 
 
 @test
+def metalflood_fv2_thin_sheet_on_a_plane_is_at_normal_depth():
+    """Boann 8.11.0: FV2 applies Manning friction inside each SSP-RK2 stage. With friction once on
+    the blended step, a thin inflow-fed sheet ran far too shallow (2 % plane, 5 m cells, n 0.03,
+    5 mm normal depth: -69 %; 30 %, n 0.05: -61 %); now both are at Manning normal depth to 0.1 %.
+    The same run checks the .mass Qout: FV2 adds the free-edge outflow in both stages, and Qout
+    was the two-stage sum (Qout / Qin = 2 at steady state) until 8.11.0 halved it."""
+    _need_cpu_build()
+    d = _tmp()
+    try:
+        for i, (slope, n) in enumerate(((0.02, 0.03), (0.3, 0.05))):
+            err, qq = _plane_check(os.path.join(d, str(i)), 2, slope, 5.0, n, 0.005)
+            assert abs(err) < 0.01, (slope, n, err)
+            assert abs(qq - 1.0) < 0.03, (slope, n, qq)    # the 2x it was; 1 % is rate rounding
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
 def metalflood_fv1_thin_sheet_on_a_plane_is_at_normal_depth():
     """Boann 10 (FV1 surface reconstruction, rewritten clean-room from Xia, Liang, Ming & Hou 2017,
     WRR 53:3730): an inflow-fed sheet thinner than the bed step between two cells must settle at
