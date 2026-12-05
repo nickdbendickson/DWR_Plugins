@@ -25,7 +25,7 @@ from . import deckio as bl
 from . import backends as be
 from . import subfv_backend as sb
 from . import subgrid as sg
-from . import engine as mfe
+from . import fvdeck as mfe
 from . import engine_fv as mff
 
 NAME = "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells, on the GPU via Metal)"
