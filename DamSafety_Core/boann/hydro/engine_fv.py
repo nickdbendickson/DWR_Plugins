@@ -175,7 +175,10 @@ class Engine:
         out = {"t_local": _f(st, S_T), "dt": _f(st, S_LASTDT), "steps": int(st[S_STEPS]),
                "min_dt": _f(st, S_MINDT), "vin": _f(st, S_VIN), "vout": _f(st, S_VOUT),
                "clip": int(st[S_CLIP]) * MF_FIX, "qin": _f(st, S_QIN),
-               "qout": int(st[S_QOUT]) * MF_FIX,
+               # FV2 / DG2 add the free-edge outflow in both SSP-RK2 stages (k_end takes half the
+               # sum into VOUT); the .mass Qout is the step's rate, so it takes half too (Boann
+               # 8.11.0: it was the two-stage sum, twice the true rate)
+               "qout": int(st[S_QOUT]) * MF_FIX * (0.5 if self.scheme in ("fv2", "dg2") else 1.0),
                "vrain": _f(st, S_RAIND) * getattr(self, "rain_area", 0.0)}
         rmin, rmax, cmin, cmax = (int(st[k]) for k in (S_RMIN, S_RMAX, S_CMIN, S_CMAX))
         if out["steps"]:
