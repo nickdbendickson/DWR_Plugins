@@ -3,8 +3,8 @@
 The scheme is Nithila Devi and Kuiry (2024) with two deliberate departures (exact stage curves,
 compound-conveyance friction; see subli_ref.py). These tests pin, on the reference:
 
-  - what it reduces to: the older local-inertial sub-grid reference (subfv_ref.py, and through it
-    sgc_ref.py) with the weighting off, and the SHIPPED plain ACC kernel on flat cells under the
+  - what it reduces to: the older local-inertial sub-grid reference (subfv_ref.py) with the
+    weighting off, and the SHIPPED plain ACC kernel on flat cells under the
     same settings (plain Bates, and LISFLOOD-FP's q-centred form with 2-D friction);
   - the properties a flood engine must keep with the paper's upwind weighting on: a lake at rest
     over sub-grid terrain stays at rest, a closed basin keeps its volume, an open edge drains;
@@ -66,8 +66,8 @@ def _dam_break_start(t, cols=4, over=0.5):
 @test
 def subli_reference_without_weighting_is_the_older_sub_grid_reference():
     """Weighting off, 1-D friction, the mass-conserving inflow order, no flow-depth cap and no dry
-    threshold: step for step the local-inertial reference of subfv_ref.py (which the older tests
-    tie to sgc_ref.py and the plain ACC step), on a rough valley with varying roughness, a source
+    threshold: step for step the local-inertial reference of subfv_ref.py (which test_subgrid
+    ties to the plain flat-cell local-inertial step), on a rough valley with varying roughness, a source
     and an open edge."""
     r, dxf = 4, 2.5
     dem, n = valley(6, 14, r, dxf, n_var=True)

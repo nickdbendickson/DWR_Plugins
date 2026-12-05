@@ -526,9 +526,9 @@ def subli_engine_is_a_runner_engine_choice():
     assert os.path.isfile(e)
     assert lf.is_gpu_subli(e) and lf.is_inprocess(e) and lf.is_gpu_any(e)
     assert not lf.is_gpu_shock(e) and lf.stable_cfl(e) == lf.STABLE_CFL
-    assert not (lf.is_gpu(e) or lf.is_gpu_fv_any(e) or lf.is_gpu_dg2(e) or lf.is_gpu_sgc(e)
+    assert not (lf.is_gpu(e) or lf.is_gpu_fv_any(e) or lf.is_gpu_dg2(e)
                 or lf.is_gpu_subfv(e))
-    for other in (lf.GPU_EXE, lf.GPU_FV_EXE, lf.GPU_FV2_EXE, lf.GPU_DG2_EXE, lf.GPU_SGC_EXE,
+    for other in (lf.GPU_EXE, lf.GPU_FV_EXE, lf.GPU_FV2_EXE, lf.GPU_DG2_EXE,
                   lf.GPU_SUBFV_EXE, lf.BUILTIN_EXE):
         assert not lf.is_gpu_subli(other), other
     for text in (lf.engine_label(e), lf.describe_exe(e)):
@@ -543,7 +543,7 @@ def subli_engine_is_a_runner_engine_choice():
         blk = record._engine_block(None, {"software": {"lisflood_exe": {"path": path}}})
         assert blk["model"].startswith("Boann, sub-grid local inertial"), blk
         assert not blk["built_in"], blk
-    for other in (lf.GPU_SUBFV_EXE, lf.GPU_SGC_EXE, lf.GPU_EXE):
+    for other in (lf.GPU_SUBFV_EXE, lf.GPU_EXE):
         assert "local inertial" not in record._engine_block(
             None, {"software": {"lisflood_exe": {"path": other}}})["model"], other
     try:

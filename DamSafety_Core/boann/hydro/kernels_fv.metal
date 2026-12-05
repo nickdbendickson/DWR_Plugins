@@ -127,7 +127,7 @@ struct Params {
 };
 
 // Buffer layout for the FV scheme (its own order, 0..27; Params at 28). fxs / fys hold each face's
-// normal momentum flux + bed term for its + side cell (fxhu / fyhv hold the - side's; Boann 8.8.0).
+// normal momentum flux + bed term for its + side cell (fxhu / fyhv hold the - side's; Boann 8.9.0).
 // tseed and ton are the dry-tile skip (see MF_TILE): one uint per tile of the whole grid.
 inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
 
@@ -176,7 +176,7 @@ inline float mf_mm(float a, float b) {          // minmod
     return (a * b <= 0.0f) ? 0.0f : ((fabs(a) < fabs(b)) ? a : b);
 }
 
-// Face depths and bed terms of the surface reconstruction method (Boann 8.8.0; Xia, Liang, Ming
+// Face depths and bed terms of the surface reconstruction method (Boann 8.9.0; Xia, Liang, Ming
 // & Hou 2017, Water Resources Research 53:3730, as coded in their HiPIMS / SynxFlow GPU kernel).
 // Plain Audusse (2004) cuts the face depth to the water above max(zL, zR). Where a thin film runs
 // down a slope whose bed step per cell is taller than the film, that makes every face a small
@@ -732,7 +732,7 @@ kernel void k_cont_fv(MF_ARGS_FV) {
         hun = 0.0f;
         hvn = 0.0f;
     } else {
-        // implicit Manning friction on the updated momentum (Boann 8.8.0): q solves
+        // implicit Manning friction on the updated momentum (Boann 8.9.0): q solves
         // q = q* - dt g n^2 |q| q / h^(7/3) exactly, i.e. q = q* / cf with cf = (1 + sqrt(1 + 4a)) / 2,
         // a = g n^2 dt |u*| / h^(4/3). The old semi-implicit cf = 1 + a took the friction speed from
         // the predicted momentum q*, which over-damps whenever a is not small (thin films, long

@@ -199,15 +199,15 @@ def boann_rain_fv1_runs_off_a_slope_and_balances():
 
 @test
 def boann_rain_other_engines_refuse_it():
-    """FV1 adds rain now; the FV2 / DG2 / SGC / sub-grid FV / sub-grid local-inertial engines do not
+    """FV1 adds rain now; the FV2 / DG2 / sub-grid FV / sub-grid local-inertial engines do not
     yet: they stop with a message rather than run a deck without its rain."""
-    from nd_breach_runner.core.metalflood import engine_fv, engine_sgc, engine_subfv, engine_subli
+    from nd_breach_runner.core.metalflood import engine_fv, engine_subfv, engine_subli
     d = tempfile.mkdtemp()
     try:
         par = _deck(d, _slope(12, 16), free="E")
         refusers = [lambda p, **k: engine_fv.run_par(p, order=2, **k),    # FV2
                     lambda p, **k: engine_fv.run_par(p, order=3, **k),    # DG2
-                    engine_sgc.run_par, engine_subfv.run_par, engine_subli.run_par]
+                    engine_subfv.run_par, engine_subli.run_par]
         for run in refusers:
             try:
                 run(par, backend="cpu")

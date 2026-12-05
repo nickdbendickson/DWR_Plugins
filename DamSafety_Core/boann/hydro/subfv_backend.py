@@ -3,7 +3,7 @@
 These live here, NOT in backends.py, so that backends.py (and __init__.py) stayed byte-for-byte
 identical with the subset copy DamSafety_Screening carried until DamSafety Core 1.7.0 (now there is
 one copy, which Screening shares). Everything else — the generic Metal/CPU backend, Spec, the build cache, the
-ACC/FV/FV2/DG2/SGC specs — stays in backends.py and is shared. This module just adds the one engine's
+ACC/FV/FV2/DG2 specs — stays in backends.py and is shared. This module just adds the one engine's
 kernel sources, its ctypes Params, its buffer layout and its dispatch plan, as its own Spec.
 
     from . import backends as be

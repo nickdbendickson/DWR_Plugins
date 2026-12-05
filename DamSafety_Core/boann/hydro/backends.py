@@ -47,8 +47,6 @@ FV2_KERNEL_SOURCE = os.path.join(HERE, "kernels_fv2.metal")
 FV2_CPU_SOURCE = os.path.join(HERE, "cpu_kernels_fv2.cpp")
 DG2_KERNEL_SOURCE = os.path.join(HERE, "kernels_dg2.metal")
 DG2_CPU_SOURCE = os.path.join(HERE, "cpu_kernels_dg2.cpp")
-SGC_KERNEL_SOURCE = os.path.join(HERE, "kernels_sgc.metal")
-SGC_CPU_SOURCE = os.path.join(HERE, "cpu_kernels_sgc.cpp")
 
 S_WORDS = 32
 KERNELS = ("k_begin", "k_faces", "k_scale", "k_limit", "k_cont", "k_end",
@@ -75,8 +73,6 @@ FV2_KERNELS = ("k_stage_p_fv2", "k_begin_fv2", "k_save_fv2", "k_faces_fv2", "k_c
 DG2_KERNELS = ("k_stage_p_dg2", "k_begin_dg2", "k_save_dg2", "k_limit_dg2", "k_faces_dg2",
                "k_cont_dg2", "k_stage_c_dg2", "k_end_dg2",
                "k_tclear_dg2", "k_tseed_dg2", "k_tgrow_dg2")
-SGC_KERNELS = ("k_begin_sgc", "k_faces_sgc", "k_scale_sgc", "k_limit_sgc", "k_cont_sgc",
-               "k_speed_sgc", "k_end_sgc")
 
 
 class BackendError(RuntimeError):
@@ -91,13 +87,13 @@ class Params(ctypes.Structure):
             "dx", "dt0", "alpha", "g", "dry", "maxhflow", "velmin", "arr_depth", "t0", "t_end",
             "theta")] + [("rain", ctypes.c_uint32), ("n_wl", ctypes.c_uint32),
                          ("src_cfl", ctypes.c_uint32), ("advect", ctypes.c_uint32)]
-    # "rain" is kernels.metal's rainfall switch (ACC and FV1; FV2 / DG2 / SGC declare that word
+    # "rain" is kernels.metal's rainfall switch (ACC and FV1; FV2 / DG2 declare that word
     # as an unused float pad4, left 0 = 0.0f). "n_wl" (Boann 6.8.0) counts the water-level (HFIX /
     # HVAR) boundary faces, listed in s_cell / s_series after the n_src point sources; 0 in every
-    # deck without one (SGC declares the word and never reads it). "src_cfl" (Boann 6.13.0) turns
-    # on the ACC engine's inflow-aware time step ("sourcecfl" in the .par); FV1 / FV2 / DG2 / SGC
+    # deck without one. "src_cfl" (Boann 6.13.0) turns
+    # on the ACC engine's inflow-aware time step ("sourcecfl" in the .par); FV1 / FV2 / DG2
     # declare it to keep the layout and never read it. "advect" (Boann 8.1.0) turns on the ACC
-    # engine's advection term ("advection" in the .par); FV1 / FV2 / DG2 / SGC declare it the same way.
+    # engine's advection term ("advection" in the .par); FV1 / FV2 / DG2 declare it the same way.
 
 
 def _wl_counts(ny, nx, n_src, n_wl):
@@ -127,7 +123,7 @@ def buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
 
 def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
     """[(name, dtype, count)] in the order of kernels_fv.metal's buffer indices 0..27.
-    fxs / fys are the normal momentum flux + bed term seen by the face's + side cell (Boann 8.8.0,
+    fxs / fys are the normal momentum flux + bed term seen by the face's + side cell (Boann 8.9.0,
     Xia et al. 2017 surface reconstruction: fxhu / fyhv carry the - side's), one float per face;
     tseed and ton are the dry-tile skip (one uint per tile of the whole grid). Params is bound at 28."""
     cells = ny * nx
@@ -177,24 +173,6 @@ def dg2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
             ("fyh", f, yf), ("fyhu", f, yf), ("fyhv", f, yf),
             ("Uh0", f, 3 * cells), ("Uhu0", f, 3 * cells), ("Uhv0", f, 3 * cells),
             ("tseed", u, tile_count(ny, nx)), ("ton", u, tile_count(ny, nx))]
-
-
-def sgc_buffer_layout(ny, nx, n_src, n_series, n_values):
-    """[(name, dtype, count)] in the order of kernels_sgc.metal's buffer indices 0..29. The ACC
-    buffers plus the channel/floodplain discharge split (qxc/qxf and their old qxco/qxfo, likewise
-    y) and the per-cell SGC geometry (width w, bankfull depth Dd so bed = z - Dd, channel n^2 nc2).
-    30 buffers + Params at index 30 = 31 slots, the Metal argument-table cap."""
-    cells = ny * nx
-    xf, yf = ny * (nx + 1), (ny + 1) * nx
-    f, u = np.float32, np.uint32
-    return [("z", f, cells), ("n2", f, cells), ("h", f, cells),
-            ("qxc", f, xf), ("qxf", f, xf), ("qyc", f, yf), ("qyf", f, yf),
-            ("src", f, cells), ("scl", f, cells), ("hmax", f, cells), ("tmax", f, cells),
-            ("arr", f, cells), ("vmax", f, 2 * cells), ("ok", np.uint8, cells),  # vmax: [0:cells) peak speed; [cells:) peak depth x speed
-            ("s_cell", u, n_src), ("s_series", u, n_src), ("ser_off", u, n_series + 1),
-            ("ser_t", f, n_values), ("ser_q", f, n_values), ("cursor", u, n_series),
-            ("st", u, S_WORDS), ("qxco", f, xf), ("qxfo", f, xf), ("qyco", f, yf), ("qyfo", f, yf),
-            ("vxf", f, xf), ("vyf", f, yf), ("w", f, cells), ("Dd", f, cells), ("nc2", f, cells)]
 
 
 class Spec:
@@ -302,18 +280,6 @@ def _dg2_tile_plan(p):
 
 DG2_SPEC = Spec("dg2", DG2_KERNEL_SOURCE, SHIM, DG2_CPU_SOURCE, DG2_KERNELS, Params, _dg2_plan,
                 tile_plan=_dg2_tile_plan)
-
-
-def _sgc_plan(p):
-    one = (1, 1, 1)
-    faces = (p.wc + 1, p.wr + 1, 1)
-    cells = (p.wc, p.wr, 1)
-    return [("k_begin_sgc", one), ("k_faces_sgc", faces), ("k_scale_sgc", cells),
-            ("k_limit_sgc", faces), ("k_cont_sgc", cells), ("k_speed_sgc", cells),
-            ("k_end_sgc", one)]
-
-
-SGC_SPEC = Spec("sgc", SGC_KERNEL_SOURCE, SHIM, SGC_CPU_SOURCE, SGC_KERNELS, Params, _sgc_plan)
 
 
 # The C++ flags of every CPU build. -ffp-contract=off: never fuse a * b + c into one FMA. A compiler

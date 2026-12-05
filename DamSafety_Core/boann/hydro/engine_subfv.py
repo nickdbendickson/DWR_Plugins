@@ -11,7 +11,7 @@ Integration model (so it consumes an ordinary Runner deck unchanged):
     subgrid.fine_depth, so Hazard / Screening read them exactly as from any other engine.
 
 The per-cell state is water VOLUME V and the two momenta; the shared deck reader, the .mass writer,
-the batching and the max-raster outputs are the engine_fv.py / engine_sgc.py machinery. float32 on
+the batching and the max-raster outputs are the engine_fv.py machinery. float32 on
 the GPU; volumes summed in float64 on the host.
 
 Run it alone:  python -m metalflood.engine_subfv run.par [-backend metal|cpu] [-v]"""

@@ -3,7 +3,7 @@ on the CPU build of the same kernels (one core), and through LISFLOOD-FP when on
 found, with the floods compared. Prints a table and writes metalflood_bench.json.
 
     <QGIS python> -m DamSafety_Core.boann.hydro.bench [--size small|medium|large]
-        [--case valley|diagonal|compact] [--solver acc|sgc|fv|fv2|dg2|subfv] [--profile]
+        [--case valley|diagonal|compact] [--solver acc|fv|fv2|dg2|subfv] [--profile]
         [--lisflood PATH] [--threads N] [--no-cpu] [--out DIR]
 
 small: 300 x 500 cells (10 m), 2 h.   medium: 800 x 1400 (5 m), 2 h.   large: 1600 x 2800
@@ -48,7 +48,7 @@ def _spec(solver):
     if solver in ("nit", "subli"):
         from . import nit_backend
         return nit_backend.NIT_SPEC
-    return {"sgc": be.SGC_SPEC, "fv": be.FV_SPEC, "fv2": be.FV2_SPEC,
+    return {"fv": be.FV_SPEC, "fv2": be.FV2_SPEC,
             "dg2": be.DG2_SPEC}.get(solver, be.FLOOD_SPEC)
 
 
@@ -108,7 +108,7 @@ def main(argv=None):
     ap.add_argument("--size", choices=sorted(SIZES), default="medium")
     ap.add_argument("--case", choices=CASES, default="valley",
                     help="valley (default), diagonal (mostly dry window) or compact (mostly wet)")
-    ap.add_argument("--solver", default="acc", help="acc (default), sgc, fv, fv2, dg2 or subfv")
+    ap.add_argument("--solver", default="acc", help="acc (default), fv, fv2, dg2 or subfv")
     ap.add_argument("--profile", action="store_true",
                     help="print and save where each Boann run's time went (no result changes)")
     ap.add_argument("--lisflood", default=None, help="a LISFLOOD-FP executable to compare with")

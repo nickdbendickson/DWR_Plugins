@@ -189,7 +189,7 @@ class _PlainHLLC:
         un = _vel(hun, hn); vn = _vel(hvn, hn)
         spd = np.sqrt(un * un + vn * vn)
         a = G * self.n2 * dt * spd / np.maximum(hn, HVEL) ** (4.0 / 3.0)
-        cf = 1.0 + 2.0 * a / (1.0 + np.sqrt(1.0 + 4.0 * a))   # implicit, as kernels_fv.metal (Boann 8.8.0)
+        cf = 1.0 + 2.0 * a / (1.0 + np.sqrt(1.0 + 4.0 * a))   # implicit, as kernels_fv.metal (Boann 8.9.0)
         cf = np.where((spd > 0.0) & (hn > HVEL), cf, 1.0)
         self.h = hn
         self.hu = hun / cf

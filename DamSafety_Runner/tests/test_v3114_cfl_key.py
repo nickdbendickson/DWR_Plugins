@@ -24,7 +24,7 @@ def _tmp():
 @test
 def test_v3114_acc_family_and_the_cfl_a_run_uses():
     from nd_breach_runner.core import lisflood as lf
-    fam = (lf.GPU_EXE, lf.GPU_SGC_EXE, lf.GPU_SUBLI_EXE, "/x/lisflood")
+    fam = (lf.GPU_EXE, lf.GPU_SUBLI_EXE, "/x/lisflood")
     for exe in fam:
         assert lf.is_acc_family(exe, lf.SOLVER_ACC), exe
         assert lf.run_cfl(lf.LisfloodSettings(exe)) == 0.6, exe
@@ -74,7 +74,7 @@ def test_v3114_engine_key_names_the_cfl_and_boann_version():
     from nd_breach_runner.core import lisflood as lf
     from nd_breach_runner.core import workflow as wf
     bv = lf.boann_version()
-    for exe in (lf.GPU_EXE, lf.GPU_SGC_EXE, lf.GPU_SUBLI_EXE):
+    for exe in (lf.GPU_EXE, lf.GPU_SUBLI_EXE):
         assert wf.engine_key(wf.RunSettings(lisflood_exe=exe)) == \
             {"flood_cfl": 0.6, "boann_version": bv}, exe
         assert wf.engine_key(wf.RunSettings(lisflood_exe=exe, user_cfl=0.7))["flood_cfl"] == 0.7
@@ -178,7 +178,7 @@ def test_v3114_workbook_cfl_warning_rule():
     w = lf.workbook_cfl_warning
     msg = w([("CFL", 0.7)], 0.7, lf.GPU_EXE, lf.SOLVER_ACC, "/x/old.xlsx")
     assert msg and "0.7" in msg and "0.6" in msg and "/x/old.xlsx" in msg and "overrides" in msg
-    for exe in (lf.GPU_SGC_EXE, lf.GPU_SUBLI_EXE, "/x/lisflood"):
+    for exe in (lf.GPU_SUBLI_EXE, "/x/lisflood"):
         assert w([("CFL", 0.65)], 0.65, exe, lf.SOLVER_ACC), exe
     assert w([("CFL", 0.64)], 0.64, lf.GPU_EXE) is None                  # under the line
     assert w([("CFL", 0.7)], 0.5, lf.GPU_EXE) is None                    # the dialog changed it

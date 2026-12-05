@@ -1,5 +1,5 @@
 """CPU reference for Boann's sub-grid local-inertial solver (float64 numpy; the oracle that
-kernels_subli.metal mirrors, as sgc_ref.py is for the sub-grid-channel engine).
+kernels_subli.metal mirrors).
 
 The scheme is the local-inertial ("acceleration") step of kernels.metal run on a COARSE grid whose
 cells keep their r x r fine (LiDAR) sub-cells as stage tables (subgrid.py). It follows Nithila Devi
@@ -39,7 +39,7 @@ slope (eta_r - eta_l) / dx and Qv = |Q| (or the 2-D discharge vector, as LISFLOO
 On flat sub-cells (r = 1, or a fine DEM with no relief inside a cell) A = dx h_flow and
 K = dx h_flow^(5/3) / n, and with `weighting="none"` this is the plain engine's face update term for
 term: a flat run equals the plain ACC engine at its default theta 1, and with 1-D friction and the
-mass-conserving inflow order it equals subfv_ref.py (and through it sgc_ref.py) step for step.
+mass-conserving inflow order it equals subfv_ref.py step for step.
 
 The weighting, measured (tests/test_subli_kernel.py, engine_subli.py): it blends a face with the
 face upwind ALONG THE GRID AXIS, which is the right neighbour only where the flow runs along the

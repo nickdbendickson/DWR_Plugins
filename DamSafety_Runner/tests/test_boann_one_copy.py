@@ -2,8 +2,8 @@
 
 - the Runner's core.metalflood / core.metalterrain are the very Core packages (one module object)
 - `python -m <runner>.core.metalflood ...` and `-m ...core.metalterrain verify` still run (paste kits)
-- the Runner lends Boann its channel builder and fill oracle (hydro/host.py): the SGC engine still
-  builds channels from the DEM inside the Runner
+- the Runner lends Boann its fill oracle (hydro/host.py); Boann 8.8.0 retired the SGC engine, whose
+  channel builder was the other hook, and an old engine_sgc.py path stops with a pointer
 - the engine "executables" are the Core files; an old core/metalflood/engine*.py path maps to them"""
 import os
 import subprocess
@@ -48,22 +48,27 @@ def boann_python_dash_m_through_the_old_paths():
 
 
 @test
-def boann_sgc_builds_channels_from_the_dem_inside_the_runner():
-    from nd_breach_runner.core.metalflood import cases, engine_sgc, backends as mfb
+def boann_sgc_engine_is_retired():
     from DamSafety_Core.boann.hydro import host
-    assert host.get("channel_builder") is not None and host.get("priority_flood") is not None
-    if not (mfb.prebuilt_available() or mfb.find_compiler()) or os.name == "nt":
-        raise Skip("no CPU build of the engine here")
-    par = cases.valley_deck(tempfile.mkdtemp(prefix="sgc1copy_"), sim_s=600.0)
-    s = engine_sgc.run_par(par, backend="cpu")
-    assert s["sgc_source"] == "sgc.build" and s["channel_cells"] > 0, s
+    assert host.get("priority_flood") is not None
+    assert "channel_builder" not in host.NAMES
+    hydro = os.path.dirname(os.path.abspath(host.__file__))
+    for gone in ("engine_sgc.py", "kernels_sgc.metal", "cpu_kernels_sgc.cpp", "sgc_ref.py"):
+        assert not os.path.exists(os.path.join(hydro, gone)), gone
+    for v in ("gpu-sgc", "sgc", "C:\\x\\DamSafety_Runner\\core\\metalflood\\engine_sgc.py",
+              "/p/DamSafety_Core/boann/hydro/engine_sgc.py"):
+        try:
+            lf.resolve_exe(v)
+            assert False, "expected ModelError for {!r}".format(v)
+        except lf.ModelError as e:
+            assert str(e) == lf.SGC_RETIRED_MSG, str(e)
 
 
 @test
 def boann_old_engine_paths_map_to_the_core_files():
     for name, exe in (("engine.py", lf.GPU_EXE), ("engine_fv.py", lf.GPU_FV_EXE),
                       ("engine_fv2.py", lf.GPU_FV2_EXE), ("engine_dg2.py", lf.GPU_DG2_EXE),
-                      ("engine_sgc.py", lf.GPU_SGC_EXE), ("engine_subfv.py", lf.GPU_SUBFV_EXE),
+                      ("engine_subfv.py", lf.GPU_SUBFV_EXE),
                       ("engine_subli.py", lf.GPU_SUBLI_EXE)):
         assert os.path.isfile(exe), exe
         assert sg.is_inprocess_engine(exe), exe

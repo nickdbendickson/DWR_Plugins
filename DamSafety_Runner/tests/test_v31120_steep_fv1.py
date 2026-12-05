@@ -94,7 +94,7 @@ def v31120_is_off_by_default_and_out_of_the_run_key():
 def v31120_only_boann_acc_engines_are_sent_to_fv1():
     assert lf.steep_fv1_engine(lf.GPU_EXE) == lf.GPU_FV_EXE
     assert lf.steep_fv1_engine(lf.GPU_SUBLI_EXE) == lf.GPU_FV_EXE
-    for exe in (lf.BUILTIN_EXE, lf.GPU_FV_EXE, lf.GPU_FV2_EXE, lf.GPU_DG2_EXE, lf.GPU_SGC_EXE,
+    for exe in (lf.BUILTIN_EXE, lf.GPU_FV_EXE, lf.GPU_FV2_EXE, lf.GPU_DG2_EXE,
                 lf.GPU_SUBFV_EXE, "/usr/local/bin/lisflood", "", None):
         assert lf.steep_fv1_engine(exe) is None, exe
     ok = wf.RunSettings(steep_fv1=True, lisflood_exe=lf.GPU_SUBLI_EXE)
@@ -170,7 +170,6 @@ def v31120_unflagged_off_and_other_engines_run_once():
                         ({"steep_fv1": True, "lisflood_exe": lf.GPU_EXE}, None),
                         ({"steep_fv1": False, "lisflood_exe": lf.GPU_EXE}, True),
                         ({"steep_fv1": True, "lisflood_exe": lf.BUILTIN_EXE}, True),
-                        ({"steep_fv1": True, "lisflood_exe": lf.GPU_SGC_EXE}, True),
                         ({"steep_fv1": True, "lisflood_exe": lf.GPU_EXE,
                           "fixed_plan": {"x": 1}}, True)):
         once, calls = _fake_runs(flagged)

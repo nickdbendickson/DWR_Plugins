@@ -113,8 +113,6 @@ def arrival_basis(st):
                         "for the EAP"}
     if lfmod.is_gpu_subli(exe):
         s = "Boann sub-grid local inertial NIT (ACC family)"
-    elif lfmod.is_gpu_sgc(exe):
-        s = "Boann sub-grid channels (ACC)"
     elif lfmod.is_gpu(exe):
         s = "Boann ACC"
     elif lfmod.is_builtin(exe):

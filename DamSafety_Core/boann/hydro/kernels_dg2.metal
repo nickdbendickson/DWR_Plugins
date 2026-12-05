@@ -208,7 +208,7 @@ inline float mf_minmod3(float a, float b, float c) {
 }
 
 // one implicit Manning retardation of the discharge q (tangential discharge qt) at depth h over dt
-// (Boann 8.8.0): q / cf, cf = (1 + sqrt(1 + 4a)) / 2, a = g n^2 dt |u| / h^(4/3), the exact solve of
+// (Boann 8.9.0): q / cf, cf = (1 + sqrt(1 + 4a)) / 2, a = g n^2 dt |u| / h^(4/3), the exact solve of
 // q = q* - dt g n^2 |q| q / h^(7/3) (was 1 + a, which over-damps thin films); 0 velocity at or
 // below MF_HVEL (the FV form, so a uniform cell gives exactly what the element average gets).
 // gauss = true at a Gauss point: a point whose clamped depth is at or below MF_HVEL carries no
