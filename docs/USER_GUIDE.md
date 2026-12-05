@@ -46,6 +46,28 @@ The Screening window, run_chain, the 7b hand-off and Setup's Dams-folder picker 
 - **Road-fill warning (#84):** if a road from the receptor road layer is within 30 m of the dam point and no DWR dam line (`DAM_LINES`) was given, the Runner warns that the embankment in the DEM may be the road's fill (`dam_point_checks` in `run_report.json`).
 - **Peak depth x velocity (Boann, off unless asked):** Boann writes `<root>.maxDV`, the largest depth times speed in each cell at one moment (m2/s). The depth is the total water depth, not the depth above the arrival depth, and the value is not shifted by the breach-initiation time. With **Write peak depth x velocity raster** on (`WRITE_PEAK_DV`, or `model.write_peak_dv` on the command line) a Boann run also writes `D x V (Max).tif` in ft2/s next to the other final rasters. It is off by default, so a run that does not ask for it writes no such file, and turning it on does not change the flood. Other engines do not write `.maxDV`; asking for the raster then writes nothing and the log says so. A resume of a run from before the file existed does the same. A near-dam refine does not write it. The classification still uses peak depth times peak speed.
 
+## Which flood engine to pick (Runner 3.132.0, Boann 8.9.0)
+
+The Runner's **Flood engine** list (`FLOOD_ENGINE`; `model.lisflood_exe` on the command line) offers LISFLOOD-FP and Boann's solvers. They answer different questions. This is the order we use, from the benchmark and field-dam checks to date (Lake Delhi 2010, Absaraka, Soukup, the EA 2D tests, Toce, Thacker; HEC-RAS, LISFLOOD-FP 8.3, TRITON and BASEMENT cross-checks).
+
+| Job | Engine | Cell | Why |
+|---|---|---|---|
+| **EAP map, a contested or final class** | Boann, shock-capturing (FV1) | 2 m; 4 m in a steep winding valley | Full shallow-water equations: fronts, hydraulic jumps and steep reaches are right. The reference for every other choice (Soukup: 4 m matches the 2 m run in a fifteenth of the time). |
+| **Everyday dam-break screen** | Boann, sub-grid local inertial (NIT) | 8-30 m coarse cells over a 2 m DEM | Keeps the fine terrain inside each coarse cell; close to a plain 2 m run at a fraction of the time. |
+| **Quick look, flat valleys** | Boann, fast (ACC) | 4-10 m | Fastest. Local inertial: it leaves out part of the momentum, so it arrives early in steep narrow ravines and overshoots on very fast flow. Screening only; confirm with FV1 before a class rests on it. |
+| **Sharpest fronts, research** | Advanced: discontinuous Galerkin (DG2) | 2-4 m | Best front timing in the lab benchmarks (Toce peak depths within 1-3 cm at all 9 gauges). Slower than FV1. |
+| **Rain on the grid (storm, PMP on the basin)** | Boann, fast (ACC) to screen; FV1 to confirm | as above | ACC, NIT and FV1 take rain; FV2, DG2 and sub-grid FV refuse it. |
+| **Matching an existing LISFLOOD-FP model** | LISFLOOD-FP | as that model | Same program and deck. Needs the patched `lisflood` executable. |
+| **Not for production** | Advanced: FV2 (MUSCL), sub-grid finite volume | | Research solvers. Sub-grid FV can over-pond narrow channels. |
+
+**Retired:** *Boann, sub-grid channels* (SGC) was retired in Boann 8.8.0. It keeps its place in the list so saved models do not shift, but choosing it stops with a pointer to sub-grid local inertial.
+
+**Recommended (auto)** picks an engine for the computer the run is on, not for the job. Choose from the table when the class matters.
+
+**Which computer part runs it.** Every Boann solver runs on any CPU. On a Mac with Apple silicon the Metal GPU is used and is the fastest everywhere. On an Intel Mac with an AMD Radeon, the CPU is faster for ACC and NIT, and the Radeon GPU is faster for FV1, FV2 and DG2 (a 24 h Soukup run at 4 m: ACC 108 min on the CPU against 261 on the GPU; FV1 360 against 258). On Windows the CPU build is the default; an Intel Arc or other OpenCL GPU is opt-in (`--backend opencl` on the Boann command line). GPU and CPU agree to about 1 cm.
+
+**Manning's n.** Use the default (0.05) or a land-cover grid. Do not raise n to slow a front that looks too fast: on Toce a higher n moved the wrong things. Use FV1 instead.
+
 ## Grid size (CELL) on flat plains (Runner 3.14.7)
 **What it does.** Before a run the Runner looks at a coarse DEM window about 4 km across centred on the dam (`SAMPLE_HALF_M` = 2000 m). The ground counts as a **flat section-road plain** (`flat_section_plain`) when both hold:
 - relief (95th minus 5th percentile elevation) is **25 m or less**, and
