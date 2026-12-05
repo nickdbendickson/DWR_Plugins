@@ -19,8 +19,8 @@ from . import deckio as bl
 from . import backends as be
 from . import restart
 from . import tracker
-from . import engine as mfe
-from .engine import Deck, _f, _setf
+from . import fvdeck as mfe
+from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing (HLLC finite volume, on the GPU via Metal)"
 VERSION = "0.5.0"     # 0.5.0 (Boann 8.5.0): edge ghost cells restated from the Boann 9 spec; only water-level edges move. 0.4.0 (Boann 6.8.0): water-level (HFIX / HVAR) edge faces (new input, no existing
