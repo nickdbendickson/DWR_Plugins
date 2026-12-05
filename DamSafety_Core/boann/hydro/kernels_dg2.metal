@@ -744,6 +744,7 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
         F3 fl;
         fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
         float bxL = 0.0f, bxR = 0.0f;        // SRM bed terms (interior faces between valid cells)
+        float axL = 0.0f, axR = 0.0f;        // Audusse-form bed terms on SRM's s, for the slope equation
         if (c > 0u && c < nx) {       // interior face between l (+x edge) and rr (-x edge)
             uint l = r * nx + c - 1u;
             uint rr = l + 1u;
@@ -766,6 +767,8 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
                 fl = mf_hllc(hLs, uL, vL, hRs, uR, vR, g);
                 bxL = sr.bL;
                 bxR = sr.bR;
+                axL = 0.5f * g * (hLe * hLe - hLs * hLs);
+                axR = 0.5f * g * (hRe * hRe - hRs * hRs);
             } else if (ok[l] != 0 && Uh[3u * l] > MF_HVEL) {  // NoData on the right: a wall, as at the domain edge
                 float wn = mf_vel(Uhu[3u * l], Uh[3u * l]);
                 float wt = mf_vel(Uhv[3u * l], Uh[3u * l]);
@@ -791,6 +794,9 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
         fxh[f] = fl.h;
         fxhu[f] = fl.mn + bxL;       // normal momentum flux + bed term as the - side (L) sees it
         fs[f] = fl.mn + bxR;         // ... and as the + side (R) sees it (used between valid cells)
+        uint nfs = ny * (nx + 1u) + (ny + 1u) * nx;   // x + y faces: fs holds three such runs
+        fs[nfs + f] = fl.mn + axL;          // slope-equation flux, - side (Boann 8.12.0, see k_cont)
+        fs[2u * nfs + f] = fl.mn + axR;     // ... + side
         fxhv[f] = fl.mt;
     }
 
@@ -799,6 +805,7 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
         F3 fl;
         fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
         float byU = 0.0f, byD = 0.0f;        // SRM bed terms (interior faces between valid cells)
+        float ayU = 0.0f, ayD = 0.0f;        // Audusse-form bed terms on SRM's s, for the slope equation
         if (r > 0u && r < ny) {
             uint u = (r - 1u) * nx + c;
             uint d = u + nx;
@@ -821,6 +828,8 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
                 fl = mf_hllc(hUs, nU, tU, hDs, nD, tD, g);
                 byU = sr.bL;
                 byD = sr.bR;
+                ayU = 0.5f * g * (hUe * hUe - hUs * hUs);
+                ayD = 0.5f * g * (hDe * hDe - hDs * hDs);
             } else if (ok[u] != 0 && Uh[3u * u] > MF_HVEL) {  // NoData on the south: a wall, as at the domain edge
                 float wn = mf_vel(Uhv[3u * u], Uh[3u * u]);
                 float wt = mf_vel(Uhu[3u * u], Uh[3u * u]);
@@ -847,6 +856,9 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
         fyhu[f] = fl.mt;
         fyhv[f] = fl.mn + byU;       // normal momentum flux + bed term as the - side (U) sees it
         fs[ny * (nx + 1u) + f] = fl.mn + byD;   // ... and as the + side (D), after the x faces
+        uint nfs = ny * (nx + 1u) + (ny + 1u) * nx;
+        fs[nfs + ny * (nx + 1u) + f] = fl.mn + ayU;         // slope-equation flux, - side
+        fs[2u * nfs + ny * (nx + 1u) + f] = fl.mn + ayD;    // ... + side
     }
 
     float tot = simd_sum(outflow);
@@ -926,6 +938,18 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
     float ChuW = (c > 0u && ok[i - 1u] != 0) ? fs[fx] : fxhu[fx] + SxL;
     float ChvS = (r + 1u < ny && ok[i + nx] != 0) ? fyhv[i + nx] : fyhv[i + nx] + SyD;
     float ChvN = (r > 0u && ok[i - nx] != 0) ? fs[xfaces + i] : fyhv[i] + SyU;
+    // The slope (first-moment) equations take the bed term in Audusse's form on the same SRM
+    // depth s, hg (h_edge^2 - s^2), not SRM's: SRM's term is a force spread over the cell, which
+    // has no first moment, so in the slope equation it pushed the discharge slope by sqrt(3) times
+    // the whole bed force every stage (a uniform sheet on a slope: dhux = -sqrt(3) dt g h S), held
+    // back only by the limiter (unlimited, the 2 % plane sat 6-8 % off and the 30 % plane went
+    // unsteady). Audusse's form is 0 for a uniform sheet (s = h_edge) and equals SRM's wherever no
+    // raise or unresolved step applies, so a lake at rest is unchanged bit for bit.
+    uint nfs = xfaces + (ny + 1u) * nx;
+    float ChuEs = (c + 1u < nx && ok[i + 1u] != 0) ? fs[nfs + fx + 1u] : ChuE;
+    float ChuWs = (c > 0u && ok[i - 1u] != 0) ? fs[2u * nfs + fx] : ChuW;
+    float ChvSs = (r + 1u < ny && ok[i + nx] != 0) ? fs[nfs + xfaces + i + nx] : ChvS;
+    float ChvNs = (r > 0u && ok[i - nx] != 0) ? fs[2u * nfs + xfaces + i] : ChvN;
 
     // -- internal Gauss-point physical fluxes (cell's own bed; xi,eta = +/- 1/sqrt(3)) -------
     // x direction: states w0 +/- w1x
@@ -957,12 +981,12 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
     float dhv0 = -invdx * ((fxhv[fx + 1u] - fxhv[fx]) + (ChvS - ChvN));
     // x-slope (coefficient 1): sqrt(3) (interface sum) - sqrt(3) (internal Gauss sum), x only
     float dhx  = -s3 * ((fxh[fx + 1u] + fxh[fx]) - (Fh_xp + Fh_xm));
-    float dhux = -s3 * ((ChuE + ChuW) - (Fhu_xp + Fhu_xm));
+    float dhux = -s3 * ((ChuEs + ChuWs) - (Fhu_xp + Fhu_xm));
     float dhvx = -s3 * ((fxhv[fx + 1u] + fxhv[fx]) - (Fhv_xp + Fhv_xm));
     // y-slope (coefficient 2): y only
     float dhy  = -s3 * ((fyh[i + nx] + fyh[i]) - (Gh_yp + Gh_ym));
     float dhuy = -s3 * ((fyhu[i + nx] + fyhu[i]) - (Ghu_yp + Ghu_ym));
-    float dhvy = -s3 * ((ChvS + ChvN) - (Ghv_yp + Ghv_ym));
+    float dhvy = -s3 * ((ChvSs + ChvNs) - (Ghv_yp + Ghv_ym));
 
     float srcterm = src[i] * dt / (dx * dx);     // point source into the element average
 

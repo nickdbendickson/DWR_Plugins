@@ -473,10 +473,12 @@ forward Euler in time:
   constant, so plain Audusse turned every face of a slope into a step (an inflow-fed sheet ~45 %
   too shallow on a 2 % plane, 2–3× too deep on 30 %). Faces between valid cells now take FV1's
   surface reconstruction (`mf_srm`) on the modal edge depths, with each cell's minmod bed slope;
-  the bed terms enter the "combined" face momentum used by both the average and the slope
-  equations. Friction acts inside each RK2 stage, as FV2. Planes within 0.5 % of normal depth with the
-  default minmod limiter (with `--no-limiter` a uniform sheet's slope coefficient is forced by
-  the bed term and the sheet drifts, worst on steep planes); a lake at rest and a pond below a wet crest keep the Audusse form; walls and edges unchanged.
+  the average equation takes SRM's bed term, the slope equations Audusse's form on the same
+  reconstructed depth (SRM's term has no first moment; fed to the slope equation it forced a
+  uniform sheet's discharge slope every stage). Friction acts inside each RK2 stage, as FV2.
+  Planes within 0.8 % of normal depth with the default minmod limiter, and the thin unlimited
+  cases that run within 0.5 % (unlimited float32 DG2 still collapses on some fine-cell cases, as
+  before); a lake at rest and a pond below a wet crest keep the Audusse form; walls and edges unchanged.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
   explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
   edges are reflective walls.

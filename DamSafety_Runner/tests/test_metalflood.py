@@ -1544,6 +1544,28 @@ def metalflood_fv2_thin_sheet_on_a_plane_is_at_normal_depth():
 
 
 @test
+def metalflood_dg2_thin_sheet_on_a_plane_is_at_normal_depth():
+    """Boann 8.12.0: DG2 takes FV1's surface reconstruction at faces and friction inside each RK2
+    stage. Before, a thin inflow-fed sheet sat far from Manning normal depth (2 % plane, 5 m cells,
+    n 0.03, 5 mm: +54 %; 30 %, n 0.05: +181 %). The slope (first-moment) equations take the bed
+    term in Audusse's form on the reconstructed depth: SRM's own term there forced a uniform
+    sheet's discharge slope every stage, which only the limiter hid (unlimited: +8 % and +25 %).
+    Both limiter settings must now hold normal depth, and the .mass Qout must equal Qin at steady
+    state (it was the two-stage sum before 8.11.0)."""
+    _need_cpu_build()
+    d = _tmp()
+    try:
+        for lim in (True, False):
+            for i, (slope, n) in enumerate(((0.02, 0.03), (0.3, 0.05))):
+                err, qq = _plane_check(os.path.join(d, "{}{}".format(int(lim), i)), 3, slope, 5.0,
+                                       n, 0.005, limiter=lim)
+                assert abs(err) < 0.01, (lim, slope, n, err)
+                assert abs(qq - 1.0) < 0.03, (lim, slope, n, qq)
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
 def metalflood_point_source_volume_matches_hydrograph():
     """A "P x y QVAR" point source puts in exactly its hydrograph volume, in every Boann engine and
     at any cell size. The .bdy value is a discharge per unit width (m2/s), as LISFLOOD-FP 8.3

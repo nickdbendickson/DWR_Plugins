@@ -160,7 +160,8 @@ def dg2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
     packed, three modal coefficients per cell (3*cells floats): [3 i + 0] element average, [3 i + 1]
     x-slope, [3 i + 2] y-slope. The bed z is piecewise constant (one float per cell). fs (Boann
     8.12.0) holds each face's normal momentum flux + surface-reconstruction bed term as its + side
-    cell sees it (x faces first, then y faces; fxhu / fyhv carry the - side's). tseed and ton
+    cell sees it (x faces first, then y faces; fxhu / fyhv carry the - side's), then the same
+    two sides' fluxes with the bed term in Audusse's form for the slope equations. tseed and ton
     are the dry-tile skip. 30 buffers plus Params at 30 = 31 slots, Metal's cap."""
     cells = ny * nx
     nsrcb, n_src = _wl_counts(ny, nx, n_src, n_wl)
@@ -174,7 +175,7 @@ def dg2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
             ("st", u, S_WORDS), ("fxh", f, xf), ("fxhu", f, xf), ("fxhv", f, xf),
             ("fyh", f, yf), ("fyhu", f, yf), ("fyhv", f, yf),
             ("Uh0", f, 3 * cells), ("Uhu0", f, 3 * cells), ("Uhv0", f, 3 * cells),
-            ("fs", f, xf + yf),
+            ("fs", f, 3 * (xf + yf)),
             ("tseed", u, tile_count(ny, nx)), ("ton", u, tile_count(ny, nx))]
 
 
