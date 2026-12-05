@@ -423,8 +423,8 @@ def test_one_boann_copy_gate():
     try:
         _w(root, "DamSafety_Core/boann/__init__.py", "")
         _w(root, "DamSafety_Core/boann/hydro/version.py", 'BOANN_VERSION = "6.3.1"\n')
-        _w(root, "DamSafety_Core/boann/hydro/engine.py", "X = 1\n")
-        _w(root, "DamSafety_Core/boann/hydro/kernels.metal", "// k\n")
+        _w(root, "DamSafety_Core/boann/hydro/engine_fv.py", "X = 1\n")
+        _w(root, "DamSafety_Core/boann/hydro/kernels_fv.metal", "// k\n")
         _w(root, "DamSafety_Core/boann/grid/fill.py", "Y = 1\n")
         boann_files.write(os.path.join(root, "DamSafety_Core", "boann"))
         for rel, core in C.BOANN_SHIMS.items():
@@ -439,8 +439,8 @@ def test_one_boann_copy_gate():
         _w(root, "DamSafety_Screening/core/metalflood/engine.py", "X = 2\n")
         _w(root, "DamSafety_Runner/core/metalterrain/__init__.py",
            "from DamSafety_Core import alias as _alias\n_alias.install(__name__, 'DamSafety_Core.boann.hydro')\n")
-        _w(root, "DamSafety_Finder/core/flood/engine.py", "X = 3\n")
-        _w(root, "DamSafety_Finder/core/flood/kernels.metal", "// k\n")
+        _w(root, "DamSafety_Finder/core/flood/engine_fv.py", "X = 3\n")
+        _w(root, "DamSafety_Finder/core/flood/kernels_fv.metal", "// k\n")
         _w(root, "DamSafety_Core/boann/grid/fill.py", "Y = 2\n")
         problems = []
         C.check_one_boann(problems, root, ref="NO-SUCH-REF")

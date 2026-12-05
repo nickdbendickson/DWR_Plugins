@@ -81,3 +81,96 @@ long long mf_run_batch_tiles(void** b, const Params* pp, int nsteps, int chunk) 
     return run;
 }
 }
+
+// -- fast text writer for the result grids (deckio._write_asc_fast) -------------------------
+// mf_format_rows writes rows x nx doubles as np.savetxt(fmt="%.<prec>f") does: values separated
+// by one space, each row ended by '\n'. Each value is the exactly rounded decimal of its binary
+// value (round half to even, as Python's float formatting), with a '-' whenever the sign bit is
+// set (-0.0 and -0.0004 print as -0.000 at prec 3). Returns the bytes written, or -1 when it cannot
+// write the block (NaN or infinity, |v| * 10^prec >= 2^62, prec outside 0..6, buffer too small),
+// so the caller falls back to np.savetxt.
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+extern "C" long long mf_format_rows(const double* a, int rows, int nx, int prec, char* buf,
+                                    long long cap) {
+    if (prec < 0 || prec > 6 || rows < 0 || nx < 1) {
+        return -1;
+    }
+    static const uint64_t P10[7] = {1ull, 10ull, 100ull, 1000ull, 10000ull, 100000ull, 1000000ull};
+    const uint64_t scale = P10[prec];
+    const double limit = 4611686018427387904.0;          // 2^62
+    long long n = 0;
+    char digits[32];
+    for (int r = 0; r < rows; ++r) {
+        for (int c = 0; c < nx; ++c) {
+            double v = a[(long long)r * nx + c];
+            if (!std::isfinite(v)) {
+                return -1;
+            }
+            bool neg = std::signbit(v);
+            double av = std::fabs(v);
+            if (av * (double)scale >= limit) {
+                return -1;
+            }
+            uint64_t q = 0;
+            if (av != 0.0) {
+                int e2;
+                double m = std::frexp(av, &e2);             // av = m * 2^e2, 0.5 <= m < 1
+                uint64_t mant = (uint64_t)std::ldexp(m, 53); // exact: av = mant * 2^(e2 - 53)
+                int e = e2 - 53;
+                unsigned __int128 prod = (unsigned __int128)mant * scale;
+                if (e >= 0) {
+                    q = (uint64_t)(prod << e);
+                } else {
+                    int s = -e;
+                    if (s >= 127) {
+                        q = 0;                              // far below half a unit: rounds to 0
+                    } else {
+                        unsigned __int128 whole = prod >> s;
+                        unsigned __int128 rem = prod - (whole << s);
+                        unsigned __int128 half = (unsigned __int128)1 << (s - 1);
+                        if (rem > half || (rem == half && (whole & 1))) {
+                            whole += 1;
+                        }
+                        q = (uint64_t)whole;
+                    }
+                }
+            }
+            uint64_t ip = q / scale, fp = q % scale;
+            int k = 0;
+            do {
+                digits[k++] = (char)('0' + ip % 10);
+                ip /= 10;
+            } while (ip);
+            long long need = (long long)k + (neg ? 1 : 0) + (prec ? prec + 1 : 0) + 1;
+            if (n + need > cap) {
+                return -1;
+            }
+            if (c > 0) {
+                buf[n - 0] = ' ';
+                n += 1;
+            }
+            if (neg) {
+                buf[n++] = '-';
+            }
+            while (k) {
+                buf[n++] = digits[--k];
+            }
+            if (prec) {
+                buf[n++] = '.';
+                for (int d = prec - 1; d >= 0; --d) {
+                    buf[n + d] = (char)('0' + fp % 10);
+                    fp /= 10;
+                }
+                n += prec;
+            }
+        }
+        if (n + 1 > cap) {
+            return -1;
+        }
+        buf[n++] = '\n';
+    }
+    return n;
+}

@@ -1,9 +1,10 @@
-"""Where the kernels of kernels.metal run.
+"""Where the FV-family kernels (kernels_fv*.metal, kernels_dg2.metal) run; the ACC engine's
+own backend is acc9_backend.py.
 
 MetalBackend   the Apple GPU, through the Metal framework called with ctypes (no PyObjC, no
                Xcode, nothing to install: the shader source is compiled by Metal at run time).
                Apple silicon (no float atomics needed).
-CpuBackend     the same kernel source built as C++ (mf_shim.h + cpu_kernels.cpp): a library
+CpuBackend     the same kernel source built as C++ (mf_shim.h + cpu_kernels_fv.cpp etc.): a library
                shipped with the plugin (prebuilt/<platform>/, made by the release workflow with
                tools/build_boann_cpu.py) when one matches the source's hash, else compiled with
                the computer's C++ compiler at first use and cached by that hash. Built with
@@ -38,9 +39,7 @@ import time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KERNEL_SOURCE = os.path.join(HERE, "kernels.metal")
 SHIM = os.path.join(HERE, "mf_shim.h")
-CPU_SOURCE = os.path.join(HERE, "cpu_kernels.cpp")
 FV_KERNEL_SOURCE = os.path.join(HERE, "kernels_fv.metal")
 FV_CPU_SOURCE = os.path.join(HERE, "cpu_kernels_fv.cpp")
 FV2_KERNEL_SOURCE = os.path.join(HERE, "kernels_fv2.metal")
@@ -49,9 +48,7 @@ DG2_KERNEL_SOURCE = os.path.join(HERE, "kernels_dg2.metal")
 DG2_CPU_SOURCE = os.path.join(HERE, "cpu_kernels_dg2.cpp")
 
 S_WORDS = 32
-KERNELS = ("k_begin", "k_faces", "k_scale", "k_limit", "k_cont", "k_end",
-           "k_tclear", "k_tseed", "k_tgrow")
-# The ACC kernels' dry-tile skip on the GPU (Runner 3.90.0, Boann 5.5.0; kernels.metal MF_TILE):
+# The FV kernels' dry-tile skip on the GPU (Runner 3.90.0, Boann 5.5.0; MF_TILE in the kernels):
 # tiles of TILE x TILE cells, the state word that turns it on, and the switch. DAMSAFETY_MF_TILES=0
 # runs the whole window, which changes the time and nothing else.
 TILE = 16
@@ -80,14 +77,14 @@ class BackendError(RuntimeError):
 
 
 class Params(ctypes.Structure):
-    """struct Params of kernels.metal, field for field."""
+    """struct Params of the FV-family kernels, field for field."""
     _fields_ = [(n, ctypes.c_uint32) for n in (
         "nx", "ny", "r0", "c0", "wr", "wc", "free_mask", "n_src", "n_series",
         "fric2d", "clip_end", "inflow_lf_order")] + [(n, ctypes.c_float) for n in (
             "dx", "dt0", "alpha", "g", "dry", "maxhflow", "velmin", "arr_depth", "t0", "t_end",
             "theta")] + [("rain", ctypes.c_uint32), ("n_wl", ctypes.c_uint32),
                          ("src_cfl", ctypes.c_uint32), ("advect", ctypes.c_uint32)]
-    # "rain" is kernels.metal's rainfall switch (ACC and FV1; FV2 / DG2 declare that word
+    # "rain" is the rainfall switch (FV1; FV2 / DG2 declare that word
     # as an unused float pad4, left 0 = 0.0f). "n_wl" (Boann 6.8.0) counts the water-level (HFIX /
     # HVAR) boundary faces, listed in s_cell / s_series after the n_src point sources; 0 in every
     # deck without one. "src_cfl" (Boann 6.13.0) turns
@@ -104,21 +101,6 @@ def _wl_counts(ny, nx, n_src, n_wl):
     if not n_wl:
         return cells, n_src
     return cells + 2 * (nx + ny), n_src + n_wl
-
-
-def buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
-    """[(name, dtype, count)] in the order of the kernels' buffer indices 0..24."""
-    cells = ny * nx
-    nsrcb, n_src = _wl_counts(ny, nx, n_src, n_wl)
-    f, u = np.float32, np.uint32
-    return [("z", f, cells), ("n2", f, cells), ("h", f, cells), ("qx", f, ny * (nx + 1)),
-            ("qy", f, (ny + 1) * nx), ("src", f, nsrcb), ("scl", f, cells), ("hmax", f, cells),
-            ("tmax", f, cells), ("arr", f, cells), ("vmax", f, 2 * cells), ("ok", np.uint8, cells),  # vmax: [0:cells) peak speed; [cells:) peak depth x speed
-            ("s_cell", u, n_src), ("s_series", u, n_src), ("ser_off", u, n_series + 1),
-            ("ser_t", f, n_values), ("ser_q", f, n_values), ("cursor", u, n_series),
-            ("st", u, S_WORDS), ("qxo", f, ny * (nx + 1)), ("qyo", f, (ny + 1) * nx),
-            ("vxf", f, ny * (nx + 1)), ("vyf", f, (ny + 1) * nx),
-            ("tseed", u, tile_count(ny, nx)), ("ton", u, tile_count(ny, nx))]
 
 
 def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
@@ -194,23 +176,6 @@ class Spec:
         self.kernels = tuple(kernels)
         self.params_cls = params_cls
         self.plan = plan
-
-
-def _flood_plan(p):
-    one = (1, 1, 1)
-    faces = (p.wc + 1, p.wr + 1, 1)
-    cells = (p.wc, p.wr, 1)
-    return [("k_begin", one), ("k_faces", faces), ("k_scale", cells), ("k_limit", faces),
-            ("k_cont", cells), ("k_end", one)]
-
-
-def _flood_tile_plan(p):
-    tiles = (-(-int(p.wc) // TILE), -(-int(p.wr) // TILE), 1)
-    return [("k_tclear", tiles), ("k_tseed", (p.wc, p.wr, 1)), ("k_tgrow", tiles)]
-
-
-FLOOD_SPEC = Spec("mf", KERNEL_SOURCE, SHIM, CPU_SOURCE, KERNELS, Params, _flood_plan,
-                  tile_plan=_flood_tile_plan)
 
 
 def _tiles_on(spec, params, chunk):
@@ -684,13 +649,13 @@ def cpu_build_command(spec, cxx, out, openmp=True, extra=(), omp_flags=None):
     return cmd + inc + ["-x", "c++", spec.cpu_source] + list(extra) + list(link) + ["-o", out]
 
 
-def cpu_available(spec=FLOOD_SPEC):
+def cpu_available(spec=FV_SPEC):
     """True when the CPU build of spec can be had here without a Metal GPU: a prebuilt library
     shipped for this computer, or a C++ compiler to build one (Boann 6.8.1)."""
     return bool(prebuilt_available(spec) or find_compiler())
 
 
-def prebuilt_available(spec=FLOOD_SPEC):
+def prebuilt_available(spec=FV_SPEC):
     """True when this plugin ships a CPU build of spec's current sources for this computer."""
     d = os.path.join(PREBUILT_DIR, platform_tag())
     return any(os.path.isfile(os.path.join(d, cpu_library_name(spec, library_ext(), omp)))
@@ -722,7 +687,7 @@ def _openmp_wanted():
     return os.environ.get("DAMSAFETY_MF_OPENMP", "1").strip().lower() not in ("0", "no", "false", "off")
 
 
-def build_cpu_library(spec=FLOOD_SPEC, log=None):
+def build_cpu_library(spec=FV_SPEC, log=None):
     """The CPU build of the kernels, its path: a prebuilt library shipped with the plugin for
     these exact sources, else one compiled here once per source version (OpenMP first, the
     one-core build if the compiler has no OpenMP)."""
@@ -848,14 +813,14 @@ def threads_wanted():
 class CpuBackend:
     kind = "cpu"
 
-    def __init__(self, spec=FLOOD_SPEC, log=None):
+    def __init__(self, spec=FV_SPEC, log=None):
         self.spec = spec
         self.path = build_cpu_library(spec, log)
         self.lib = ctypes.CDLL(self.path)
         self.lib.mf_run_batch.argtypes = [ctypes.c_void_p, ctypes.POINTER(spec.params_cls),
                                           ctypes.c_int]
         self.lib.mf_run_batch.restype = ctypes.c_int
-        # the dry-cell skip (Runner 3.61.0; FLOOD_SPEC only, absent from an older prebuilt
+        # the dry-cell skip (Runner 3.61.0; specs whose CPU build has it, absent from an older prebuilt
         # library): DAMSAFETY_MF_SKIP=0 turns it off, which changes the time and nothing else
         self.skip = (hasattr(self.lib, "mf_run_batch_skip")
                      and os.environ.get("DAMSAFETY_MF_SKIP", "1").strip() != "0")
@@ -1020,7 +985,7 @@ def metal_available():
 class MetalBackend:
     kind = "metal"
 
-    def __init__(self, spec=FLOOD_SPEC, log=None):
+    def __init__(self, spec=FV_SPEC, log=None):
         self.spec = spec
         if sys.platform != "darwin":
             raise BackendError("Metal needs macOS")
@@ -1249,7 +1214,7 @@ class MetalBackend:
             setattr(self, obj, None)
 
 
-def make_backend(which="auto", log=None, spec=FLOOD_SPEC):
+def make_backend(which="auto", log=None, spec=FV_SPEC):
     """'metal', 'cpu', 'opencl' or 'auto' (Metal when this Mac has it, else the CPU build; auto
     never picks OpenCL, which is asked for by name). The DAMSAFETY_MF_BACKEND environment
     variable overrides 'auto'."""
