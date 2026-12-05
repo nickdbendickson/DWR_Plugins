@@ -30,7 +30,7 @@ _LAYOUT = {"fv": mfb.fv_buffer_layout, "fv2": mfb.fv2_buffer_layout,
            "dg2": mfb.dg2_buffer_layout}
 _KERNEL = {"fv": mfb.FV_KERNEL_SOURCE, "fv2": mfb.FV2_KERNEL_SOURCE,
            "dg2": mfb.DG2_KERNEL_SOURCE}
-_TON = {"fv": 27, "fv2": 29, "dg2": 28}          # buffer index of ton (ACC is 24)
+_TON = {"fv": 27, "fv2": 29, "dg2": 29}          # buffer index of ton (ACC is 24); DG2 +1 for fs (8.12.0)
 ENVS = ("DAMSAFETY_MF_SKIP", "DAMSAFETY_MF_CPU_TILES", "DAMSAFETY_MF_TILES")
 STATS = ("steps", "batches", "injected_m3", "outflow_m3", "final_volume_m3", "clipped_m3",
          "mass_error_m3", "rain_m3")
@@ -124,7 +124,8 @@ def boann_fv_tiles_kernels_match_the_backend():
     assert len(fv2_names) == 30                      # Params at 30, the Metal cap
     dg2_names = [n for n, _, _ in mfb.dg2_buffer_layout(4, 4, 1, 1, 2)]
     assert dg2_names.index("Uh0") == 24 and dg2_names.index("ton") == _TON["dg2"], dg2_names
-    assert len(dg2_names) == 29                      # Params at 29
+    assert dg2_names.index("fs") == 27, dg2_names   # Boann 8.12.0: the + side face bed terms
+    assert len(dg2_names) == 30                      # Params at 30, the Metal cap
     # rain turns FV1's skip off (its Params carries the rain word, as the ACC engine's does)
     p = mfb.Params()
     p.wr, p.wc, p.rain = 40, 70, 1

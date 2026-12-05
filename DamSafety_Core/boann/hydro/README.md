@@ -451,12 +451,13 @@ forward Euler in time:
   SRM 0.0 %). At a shoreline (one side much shallower) the smooth-slope clip fades with the depth
   ratio across the face, so still water at a sloping edge does not start a false current. The face
   kernel stores both sides' normal momentum flux plus bed term (`fxhu`/`fxs` on x faces,
-  `fyhv`/`fys` on y faces); FV2, DG2 and sub-grid FV keep plain Audusse. **Boann 8.10.0:** the
-  raise fades out in still deep water, where it let two cells hold a surface step of up to the
-  resolved bed rise with no restoring force (a still 1.5 m pond over 4-9 cm bed pits drifted
-  1.1 cm in 3 h in float32). It is kept in full while the shallower side is within 3 face bed
-  steps of depth or either side moves at Froude >= 0.1, and is gone from 6 steps and Froude
-  0.05 (`mf_froude`); thin films and deep sheet flow keep the 8.9.0 answer.
+  `fyhv`/`fys` on y faces); DG2 takes it too (8.12.0); FV2 and sub-grid FV keep plain
+  Audusse. **Boann 8.10.0:** the raise fades out in still deep water, where it let two cells
+  hold a surface step of up to the resolved bed rise with no restoring force (a still 1.5 m pond
+  over 4-9 cm bed pits drifted 1.1 cm in 3 h in float32). It is kept in full while the
+  shallower side is within 3 face bed steps of depth or either side moves at Froude >= 0.1, and
+  is gone from 6 steps and Froude 0.05 (`mf_froude`); thin films and deep sheet flow keep the
+  8.9.0 answer.
 - **Implicit Manning friction (Boann 8.9.0)**, also in FV2, DG2 and sub-grid FV: the friction
   factor solves `cf² − cf = a` with `a = g n² dt |u*| / h^(4/3)`, i.e. `cf = (1 + √(1 + 4a))/2`.
   The old semi-implicit `cf = 1 + a` took the speed from the friction-free predictor, so it
@@ -468,6 +469,14 @@ forward Euler in time:
   predictor drove a thin sheet on a slope 10–20× past its steady speed and the corrector's fluxes
   broke the CFL limit: an inflow-fed sheet of 1–50 mm sat 50–85 % too shallow and never settled.
   Now within 0.1 % of Manning normal depth on 2 % and 30 % planes (1, 5 and 10 m cells).
+- **DG2 surface reconstruction and per-stage friction (Boann 8.12.0)**: DG2's bed is piecewise
+  constant, so plain Audusse turned every face of a slope into a step (an inflow-fed sheet ~45 %
+  too shallow on a 2 % plane, 2–3× too deep on 30 %). Faces between valid cells now take FV1's
+  surface reconstruction (`mf_srm`) on the modal edge depths, with each cell's minmod bed slope;
+  the bed terms enter the "combined" face momentum used by both the average and the slope
+  equations. Friction acts inside each RK2 stage, as FV2. Planes within 0.5 % of normal depth with the
+  default minmod limiter (with `--no-limiter` a uniform sheet's slope coefficient is forced by
+  the bed term and the sheet drifts, worst on steep planes); a lake at rest and a pond below a wet crest keep the Audusse form; walls and edges unchanged.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
   explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
   edges are reflective walls.

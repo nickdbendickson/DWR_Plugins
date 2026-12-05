@@ -29,6 +29,12 @@
 //     (HLLC flux + Audusse source) is used for both the average and the slope, which makes the slope
 //     equation well balanced: at rest every face and internal flux is 0.5 g (eta - z_cell)^2 and the
 //     weighted combination cancels, so the slopes stay zero;
+//   - Boann 8.12.0: between two valid cells the face depths and bed terms are the surface
+//     reconstruction method's (Xia, Liang, Ming & Hou 2017, as kernels_fv.metal mf_srm) on the
+//     modal edge depths, with each cell's minmod bed slope along the face normal. With the
+//     piecewise-constant bed, Audusse turned every face of a slope into a step: a thin sheet sat
+//     45 % too shallow on a 2 % plane and 2-3x too deep on 30 %. A lake at rest and a pond below a
+//     wet crest keep the Audusse form (deta = 0, dzs = 0), as in FV1;
 //   - positivity / wetting-drying: a cell at or below the dry depth is treated as first order (its
 //     slopes are read as zero), and every reconstructed edge/Gauss depth is clamped to >= 0;
 //   - edge / Gauss VELOCITIES are reconstructed as primitives (Runner 3.67.0): u at a reconstruction
@@ -43,8 +49,9 @@
 //     free surface eta for mass (so it stays well balanced) and the discharge slopes directly. Off
 //     by default in the plain scheme, which Kesserwani et al. (2018) report is
 //     better for typical flood flows; on, it is applied only where it actually clips a slope;
-//   - SSP-RK2 (Heun) in time, exactly as kernels_fv2.metal: U* = U^n + dt L(U^n);
-//     U^{n+1} = 1/2 U^n + 1/2 (U* + dt L(U*)); dt set once from U^n;
+//   - SSP-RK2 (Heun) in time, exactly as kernels_fv2.metal: U* = F(U^n + dt L(U^n));
+//     U^{n+1} = 1/2 U^n + 1/2 F(U* + dt L(U*)), F the implicit friction inside each stage
+//     (Boann 8.12.0); dt set once from U^n;
 //   - dt = min(initial_tstep, cfl dx / max_cell(|u|+c, |v|+c)), cfl capped at MF_DG2_CFL = 1/3 (the
 //     RKDG2 linear-stability limit, below the finite-volume 0.45), computed on the GPU every step;
 //   - domain edges use first-order ghost cells (Boann 9 spec, "FV1, FV2 and DG2 edge rules"; see
@@ -54,7 +61,7 @@
 //
 // Compiled two ways, exactly like kernels_fv2.metal: by Metal at run time on a Mac, and as C++ with
 // mf_shim.h (cpu_kernels_dg2.cpp) everywhere else. Every kernel shares one argument list
-// (MF_ARGS_DG2, 27 buffers 0..26 + Params at 27, within Metal's 31-slot cap) so one dispatcher
+// (MF_ARGS_DG2, 30 buffers 0..29 + Params at 30, Metal's 31-slot cap) so one dispatcher
 // serves all.
 
 #ifndef MF_CPU
@@ -149,11 +156,12 @@ struct Params {
     uint advect;          // unused (the ACC engine's advection term, Boann 8.1.0; keeps the layout)
 };
 
-// Buffer layout for the DG2 scheme (its own order, 0..28; Params at 29). The three conserved
+// Buffer layout for the DG2 scheme (its own order, 0..29; Params at 30). The three conserved
 // variables and their previous-step copy are stored packed (three modal coefficients per cell):
 // Uh/Uhu/Uhv and Uh0/Uhu0/Uhv0 each hold 3*cells floats. The bed z is one float per cell (piecewise
 // constant). The interface fluxes fxh..fyhv are as in the FV kernels. tseed and ton are the
-// dry-tile skip (one uint per tile). 29 buffers plus Params stay inside Metal's 31-slot cap.
+// dry-tile skip (one uint per tile). fs (Boann 8.12.0) is each face's normal momentum flux plus
+// bed term as its + side sees it (x faces, then y faces). 30 buffers plus Params = Metal's 31 slots.
 inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
 
 #define MF_ARGS_DG2 \
@@ -184,9 +192,10 @@ inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
     device float* Uh0 B(24), \
     device float* Uhu0 B(25), \
     device float* Uhv0 B(26), \
-    device uint* tseed B(27), \
-    device uint* ton B(28), \
-    constant Params& p B(29), \
+    device float* fs B(27), \
+    device uint* tseed B(28), \
+    device uint* ton B(29), \
+    constant Params& p B(30), \
     uint2 gid GID
 
 struct F3 { float h, mn, mt; };   // flux: mass, normal momentum, tangential momentum
@@ -218,6 +227,84 @@ inline float mf_fric_q(float q, float qt, float h, float n2, float dt, float g, 
     float spd = sqrt(q * q + qt * qt) / h;
     float a = g * n2 * dt * spd / pow(h, 4.0f / 3.0f);
     return q / (1.0f + 2.0f * a / (1.0f + sqrt(1.0f + 4.0f * a)));   // cf = (1 + sqrt(1 + 4a)) / 2, no cancellation near 1
+}
+
+inline float mf_mm(float a, float b) {          // minmod
+    return (a * b <= 0.0f) ? 0.0f : ((fabs(a) < fabs(b)) ? a : b);
+}
+
+// Face depths and bed terms of the surface reconstruction method (Boann 8.9.0; Xia, Liang, Ming
+// & Hou 2017, Water Resources Research 53:3730, as coded in their HiPIMS / SynxFlow GPU kernel).
+// Plain Audusse (2004) cuts the face depth to the water above max(zL, zR). Where a thin film runs
+// down a slope whose bed step per cell is taller than the film, that makes every face a small
+// dam break onto a dry bed and drops the slope force: sheet flow then sits at a depth set by the
+// depth alone (27 % too shallow on a 2 % plane, 70-80 % too deep at 30 %), and deep flow down a
+// slope runs ~2.5 % deep. SRM splits the bed step into the part a smooth slope explains (from each
+// cell's minmod bed slope, mL / mR = dx * slope along the face normal) and the unresolved
+// discontinuity (clip). Only the smooth part may raise a face depth (deta), and only toward the
+// lower surface, so a pond below a wet crest or a sharp embankment step still sees Audusse's wall:
+// no water climbs a step. A lake at rest has deta = 0 and dz* = 0 and takes the Audusse form
+// bit for bit. sL / sR are the face depths for the Riemann solver; bL / bR the bed terms added to
+// the - side (bL) and + side (bR) normal momentum flux.
+// The larger Froude number of a face's two sides (0 for a side at or below MF_HVEL): mf_srm
+// keeps the surface reconstruction in moving water and fades it in still deep water.
+inline float mf_froude(float uL, float vL, float hL, float uR, float vR, float hR, float g) {
+    float fL = hL > MF_HVEL ? sqrt((uL * uL + vL * vL) / (g * hL)) : 0.0f;
+    float fR = hR > MF_HVEL ? sqrt((uR * uR + vR * vR) / (g * hR)) : 0.0f;
+    return fmax(fL, fR);
+}
+
+struct SRM { float sL, sR, bL, bR; };
+inline SRM mf_srm(float zL, float hL, float zR, float hR, float mL, float mR, float fr, float g) {
+    SRM o;
+    float etaL = zL + hL, etaR = zR + hR;
+    float zf = fmax(zL, zR);
+    float clip = (zR - 0.5f * mR) - (zL + 0.5f * mL);    // unresolved step (- side's view)
+    float dz = 0.5f * (mL + mR);                          // resolved part, = zR - zL - clip
+    // Still deep water fades to Audusse (Boann 8.10.0). The raise below takes the surface to follow
+    // the bed, as in sheet flow; it also lets still water hold a surface step up to dz between two
+    // cells with no restoring force, so float32 noise random-walked the surface at bed pits under
+    // a still pond (I-94 fill deck, 1.5 m over 4-9 cm pits: 1.1 cm after 3 h, 3 mm/s; Audusse
+    // 1e-6 m). The raise stays in full where the shallower side is no deeper than 3 face steps
+    // |zR - zL| (every thin-film plane case: h / step <= 2.5) or the faster side's Froude number
+    // fr is 0.1 or more (sheet flow, a chute: deep supercritical flow on a 2 % plane went unsteady
+    // under Audusse, +34 %), and goes at 6 steps and Fr 0.05; a flat face (step 0) is Audusse.
+    float stepf = fabs(zR - zL);
+    float fdeep = (stepf > 0.0f)
+        ? fmin(1.0f, fmax(0.0f, (6.0f * stepf - fmin(hL, hR)) / (3.0f * stepf)))
+        : 0.0f;
+    float fmove = fmin(1.0f, fmax(0.0f, (fr - 0.05f) / 0.05f));
+    float fade = (stepf > 0.0f) ? fmax(fdeep, fmove) : 0.0f;
+    float detaL = fade * fmax(0.0f, fmin(dz, etaR - etaL));
+    float detaR = fade * fmax(0.0f, fmin(-dz, etaL - etaR));
+    o.sL = fmax(0.0f, etaL + detaL - zf);
+    o.sR = fmax(0.0f, etaR + detaR - zf);
+    // dzs: the part of the face bed above this side's water that exerts no pressure on it. Next to
+    // a dry neighbour it is all of it (Audusse's wall); next to wet water only the unresolved jump.
+    // SynxFlow switches at a neighbour depth of 1e-10 m, which leaves a lake whose beach carries
+    // any film (rain, a receding flood) with a permanent false shoreline current (0.13-0.2 m/s in
+    // a 1-D check, Audusse 1e-5). Blending by the depth ratio w = min(1, h_neighbour / h) keeps
+    // sheet flow (similar depths, w ~ 1) exact and gives a deep lake against a thin beach film
+    // (w ~ 0) the dry form; the residual then decays with the draining film like Audusse's.
+    float wL = (hR < 1.0e-10f) ? 0.0f : ((hL > 0.0f) ? fmin(1.0f, hR / hL) : 1.0f);
+    float wR = (hL < 1.0e-10f) ? 0.0f : ((hR > 0.0f) ? fmin(1.0f, hL / hR) : 1.0f);
+    float dryL = fmax(0.0f, zf - etaL), dryR = fmax(0.0f, zf - etaR);
+    float dzsL = wL * fmax(0.0f, fmin(clip, zf - etaL)) + (1.0f - wL) * dryL;
+    float dzsR = wR * fmax(0.0f, fmin(-clip, zf - etaR)) + (1.0f - wR) * dryR;
+    float hg = 0.5f * g;
+    // Audusse's float form wherever the SRM term equals it: nothing raised and the face all above
+    // this side's water (dzs = 0), or a plain wall (s = 0 beside a dry neighbour, w = 0: then
+    // dzs = zf - eta and (s + h)(zf - dzs - z) = h^2 exactly, but not in float32 at a high bed,
+    // where the rounding drove a still puddle in a hollow on a hillside at ~1e-5 m/s^2). A lake at
+    // rest and every such face stay bit for bit as before. A film at or below MF_HVEL also keeps
+    // Audusse's (~0) term: it carries no velocity, so friction never acts on it, and the SRM slope
+    // force would pile up momentum there step after step and release it as a speed spike when the
+    // cell rewets (1-D film of 5e-7 m on a 10 % slope: hu/h ~1600 m/s after 1000 s).
+    bool audL = hL <= MF_HVEL || (detaL == 0.0f && dzsL == 0.0f) || (o.sL == 0.0f && wL == 0.0f);
+    bool audR = hR <= MF_HVEL || (detaR == 0.0f && dzsR == 0.0f) || (o.sR == 0.0f && wR == 0.0f);
+    o.bL = audL ? hg * (hL * hL - o.sL * o.sL) : hg * (o.sL + hL) * (zf - dzsL - zL);
+    o.bR = audR ? hg * (hR * hR - o.sR * o.sR) : hg * (o.sR + hR) * (zf - dzsR - zR);
+    return o;
 }
 
 // HLLC flux across a face, in the face-normal frame (identical to kernels_fv2.metal / kernels_fv.metal).
@@ -656,6 +743,7 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
         uint f = r * (nx + 1u) + c;
         F3 fl;
         fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
+        float bxL = 0.0f, bxR = 0.0f;        // SRM bed terms (interior faces between valid cells)
         if (c > 0u && c < nx) {       // interior face between l (+x edge) and rr (-x edge)
             uint l = r * nx + c - 1u;
             uint rr = l + 1u;
@@ -664,14 +752,20 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
                 float sel = mf_sx(Uh, l, h0l), ser = mf_sx(Uh, rr, h0r);
                 float etaL = z[l] + h0l + MF_SQ3 * sel;      // L's +x edge
                 float etaR = z[rr] + h0r - MF_SQ3 * ser;     // R's -x edge
-                float zf = fmax(z[l], z[rr]);
-                float hLs = fmax(0.0f, etaL - zf);
-                float hRs = fmax(0.0f, etaR - zf);
+                float mL = (c >= 2u && ok[l - 1u] != 0) ? mf_mm(z[l] - z[l - 1u], z[rr] - z[l]) : 0.0f;
+                float mR = (c + 1u < nx && ok[rr + 1u] != 0) ? mf_mm(z[rr] - z[l], z[rr + 1u] - z[rr]) : 0.0f;
                 float uL = mf_pvel(Uhu[3u * l], h0l, mf_sx(Uhu, l, h0l), sel,  MF_SQ3);
                 float vL = mf_pvel(Uhv[3u * l], h0l, mf_sx(Uhv, l, h0l), sel,  MF_SQ3);
                 float uR = mf_pvel(Uhu[3u * rr], h0r, mf_sx(Uhu, rr, h0r), ser, -MF_SQ3);
                 float vR = mf_pvel(Uhv[3u * rr], h0r, mf_sx(Uhv, rr, h0r), ser, -MF_SQ3);
+                float hLe = fmax(0.0f, etaL - z[l]), hRe = fmax(0.0f, etaR - z[rr]);
+                SRM sr = mf_srm(z[l], hLe, z[rr], hRe, mL, mR,
+                                mf_froude(uL, vL, hLe, uR, vR, hRe, g), g);
+                float hLs = sr.sL;
+                float hRs = sr.sR;
                 fl = mf_hllc(hLs, uL, vL, hRs, uR, vR, g);
+                bxL = sr.bL;
+                bxR = sr.bR;
             } else if (ok[l] != 0 && Uh[3u * l] > MF_HVEL) {  // NoData on the right: a wall, as at the domain edge
                 float wn = mf_vel(Uhu[3u * l], Uh[3u * l]);
                 float wt = mf_vel(Uhv[3u * l], Uh[3u * l]);
@@ -695,7 +789,8 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
             }
         }
         fxh[f] = fl.h;
-        fxhu[f] = fl.mn;
+        fxhu[f] = fl.mn + bxL;       // normal momentum flux + bed term as the - side (L) sees it
+        fs[f] = fl.mn + bxR;         // ... and as the + side (R) sees it (used between valid cells)
         fxhv[f] = fl.mt;
     }
 
@@ -703,6 +798,7 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
         uint f = r * nx + c;
         F3 fl;
         fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
+        float byU = 0.0f, byD = 0.0f;        // SRM bed terms (interior faces between valid cells)
         if (r > 0u && r < ny) {
             uint u = (r - 1u) * nx + c;
             uint d = u + nx;
@@ -711,14 +807,20 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
                 float seu = mf_sy(Uh, u, h0u), sed = mf_sy(Uh, d, h0d);
                 float etaU = z[u] + h0u + MF_SQ3 * seu;      // U's +y edge
                 float etaD = z[d] + h0d - MF_SQ3 * sed;      // D's -y edge
-                float zf = fmax(z[u], z[d]);
-                float hUs = fmax(0.0f, etaU - zf);
-                float hDs = fmax(0.0f, etaD - zf);
+                float mU = (r >= 2u && ok[u - nx] != 0) ? mf_mm(z[u] - z[u - nx], z[d] - z[u]) : 0.0f;
+                float mD = (r + 1u < ny && ok[d + nx] != 0) ? mf_mm(z[d] - z[u], z[d + nx] - z[d]) : 0.0f;
                 float nU = mf_pvel(Uhv[3u * u], h0u, mf_sy(Uhv, u, h0u), seu,  MF_SQ3);
                 float tU = mf_pvel(Uhu[3u * u], h0u, mf_sy(Uhu, u, h0u), seu,  MF_SQ3);
                 float nD = mf_pvel(Uhv[3u * d], h0d, mf_sy(Uhv, d, h0d), sed, -MF_SQ3);
                 float tD = mf_pvel(Uhu[3u * d], h0d, mf_sy(Uhu, d, h0d), sed, -MF_SQ3);
+                float hUe = fmax(0.0f, etaU - z[u]), hDe = fmax(0.0f, etaD - z[d]);
+                SRM sr = mf_srm(z[u], hUe, z[d], hDe, mU, mD,
+                                mf_froude(nU, tU, hUe, nD, tD, hDe, g), g);
+                float hUs = sr.sL;
+                float hDs = sr.sR;
                 fl = mf_hllc(hUs, nU, tU, hDs, nD, tD, g);
+                byU = sr.bL;
+                byD = sr.bR;
             } else if (ok[u] != 0 && Uh[3u * u] > MF_HVEL) {  // NoData on the south: a wall, as at the domain edge
                 float wn = mf_vel(Uhv[3u * u], Uh[3u * u]);
                 float wt = mf_vel(Uhu[3u * u], Uh[3u * u]);
@@ -743,7 +845,8 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
         }
         fyh[f] = fl.h;
         fyhu[f] = fl.mt;
-        fyhv[f] = fl.mn;
+        fyhv[f] = fl.mn + byU;       // normal momentum flux + bed term as the - side (U) sees it
+        fs[ny * (nx + 1u) + f] = fl.mn + byD;   // ... and as the + side (D), after the x faces
     }
 
     float tot = simd_sum(outflow);
@@ -763,8 +866,9 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
 // every cell of the window: the DG2 RK2 update of all three modal coefficients of each variable. The
 // element-average coefficient is updated from the interface fluxes (with the Audusse bed source) as
 // FV2; each slope coefficient from the interface fluxes weighted by sqrt(3) minus the physical flux
-// at the two internal Gauss points (the DG2 volume term). The friction, the depth >= 0 clip and the
-// running maxima act on the element average, on the corrector stage.
+// at the two internal Gauss points (the DG2 volume term). The friction acts inside each stage
+// (Boann 8.12.0); the depth >= 0 clip and the running maxima on the element average, the maxima on
+// the corrector stage.
 kernel void k_cont_dg2(MF_ARGS_DG2) {
     device float* sf = (device float*)st;
     float dt = sf[S_DT];
@@ -812,9 +916,16 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
     float SyD = half_g * (hcyD * hcyD - hyD * hyD);
     float SyU = half_g * (hcyU * hcyU - hyU * hyU);
 
-    // "combined" face fluxes (HLLC + Audusse source) used by both the average and the slope updates
-    float ChuE = fxhu[fx + 1u] + SxR, ChuW = fxhu[fx] + SxL;   // x normal momentum
-    float ChvS = fyhv[i + nx] + SyD, ChvN = fyhv[i] + SyU;     // y normal momentum
+    // "combined" face fluxes (HLLC + bed source) used by both the average and the slope updates.
+    // Boann 8.12.0: on a face between two valid cells k_faces_dg2 already added the surface
+    // reconstruction method's bed term for each side (fxhu / fyhv the - side's, fs the + side's),
+    // from the stage's state before any cell updates, so the cell takes those; walls (NoData
+    // neighbour) and domain edges keep the Audusse term above.
+    uint xfaces = ny * (nx + 1u);
+    float ChuE = (c + 1u < nx && ok[i + 1u] != 0) ? fxhu[fx + 1u] : fxhu[fx + 1u] + SxR;
+    float ChuW = (c > 0u && ok[i - 1u] != 0) ? fs[fx] : fxhu[fx] + SxL;
+    float ChvS = (r + 1u < ny && ok[i + nx] != 0) ? fyhv[i + nx] : fyhv[i + nx] + SyD;
+    float ChvN = (r > 0u && ok[i - nx] != 0) ? fs[xfaces + i] : fyhv[i] + SyU;
 
     // -- internal Gauss-point physical fluxes (cell's own bed; xi,eta = +/- 1/sqrt(3)) -------
     // x direction: states w0 +/- w1x
@@ -855,50 +966,66 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
 
     float srcterm = src[i] * dt / (dx * dx);     // point source into the element average
 
-    // -- SSP-RK2 blend, per modal coefficient ------------------------------------------------
+    // -- stage state U + dt L(U), the implicit friction F on it, then the SSP-RK2 blend ------
+    // Boann 8.12.0: U* = F(U^n + dt L(U^n)), U^{n+1} = 1/2 U^n + 1/2 F(U* + dt L(U*)), as FV2
+    // (kernels_fv2.metal, 8.11.0). With friction only on the blend, the frictionless predictor
+    // drove a thin sheet on a slope far past its steady speed once the slope force was right
+    // (with SRM faces the inflow-fed plane then sat 20-85 % too shallow); a steady uniform sheet
+    // is a fixed point of either stage. Friction is applied piecewise planar (Shaw et al. 2021,
+    // Eq. 12a-c): the average from the element-centre state, each discharge slope from the
+    // retarded discharges at its two Gauss points. A stage state with no water carries no
+    // momentum; where the stage was overdrawn the blended average is retarded instead.
     float nhu0, nhv0, nhx, nhux, nhvx, nhy, nhuy, nhvy;
-    if (stage == 0u) {               // predictor: U* = U^n + dt L(U^n)
-        nh0 = h0 + dh0 + srcterm;  nhu0 = hu0 + dhu0;  nhv0 = hv0 + dhv0;
-        nhx = hx + dhx;  nhux = ux + dhux;  nhvx = vx + dhvx;
-        nhy = hy + dhy;  nhuy = uy + dhuy;  nhvy = vy + dhvy;
-    } else {                         // corrector: U^{n+1} = 1/2 U^n + 1/2 (U* + dt L(U*))
-        nh0  = 0.5f * (Uh0[j]      + (h0 + dh0 + srcterm));
-        nhu0 = 0.5f * (Uhu0[j]     + (hu0 + dhu0));
-        nhv0 = 0.5f * (Uhv0[j]     + (hv0 + dhv0));
-        nhx  = 0.5f * (Uh0[j + 1u] + (hx + dhx));
-        nhux = 0.5f * (Uhu0[j + 1u] + (ux + dhux));
-        nhvx = 0.5f * (Uhv0[j + 1u] + (vx + dhvx));
-        nhy  = 0.5f * (Uh0[j + 2u] + (hy + dhy));
-        nhuy = 0.5f * (Uhu0[j + 2u] + (uy + dhuy));
-        nhvy = 0.5f * (Uhv0[j + 2u] + (vy + dhvy));
+    float th0 = h0 + dh0 + srcterm, thu0 = hu0 + dhu0, thv0 = hv0 + dhv0;
+    float thx = hx + dhx, thux = ux + dhux, thvx = vx + dhvx;
+    float thy = hy + dhy, thuy = uy + dhuy, thvy = vy + dhvy;
+    if (th0 > MF_HVEL) {
+        float hcxm = fmax(0.0f, th0 - thx), hcxp = fmax(0.0f, th0 + thx);
+        float hcym = fmax(0.0f, th0 - thy), hcyp = fmax(0.0f, th0 + thy);
+        float qxa = mf_fric_q(thu0, thv0, th0, n2[i], dt, g, false);
+        float qya = mf_fric_q(thv0, thu0, th0, n2[i], dt, g, false);
+        float qxXm = mf_fric_q(thu0 - thux, thv0 - thvx, hcxm, n2[i], dt, g, true);
+        float qxXp = mf_fric_q(thu0 + thux, thv0 + thvx, hcxp, n2[i], dt, g, true);
+        float qyXm = mf_fric_q(thv0 - thvx, thu0 - thux, hcxm, n2[i], dt, g, true);
+        float qyXp = mf_fric_q(thv0 + thvx, thu0 + thux, hcxp, n2[i], dt, g, true);
+        float qxYm = mf_fric_q(thu0 - thuy, thv0 - thvy, hcym, n2[i], dt, g, true);
+        float qxYp = mf_fric_q(thu0 + thuy, thv0 + thvy, hcyp, n2[i], dt, g, true);
+        float qyYm = mf_fric_q(thv0 - thvy, thu0 - thuy, hcym, n2[i], dt, g, true);
+        float qyYp = mf_fric_q(thv0 + thvy, thu0 + thuy, hcyp, n2[i], dt, g, true);
+        thu0 = qxa;  thv0 = qya;
+        thux = 0.5f * (qxXp - qxXm);  thvx = 0.5f * (qyXp - qyXm);
+        thuy = 0.5f * (qxYp - qxYm);  thvy = 0.5f * (qyYp - qyYm);
     }
-
-    if (nh0 <= 0.0f) {               // positivity: a dry element average is first order and still
+    if (th0 <= MF_HVEL) {
+        thu0 = 0.0f; thv0 = 0.0f; thux = 0.0f; thvx = 0.0f; thuy = 0.0f; thvy = 0.0f;
+    }
+    if (stage == 0u) {
+        nh0 = th0; nhu0 = thu0; nhv0 = thv0;
+        nhx = thx; nhux = thux; nhvx = thvx;
+        nhy = thy; nhuy = thuy; nhvy = thvy;
+    } else {
+        nh0  = 0.5f * (Uh0[j]       + th0);
+        nhu0 = 0.5f * (Uhu0[j]      + thu0);
+        nhv0 = 0.5f * (Uhv0[j]      + thv0);
+        nhx  = 0.5f * (Uh0[j + 1u]  + thx);
+        nhux = 0.5f * (Uhu0[j + 1u] + thux);
+        nhvx = 0.5f * (Uhv0[j + 1u] + thvx);
+        nhy  = 0.5f * (Uh0[j + 2u]  + thy);
+        nhuy = 0.5f * (Uhu0[j + 2u] + thuy);
+        nhvy = 0.5f * (Uhv0[j + 2u] + thvy);
+        if (th0 <= MF_HVEL && nh0 > MF_HVEL) {
+            float qx0 = nhu0, qy0 = nhv0;   // both components see the pre-friction speed
+            nhu0 = mf_fric_q(qx0, qy0, nh0, n2[i], dt, g, false);
+            nhv0 = mf_fric_q(qy0, qx0, nh0, n2[i], dt, g, false);
+            nhux = 0.0f; nhvx = 0.0f; nhuy = 0.0f; nhvy = 0.0f;
+        }
+    }
+    if (nh0 <= 0.0f) {
         clip = -nh0 * dx * dx;
         nh0 = 0.0f;
         nhu0 = 0.0f; nhv0 = 0.0f;
         nhx = 0.0f; nhux = 0.0f; nhvx = 0.0f;
         nhy = 0.0f; nhuy = 0.0f; nhvy = 0.0f;
-    } else if (stage != 0u) {
-        // implicit Manning friction (mf_fric_q) ONCE per step (stage 1, on the blended U^{n+1}), applied
-        // piecewise-planar (Shaw et al. 2021, Eq. 12a-c): the average from the
-        // element-centre state, each discharge slope from the retarded discharges at its two
-        // Gauss points (w0 -/+ w1).  Before: both stages, average only, slopes never retarded.
-        float hcxm = fmax(0.0f, nh0 - nhx), hcxp = fmax(0.0f, nh0 + nhx);
-        float hcym = fmax(0.0f, nh0 - nhy), hcyp = fmax(0.0f, nh0 + nhy);
-        float qxa = mf_fric_q(nhu0, nhv0, nh0, n2[i], dt, g, false);
-        float qya = mf_fric_q(nhv0, nhu0, nh0, n2[i], dt, g, false);
-        float qxXm = mf_fric_q(nhu0 - nhux, nhv0 - nhvx, hcxm, n2[i], dt, g, true);
-        float qxXp = mf_fric_q(nhu0 + nhux, nhv0 + nhvx, hcxp, n2[i], dt, g, true);
-        float qyXm = mf_fric_q(nhv0 - nhvx, nhu0 - nhux, hcxm, n2[i], dt, g, true);
-        float qyXp = mf_fric_q(nhv0 + nhvx, nhu0 + nhux, hcxp, n2[i], dt, g, true);
-        float qxYm = mf_fric_q(nhu0 - nhuy, nhv0 - nhvy, hcym, n2[i], dt, g, true);
-        float qxYp = mf_fric_q(nhu0 + nhuy, nhv0 + nhvy, hcyp, n2[i], dt, g, true);
-        float qyYm = mf_fric_q(nhv0 - nhvy, nhu0 - nhuy, hcym, n2[i], dt, g, true);
-        float qyYp = mf_fric_q(nhv0 + nhvy, nhu0 + nhuy, hcyp, n2[i], dt, g, true);
-        nhu0 = qxa;  nhv0 = qya;
-        nhux = 0.5f * (qxXp - qxXm);  nhvx = 0.5f * (qyXp - qyXm);
-        nhuy = 0.5f * (qxYp - qxYm);  nhvy = 0.5f * (qyYp - qyYm);
     }
     if (ok[i] == 0) {
         nh0 = 0.0f; nhu0 = 0.0f; nhv0 = 0.0f;
