@@ -1,4 +1,4 @@
-"""Boann ACC's dry-cell skip (Runner 3.61.0): the CPU build runs, in each row of the wet window,
+"""Shared helpers of the dry-skip tests (diagonal valley deck, result files) and the CPU build's OpenMP flags. Boann 9.0.0: the old ACC engine's dry-cell skip tests went with it (acc9's own skip is tested in test_boann_acc9.py). Was: Boann ACC's dry-cell skip (Runner 3.61.0): the CPU build runs, in each row of the wet window,
 only the columns within SKIP_CHUNK + 1 cells of water (or of a face still carrying flow, or of
 a source), redrawn every SKIP_CHUNK steps, as LISFLOOD-FP skips its dry cells. Water moves at
 most one cell per step, so the cells it leaves out stay dry and the faces between them carry
@@ -13,7 +13,6 @@ import tempfile
 import numpy as np
 
 from nd_breach_runner.core.metalflood import backends as mfb
-from nd_breach_runner.core.metalflood import engine as mfe
 from nd_breach_runner.core.metalflood.cases import write_asc
 from nd_breach_runner.tests.registry import Skip, test
 
@@ -64,18 +63,6 @@ def diagonal_deck(folder, ny=150, nx=360, dx=10.0, peak_cms=150.0, sim_s=2.5 * 3
     return os.path.join(folder, "run.par")
 
 
-def _run(par, skip):
-    old = os.environ.get("DAMSAFETY_MF_SKIP")
-    os.environ["DAMSAFETY_MF_SKIP"] = "1" if skip else "0"
-    try:
-        return mfe.run_par(par, backend="cpu")
-    finally:
-        if old is None:
-            os.environ.pop("DAMSAFETY_MF_SKIP", None)
-        else:
-            os.environ["DAMSAFETY_MF_SKIP"] = old
-
-
 def _files(folder):
     res = os.path.join(folder, "results")
     out = {}
@@ -83,80 +70,6 @@ def _files(folder):
         with open(os.path.join(res, "run." + ext), "rb") as f:
             out[ext] = f.read()
     return out
-
-
-@test
-def boann_dry_skip_gives_the_same_answer_bit_for_bit():
-    _need_cpu_build()
-    d = tempfile.mkdtemp()
-    try:
-        sa = _run(diagonal_deck(os.path.join(d, "on")), True)
-        sb = _run(diagonal_deck(os.path.join(d, "off")), False)
-        fa, fb = _files(os.path.join(d, "on")), _files(os.path.join(d, "off"))
-        for ext in fa:
-            assert fa[ext] == fb[ext], "run.{} differs with the dry-cell skip".format(ext)
-        for k in ("steps", "batches", "injected_m3", "outflow_m3", "final_volume_m3",
-                  "clipped_m3", "mass_error_m3"):
-            assert sa[k] == sb[k], (k, sa[k], sb[k])
-        assert sa["outflow_m3"] > 0.0 and sa["injected_m3"] > 0.0, sa
-        # the skip left cells out (the far pond shares rows with the channel, and a row runs the hull
-        # of its water, so not more)
-        assert sa["cell_steps"] < 0.7 * sb["cell_steps"], (sa["cell_steps"], sb["cell_steps"])
-        h = np.loadtxt(os.path.join(d, "on", "results", "run.max"), skiprows=6)
-        assert h[-1, -40:].max() > 0.05                # the flood reached the south-east corner
-    finally:
-        shutil.rmtree(d, True)
-
-
-@test
-def boann_dry_skip_matches_one_core():
-    """The skip's rows are spread over the cores with a dynamic schedule: the one-core build must
-    give the same numbers as four cores."""
-    _need_cpu_build()
-    keep = {k: os.environ.get(k) for k in ("DAMSAFETY_MF_OPENMP", "DAMSAFETY_MF_THREADS")}
-    d = tempfile.mkdtemp()
-    try:
-        os.environ["DAMSAFETY_MF_OPENMP"] = "1"
-        if not mfb.build_cpu_library(mfb.FLOOD_SPEC).endswith("_omp" + mfb.library_ext()):
-            raise Skip("this C++ compiler has no OpenMP")
-        out = []
-        for mode, threads in (("0", "1"), ("1", "4")):
-            os.environ["DAMSAFETY_MF_OPENMP"] = mode
-            os.environ["DAMSAFETY_MF_THREADS"] = threads
-            f = os.path.join(d, mode)
-            st = _run(diagonal_deck(f, sim_s=3600.0), True)
-            out.append((st, _files(f)))
-        (s1, f1), (sn, fn) = out
-        assert s1["steps"] == sn["steps"] and s1["cell_steps"] == sn["cell_steps"]
-        for ext in f1:
-            assert f1[ext] == fn[ext], "run.{} differs on one core".format(ext)
-    finally:
-        for k, v in keep.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-        shutil.rmtree(d, True)
-
-
-@test
-def boann_dry_skip_is_off_with_rain_and_on_an_old_library():
-    """Rain wets every cell, so the skip runs the whole window; a CPU library without
-    mf_run_batch_skip (an older prebuilt one) runs the plain batch."""
-    _need_cpu_build()
-    b = mfb.CpuBackend()
-    assert b.skip and hasattr(b.lib, "mf_run_batch_skip")
-    with open(mfb.CPU_SOURCE) as f:
-        src = f.read()
-    assert "if (p.rain != 0u" in src                   # mf_rows: no skip when it rains
-    b.skip = False
-    called = []
-    b.lib = type("L", (), {"mf_run_batch": lambda *a: called.append(a) or 0})()
-    b._ptrs = None
-    p = mfb.Params()
-    p.wr, p.wc = 3, 4
-    b.run_batch(p, 5, mfe.SKIP_CHUNK)
-    assert len(called) == 1 and b.cells_run == 60
 
 
 @test
@@ -181,10 +94,10 @@ def boann_cpu_build_asks_apple_clang_for_openmp_through_libomp():
         assert cflags == ["-Xpreprocessor", "-fopenmp"]          # no omp.h: the shim declares the calls
         lib = os.path.join(d, "lib")
         assert link == ["-L", lib, "-lomp", "-Wl,-rpath," + lib]
-        cmd = mfb.cpu_build_command(mfb.FLOOD_SPEC, "clang++", "x.dylib", openmp=True,
+        cmd = mfb.cpu_build_command(mfb.FV_SPEC, "clang++", "x.dylib", openmp=True,
                                     omp_flags=sets[1])
-        assert cmd.index("-lomp") > cmd.index(mfb.FLOOD_SPEC.cpu_source) and cmd[-2:] == ["-o", "x.dylib"]
-        assert "-fopenmp" not in mfb.cpu_build_command(mfb.FLOOD_SPEC, "c++", "y", openmp=False)
+        assert cmd.index("-lomp") > cmd.index(mfb.FV_SPEC.cpu_source) and cmd[-2:] == ["-o", "x.dylib"]
+        assert "-fopenmp" not in mfb.cpu_build_command(mfb.FV_SPEC, "c++", "y", openmp=False)
     finally:
         mfb.sys.platform = keep[0]
         if keep[1] is None:
@@ -206,17 +119,17 @@ def boann_cpu_build_retries_openmp_when_the_ways_to_ask_change():
     try:
         os.environ["DAMSAFETY_MF_CACHE"] = d
         os.environ["DAMSAFETY_MF_OPENMP"] = "1"
-        omp = os.path.join(d, mfb.cpu_library_name(mfb.FLOOD_SPEC, mfb.library_ext(), True))
+        omp = os.path.join(d, mfb.cpu_library_name(mfb.FV_SPEC, mfb.library_ext(), True))
         with open(omp + ".failed", "w") as f:
             f.write("an old note: just the compiler's error")
-        lib = mfb.build_cpu_library(mfb.FLOOD_SPEC)
+        lib = mfb.build_cpu_library(mfb.FV_SPEC)
         if lib != omp:
             raise Skip("this C++ compiler has no OpenMP")
         os.remove(omp)
         tried = "\n".join(" ".join(v[0] + v[1]) for v in mfb.openmp_flag_sets())
         with open(omp + ".failed", "w") as f:
             f.write(tried + "\n--\nfailed before")
-        lib = mfb.build_cpu_library(mfb.FLOOD_SPEC)
+        lib = mfb.build_cpu_library(mfb.FV_SPEC)
         assert not lib.endswith("_omp" + mfb.library_ext()), lib      # the same ways: not retried
     finally:
         for k, v in keep.items():
@@ -228,9 +141,7 @@ def boann_cpu_build_retries_openmp_when_the_ways_to_ask_change():
 
 
 if __name__ == "__main__":
-    for fn in (boann_dry_skip_gives_the_same_answer_bit_for_bit, boann_dry_skip_matches_one_core,
-               boann_dry_skip_is_off_with_rain_and_on_an_old_library,
-               boann_cpu_build_asks_apple_clang_for_openmp_through_libomp,
+    for fn in (boann_cpu_build_asks_apple_clang_for_openmp_through_libomp,
                boann_cpu_build_retries_openmp_when_the_ways_to_ask_change):
         try:
             fn()

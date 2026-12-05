@@ -28,8 +28,8 @@ from DamSafety_Core.boann.hydro import opencl_backend as ob
 
 # every engine's kernel file translates to OpenCL C (kernels_subfv.metal's one reference out-param
 # became a pointer, valid in Metal and OpenCL alike, so sub-grid FV translates now too)
-TRANSLATED = ("kernels.metal", "kernels_fv.metal", "kernels_fv2.metal", "kernels_dg2.metal",
-              "kernels_subli.metal", "kernels_subfv.metal")
+TRANSLATED = ("kernels_fv.metal", "kernels_fv2.metal", "kernels_dg2.metal",
+              "kernels_subfv.metal")
 TOL = (("max", 0.01), ("maxVc", 0.1), ("inittm", 0.01))
 
 
@@ -51,9 +51,9 @@ def _res(folder, ext):
 def _run(solver, deck, backend):
     if solver == "acc":
         return mfe.run_par(deck, backend=backend)
-    if solver == "subli":
-        from DamSafety_Core.boann.hydro import engine_subli
-        return engine_subli.run_par(deck, backend=backend)
+    if solver == "nit":
+        from DamSafety_Core.boann.hydro import engine_nit
+        return engine_nit.run_par(deck, backend=backend)
     return fve.run_par(deck, backend=backend, order={"fv1": 1, "fv2": 2, "dg2": 3}[solver])
 
 
@@ -268,8 +268,8 @@ def boann_opencl_copy_modes_agree():
     inertial on the test valley with a start depth, a gauge and snapshots (the engine reads h,
     the fluxes and the maxima between batches)."""
     _need_opencl_device()
-    for solver in ("acc", "fv1", "fv2", "dg2", "subli"):
-        extra = ("subgrid 4",) if solver == "subli" else ()
+    for solver in ("acc", "fv1", "fv2", "dg2", "nit"):
+        extra = ("subgrid 4",) if solver == "nit" else ()
         used = _modes_agree(
             lambda f, x=extra: valley_deck(f, saveint=1800.0, sim_s=2 * 3600.0, extra=x),
             lambda deck, s=solver: _run(s, deck, "opencl"), solver)
