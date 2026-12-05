@@ -189,15 +189,37 @@ inline float mf_mm(float a, float b) {          // minmod
 // no water climbs a step. A lake at rest has deta = 0 and dz* = 0 and takes the Audusse form
 // bit for bit. sL / sR are the face depths for the Riemann solver; bL / bR the bed terms added to
 // the - side (bL) and + side (bR) normal momentum flux.
+// The larger Froude number of a face's two sides (0 for a side at or below MF_HVEL): mf_srm
+// keeps the surface reconstruction in moving water and fades it in still deep water.
+inline float mf_froude(float uL, float vL, float hL, float uR, float vR, float hR, float g) {
+    float fL = hL > MF_HVEL ? sqrt((uL * uL + vL * vL) / (g * hL)) : 0.0f;
+    float fR = hR > MF_HVEL ? sqrt((uR * uR + vR * vR) / (g * hR)) : 0.0f;
+    return fmax(fL, fR);
+}
+
 struct SRM { float sL, sR, bL, bR; };
-inline SRM mf_srm(float zL, float hL, float zR, float hR, float mL, float mR, float g) {
+inline SRM mf_srm(float zL, float hL, float zR, float hR, float mL, float mR, float fr, float g) {
     SRM o;
     float etaL = zL + hL, etaR = zR + hR;
     float zf = fmax(zL, zR);
     float clip = (zR - 0.5f * mR) - (zL + 0.5f * mL);    // unresolved step (- side's view)
     float dz = 0.5f * (mL + mR);                          // resolved part, = zR - zL - clip
-    float detaL = fmax(0.0f, fmin(dz, etaR - etaL));
-    float detaR = fmax(0.0f, fmin(-dz, etaL - etaR));
+    // Still deep water fades to Audusse (Boann 8.10.0). The raise below takes the surface to follow
+    // the bed, as in sheet flow; it also lets still water hold a surface step up to dz between two
+    // cells with no restoring force, so float32 noise random-walked the surface at bed pits under
+    // a still pond (I-94 fill deck, 1.5 m over 4-9 cm pits: 1.1 cm after 3 h, 3 mm/s; Audusse
+    // 1e-6 m). The raise stays in full where the shallower side is no deeper than 3 face steps
+    // |zR - zL| (every thin-film plane case: h / step <= 2.5) or the faster side's Froude number
+    // fr is 0.1 or more (sheet flow, a chute: deep supercritical flow on a 2 % plane went unsteady
+    // under Audusse, +34 %), and goes at 6 steps and Fr 0.05; a flat face (step 0) is Audusse.
+    float stepf = fabs(zR - zL);
+    float fdeep = (stepf > 0.0f)
+        ? fmin(1.0f, fmax(0.0f, (6.0f * stepf - fmin(hL, hR)) / (3.0f * stepf)))
+        : 0.0f;
+    float fmove = fmin(1.0f, fmax(0.0f, (fr - 0.05f) / 0.05f));
+    float fade = (stepf > 0.0f) ? fmax(fdeep, fmove) : 0.0f;
+    float detaL = fade * fmax(0.0f, fmin(dz, etaR - etaL));
+    float detaR = fade * fmax(0.0f, fmin(-dz, etaL - etaR));
     o.sL = fmax(0.0f, etaL + detaL - zf);
     o.sR = fmax(0.0f, etaR + detaR - zf);
     // dzs: the part of the face bed above this side's water that exerts no pressure on it. Next to
@@ -590,11 +612,12 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                 // each cell's minmod bed slope along x (0 next to the edge or NoData)
                 float mL = (c >= 2u && ok[l - 1u] != 0) ? mf_mm(zl - z[l - 1u], zr - zl) : 0.0f;
                 float mR = (c + 1u < nx && ok[rr + 1u] != 0) ? mf_mm(zr - zl, z[rr + 1u] - zr) : 0.0f;
-                SRM s = mf_srm(zl, h[l], zr, h[rr], mL, mR, g);
                 float uL = mf_vel(hu[l], h[l]);
                 float vL = mf_vel(hv[l], h[l]);
                 float uR = mf_vel(hu[rr], h[rr]);
                 float vR = mf_vel(hv[rr], h[rr]);
+                SRM s = mf_srm(zl, h[l], zr, h[rr], mL, mR,
+                               mf_froude(uL, vL, h[l], uR, vR, h[rr], g), g);
                 fl = mf_hllc(s.sL, uL, vL, s.sR, uR, vR, g);
                 bxL = s.bL;
                 bxR = s.bR;
@@ -639,12 +662,13 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                 // each cell's minmod bed slope along +y (south; 0 next to the edge or NoData)
                 float mU = (r >= 2u && ok[u - nx] != 0) ? mf_mm(zu - z[u - nx], zd - zu) : 0.0f;
                 float mD = (r + 1u < ny && ok[d + nx] != 0) ? mf_mm(zd - zu, z[d + nx] - zd) : 0.0f;
-                SRM s = mf_srm(zu, h[u], zd, h[d], mU, mD, g);
                 // normal velocity is +y (toward larger row index = south); tangential is +x
                 float nU = mf_vel(hv[u], h[u]);
                 float tU = mf_vel(hu[u], h[u]);
                 float nD = mf_vel(hv[d], h[d]);
                 float tD = mf_vel(hu[d], h[d]);
+                SRM s = mf_srm(zu, h[u], zd, h[d], mU, mD,
+                               mf_froude(nU, tU, h[u], nD, tD, h[d], g), g);
                 fl = mf_hllc(s.sL, nU, tU, s.sR, nD, tD, g);
                 byU = s.bL;
                 byD = s.bR;
