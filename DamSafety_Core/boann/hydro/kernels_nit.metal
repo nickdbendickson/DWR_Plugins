@@ -49,6 +49,8 @@ typedef NIT_REAL nreal;
 #define P_QVAR 0u
 #define P_HFIX 1u
 #define P_HVAR 2u
+#define P_CULV 3u     // a culvert's inlet or outlet cell: pval holds this step's planned volume
+#define P_CSTATE 4u   // a culvert's level cell or state word (pval); no cell update reads it
 
 // cst slots (nreal)
 #define C_T 0
@@ -109,7 +111,8 @@ struct Params {
     uint rule;            // face rule: 0 slope, 1 subedge
     uint gate;            // 1: the slope rule's drop is weighted by the bed-slope gate (10.5.0)
     uint theta;           // 1: adaptive theta blend of the upstream face's old discharge (10.5.0)
-    uint pad2, pad3;
+    uint n_culv;          // culverts (0: none); their block is ser_v[cblk ..)
+    uint cblk;
 };
 
 #define MF_ARGS_NIT \
@@ -131,7 +134,7 @@ struct Params {
     device const uint* pcell B(15), \
     device const uint* pkind B(16), \
     device const uint* pser B(17), \
-    device const nreal* pval B(18), \
+    device nreal* pval B(18), \
     device const uint* ser_off B(19), \
     device const nreal* ser_t B(20), \
     device const nreal* ser_v B(21), \
@@ -290,6 +293,134 @@ inline nreal nit_next_knot(uint k, nreal t, nreal eps, device const uint* ser_of
     return ser_t[hi];
 }
 
+// -- culverts (Boann culvert design, 2026-12-05; the ACC link of kernels_acc9.metal on NIT's
+// coarse cells) ----------------------------------------------------------------------------------
+//
+// A culvert links an inlet patch of coarse cells to an outlet patch. Each step k_begin_nit reads
+// the mean level of each end's level cells (wet cells only; the lowest bed when none is wet),
+// looks Q up in the culvert's rating table (HDS-5, solved by culvert.py at load), limits it as the
+// ACC link does (equalisation when m > 0, relaxation over tau seconds, a draw of at most kcap of
+// the giving patch's water) and plans the volume each patch cell gives (in proportion to its
+// water) or gets (equal shares) in pval. The plan goes into src, so the positivity limiter keeps
+// the drawn water in the cell and lets a receiving cell pass on what it gets; k_point_nit applies
+// it with continuity, before the clamp (a patch cell is marked by bit 2 of ok, and its plan is
+// kept in its R_LVL reduction slot until k_eta_nit writes that slot), so the link is mass-exact:
+// k_point_nit books the planned volumes, which sum to zero but for rounding. Block of NIT_CBLK reals per culvert at ser_v[cblk], as culvert.kernel_pack
+// writes it: inv_up, inv_dn, hwmax, dhmax forward, dhmax reverse, nh, nt, forward table offset,
+// reverse table offset (from the block start), first inlet point, inlet count, first outlet point,
+// outlet count, first state word, tau, kcap, m, first inlet level point, inlet level count, first
+// outlet level point, outlet level count. State words (pval): Q, eta_in, eta_out, |Q| max,
+// eta_in max, eta_out max.
+#define NIT_CBLK 21u
+
+// Q at headwater depth hw and head difference dh: the table's nodes are square-root spaced and
+// Q^2 is interpolated; above hwmax Q grows as sqrt(hw)
+inline nreal nit_ctab(device const nreal* tb, nreal hw, nreal dh, nreal hwmax, nreal dhmax,
+                      uint nh, uint nt) {
+    if (hw <= 0 || dh <= 0) return 0;
+    nreal scale = 1;
+    if (hw > hwmax) { scale = sqrt(hw / hwmax); hw = hwmax; }
+    if (dh > dhmax) dh = dhmax;
+    nreal sh = sqrt(hw / hwmax) * (nreal)(nh - 1u);
+    uint i = (uint)sh;
+    if (i > nh - 2u) i = nh - 2u;
+    nreal fh = sh - (nreal)i;
+    nreal sd = sqrt(dh / dhmax) * (nreal)(nt - 1u);
+    uint j = (uint)sd;
+    if (j > nt - 2u) j = nt - 2u;
+    nreal fd = sd - (nreal)j;
+    nreal q00 = tb[i * nt + j], q01 = tb[i * nt + j + 1u];
+    nreal q10 = tb[(i + 1u) * nt + j], q11 = tb[(i + 1u) * nt + j + 1u];
+    nreal q2 = ((nreal)1 - fh) * (((nreal)1 - fd) * q00 * q00 + fd * q01 * q01)
+               + fh * (((nreal)1 - fd) * q10 * q10 + fd * q11 * q11);
+    return scale * sqrt((q2 > 0) ? q2 : (nreal)0);
+}
+
+// mean level of a patch's wet cells (its lowest bed when none is wet)
+inline nreal nit_patch_eta(device const nreal* eta, device const nreal* zb,
+                           device const uint* pcell, uint s0, uint n) {
+    nreal es = 0, ws = 0, zmin = 0;
+    for (uint s = s0; s < s0 + n; ++s) {
+        uint c = pcell[s];
+        nreal zc = zb[2u * c];
+        zmin = (s == s0 || zc < zmin) ? zc : zmin;
+        if (eta[c] - zc > (nreal)NIT_H_DRY) { es += eta[c]; ws += (nreal)1; }
+    }
+    return (ws > 0) ? es / ws : zmin;
+}
+
+inline nreal nit_patch_water(device const nreal* V, device const uint* pcell, uint s0, uint n) {
+    nreal w = 0;
+    for (uint s = s0; s < s0 + n; ++s) { nreal v = V[pcell[s]]; w += (v > 0) ? v : (nreal)0; }
+    return w;
+}
+
+inline void nit_culverts(device const nreal* zb, device const nreal* V, device const nreal* eta,
+                         device nreal* src, device const uint* pkind, device const uint* pcell,
+                         device nreal* pval, device nreal* red, device const nreal* ser_v,
+                         nreal dt, nreal dx, constant Params& p) {
+    device const nreal* blk = ser_v + p.cblk;
+    for (uint i = 0; i < p.n_p; ++i) if (pkind[i] == P_CULV) red[(size_t)pcell[i] * NIT_NR + R_LVL] = 0;
+    for (uint k = 0; k < p.n_culv; ++k) {
+        device const nreal* hd = blk + k * NIT_CBLK;
+        uint nh = (uint)(hd[5] + (nreal)0.5), nt = (uint)(hd[6] + (nreal)0.5);
+        uint s_in = (uint)(hd[9] + (nreal)0.5), n_in = (uint)(hd[10] + (nreal)0.5);
+        uint s_out = (uint)(hd[11] + (nreal)0.5), n_out = (uint)(hd[12] + (nreal)0.5);
+        uint s_st = (uint)(hd[13] + (nreal)0.5);
+        uint l_in = (uint)(hd[17] + (nreal)0.5), m_in = (uint)(hd[18] + (nreal)0.5);
+        uint l_out = (uint)(hd[19] + (nreal)0.5), m_out = (uint)(hd[20] + (nreal)0.5);
+        nreal e_in = nit_patch_eta(eta, zb, pcell, l_in, m_in);
+        nreal e_out = nit_patch_eta(eta, zb, pcell, l_out, m_out);
+        nreal w_in = nit_patch_water(V, pcell, s_in, n_in);
+        nreal w_out = nit_patch_water(V, pcell, s_out, n_out);
+        nreal de = e_in - e_out;
+        nreal q = 0;
+        if (de > 0) {
+            q = nit_ctab(blk + (uint)(hd[7] + (nreal)0.5), e_in - hd[0], de, hd[2], hd[3], nh, nt);
+        } else if (de < 0) {
+            q = -nit_ctab(blk + (uint)(hd[8] + (nreal)0.5), e_out - hd[1], -de, hd[2], hd[4], nh,
+                          nt);
+        }
+        // equalisation (off unless m > 0): on the patches' plan areas
+        nreal ain = (nreal)n_in * dx * dx, aout = (nreal)n_out * dx * dx;
+        nreal m = hd[16];
+        nreal qeq = (m > 0) ? m * fabs(de) * (ain * aout / (ain + aout)) / dt : (nreal)NIT_BIG;
+        if (fabs(q) > qeq) q = (q > 0) ? qeq : -qeq;
+        nreal tau = hd[14];
+        if (tau > 0) {
+            nreal qp = pval[s_st];
+            nreal f = dt / tau;
+            q = qp + (q - qp) * ((f < (nreal)1) ? f : (nreal)1);
+            if (fabs(q) > qeq) q = (q > 0) ? qeq : -qeq;
+        }
+        nreal wsrc = (q > 0) ? w_in : w_out;
+        if (fabs(q) * dt > hd[15] * wsrc) q = ((q > 0) ? (nreal)1 : (nreal)-1) * hd[15] * wsrc / dt;
+        pval[s_st] = q;
+        pval[s_st + 1u] = e_in;
+        pval[s_st + 2u] = e_out;
+        if (fabs(q) > pval[s_st + 3u]) pval[s_st + 3u] = fabs(q);
+        if (e_in > pval[s_st + 4u]) pval[s_st + 4u] = e_in;
+        if (e_out > pval[s_st + 5u]) pval[s_st + 5u] = e_out;
+        nreal v = fabs(q) * dt;
+        uint g0 = (q > 0) ? s_in : s_out, gn = (q > 0) ? n_in : n_out;
+        uint r0 = (q > 0) ? s_out : s_in, rn = (q > 0) ? n_out : n_in;
+        for (uint s = g0; s < g0 + gn; ++s) {
+            uint c = pcell[s];
+            nreal vc = (V[c] > 0) ? V[c] : (nreal)0;
+            nreal d = (v > 0 && wsrc > 0) ? v * (vc / wsrc) : (nreal)0;
+            pval[s] = -d;
+            src[c] -= d;
+            red[(size_t)c * NIT_NR + R_LVL] -= d;
+        }
+        nreal give = v / (nreal)rn;
+        for (uint s = r0; s < r0 + rn; ++s) {
+            pval[s] = give;
+            src[pcell[s]] += give;
+            red[(size_t)pcell[s] * NIT_NR + R_LVL] += give;
+        }
+    }
+}
+
 // -- kernels -------------------------------------------------------------------------------------
 
 // one thread: dt (spec ACC "Time step" + the NIT storage limit), cut to the next knot and event;
@@ -316,7 +447,7 @@ kernel void k_begin_nit(MF_ARGS_NIT) {
     cst[C_RAIN] = (p.rain1 > 0u) ? ssamp[p.rain1 - 1u] : (nreal)0;
     nreal dx = cst[C_DX];
     nreal qin = 0;
-    for (uint i = 0; i < p.n_p; ++i) if (pkind[i] == P_QVAR) src[pcell[i]] = 0;
+    for (uint i = 0; i < p.n_p; ++i) if (pkind[i] == P_QVAR || pkind[i] == P_CULV) src[pcell[i]] = 0;
     for (uint i = 0; i < p.n_p; ++i) {
         if (pkind[i] != P_QVAR) continue;
         nreal q = ssamp[pser[i]];
@@ -324,6 +455,7 @@ kernel void k_begin_nit(MF_ARGS_NIT) {
         qin += q * dx;
     }
     cst[C_QIN] = qin;
+    if (p.n_culv != 0u) nit_culverts(zb, V, eta, src, pkind, pcell, pval, red, ser_v, dt, dx, p);
 }
 
 // the edge face of edge position e (cell c, inner neighbour c2 / none, sills, outward sign)
@@ -486,6 +618,7 @@ kernel void k_cont_nit(MF_ARGS_NIT) {
     nreal dV = dt * dx * ((qw - qe) + (qn - qs));
     nreal Vo = V[c];
     nreal Vn = (ok[c] != 0) ? Vo + dV : (nreal)0;
+    if ((ok[c] & 2u) != 0u) Vn = Vn + red[(size_t)c * NIT_NR + R_LVL];   // culvert plan
     nreal clip = (Vn < 0) ? -Vn : (nreal)0;
     if (Vn < 0) Vn = 0;
     nreal ein = 0, eout = 0;
@@ -508,9 +641,11 @@ kernel void k_point_nit(MF_ARGS_NIT) {
     nreal dx = cst[C_DX];
     nreal vin = 0;
     for (uint i = 0; i < p.n_p; ++i) {
-        if (pkind[i] != P_QVAR) continue;
+        nreal add;
+        if (pkind[i] == P_CULV) { vin += pval[i]; continue; }   // applied by k_cont_nit
+        if (pkind[i] == P_QVAR) add = ssamp[pser[i]] * dx * dt;
+        else continue;
         uint c = pcell[i];
-        nreal add = ssamp[pser[i]] * dx * dt;
         if (V[c] + add < 0) add = -V[c];
         V[c] = V[c] + add;
         vin += add;
