@@ -502,6 +502,15 @@ def cli_flow_path_layers_are_read():
         dump(p, cfg)
         prep = c.prepare(c.load_config(p), opts)
         assert prep.st.gauges == [] and any("layers.gauges" in n for n in prep.notes), prep.notes
+        # 3.133.0: properties named after the keys themselves (S_WIDTH ...) are read too
+        dump(os.path.join(d, "canon.geojson"), fc([
+            line([[900, -10], [900, 10]], S_NAME="K1", S_WIDTH=6, S_HEIGHT=5, S_BARRELS=3,
+                 S_SHAPE="box")]))
+        cfg["layers"] = {"structures": "canon.geojson"}
+        dump(p, cfg)
+        kc = c.prepare(c.load_config(p), opts).st.structures
+        assert len(kc) == 1 and kc[0].name == "K1" and kc[0].barrels == 3, kc
+        assert abs(kc[0].width_m - 6 * 0.3048) < 1e-9 and abs(kc[0].height_m - 5 * 0.3048) < 1e-9
         # unknown structure field names are an error that lists the valid ones
         cfg["layers"] = {"structures": "culverts.geojson", "structure_fields": {"S_WIDE": "width"}}
         dump(p, cfg)
