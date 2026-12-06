@@ -41,6 +41,7 @@ name them and say so. Confirm a final hazard classification with a LISFLOOD-FP r
 | `backends.py` | `MetalBackend` / `CpuBackend`, parameterised by a `Spec`: one Metal/`ctypes` and one C++ build path. |
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
+| `culvert.py`, `culvert_cases.py` | Culverts for the ACC engine: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
 | `bc9.py` | The boundary loader (edges, points, series, gauges, breach notch), written fresh from the Boann 9 spec. |
 | `cases.py` | Synthetic valley decks for the tests and the speed test. |
 | `bench.py` | The speed test (GPU, CPU build, LISFLOOD-FP if found), with `--profile`. |
@@ -159,6 +160,47 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
 - **Checked** (`DamSafety_Runner/tests/test_boann_acc9.py`, and black-box DWR-2801 30 m 24 h
   against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
   the same at cfl 0.5 and 0.7).
+
+## Culverts (`culvertfile`, ACC engine, Boann 9.6.0)
+
+A culvert is a link that moves water from one patch of cells to another; the embankment it runs
+under stays in the DEM, so water that tops the embankment flows over it in 2-D as before.
+Hydraulics from FHWA HDS-5 (inlet control: unsubmerged form 1 / submerged equations with the
+straight line between; outlet control: full barrel, or a backwater profile in a part-full
+barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (2020), whose
+"model 2" (patches as wide as the opening) keeps the result from depending on the cell size.
+
+- **Deck.** `culvertfile FILE` in the .par; one culvert a line:
+  `name x_up y_up x_dn y_dn shape=box|pipe span=.. rise=.. inv_up=.. inv_dn=.. [barrels=1]
+  [length=end-to-end] [n=0.013] [ke=from inlet] [inlet=box_wingwall_30_75|...] [wall=0.15]`
+  (metres, map coordinates; the ends are just outside the embankment toes; `rise` is the pipe
+  diameter). An empty file changes nothing. Optional .par keys: `culvert_coupling patch|cell`
+  (default patch; cell = one cell each end, for comparison only), `culvert_sense` (m from each
+  patch to the cells the levels are read on; default the rise, at least one cell; 0 = the
+  patches themselves), `culvert_relax` (s, default 10), `culvert_drawcap` (default 0.5),
+  `culvert_patch_depth` (m, default one layer), `culvert_eqcap` (default 0, off).
+- **Tables.** At load `culvert.py` solves Q for 96 headwater x 48 head-difference nodes (both
+  square-root spaced) by bisection on HDS-5, both directions; the kernel interpolates Q^2. The
+  head the table implies is within 2 mm of the direct solve.
+- **Each step** (`k_head`, one thread): the mean level over the wet level cells at each end, the
+  table's Q for that headwater and head difference, Q relaxed toward it over `culvert_relax`
+  seconds (the water in the barrel speeds up, slows or turns round no faster: a hard stop when a
+  passing wave flips the head for a moment sets the pools ringing), and at most `culvert_drawcap`
+  of the water the giving patch holds per step. The giving patch's cells give in proportion to
+  their water and the limiter keeps that water in them; the other patch's cells get equal shares.
+  Volume moves cell to cell, so mass is exact.
+- **Levels one rise out.** Read on the patches themselves the levels include the drawdown at the
+  inlet and the mound at the outlet, which the HDS-5 entrance and exit losses already count:
+  the flat-channel pool then sits 6-7 cm above the HDS-5 headwater at every cell size. Read one
+  rise further out they are the pool levels HDS-5 means: 0.0 cm.
+- **Outputs.** `<resroot>.culvert`: per mass row, each culvert's Q (m3/s, + downstream) and the
+  two levels; the run log and stats carry each culvert's peak Q and levels.
+- **Not yet.** GPU runs (Metal/OpenCL compile the same source but are not yet run against the
+  CPU build), NIT and the FV family, bridges, blockage, momentum at the outlet.
+- **Checked** (`DamSafety_Runner/tests/test_boann_culvert.py`): table vs direct solve; reader
+  errors; a closed box split by a wall levels both sides with exact mass and stays still at rest
+  (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
+  HDS-5 headwater within 3 cm at 1 m cells (float32 within 5 mm of float64).
 
 ## NIT, the sub-grid local-inertial scheme (`--solver nit`, Boann 8.6.0)
 
