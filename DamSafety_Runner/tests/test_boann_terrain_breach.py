@@ -112,6 +112,8 @@ def _files(folder):
     res = os.path.join(folder, "results")
     out = {}
     for name in sorted(os.listdir(res)):
+        if name.endswith("_run.json"):          # run record: wall time, paths, timestamps
+            continue
         with open(os.path.join(res, name), "rb") as f:
             out[name] = f.read()
     return out

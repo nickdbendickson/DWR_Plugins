@@ -32,7 +32,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "10.2.0"
+VERSION = "10.3.0"
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
