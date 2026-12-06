@@ -673,6 +673,49 @@ def discover_pack():
             cand = os.path.join(root, "offline", name)
             if os.path.isfile(cand):
                 return cand
+    return discover_format2_pack(roots)
+
+
+# 2.27.2 (issue #563): with no format-1 pack found, a format-2 pack folder (ND_Dam_Suite_Pack,
+# manifest.json) is used only when exactly ONE is found; two or more and none is picked (the
+# engineer chooses in the Offline pack box), so nobody is switched between packs silently.
+_FORMAT2_NOTES = set()
+
+
+def discover_format2_pack(roots=(), data_folder=None):
+    """The one format-2 pack folder under `roots` and the suite data folder, or "" when there
+    is none or more than one (then a note names them). Never raises."""
+    try:
+        from .offline_pack import pack_format
+        from .damsuite import gpkgpack as GP
+        tops = list(roots or ())
+        if data_folder is None:
+            try:
+                from .damsuite import suite_config as SC
+                data_folder = SC.data_folder()
+            except Exception:                                    # noqa: BLE001 - no suite
+                data_folder = ""
+        if data_folder:
+            tops.append(data_folder)
+        found = []
+        for top in tops:
+            for cand in (top, os.path.join(top, GP.PACK_FOLDER),
+                         os.path.join(top, "offline", GP.PACK_FOLDER),
+                         os.path.join(top, "packs", GP.PACK_FOLDER)):
+                if os.path.isdir(cand) and pack_format(cand) == 2:
+                    key = os.path.normcase(os.path.realpath(cand))
+                    if key not in [k for k, _ in found]:
+                        found.append((key, cand))
+        if len(found) == 1:
+            return found[0][1]
+        if len(found) > 1:
+            msg = ("{} format-2 offline packs found ({}); none is used until one is chosen in "
+                   "the Offline pack box.".format(len(found), "; ".join(c for _, c in found)))
+            if msg not in _FORMAT2_NOTES:
+                _FORMAT2_NOTES.add(msg)
+                log_message(msg, MSG_WARNING)
+    except Exception:                                            # noqa: BLE001 - never raises
+        pass
     return ""
 
 

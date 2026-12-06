@@ -171,7 +171,7 @@ Hazard reads a format-2 pack under the same layer names as a format-1 pack, so c
 
 Shortcut: when you choose a suite data folder that holds a format-2 pack (for example ND_Dam_Suite_Pack) and the Offline pack box is **empty**, Hazard fills the box with that folder too. If a different pack is already in the box, Hazard keeps it and only logs "Suite data folder ... kept as the Data folder; the offline pack stays ...".
 
-Hazard's automatic pack search does **not** find format-2 folders yet, so existing users are not switched to a different pack without noticing. Point the box at the folder yourself. *(Pending decision: whether auto-discovery should find format-2 folders such as ND_Dam_Suite_Pack.)*
+With the Offline pack box empty, Hazard's automatic pack search uses a format-1 pack (`nd_offline_pack.sqlite` or `.zip`) first. With none, it uses a format-2 pack folder such as `ND_Dam_Suite_Pack` only when it finds exactly **one** (in the suite folder or the suite data folder). When it finds two or more it uses none and the log names them: point the box at the one you want.
 
 Because the evaluation signature now includes a format-2 pack's `manifest.json`, an updated pack counts as a new evaluation.
 
