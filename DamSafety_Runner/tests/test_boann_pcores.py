@@ -44,7 +44,7 @@ def _need_omp_build():
     if not mfb.prebuilt_available() and not mfb.find_compiler():
         raise Skip("no C++ compiler for the engine's CPU build")
     with _Env(DAMSAFETY_MF_OPENMP="1"):
-        if not mfb.build_cpu_library(mfb.FLOOD_SPEC).endswith("_omp" + mfb.library_ext()):
+        if not mfb.build_cpu_library(mfb.FV_SPEC).endswith("_omp" + mfb.library_ext()):
             raise Skip("this C++ compiler has no OpenMP")
 
 
@@ -79,10 +79,10 @@ def boann_cpu_threads_default_to_the_performance_cores():
     # the backend reports the count it got
     _need_omp_build()
     with _Env(DAMSAFETY_MF_OPENMP="1", DAMSAFETY_MF_THREADS="3"):
-        bk = mfb.CpuBackend(mfb.FLOOD_SPEC)
+        bk = mfb.CpuBackend(mfb.FV_SPEC)
         assert bk.threads == 3 and "3 cores" in bk.device, bk.device
     with _Env(DAMSAFETY_MF_OPENMP="1", DAMSAFETY_MF_THREADS=None):
-        bk = mfb.CpuBackend(mfb.FLOOD_SPEC)
+        bk = mfb.CpuBackend(mfb.FV_SPEC)
         want = mfb.threads_wanted()
         if want:
             assert bk.threads == want, (bk.threads, want)

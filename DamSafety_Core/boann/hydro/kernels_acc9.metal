@@ -853,6 +853,21 @@ kernel void k_update(A9_ARGS) {
     if (clip != RL(0.0)) {
         rows[gid.y * A9_RW + R_CLIP] += clip;
     }
+#elif defined(MF_OCL)
+    // OpenCL: one atomic per cell that has a nonzero total (edge cells and clamped cells only,
+    // so few), no subgroup sum. On PoCL's CPU device a subgroup total was added by every
+    // work-item of a row (edge outflow nx times too large, Boann 9.0.0 CI).
+    const uint ui = uint(ein / A9_FIXQ + 0.5f), uo = uint(eout / A9_FIXQ + 0.5f);
+    const uint uc = uint(clip / A9_FIXV + 0.5f);
+    if (ui != 0u) {
+        atomic_fetch_add_explicit((device atomic_uint*)&ust[U_EIN], ui, memory_order_relaxed);
+    }
+    if (uo != 0u) {
+        atomic_fetch_add_explicit((device atomic_uint*)&ust[U_EOUT], uo, memory_order_relaxed);
+    }
+    if (uc != 0u) {
+        atomic_fetch_add_explicit((device atomic_uint*)&ust[U_CLIP], uc, memory_order_relaxed);
+    }
 #else
     uint ui = uint(ein / A9_FIXQ + 0.5f), uo = uint(eout / A9_FIXQ + 0.5f);
     uint uc = uint(clip / A9_FIXV + 0.5f);
