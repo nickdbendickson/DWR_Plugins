@@ -65,11 +65,21 @@ def runner_boann_links_place_or_fall_back():
     off = _culvert("off", 900.0, 930.0)
     specs, fb, notes = structmod.boann_culverts([_culvert(), short, off], dem)
     assert [s["name"] for s in specs] == ["c1", "short"], specs
-    assert [s.name for s in fb] == ["off"] and len(notes) == 1, (fb, notes)
+    assert [nm for _s, nm in fb] == ["off"] and len(notes) == 1, (fb, notes)
     sp = specs[1]
     assert abs((sp["dn"][0] - sp["up"][0]) - 3 * DX) < 1e-9, sp
     assert sp["length"] == 4.0 and sp["invert_source"] == ["model_dem", "model_dem"], sp
     assert sp["inv_up"] < FILL_TOP - 1.0, sp            # the channel beside the end, not the fill
+
+
+@test
+def runner_boann_links_names_are_unique():
+    """Repeated layer names (one road crossed many times) get '-<n>' so every link, cut and
+    engine column can be told apart; a unique name is kept as it is."""
+    dem = _valley()
+    a, b, c = _culvert("road"), _culvert("road", 280.0, 320.0), _culvert("solo", 284.0, 316.0)
+    specs, fb, _n = structmod.boann_culverts([a, b, c], dem)
+    assert not fb and [s["name"] for s in specs] == ["road-1", "road-2", "solo"], specs
 
 
 @test

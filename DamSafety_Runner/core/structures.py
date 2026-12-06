@@ -150,8 +150,8 @@ def _link_invert(s, end, given, dem):
 def boann_culverts(structures, dem):
     """Culvert links for Boann's ACC engine on the model DEM `dem` (bridges and notches
     already cut, culverts NOT cut). Returns (specs, fallback, notes): specs are dicts for
-    write_boann_culvert_file (work CRS), fallback the culverts to cut into the DEM instead
-    (the link could not be placed), notes one line per fallback.
+    write_boann_culvert_file (work CRS), fallback (culvert, its unique name) pairs to cut into
+    the DEM instead (the link could not be placed), notes one line per fallback.
 
     Each link is placed exactly as the engine places it (hydro/culvert.py patches) so a
     culvert that would stop the run is cut instead. Ends closer than two model cells are
@@ -165,11 +165,18 @@ def boann_culverts(structures, dem):
     z = np.where(dem.valid(), dem.data, 1e9).astype(np.float64)
     settings = cvmod.Settings()
     specs, fallback, notes = [], [], []
+    counts = {}
+    for s in culverts:
+        counts[s.name or ""] = counts.get(s.name or "", 0) + 1
     for k, s in enumerate(culverts):
-        nm = s.name or "culvert{}".format(k + 1)
+        # every link gets its own name (an inventory or guess layer can repeat one: 11 crossings
+        # of one road), so the report, the warnings and the engine's columns can be told apart
+        nm = s.name or "culvert"
+        if not s.name or counts[s.name] > 1:
+            nm = "{}-{}".format(nm, k + 1)
         line = np.asarray(s.line, dtype=float)
         if len(line) < 2:
-            fallback.append(s)
+            fallback.append((s, nm))
             notes.append("Culvert {}: needs a line with two ends; cut into the DEM.".format(nm))
             continue
         a, b = line[0].copy(), line[-1].copy()
@@ -182,7 +189,7 @@ def boann_culverts(structures, dem):
         inv_up, src_up = _link_invert(s, a, s.invert_up_m, dem)
         inv_dn, src_dn = _link_invert(s, b, s.invert_dn_m, dem)
         if inv_up is None or inv_dn is None:
-            fallback.append(s)
+            fallback.append((s, nm))
             notes.append("Culvert {}: no ground at an end and no invert given; cut into the "
                          "DEM.".format(nm))
             continue
@@ -202,7 +209,7 @@ def boann_culverts(structures, dem):
             cvmod.patches(c, grid, z, settings.coupling, settings.depth_for(c),
                           settings.sense_for(c))
         except (cvmod.CulvertError, ValueError) as e:
-            fallback.append(s)
+            fallback.append((s, nm))
             notes.append("Culvert {}: no Boann culvert link ({}); cut into the DEM.".format(nm, e))
             continue
         specs.append(spec)

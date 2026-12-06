@@ -2875,14 +2875,14 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         g = dem_for(structmod.MODEL_BOANN_LINKS, bnds, cell)
         specs, fallback, notes = structmod.boann_culverts(st.structures, g)
         if fallback:
-            g, _, _ = cond.Edits(notches=[s.notch(cell) for s in fallback]).apply(g)
+            g, _, _ = cond.Edits(notches=[s.notch(cell) for s, _nm in fallback]).apply(g)
         for n in notes:
             if n not in warnings:
                 warnings.append(n)
                 log(n)
         report["boann_culvert_links"] = {
             "links": [sp["name"] for sp in specs],
-            "cut_instead": [s.name or s.kind for s in fallback],
+            "cut_instead": [nm for _s, nm in fallback],
             "invert_source": {sp["name"]: sp["invert_source"] for sp in specs}}
         return g, specs
 
