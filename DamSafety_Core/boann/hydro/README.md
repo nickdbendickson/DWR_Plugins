@@ -97,6 +97,24 @@ separate polygons; every ring is simple) in the case's own coordinates, named in
 member. The NetCDF names its CRS with WKT, built in for WGS 84 / NAD83 geographic and their UTM
 zones, or taken from the `crs` key's WKT or .prj.
 
+## Time-sampled products (Boann 10.3.0)
+
+While `boann run` writes products, the ACC, FV1 / FV2 / DG2 and NIT engines hand their state to
+`tracker.py` at the first batch end at or after every `sampleint` seconds (default 60). Sampling
+never shortens a step or a batch, so the engine's own files are byte for byte the same; the times
+below are good to the larger of `sampleint` and one batch (at most 64 steps), and run.json gives
+the largest gap. Sub-grid FV does not sample.
+
+| File | What it holds |
+|---|---|
+| `<resroot>_arrival_<d>m.tif`, `_duration_<d>m.tif`, `_recession_<d>m.tif` | For each depth d of `arrival_depths` (default 0.001 0.3 0.6 m): first time at or over d, time spent at or over d (trapezoid between samples), and the time it fell back under d for the last time (NODATA while still over at the end); hours. |
+| `<resroot>_results.nc` | With `nc`: depth, water surface, east and north velocity every `ncint` s (default `saveint`, else about 96 frames), plus the peak grids; CF-1.8. |
+| `<resroot>_points.csv` | `pointfile` (`name, x, y` per line): depth, water surface, u, v and speed at each point's cell. |
+| `<resroot>_flowlines.csv` | `flowlines` (GeoJSON LineStrings with a `name`, or text lines `name x1 y1 x2 y2 ...`): discharge across each line, positive from its left to its right as drawn. The line is snapped to cell edges and sums the engine's own face fluxes, so it books the water the engine moves (on the test valley it matches the engine's section gauge within 0.2 %). NIT's lines follow its coarse cells. |
+
+Velocity is the cell's discharge over its depth (none under 1 cm); NIT's is the coarse cell's,
+spread over its fine cells, while depths are the fine grid's.
+
 ## Where the time goes (Runner 3.80.0, Boann 5.2.0)
 
 `--profile` on `boann.py run` and on the speed test (or `DAMSAFETY_MF_PROFILE=1` for a run from
