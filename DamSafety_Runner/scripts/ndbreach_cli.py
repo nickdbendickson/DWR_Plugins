@@ -1410,7 +1410,10 @@ def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
         low = {n.lower(): n for n in names}
         fld = {}
         for key, syns in STRUCT_FIELD_SYNONYMS.items():
-            c = chosen.get(key) or next((low[s] for s in syns if s in low), "")
+            # 3.133.0: a property named after the key itself (S_WIDTH ...) matches too, as the
+            # QGIS tools' own field names do
+            c = chosen.get(key) or next((low[s] for s in (key.lower(),) + tuple(syns)
+                                         if s in low), "")
             if c and c not in names:
                 raise CliError("layers.structure_fields.{}: the layer has no property '{}' "
                                "(it has: {})".format(key, c, ", ".join(names)))
