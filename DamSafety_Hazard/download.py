@@ -748,7 +748,9 @@ def set_offline_config(path, offline_only):
 # 2.18.60: the layers a classification cannot do without - the structure
 # inventory (lives in jeopardy). A pack whose manifest lists one of them but
 # lost its file is an error (pipeline: the run stops when offline only).
-REQUIRED_PACK_LAYERS = ("NSI_structures",)
+# 2.28.0 (issue #564): the three structure layers - the NSI points, the FEMA building
+# outlines and the ND GIS Hub address points (the habitable check) - all required.
+REQUIRED_PACK_LAYERS = ("NSI_structures", "USA_Structures", "NDGISHUB_address_points")
 
 
 def pack_has(name=None):

@@ -55,19 +55,29 @@ STRUCTS = [((-100.50, 47.50), {"fd_id": 1, "occtype": "RES1", "val_struct": 1200
            ((-100.51, 47.51), {"fd_id": 2, "occtype": "COM1", "val_struct": 90000.0}),
            ((-100.52, 47.52), {"fd_id": 3, "occtype": "RES1", "val_struct": 75000.0})]
 FLOWS = [([(-100.6, 47.4), (-100.4, 47.6)], {"gnis_name": "Test Creek"})]
+# Hazard 2.28.0 (#564): the other two required structure layers
+ADDRS = [((-100.50, 47.50), {"address": "1 Test St"})]
+OUTLINES = [([[(-100.501, 47.499), (-100.499, 47.499), (-100.499, 47.501), (-100.501, 47.499)]],
+             {"occ_cls": "Residential"})]
 WATER = [([[(-100.55, 47.45), (-100.45, 47.45), (-100.45, 47.55), (-100.55, 47.45)]],
           {"gnis_name": "Test Lake"})]
 
 FIELDS = {"NSI_structures": [["fd_id", "fd_id", "int"], ["occtype", "occtype", "text"],
                              ["val_struct", "val_struct", "real"]],
           "3DHP_flowlines": [["gnis_name", "gnis_name", "text"]],
-          "3DHP_waterbodies": [["gnis_name", "gnis_name", "text"]]}
+          "3DHP_waterbodies": [["gnis_name", "gnis_name", "text"]],
+          "USA_Structures": [["occ_cls", "occ_cls", "text"]],
+          "NDGISHUB_address_points": [["address", "address", "text"]]}
 GEOMS = {"NSI_structures": "POINT", "3DHP_flowlines": "LINESTRING",
-         "3DHP_waterbodies": "MULTIPOLYGON"}
+         "3DHP_waterbodies": "MULTIPOLYGON", "USA_Structures": "MULTIPOLYGON",
+         "NDGISHUB_address_points": "POINT"}
 FILES = {"NSI_structures": "structures/NSI_structures.gpkg",
          "3DHP_flowlines": "hydro/3DHP_flowlines.gpkg",
-         "3DHP_waterbodies": "hydro/3DHP_waterbodies.gpkg"}
-FEATS = {"NSI_structures": STRUCTS, "3DHP_flowlines": FLOWS, "3DHP_waterbodies": WATER}
+         "3DHP_waterbodies": "hydro/3DHP_waterbodies.gpkg",
+         "USA_Structures": "structures/USA_Structures.gpkg",
+         "NDGISHUB_address_points": "structures/NDGISHUB_address_points.gpkg"}
+FEATS = {"NSI_structures": STRUCTS, "3DHP_flowlines": FLOWS, "3DHP_waterbodies": WATER,
+         "USA_Structures": OUTLINES, "NDGISHUB_address_points": ADDRS}
 OGR_KIND = {"int": "OFTInteger64", "real": "OFTReal", "text": "OFTString"}
 
 
@@ -129,7 +139,8 @@ def build_v2(folder):
     """A valid format-2 pack folder."""
     os.makedirs(folder, exist_ok=True)
     datasets = {}
-    for name in ("NSI_structures", "3DHP_flowlines", "3DHP_waterbodies"):
+    for name in ("NSI_structures", "3DHP_flowlines", "3DHP_waterbodies", "USA_Structures",
+                 "NDGISHUB_address_points"):
         write_gpkg(os.path.join(folder, *FILES[name].split("/")), name)
         datasets[name] = {"file": FILES[name], "layer": name, "count": len(FEATS[name]),
                           "fields": FIELDS[name], "geometry": GEOMS[name], "status": "complete",
@@ -167,23 +178,43 @@ def build_v1(folder):
     con.execute("CREATE TABLE datasets (name TEXT PRIMARY KEY, label TEXT, url TEXT, "
                 "fetched TEXT, count INTEGER, status TEXT, note TEXT, maxw REAL, maxh REAL, "
                 "geometry TEXT, gaps TEXT)")
+    # Hazard 2.28.0 (#564): the three required structure layers
+    v1sets = (("NSI_structures", "NSI", STRUCTS), ("NDGISHUB_address_points", "ND address points",
+                                                   ADDRS))
+    for name, label, rows in v1sets:
+        con.execute("INSERT INTO datasets (name, label, count, status, geometry, gaps) VALUES "
+                    "(?, ?, ?, ?, ?, ?)", (name, label, len(rows), "complete", "Point", "[]"))
+        con.execute("CREATE TABLE ds_{} (fid INTEGER PRIMARY KEY, uid TEXT UNIQUE, "
+                    "minx REAL, miny REAL, maxx REAL, maxy REAL, feat BLOB)".format(name))
+        for i, (pt, props) in enumerate(rows):
+            feat = {"type": "Feature", "geometry": {"type": "Point", "coordinates": list(pt)},
+                    "properties": props}
+            blob = zlib.compress(json.dumps(feat).encode("utf-8"), 6)
+            con.execute("INSERT INTO ds_{} (uid, minx, miny, maxx, maxy, feat) VALUES "
+                        "(?, ?, ?, ?, ?, ?)".format(name),
+                        ("s:{}".format(i), pt[0], pt[1], pt[0], pt[1], blob))
+    ring = OUTLINES[0][0][0]
+    xs, ys = [p[0] for p in ring], [p[1] for p in ring]
     con.execute("INSERT INTO datasets (name, label, count, status, geometry, gaps) VALUES "
-                "(?, ?, ?, ?, ?, ?)", ("NSI_structures", "NSI", len(STRUCTS), "complete",
-                                       "Point", "[]"))
-    con.execute("CREATE TABLE ds_NSI_structures (fid INTEGER PRIMARY KEY, uid TEXT UNIQUE, "
+                "(?, ?, ?, ?, ?, ?)", ("USA_Structures", "FEMA outlines", 1, "complete",
+                                       "MultiPolygon", "[]"))
+    con.execute("CREATE TABLE ds_USA_Structures (fid INTEGER PRIMARY KEY, uid TEXT UNIQUE, "
                 "minx REAL, miny REAL, maxx REAL, maxy REAL, feat BLOB)")
-    for i, (pt, props) in enumerate(STRUCTS):
-        feat = {"type": "Feature", "geometry": {"type": "Point", "coordinates": list(pt)},
-                "properties": props}
-        blob = zlib.compress(json.dumps(feat).encode("utf-8"), 6)
-        con.execute("INSERT INTO ds_NSI_structures (uid, minx, miny, maxx, maxy, feat) VALUES "
-                    "(?, ?, ?, ?, ?, ?)", ("s:{}".format(i), pt[0], pt[1], pt[0], pt[1], blob))
+    feat = {"type": "Feature", "geometry": {"type": "MultiPolygon",
+                                            "coordinates": [[[list(p) for p in ring]]]},
+            "properties": OUTLINES[0][1]}
+    con.execute("INSERT INTO ds_USA_Structures (uid, minx, miny, maxx, maxy, feat) VALUES "
+                "(?, ?, ?, ?, ?, ?)", ("u:0", min(xs), min(ys), max(xs), max(ys),
+                                       zlib.compress(json.dumps(feat).encode("utf-8"), 6)))
     con.commit()
     con.close()
     with open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8") as fh:
         json.dump({"format": "nd-dam-hazard-offline-pack", "format_version": 1,
                    "datasets": {"NSI_structures": {"count": len(STRUCTS),
-                                                   "status": "complete"}}}, fh)
+                                                   "status": "complete"},
+                                "NDGISHUB_address_points": {"count": len(ADDRS),
+                                                            "status": "complete"},
+                                "USA_Structures": {"count": 1, "status": "complete"}}}, fh)
     return db
 
 
@@ -283,8 +314,8 @@ def main():
         hres = HOP.check(req, required=("NSI_structures",))
         expect(hres is not None and hres.missing_required == ["NSI_structures"],
                "Hazard offline_pack.check: required layer missing, does not raise")
-        unl = PC.check_pack(good, required=("USA_Structures",))
-        expect(unl.missing_required == ["USA_Structures"],
+        unl = PC.check_pack(good, required=("OSM_places",))
+        expect(unl.missing_required == ["OSM_places"],
                "required layer not in manifest.json: an error")
 
         # -- a count mismatch
