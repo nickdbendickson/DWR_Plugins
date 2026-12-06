@@ -23,7 +23,8 @@ The coarse grids (spec "Outputs": eta - zbed) are in the run's stats (coarse_* k
 Deck words read: DEMfile, fpfric, manningfile, startfile, bcifile, bdyfile, rainfall, gaugefile,
 sim_time, initial_tstep, cfl, massint, saveint, inittm_depth, dirroot, resroot, subgrid,
 facerule slope|subedge, nitcrests 0|1, nitcrestheight <m>, nitsinuosity 0|1 (default 0, see
-SINUOSITY_DEFAULT), nitcoarse.
+SINUOSITY_DEFAULT), nitcoarse, nittheta <T> (10.5.0, default 0 = off), nitslopegate <lo> <hi>
+(10.5.0, default off).
 Refused: breachfile (the tables are built from the bed at the start; spec "Breach file").
 Ignored with a note: upwind (spec decision 5: no flux weighting in NIT), sourcecfl (NIT always
 counts the step's inflow as available water), theta, advection.
@@ -133,6 +134,28 @@ class Deck:
         self.crest_height = float(par.get("nitcrestheight", 0.15))
         self.sinuosity = _flag(par, "nitsinuosity", SINUOSITY_DEFAULT)
         self.coarse_out = _flag(par, "nitcoarse", False)
+        # 10.5.0 face options from Segais's clean-room NIT (segais #24 / #25), off by default here:
+        # nittheta T (0 < T <= 1) blends the upstream face's old discharge in (theta >= T);
+        # nitslopegate LO HI weights the slope rule's drop by the cells' mean-bed slope.
+        self.theta_min = float(par.get("nittheta", 0.0) or 0.0)
+        if not 0.0 <= self.theta_min <= 1.0:
+            raise EngineError("nittheta must be between 0 (off) and 1 (got {})".format(self.theta_min))
+        self.slope_gate = None
+        sg = par.get("nitslopegate")
+        if sg not in (None, True) and str(sg).strip().lower() not in ("0", "off", "no", "false"):
+            try:
+                lo, hi = (float(v) for v in str(sg).split())
+            except ValueError:
+                raise EngineError("nitslopegate needs two bed slopes, LO HI (got {!r})".format(sg))
+            if lo < 0 or hi < 0:
+                raise EngineError("nitslopegate slopes must not be negative (got {!r})".format(sg))
+            self.slope_gate = (lo, hi)
+        elif sg is True:
+            raise EngineError("nitslopegate needs two bed slopes, LO HI (or 0 for off)")
+        if self.slope_gate is not None and self.rule != "slope":
+            notes.append("'nitslopegate' is ignored: it weights the slope rule's drop and the "
+                         "face rule is {}.".format(self.rule))
+            self.slope_gate = None
         for k, why in (("upwind", "NIT has no flux weighting (spec decision 5)"),
                        ("sourcecfl", "NIT always counts the step's inflow as available water"),
                        ("advection", "NIT has no advection term"),
@@ -293,7 +316,8 @@ class Model:
                               ekind=ekind, elev=elev,
                               eser=np.where(ekind == nref.HVAR, eser, -1),
                               rain=None if d.rain_index is None else d.series[d.rain_index],
-                              face_rule=d.rule, cfl=d.cfl, dt_max=d.dt_max, eta0=eta0)
+                              face_rule=d.rule, cfl=d.cfl, dt_max=d.dt_max, eta0=eta0,
+                              theta_min=d.theta_min, slope_gate=d.slope_gate)
         self.ref.V = V0.copy()
         self.ref.eta = eta0.copy()
         self.ref.V0 = self.ref.volume()
@@ -368,6 +392,8 @@ class Model:
         p.n_p, p.n_series = len(points) + n_cp, len(d.series)
         p.rain1 = 0 if d.rain_index is None else d.rain_index + 1
         p.rule = nref.RULE_CODE[d.rule]
+        p.gate = 1 if d.slope_gate is not None else 0
+        p.theta = 1 if d.theta_min > 0.0 else 0
         cst = a["cst"]
         C = nb.C
         cst[C["DTMAX"]] = d.dt_max
@@ -377,6 +403,9 @@ class Model:
         cst[C["ASUB"]] = t.asub
         cst[C["ARR"]] = d.arr_depth
         cst[C["EPS"]] = 1e-9 if real == np.float64 else 0.05
+        cst[C["THMIN"]] = d.theta_min
+        if d.slope_gate is not None:
+            cst[C["GLO"]], cst[C["GHI"]] = d.slope_gate
         cst[C["MINDT"]] = 1e30
         # the start state: speeds for the first step, maxima and arrival at t = 0
         self._start_track()
@@ -724,7 +753,8 @@ def _run(d, bk, progress, cancel, say):
     wall = time.time() - t_start
     stats = {"engine": NAME, "version": VERSION, "backend": bk.kind, "device": bk.device,
              "precision": "float64" if m.real == np.float64 else "float32",
-             "scheme": "nit", "subgrid_r": r, "face_rule": d.rule, "coarse_cells": nyc * nxc,
+             "scheme": "nit", "subgrid_r": r, "face_rule": d.rule, "theta_min": d.theta_min,
+             "slope_gate": list(d.slope_gate) if d.slope_gate else None, "coarse_cells": nyc * nxc,
              "fine_cells": nyf * nxf, "steps": st["steps"], "batches": st["batches"],
              "sim_time_s": t, "wall_s": round(wall, 2), "injected_m3": tot["vin"],
              "outflow_m3": tot["vout"], "rain_m3": tot["vrain"], "clipped_m3": tot["clip"],
