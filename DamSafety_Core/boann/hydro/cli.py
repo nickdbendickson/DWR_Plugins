@@ -1,4 +1,4 @@
-"""Boann's command line: run a LISFLOOD-FP-style deck with any Boann solver, no QGIS needed.
+"""Boann's command line: run a .par deck with any Boann solver, no QGIS needed.
 
     boann run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu|opencl]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
@@ -39,7 +39,7 @@ _KEYS = {k: k for k, _m, _d, _w in SOLVERS}
 for _k, _m, _d, _words in SOLVERS:
     for _w in _words:
         _KEYS[_w] = _k
-COMMANDS = ("run", "check", "solvers", "version")
+COMMANDS = ("run", "convert", "check", "solvers", "version")
 OUTPUTS = ((".max", "maximum depth (Depth)"), (".maxVc", "maximum velocity (Velocity)"),
            (".maxDV", "maximum depth x velocity, m2/s, at the same step "
             "(total water depth, not above the arrival depth)"),
@@ -176,8 +176,26 @@ def profile_lines(stats):
     return lines
 
 
-def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, quiet=False,
+def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet=False,
         stats_json=None, out=print, profile=False, products=None, command=None):
+    """Run a .par deck, or a TOML case (tomldeck.py: written to <dirroot>/<resroot>.par first).
+    solver / backend None: the TOML's [solver] name / backend, else acc / auto."""
+    if str(par_path).lower().endswith(".toml"):
+        from . import tomldeck
+        if not os.path.isfile(par_path):
+            raise CliError("no such TOML case: {}".format(par_path))
+        try:
+            par_path, t_solver, t_backend, notes = tomldeck.par_for_run(par_path)
+        except tomldeck.TomlError as e:
+            raise CliError(str(e))
+        solver = solver or t_solver
+        backend = backend or t_backend
+        if not quiet:
+            for n in notes:
+                out("note: " + n)
+            out("TOML case -> {}".format(par_path))
+    solver = solver or "acc"
+    backend = backend or "auto"
     key = solver_key(solver)
     if str(solver or "").strip().lower() in DEPRECATED and not quiet:
         out("note: '{}' is deprecated since Boann 9.0.0 and runs NIT (the clean-room sub-grid local "
@@ -217,7 +235,7 @@ def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, qu
     if stats_json:
         with open(stats_json, "w", encoding="utf-8") as f:
             json.dump(stats, f, indent=2, default=str)
-    # Boann 9.2.0: the standalone products (GeoTIFF, CSV, GeoJSON, run.json) from the result grids
+    # Boann 10.2.0: the standalone products (GeoTIFF, CSV, GeoJSON, run.json) from the result grids
     manifest = outputs.post_run(par_path, stats, solver=key, products=products,
                                 command=command, started=started,
                                 log=None if quiet else out)
@@ -242,18 +260,20 @@ def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, qu
 
 def _parser():
     p = argparse.ArgumentParser(
-        prog="boann", description="Boann flood engine {} (BoannHydro): runs a LISFLOOD-FP-style "
-        "deck on the Apple GPU (Metal) or the CPU build of the same kernels. Not LISFLOOD-FP."
+        prog="boann", description="Boann flood engine {} (BoannHydro): runs a .par "
+        "deck on the Apple GPU (Metal), OpenCL or the CPU build of the same kernels."
         .format(BOANN_VERSION))
     p.add_argument("--version", action="version", version="boann " + BOANN_VERSION)
     sub = p.add_subparsers(dest="cmd")
-    r = sub.add_parser("run", help="run a .par deck")
-    r.add_argument("par", help="the LISFLOOD-FP .par file (paths in it are relative to its folder)")
-    r.add_argument("--solver", "-s", default="acc",
-                   help="acc (default), fv, fv2, dg2, subfv or nit; the Runner's words "
+    r = sub.add_parser("run", help="run a .par deck or a .toml case")
+    r.add_argument("par", help="the .par deck (paths in it are relative to its folder) or a .toml "
+                               "case (tomldeck.py)")
+    r.add_argument("--solver", "-s", default=None,
+                   help="acc (default, or the TOML's [solver] name), fv, fv2, dg2, subfv or nit; "
+                        "the Runner's words "
                         "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-subfv, gpu-subli) work too; "
                         "subli is a deprecated alias of nit")
-    r.add_argument("--backend", "-b", default=os.environ.get("DAMSAFETY_MF_BACKEND") or "auto",
+    r.add_argument("--backend", "-b", default=os.environ.get("DAMSAFETY_MF_BACKEND") or None,
                    choices=("auto", "metal", "cpu", "opencl"),
                    help="auto (Apple GPU when there is one, else the CPU build), metal, cpu, or opencl")
     r.add_argument("--no-limiter", action="store_true",
@@ -267,6 +287,9 @@ def _parser():
                         "run.json is always written")
     r.add_argument("--profile", action="store_true",
                    help="report where the time went (changes no result)")
+    c = sub.add_parser("convert", help="write the .par deck of a .toml case")
+    c.add_argument("toml", help="the .toml case")
+    c.add_argument("--out", "-o", help="the .par to write (default: beside the .toml, same name)")
     sub.add_parser("check", help="which device a run would use here")
     sub.add_parser("solvers", help="list the solvers")
     sub.add_parser("version", help="Boann's version and each solver's")
@@ -325,6 +348,18 @@ def main(argv=None):
             print("OpenCL device {}: {} ({}, {}, {:.1f} GB, {} compute units{})".format(
                 i, d[2], d[0], d[3], d[5] / 2.0 ** 30, d[6], ", GPU" if d[4] else ""))
         return 0 if ok else 1
+    if args.cmd == "convert":
+        from . import tomldeck
+        par = args.out or os.path.splitext(args.toml)[0] + ".par"
+        try:
+            name, backend, notes = tomldeck.write_par(args.toml, par)
+        except (tomldeck.TomlError, OSError) as e:
+            print("ERROR: {}".format(e), file=sys.stderr)
+            return 1
+        for n in notes:
+            print("note: " + n)
+        print("wrote {}{}".format(par, " (solver {})".format(name) if name else ""))
+        return 0
     from .deckio import EngineError, Cancelled
     from .backends import BackendError
     try:
@@ -339,3 +374,8 @@ def main(argv=None):
         print("cancelled", file=sys.stderr)
         return 130
     return 0
+
+
+def main_entry():
+    """The installed `boann` command (pyproject.toml [project.scripts])."""
+    sys.exit(main(["boann"] + sys.argv[1:]))

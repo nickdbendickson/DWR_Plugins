@@ -5,14 +5,15 @@ qgisMaximumVersion=4.99
 supportsQt6=True
 description=Consolidates dam hazard data and generates ACER-11 hazard classifications (Class 1=High/Red, 2=Judgment/Yellow, 3=Low/Green)
 about=Classifies dam hazard under the North Dakota Dam Safety Standards (REG_05.2026) and USBR ACER TM 11. Consolidates NSI / ND GIS Hub address points, POIs and FEMA_Structures building outlines inside the study area (raster extent + 25 ft) against dam-break Depth, Velocity and Arrival rasters (GPKG, CSV, XLSX outputs), joins points to building outlines with 5-ft edge-buffer hazard zones, and generates ACER-11 (USBR TM 11, 1988) hazard classification rasters for houses on foundations and mobile homes.
-version=2.27.0
+version=2.27.1
 plugin_dependencies=DamSafety Core
 icon=damit.svg
 author=PierreD
 repository=https://github.com/nickdbendickson/DWR_Plugins
 tracker=https://github.com/nickdbendickson/DWR_Plugins/issues
 homepage=https://github.com/nickdbendickson/DWR_Plugins
-changelog=2.27.0 - (2026-12-04) An overtopped public road with no AADT is Low, pending a real count (linear.nd_road_class), not Medium - the same default as the Runner and Screening. US / State highways keep their 5.2.1.2(b) Medium floor; the data gap is still recorded and the road stays a judgment item. This LOWERS the ND class of dams whose only overtopped consequence was an uncounted local or county road. Reverses the 2.26.x Medium assumption.
+changelog=2.27.1 - (2026-12-05) Marked stable (experimental=False), so QGIS lists it in the Plugin Manager browse list without ticking Show also experimental plugins. Finder, PMP, Hazard Lite, Data and Setup stay experimental. No tool, default or number changes.
+    2.27.0 - (2026-12-04) An overtopped public road with no AADT is Low, pending a real count (linear.nd_road_class), not Medium - the same default as the Runner and Screening. US / State highways keep their 5.2.1.2(b) Medium floor; the data gap is still recorded and the road stays a judgment item. This LOWERS the ND class of dams whose only overtopped consequence was an uncounted local or county road. Reverses the 2.26.x Medium assumption.
     2.26.1 - (2026-12-02) Each tool's Help button opens the user guide. If DamSafety Core is not installed, the plugin says to install it and restart QGIS. No class or result change.
     2.26.0 - (2026-12-02) Two hookups for decisions made in the DamIT Desk review. 1) Classify reads the desk's <dam folder>/reviews/judgment_reviews.json and drops any dam the engineer dismissed from the ND REG 5.3(c) dams-in-series count (match on normalized NID_ID; a missing or unreadable file changes nothing); the dam stays in Dams_In_Series.gpkg with Review_Decision = dismissed. 2) A bridge or culvert decided 'Overtopped: washed out' is its own crossing state (new Washed_Out field and its own judgment line); no automatic class change, crossings stay judgment items. Tests: read_dismissed_dams / mark_dismissed_dams, the 5.3(c) drop, washed-out line and back-compat.
     2.25.11 - (2026-12-02) Marked experimental so QGIS hides it from the Plugin Manager browse list unless Show also experimental plugins is ticked. The suite installer still installs and enables it. No tool, default or number changes.
@@ -51,6 +52,6 @@ changelog=2.27.0 - (2026-12-04) An overtopped public road with no AADT is Low, p
     2.23.5 - Browser connections: the suite's map services (WMS/WMTS, XYZ Tiles, ArcGIS REST Servers: USGS 3DEP / 3DHP / NHD / topo / imagery, NLCD, ND GIS Hub, DWR MapService, NID, NTAD rail / crossings / NBI, FEMA NFHL and USA Structures, SARP, USGS stream crossings, NAIP and the services the user added) are added to the QGIS Browser as 'DamSafety: ...' connections when QGIS starts, each once (a deleted or edited one is left alone); setting ndsuite/register_connections = false turns it off (shared damsuite 1.18.5, connections.py, pin v3). Test: DamSafety_Hazard/tests/test_browser_connections.py.
 tags=dam,hazard,flood,inundation,acer,usbr,consolidation,nsi,fema,dss-wise,consequences,loss of life,processing
 category=Plugins
-experimental=True
+experimental=False
 deprecated=False
 hasProcessingProvider=yes
