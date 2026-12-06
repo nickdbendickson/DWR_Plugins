@@ -33,8 +33,10 @@ wingwall flares is chart 8 scale 1, equation form 1 in that table. Ks and the de
 loss ke are not in Table A.1 (Ks from the inlet-control equations' text; ke defaults are
 typical values an engineer should override from the culvert's own entrance).
 """
+import hashlib
 import math
 import os
+import sys
 
 import numpy as np
 
@@ -109,6 +111,29 @@ def _bisect(f, lo, hi, n=50):
         hi = np.where(pos, mid, hi)
         lo = np.where(pos, lo, mid)
     return 0.5 * (lo + hi)
+
+
+def _energy_depth(sec, Q, target, lo, D, n=10):
+    """The subcritical depth y in [lo, D] with y + Q^2 / (2 g A(y)^2) = target (arrays), lo at or
+    above critical depth. Newton steps from D (specific energy is increasing and convex there, so
+    they come down onto the root from above), each kept inside the bracket that the signs so far
+    leave, with a halving whenever a step would leave it. Callers clip targets outside
+    [E(lo), E(D)] themselves."""
+    lo = np.array(lo, float) + np.zeros_like(target)
+    hi = np.full_like(lo, D)
+    y = hi.copy()
+    with np.errstate(all="ignore"):
+        for _ in range(n):
+            a, _p, t = sec.geom(y)
+            f = y + Q ** 2 / (2.0 * G * a ** 2) - target
+            pos = f > 0.0
+            hi = np.where(pos, y, hi)
+            lo = np.where(pos, lo, y)
+            d = 1.0 - Q ** 2 * t / (G * a ** 3)
+            yn = y - f / d
+            bad = ~np.isfinite(yn) | (yn <= lo) | (yn >= hi)
+            y = np.where(bad, 0.5 * (lo + hi), yn)
+    return y
 
 
 def critical_depth(sec, Q):
@@ -230,8 +255,7 @@ class Culvert:
                 e_d = energy(np.full_like(y, D))
                 over = target >= e_d
                 under = target <= e_c
-                y_up = _bisect(lambda yy: energy(yy) - target, np.maximum(dc, 1e-9),
-                               np.full_like(y, D), n=40)
+                y_up = _energy_depth(sec, Q, target, np.maximum(dc, 1e-9), D)
                 y_up = np.where(under, dc, y_up)
                 y_up = np.where(over, D, y_up)
             is_full = is_full | (ok & (y_up >= D * (1.0 - 1e-9)))
@@ -269,7 +293,7 @@ class Culvert:
         """A flow the culvert cannot reach at headwater depth hw: orifice flow x 2."""
         return 2.0 * self.barrels * self.sec.A_full * math.sqrt(2.0 * G * max(hw, 1e-6)) + 1e-6
 
-    def rating_table(self, hwmax, dhmax, reverse=False, nh=NH, nt=NT, iters=40):
+    def rating_table(self, hwmax, dhmax, reverse=False, nh=NH, nt=NT, iters=32):
         """Q[nh, nt] (m3/s, all barrels) at headwater depth hw_i = hwmax*(i/(nh-1))^2 above the
         upstream invert and head difference dh_j = dhmax*(j/(nt-1))^2 between the two ends'
         water levels (of the flow direction); tailwater depth tw = max(hw + drop - dh, 0).
@@ -500,8 +524,60 @@ class Link:
         drop = c.inv_up - c.inv_dn
         self.dhmax_f = self.hwmax + max(drop, 0.0)
         self.dhmax_r = self.hwmax + max(-drop, 0.0)
-        self.tab_f = c.rating_table(self.hwmax, self.dhmax_f, reverse=False)
-        self.tab_r = c.rating_table(self.hwmax, self.dhmax_r, reverse=True)
+        self.tab_f = cached_table(c, self.hwmax, self.dhmax_f, False)
+        self.tab_r = cached_table(c, self.hwmax, self.dhmax_r, True)
+
+
+TABLE_CACHE_VERSION = "1"     # bump when rating_table's numbers change
+
+
+def _table_cache_dir():
+    """Boann's cache folder (DAMSAFETY_MF_CACHE, as the compiled kernels use) + culvert_tables;
+    None when it cannot be made."""
+    d = os.environ.get("DAMSAFETY_MF_CACHE")
+    if not d:
+        if sys.platform == "darwin":
+            d = os.path.expanduser("~/Library/Caches/DamSafety/metalflood")
+        else:
+            d = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                             "DamSafety", "metalflood")
+    d = os.path.join(d, "culvert_tables")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        return None
+    return d
+
+
+def cached_table(c, hwmax, dhmax, reverse):
+    """c.rating_table(hwmax, dhmax, reverse), kept on disk under a hash of everything it depends
+    on, so the passes of a run (and later runs) build each culvert's tables once. A missing or
+    unreadable cache only means the table is solved again."""
+    key = repr((TABLE_CACHE_VERSION, c.shape, c.span, c.rise, c.inv_up, c.inv_dn, c.barrels,
+                c.length, c.n, c.ke, c.inlet, c.wall, float(hwmax), float(dhmax), bool(reverse),
+                NH, NT, X_UNSUB, X_SUB, STEP_SEGMENTS, INLETS[c.inlet]))
+    d = _table_cache_dir()
+    path = None
+    if d is not None:
+        path = os.path.join(d, hashlib.sha256(key.encode()).hexdigest()[:32] + ".npy")
+        try:
+            tab = np.load(path)
+            if tab.shape == (NH, NT) and np.all(np.isfinite(tab)):
+                return tab
+        except (OSError, ValueError):
+            pass
+    tab = c.rating_table(hwmax, dhmax, reverse=reverse)
+    if path is not None:
+        tmp = "{}.{}.tmp.npy".format(path[:-4], os.getpid())
+        try:
+            np.save(tmp, tab)
+            os.replace(tmp, path)
+        except OSError:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    return tab
 
 
 def table_lookup(tab, hw, dh, hwmax, dhmax):
