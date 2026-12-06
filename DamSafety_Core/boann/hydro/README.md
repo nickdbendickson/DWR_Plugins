@@ -221,6 +221,9 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
 
 A culvert is a link that moves water from one patch of cells to another; the embankment it runs
 under stays in the DEM, so water that tops the embankment flows over it in 2-D as before.
+Each culvert's two rating tables are solved when the deck loads (a few seconds per culvert) and
+kept in Boann's cache folder (`DAMSAFETY_MF_CACHE`, `culvert_tables/`), so later passes and runs
+reuse them (Boann 10.6.1).
 Hydraulics from FHWA HDS-5 (inlet control: unsubmerged form 1 / submerged equations with the
 straight line between; outlet control: full barrel, or a backwater profile in a part-full
 barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (2020), whose
