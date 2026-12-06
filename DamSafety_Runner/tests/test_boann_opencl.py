@@ -271,8 +271,8 @@ def boann_opencl_copy_modes_agree():
     batch give every result file byte for byte: ACC, FV1, FV2, DG2 and NIT on the test valley with a start depth, a gauge and snapshots (the engine reads h,
     the fluxes and the maxima between batches)."""
     _need_opencl_device()
-    # (Boann 10.4.2: NIT is in the list. Before, with copies on demand it read its state words
-    # from the host copy it held from before the batch and stopped at t = 0.)
+    # (Boann 10.4.2: NIT is in the list. Before, its kernels took double precision on OpenCL
+    # over float32 buffers and it stopped at t = 0.)
     for solver in ("acc", "fv1", "fv2", "dg2", "nit"):
         extra = ()
         used = _modes_agree(
