@@ -33,6 +33,7 @@ On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
 | `culvert.py`, `culvert_cases.py` | Culverts for the ACC engine: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
+| `tomldeck.py` | The TOML case file: tables `[domain]`, `[time]`, `[sources]`, `[output]`, `[solver]` (see its docstring), translated to a `.par` deck and run as one. |
 | `bc9.py` | The boundary loader (edges, points, series, gauges, breach notch), written fresh from the Boann 9 spec. |
 | `cases.py` | Synthetic valley decks for the tests and the speed test. |
 | `bench.py` | The speed test (GPU, CPU build, and another program with `--ref-exe`), with `--profile`. |
@@ -52,6 +53,8 @@ float atomics are used, so the paravirtual GPU of a macOS virtual machine works 
 python3 boann.py run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu]
                               [--no-limiter] [--progress] [--quiet] [--stats-json stats.json]
                               [--profile]
+python3 boann.py run CASE.toml [--solver ...] [--backend ...]   # a TOML case (Boann 10.1.0)
+python3 boann.py convert CASE.toml [-o DECK.par]                # the .par a TOML case runs as
 python3 boann.py check        # the device a run would use here
 python3 boann.py solvers      # the solvers and the Runner engine words that pick each
 python3 boann.py version      # Boann's version (version.py) and each solver's
@@ -152,7 +155,7 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
   against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
   the same at cfl 0.5 and 0.7).
 
-## Culverts (`culvertfile`, ACC engine, Boann 10.1.0)
+## Culverts (`culvertfile`, ACC engine, Boann 10.2.0)
 
 A culvert is a link that moves water from one patch of cells to another; the embankment it runs
 under stays in the DEM, so water that tops the embankment flows over it in 2-D as before.
