@@ -1,0 +1,225 @@
+"""Boann bridges (DamSafety_Core/boann/hydro/bridge.py + the bridge faces in kernels_acc9.metal):
+the bridge file reader and its defaults (deck top from the DEM, low chord = deck top - 1.0 m marked
+assumed), the faces a deck line crosses closing the opening, and the B1 channel (200 x 20 m, 3
+piers) at low flow (pier form loss), pressure flow (sluice through the opening) and deck
+overtopping (opening plus deck weir) against the face rules' own equations, a pool at rest under
+a bridge staying still, a deck with an empty bridge file running exactly as one with none, and
+the engines that do not run bridges yet refusing the file."""
+import glob
+import math
+import os
+import shutil
+import tempfile
+
+import numpy as np
+
+from nd_breach_runner.core.metalflood import bridge as br
+from nd_breach_runner.core.metalflood import culvert_cases as cc
+from nd_breach_runner.core.metalflood import engine_acc9 as e9
+from nd_breach_runner.core.metalflood import engine_fv as ef
+from nd_breach_runner.core.metalflood import engine_nit as en
+from nd_breach_runner.core.metalflood import bc9
+from nd_breach_runner.core.metalflood.cases import read_asc
+from nd_breach_runner.tests.registry import test
+
+G = 9.80665
+
+
+def _quiet(*_a, **_k):
+    pass
+
+
+def _b1(q, tail, rules="full", bridge=True, dx=2.0, backend="cpu", sim=2400.0, **kw):
+    """(upstream depth, downstream depth, stats) next to the bridge at the run's end."""
+    d = tempfile.mkdtemp(prefix="b1_")
+    try:
+        par = cc.b1_channel(d, dx=dx, q=q, tail=tail, sim=sim, bridge=bridge,
+                            extra=["bridge_rules " + rules], **kw)
+        s = e9.run_par(par, backend=backend, log=_quiet)
+        h = read_asc(sorted(glob.glob(os.path.join(d, "res", "run-*.wd")))[-1])
+        xc = (np.arange(h.shape[1]) + 0.5) * dx
+        up = float(h[:, (xc < 100.0) & (xc > 100.0 - dx - 1e-9)].mean())
+        dn = float(h[:, (xc > 100.0) & (xc < 100.0 + dx + 1e-9)].mean())
+        return up, dn, s
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _solve_up(q, ed, zlow=3.0, ztop=4.0, beta=0.15):
+    """upstream level the full rules need to pass q per metre with downstream level ed"""
+    lo, hi = max(ed, zlow), 30.0
+    for _ in range(80):
+        m = 0.5 * (lo + hi)
+        c = br.cap(m, ed, 0.0, zlow, ztop, beta, 0.5, 0.8, 1.6, 0.5)
+        lo, hi = (m, hi) if c < q else (lo, m)
+    return 0.5 * (lo + hi)
+
+
+@test
+def boann_bridge_file_defaults_and_assumed_low_chord():
+    """No deck_top: the road crest at the approaches from the DEM; no low_chord: deck top - 1.0 m,
+    marked assumed; a given low chord is not marked."""
+    d = tempfile.mkdtemp(prefix="brf_")
+    try:
+        path = os.path.join(d, "b.bridge")
+        with open(path, "w") as f:
+            f.write("# test\nb1 10 -1 10 21 piers=2\nb2 30 -1 30 21 deck_top=7 low_chord=5.5\n")
+        bs = br.read_bridges(path)
+        assert [b.name for b in bs] == ["b1", "b2"]
+        assert bs[0].low_chord_assumed and bs[0].deck_top_from_dem
+        assert not bs[1].low_chord_assumed and not bs[1].deck_top_from_dem
+        nx, ny, dx = 40, 20, 1.0
+        z = np.zeros((ny, nx))
+        z[:, :2] = 6.0                     # no road: ends read the channel; both rows hold a bank
+        z[0, :] = 6.5
+        z[-1, :] = 6.2
+        g = bc9.Grid(nx, ny, dx, 0.0, 0.0, np.ones((ny, nx), bool))
+        pb = br.Placed(bs[0], g, z)
+        assert abs(pb.deck_top - 6.2) < 1e-9, pb.deck_top        # the lower approach
+        assert abs(pb.low_chord - 5.2) < 1e-9, pb.low_chord
+        s = br.summary([pb], br.Settings())
+        assert s[0]["low_chord_assumed"] is True
+        for bad in ("b 0 0 0 0", "b 0 0 5 0 piers=x", "b 0 0 5 0 colour=red",
+                    "b 0 0 5 0 deck_top=3 low_chord=4"):
+            with open(path, "w") as f:
+                f.write(bad + "\n")
+            try:
+                br.read_bridges(path)
+            except br.BridgeError:
+                continue
+            raise AssertionError("accepted: " + bad)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_bridge_faces_close_the_opening():
+    """For straight and slanted deck lines, every 4-connected path of cells from one side of the
+    line to the other within its span crosses a flagged face."""
+    nx, ny, dx = 30, 30, 1.0
+    g = bc9.Grid(nx, ny, dx, 0.0, 0.0, np.ones((ny, nx), bool))
+    for (x1, y1, x2, y2) in ((15, 2, 15, 28), (3, 10, 27, 10), (4, 4, 26, 26), (5, 25, 25, 12),
+                             (7.3, 3.1, 21.9, 26.4)):
+        b = br.Bridge("t", x1, y1, x2, y2, deck_top=5)
+        faces = br.bridge_faces(b, g)
+        cut = set()
+        for ax, f, L, R in faces:
+            cut.add((min(L, R), max(L, R)))
+        L = math.hypot(x2 - x1, y2 - y1)
+        ux, uy = (x2 - x1) / L, (y2 - y1) / L
+
+        def side(c):
+            j, i = divmod(c, nx)
+            return (g.x_centre(i) - x1) * uy - (g.y_centre(j) - y1) * ux
+
+        def along(c):
+            j, i = divmod(c, nx)
+            return (g.x_centre(i) - x1) * ux + (g.y_centre(j) - y1) * uy
+
+        for c in range(nx * ny):
+            j, i = divmod(c, nx)
+            for n in ((c + 1) if i + 1 < nx else None, (c + nx) if j + 1 < ny else None):
+                if n is None:
+                    continue
+                crosses = (side(c) > 0) != (side(n) > 0)
+                inside = 0.5 * dx < along(c) < L - 0.5 * dx and 0.5 * dx < along(n) < L - 0.5 * dx
+                if crosses and inside:
+                    assert (min(c, n), max(c, n)) in cut, ((x1, y1, x2, y2), c, n)
+        # the opening the piers share: about the line's length
+        pb = br.Placed(b, g, np.zeros((ny, nx)))
+        assert abs(pb.opening - L) <= 2.0 * dx, (pb.opening, L)
+
+
+@test
+def boann_bridge_low_flow_pier_loss():
+    """80 m3/s at 2 m tailwater (below the 3 m low chord): the extra drop across the bridge over
+    the open cut is the pier form loss Cd beta V^2 / 2g (Cd 1.2, beta 3 / 20), within 3 mm, and
+    the full rules leave it alone."""
+    up0, dn0, _ = _b1(80.0, 2.0, bridge=False)
+    up1, dn1, s1 = _b1(80.0, 2.0, rules="drag")
+    up2, dn2, _ = _b1(80.0, 2.0, rules="full")
+    v = 4.0 / up1
+    want = 1.2 * 0.15 * v * v / (2.0 * G)
+    got = (up1 - dn1) - (up0 - dn0)
+    assert abs(got - want) < 0.003, (got, want)
+    assert abs(up2 - up1) < 1e-6, (up1, up2)
+    assert abs(s1["mass_error_m3"]) < 1e-3, s1["mass_error_m3"]
+    b = s1["bridges"][0]
+    assert b["faces"] == 10 and abs(b["pier_share"] - 0.15) < 1e-9, b
+
+
+@test
+def boann_bridge_pressure_and_overtopping_follow_the_cap():
+    """160 m3/s at 2.5 m tailwater fills the opening (pressure flow), 280 m3/s tops the 4 m deck:
+    the upstream level is the one the sluice / orifice + deck weir rules need for the flow at the
+    downstream level, within 2 cm, at 2 and 4 m cells."""
+    for dx in (2.0, 4.0):
+        for q, tail in ((160.0, 2.5), (280.0, 2.5)):
+            up, dn, s = _b1(q, tail, rules="full", dx=dx)
+            want = _solve_up(q / 20.0, dn)
+            assert abs(up - want) < 0.02, (dx, q, up, want)
+            assert up > 3.0, up
+            assert abs(s["mass_error_m3"]) < 1e-3, s["mass_error_m3"]
+    up, _, _ = _b1(280.0, 2.5, rules="full")
+    assert up > 4.0, up                          # the deck is overtopped
+
+
+@test
+def boann_bridge_pool_at_rest_stays_still():
+    """A still pool over the deck (5 m deep, no inflow) under the full rules: nothing moves."""
+    d = tempfile.mkdtemp(prefix="b1r_")
+    try:
+        par = cc.b1_channel(d, dx=2.0, q=0.0, tail=5.0, sim=600.0)
+        e9.run_par(par, backend="cpu", log=_quiet)
+        h = read_asc(sorted(glob.glob(os.path.join(d, "res", "run-*.wd")))[-1])
+        assert np.abs(h - 5.0).max() < 1e-6, np.abs(h - 5.0).max()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_bridge_float32_build_matches():
+    """The float32 build (the GPU's arithmetic) holds the pressure-flow pool within 1 cm."""
+    up64, _, _ = _b1(160.0, 2.5, backend="cpu")
+    up32, _, _ = _b1(160.0, 2.5, backend="cpu32")
+    assert abs(up64 - up32) < 0.01, (up64, up32)
+
+
+@test
+def boann_bridge_empty_file_changes_nothing():
+    """A deck with an empty bridge file writes the same files as one with none."""
+    d0, d1 = tempfile.mkdtemp(prefix="b0_"), tempfile.mkdtemp(prefix="b1e_")
+    try:
+        p0 = cc.b1_channel(d0, dx=4.0, q=80.0, tail=2.0, sim=300.0, bridge=False)
+        p1 = cc.b1_channel(d1, dx=4.0, q=80.0, tail=2.0, sim=300.0, bridge=False)
+        with open(os.path.join(d1, "run.bridge"), "w") as f:
+            f.write("# no bridges\n")
+        with open(p1, "a") as f:
+            f.write("bridgefile run.bridge\n")
+        e9.run_par(p0, backend="cpu", log=_quiet)
+        e9.run_par(p1, backend="cpu", log=_quiet)
+        for ext in (".max", ".maxVc", ".mass"):
+            a = open(os.path.join(d0, "res", "run" + ext), "rb").read()
+            b = open(os.path.join(d1, "res", "run" + ext), "rb").read()
+            assert a == b, ext
+    finally:
+        shutil.rmtree(d0, ignore_errors=True)
+        shutil.rmtree(d1, ignore_errors=True)
+
+
+@test
+def boann_bridge_other_engines_refuse_the_file():
+    """NIT and the FV family do not run bridges yet: they stop with a message naming ACC."""
+    d = tempfile.mkdtemp(prefix="b1x_")
+    try:
+        par = cc.b1_channel(d, dx=4.0, q=80.0, tail=2.0, sim=60.0)
+        for run in (lambda: en.run_par(par, backend="cpu", log=_quiet),
+                    lambda: ef.run_par(par, backend="cpu", log=_quiet)):
+            try:
+                run()
+            except Exception as e:                       # noqa: BLE001  (EngineError either way)
+                assert "bridgefile" in str(e) and "ACC" in str(e), str(e)
+                continue
+            raise AssertionError("ran a bridge deck")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)

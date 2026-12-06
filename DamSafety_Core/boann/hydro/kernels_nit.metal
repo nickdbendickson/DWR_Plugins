@@ -28,7 +28,13 @@ using namespace metal;
 typedef float nreal;
 #else
 #ifndef NIT_REAL
+#if defined(MF_OCL)
+// the OpenCL build (ocl_shim.h defines MF_CPU and MF_OCL) runs float32 as Metal does: the host
+// gives it float32 buffers (nit_backend.real_dtype)
+#define NIT_REAL float
+#else
 #define NIT_REAL double
+#endif
 #endif
 typedef NIT_REAL nreal;
 #endif

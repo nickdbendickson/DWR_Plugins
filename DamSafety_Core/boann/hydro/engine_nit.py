@@ -216,6 +216,9 @@ class Deck:
             self.gauges = dio._load("gauge file", dio.read_gauges, gf)
         # culverts (culvert.py): placed on the coarse grid by Model
         self.culvert_path = path("culvertfile")
+        if path("bridgefile"):
+            raise EngineError("the .par file has a bridgefile, which Boann's NIT engine does not "
+                              "run yet. Use the ACC engine for bridges.")
 
 
 class Model:
@@ -483,6 +486,10 @@ class Model:
             cst[C[k]] = 0.0
         cst[C["MINDT"]] = 1e30
         self.b.run_batch(self.p, nsteps)
+        # look the state words up again: with OpenCL copies on demand the lookup is what reads
+        # them back from the GPU (the array held from before the batch is the host's old copy,
+        # so the batch looked like it made no step)
+        cst = a["cst"]
         g = lambda k: float(cst[C[k]])        # noqa: E731
         return {"t": g("T"), "steps": int(round(g("STEPS"))), "vin": g("VIN"), "vout": g("VOUT"),
                 "vrain": g("VRAIN"), "clip": g("VCLIP"), "min_dt": g("MINDT"),

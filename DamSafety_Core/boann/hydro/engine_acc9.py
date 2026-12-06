@@ -27,6 +27,7 @@ import numpy as np
 
 from . import acc9_backend as ab
 from . import bc9
+from . import bridge as br
 from . import culvert as cv
 from . import restart
 from . import tracker
@@ -34,7 +35,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "10.7.1"
+VERSION = "10.8.0"
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -170,6 +171,17 @@ class Deck:
                 raise EngineError(str(e))
             except OSError as e:
                 raise EngineError("cannot read the culvert file: {}".format(e))
+        # bridges (bridge.py): rules on the faces under a bridge deck
+        self.bridges = []
+        self.bridge_settings = None
+        bf = path("bridgefile")
+        if bf:
+            try:
+                self.bridge_settings, self.bridges = br.load(bf, self.grid, self.z, par)
+            except br.BridgeError as e:
+                raise EngineError(str(e))
+            except OSError as e:
+                raise EngineError("cannot read the bridge file: {}".format(e))
 
     def snapshot_times(self):
         if not (0.0 < self.saveint <= self.sim_time):
@@ -254,7 +266,10 @@ class Engine:
         self.series = series
         self.n_src = len(s_cell)
         self.rain = rain
-        lay = ab.layout(d.ny, d.nx, len(s_cell), len(series), self.real, n_cblock=cblock.size)
+        bblock, bbits = (br.kernel_pack(d.bridges, d.bridge_settings) if d.bridges
+                         else (np.zeros(0), []))
+        lay = ab.layout(d.ny, d.nx, len(s_cell), len(series), self.real,
+                        n_cblock=cblock.size + bblock.size)
         a = backend.allocate(lay)
         self.a = a
         cells = d.ny * d.nx
@@ -265,6 +280,8 @@ class Engine:
             if k == ab.CSTATE:
                 continue
             ok[int(c)] |= ab.OK_QVAR if k in (ab.QVAR, ab.CULV) else ab.OK_LEVEL
+        for c, bit in bbits:                       # bridge faces, on the cell west / north
+            ok[int(c)] |= np.uint8(bit)
         a["ok"][:cells] = ok
         a["h"][:cells] = d.h0.ravel()
         a["fac"][:] = 1.0
@@ -288,6 +305,10 @@ class Engine:
                 sdh[s0:s0 + cv.N_STATE] = 0.0
                 sdh[s0 + 4] = sdh[s0 + 5] = -1.0e30 if self.real == np.float64 else -3.0e38
             self.c_state = st0
+        self.n_bface = bblock.size // br.BLOCK
+        self.bbase = 2 * len(series) + cblock.size
+        if self.n_bface:
+            a["ser_ab"][self.bbase:self.bbase + bblock.size] = bblock
         self.always = _always_cells(d, s_cell, ekind)
         # dry-tile skip (kernels_acc9.metal): the step counter starts at 2 so a never-wet tile's
         # stamp 0 is always old; tiles with a point source or a level edge run every step, and
@@ -304,6 +325,7 @@ class Engine:
         p.nx, p.ny = d.nx, d.ny
         p.n_src, p.n_series = len(s_cell), len(series)
         p.n_culv = self.n_culv
+        p.n_bface, p.bbase = self.n_bface, self.bbase
         p.fric2d = 1 if d.fric2d else 0
         p.rain = rain
         p.dx, p.dt_max, p.alpha, p.g = d.dx, d.dt_max, d.alpha, G
@@ -639,6 +661,8 @@ def _run(d, bk, progress, cancel, say):
     }
     if culverts_out:
         stats["culverts"] = culverts_out
+    if d.bridges:
+        stats["bridges"] = br.summary(d.bridges, d.bridge_settings, say)
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     if trk is not None:
         stats.update(trk.finish(root))

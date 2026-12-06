@@ -39,7 +39,7 @@ RW = 8                       # row accumulator words (A9_RW)
 
 CLOSED, FREE, LEVEL = 0, 1, 2          # edge kinds (A9_CLOSED / A9_FREE / A9_LEVEL)
 QVAR, PLEVEL, CULV, CSTATE = 0, 1, 2, 3  # point kinds (A9_QVAR .. A9_CSTATE)
-OK_VALID, OK_QVAR, OK_LEVEL = 1, 2, 4  # bits of ok (A9_OK_*)
+OK_VALID, OK_QVAR, OK_LEVEL = 1, 2, 4  # bits of ok (A9_OK_*); bridge.OK_BX / OK_BY 8, 16
 
 
 def _params_cls(real):
@@ -47,7 +47,7 @@ def _params_cls(real):
         """struct Params of kernels_acc9.metal, field for field."""
         _fields_ = [(n, ctypes.c_uint32) for n in (
             "nx", "ny", "r0", "c0", "wr", "wc", "n_src", "n_series", "fric2d", "rain", "mode",
-            "n_culv")] + [(n, real) for n in (
+            "n_culv", "n_bface", "bbase")] + [(n, real) for n in (
                 "dx", "dt_max", "alpha", "g", "h_dry", "h_vel", "h_max", "theta", "arr_depth",
                 "t_end", "t_soft", "t_base")]
     return Params
