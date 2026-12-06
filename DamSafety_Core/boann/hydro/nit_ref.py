@@ -195,7 +195,7 @@ class Model:
     def cell_speed(self):
         """(u_x, u_y) per cell: the larger |q| / h_f of each axis's two faces, faces with
         h_f <= H_VEL counting 0 (spec "Outputs and maxima" / "Time step")."""
-        t, eta = self.t, self.eta
+        eta = self.eta
         ny, nx = self.ny, self.nx
         ux = np.zeros((ny, nx))
         uy = np.zeros((ny, nx))
