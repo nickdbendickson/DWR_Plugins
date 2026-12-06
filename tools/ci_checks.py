@@ -321,7 +321,7 @@ def check_one_boann(problems, root=None, ref=None):
         _fail(problems, "one Boann copy: " + p)
 
 
-# Boann 9.0.1: Boann's own files name no other flood model (it is meant to stand alone, with a
+# Boann 10.0.1: Boann's own files name no other flood model (it is meant to stand alone, with a
 # clean provenance). Paper citations are fine; interop with other programs lives in the plugins.
 OTHER_MODELS_RE = re.compile(r"lisflood|hipims|synxflow|triton|hec[-_ ]?ras|anuga|tuflow|serghei|"
                              r"geoclaw|telemac|flo-?2d|mike ?21|infoworks|\biber\b", re.I)
