@@ -13,7 +13,7 @@ water-level ghost cell (Boann 9 spec edge table, Toro 2001; Boann 8.5.0) and the
 - an HVAR tide lets water in on the rise and back out on the fall, and the balance closes;
 - the dry-cell / dry-tile skips give the same answer bit for bit as the whole window when the only
   water comes in at a water-level edge far from the start water;
-- the sub-grid engines refuse a deck with a water level instead of running the edge as a wall;
+- sub-grid FV refuses a deck with a water level instead of running the edge as a wall;
 - (--models, NDBREACH_LISFLOOD) the tide deck through LISFLOOD-FP 8.3 and Boann ACC agrees.
 
 A deck without a water-level line is unchanged bit for bit (no buffer, Params word or kernel branch
@@ -29,7 +29,9 @@ import numpy as np
 from nd_breach_runner.core.metalflood import backends as mfb
 from nd_breach_runner.core.metalflood import deckio
 from nd_breach_runner.core.metalflood import engine as mfe
+from nd_breach_runner.core.metalflood import bc9
 from nd_breach_runner.core.metalflood import engine_fv as fve
+from nd_breach_runner.core.metalflood import fvdeck
 from nd_breach_runner.tests.registry import Skip, model_test, test
 from nd_breach_runner.tests.test_boann_rain import _need_cpu_build
 
@@ -49,7 +51,7 @@ def _deck(folder, z, bci, bdy=None, h0=None, sim=600.0, dx=10.0, n=0.03, extra=(
     asc("run.dem.asc", z)
     par = ["DEMfile run.dem.asc", "resroot run", "dirroot results", "sim_time {}".format(sim),
            "initial_tstep 5.0", "massint 60", "saveint {}".format(sim), "fpfric {}".format(n),
-           "bcifile run.bci", "elevoff", "depthoff"]
+           "bcifile run.bci", "elevoff"]
     with open(os.path.join(folder, "run.bci"), "w") as f:
         f.write(bci)
     if bdy is not None:
@@ -111,35 +113,40 @@ def boann_water_level_reads_bci_and_picks_lisflood_cells():
         pts, free = deckio.read_bci(p)
         assert pts == [(5.0, 5.0, "inflow")] and free == {"E", "S"}, (pts, free)
 
+        # LISFLOOD-style index arithmetic (bc9): W 0 100 is clamped to the edge, all 8 rows;
+        # N 10 40 is columns 1..3 (the end is exclusive); S 0 50 is columns 0..4 less the FREE
+        # 20..30 (col 2). Read through the FV deck (fvdeck.wl_faces).
         z = np.zeros((8, 12))                             # 80 m tall, 120 m wide at 10 m
-
-        class D:
-            nx, ny, dx, xll, yll = 12, 8, 10.0, 0.0, 0.0
-        # LISFLOOD-FP's index arithmetic: W 0 100 is clamped to the edge, all 8 rows; N 10 40 is
-        # columns 1..3 (the end is exclusive); S 0 50 is columns 0..4 less the FREE 20..30 (col 2)
-        lines = [x for x in lv if x[0] != "P"]
-        bdy = {"tide": (np.array([0.0, 60.0]), np.array([1.0, 2.0]))}
-        series, faces = mfe._level_faces(D, lines, bdy)
-        got = {(f[1], f[2], series[f[3]][0]) for f in faces}
-        want = ({(r, 0, "HFIX 2.5") for r in range(8)} | {(0, c, "tide") for c in (1, 2, 3)}
-                | {(7, c, "HFIX 1") for c in (0, 1, 3, 4)})
+        bci = "W 0 100 HFIX 2.5\nN 10 40 HVAR tide\nE -1e9 1e9 FREE\nS 0 50 HFIX 1.0\nS 20 30 FREE\n"
+        bdy = "# levels\ntide\n2 seconds\n1.0 0\n2.0 60\n"
+        par = _deck(os.path.join(d, "sel"), z, bci, bdy=bdy)
+        faces = fvdeck.wl_faces(fvdeck.Deck(par))
+        got = {(f[1], f[2], f[0]) for f in faces}
+        want = ({(r, 0, "W") for r in range(8)} | {(0, c, "N") for c in (1, 2, 3)}
+                | {(7, c, "S") for c in (0, 1, 3, 4)})
         assert got == want, sorted(got ^ want)
+        lev = {(f[1], f[2], f[0]): f[4] for f in faces if f[3] == bc9.HFIX}
+        assert lev[(3, 0, "W")] == 2.5 and lev[(7, 4, "S")] == 1.0, lev
         # positions are unique per face (a corner cell has one on each of its two edges)
-        assert len({f[0] for f in faces}) == len(faces)
-        assert {f[0] for f in faces if f[2] == 0 and f[1] == 0} == {0}            # W row 0
-        # a point water level is refused, an unknown HVAR series too
+        ny, nx = z.shape
+        assert len({fvdeck.wl_pos(f[0], f[1], f[2], ny, nx) for f in faces}) == len(faces)
+        # the FV family refuses a point water level; every engine refuses an unknown HVAR series
+        par = _deck(os.path.join(d, "pt"), z, "P 15 15 HFIX 3\n")
         try:
-            mfe._level_faces(D, lv, bdy)
+            fvdeck.Deck(par)
             raise AssertionError("a point water level was accepted")
         except mfe.EngineError as e:
             assert "point" in str(e)
-        try:
-            mfe._level_faces(D, [("W", 0, 80, "HVAR", "nope")], bdy)
-            raise AssertionError("a missing HVAR series was accepted")
-        except mfe.EngineError as e:
-            assert "nope" in str(e)
+        par = _deck(os.path.join(d, "nope"), z, "W 0 80 HVAR nope\n", bdy=bdy)
+        for make in (fvdeck.Deck, mfe.Deck):
+            try:
+                make(par)
+                raise AssertionError("a missing HVAR series was accepted")
+            except mfe.EngineError as e:
+                assert "nope" in str(e), str(e)
         # no water-level line: nothing at all (a FREE-only .bci stays on today's path)
-        assert mfe._level_faces(D, [("E", -1e9, 1e9, "FREE", None)], bdy) == ([], [])
+        par = _deck(os.path.join(d, "free"), z, "E -1e9 1e9 FREE\n")
+        assert fvdeck.wl_faces(fvdeck.Deck(par)) == []
         del z
     finally:
         shutil.rmtree(d, True)
@@ -264,14 +271,14 @@ def boann_water_level_skips_give_the_same_answer():
 
 @test
 def boann_water_level_subgrid_engines_refuse_it():
-    """The sub-grid engines (sub-grid FV, sub-grid local inertial) have no water-level
-    boundary yet: they stop with a message rather than run the edge as a closed wall."""
-    from nd_breach_runner.core.metalflood import engine_subfv, engine_subli
+    """Sub-grid FV has no water-level boundary yet: it stops with a message rather than run the
+    edge as a closed wall. (NIT, which the sub-grid local-inertial words now run, has one.)"""
+    from nd_breach_runner.core.metalflood import engine_subfv
     d = tempfile.mkdtemp()
     try:
         z = np.zeros((8, 12))
         par = _deck(d, z, "W -1e9 1e9 HFIX 0.5\n", extra=("subgrid 2",))
-        for run in (engine_subfv.run_par, engine_subli.run_par):
+        for run in (engine_subfv.run_par,):
             try:
                 run(par, backend="cpu")
                 raise AssertionError("a sub-grid engine ran a deck with a water level")

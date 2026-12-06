@@ -48,8 +48,10 @@ def _spec(solver):
     if solver in ("nit", "subli"):
         from . import nit_backend
         return nit_backend.NIT_SPEC
-    return {"fv": be.FV_SPEC, "fv2": be.FV2_SPEC,
-            "dg2": be.DG2_SPEC}.get(solver, be.FLOOD_SPEC)
+    if solver in ("acc", "acc9"):
+        from . import acc9_backend
+        return acc9_backend.ACC9_SPEC
+    return {"fv": be.FV_SPEC, "fv2": be.FV2_SPEC, "dg2": be.DG2_SPEC}[solver]
 
 
 def _deck(folder, size, case="valley"):

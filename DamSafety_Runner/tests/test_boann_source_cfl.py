@@ -1,26 +1,23 @@
-"""Boann's inflow-aware time step (Boann 6.13.0, "sourcecfl" in the .par; Runner model.source_cfl).
+"""The 'sourcecfl' keyword (Boann 6.13.0-8.x, Runner model.source_cfl).
 
-LISFLOOD-FP 8.3's step, cfl dx / sqrt(g h_max), looks only at the deepest water. A large point
-source pushes water out of its cell faster than that: at 10 m on Lake Delhi (9 breach cells, about
-443 m3/s each at the peak) the breach cells overshot and checkerboarded 3.5 km of valley at CFL 0.7.
-With "sourcecfl" the step is also held to cfl dx / (q / h_s + sqrt(g h_s)) at each source cell
-(q = Q / dx, h_s the cell's depth, at least critical depth), so CFL 0.7 gives the converged flood.
+The old ACC engine's step looked only at the deepest water, so a large point source overshot its
+cell at CFL 0.7 and 'sourcecfl' bounded the step at the source cells. Boann 9.0.0's ACC counts the
+step's inflow as the cell's water in its limiter (spec decision 2), so the source cell comes out
+where the converged run has it at any CFL and the keyword is not needed: a deck with it runs
+bit for bit as without it, and the log says so. The Runner still writes it (until its setting is
+retired), which is checked here too.
 
-Checked here on the CPU build: the keyword is read and is off by default; a single 500 m3/s source
-cell on a 10 m plain, where CFL 0.7 puts 5.0 m in the source cell against the converged 1.93 m
-(CFL 0.1), comes within 0.3 m of it with the bound (the plain engine) and to the mm (sub-grid local
-inertial, r = 2), with the rest of the grid unchanged to the mm and the mass balance closed. On a
-Mac the Metal GPU runs it too and agrees with the CPU build."""
+The case: a single 500 m3/s source cell on a 10 m plain (the old engine put 5.0 m in the source cell
+at CFL 0.7 against the converged 1.93 m at CFL 0.1)."""
 import os
 import shutil
 import tempfile
 
 import numpy as np
 
-from nd_breach_runner.core.metalflood import backends as mfb
 from nd_breach_runner.core.metalflood import engine as mfe
 from nd_breach_runner.core.metalflood.cases import _inflow_deck, read_asc
-from nd_breach_runner.tests.registry import Skip, test
+from nd_breach_runner.tests.registry import test
 from nd_breach_runner.tests.test_boann_dry_skip import _need_cpu_build
 
 N = 61
@@ -65,44 +62,26 @@ def _source_cell(ref, plain):
 
 
 @test
-def boann_source_cfl_is_read_and_off_by_default():
-    d = tempfile.mkdtemp()
-    try:
-        assert not mfe.Deck(_deck(os.path.join(d, "a"), ("cfl 0.7",))).source_cfl
-        assert mfe.Deck(_deck(os.path.join(d, "b"), ("cfl 0.7", "sourcecfl"))).source_cfl
-        p = mfb.Params()
-        assert p.src_cfl == 0
-    finally:
-        shutil.rmtree(d, True)
-
-
-@test
-def boann_source_cfl_brings_the_inflow_cell_to_the_converged_depth():
+def boann_acc_source_cell_is_converged_at_cfl_07_without_sourcecfl():
+    """Boann 9.0.0 ACC at CFL 0.7: the source cell within 2 cm of the CFL 0.1 run (the old engine
+    was 3 m off), every other cell within 1 cm, the mass balance closed; 'sourcecfl' changes no
+    bit and is reported as not needed."""
     _need_cpu_build()
     r = _runs(mfe.run_par)
     ref, plain, src = r["ref"][0], r["plain"][0], r["src"][0]
-    cell, far = _source_cell(ref, plain)
-    # the plain step overshoots the source cell by metres; the bound brings it close
-    assert plain[cell] - ref[cell] > 2.0, (plain[cell], ref[cell])
-    assert abs(src[cell] - ref[cell]) < 0.4, (src[cell], ref[cell])
-    # the rest of the grid is the same flood to the mm
-    assert np.abs(src - ref)[far].max() < 0.005, np.abs(src - ref)[far].max()
-    # the step is cut only while the source pours in: more steps than plain, fewer than CFL 0.1
-    assert r["plain"][1]["steps"] < r["src"][1]["steps"] < r["ref"][1]["steps"]
-    st = r["src"][1]
-    assert abs(st["mass_error_m3"]) < 1e-4 * st["injected_m3"], st["mass_error_m3"]
-
-
-@test
-def boann_source_cfl_subli_matches_the_converged_run():
-    _need_cpu_build()
-    from nd_breach_runner.core.metalflood import engine_subli
-    r = _runs(engine_subli.run_par, extra=("subgrid 2",))
-    ref, plain, src = r["ref"][0], r["plain"][0], r["src"][0]
-    cell, far = _source_cell(ref, plain)
-    assert plain[cell] - ref[cell] > 1.0, (plain[cell], ref[cell])
-    assert np.abs(src - ref).max() < 0.005, np.abs(src - ref).max()
-    assert r["src"][1]["steps"] < r["ref"][1]["steps"]
+    (sr, sc), far = _source_cell(ref, plain)
+    assert abs(plain[sr, sc] - ref[sr, sc]) < 0.02, (plain[sr, sc], ref[sr, sc])
+    assert float(np.abs(plain - ref)[far].max()) < 0.01, float(np.abs(plain - ref)[far].max())
+    assert np.array_equal(plain, src)
+    st = r["plain"][1]
+    assert abs(st["mass_error_m3"]) < 1e-6 * max(st["injected_m3"], 1.0), st
+    notes = []
+    d = tempfile.mkdtemp()
+    try:
+        mfe.run_par(_deck(d, ("sourcecfl",)), backend="cpu", log=notes.append)
+    finally:
+        shutil.rmtree(d, True)
+    assert any("sourcecfl" in n for n in notes), notes
 
 
 @test
@@ -134,53 +113,18 @@ def runner_source_cfl_writes_sourcecfl_for_boann_acc_and_subli_only():
         shutil.rmtree(d, True)
 
 
-@test
-def boann_source_cfl_gpu_matches_cpu_build():
-    """Runs only on a Mac with a Metal GPU."""
-    ok, why = mfb.metal_available()
-    if not ok:
-        raise Skip("no Metal GPU here ({})".format(why))
-    _need_cpu_build()
-    d = tempfile.mkdtemp()
-    try:
-        keys = ("cfl 0.7", "sourcecfl")
-        sa = mfe.run_par(_deck(os.path.join(d, "a"), keys), backend="cpu")
-        sb = mfe.run_par(_deck(os.path.join(d, "b"), keys), backend="metal")
-        assert sb["backend"] == "metal"
-        assert abs(sa["steps"] - sb["steps"]) <= max(2, sa["steps"] // 1000), (sa["steps"], sb["steps"])
-        assert np.abs(_max(os.path.join(d, "a")) - _max(os.path.join(d, "b"))).max() < 0.01
-    finally:
-        shutil.rmtree(d, True)
-
-
-@test
-def boann_source_cfl_opencl_matches_cpu_build():
-    """Runs only where OpenCL lists a device (the OpenCL workflow's PoCL, an Intel Arc)."""
-    from nd_breach_runner.core.metalflood import opencl_backend
-    ok, why = opencl_backend.opencl_available()
-    if not ok:
-        raise Skip("no OpenCL device here ({})".format(why))
-    _need_cpu_build()
-    d = tempfile.mkdtemp()
-    try:
-        keys = ("cfl 0.7", "sourcecfl")
-        sa = mfe.run_par(_deck(os.path.join(d, "a"), keys), backend="cpu")
-        sb = mfe.run_par(_deck(os.path.join(d, "b"), keys), backend="opencl")
-        assert abs(sa["steps"] - sb["steps"]) <= max(2, sa["steps"] // 1000), (sa["steps"], sb["steps"])
-        assert np.abs(_max(os.path.join(d, "a")) - _max(os.path.join(d, "b"))).max() < 0.01
-    finally:
-        shutil.rmtree(d, True)
-
-
 if __name__ == "__main__":
-    for fn in (boann_source_cfl_is_read_and_off_by_default,
-               runner_source_cfl_writes_sourcecfl_for_boann_acc_and_subli_only,
-               boann_source_cfl_brings_the_inflow_cell_to_the_converged_depth,
-               boann_source_cfl_subli_matches_the_converged_run,
-               boann_source_cfl_gpu_matches_cpu_build,
-               boann_source_cfl_opencl_matches_cpu_build):
+    from nd_breach_runner.tests.registry import Skip, TESTS
+    fails = 0
+    for fn in [f for f in TESTS if f.__module__ == __name__]:
         try:
             fn()
-            print("ok  ", fn.__name__)
+            print("ok    ", fn.__name__)
         except Skip as e:
-            print("skip", fn.__name__, e)
+            print("skip  ", fn.__name__, "({})".format(e))
+        except Exception:
+            import traceback
+            fails += 1
+            print("FAIL  ", fn.__name__)
+            traceback.print_exc()
+    raise SystemExit(1 if fails else 0)

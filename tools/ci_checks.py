@@ -254,7 +254,7 @@ def ui_shim_problems(root=None):
 def boann_shim_problems(root=None):
     """Core 1.7.0 'one Boann copy': each former Boann folder in a plugin holds exactly __init__.py
     (plus a __pycache__), which only installs the alias onto DamSafety_Core.boann.<hydro|grid>; no
-    other plugin folder carries a Boann engine (an engine.py next to a kernels.metal)."""
+    other plugin folder carries a Boann engine (an engine_fv.py next to a kernels_fv.metal)."""
     root = root or ROOT
     out = []
     for rel in sorted(BOANN_SHIMS):
@@ -282,7 +282,7 @@ def boann_shim_problems(root=None):
     for d, subdirs, names in os.walk(root):
         subdirs[:] = [x for x in subdirs if not x.startswith(".") and x not in
                       ("__pycache__", "node_modules")]
-        if "kernels.metal" in names and "engine.py" in names and \
+        if "kernels_fv.metal" in names and "engine_fv.py" in names and \
                 os.path.abspath(d) != os.path.abspath(os.path.join(core, "hydro")):
             out.append("{} holds a copy of Boann's engine (it lives once, in {}/hydro)".format(
                 os.path.relpath(d, root).replace(os.sep, "/"), BOANN_PACKAGE))
