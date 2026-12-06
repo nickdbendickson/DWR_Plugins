@@ -16,7 +16,7 @@ jobs:
       - run: pip install numpy
       - run: python tests/run_tests.py
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -40,12 +40,25 @@ jobs:
         # 2-vectors raises under numpy 2 (hecras_crest / hecras_structures). scipy is for the
         # Runner fast suite below; the golden baseline needs numpy only.
         run: python -m pip install "numpy>=2" scipy
-      - name: Fetch main (versions only go up, changelog entries of main kept)
-        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
-      - name: Fast checks (drift, pin, versions, version book vs main, compile, golden baseline)
+      - name: Fetch the base (versions only go up, changelog entries of the base kept)
+        # A pull request compares with main. A push to main compares with the commit before the
+        # push (github.event.before), not with main as it is now: when another PR merges while
+        # this run is going, main already holds that PR's newer version and changelog entry,
+        # and the run of the earlier merge failed the check for nothing (#637's run, 12-05).
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          if [ "${{ github.event_name }}" = "push" ] && [ -n "$BEFORE" ] \
+             && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+             && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            echo "CI_BASE_REF=$BEFORE" >> "$GITHUB_ENV"
+          else
+            echo "CI_BASE_REF=origin/main" >> "$GITHUB_ENV"
+          fi
+      - name: Fast checks (drift, pin, versions, version book vs the base, compile, golden baseline)
         env:
           QT_QPA_PLATFORM: offscreen
-          CI_BASE_REF: origin/main
         run: python3 tools/ci_checks.py
       - name: ci_checks self-test (version bookkeeping gates)
         run: python3 tools/test_ci_checks.py

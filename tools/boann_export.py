@@ -4,6 +4,11 @@ DamSafety_Core/boann -> OUT/boann, and tools/boann_repo/* (launcher, tests, CI, 
 README) -> OUT. Refuses a non-empty OUT unless --force (then replaces what it writes).
 
     python3 tools/boann_export.py /tmp/boann_repo [--force]
+
+DamSafety_Core/boann in this repository is the copy people edit (Nick, 2026-12-06); the private
+boann repository is a re-export. At each release: export from the released commit into a clone
+of the boann repo (--force), run its tests (python3 tests/run_tests.py), and commit as
+"Boann <BOANN_VERSION>". DamIT keeps vendoring DamSafety_Core/boann by commit (its BOANN.lock).
 """
 import argparse
 import os
@@ -25,6 +30,8 @@ def export(out, force=False):
         shutil.rmtree(dst)
     shutil.copytree(PKG, dst, ignore=IGNORE)
     for name in os.listdir(KIT):
+        if name == "__pycache__":
+            continue
         src, to = os.path.join(KIT, name), os.path.join(out, name)
         if os.path.isdir(src):
             if os.path.isdir(to):
