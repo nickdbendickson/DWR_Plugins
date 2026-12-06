@@ -252,8 +252,8 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
 - **Outputs.** `<resroot>.culvert`: per mass row, each culvert's Q (m3/s, + downstream) and the
   two levels; the run log and stats carry each culvert's peak Q and levels.
 - **Not yet.** GPU runs (Metal/OpenCL compile the same source but are not yet run against the
-  CPU build), FV2, DG2 and sub-grid FV (they stop with a message on a culvert deck), bridges,
-  blockage, momentum at the outlet.
+  CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), FV2, DG2 and
+  sub-grid FV (they stop with a message on a culvert deck), blockage, momentum at the outlet.
 - **NIT and FV1 (Boann 10.7.0).** The same culvert file, keys, tables and limits.
   - *NIT* places each culvert on its coarse cells: patches and level cells on the coarse grid (a
     coarse cell qualifies when its lowest pixel is below the soffit), the fill height read on the
@@ -279,6 +279,44 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   errors; a closed box split by a wall levels both sides with exact mass and stays still at rest
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
   HDS-5 headwater within 3 cm at 1 m cells (float32 within 5 mm of float64).
+
+## Bridges (`bridgefile`; ACC, Boann 10.8.0)
+
+A bridge stays a terrain opening (bare-earth LiDAR already leaves the deck out). The faces that
+cross the bridge's upstream deck edge, between the abutments, take extra rules (`bridge.py`,
+`a9_bridge` in kernels_acc9.metal):
+
+- **Below the low chord:** pier drag as a form loss in the face's implicit friction,
+  head loss = Cd (pier frontal area / flow area) V^2 / 2g, i.e. Cd beta' q|q| / (2 h dx) on one
+  face (beta' = the piers' share of the opening width, times the share of the depth that is
+  below the chord).
+- **Above the low chord** (`bridge_rules full`, the default): a cap on discharge running from the
+  higher level to the lower: flow through the opening under the deck less the piers, the smaller
+  of free sluice flow Cd_free a sqrt(2g (eta_up - bed - Z/2)) and submerged orifice flow
+  Cd_sub a sqrt(2g (eta_up - eta_down)) (a = Z (1 - beta), Z = low chord - bed);
+- **above the deck top**, plus deck weir flow C H^1.5, drowned once the downstream head passes M H
+  (q = C H^1.5 min(1, s sqrt(1 - s) / (M sqrt(1 - M))), equal to the free weir at s = M). The cap
+  never raises or turns a discharge round, so a pool at rest stays at rest.
+  `bridge_rules drag` keeps only the pier drag (design candidate B1).
+- **Deck.** `bridgefile FILE`; one bridge a line: `name x1 y1 x2 y2 [deck_top=..]
+  [low_chord=..] [deck_depth=1.0] [piers=0] [pier_width=0.6] [pier_cd=1.2] [cd_free=0.5]
+  [cd_sub=0.8] [weir_c=1.6] [modular=0.5]`, the line being the upstream deck edge from one
+  abutment to the other (map coordinates). No deck_top: the road crest at the approaches (the
+  lower of the highest beds within 3 cells of each end). **No low_chord: deck top - 1.0 m,
+  marked ASSUMED in the log and in stats["bridges"]** (an engineer's default). The piers' share
+  is their total width over the opening the line crosses on the grid. An empty file changes
+  nothing.
+- **Kernel.** Bridge faces carry bit 8 (x face east) / 16 (y face south) of `ok` on the cell west
+  / north of them; their entries (12 reals, sorted by face key) follow the culvert block in
+  `ser_ab` at `Params.bbase`, found by binary search. Decks without a bridge file run the same
+  arithmetic as before (byte-identical, float64 and float32).
+- **Checked** (`DamSafety_Runner/tests/test_boann_bridge.py`, B1 channel 200 x 20 m, 3 piers 1 m,
+  low chord 3 m, deck 4 m): low flow (80 m3/s, 2 m tail) extra drop over the open cut = the pier
+  loss within 3 mm; pressure flow (160 m3/s, 2.5 m) and overtopping (280 m3/s) upstream levels on
+  the rules' own equations within 2 cm at 2 and 4 m cells (1, 2 and 4 m cells agree within 2 mm);
+  mass exact; a pool over the deck stays still; float32 within 1 cm. Not yet checked against an
+  independent model with a bridge (needs the PC).
+- **Not yet.** NIT and the FV family (they stop with a message on a bridge deck), blockage.
 
 ## NIT, the sub-grid local-inertial scheme (`--solver nit`, Boann 8.6.0)
 

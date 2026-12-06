@@ -193,6 +193,9 @@ class Deck:
             self.gauges = dio._load("gauge file", dio.read_gauges, gf)
         # culverts (culvert.py): placed on the coarse grid by Model
         self.culvert_path = path("culvertfile")
+        if path("bridgefile"):
+            raise EngineError("the .par file has a bridgefile, which Boann's NIT engine does not "
+                              "run yet. Use the ACC engine for bridges.")
 
 
 class Model:
