@@ -49,11 +49,13 @@ from . import nit_ref as nref
 from . import nit_terrain as nterr
 from . import nit_backend as nb
 from . import backends as be
+from . import bc9
+from . import culvert as cv
 from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "1.0.0"
+VERSION = "1.1.0"   # 1.1.0 (Boann 10.7.0): culverts (culvertfile)
 DEFAULT_R = 4
 MAX_R = 16
 BATCH_STEPS = 256
@@ -212,6 +214,11 @@ class Deck:
         gf = path("gaugefile")
         if gf:
             self.gauges = dio._load("gauge file", dio.read_gauges, gf)
+        # culverts (culvert.py): placed on the coarse grid by Model
+        self.culvert_path = path("culvertfile")
+        if path("bridgefile"):
+            raise EngineError("the .par file has a bridgefile, which Boann's NIT engine does not "
+                              "run yet. Use the ACC engine for bridges.")
 
 
 class Model:
@@ -317,11 +324,29 @@ class Model:
         self.ref.V = V0.copy()
         self.ref.eta = eta0.copy()
         self.ref.V0 = self.ref.volume()
+        # culverts: links between coarse cells, their points after the deck's (culvert.py)
+        self.culverts, self.c_state, cpts, cblock = [], [], ([], [], []), np.zeros(0)
+        if d.culvert_path:
+            cgrid = bc9.Grid(nxc, nyc, dxc, d.xll, ytop - nyc * dxc, ok)
+            fgrid = bc9.Grid(d.nxf, d.nyf, d.dxf, d.xll, d.yll, d.valid)
+            try:
+                _cs, self.culverts, cnotes = cv.load_coarse(d.culvert_path, fgrid, d.z, cgrid,
+                                                            t.zbed, d.par)
+                d.notes.extend(cnotes)
+                if self.culverts:
+                    cells, kinds, _ci, cblock = cv.kernel_pack(self.culverts, cgrid, _cs,
+                                                               len(points))
+                    cpts = (cells, kinds, _ci)
+            except cv.CulvertError as e:
+                raise EngineError(str(e))
+            except OSError as e:
+                raise EngineError("cannot read the culvert file: {}".format(e))
+        n_cp = len(cpts[0])
         # kernel buffers
         n_values = sum(len(s[0]) for s in d.series)
         real = self.real = nb.real_dtype(bk)
-        a = self.a = bk.allocate(nb.layout(nyc, nxc, r, len(points), len(d.series), n_values,
-                                           real=real))
+        a = self.a = bk.allocate(nb.layout(nyc, nxc, r, len(points) + n_cp, len(d.series),
+                                           n_values + cblock.size, real=real))
         a["s"][:] = t.s.reshape(-1)
         a["sx"][:] = t.sx.reshape(-1)
         a["sy"][:] = t.sy.reshape(-1)
@@ -350,8 +375,24 @@ class Model:
         a["ser_off"][len(d.series)] = off
         a["lvl"][:] = lvl
         p = self.p = nb.NitParams()
+        if n_cp:
+            n0 = len(points)
+            big = -1.0e30 if real == np.float64 else -3.0e38
+            for k, (c, kind) in enumerate(zip(cpts[0], cpts[1])):
+                a["pcell"][n0 + k] = c
+                a["pkind"][n0 + k] = 3 if kind in ("in", "out") else 4   # P_CULV / P_CSTATE
+            a["ser_v"][n_values:n_values + cblock.size] = cblock
+            okb = a["ok"]
+            for c, kind in zip(cpts[0], cpts[1]):
+                if kind in ("in", "out"):
+                    okb[c] |= np.uint8(2)            # k_cont_nit adds the culvert plan here
+            for k in range(len(self.culverts)):
+                s0 = int(round(cblock[k * cv.BLOCK + 13]))
+                a["pval"][s0 + 4] = a["pval"][s0 + 5] = big
+                self.c_state.append(s0)
+            p.n_culv, p.cblk = len(self.culverts), n_values
         p.nx, p.ny, p.r, p.m = nxc, nyc, r, r * r
-        p.n_p, p.n_series = len(points), len(d.series)
+        p.n_p, p.n_series = len(points) + n_cp, len(d.series)
         p.rain1 = 0 if d.rain_index is None else d.rain_index + 1
         p.rule = nref.RULE_CODE[d.rule]
         p.gate = 1 if d.slope_gate is not None else 0
@@ -414,6 +455,12 @@ class Model:
         return rate
 
     # -- state on the host ---------------------------------------------------------------------
+
+    def culvert_state(self):
+        """[(Q, eta_in, eta_out, |Q| max, eta_in max, eta_out max)] per culvert, as the last step
+        left them."""
+        pv = self.a["pval"]
+        return [tuple(float(v) for v in pv[s0:s0 + cv.N_STATE]) for s0 in self.c_state]
 
     def eta(self):
         return self.a["eta"].reshape(self.nyc, self.nxc).astype(np.float64)
@@ -533,8 +580,11 @@ def _run(d, bk, progress, cancel, say):
     st = {"steps": 0, "min_dt": None, "last_dt": d.dt_max, "batches": 0, "hmax": 0.0,
           "vmax": 0.0}
     last = {"t": 0.0, "vin": 0.0, "vout": 0.0, "vrain": 0.0, "err": 0.0}
+    culvert_rows = []
 
     def write_mass(tt):
+        if m.culverts:
+            culvert_rows.append([tt] + [v for c in m.culvert_state() for v in c[:3]])
         vol = m.volume()
         err = vol - (vol0 + tot["vin"] - tot["vout"])
         span = max(tt - last["t"], 1e-9)
@@ -722,6 +772,9 @@ def _run(d, bk, progress, cancel, say):
              "max_velocity_mps": float(mx[..., nb.M_VMAX].max()) if hmax_c.size else 0.0,
              "auto_crests": m.records.get("auto_crests", "off"),
              "sinuosity": m.records.get("sinuosity", "off"), "notes": d.notes}
+    if m.culverts:
+        cv.write_series(root, m.culverts, culvert_rows)
+        stats["culverts"] = cv.summary(m.culverts, m.culvert_state(), say)
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     if trk is not None:
         stats.update(trk.finish(root))

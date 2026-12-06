@@ -77,6 +77,8 @@ typedef float real;
 #define A9_OK_VALID 1u
 #define A9_OK_QVAR 2u
 #define A9_OK_LEVEL 4u
+#define A9_OK_BX 8u      // the x face east of this cell is a bridge face (bridge.py)
+#define A9_OK_BY 16u     // the y face south of this cell is a bridge face
 
 // words of st (real)
 #define S_T 0         // time since the batch started (s), at the end of the last step
@@ -131,6 +133,8 @@ struct Params {
     uint rain;            // series index + 1 of the rainfall rate (m/s); 0: no rain
     uint mode;            // 0: steps; 1: observe only (the t = 0 sample); 2: end the last step
     uint n_culv;          // culverts (their block follows the series in ser_ab); 0: none
+    uint n_bface;         // bridge faces; 0: none
+    uint bbase;           // where the bridge block starts in ser_ab
     real dx;
     real dt_max;          // initial_tstep
     real alpha;           // min(cfl, CFL_MAX)
@@ -235,6 +239,95 @@ inline real a9_face(real etaL, real etaR, real zL, real zR, real q, real qa, rea
     // push water uphill (spec: step 8)
     if (th < RL(1.0) && ((qn > RL(0.0) && S > RL(0.0)) || (qn < RL(0.0) && S < RL(0.0)))) {
         qn = (q - press) / denom;
+    }
+    return qn;
+}
+
+// -- bridges (Boann culvert and bridge design, 2026-12-05; bridge.py) -----------------------------
+//
+// A bridge face is an interior face under a bridge deck. It takes the face update above plus
+//   - pier drag below the low chord, a form loss Cd beta' q|q| / (2 h dx) in the implicit
+//     friction (beta': the piers' share of the width, times the share of the depth below the
+//     chord);
+//   - rules 2 only: once the higher level passes the low chord, a cap on discharge running from
+//     the higher level to the lower one: flow through the opening under the deck less the piers
+//     (the smaller of free sluice and submerged orifice flow), plus weir flow over the deck top
+//     (drowned past the modular limit M). The cap never raises a discharge or turns one round.
+// Block of A9_BBLK reals per bridge face at ser_ab[p.bbase], sorted by key = 2 f + axis stored
+// as hi, lo (base 4096): low chord, deck top, beta, pier Cd, Cd free, Cd submerged, weir C, M,
+// rules, bridge index.
+#define A9_BBLK 12u
+
+#define A9_NOFACE 0xFFFFFFFFu
+
+// ser_ab offset of bridge face (f, axis)'s entry; A9_NOFACE when it has none
+inline uint a9_bface(device const real* ser_ab, uint f, uint axis, constant Params& p) {
+    const uint key = 2u * f + axis;
+    const real hi = (real)(key >> 12), lo = (real)(key & 4095u);
+    device const real* blk = ser_ab + p.bbase;
+    uint a = 0u, b = p.n_bface;          // binary search over the sorted keys
+    while (a < b) {
+        uint m = (a + b) >> 1;
+        device const real* e = blk + m * A9_BBLK;
+        if (e[0] < hi || (e[0] == hi && e[1] < lo)) {
+            a = m + 1u;
+        } else {
+            b = m;
+        }
+    }
+    if (a < p.n_bface) {
+        device const real* e = blk + a * A9_BBLK;
+        if (e[0] == hi && e[1] == lo) {
+            return p.bbase + a * A9_BBLK;
+        }
+    }
+    return A9_NOFACE;
+}
+
+inline real a9_bridge(device const real* ser_ab, uint eo, real etaL, real etaR, real zL, real zR, real q,
+                      real qa, real qb, real qp, real nf2, real dt, constant Params& p) {
+    real hf = a9_max(etaL, etaR) - a9_max(zL, zR);
+    if (hf <= p.h_dry) {
+        return RL(0.0);
+    }
+    device const real* e = ser_ab + eo;
+    const real zf = a9_max(zL, zR);
+    const real zlow = e[2], ztop = e[3], beta = e[4];
+    real hc = a9_min(hf, p.h_max);
+    real S = (etaR - etaL) / p.dx;
+    real Q = p.fric2d != 0u ? sqrt(q * q + qp * qp) : fabs(q);
+    real below = a9_min(a9_max((zlow - zf) / hf, RL(0.0)), RL(1.0));
+    real denom = RL(1.0) + p.g * dt * nf2 * Q * a9_inv73(hc) +
+                 dt * e[5] * beta * below * Q / (RL(2.0) * hc * p.dx);
+    real press = p.g * hc * dt * S;
+    real th = p.theta;
+    real qw = th * q + (RL(1.0) - th) * RL(0.5) * (qa + qb);
+    real qn = (qw - press) / denom;
+    if (th < RL(1.0) && ((qn > RL(0.0) && S > RL(0.0)) || (qn < RL(0.0) && S < RL(0.0)))) {
+        qn = (q - press) / denom;
+    }
+    if (e[10] > RL(1.5) && etaL != etaR) {
+        const real eu = a9_max(etaL, etaR), ed = a9_min(etaL, etaR);
+        const real sg = etaL > etaR ? RL(1.0) : RL(-1.0);
+        if (eu > zlow && qn * sg > RL(0.0)) {
+            const real Z = a9_max(zlow - zf, RL(0.0));
+            const real a = Z * (RL(1.0) - beta);
+            const real qf = e[6] * a * sqrt(RL(2.0) * p.g * a9_max(eu - zf - RL(0.5) * Z, RL(0.0)));
+            const real qs = e[7] * a * sqrt(RL(2.0) * p.g * (eu - ed));
+            real cap = a9_min(qf, qs);
+            if (eu > ztop) {
+                const real H = eu - ztop, Hd = ed - ztop, M = e[9];
+                real w = e[8] * H * sqrt(H);
+                if (Hd > M * H) {
+                    const real s = Hd / H;
+                    w = w * a9_min(RL(1.0), s * sqrt(RL(1.0) - s) / (M * sqrt(RL(1.0) - M)));
+                }
+                cap = cap + w;
+            }
+            if (fabs(qn) > cap) {
+                qn = sg * cap;
+            }
+        }
     }
     return qn;
 }
@@ -622,8 +715,14 @@ kernel void k_faces(A9_ARGS) {
                 real qp = (((qy[r * nx + c - 1u] + qy[(r + 1u) * nx + c - 1u]) + qy[r * nx + c]) +
                            qy[(r + 1u) * nx + c]) * RL(0.25);
                 real nf = RL(0.5) * (nm[L] + nm[R]);
-                qn = a9_face(z[L] + h[L], z[R] + h[R], z[L], z[R], qx[f], qx[f - 1u], qx[f + 1u],
-                             qp, nf * nf, dt, p);
+                uint be = (ok[L] & A9_OK_BX) != 0 ? a9_bface(ser_ab, f, 0u, p) : A9_NOFACE;
+                if (be != A9_NOFACE) {
+                    qn = a9_bridge(ser_ab, be, z[L] + h[L], z[R] + h[R], z[L], z[R], qx[f],
+                                   qx[f - 1u], qx[f + 1u], qp, nf * nf, dt, p);
+                } else {
+                    qn = a9_face(z[L] + h[L], z[R] + h[R], z[L], z[R], qx[f], qx[f - 1u],
+                                 qx[f + 1u], qp, nf * nf, dt, p);
+                }
             }
         } else {
             // W edge (c == 0) or E edge (c == nx)
@@ -660,8 +759,14 @@ kernel void k_faces(A9_ARGS) {
                 uint sf = r * (nx + 1u) + c;             // x faces of the south cell
                 real qp = (((qx[wf] + qx[wf + 1u]) + qx[sf]) + qx[sf + 1u]) * RL(0.25);
                 real nf = RL(0.5) * (nm[L] + nm[R]);
-                qn = a9_face(z[L] + h[L], z[R] + h[R], z[L], z[R], qy[f], qy[f - nx], qy[f + nx],
-                             qp, nf * nf, dt, p);
+                uint be = (ok[L] & A9_OK_BY) != 0 ? a9_bface(ser_ab, f, 1u, p) : A9_NOFACE;
+                if (be != A9_NOFACE) {
+                    qn = a9_bridge(ser_ab, be, z[L] + h[L], z[R] + h[R], z[L], z[R], qy[f],
+                                   qy[f - nx], qy[f + nx], qp, nf * nf, dt, p);
+                } else {
+                    qn = a9_face(z[L] + h[L], z[R] + h[R], z[L], z[R], qy[f], qy[f - nx],
+                                 qy[f + nx], qp, nf * nf, dt, p);
+                }
             }
         } else {
             // N edge (r == 0) or S edge (r == ny)

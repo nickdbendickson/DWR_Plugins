@@ -33,8 +33,10 @@ wingwall flares is chart 8 scale 1, equation form 1 in that table. Ks and the de
 loss ke are not in Table A.1 (Ks from the inlet-control equations' text; ke defaults are
 typical values an engineer should override from the culvert's own entrance).
 """
+import hashlib
 import math
 import os
+import sys
 
 import numpy as np
 
@@ -109,6 +111,29 @@ def _bisect(f, lo, hi, n=50):
         hi = np.where(pos, mid, hi)
         lo = np.where(pos, lo, mid)
     return 0.5 * (lo + hi)
+
+
+def _energy_depth(sec, Q, target, lo, D, n=10):
+    """The subcritical depth y in [lo, D] with y + Q^2 / (2 g A(y)^2) = target (arrays), lo at or
+    above critical depth. Newton steps from D (specific energy is increasing and convex there, so
+    they come down onto the root from above), each kept inside the bracket that the signs so far
+    leave, with a halving whenever a step would leave it. Callers clip targets outside
+    [E(lo), E(D)] themselves."""
+    lo = np.array(lo, float) + np.zeros_like(target)
+    hi = np.full_like(lo, D)
+    y = hi.copy()
+    with np.errstate(all="ignore"):
+        for _ in range(n):
+            a, _p, t = sec.geom(y)
+            f = y + Q ** 2 / (2.0 * G * a ** 2) - target
+            pos = f > 0.0
+            hi = np.where(pos, y, hi)
+            lo = np.where(pos, lo, y)
+            d = 1.0 - Q ** 2 * t / (G * a ** 3)
+            yn = y - f / d
+            bad = ~np.isfinite(yn) | (yn <= lo) | (yn >= hi)
+            y = np.where(bad, 0.5 * (lo + hi), yn)
+    return y
 
 
 def critical_depth(sec, Q):
@@ -230,8 +255,7 @@ class Culvert:
                 e_d = energy(np.full_like(y, D))
                 over = target >= e_d
                 under = target <= e_c
-                y_up = _bisect(lambda yy: energy(yy) - target, np.maximum(dc, 1e-9),
-                               np.full_like(y, D), n=40)
+                y_up = _energy_depth(sec, Q, target, np.maximum(dc, 1e-9), D)
                 y_up = np.where(under, dc, y_up)
                 y_up = np.where(over, D, y_up)
             is_full = is_full | (ok & (y_up >= D * (1.0 - 1e-9)))
@@ -269,7 +293,7 @@ class Culvert:
         """A flow the culvert cannot reach at headwater depth hw: orifice flow x 2."""
         return 2.0 * self.barrels * self.sec.A_full * math.sqrt(2.0 * G * max(hw, 1e-6)) + 1e-6
 
-    def rating_table(self, hwmax, dhmax, reverse=False, nh=NH, nt=NT, iters=40):
+    def rating_table(self, hwmax, dhmax, reverse=False, nh=NH, nt=NT, iters=32):
         """Q[nh, nt] (m3/s, all barrels) at headwater depth hw_i = hwmax*(i/(nh-1))^2 above the
         upstream invert and head difference dh_j = dhmax*(j/(nt-1))^2 between the two ends'
         water levels (of the flow direction); tailwater depth tw = max(hw + drop - dh, 0).
@@ -486,19 +510,74 @@ class Settings:
 
 
 class Link:
-    """A culvert placed on the grid: its patches and rating tables."""
+    """A culvert placed on the grid: its patches and rating tables. crest: the fill height over
+    the higher invert (m) when the caller reads it from a finer grid than the one the patches are
+    on (NIT reads it from the deck's own DEM); None reads it from `grid`."""
 
-    def __init__(self, c, grid, z, settings):
+    def __init__(self, c, grid, z, settings, crest=None):
         self.c = c
         self.pin, self.pout, self.sin, self.sout = patches(
             c, grid, z, settings.coupling, settings.depth_for(c), settings.sense_for(c))
-        crest = crest_above(c, grid, z)
+        if crest is None:
+            crest = crest_above(c, grid, z)
         self.hwmax = max(3.0 * c.rise, crest + 2.0, 1.0)
         drop = c.inv_up - c.inv_dn
         self.dhmax_f = self.hwmax + max(drop, 0.0)
         self.dhmax_r = self.hwmax + max(-drop, 0.0)
-        self.tab_f = c.rating_table(self.hwmax, self.dhmax_f, reverse=False)
-        self.tab_r = c.rating_table(self.hwmax, self.dhmax_r, reverse=True)
+        self.tab_f = cached_table(c, self.hwmax, self.dhmax_f, False)
+        self.tab_r = cached_table(c, self.hwmax, self.dhmax_r, True)
+
+
+TABLE_CACHE_VERSION = "1"     # bump when rating_table's numbers change
+
+
+def _table_cache_dir():
+    """Boann's cache folder (DAMSAFETY_MF_CACHE, as the compiled kernels use) + culvert_tables;
+    None when it cannot be made."""
+    d = os.environ.get("DAMSAFETY_MF_CACHE")
+    if not d:
+        if sys.platform == "darwin":
+            d = os.path.expanduser("~/Library/Caches/DamSafety/metalflood")
+        else:
+            d = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                             "DamSafety", "metalflood")
+    d = os.path.join(d, "culvert_tables")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        return None
+    return d
+
+
+def cached_table(c, hwmax, dhmax, reverse):
+    """c.rating_table(hwmax, dhmax, reverse), kept on disk under a hash of everything it depends
+    on, so the passes of a run (and later runs) build each culvert's tables once. A missing or
+    unreadable cache only means the table is solved again."""
+    key = repr((TABLE_CACHE_VERSION, c.shape, c.span, c.rise, c.inv_up, c.inv_dn, c.barrels,
+                c.length, c.n, c.ke, c.inlet, c.wall, float(hwmax), float(dhmax), bool(reverse),
+                NH, NT, X_UNSUB, X_SUB, STEP_SEGMENTS, INLETS[c.inlet]))
+    d = _table_cache_dir()
+    path = None
+    if d is not None:
+        path = os.path.join(d, hashlib.sha256(key.encode()).hexdigest()[:32] + ".npy")
+        try:
+            tab = np.load(path)
+            if tab.shape == (NH, NT) and np.all(np.isfinite(tab)):
+                return tab
+        except (OSError, ValueError):
+            pass
+    tab = c.rating_table(hwmax, dhmax, reverse=reverse)
+    if path is not None:
+        tmp = "{}.{}.tmp.npy".format(path[:-4], os.getpid())
+        try:
+            np.save(tmp, tab)
+            os.replace(tmp, path)
+        except OSError:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    return tab
 
 
 def table_lookup(tab, hw, dh, hwmax, dhmax):
@@ -523,13 +602,14 @@ def table_lookup(tab, hw, dh, hwmax, dhmax):
     return scale * math.sqrt(max(q2, 0.0))
 
 
-def kernel_pack(links, grid, settings, src0):
+def kernel_pack(links, grid, settings, src0, zshift=0.0):
     """Sources and the culvert block for the kernels.
 
     Returns (cells, kinds, culvert_index, block): per source its cell (flat index), kind
     ('in' / 'out' patch cell, 'sense' level cell, 'state' word) and culvert; block = BLOCK reals per culvert followed
     by every table. src0 = the number of deck point sources before these (their indices in the
-    kernels' source arrays)."""
+    kernels' source arrays). zshift is taken off both inverts, for kernels that hold the bed
+    relative to a datum (FV: the lowest cell)."""
     cells, kinds, cidx = [], [], []
     heads, tables = [], []
     tab_off = BLOCK * len(links)
@@ -569,7 +649,7 @@ def kernel_pack(links, grid, settings, src0):
         off_r = tab_off
         tab_off += nh * nt
         tables += [lk.tab_f.ravel(), lk.tab_r.ravel()]
-        heads.append([lk.c.inv_up, lk.c.inv_dn, lk.hwmax, lk.dhmax_f, lk.dhmax_r, nh, nt,
+        heads.append([lk.c.inv_up - zshift, lk.c.inv_dn - zshift, lk.hwmax, lk.dhmax_f, lk.dhmax_r, nh, nt,
                       off_f, off_r, s_in0, len(lk.pin), s_out0, len(lk.pout), s_state,
                       settings.relax, settings.drawcap, settings.eqcap,
                       s_sin0, len(lk.sin), s_sout0, len(lk.sout)])
@@ -586,3 +666,43 @@ def load(path, grid, z, par):
     settings = Settings.from_par(par)
     links = [Link(c, grid, z, settings) for c in read_culverts(path)]
     return settings, links
+
+
+def load_coarse(path, fine_grid, fine_z, grid, z, par):
+    """(settings, [Link], notes) for a solver on a coarser grid than the deck's (NIT): patches on
+    `grid` (its bed `z`, e.g. each coarse cell's lowest pixel), the fill height read on the deck's
+    own grid. A culvert whose two ends fall in the same coarse cell joins that cell to itself, so it
+    is left out and named in the notes."""
+    settings = Settings.from_par(par)
+    links, notes = [], []
+    for c in read_culverts(path):
+        if grid.cell_of(*c.up) == grid.cell_of(*c.dn):
+            notes.append("culvert {}: both ends are in one {:g} m cell, so it is left out (the "
+                         "cell holds the fill and both sides of it)".format(c.name, grid.dx))
+            continue
+        links.append(Link(c, grid, z, settings, crest=crest_above(c, fine_grid, fine_z)))
+    return settings, links, notes
+
+
+def write_series(root, links, rows):
+    """<root>.culvert: time, then Q (m3/s), the inlet and the outlet level (m) per culvert."""
+    names = [lk.c.name for lk in links]
+    with open(root + ".culvert", "w", encoding="utf-8") as f:
+        f.write("Time " + " ".join("{0}_Q {0}_eta_in {0}_eta_out".format(n) for n in names) + "\n")
+        for r in rows:
+            f.write("{:.3f} ".format(r[0]) + " ".join("{:.4f}".format(v) for v in r[1:]) + "\n")
+
+
+def summary(links, states, say=None):
+    """The run stats' culverts list, from each culvert's state words (Q, eta_in, eta_out, |Q|
+    max, eta_in max, eta_out max); says one line per culvert."""
+    out = []
+    for lk, stt in zip(links, states):
+        out.append({"name": lk.c.name, "peak_q_m3s": stt[3], "peak_eta_in_m": stt[4],
+                    "peak_eta_out_m": stt[5], "inlet_cells": len(lk.pin),
+                    "outlet_cells": len(lk.pout)})
+        if say:
+            say("culvert {}: peak Q {:.3f} m3/s, peak level {:.3f} m at the inlet, {:.3f} m at "
+                "the outlet ({} + {} cells)".format(lk.c.name, stt[3], stt[4], stt[5],
+                                                    len(lk.pin), len(lk.pout)))
+    return out
