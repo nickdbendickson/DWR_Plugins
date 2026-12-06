@@ -16,7 +16,6 @@ the GPU; volumes summed in float64 on the host.
 
 Run it alone:  python -m metalflood.engine_subfv run.par [-backend metal|cpu] [-v]"""
 import math
-import os
 import time
 
 import numpy as np
