@@ -28,8 +28,8 @@ from DamSafety_Core.boann.hydro import opencl_backend as ob
 
 # every engine's kernel file translates to OpenCL C (kernels_subfv.metal's one reference out-param
 # became a pointer, valid in Metal and OpenCL alike, so sub-grid FV translates now too)
-TRANSLATED = ("kernels.metal", "kernels_fv.metal", "kernels_fv2.metal", "kernels_dg2.metal",
-              "kernels_subli.metal", "kernels_subfv.metal")
+TRANSLATED = ("kernels_fv.metal", "kernels_fv2.metal", "kernels_dg2.metal",
+              "kernels_subfv.metal")
 TOL = (("max", 0.01), ("maxVc", 0.1), ("inittm", 0.01))
 
 
@@ -51,9 +51,9 @@ def _res(folder, ext):
 def _run(solver, deck, backend):
     if solver == "acc":
         return mfe.run_par(deck, backend=backend)
-    if solver == "subli":
-        from DamSafety_Core.boann.hydro import engine_subli
-        return engine_subli.run_par(deck, backend=backend)
+    if solver == "nit":
+        from DamSafety_Core.boann.hydro import engine_nit
+        return engine_nit.run_par(deck, backend=backend)
     return fve.run_par(deck, backend=backend, order={"fv1": 1, "fv2": 2, "dg2": 3}[solver])
 
 
@@ -65,6 +65,10 @@ def _compare(da, db, sa, sb, what):
         x = _res(da, ext)
         y = _res(db, ext)
         m = (x != bl.NODATA) & (y != bl.NODATA)
+        if ext == "inittm":
+            # only where the peak stands clear of the arrival depth: a cell that just grazes it
+            # can cross it at very different times in float32 and float64
+            m &= _res(da, "max") >= 0.01
         d = float(np.abs(x - y)[m].max()) if m.any() else 0.0
         worst[ext] = d
         assert d <= tol, (what, ext, d)
@@ -264,12 +268,14 @@ def _modes_agree(make_deck, run, what):
 def boann_opencl_copy_modes_agree():
     """Zero-copy buffers (a GPU sharing host memory), copies on demand (only the state words read
     back each batch; a grid read back when the engine looks it up) and the full read-back every
-    batch give every result file byte for byte: ACC, FV1, FV2, DG2 and sub-grid local
-    inertial on the test valley with a start depth, a gauge and snapshots (the engine reads h,
+    batch give every result file byte for byte: ACC, FV1, FV2 and DG2 on the test valley with a start depth, a gauge and snapshots (the engine reads h,
     the fluxes and the maxima between batches)."""
     _need_opencl_device()
-    for solver in ("acc", "fv1", "fv2", "dg2", "subli"):
-        extra = ("subgrid 4",) if solver == "subli" else ()
+    # (Boann 9.0.0: the old sub-grid local-inertial leg went with that engine. NIT is not in
+    # this list: it makes no step on PoCL's OpenCL device, an open follow-up; NIT's 'auto'
+    # backend never picks OpenCL, so a Runner run does not reach it.)
+    for solver in ("acc", "fv1", "fv2", "dg2"):
+        extra = ()
         used = _modes_agree(
             lambda f, x=extra: valley_deck(f, saveint=1800.0, sim_s=2 * 3600.0, extra=x),
             lambda deck, s=solver: _run(s, deck, "opencl"), solver)

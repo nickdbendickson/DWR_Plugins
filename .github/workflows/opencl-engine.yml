@@ -15,8 +15,6 @@ on:
     paths:
       - "DamSafety_Core/boann/**"
       - "DamSafety_Runner/tests/test_boann_opencl.py"
-      - "DamSafety_Runner/tests/test_boann_source_cfl.py"
-      - "DamSafety_Runner/tests/test_boann_acc_advection.py"
       - "DamSafety_Runner/tests/test_boann_acc9.py"
       - ".github/workflows/opencl-engine.yml"
 
@@ -55,14 +53,6 @@ jobs:
         env:
           DAMSAFETY_MF_CL_OPTIONS: "-cl-opt-disable"
         run: python -m nd_breach_runner.tests.test_boann_opencl
-      - name: Inflow-aware time step (sourcecfl; OpenCL == CPU build)
-        env:
-          DAMSAFETY_MF_CL_OPTIONS: "-cl-opt-disable"
-        run: python -m nd_breach_runner.tests.test_boann_source_cfl
-      - name: ACC advection term (advection; OpenCL == CPU build)
-        env:
-          DAMSAFETY_MF_CL_OPTIONS: "-cl-opt-disable"
-        run: python -m nd_breach_runner.tests.test_boann_acc_advection
       - name: Boann 9 clean-room ACC (acc9; OpenCL == float64 CPU)
         env:
           DAMSAFETY_MF_CL_OPTIONS: "-cl-opt-disable"
