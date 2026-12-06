@@ -140,6 +140,17 @@ def boann_toml_refuses_what_it_cannot_run():
             "no dem": (CASE.replace('dem = "run.dem.asc"', ""), "needs dem"),
             "fine without r": (CASE.replace('crs = "EPSG:26914"', 'dem_fine = "run.dem.asc"'),
                                "needs r"),
+            # resroot names files inside dirroot: no folder part, so nothing lands outside it
+            "resroot up": (CASE.replace('resroot = "run"', 'resroot = "../../x"'),
+                           "plain file name"),
+            "resroot folder": (CASE.replace('resroot = "run"', 'resroot = "sub/run"'),
+                               "plain file name"),
+            # a carriage return or line feed in a value would add a deck line
+            "CR in a word": (CASE.replace('resroot = "run"', 'resroot = "run\\rsim_time 5"'),
+                             "plain name"),
+            "CR in a path": (CASE.replace('start = "run.start"',
+                                          'start = "run.start\\rsim_time 5"'), "one-line"),
+            "LF in a solver word": (CASE + 'theta = "0.7\\nsim_time 5"\n', "cannot write"),
         }
         for what, (text, want) in cases.items():
             toml = os.path.join(tmp, "bad.toml")
@@ -150,6 +161,9 @@ def boann_toml_refuses_what_it_cannot_run():
                 raise AssertionError("{}: ran".format(what))
             except cli.CliError as e:
                 assert want in str(e), (what, str(e))
+        # the small reader decodes escapes as tomllib does, so the same values are refused
+        assert tomldeck._mini_toml('[a]\nb = "x\\ry\\t\\u00e9\\\\"\n', "t") == \
+            {"a": {"b": "x\ry\t\u00e9\\"}}
         # dem_fine with r: the fine DEM is the deck's DEM, run with subgrid r
         toml = os.path.join(tmp, "fine.toml")
         with open(toml, "w") as f:
