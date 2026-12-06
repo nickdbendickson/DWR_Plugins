@@ -25,6 +25,8 @@ def export(out, force=False):
         shutil.rmtree(dst)
     shutil.copytree(PKG, dst, ignore=IGNORE)
     for name in os.listdir(KIT):
+        if name == "__pycache__":
+            continue
         src, to = os.path.join(KIT, name), os.path.join(out, name)
         if os.path.isdir(src):
             if os.path.isdir(to):
