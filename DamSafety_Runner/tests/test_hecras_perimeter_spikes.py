@@ -25,7 +25,7 @@ def hecras_perimeter_spike_is_cut():
                      tuple(tip + 390 * d1), (0, 1500)], float)
     assert _angles(ring).min() < 12
     out = hm.thin_ring(ring, 100.0)
-    assert len(out) == len(ring) - 1
+    assert len(out) < len(ring)
     assert not any(np.allclose(q, tip) for q in out)
     assert _angles(out).min() >= hm.PERIM_MIN_ANGLE_DEG
 
@@ -46,3 +46,18 @@ def hecras_perimeter_without_spikes_unchanged():
     assert np.array_equal(hm.thin_ring(sq, 10.0), sq)
     tri = np.array([(0, 0), (1000, 0), (500, 100)], float)   # 3 vertices stay, however sharp
     assert len(hm.thin_ring(tri, 10.0)) == 3
+
+
+@test
+def hecras_perimeter_sharp_corner_left_behind_a_cut_spike_goes_too():
+    # the 10 degree tip at (480, 100) is cut; the 33 degree corner it leaves at (560, 500)
+    # goes too (Absaraka: "1 face errors detected on the perimeter of the mesh" until it
+    # did), the box corners stay
+    ring = np.array([(0, 0), (1000, 0), (1000, 1000), (800, 1000), (560, 500), (480, 100),
+                     (500, 1000), (0, 1000)], float)
+    assert hm.despike_ring(ring) == [0, 1, 2, 3, 6, 7]
+    assert hm.despike_ring(ring, neighbour_deg=0.0) == [0, 1, 2, 3, 4, 6, 7]
+    # a spike's blunt neighbour stays
+    ring2 = np.array([(0, 0), (1000, 0), (1000, 1000), (520, 1000), (500, 100), (480, 1000),
+                      (0, 1000)], float)
+    assert hm.despike_ring(ring2) == [0, 1, 2, 3, 5, 6]
