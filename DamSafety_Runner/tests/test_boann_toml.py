@@ -5,6 +5,7 @@
 - the small TOML reader for Pythons without tomllib reads what tomllib reads;
 - an unknown table or key, a [terrain] table and a bad value stop with a message."""
 import filecmp
+import json
 import os
 import shutil
 import tempfile
@@ -48,8 +49,9 @@ acceleration = true
 
 def _same(a, b):
     names = sorted(n for n in os.listdir(a) if not n.endswith(".par"))
-    assert names == sorted(n for n in os.listdir(b) if not n.endswith(".par")), \
-        (names, os.listdir(b))
+    # b (the command line's run) also holds the standalone products (run_*, Boann 10.2.0)
+    assert names == sorted(n for n in os.listdir(b) if not n.endswith(".par")
+                           and not n.startswith("run_")), (names, os.listdir(b))
     assert "run.max" in names and "run.mass" in names, names
     diff = [n for n in names if not filecmp.cmp(os.path.join(a, n), os.path.join(b, n),
                                                 shallow=False)]
@@ -78,6 +80,9 @@ def boann_toml_case_runs_as_its_par_deck():
             ran = open(os.path.join(d, "toml_results", "run.par")).read()
             assert "DEMfile ../run.dem.asc" not in ran       # outside its folder: absolute
             assert "crs EPSG:26914" in ran and "acceleration" in ran, ran
+            rj = json.load(open(os.path.join(d, "toml_results", "run_run.json")))
+            assert rj["crs"]["epsg"] == 26914, rj["crs"]
+            assert os.path.isfile(os.path.join(d, "toml_results", "run_peak_depth.tif"))
             # --solver on the command line wins over [solver] name
             if solver == "acc":
                 st = cli.run(toml, solver="fv", backend="cpu", quiet=True)
@@ -163,3 +168,34 @@ if __name__ == "__main__":
                boann_toml_small_reader_matches_tomllib, boann_toml_refuses_what_it_cannot_run):
         fn()
         print("ok", fn.__name__)
+
+
+@test
+def boann_toml_output_keys_reach_the_deck():
+    """Boann 10.2.0: the [output] product keys and [domain] crs are written into the deck (file
+    keys as paths), with no 'not used yet' note."""
+    tmp = tempfile.mkdtemp(prefix="boann_toml_out_")
+    try:
+        valley_deck(tmp, sim_s=900.0)
+        with open(os.path.join(tmp, "zone.prj"), "w") as f:
+            f.write('PROJCS["x"]')
+        case = CASE.format(solver="fv").replace('crs = "EPSG:26914"', 'crs = "zone.prj"')
+        case = case.replace('saveint = 910.0\n', 'saveint = 910.0\noutputs = "all"\n'
+                            'extent_depths = [0.1, 1]\narrival_bands = [0.5, 1]\n'
+                            'arrival_depths = [0.01, 0.5]\nsampleint = 30\nncint = 300\n'
+                            'pointfile = "pts.csv"\nflowlines = "lines.txt"\n'
+                            'restartint = 600\nrestartfile = "old/run.restart.npz"\n')
+        toml = os.path.join(tmp, "case.toml")
+        with open(toml, "w") as f:
+            f.write(case)
+        lines, _n, _b, notes = tomldeck.read_case(toml)
+        d = dict(lines)
+        assert not any("not used" in n for n in notes), notes
+        assert d["outputs"] == "all" and d["extent_depths"] == "0.1 1.0", d
+        assert d["arrival_depths"] == "0.01 0.5" and float(d["sampleint"]) == 30.0, d
+        assert float(d["ncint"]) == 300.0 and float(d["restartint"]) == 600.0, d
+        for k, name in (("crs", "zone.prj"), ("pointfile", "pts.csv"),
+                        ("flowlines", "lines.txt"), ("restartfile", "old/run.restart.npz")):
+            assert os.path.normpath(d[k]) == os.path.normpath(os.path.join(tmp, name)), (k, d[k])
+    finally:
+        shutil.rmtree(tmp, True)

@@ -10,7 +10,7 @@ writes that .par so it can be read or kept.
     roughness_file = "n.asc"     # manningfile (optional)
     start = "start.asc"          # startfile: initial depth (optional)
     arrival_depth = 0.0305       # inittm_depth, m
-    crs = "EPSG:26914"           # kept for the outputs (the grids carry no CRS)
+    crs = "EPSG:26914"           # the outputs' coordinate system (EPSG, WKT or a .prj path)
     dem_fine = "dem1m.asc"       # NIT: a fine DEM that becomes the DEMfile, with r below
     r = 4                        # NIT / subfv: sub-grid factor (the deck word "subgrid")
 
@@ -33,8 +33,16 @@ writes that .par so it can be read or kept.
     dirroot = "results"
     resroot = "run"
     saveint = 3600.0
-    # arrival_depths, sampleint, outputs, flowlines, restartint, restartfile: read and kept
-    # for the outputs work; today they are noted and not used.
+    outputs = "tif,csv,geojson"  # products beside the result grids (also nc, all, none)
+    extent_depths = [0.001, 0.3, 0.6, 1, 2, 3]   # peak-depth class edges for the GeoJSON
+    arrival_bands = [0.25, 0.5, 1, 2, 4, 8, 12, 24, 48]   # arrival bands, hours
+    arrival_depths = [0.001, 0.3, 0.6]           # arrival / duration / recession maps
+    sampleint = 60.0             # how often the engine's state is sampled for those
+    ncint = 600.0                # NetCDF frame interval (with outputs = "nc" or "all")
+    pointfile = "points.csv"     # name, x, y per line: depth, level, velocity at each
+    flowlines = "lines.geojson"  # discharge across each line
+    restartint = 3600.0          # write <resroot>.restart.npz this often
+    restartfile = "results/run.restart.npz"     # pick a run up from a restart file
 
     [solver]
     name = "acc"                 # acc, fv, fv2, dg2, subfv, nit (the command line's --solver wins)
@@ -58,16 +66,18 @@ TABLES = ("domain", "time", "sources", "output", "solver", "terrain")
 PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfile",
          ("domain", "start"): "startfile", ("sources", "bci"): "bcifile",
          ("sources", "bdy"): "bdyfile", ("sources", "rain"): "rainfall",
-         ("sources", "breach"): "breachfile", ("sources", "gauges"): "gaugefile"}
+         ("sources", "breach"): "breachfile", ("sources", "gauges"): "gaugefile",
+         ("output", "pointfile"): "pointfile", ("output", "flowlines"): "flowlines",
+         ("output", "restartfile"): "restartfile"}
 NUMBERS = {("domain", "roughness"): "fpfric", ("domain", "arrival_depth"): "inittm_depth",
            ("time", "sim_time"): "sim_time", ("time", "initial_tstep"): "initial_tstep",
            ("time", "cfl"): "cfl", ("time", "theta"): "theta", ("time", "massint"): "massint",
-           ("output", "saveint"): "saveint"}
+           ("output", "saveint"): "saveint", ("output", "sampleint"): "sampleint",
+           ("output", "ncint"): "ncint", ("output", "restartint"): "restartint"}
 WORDS = {("output", "dirroot"): "dirroot", ("output", "resroot"): "resroot"}
 FLAGS = {("sources", "physicalinflow"): "physicalinflow"}
 KEPT = {("domain", "crs"), ("domain", "dx_fine"), ("output", "arrival_depths"),
-        ("output", "sampleint"), ("output", "outputs"), ("output", "flowlines"),
-        ("output", "restartint"), ("output", "restartfile")}
+        ("output", "outputs"), ("output", "extent_depths"), ("output", "arrival_bands")}
 SPECIAL = {("domain", "dem_fine"), ("domain", "r"), ("solver", "name"), ("solver", "backend")}
 
 
@@ -252,9 +262,11 @@ def read_case(path):
                 if v:
                     lines.append((FLAGS[key], None))
             elif key in KEPT:
-                lines.append((k, _plain(v, t, k)))
-                if t == "output":
-                    notes.append("[output] {} is read but not used yet".format(k))
+                if (k == "crs" and isinstance(v, str)
+                        and os.path.isfile(os.path.join(wd, v))):
+                    lines.append((k, p(v)))          # a .prj or WKT file beside the case
+                else:
+                    lines.append((k, _plain(v, t, k)))
             elif key in SPECIAL:
                 continue
             elif t == "solver":

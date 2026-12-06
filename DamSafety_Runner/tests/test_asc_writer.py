@@ -152,6 +152,8 @@ def asc_writer_leaves_a_boann_run_unchanged():
             assert any(n.endswith(".wd") for n in names), names      # the snapshots too
             assert sorted(os.listdir(res[0])) == names
             for n in names:
+                if n.endswith("_run.json"):     # run record: wall time, paths, timestamps
+                    continue
                 assert filecmp.cmp(os.path.join(res[0], n), os.path.join(res[1], n),
                                    shallow=False), "{} {} differs with the fast writer".format(
                                        solver, n)
