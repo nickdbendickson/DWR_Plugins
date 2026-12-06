@@ -111,6 +111,10 @@ class Deck:
         os.makedirs(res, exist_ok=True)
         self.root = os.path.join(res, str(par.get("resroot", "run")))
         self.breach = TerrainBreach.read(self, path("breachfile")) if "breachfile" in par else None
+        # bridges (bridge.py) run on ACC only so far: stop rather than run the deck as open sky
+        if has("bridgefile"):
+            raise EngineError("the .par file has a bridgefile, which Boann's FV-family engines do "
+                              "not run yet. Use the ACC engine for bridges.")
         # culverts (culvert.py): FV1 runs them; the other FV-family engines refuse them
         self.grid = grid
         self.culverts, self.culvert_settings = [], None

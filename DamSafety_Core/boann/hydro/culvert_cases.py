@@ -1,4 +1,4 @@
-"""Decks for the culvert tests of the Boann culvert build-and-test plan (2026-12-05).
+"""Decks for the culvert and bridge tests of the Boann culvert build-and-test plan (2026-12-05).
 
   g1_channel  Fernandez-Pato et al. (2020) Test 1/2 rebuilt from the paper's text: a 65 x 10 m flat
               channel, Manning n 0.008, a fill across it with one rectangular culvert (3.5 x 1 m
@@ -10,6 +10,10 @@
               the culvert must level the two sides with no loss and then stay still.
   x1_valley   a sloping valley with a road fill across it and one or two box culverts under it, a
               rising and falling inflow hydrograph large enough to top the fill.
+  b1_channel  a 200 x 20 m flat rectangular channel with a bridge across it at x = 100 m (3 piers
+              1 m wide, low chord 3 m, deck top 4 m by default), a steady inflow at the west end and
+              the east end held at a tailwater level: low flow, pressure flow or deck overtopping
+              by the choice of inflow and tailwater.
 
 Each returns the .par path; extra .par lines (culvert_coupling, culvert_relax, ...) go in
 `extra`. Units: metres, seconds."""
@@ -146,4 +150,37 @@ def x1_valley(folder, dx=2.0, sim=4 * 3600.0, peak=25.0, culverts=(("x1a", 2.4, 
     lines = ["DEMfile dem.asc", "bcifile run.bci", "bdyfile run.bdy", "culvertfile run.culvert",
              "resroot run", "dirroot res", "sim_time {:g}".format(sim), "initial_tstep 2",
              "massint 120", "saveint {:g}".format(sim), "fpfric 0.04"]
+    return _par(folder, lines, extra)
+
+
+def b1_channel(folder, dx=2.0, q=80.0, tail=2.0, sim=3600.0, bridge=True, piers=3,
+               pier_width=1.0, low_chord=3.0, deck_top=4.0, n=0.02, extra=(), massint=10.0,
+               keys=""):
+    """A 200 x 20 m flat channel (bed 0, Manning n, closed sides), `q` m3/s in at the west end,
+    the east end held at `tail` m, water `tail` deep at the start; the bridge's deck line runs
+    across the channel at x = 100 m. low_chord None leaves it to the deck depth default; keys:
+    more bridge file key=value words."""
+    os.makedirs(folder, exist_ok=True)
+    W, L = 20.0, 200.0
+    nx, ny = int(round(L / dx)), int(round(W / dx))
+    z = np.zeros((ny, nx))
+    _asc(os.path.join(folder, "dem.asc"), z, dx)
+    _asc(os.path.join(folder, "start.asc"), np.full((ny, nx), float(tail)), dx)
+    bci = ["P {:.17g} {:.17g} QVAR inflow".format(0.5 * dx, W - (j + 0.5) * dx) for j in range(ny)]
+    bci.append("E 0 {:.17g} HFIX {:.17g}".format(W, tail))
+    _write(folder, "run.bci", "\n".join(bci) + "\n")
+    _write(folder, "run.bdy", "bridge test\ninflow\n2 seconds\n{0:.17g} 0\n{0:.17g} {1:.17g}\n"
+           .format(q / (dx * ny), sim + 100.0))
+    lines = ["DEMfile dem.asc", "startfile start.asc", "bcifile run.bci", "bdyfile run.bdy",
+             "resroot run", "dirroot res", "sim_time {:g}".format(sim), "initial_tstep 1",
+             "massint {:g}".format(massint), "saveint {:g}".format(sim),
+             "fpfric {:g}".format(n)]
+    if bridge:
+        words = ["deck_top={:.17g}".format(deck_top), "piers={}".format(piers),
+                 "pier_width={:.17g}".format(pier_width)]
+        if low_chord is not None:
+            words.append("low_chord={:.17g}".format(low_chord))
+        _write(folder, "run.bridge", "b1 100 -2 100 {:.17g} {} {}\n".format(W + 2.0, " ".join(words),
+                                                                          keys))
+        lines.append("bridgefile run.bridge")
     return _par(folder, lines, extra)
