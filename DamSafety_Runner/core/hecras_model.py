@@ -944,7 +944,39 @@ def thin_ring(ring, min_step, keep=()):
     while len(out) > 3 and out[-1] not in keep and \
             np.hypot(*(ring[out[-1]] - ring[out[0]])) < min_step:
         out.pop()
-    return ring[out]
+    out = np.asarray(out)
+    return ring[out[despike_ring(ring[out], keep=[j for j, i in enumerate(out) if i in keep])]]
+
+
+# 3.134.0: HEC-RAS 6.6 stops mesh generation with "Arithmetic operation resulted in an
+# overflow" on a needle-sharp perimeter corner (Absaraka, Runner 3.133.0 export: one 11.3
+# degree spike, 390 ft in and 544 ft out; deleting that one vertex let the mesh build, with
+# or without road / rail bands). Corners sharper than this are cut off the 2D area.
+PERIM_MIN_ANGLE_DEG = 20.0
+
+
+def despike_ring(ring, min_deg=PERIM_MIN_ANGLE_DEG, keep=()):
+    """Indexes of the vertices of a closed ring (not repeated at the end) left after the
+    corners sharper than `min_deg` (the angle between the two edges at the vertex) are
+    dropped, sharpest first, again until none is left; vertices in `keep` stay, and the ring
+    keeps at least 3 vertices."""
+    ring = np.asarray(ring, float)
+    keep = set(int(k) for k in keep)
+    idx = list(range(len(ring)))
+    cos_min = np.cos(np.radians(min_deg))
+    while len(idx) > 3:
+        r = ring[idx]
+        a = np.roll(r, 1, 0) - r
+        b = np.roll(r, -1, 0) - r
+        la, lb = np.hypot(*a.T), np.hypot(*b.T)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            c = (a * b).sum(1) / (la * lb)
+        c = np.where((la > 0) & (lb > 0), c, 1.0)   # a repeated vertex counts as a spike
+        cand = [j for j in np.argsort(-c) if c[j] > cos_min and idx[j] not in keep]
+        if not cand:
+            break
+        del idx[cand[0]]
+    return idx
 
 
 def point_segment_distance(px, py, seg):
