@@ -1,18 +1,19 @@
 # Boann — GPU flood engine (Metal)
 
-**Boann** (the Irish river goddess) is the suite's own flood engine: two solvers as GPU compute
-kernels for the Apple GPU, on one shared Metal/CPU machinery. It is not LISFLOOD-FP — reports, the
+**Boann** (the Irish river goddess) is the suite's own flood engine: GPU compute kernels for the
+Apple GPU (and OpenCL), with a CPU build of the same kernels. It is not LISFLOOD-FP — reports, the
 run manifest and the classification record name it and say so.
 
-The two solvers mirror LISFLOOD-FP's own pair:
+Solvers (`--solver`):
 
-1. **ACC** (`engine.py`, `kernels.metal`) — LISFLOOD-FP's local-inertial ("acceleration") solver.
-   LISFLOOD-FP runs on a GPU only through NVIDIA CUDA, so on a Mac it runs on the CPU; this runs
-   the same scheme on the Mac's own GPU.
-2. **Shock-capturing FV** (`engine_fv.py`, `kernels_fv.metal`, Runner 3.23.0) — a well-balanced,
-   positivity-preserving **HLLC finite-volume** solver of the full 2-D shallow-water equations.
-   It resolves hydraulic jumps and dam-break fronts the ACC scheme diffuses, at the cost of a
-   shorter time step (CFL on `|u| + √(gh)`, not `√(gh)` alone).
+1. **ACC** (`engine_acc9.py`, `kernels_acc9.metal`) — the local-inertial scheme (Bates et al.
+   2010, de Almeida et al. 2012), written clean-room for Boann 9.
+2. **Shock-capturing FV** (`engine_fv.py`, `kernels_fv.metal`) — a well-balanced,
+   positivity-preserving **HLLC finite-volume** solver of the full 2-D shallow-water equations
+   (FV1, MUSCL FV2, RKDG2 DG2). It resolves hydraulic jumps and dam-break fronts the ACC scheme
+   diffuses, at the cost of a shorter time step.
+3. **Sub-grid** — sub-grid FV (`engine_subfv.py`) and NIT (`engine_nit.py`, the sub-grid
+   local-inertial scheme; the old `subli` words run it).
 
 It reads the LISFLOOD-FP input deck the Runner already writes (`.par`, `.dem.asc`, `.bci`,
 `.bdy`, optional `.n.asc`, `.start`, `.gauge`) and writes the result files the Runner already
@@ -34,17 +35,16 @@ name them and say so. Confirm a final hazard classification with a LISFLOOD-FP r
 
 | File | What it is |
 |---|---|
-| `kernels.metal` | The ACC scheme, as six Metal compute kernels (one thread per cell or face). |
-| `kernels_fv.metal` | The shock-capturing HLLC finite-volume scheme, as four Metal kernels. |
-| `mf_shim.h`, `cpu_kernels.cpp`, `cpu_kernels_fv.cpp` | The CPU build: the same `*.metal` kernels compiled as C++ (one core). |
-| `backends.py` | `MetalBackend` / `CpuBackend`, parameterised by a `Spec` (`FLOOD_SPEC` or `FV_SPEC`): one Metal/`ctypes` and one C++ build path, shared by both schemes. |
-| `engine.py` | ACC driver: reads the deck, runs batches of steps, writes the results. `run_par()` is the same call as `builtin_lisflood.run_par()`. |
-| `engine_fv.py` | FV driver: the same deck and result files, the HLLC scheme. `run_par()` is the same call. |
+| `kernels_acc9.metal`, `cpu_kernels_acc9.cpp`, `cpu_kernels_acc9_f32.cpp`, `acc9_backend.py`, `engine_acc9.py` | The ACC (local-inertial) engine: one kernel source for Metal/OpenCL (float32) and the CPU (float64, and float32 to check the GPU arithmetic). See the ACC section below. `engine.py` is an alias of `engine_acc9.py` for old callers. |
+| `kernels_fv.metal` | The shock-capturing HLLC finite-volume scheme (FV1/FV2/DG2), as Metal kernels. |
+| `mf_shim.h`, `cpu_kernels_fv.cpp` | The CPU build of `kernels_fv.metal`, compiled as C++, and the fast ASCII grid writer. |
+| `backends.py` | `MetalBackend` / `CpuBackend`, parameterised by a `Spec`: one Metal/`ctypes` and one C++ build path. |
+| `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
+| `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
+| `bc9.py` | The boundary loader (edges, points, series, gauges, breach notch), written fresh from the Boann 9 spec. |
 | `cases.py` | Synthetic valley decks for the tests and the speed test. |
 | `bench.py` | The speed test (GPU, CPU build, LISFLOOD-FP if found), with `--profile`. |
 | `cli.py`, `boann.py`, `version.py` | The standalone command line, its launcher, and Boann's own version number. |
-| `kernels_acc9.metal`, `cpu_kernels_acc9.cpp`, `cpu_kernels_acc9_f32.cpp`, `acc9_backend.py`, `engine_acc9.py` | The Boann 9 local-inertial engine (`--solver acc9`), written clean-room from the Boann 9.0 spec: see the section below. |
-| `bc9.py` | The Boann 9 boundary loader (edges, points, series, gauges, breach notch), written fresh from the same spec. |
 
 Nothing to install on a Mac: Metal compiles the kernel source at run time, and the framework is
 called with `ctypes` (no PyObjC, no Xcode). It needs a Mac with a Metal GPU (Apple silicon; no
@@ -105,11 +105,11 @@ zones, or taken from the `crs` key's WKT or .prj.
 
 ## Time-sampled products (Boann 9.3.0)
 
-While `boann run` writes products, the acc9, FV1 / FV2 / DG2 and NIT engines hand their state to
+While `boann run` writes products, the ACC, FV1 / FV2 / DG2 and NIT engines hand their state to
 `tracker.py` at the first batch end at or after every `sampleint` seconds (default 60). Sampling
 never shortens a step or a batch, so the engine's own files are byte for byte the same; the times
 below are good to the larger of `sampleint` and one batch (at most 64 steps), and run.json gives
-the largest gap. The old ACC engine (`--solver acc` until 9.0) and sub-grid FV do not sample.
+the largest gap. Sub-grid FV does not sample.
 
 | File | What it holds |
 |---|---|
@@ -123,7 +123,7 @@ spread over its fine cells, while depths are the fine grid's.
 
 ## Restart files and ensembles (Boann 9.4.0)
 
-`restartint <s>` in the case makes acc9, FV1 / FV2 / DG2 and NIT write `<resroot>.restart.npz`
+`restartint <s>` in the case makes ACC, FV1 / FV2 / DG2 and NIT write `<resroot>.restart.npz`
 every that many simulated seconds (written whole, then renamed, so a crash never leaves half a
 file). `boann run CASE --restart results/run.restart.npz` (or `restartfile` in the case) picks the
 run up there: the result files, the logs and the time-sampled products are byte for byte those of
@@ -177,181 +177,13 @@ are the two ends.
 memory, so the grids do not change; the outflow and clipped totals are summed per SIMD group
 before rounding, so the `.mass` file's totals can move by a rounding unit.
 
-## The GPU's dry-tile skip (Runner 3.90.0, Boann 5.5.0)
+## The ACC engine (local inertial, `--solver acc`, Boann 9.0.0)
 
-The ACC engine on the Apple GPU leaves out the dry ground of its wet window, as the CPU build's
-dry-cell skip (Runner 3.76.0) does on the CPU. Before every `SKIP_CHUNK` = 8 steps three small
-kernels redraw the window's 16 x 16 tiles: `k_tclear` clears them, `k_tseed` marks each tile that
-holds water, a face still carrying flow (`qxo` / `qyo` / `vxf` / `vyf` not 0) or a source, and
-`k_tgrow` turns on every marked tile and its 8 neighbours. The grid kernels then return at once
-in a tile that is off (a face is in the tile of the cell east or south of it). The first redraw
-of a batch reads every cell. After that, still in the same batch, `k_tseed` does not re-read a
-cell in a tile that was off (water cannot have reached it); thread (0, 0) still marks every
-source. `k_tclear` still runs.
-
-Why the answer is the same bit for bit: water moves at most one cell a step, so in a chunk it
-reaches at most `SKIP_CHUNK + 1` = 9 cells from where it was. A tile that is off is at least 17
-cells from anything marked, so its cells stay dry and its faces carry exactly 0, which is what
-the whole window computes there. The outflow (`k_limit`) and clip (`k_cont`) sums are added per
-SIMD group before rounding; the left-out cells stay in their groups with 0, so the groups add the
-same numbers in the same order. Rain wets every cell, so a deck with rain runs the whole window.
-
-`DAMSAFETY_MF_TILES=0` turns it off (the time changes, nothing else). The profile reports the
-cell updates the skip ran (from each batch's last tiles: an estimate). On Lake Delhi at 30 m
-(M2 Pro, Nick's profile 2026-11-24) the 16-cell tiles keep 19.9% of the window, and the five grid
-kernels are about 97% of the GPU's time a step, so the GPU step should take about half as long.
-
-`DAMSAFETY_MF_CPU_TILES=1` runs the same tile kernels on the CPU build in place of its own skip,
-so the cloud can check the rule without a GPU. `tests/test_boann_gpu_tiles.py`: the CPU build
-with the tiles against the whole window, every result file (the `.mass` log too) byte for byte, on
-the diagonal valley of the CPU skip's test (open edges, a NoData hole, a far pond, a draining
-film) and a 300 x 450 valley (the tiles ran under 60% of the window's cell updates); rain turns
-the tiles off; on a Mac (the Metal CI job) the GPU with the skip on against off byte for byte,
-and the GPU against the CPU build.
-
-## The scheme, and how it follows LISFLOOD-FP 8.3
-
-Per step: `dt = min(initial_tstep, cfl dx / sqrt(g h_max))`; every face
-`q = (θ q + (1-θ)/2 (q_up + q_down) - g h_f dt dS) / (1 + g dt n² |q_vec| / h_f^(7/3))` with
-`h_f = max(η) - max(z)` (no flow at 1 mm or less, `h_f` capped at 10 m); FREE edges as
-LISFLOOD-FP's with no slope given; continuity; then the running maxima. This is the published
-local-inertial (ACC) scheme - Bates, Horritt & Fewtrell (2010), *J. Hydrol.* 387:33-45, with the
-theta-weighted flux of de Almeida et al. (2012), *Water Resour. Res.* 48:W05528 - here read directly
-from LISFLOOD-FP 8.3's source (`fp_acc.cpp`, `iterateq.cpp`, `boundary.cpp`, `util.cpp`) so the
-kernels reproduce 8.3's exact behaviour. Where the numpy built-in engine
-(`core/builtin_lisflood.py`) differs:
-
-- **2-D friction** (`|q_vec|` from the face's discharge and the mean of the four crossing faces),
-  LISFLOOD-FP's default since version 8; `1Dfriction` in the `.par` turns it off.
-- **`theta` and `cfl`** from the `.par` (the Runner's damped rerun writes `theta 0.7`, `cfl 0.5`),
-  with LISFLOOD-FP's fallback to the semi-implicit value where the centred one flows uphill.
-- **Velocity** as LISFLOOD-FP records it for `.maxVc`: each face's new discharge over the flow
-  depth it was computed with, the cell's value from its largest x and y face speeds.
-- **Maxima and arrival** only for water deeper than 1 mm and from the first step on (a
-  start-depth pond's initial depth is not a maximum).
-- **Inflow** taken at the start of each step, the last value held after the series ends.
-- Steps are never cut to land on an output time; outputs are written when the time passes them.
-
-Kept from the built-in engine: the donor-cell limiter (a cell never sends more water than it
-holds, so no water is created by clipping negative depths; LISFLOOD-FP clips instead), and
-FREE applies to a whole edge (the Runner always writes whole edges).
-
-**Water-level (stage) boundary** (Boann 6.8.0, ACC / FV1 / FV2 / DG2). The `.bci` lines
-`W <y1> <y2> HFIX <level>` and `W <y1> <y2> HVAR <series>` (likewise `N`, `S`, `E`, with x for
-`N` / `S`) hold the edge cells they cover at a water-surface elevation in the DEM's datum; an HVAR
-series is a `.bdy` series of levels (`value time`, not multiplied by the cell size). The cells a
-line covers are LISFLOOD-FP 8.3's (its boundary index from the coordinate range, the end
-exclusive), and the last line covering a cell wins; a FREE line still frees its whole edge and
-also takes its cells back from an earlier water-level line. ACC drives the edge face with
-LISFLOOD-FP's acceleration boundary (`boundary.cpp`: `hflow = max(h, level - z)`, the surface step
-over `dx`, 1-D Manning). FV1 / FV2 / DG2 (Boann 8.5.0, restated from the Boann 9 spec's edge
-table, Toro 2001) put a ghost cell outside the face: depth `max(0, level - z)` over the edge
-cell's bed, normal velocity from the outgoing Riemann invariant (`u_g = u + 2(sqrt(g h) -
-sqrt(g h_g))` in the outward direction; supercritical outflow copies the cell; a dry ghost or a
-dry edge cell is at rest), and the same HLLC flux as an interior face lets water in or out. Water in through the edge is booked as inflow (`Qin`, injected volume),
-water out as edge outflow, so the mass balance closes. A point water level (`P x y HFIX`) is
-refused, and the sub-grid engines (sub-grid FV, sub-grid local inertial) refuse a deck with a
-water level rather than run the edge as a wall. EA 2D benchmark Test 1 (a water level on the west
-edge filling a disconnected pond) runs with it. No buffer was added: the faces ride in
-`s_cell` / `s_series` after the point sources and each step's levels in `src` past its cells, so a
-deck without a water level allocates and runs exactly as before.
-
-Arithmetic is float32 (Apple GPUs have no float64). Bed elevations are stored relative to the
-lowest cell and the water-surface slope is formed as `(z_r - z_l) + (h_r - h_l)`, so depths keep
-about 1e-5 m of resolution; volumes are summed in float64 on the host.
-
-The kernels run only on the wet part of the grid plus a margin wider than one batch of steps
-(the front moves at most one cell a step); the host looks in after each batch (up to 64 steps)
-for output times, the wet box and progress. A window as big as the grid gives the same numbers
-bit for bit (test).
-
-## The inflow-aware time step (`sourcecfl`, Runner 3.104.0, Boann 6.13.0)
-
-Opt-in, for ACC and the sub-grid local-inertial engine: `sourcecfl` in the `.par` (the Runner's
-CLI `model.source_cfl`, written only for those two Boann engines). LISFLOOD-FP 8.3's step,
-`cfl dx / sqrt(g h_max)`, looks only at the deepest water. A large point source pushes water out of
-its cell faster than that, and at fine cells a breach inflow overshoots its cells and checkerboards
-the valley downstream while the mass balance stays closed (so the Runner's mass check cannot see
-it). With `sourcecfl` the step is also held, at every source cell, to
-
-    dt <= cfl dx / (q / h_s + sqrt(g h_s)),   q = Q / dx,   h_s = max(depth, (q^2 / g)^(1/3))
-
-(`mf_src_dt` in `kernels.metal`, in the one-thread `k_begin`. NIT ignores the word: it always
-counts the step's inflow as available water). It
-cuts the step only while a source pours in faster than the deepest water's wave speed and moves
-only the source cells and their near field. Off, nothing changes.
-
-Lake Delhi 2010 at 10 m (Runner deck, n 0.05, 4.59 M cells, 9 breach cells, a 5 h window around
-the 140,900 cfs peak; CPU build, 2026-11-28; reference CFL 0.5, which CFL 0.35 matches):
-
-| Run | Steps | Deepest | Checkerboard cells (#504 rule) | Depth gap p99 |
-|---|---|---|---|---|
-| CFL 0.7 (LISFLOOD-FP default) | 37,125 | 38.31 m | 2,312 | 15.5 m |
-| CFL 0.5 | 34,112 | 13.55 m | 0 | 0 |
-| CFL 0.7 + `sourcecfl` | 28,567 | 13.55 m | 0 | 0.001 m |
-
-Before the breach (26,000 cfs through the same cells) CFL 0.7 put 14.9 m in the breach cells
-against 6.2 m converged; with `sourcecfl`, 6.2 m in 21,482 steps. Adaptive theta (Sridharan et al.
-2020), a Froude cap and a step from `|u| + sqrt(g h)` were tried on the same window and did not
-match the converged flood. On a shallow plain fed by one large source cell the bound can take
-about twice the steps of plain CFL 0.7 (`tests/test_boann_source_cfl.py`: 500 m3/s into one 10 m
-cell; the source cell 2.2 m against 1.93 m converged and 5.0 m plain, every other cell to the mm).
-
-## The advection term (`advection`, Runner 3.115.0, Boann 8.1.0)
-
-Opt-in, for ACC only: `advection` in the `.par` (the Runner's CLI `model.acc_advection`, written
-only for Boann ACC). LISFLOOD-FP's local-inertial scheme leaves the advection (convective
-acceleration) terms out of the momentum equation. That is safe on a slow floodplain, but in a
-steep winding ravine ACC then runs about twice as fast as FV1 and holds a quarter to a third less
-water: it follows the local surface slope round each bend instead of carrying momentum into the
-outside bank. With `advection` each face update also carries last step's discharge with the flow,
-first-order upwind, with the face's own share implicit:
-
-    q_new = (q + cx q_xup + cy q_yup - g h_f dt dS) / (1 + cx + cy + friction)
-    cx = |u| dt / dx,   cy = |v| dt / dx,   u = q / h_f,   v = (mean of the 4 crossing faces) / h_f
-
-`q_xup` is the next face upstream along the flow axis and `q_yup` the next parallel face upstream
-across it (`mf_adv_x` / `mf_adv_y` in `kernels.metal`). Without the push this is a weighted mean of
-the face's and the upstream discharges, so it cannot create momentum or run away at any step. Each
-face carries a weight from two linear ramps, by depth (1 at 1.5 cm, 0 at 0.5 cm) and by bed step
-against its flow depth (1 at a quarter, 0 at three quarters; at a drop the face depth is the depth
-over the lip, not the jet's); a term carries the weights of both its faces, and edge and NoData
-faces have none. Ramps rather than on / off switches: with switches a face hovering at a
-threshold flipped the whole term on float round-off, so a 1e-6 change of inflow, or the OpenCL
-build on PoCL, moved single cells by about 3 cm; with the ramps that sensitivity is plain ACC's,
-and an Intel Arc 140T matches the CPU build to microns. The time step stays LISFLOOD-FP's. Off, nothing changes (every result file
-byte-identical).
-
-Synthetic ravines of the round 4 outside review (6 km ravine, 40 m channel cut 3 m into a 500 m
-floor, then a 6 km plain; 4 m cells, 6 h, the Soukup breach hydrograph, n 0.05; CPU build,
-2026-12-01). Peak water volume in the ravine against FV1:
-
-| Deck | ACC | ACC + `advection` |
-|---|---|---|
-| Bends (about 50 m radius) and 2 m drops | 0.75 | 0.90 |
-| Bends, smooth slope | 0.75 | 0.90 |
-| Straight, 2 m drops | 0.95 | 0.97 |
-
-On the bends-and-drops deck the term also brings the front and the depths back toward FV1: wetted
-area 577 ac (ACC 402, FV1 548), median peak depth 0.89 ft (0.63, 1.10), arrival at mile 3 1.42 h
-(1.31, 1.51) and at mile 7 3.84 h (3.53, 3.92), peak speed at mile 2 11.6 ft/s (16.1, 8.3), for 5 %
-more steps than ACC (FV1 takes twice as many). On the straight deck with drops it removes ACC's
-overspill below the drops (wetted area 70 ac against ACC 175 and FV1 62; no cells over 5 m deep,
-ACC had 7,794; cells over 8 m/s 264, ACC 8,104). Mass error at 6 h under 15 m3. The ramps
-give the same volumes and arrival times as the first version's switches on all three decks.
-
-Rejected on the same decks: an explicit conservative flux form, `d(q u)/dx + d(q v)/dy` (matched
-FV1's volume, 1.03, but built 15 m depths and 100+ m/s spikes on the ravine floor), and a step held
-to `max(|V| + sqrt(g h))` (about 3x the steps). The sub-grid local-inertial engine has no
-advection term.
-
-## The Boann 9 local-inertial engine (`acc9`, Boann 8.7.0)
-
-A preview of the ACC engine Boann 9.0 ships, beside `acc`, written clean-room from the signed
-Boann 9.0 clean-engine spec, Segais's clean-room core and the papers it cites (Bates, Horritt &
-Fewtrell 2010; de Almeida, Bates, Freer & Souvignet 2012). Its authors did not open the 8.x ACC
-kernels or the other model's source; it was compared with Boann 8.4 by running both on the same
-decks. `python3 boann.py run DECK.par --solver acc9 [--backend cpu|metal|opencl]`.
+The ACC engine, written clean-room from the signed Boann 9.0 clean-engine spec, Segais's
+clean-room core and the papers it cites (Bates, Horritt & Fewtrell 2010; de Almeida, Bates, Freer &
+Souvignet 2012). It came in beside the 8.x ACC as `--solver acc9` (Boann 8.7.0) and replaced it
+in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
+`python3 boann.py run DECK.par [--solver acc] [--backend cpu|metal|opencl]`.
 
 - **One kernel source, three builds.** `kernels_acc9.metal` runs on Metal and OpenCL in float32,
   and is compiled as C++ in float64 (`cpu_kernels_acc9.cpp`), which is the reference and the CPU
@@ -389,25 +221,6 @@ decks. `python3 boann.py run DECK.par --solver acc9 [--backend cpu|metal|opencl]
 - **Checked** (`DamSafety_Runner/tests/test_boann_acc9.py`, and black-box DWR-2801 30 m 24 h
   against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
   the same at cfl 0.5 and 0.7).
-
-## Checks (cloud, CPU build of the kernels, 2026-11-18)
-
-| Case | vs LISFLOOD-FP 8.3 (same deck) | Built-in numpy engine, same deck |
-|---|---|---|
-| Test valley, 3 h | depth MAE 4 mm, CSI 1.00 at 0.1 m, max velocity 6.03 vs 6.02 m/s, arrival MAE 0.001 h | depth MAE 78 mm, CSI 0.95, max velocity 87 m/s (spike) |
-| Same, `theta 0.7`, `cfl 0.5` | depth MAE 9 mm, CSI 1.00 | depth MAE 266 mm, CSI 0.83 (ignores theta and cfl) |
-| DWR-2801, 30 m, 24 h | CSI 1.000, depth MAE 0.001 ft, P99 velocity equal, arrival MAE 0.001 h | CSI 0.92, MAE 0.080 ft, max velocity 247 ft/s |
-| Lake Delhi 2010, whole Runner, 30 m, 48 h | 8 USGS high-water marks: mean +2.06 ft, largest +3.69 ft, as LISFLOOD-FP; max depths within 0.003 ft | |
-
-The breach inflow cell matches LISFLOOD-FP by default (2801 at peak: 3.32 m, the same to the mm).
-LISFLOOD-FP's DryCheck caps a cell's outflow at the water it held at the start of the step and adds
-the point source after, so the breach cell empties and refills every step: its depth is Q dt / dx^2,
-which with the CFL step is (cfl Q / (dx sqrt(g)))^(2/3) and changes with cfl (3.32 m at 0.7, 2.65 m
-at 0.5). This engine follows that order unless `physicalinflow` is set in the `.par`: then k_scale
-counts the step's inflow as available water (the `inflow_lf_order` Param gates the `src[i] * dt`
-term in `avail`), the cell settles where outflow balances inflow (2.09 m here) the same at any cfl -
-a mass-conserving order that differs from LISFLOOD-FP at the breach cell and its next cells by up to
-0.2 m, under 4 mm beyond about 300 m.
 
 ## NIT, the sub-grid local-inertial scheme (`--solver nit`, Boann 8.6.0)
 

@@ -1,6 +1,6 @@
 """Boann 9.4.0: restart files (DamSafety_Core/boann/hydro/restart.py).
 
-- boann_restart_resumes_bit_for_bit: for acc9, FV1, FV2, DG2 and NIT on the CPU build, a run
+- boann_restart_resumes_bit_for_bit: for ACC, FV1, FV2, DG2 and NIT on the CPU build, a run
   that writes restart files gives the same result files as one that does not, and a run resumed
   from its last restart file (after the first run's later output was damaged, as a crash leaves
   it) writes every result file byte for byte as the uninterrupted run, products included (the
@@ -33,7 +33,7 @@ def _pair(tmp, solver):
     ex = ["sampleint 60", "saveint 1800", "pointfile pts.csv", "crs EPSG:26914"]
     if solver == "nit":
         ex.append("subgrid 2")
-    gauge = solver != "acc9"
+    gauge = True
     a = valley_deck(os.path.join(tmp, solver, "A"), gauge=gauge, sim_s=5400.0, extra=ex)
     b = valley_deck(os.path.join(tmp, solver, "B"), gauge=gauge, sim_s=5400.0,
                     extra=ex + ["restartint 2000"])
@@ -74,7 +74,7 @@ def boann_restart_resumes_bit_for_bit():
     _need_cpu_build()
     tmp = tempfile.mkdtemp(prefix="boann_restart_")
     try:
-        for solver in ("acc9", "fv", "fv2", "dg2", "nit"):
+        for solver in ("acc", "fv", "fv2", "dg2", "nit"):
             a, b = _pair(tmp, solver)
             cli.run(a, solver=solver, backend="cpu", quiet=True, products="all")
             st = cli.run(b, solver=solver, backend="cpu", quiet=True, products="all")
@@ -110,7 +110,7 @@ def boann_restart_refuses_a_different_case():
         a, b = _pair(tmp, "fv")
         cli.run(b, solver="fv", backend="cpu", quiet=True, products="none")
         ck = os.path.join(tmp, "fv", "B", "results", "run.restart.npz")
-        for solver, par, word in (("fv", a, "case"), ("dg2", b, "engine"), ("acc", b, "acc")):
+        for solver, par, word in (("fv", a, "case"), ("dg2", b, "engine"), ("subfv", b, "subfv")):
             try:
                 cli.run(par, solver=solver, backend="cpu", quiet=True, products="none",
                         restart_from=ck)

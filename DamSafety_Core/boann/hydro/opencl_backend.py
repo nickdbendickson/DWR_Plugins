@@ -392,7 +392,7 @@ class OpenCLBackend:
     run_batch(params, nsteps, chunk), profile(), close()."""
     kind = "opencl"
 
-    def __init__(self, spec=be.FLOOD_SPEC, log=None):
+    def __init__(self, spec=be.FV_SPEC, log=None):
         self.spec = spec
         cl = self.cl = _load()
         ds = devices(cl)

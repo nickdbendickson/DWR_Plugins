@@ -96,7 +96,7 @@ def _fast_asc_fn():
         try:
             import ctypes
             from . import backends as _mfb
-            lib = ctypes.CDLL(_mfb.build_cpu_library(_mfb.FLOOD_SPEC))
+            lib = ctypes.CDLL(_mfb.build_cpu_library(_mfb.FV_SPEC))
             fn = lib.mf_format_rows
             fn.restype = ctypes.c_longlong
             fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,

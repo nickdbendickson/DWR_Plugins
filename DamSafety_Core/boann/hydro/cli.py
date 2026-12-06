@@ -1,6 +1,6 @@
 """Boann's command line: run a LISFLOOD-FP-style deck with any Boann solver, no QGIS needed.
 
-    boann run DECK.par [--solver acc|acc9|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu|opencl]
+    boann run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu|opencl]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
                        [--outputs tif,csv,geojson,nc|all|none] [--restart FILE]
     boann ensemble CASE.par --vary nscale=0.8,1,1.2 [--vary qscale=...] [--members CSV]
@@ -20,11 +20,10 @@ import time
 from .version import BOANN_VERSION
 
 SOLVERS = (
-    ("acc", "engine", "local inertial (LISFLOOD-FP 8.3's ACC scheme); the default",
-     ("gpu", "metal", "metalflood")),
-    ("acc9", "engine_acc9", "local inertial, the Boann 9 engine written clean-room from the 9.0 "
-     "spec (preview beside acc; the step's inflow counts as the cell's water, series sampled at "
-     "mid-step, float64 on the CPU)", ("gpu-acc9", "boann9-acc")),
+    ("acc", "engine_acc9", "local inertial (Bates et al. 2010 with de Almeida et al. 2012 "
+     "weighting); the default. The step's inflow counts as the cell's water, series are sampled "
+     "at mid-step, float64 on the CPU", ("gpu", "metal", "metalflood", "acc9", "gpu-acc9",
+                                         "boann9-acc")),
     ("fv", "engine_fv", "shock-capturing HLLC finite volume, 1st order",
      ("gpu-fv", "shock", "fv1")),
     ("fv2", "engine_fv2", "shock-capturing HLLC finite volume, 2nd order (MUSCL + SSP-RK2)",
@@ -211,8 +210,8 @@ def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, qu
     outputs.ACTIVE = outputs.products_wanted(deckio_par(par_path), products)
     from . import restart
     if restart_from:
-        if key not in ("acc9", "fv", "fv2", "dg2", "nit"):
-            raise CliError("--restart works with acc9, fv, fv2, dg2 and nit, not {}".format(key))
+        if key not in ("acc", "fv", "fv2", "dg2", "nit"):
+            raise CliError("--restart works with acc, fv, fv2, dg2 and nit, not {}".format(key))
         restart.RESUME = os.path.abspath(restart_from)
     try:
         stats = mod.run_par(par_path, **kw)
@@ -265,7 +264,7 @@ def _parser():
     r = sub.add_parser("run", help="run a .par deck")
     r.add_argument("par", help="the LISFLOOD-FP .par file (paths in it are relative to its folder)")
     r.add_argument("--solver", "-s", default="acc",
-                   help="acc (default), acc9, fv, fv2, dg2, subfv or nit; the Runner's words "
+                   help="acc (default), fv, fv2, dg2, subfv or nit; the Runner's words "
                         "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-subfv, gpu-subli) work too; "
                         "subli is a deprecated alias of nit")
     r.add_argument("--backend", "-b", default=os.environ.get("DAMSAFETY_MF_BACKEND") or "auto",
@@ -282,7 +281,7 @@ def _parser():
                         "run.json is always written")
     r.add_argument("--restart", metavar="FILE",
                    help="pick up a run from its restart file (written every restartint s of "
-                        "simulated time as <resroot>.restart.npz); acc9, fv, fv2, dg2, nit")
+                        "simulated time as <resroot>.restart.npz); acc, fv, fv2, dg2, nit")
     r.add_argument("--profile", action="store_true",
                    help="report where the time went (changes no result)")
     e = sub.add_parser("ensemble", help="run a case many times with inputs changed; map the spread")
@@ -307,8 +306,22 @@ def _parser():
 
 
 def _legacy(argv):
-    from . import engine
-    return engine.main(argv)
+    """The old form `boann.py run.par [-backend metal|cpu|opencl] [-v]`: the ACC solver."""
+    rest = argv[1:]
+    backend = "auto"
+    pars = [a for a in rest if a.lower().endswith(".par")]
+    for k, a in enumerate(rest):
+        if a in ("-backend", "--backend") and k + 1 < len(rest):
+            backend = rest[k + 1]
+    if len(pars) != 1:
+        print("usage: boann run DECK.par [--solver ...] [--backend ...]", file=sys.stderr)
+        return 2
+    try:
+        run(pars[0], "acc", backend, quiet="-v" not in rest)
+    except Exception as e:  # noqa: BLE001  (the old form printed the error and returned 1)
+        print("error: {}".format(e), file=sys.stderr)
+        return 1
+    return 0
 
 
 def main(argv=None):
