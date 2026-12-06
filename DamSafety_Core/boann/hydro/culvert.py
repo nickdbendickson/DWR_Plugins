@@ -27,8 +27,11 @@ HDS-5 (SI, per barrel; D = rise, A = full barrel area, S = barrel slope):
                          controlled.
   The headwater a flow needs is the larger of the two; Q(HW, TW) is its inverse.
 
-THE INLET COEFFICIENTS BELOW ARE TRANSCRIBED FROM HDS-5 TABLE A.1 AS RECALLED, NOT CHECKED
-AGAINST THE PRINTED TABLE IN THIS SESSION. Test U1 (HY-8 on the PC) is the check.
+The inlet constants (form, K, M, c, Y) below were checked line by line against the printed HDS-5
+Table A.1 (charts 1, 2 and 8) on 2026-12-06: all nine match. The concrete box with 30 to 75 degree
+wingwall flares is chart 8 scale 1, equation form 1 in that table. Ks and the default entrance
+loss ke are not in Table A.1 (Ks from the inlet-control equations' text; ke defaults are
+typical values an engineer should override from the culvert's own entrance).
 """
 import math
 import os
@@ -40,7 +43,7 @@ KU = 1.811                    # HDS-5 SI unit factor
 X_UNSUB = 3.5                 # unsubmerged inlet equations up to Ku Q / (A D^0.5) = 3.5
 X_SUB = 4.0                   # submerged from 4.0
 
-# HDS-5 Table A.1 inlet coefficients (see the warning above): form, K, M, c, Y, Ks, default ke
+# HDS-5 Table A.1 inlet constants (checked, see above): form, K, M, c, Y, Ks, default ke
 INLETS = {
     "box_wingwall_30_75": (1, 0.026, 1.0, 0.0347, 0.81, -0.5, 0.4),
     "box_wingwall_90_15": (1, 0.061, 0.75, 0.0400, 0.80, -0.5, 0.5),

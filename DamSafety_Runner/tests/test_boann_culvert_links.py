@@ -1,4 +1,4 @@
-"""Runner 3.133.0: culverts as Boann culvert links (Boann 10.4.0 'culvertfile') instead of open
+"""Runner 3.133.0: culverts as Boann culvert links (Boann 10.6.0 'culvertfile') instead of open
 cuts on Boann's ACC engine. Bridges and notches are still cut; a culvert the link cannot be
 placed for is cut instead; the deck's culvert file is in the deck's local coordinates; and on a
 road fill across a valley the link holds back the pool that an open cut lets through."""

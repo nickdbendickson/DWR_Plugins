@@ -315,7 +315,7 @@ class RunSettings:
         # (culvert_guess.guess_structures); False = listed only, as before 3.14.0
         self.culvert_burn_guesses = True
         # 3.133.0: Boann's ACC engine models culverts as culvert links (HDS-5 inlet / outlet
-        # control, Boann 10.4.0) instead of open cuts; NDBREACH_BOANN_CULVERT_LINKS=0 cuts them
+        # control, Boann 10.6.0) instead of open cuts; NDBREACH_BOANN_CULVERT_LINKS=0 cuts them
         # as before. Bridges and notches are cut either way; other engines are unaffected.
         self.boann_culvert_links = structmod.boann_links_setting(True)
         self.invert_tol_m = 3.0 * 0.3048  # 3.5: inventory inverts within this of the LiDAR bed are used

@@ -961,7 +961,7 @@ class LisfloodSettings:
         # the .par as 'advection' for Boann's ACC engine (gpu) only; off by default.
         self.acc_advection = bool(acc_advection)
         # 3.133.0: culvert links (structures.boann_culverts specs, work CRS) for Boann's ACC
-        # engine (Boann 10.4.0 'culvertfile'); written to <name>.culvert for that engine only.
+        # engine (Boann 10.6.0 'culvertfile'); written to <name>.culvert for that engine only.
         # The DEM then keeps these culverts uncut (structures.MODEL_BOANN_LINKS).
         self.culverts = list(culverts or [])
         # v3.11.0: domain edges written as closed walls ("N", "S", "E", "W") instead of free

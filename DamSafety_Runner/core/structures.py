@@ -11,7 +11,7 @@ end:
 * ANUGA: a bridge or notch is cut into the DEM the same way; a culvert stays
   in the DEM and is modelled with ANUGA's culvert operators (Boyd box or
   pipe: inlet control, outlet control, losses), which do limit the flow.
-* Boann's ACC engine (Runner 3.133.0, Boann 10.4.0 culverts): a bridge or notch
+* Boann's ACC engine (Runner 3.133.0, Boann 10.6.0 culverts): a bridge or notch
   is cut the same way; a culvert stays in the DEM and becomes a culvert link in
   the deck's culvert file (HDS-5 inlet and outlet control between a patch of
   cells at each end). A culvert the link cannot be placed for (ends too close
@@ -115,7 +115,7 @@ def structure_edits(structures, cell, models):
     return out
 
 
-# --- 3.133.0: culvert links for Boann's ACC engine (Boann 10.4.0 'culvertfile') --------------
+# --- 3.133.0: culvert links for Boann's ACC engine (Boann 10.6.0 'culvertfile') --------------
 BOANN_LINKS_ENV = "NDBREACH_BOANN_CULVERT_LINKS"
 
 
