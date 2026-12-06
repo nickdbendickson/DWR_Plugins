@@ -339,6 +339,13 @@ DEM cells.
 - **Channel sinuosity** (off; `nitsinuosity 1`): n x sinuosity^1.5 in channel cells. Off by default
   because on Lake Delhi it raised the surveyed marks by 0.45 ft (the fine pixels already hold the
   meander).
+- **Face options** (off; Boann 10.5.0, from Segais's clean-room NIT): `nittheta T` blends the
+  upstream face's old discharge into each inner face's update, theta = 1 - (dt/dx) min(|q|/h,
+  sqrt(g h)) held at or above T (Segais uses 0.7); `nitslopegate LO HI` weights the slope rule's
+  drop by the two cells' mean-bed slope, 0 at or below LO and 1 at or above HI (Segais uses
+  0.002 0.005), so gentle faces fall back toward `subedge`. Off is bit-identical to 10.3.0. In
+  Segais the pair improved 8 of 9 Soukup / Absaraka CSI cells against FV1; whether Boann turns
+  them on by default waits on the Lake Delhi gate.
 - **Time step** `alpha dx / max(sqrt(g h) + |u|)`, alpha = min(cfl, 0.7), also held by each wet
   face's storage; the step's inflow counts as available water, so a breach cell's depth does not
   depend on cfl. Not for in-terrain breaches (`breachfile` is refused).
