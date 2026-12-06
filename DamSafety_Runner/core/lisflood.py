@@ -626,8 +626,8 @@ def choose_auto(lisflood_exe="", cell_m=None):
             return GPU_SUBLI_EXE, ("Recommended (auto): Boann on this Mac's GPU." + subli_why +
                                    " (as close to the fine run as plain ACC on the fine cells, "
                                    "many times faster)")
-        return GPU_EXE, ("Recommended (auto): Boann ACC on this Mac's GPU, the same scheme as "
-                         "LISFLOOD-FP 8.3 and many times faster here")
+        return GPU_EXE, ("Recommended (auto): Boann ACC on this Mac's GPU, a local-inertial "
+                         "scheme like LISFLOOD-FP's and many times faster here")
     if lisflood_exe and os.path.isfile(str(lisflood_exe)):
         return str(lisflood_exe), ("Recommended (auto): LISFLOOD-FP (installed here; no Apple "
                                    "GPU: {})".format(why))
