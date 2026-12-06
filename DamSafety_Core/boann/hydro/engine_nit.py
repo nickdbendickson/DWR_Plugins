@@ -50,6 +50,7 @@ from . import nit_backend as nb
 from . import backends as be
 from . import bc9
 from . import culvert as cv
+from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
@@ -587,6 +588,37 @@ def _run(d, bk, progress, cancel, say):
     t = 0.0
     mean_dt = d.dt_max
     last_prog = time.time()
+    ck = restart.for_run(d.boann_par_path, root, "nit", (nyc, nxc), m.real) \
+        if getattr(d, "boann_par_path", None) else None
+    if ck is not None and ck.resume_path:
+        t, saved, rs, logs, tstate = ck.load()
+        restart.restore_arrays(a, saved)
+        snap_k, next_snap, next_mass, mean_dt, vol0 = (rs[k] for k in (
+            "snap_k", "next_snap", "next_mass", "mean_dt", "vol0"))
+        tot.update(rs["tot"])
+        st.update(rs["st"])
+        last.update(rs["last"])
+        mass_f.seek(0)
+        mass_f.truncate()
+        mass_f.write(logs.get("mass", ""))
+        if dis_f:
+            dis_f.seek(0)
+            dis_f.truncate()
+            dis_f.write(logs.get("discharge", ""))
+        if trk is not None and tstate:
+            trk.restore(tstate)
+        say("resumed from {} at t = {:.1f} s".format(ck.resume_path, t))
+
+    def checkpoint(tt):
+        mass_f.flush()
+        logs = {"mass": open(root + ".mass", encoding="utf-8").read()}
+        if dis_f:
+            dis_f.flush()
+            logs["discharge"] = open(root + ".discharge", encoding="utf-8").read()
+        ck.save(tt, a, {"snap_k": snap_k, "next_snap": next_snap, "next_mass": next_mass,
+                        "mean_dt": mean_dt, "vol0": vol0, "tot": tot, "st": st, "last": last},
+                logs=logs, tracker=trk)
+
     try:
         while t < sim - 1e-9:
             if cancel and cancel():
@@ -631,6 +663,8 @@ def _run(d, bk, progress, cancel, say):
                     next_mass += massint
             if trk is not None and trk.due(t):
                 track(t)
+            if ck is not None and ck.interval > 0 and ck.due(t) and t < sim - 1e-9:
+                checkpoint(t)
             now = time.time()
             if progress and now - last_prog > 2.0:
                 progress(t, sim)
