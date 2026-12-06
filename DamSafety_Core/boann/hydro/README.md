@@ -195,7 +195,7 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
   against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
   the same at cfl 0.5 and 0.7).
 
-## Culverts (`culvertfile`; ACC Boann 10.4.0, NIT and FV1 10.5.0)
+## Culverts (`culvertfile`; ACC Boann 10.4.0, NIT and FV1 10.7.0)
 
 A culvert is a link that moves water from one patch of cells to another; the embankment it runs
 under stays in the DEM, so water that tops the embankment flows over it in 2-D as before.
@@ -232,7 +232,7 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
 - **Not yet.** GPU runs (Metal/OpenCL compile the same source but are not yet run against the
   CPU build), FV2, DG2 and sub-grid FV (they stop with a message on a culvert deck), bridges,
   blockage, momentum at the outlet.
-- **NIT and FV1 (Boann 10.5.0).** The same culvert file, keys, tables and limits.
+- **NIT and FV1 (Boann 10.7.0).** The same culvert file, keys, tables and limits.
   - *NIT* places each culvert on its coarse cells: patches and level cells on the coarse grid (a
     coarse cell qualifies when its lowest pixel is below the soffit), the fill height read on the
     deck's own DEM. A culvert whose two ends fall in one coarse cell joins that cell to itself and
@@ -251,7 +251,7 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
     11.058 m, NIT 4 m r = 2 11.32 / 11.058, FV1 4 m 11.28 / 11.053, ACC 2 m 11.27 / 11.058
     (an independent 2-D model's culvert, 4 m cells: 11.23 / 11.060; see docs/CHANGELOG.md). NIT on the flat 0.008-n channel rings (as ACC does at theta 1; NIT
     has no theta), so its pool there is 8-14 cm above HDS-5: use the valley numbers for NIT.
-    Every output of decks without culverts is byte-identical to 10.4.0 on NIT (float64 and
+    Every output of decks without culverts is byte-identical to the base on NIT (float64 and
     float32), FV1, FV2 and DG2.
 - **Checked** (`DamSafety_Runner/tests/test_boann_culvert.py`): table vs direct solve; reader
   errors; a closed box split by a wall levels both sides with exact mass and stays still at rest

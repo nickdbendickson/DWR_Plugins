@@ -53,7 +53,7 @@ from . import culvert as cv
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "1.1.0"   # 1.1.0 (Boann 10.5.0): culverts (culvertfile)
+VERSION = "1.1.0"   # 1.1.0 (Boann 10.7.0): culverts (culvertfile)
 DEFAULT_R = 4
 MAX_R = 16
 BATCH_STEPS = 256
