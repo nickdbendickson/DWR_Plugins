@@ -20,9 +20,9 @@ from nd_breach_runner.tests.registry import Skip, test
 
 
 def _crlf_spec(d):
-    """FLOOD_SPEC with its three sources copied into d with CRLF line ends."""
+    """FV_SPEC with its three sources copied into d with CRLF line ends."""
     paths = []
-    for p in (mfb.FLOOD_SPEC.kernel_source, mfb.FLOOD_SPEC.shim, mfb.FLOOD_SPEC.cpu_source):
+    for p in (mfb.FV_SPEC.kernel_source, mfb.FV_SPEC.shim, mfb.FV_SPEC.cpu_source):
         with open(p, "rb") as f:
             data = f.read()
         assert b"\r\n" not in data, "{} is not LF in this checkout".format(p)
@@ -30,14 +30,14 @@ def _crlf_spec(d):
         with open(q, "wb") as f:
             f.write(data.replace(b"\n", b"\r\n"))
         paths.append(q)
-    spec = copy.copy(mfb.FLOOD_SPEC)
+    spec = copy.copy(mfb.FV_SPEC)
     spec.kernel_source, spec.shim, spec.cpu_source = paths
     return spec
 
 
 @test
 def boann_source_hash_ignores_line_ends():
-    spec = mfb.FLOOD_SPEC
+    spec = mfb.FV_SPEC
     # the pre-6.8.1 hash of the LF files, computed the old way: unchanged
     h = hashlib.sha256()
     for p in (spec.kernel_source, spec.shim, spec.cpu_source):
@@ -96,15 +96,16 @@ def boann_prebuilt_counts_without_a_compiler():
         os.environ["DAMSAFETY_MF_OPENMP"] = "0"
         plat = os.path.join(d, mfb.platform_tag())
         os.makedirs(plat)
-        for spec in (mfb.FLOOD_SPEC, mt_fill.SPEC):
+        from DamSafety_Core.boann.hydro import acc9_backend as a9b
+        for spec in (mfb.FV_SPEC, a9b.ACC9_SPEC, mt_fill.SPEC):
             shutil.copy(mfb.build_cpu_library(spec), plat)
         empty = tempfile.mkdtemp(prefix="boann_noprebuilt_", dir=d)
         with _NoCompiler(empty):
-            assert not mfb.cpu_available(mfb.FLOOD_SPEC)
+            assert not mfb.cpu_available(mfb.FV_SPEC)
             assert not bg.available()[0]
         with _NoCompiler(d):
-            assert mfb.cpu_available(mfb.FLOOD_SPEC)
-            assert not mfb.cpu_available(mfb.FV_SPEC)      # none shipped for FV1 here
+            assert mfb.cpu_available(mfb.FV_SPEC)
+            assert not mfb.cpu_available(mfb.FV2_SPEC)     # none shipped for FV2 here
             ok, why = bg.available()
             assert ok and "shipped" in why, why
             bench.SIZES["tiny"] = dict(ny=40, nx=60, dx=10.0, peak_cms=50.0, sim_s=600.0)

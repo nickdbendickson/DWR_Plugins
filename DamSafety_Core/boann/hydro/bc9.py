@@ -516,7 +516,8 @@ class Gauge:
 
 def load_gauges(path, grid):
     """[Gauge] of a .gauge file: the gauge count, then one 'x y DIR length' line per gauge, x and
-    y in metres from the grid's lower-left corner. E/W sections run south from (x, y), N/S
+    y in the grid's map coordinates (Boann 9.0.0; the same as metres from the lower-left corner on
+    a Runner deck, whose corner is at 0, 0). E/W sections run south from (x, y), N/S
     sections run east; a section covers ceil(length/dx) cells (at least 1) from the cell holding
     (x, y), clipped at the grid's far edge. Every section cell is measured on its west face (E/W)
     or north face (N/S), with the sign of the direction: E = +qx[j, c], W = -qx[j, c],
@@ -548,9 +549,12 @@ def load_gauges(path, grid):
             raise DeckError("{}: gauge direction '{}' is not N, S, E or W".format(where, p[2]))
         if not length >= 0.0:
             raise DeckError("{}: negative gauge length".format(where))
-        # x, y from the lower-left corner (spec): j counts down from the top row
-        j0 = int(math.floor((grid.ny * grid.dx - y) / grid.dx))
-        i0 = int(math.floor(x / grid.dx))
+        # x, y in the grid's map coordinates, as every other deck coordinate (.bci points, the
+        # breach). Boann 9.0.0: the spec said "from the grid's lower-left corner"; the Runner
+        # writes its decks with the corner at (0, 0), where the two are the same, and the
+        # shock-capturing solvers always read map coordinates, so this keeps one rule.
+        j0 = int(math.floor((grid.ytop - y) / grid.dx))
+        i0 = int(math.floor((x - grid.xll) / grid.dx))
         if not grid.inside(j0, i0):
             raise DeckError("{}: gauge ({}, {}) is off the grid".format(where, x, y))
         # spec gap, chose at least one cell: a zero-length section still measures its own
