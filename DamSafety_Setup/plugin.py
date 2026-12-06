@@ -245,9 +245,8 @@ UNITS_TIP = ("What the tool windows show and accept. SI shows metres, hectares, 
 RUNNER_PLUGINS = ("DamSafety_Runner", "nd_breach_runner")
 NO_RUNNER = ("DamSafety Runner is not installed \u2014 it provides the modelling tools. "
              "Install the suite with the suite installer (on a Mac, "
-             "tools/mac/install_dwr_suite_mac.sh) or Install from ZIP. It is not in the "
-             "Plugin Manager list unless Show also experimental plugins is ticked. "
-             "Then Start here\u2026 again.")
+             "tools/mac/install_dwr_suite_mac.sh), Install from ZIP, or the Plugin "
+             "Manager (DamSafety repository). Then Start here\u2026 again.")
 NEXT_LINE = "The Runner's dam wizard opens next; your folder choice carries over."
 
 
