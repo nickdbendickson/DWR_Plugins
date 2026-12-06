@@ -1,4 +1,4 @@
-"""Boann 9.3.0: the time-sampled standalone products (DamSafety_Core/boann/hydro/tracker.py) that
+"""Boann 10.3.0: the time-sampled standalone products (DamSafety_Core/boann/hydro/tracker.py) that
 `boann run` asks the acc9, FV1 / FV2 / DG2 and NIT engines for.
 
 - boann_tracker_threshold_times_exact: arrival, duration (trapezoid between samples) and

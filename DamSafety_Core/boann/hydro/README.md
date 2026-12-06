@@ -1,8 +1,7 @@
-# Boann — GPU flood engine (Metal)
+# Boann — GPU flood engine
 
-**Boann** (the Irish river goddess) is the suite's own flood engine: GPU compute kernels for the
-Apple GPU (and OpenCL), with a CPU build of the same kernels. It is not LISFLOOD-FP — reports, the
-run manifest and the classification record name it and say so.
+**Boann** (the Irish river goddess) is a 2-D flood engine: GPU compute kernels for the Apple GPU
+(Metal) and OpenCL, with a CPU build of the same kernels.
 
 Solvers (`--solver`):
 
@@ -15,21 +14,13 @@ Solvers (`--solver`):
 3. **Sub-grid** — sub-grid FV (`engine_subfv.py`) and NIT (`engine_nit.py`, the sub-grid
    local-inertial scheme; the old `subli` words run it).
 
-It reads the LISFLOOD-FP input deck the Runner already writes (`.par`, `.dem.asc`, `.bci`,
-`.bdy`, optional `.n.asc`, `.start`, `.gauge`) and writes the result files the Runner already
-reads (`.max`, `.maxVc`, `.maxDV`, `.inittm`, `.maxtm`, `.mxe`, `.mass`, `.discharge`, `-NNNN.wd`; and, only when a breach file is set, `.bed` and `.pool`), so it
-plugs into the Runner as an engine of its own.
+It reads a `.par` deck (`.par`, `.dem.asc`, `.bci`, `.bdy`, optional `.n.asc`, `.start`,
+`.gauge`, `.rain`, breach file) and writes ESRI ASCII result grids (`.max`, `.maxVc`, `.maxDV`,
+`.inittm`, `.maxtm`, `.mxe`, `-NNNN.wd`) plus `.mass`, `.discharge` and, only when a breach file is
+set, `.bed` and `.pool`.
 
-**Choosing it (Runner 3.22.0, Screening 0.21.0):** the Runner's run tools have "Flood engine"
-(LISFLOOD-FP, GPU engine, or — Runner 3.23.0 — GPU engine, shock-capturing), and the words `gpu`
-(ACC) and `shock` / `gpu-fv` (the FV scheme) work wherever a LISFLOOD-FP executable is asked for
-(also CLI `model.lisflood_exe`). Screening tool 7 has engine "GPU engine". On a Mac with a
-Metal GPU it runs there; elsewhere on the CPU build of the same kernels (needs a C++ compiler).
-`DAMSAFETY_MF_BACKEND=metal|cpu` forces one. Screening holds a copy of this folder's engine files
-(`DamSafety_Screening/core/metalflood`, checked byte for byte by its tests).
-
-Both are GPU engines, not LISFLOOD-FP: reports, the run manifest and the classification record
-name them and say so. Confirm a final hazard classification with a LISFLOOD-FP run.
+On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of the same kernels
+(a C++ compiler, or a prebuilt library). `DAMSAFETY_MF_BACKEND=metal|opencl|cpu` forces one.
 
 ## Files
 
@@ -41,9 +32,10 @@ name them and say so. Confirm a final hazard classification with a LISFLOOD-FP r
 | `backends.py` | `MetalBackend` / `CpuBackend`, parameterised by a `Spec`: one Metal/`ctypes` and one C++ build path. |
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
+| `tomldeck.py` | The TOML case file: tables `[domain]`, `[time]`, `[sources]`, `[output]`, `[solver]` (see its docstring), translated to a `.par` deck and run as one. |
 | `bc9.py` | The boundary loader (edges, points, series, gauges, breach notch), written fresh from the Boann 9 spec. |
 | `cases.py` | Synthetic valley decks for the tests and the speed test. |
-| `bench.py` | The speed test (GPU, CPU build, LISFLOOD-FP if found), with `--profile`. |
+| `bench.py` | The speed test (GPU, CPU build, and another program with `--ref-exe`), with `--profile`. |
 | `cli.py`, `boann.py`, `version.py` | The standalone command line, its launcher, and Boann's own version number. |
 
 Nothing to install on a Mac: Metal compiles the kernel source at run time, and the framework is
@@ -60,6 +52,8 @@ float atomics are used, so the paravirtual GPU of a macOS virtual machine works 
 python3 boann.py run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu]
                               [--no-limiter] [--progress] [--quiet] [--stats-json stats.json]
                               [--profile]
+python3 boann.py run CASE.toml [--solver ...] [--backend ...]   # a TOML case (Boann 10.1.0)
+python3 boann.py convert CASE.toml [-o DECK.par]                # the .par a TOML case runs as
 python3 boann.py check        # the device a run would use here
 python3 boann.py solvers      # the solvers and the Runner engine words that pick each
 python3 boann.py version      # Boann's version (version.py) and each solver's
@@ -81,7 +75,7 @@ From inside a plugin (and the older ACC-only form):
 (`nd_breach_runner` is the repository's test alias for `DamSafety_Runner`; inside QGIS it is
 `DamSafety_Runner.core.metalflood`.)
 
-## Standalone products (Boann 9.2.0)
+## Standalone products (Boann 10.2.0)
 
 `boann.py run` writes these beside the engine's result grids (`outputs.py`, numpy and the standard
 library only). The engine's own files do not change.
@@ -103,7 +97,7 @@ separate polygons; every ring is simple) in the case's own coordinates, named in
 member. The NetCDF names its CRS with WKT, built in for WGS 84 / NAD83 geographic and their UTM
 zones, or taken from the `crs` key's WKT or .prj.
 
-## Time-sampled products (Boann 9.3.0)
+## Time-sampled products (Boann 10.3.0)
 
 While `boann run` writes products, the ACC, FV1 / FV2 / DG2 and NIT engines hand their state to
 `tracker.py` at the first batch end at or after every `sampleint` seconds (default 60). Sampling
@@ -275,7 +269,7 @@ kind, closed-box mass, FREE / HFIX / HVAR / inflow / rain balance, breach cell d
 - The CPU build runs on several cores with OpenMP where the compiler has it (on a Mac, the
   performance cores only by default, Runner 3.89.0; `DAMSAFETY_MF_THREADS=N` picks N, 0 = every
   core). The thread count never changes a result. It exists to run the kernels where there is no
-  Apple GPU, not to replace LISFLOOD-FP.
+  Apple GPU.
 - Shock-capturing finite-volume scheme for steep dam-break fronts.
 
 ## The shock-capturing FV scheme
@@ -289,27 +283,24 @@ forward Euler in time:
 - **HLLC** approximate Riemann flux (Toro) with Einfeldt-style wave speeds; the tangential
   momentum rides the contact (HLL would smear the shear).
 - The **Audusse bed source** `½ g (h² − h*²)` added per face so still water stays still.
-- **Surface reconstruction for thin films on slopes (FV1, Boann 8.9.0)**, Xia, Liang, Ming & Hou
-  (2017, *Water Resources Research* 53:3730), as in their HiPIMS / SynxFlow GPU code. Where a thin
-  film runs down a slope whose bed step per cell is taller than the film, plain Audusse makes every
-  face a small dam break onto a dry bed and loses the slope force, so sheet flow sits at a depth set
-  by the depth alone (Delestre et al. 2012): rain on a 2 % plane came out 28 % too shallow, on a
-  30 % slope 66 % too deep. SRM splits each bed step into the part the two cells' minmod bed slopes
-  explain and the unresolved jump; only the smooth part may raise a face depth, and only toward the
-  lower water surface, so a pond below a wet crest or a sharp embankment still sees Audusse's wall
-  and no water climbs a step. The bed term per side is `½ g (h* + h)(z_face − δz − z)`, which is
-  Audusse's term exactly when nothing is raised, so a lake at rest is untouched bit for bit. Now:
-  2 % plane +0.4 to +3 %, 30 % slope +1.6 % (output rounding 0.5 mm). Deep flow on a resolved
-  slope moves by O(bed step) toward the exact answer (a 1-D normal-depth check: Audusse +2.5 %,
-  SRM 0.0 %). At a shoreline (one side much shallower) the smooth-slope clip fades with the depth
-  ratio across the face, so still water at a sloping edge does not start a false current. The face
-  kernel stores both sides' normal momentum flux plus bed term (`fxhu`/`fxs` on x faces,
-  `fyhv`/`fys` on y faces); FV2, DG2 and sub-grid FV keep plain Audusse. **Boann 8.10.0:** the
-  raise fades out in still deep water, where it let two cells hold a surface step of up to the
-  resolved bed rise with no restoring force (a still 1.5 m pond over 4-9 cm bed pits drifted
-  1.1 cm in 3 h in float32). It is kept in full while the shallower side is within 3 face bed
-  steps of depth or either side moves at Froude >= 0.1, and is gone from 6 steps and Froude
-  0.05 (`mf_froude`); thin films and deep sheet flow keep the 8.9.0 answer.
+- **Surface reconstruction for thin films on slopes (FV1, Boann 10.0.0)**, the surface
+  reconstruction method of Xia, Liang, Ming & Hou (2017, *Water Resources Research* 53:3730,
+  section 4.2), written clean-room from the paper (`mf_srm`, `mf_srm_bed`). At each face the lower
+  water level is lifted toward the higher one by at most the part of the bed step the two cells'
+  minmod-limited bed slopes explain (eq. 24), so a sheet thinner than the bed step between two
+  cells meets its neighbour at full depth instead of dropping off a cliff (the paper's "waterfall
+  effect"). The face bed stays `max(z_L, z_R)`; the bed term of the lifted side is
+  `½ g (h + h*)(z_face − Δb − z)`, where the local face-bed lowering `Δb` cuts a genuine step (a
+  road fill, a bank) at the side's own surface and leaves a smooth slope's force alone (eqs. 32-34).
+  Project rules on top: the lift fades out in still deep water (shallower side 3-6 face bed steps
+  deep and Froude 0.1-0.05), so float32 rounding cannot random-walk a still pond over pits; below a
+  bank the bed term blends from the paper's wet-neighbour form to the wall form by the depth ratio
+  (a lake against a thin beach film meets a wall, sheet flow keeps the slope force); a flat face, a
+  lake at rest and any side the reconstruction leaves alone take the Audusse float form bit for
+  bit; a film at or below `MF_HVEL` takes no slope force. A sheet down a 2 % or 30 % plane sits at
+  Manning normal depth to 0.1 % (plain Audusse: −43 % to +159 %); a pond whose surface is below a
+  neighbour's bed still meets a wall. The face kernel stores both sides' normal momentum flux plus
+  bed term (`fxhu`/`fxs` on x faces, `fyhv`/`fys` on y faces).
 - **Implicit Manning friction (Boann 8.9.0)**, also in FV2, DG2 and sub-grid FV: the friction
   factor solves `cf² − cf = a` with `a = g n² dt |u*| / h^(4/3)`, i.e. `cf = (1 + √(1 + 4a))/2`.
   The old semi-implicit `cf = 1 + a` took the speed from the friction-free predictor, so it
@@ -343,6 +334,5 @@ same wet-window batching, same fixed-point atomic reductions.
 - The CPU build runs on several cores with OpenMP where the compiler has it (on a Mac, the
   performance cores only by default, Runner 3.89.0; `DAMSAFETY_MF_THREADS=N` picks N, 0 = every
   core). The thread count never changes a result. It exists to run the kernels where there is no
-  Apple GPU, not to replace LISFLOOD-FP.
-- FV: second-order (MUSCL) reconstruction and an SSP-RK2 step; a head-to-head of the FV scheme
-  against LISFLOOD-FP's own FV1 solver on a steep ND dam-break.
+  Apple GPU.
+- FV: a head-to-head of the FV scheme against an independent FV code on a steep dam-break.

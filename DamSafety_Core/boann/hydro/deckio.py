@@ -1,7 +1,5 @@
-"""Readers and writers of the LISFLOOD-FP input deck and result grids for the GPU engine: a copy of
-the ones in core/builtin_lisflood.py (Runner 3.20.15), so this package stands alone and the same
-files can be used by the Screening plugin and DamIT, which have no builtin_lisflood.py.
-tests/test_metalflood.py checks they still read and write as the originals do."""
+"""Readers and writers of the .par deck (with its .dem.asc / .bci / .bdy / .n / .start / .gauge
+files) and of the ESRI ASCII result grids, for every Boann solver."""
 import os
 
 import numpy as np
@@ -9,7 +7,7 @@ import numpy as np
 G = 9.80665
 ALPHA = 0.7
 DRY_M = 1e-3
-MAX_HFLOW = 10.0       # LISFLOOD-FP's MaxHflow
+MAX_HFLOW = 10.0       # face flow depth cap, m
 VEL_MIN_DEPTH_M = 0.01
 NODATA = -9999.0
 
@@ -142,7 +140,7 @@ def _write_asc_fast(path, a, header, fmt):
 
 
 def read_par(path):
-    """{keyword: value or True} from a LISFLOOD-FP .par file."""
+    """{keyword: value or True} from a .par deck file."""
     par = {}
     with open(path) as f:
         for line in f:
@@ -182,10 +180,10 @@ def read_bdy(path):
 
 
 def read_rain(path):
-    """(t_s, rate m/s) from a LISFLOOD-FP .rain file (the "rainfall" keyword): line 1 a comment,
+    """(t_s, rate m/s) from a .rain file (the "rainfall" keyword): line 1 a comment,
     then "<count> <units>" (seconds / minutes / hours / days), then <count> lines "<mm/hr> <time>",
-    as LISFLOOD-FP 8.3's LoadRain / LoadTimeSeries. One rate over the whole grid, linear between
-    the times. A negative rate (LISFLOOD-FP's old evaporation trick) is refused."""
+    (the usual time-series layout). One rate over the whole grid, linear between
+    the times. A negative rate (evaporation) is refused."""
     with open(path) as f:
         lines = [ln.strip() for ln in f]
     i = 1                                               # line 1 is a comment
@@ -230,10 +228,10 @@ def read_bci(path):
 def read_bci_levels(path):
     """The water-level (stage) lines of a .bci file, which read_bci leaves out (Boann 6.8.0):
     [(side, a, b, kind, payload)] in file order, side in N/S/E/W, (a, b) the coordinate range the
-    line covers (x for N/S, y for E/W, as LISFLOOD-FP 8.3's LoadBCs reads it), kind FREE / HFIX /
+    line covers (x for N/S, y for E/W, as the .bci format defines it), kind FREE / HFIX /
     HVAR, and payload the level (HFIX, m in the DEM's datum), the series name (HVAR) or None
     (FREE). FREE lines are listed too, so a later FREE line can take a cell back from an earlier
-    stage line (LISFLOOD-FP: the last line that covers a cell wins). A point line
+    stage line (the last line that covers a cell wins). A point line
     ("P x y HFIX" / "P x y HVAR") is returned as side "P" with (x, y) in (a, b)."""
     out = []
     with open(path) as f:
