@@ -32,7 +32,7 @@ On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of
 | `backends.py` | `MetalBackend` / `CpuBackend`, parameterised by a `Spec`: one Metal/`ctypes` and one C++ build path. |
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
-| `culvert.py`, `culvert_cases.py` | Culverts for the ACC engine: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
+| `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT and FV1 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
 | `tomldeck.py` | The TOML case file: tables `[domain]`, `[time]`, `[sources]`, `[output]`, `[solver]` (see its docstring), translated to a `.par` deck and run as one. |
 | `bc9.py` | The boundary loader (edges, points, series, gauges, breach notch), written fresh from the Boann 9 spec. |
 | `cases.py` | Synthetic valley decks for the tests and the speed test. |
@@ -195,7 +195,7 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
   against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
   the same at cfl 0.5 and 0.7).
 
-## Culverts (`culvertfile`, ACC engine, Boann 10.4.0)
+## Culverts (`culvertfile`; ACC Boann 10.4.0, NIT and FV1 10.5.0)
 
 A culvert is a link that moves water from one patch of cells to another; the embankment it runs
 under stays in the DEM, so water that tops the embankment flows over it in 2-D as before.
@@ -230,7 +230,29 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
 - **Outputs.** `<resroot>.culvert`: per mass row, each culvert's Q (m3/s, + downstream) and the
   two levels; the run log and stats carry each culvert's peak Q and levels.
 - **Not yet.** GPU runs (Metal/OpenCL compile the same source but are not yet run against the
-  CPU build), NIT and the FV family, bridges, blockage, momentum at the outlet.
+  CPU build), FV2, DG2 and sub-grid FV (they stop with a message on a culvert deck), bridges,
+  blockage, momentum at the outlet.
+- **NIT and FV1 (Boann 10.5.0).** The same culvert file, keys, tables and limits.
+  - *NIT* places each culvert on its coarse cells: patches and level cells on the coarse grid (a
+    coarse cell qualifies when its lowest pixel is below the soffit), the fill height read on the
+    deck's own DEM. A culvert whose two ends fall in one coarse cell joins that cell to itself and
+    is left out with a note. `k_begin_nit` plans each patch cell's volume (kept in `pval` and, for
+    the step, in the cell's `R_LVL` reduction slot; patch cells carry bit 2 of `ok`); the limiter
+    sees it through `src`, and `k_cont_nit` adds it with continuity, before the clamp, so nothing
+    is clipped and the link is mass-exact; `k_point_nit` books it.
+  - *FV1* adds the plan as a source rate (m3/s) in `src`, as the point inflows are; a drawing
+    cell's momentum falls with its depth (the water drawn carries its share), the outlet gets
+    mass only. Culvert entries follow the sources and level faces in `s_cell` (after a header word
+    holding the block's offset in `ser_q`), with one float each at the end of `src`; patch cells
+    seed the dry-tile skip and widen the run window.
+  - *Checked*: closed box levels both sides, exact mass on NIT (float32 rounding on FV1), still
+    at rest; flat channel (FV1, 3.3, 1 and 0.37 m cells: the opening 1 to 9.5 cells wide) within 1 mm of the HDS-5 headwater; road-fill
+    valley (2.4 x 1.8 m box, 25 m3/s): peak culvert Q / pool NIT 2 m r = 1 and r = 4 11.27 /
+    11.058 m, NIT 4 m r = 2 11.32 / 11.058, FV1 4 m 11.28 / 11.053, ACC 2 m 11.27 / 11.058
+    (an independent 2-D model's culvert, 4 m cells: 11.23 / 11.060; see docs/CHANGELOG.md). NIT on the flat 0.008-n channel rings (as ACC does at theta 1; NIT
+    has no theta), so its pool there is 8-14 cm above HDS-5: use the valley numbers for NIT.
+    Every output of decks without culverts is byte-identical to 10.4.0 on NIT (float64 and
+    float32), FV1, FV2 and DG2.
 - **Checked** (`DamSafety_Runner/tests/test_boann_culvert.py`): table vs direct solve; reader
   errors; a closed box split by a wall levels both sides with exact mass and stays still at rest
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the

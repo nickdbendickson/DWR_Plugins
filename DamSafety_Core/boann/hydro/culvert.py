@@ -483,13 +483,16 @@ class Settings:
 
 
 class Link:
-    """A culvert placed on the grid: its patches and rating tables."""
+    """A culvert placed on the grid: its patches and rating tables. crest: the fill height over
+    the higher invert (m) when the caller reads it from a finer grid than the one the patches are
+    on (NIT reads it from the deck's own DEM); None reads it from `grid`."""
 
-    def __init__(self, c, grid, z, settings):
+    def __init__(self, c, grid, z, settings, crest=None):
         self.c = c
         self.pin, self.pout, self.sin, self.sout = patches(
             c, grid, z, settings.coupling, settings.depth_for(c), settings.sense_for(c))
-        crest = crest_above(c, grid, z)
+        if crest is None:
+            crest = crest_above(c, grid, z)
         self.hwmax = max(3.0 * c.rise, crest + 2.0, 1.0)
         drop = c.inv_up - c.inv_dn
         self.dhmax_f = self.hwmax + max(drop, 0.0)
@@ -520,13 +523,14 @@ def table_lookup(tab, hw, dh, hwmax, dhmax):
     return scale * math.sqrt(max(q2, 0.0))
 
 
-def kernel_pack(links, grid, settings, src0):
+def kernel_pack(links, grid, settings, src0, zshift=0.0):
     """Sources and the culvert block for the kernels.
 
     Returns (cells, kinds, culvert_index, block): per source its cell (flat index), kind
     ('in' / 'out' patch cell, 'sense' level cell, 'state' word) and culvert; block = BLOCK reals per culvert followed
     by every table. src0 = the number of deck point sources before these (their indices in the
-    kernels' source arrays)."""
+    kernels' source arrays). zshift is taken off both inverts, for kernels that hold the bed
+    relative to a datum (FV: the lowest cell)."""
     cells, kinds, cidx = [], [], []
     heads, tables = [], []
     tab_off = BLOCK * len(links)
@@ -566,7 +570,7 @@ def kernel_pack(links, grid, settings, src0):
         off_r = tab_off
         tab_off += nh * nt
         tables += [lk.tab_f.ravel(), lk.tab_r.ravel()]
-        heads.append([lk.c.inv_up, lk.c.inv_dn, lk.hwmax, lk.dhmax_f, lk.dhmax_r, nh, nt,
+        heads.append([lk.c.inv_up - zshift, lk.c.inv_dn - zshift, lk.hwmax, lk.dhmax_f, lk.dhmax_r, nh, nt,
                       off_f, off_r, s_in0, len(lk.pin), s_out0, len(lk.pout), s_state,
                       settings.relax, settings.drawcap, settings.eqcap,
                       s_sin0, len(lk.sin), s_sout0, len(lk.sout)])
@@ -583,3 +587,43 @@ def load(path, grid, z, par):
     settings = Settings.from_par(par)
     links = [Link(c, grid, z, settings) for c in read_culverts(path)]
     return settings, links
+
+
+def load_coarse(path, fine_grid, fine_z, grid, z, par):
+    """(settings, [Link], notes) for a solver on a coarser grid than the deck's (NIT): patches on
+    `grid` (its bed `z`, e.g. each coarse cell's lowest pixel), the fill height read on the deck's
+    own grid. A culvert whose two ends fall in the same coarse cell joins that cell to itself, so it
+    is left out and named in the notes."""
+    settings = Settings.from_par(par)
+    links, notes = [], []
+    for c in read_culverts(path):
+        if grid.cell_of(*c.up) == grid.cell_of(*c.dn):
+            notes.append("culvert {}: both ends are in one {:g} m cell, so it is left out (the "
+                         "cell holds the fill and both sides of it)".format(c.name, grid.dx))
+            continue
+        links.append(Link(c, grid, z, settings, crest=crest_above(c, fine_grid, fine_z)))
+    return settings, links, notes
+
+
+def write_series(root, links, rows):
+    """<root>.culvert: time, then Q (m3/s), the inlet and the outlet level (m) per culvert."""
+    names = [lk.c.name for lk in links]
+    with open(root + ".culvert", "w", encoding="utf-8") as f:
+        f.write("Time " + " ".join("{0}_Q {0}_eta_in {0}_eta_out".format(n) for n in names) + "\n")
+        for r in rows:
+            f.write("{:.3f} ".format(r[0]) + " ".join("{:.4f}".format(v) for v in r[1:]) + "\n")
+
+
+def summary(links, states, say=None):
+    """The run stats' culverts list, from each culvert's state words (Q, eta_in, eta_out, |Q|
+    max, eta_in max, eta_out max); says one line per culvert."""
+    out = []
+    for lk, stt in zip(links, states):
+        out.append({"name": lk.c.name, "peak_q_m3s": stt[3], "peak_eta_in_m": stt[4],
+                    "peak_eta_out_m": stt[5], "inlet_cells": len(lk.pin),
+                    "outlet_cells": len(lk.pout)})
+        if say:
+            say("culvert {}: peak Q {:.3f} m3/s, peak level {:.3f} m at the inlet, {:.3f} m at "
+                "the outlet ({} + {} cells)".format(lk.c.name, stt[3], stt[4], stt[5],
+                                                    len(lk.pin), len(lk.pout)))
+    return out

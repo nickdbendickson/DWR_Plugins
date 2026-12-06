@@ -40,7 +40,7 @@ class NitParams(ctypes.Structure):
     """struct Params of kernels_nit.metal, field for field. Every real-valued constant is in the cst
     buffer (in the kernels' precision), so this struct is the same for float and double builds."""
     _fields_ = [(n, ctypes.c_uint32) for n in (
-        "nx", "ny", "r", "m", "n_p", "n_series", "rain1", "rule", "pad0", "pad1", "pad2", "pad3")]
+        "nx", "ny", "r", "m", "n_p", "n_series", "rain1", "rule", "n_culv", "cblk", "pad2", "pad3")]
 
 
 def layout(ny, nx, r, n_p, n_series, n_values, real=np.float64):
