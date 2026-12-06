@@ -1,5 +1,5 @@
 """BoannGrid culvert ratings: FHWA HDS-5 inlet- and outlet-control head-discharge hydraulics, as a
-suite-callable calculator. Today this math only runs inside the ANUGA Boyd operator and HEC-RAS;
+suite-callable calculator. Today this math only runs inside other flood models;
 the conditioner needs it to turn a reconnected road/rail crossing into a head->Q rating a flood
 engine can use as an internal boundary.
 

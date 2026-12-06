@@ -1,4 +1,4 @@
-"""Boann's command line: run a LISFLOOD-FP-style deck with any Boann solver, no QGIS needed.
+"""Boann's command line: run a .par deck with any Boann solver, no QGIS needed.
 
     boann run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu|opencl]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
@@ -220,13 +220,13 @@ def run(par_path, solver="acc", backend="auto", limiter=None, progress=False, qu
 
 def _parser():
     p = argparse.ArgumentParser(
-        prog="boann", description="Boann flood engine {} (BoannHydro): runs a LISFLOOD-FP-style "
-        "deck on the Apple GPU (Metal) or the CPU build of the same kernels. Not LISFLOOD-FP."
+        prog="boann", description="Boann flood engine {} (BoannHydro): runs a .par "
+        "deck on the Apple GPU (Metal), OpenCL or the CPU build of the same kernels."
         .format(BOANN_VERSION))
     p.add_argument("--version", action="version", version="boann " + BOANN_VERSION)
     sub = p.add_subparsers(dest="cmd")
     r = sub.add_parser("run", help="run a .par deck")
-    r.add_argument("par", help="the LISFLOOD-FP .par file (paths in it are relative to its folder)")
+    r.add_argument("par", help="the .par deck file (paths in it are relative to its folder)")
     r.add_argument("--solver", "-s", default="acc",
                    help="acc (default), fv, fv2, dg2, subfv or nit; the Runner's words "
                         "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-subfv, gpu-subli) work too; "
