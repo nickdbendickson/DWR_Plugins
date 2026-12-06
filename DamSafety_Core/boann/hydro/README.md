@@ -116,6 +116,28 @@ the largest gap. Sub-grid FV does not sample.
 Velocity is the cell's discharge over its depth (none under 1 cm); NIT's is the coarse cell's,
 spread over its fine cells, while depths are the fine grid's.
 
+## Restart files and ensembles (Boann 10.4.0)
+
+`restartint <s>` in the case makes ACC, FV1 / FV2 / DG2 and NIT write `<resroot>.restart.npz`
+every that many simulated seconds (written whole, then renamed, so a crash never leaves half a
+file). `boann run CASE --restart results/run.restart.npz` (or `restartfile` in the case) picks the
+run up there: the result files, the logs and the time-sampled products are byte for byte those of
+an uninterrupted run. The file records Boann's version, the solver, the grid and the SHA-256 of
+the case file, and is refused for anything else. Runs with a breach file do not write one.
+
+`boann ensemble CASE --vary nscale=0.8,1,1.2 --vary qscale=0.75,1,1.25 --solver fv` runs every
+combination (or the rows of `--members members.csv`), each member in `<out>/<name>/` with its own
+case file. `nscale` multiplies every Manning n (fpfric and the manningfile grid), `qscale` every
+QVAR inflow series; any other key replaces that case key. Then, with every member weighted the
+same:
+
+| File | What it holds |
+|---|---|
+| `ensemble_prob_<d>m.tif` | Share of members whose peak depth reaches d, for each `--depths` (default 0.001 0.3 0.6 m). |
+| `ensemble_peak_depth_p10 / p50 / p90 / max.tif` | Percentiles and envelope of peak depth (dry = 0). |
+| `ensemble_arrival_p10 / p50 / p90.tif` | Percentiles of arrival time in hours; a member that never wets the cell counts as never (NODATA). |
+| `ensemble.json` | The members, their settings, wall time, mass error and wet area, and every map with its SHA-256. |
+
 ## Where the time goes (Runner 3.80.0, Boann 5.2.0)
 
 `--profile` on `boann.py run` and on the speed test (or `DAMSAFETY_MF_PROFILE=1` for a run from
@@ -195,7 +217,7 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
   against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
   the same at cfl 0.5 and 0.7).
 
-## Culverts (`culvertfile`, ACC engine, Boann 10.4.0)
+## Culverts (`culvertfile`, ACC engine, Boann 10.5.0)
 
 A culvert is a link that moves water from one patch of cells to another; the embankment it runs
 under stays in the DEM, so water that tops the embankment flows over it in 2-D as before.
