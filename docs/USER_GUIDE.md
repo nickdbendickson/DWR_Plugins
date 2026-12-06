@@ -171,7 +171,7 @@ Hazard reads a format-2 pack under the same layer names as a format-1 pack, so c
 
 Shortcut: when you choose a suite data folder that holds a format-2 pack (for example ND_Dam_Suite_Pack) and the Offline pack box is **empty**, Hazard fills the box with that folder too. If a different pack is already in the box, Hazard keeps it and only logs "Suite data folder ... kept as the Data folder; the offline pack stays ...".
 
-Hazard's automatic pack search does **not** find format-2 folders yet, so existing users are not switched to a different pack without noticing. Point the box at the folder yourself. *(Pending decision: whether auto-discovery should find format-2 folders such as ND_Dam_Suite_Pack.)*
+With the Offline pack box empty, Hazard's automatic pack search uses a format-1 pack (`nd_offline_pack.sqlite` or `.zip`) first. With none, it uses a format-2 pack folder such as `ND_Dam_Suite_Pack` only when it finds exactly **one** (in the suite folder or the suite data folder). When it finds two or more it uses none and the log names them: point the box at the one you want.
 
 Because the evaluation signature now includes a format-2 pack's `manifest.json`, an updated pack counts as a new evaluation.
 
@@ -211,7 +211,7 @@ Each problem then gets one line, `ERROR: <layer>: ...`, `WARNING: <layer>: ...` 
 | Field list differences | The columns are not the ones the manifest names, for example from an older or newer builder. | Rebuild the pack with the current builder. Results may lack the attribute until then. |
 | `geometry A in the file, B in manifest.json` or `not a raster` / `not a vector layer` | The wrong kind of layer is under that name. | Rebuild or replace the layer. |
 | `CRS A in the file, B expected` | The layer is not in EPSG:4326 (or the CRS the manifest gives). | Rebuild the layer. Don't reproject it inside the pack folder. |
-| `required, and not in the pack` / `manifest.json does not list it` / `not usable (status ...)` (ERROR) | A layer Hazard can't classify without is missing. Today that is only **`NSI_structures`**. | See "Required layers" below. |
+| `required, and not in the pack` / `manifest.json does not list it` / `not usable (status ...)` (ERROR) | A layer Hazard can't classify without is missing: one of the three structure layers **`NSI_structures`**, **`USA_Structures`** and **`NDGISHUB_address_points`** (Hazard 2.28.0). | See "Required layers" below. |
 | `note: ... status '...' (not in the pack, downloaded instead)`, `partial in manifest.json`, `left out of the pack: ...` | The builder could not finish that layer, or left it out on purpose. | Nothing to do: the plugins download it. Offline only, that layer is unavailable or partial. |
 | `note: ... is not in manifest.json (not used)` | An extra GeoPackage sits in the folder. | Nothing to do; it's ignored. |
 | `note: a zipped format-... pack: ... checked once it is unpacked` | A `.zip` was chosen. | Nothing to do. |
@@ -219,9 +219,9 @@ Each problem then gets one line, `ERROR: <layer>: ...`, `WARNING: <layer>: ...` 
 The Screening preflight row says the same thing: "The layers named are missing or not what the manifest says: rebuild or update the offline pack, or pick those layers under Override inputs on the Run tab." (Screening 0.20.4; before it said "on the Inputs tab".)
 
 **Required layers**
-- Only `NSI_structures` (the structure inventory) is required today. *(Pending decision: whether more layers should be required, for example `USA_Structures` or `NDGISHUB_address_points`.)*
-- **"Offline only" ticked:** the run stops with a clear error, for example "The classification (offline only) needs layer(s) missing from the offline data pack <path>: NSI_structures (...). Rebuild or repair the pack (Update offline pack), or choose another pack." The message bar shows it as critical when you choose the pack.
-- **Online:** the run continues, logs ">>> WARNING: required layer(s) NSI_structures missing from the offline data pack - downloaded from the service instead", and downloads it. *(Pending decision: whether a missing required layer should also stop an online run.)*
+- Since Hazard 2.28.0 the three structure layers are required: `NSI_structures` (the structure inventory), `USA_Structures` (the FEMA building outlines) and `NDGISHUB_address_points` (the ND GIS Hub address points). The pack builder writes all three. Every other layer is optional: when it is missing it is downloaded, or with Offline only it is left out. (Before 2.28.0 only `NSI_structures` was required.)
+- **"Offline only" ticked:** the run stops with a clear error, for example "The classification (offline only) needs layer(s) missing from the offline data pack <path>: USA_Structures (...). Rebuild or repair the pack (Update offline pack), or choose another pack." The message bar shows it as critical when you choose the pack.
+- **Online:** the run continues, logs ">>> WARNING: required layer(s) USA_Structures missing from the offline data pack - downloaded from the service instead", and downloads it. *(Pending decision: whether a missing required layer should also stop an online run.)*
 
 ## Spillway adequacy tool (#23, #27)
 "Spillway adequacy (pass the Inflow Design Flood?)" is in the Runner's Processing tools. It needs:
