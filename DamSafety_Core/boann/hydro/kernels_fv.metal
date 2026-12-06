@@ -1,6 +1,6 @@
 // DamSafety shock-capturing flood kernels: a well-balanced, positivity-preserving finite-volume
 // solver for the 2-D shallow-water equations, one GPU thread per cell or face. It is the
-// companion of kernels.metal (the local-inertial / "acceleration" scheme): same buffers-as-numpy
+// companion of kernels_acc9.metal (the local-inertial / "acceleration" scheme): same buffers-as-numpy
 // design, same fixed-point atomic reductions, same CPU build path, but it resolves hydraulic
 // jumps and dam-break fronts instead of smoothing them.
 //
@@ -19,7 +19,7 @@
 //     velocity is cut to 0, so no water enters from outside the model); HFIX / HVAR = a water-level
 //     ghost from the outgoing Riemann invariant [Toro 2001];
 //
-// Compiled two ways, exactly like kernels.metal: by Metal at run time on a Mac, and as C++ with
+// Compiled two ways, like the other Boann kernels: by Metal at run time on a Mac, and as C++ with
 // mf_shim.h (cpu_kernels_fv.cpp) everywhere else. So: plain functions, B(i)/GID for the Metal
 // attributes, metal:: math names <cmath> also has, simd_*/atomic_* the shim maps to serial code.
 // Every kernel shares one argument list (MF_ARGS_FV) so one dispatcher serves all.
@@ -42,15 +42,15 @@ using namespace metal;
                                  // desingularisation floor, far finer than the 1 mm output "dry",
                                  // so a dam-break film's momentum is not thrown away at the front
 
-// edges in Params.free_mask (shared with kernels.metal)
+// edges in Params.free_mask (FV1, FV2 and DG2 use the same bits)
 #define MF_N 1u
 #define MF_S 2u
 #define MF_E 4u
 #define MF_W 8u
 
-// words of the state buffer (uint; the float ones are read through a float pointer). Shared with
-// kernels.metal except S_WMAX/S_WNEXT carry the max wave speed, not the max depth: the FV dt comes
-// from |u|+c, not from sqrt(g h) alone.
+// words of the state buffer (uint; the float ones are read through a float pointer). S_WMAX/S_WNEXT
+// carry the max wave speed, not the max depth: the FV dt comes from |u|+c, not from sqrt(g h)
+// alone.
 #define S_T 0          // float: time since the batch started (s)
 #define S_DT 1         // float: this step's dt (0 = the batch already reached its end time)
 #define S_WMAX 2       // uint (float bits): max wave speed now (m/s), sets the next dt
@@ -341,7 +341,7 @@ inline F3 mf_hllc(float hL, float hnL, float htL, float hR, float hnR, float htR
 }
 
 // -- water-level (stage) boundary --------------------------------------------------------
-// As kernels.metal: water-level face j (0 <= j < n_wl) is s_cell[n_src + j] = its edge position
+// Water-level face j (0 <= j < n_wl) is s_cell[n_src + j] = its edge position
 // (W: row, E: ny + row, N: 2 ny + column, S: 2 ny + nx + column) and s_series[n_src + j] = its
 // level series (relative to the bed reference). k_begin writes each face's level into
 // src[cells + position] at the step start; a position that is not a water-level face holds
