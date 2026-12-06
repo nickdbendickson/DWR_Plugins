@@ -314,6 +314,10 @@ class RunSettings:
         # 3.14.0: unmatched guesses are cut into the DEM as guessed / unverified culverts
         # (culvert_guess.guess_structures); False = listed only, as before 3.14.0
         self.culvert_burn_guesses = True
+        # 3.133.0: Boann's ACC engine models culverts as culvert links (HDS-5 inlet / outlet
+        # control, Boann 10.6.0) instead of open cuts; NDBREACH_BOANN_CULVERT_LINKS=0 cuts them
+        # as before. Bridges and notches are cut either way; other engines are unaffected.
+        self.boann_culvert_links = structmod.boann_links_setting(True)
         self.invert_tol_m = 3.0 * 0.3048  # 3.5: inventory inverts within this of the LiDAR bed are used
         self.edits = None                # conditioning.Edits (channels, ponds, notches)
         self.refine_lines = []           # polylines used as ANUGA mesh edges
@@ -578,6 +582,8 @@ class RunSettings:
                 continue                 # 3.113.0: the defaults - the report stays as before
             elif k == "write_peak_dv" and not v:
                 continue                 # off: the report stays as before (the raster is optional)
+            elif k == "boann_culvert_links" and v:
+                continue                 # 3.133.0 default: engine_key / boann_culvert_links say it
             elif k == "breach_in_terrain" and not v:
                 continue                 # off: the report stays as before (the flood is unchanged)
             elif k == "hecras_mesh_seeds" and v in ("grid", None, ""):
@@ -794,7 +800,19 @@ def engine_key(st):
         k["flood_cfl"] = float(uc) if uc is not None else lfmod.acc_default_cfl(exe)
     if lfmod.is_gpu_any(exe):
         k["boann_version"] = lfmod.boann_version()
+    if boann_links_on(st):
+        k["culvert_links"] = True        # 3.133.0: culverts are links, not cuts
     return k
+
+
+def boann_links_on(st):
+    """3.133.0: whether this run's flood engine models its culverts as Boann culvert links: the
+    Boann ACC engine, boann_culvert_links on, and at least one culvert among the structures."""
+    return (bool(getattr(st, "boann_culvert_links", True))
+            and lfmod.is_gpu(getattr(st, "lisflood_exe", None))
+            and getattr(st, "lisflood_solver", lfmod.SOLVER_ACC) == lfmod.SOLVER_ACC
+            and any(s.kind == structmod.KIND_CULVERT for s in (getattr(st, "structures", None)
+                                                                or [])))
 
 
 def run_key_parts(dam, dam_xy, st, hydro_summary, inflow_xy):
@@ -2848,6 +2866,26 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     def dem_for(model, bounds, cell):
         return model_dem(terrain_src, st.structures, model, bounds, cell, refill_paths)
 
+    def flood_dem(bnds, cell):
+        """3.133.0: (model DEM, culvert link specs) of a flood-engine pass. With Boann culvert
+        links the culverts stay uncut and go to the deck as links; one the link cannot be
+        placed for is cut as before. Otherwise every structure is cut and there are no links."""
+        if not boann_links_on(st):           # read per pass: guessed culverts join later
+            return dem_for("lisflood", bnds, cell), []
+        g = dem_for(structmod.MODEL_BOANN_LINKS, bnds, cell)
+        specs, fallback, notes = structmod.boann_culverts(st.structures, g)
+        if fallback:
+            g, _, _ = cond.Edits(notches=[s.notch(cell) for s, _nm in fallback]).apply(g)
+        for n in notes:
+            if n not in warnings:
+                warnings.append(n)
+                log(n)
+        report["boann_culvert_links"] = {
+            "links": [sp["name"] for sp in specs],
+            "cut_instead": [nm for _s, nm in fallback],
+            "invert_source": {sp["name"]: sp["invert_source"] for sp in specs}}
+        return g, specs
+
     # --- 3.10.90: inventory bridges checked against the road they carry (DWR-3034) -----
     # moved to the road's opening only on evidence (core/bridge_snap); every move is a warning
     if st.structures and any(s.kind == structmod.KIND_BRIDGE for s in st.structures):
@@ -3384,6 +3422,9 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                     "{}; the name starts with 'guess:'. Set culvert_burn_guesses "
                     "(CULVERT_BURN_GUESSES) off to list them only.".format(
                         n_guess, os.path.basename(csv_path)))
+                if boann_links_on(st):           # 3.133.0
+                    warnings[-1] += (" Boann's ACC engine models them as culvert links "
+                                     "(HDS-5), not as cuts.")
             else:
                 warnings.append(
                     "{} culvert candidate(s) where a road crosses a channel or the flow path. "
@@ -3421,7 +3462,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                             "model. Leave the duration automatic or lengthen it.".format(
                                 st.sim_time_hr, duration_s / 3600.0))
     if st.structures:
-        report["structures"] = structmod.describe(st.structures)
+        report["structures"] = structmod.describe(st.structures, boann_links_on(st))
         # v3.10.16: the structures as the run used them (inverts after the LiDAR check, matched
         # culverts added), for the HEC-RAS model builder
         report["structures_used"] = [s.to_dict() for s in st.structures]
@@ -3610,7 +3651,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         return ch
 
     def lisflood_run(tag, hyd, bnds, sim_s, prog, gauges=None, snap=None):
-        dem = dem_for("lisflood", bnds, cs)
+        dem, cv_links = flood_dem(bnds, cs)
         man = manning_for(bnds, cs)
         # A notch in the bed needs the crest up before the reservoir is staged. Off, the
         # crest is raised after the start depth, as before, so that order does not move.
@@ -3640,6 +3681,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 rate=getattr(st, "lisflood_rate", None) or lfmod.known_rate(st.lisflood_exe),
                 sgc=chans,
                 terrain_breach=tb_spec,
+                culverts=cv_links,
                 **stable_kw())
         lst = settings()
         wd = os.path.join(model_dir, "lisflood" + tag)
@@ -3820,7 +3862,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
 
     def load_lisflood(tag, hyd, bnds, sim_s):
         """Results of a finished run (resume)."""
-        dem = dem_for("lisflood", bnds, cs)
+        dem, cv_links = flood_dem(bnds, cs)
         man = manning_for(bnds, cs)
         tb_spec = None
         if _notch_this_pass(tag, tb_on):
@@ -3842,6 +3884,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                      limit_slopes=getattr(st, "lisflood_limit_slopes", True),
                                      sgc=sgc_for(dem, tag),
                                      terrain_breach=tb_spec,
+                                     culverts=cv_links,
                                      **stable_kw())
         wd = os.path.join(model_dir, "lisflood" + tag)
         env = lfmod.read_results(wd, dem, lst, hyd)
@@ -4645,7 +4688,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         # S3: raster + layer record of the DEM edits baked into the published model DEM
         try:
             _ei = {}
-            model_dem(terrain_src, st.structures, "lisflood", dem.bounds, dem.dx,
+            _em = structmod.MODEL_BOANN_LINKS if boann_links_on(st) else "lisflood"
+            model_dem(terrain_src, st.structures, _em, dem.bounds, dem.dx,
                       refill_paths, edits_out=_ei)
             _src = _ei.get("source")
             dem_edits_counts = _ei.get("counts", {}) or {}
@@ -6524,6 +6568,16 @@ def render_report(r):
     if r.get("bridge_snap"):
         from . import bridge_snap
         lines += bridge_snap.report_lines(r["bridge_snap"])
+    if r.get("boann_culvert_links"):                  # 3.133.0
+        bl = r["boann_culvert_links"]
+        lines += ["## Culverts as Boann culvert links", "",
+                  "Boann's ACC engine modelled these culverts as culvert links (HDS-5 inlet and "
+                  "outlet control between the two ends) and left the embankment uncut there: "
+                  "{}.".format(", ".join(bl.get("links") or []) or "none")]
+        if bl.get("cut_instead"):
+            lines += ["", "Cut into the DEM instead (no link could be placed): {}.".format(
+                ", ".join(bl["cut_instead"]))]
+        lines += [""]
     if r.get("culvert_matches"):
         lines += ["## Culvert matches", "",
                   "Road-crossing guesses sized from an inventory record within the match "

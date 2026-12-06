@@ -11,6 +11,11 @@ end:
 * ANUGA: a bridge or notch is cut into the DEM the same way; a culvert stays
   in the DEM and is modelled with ANUGA's culvert operators (Boyd box or
   pipe: inlet control, outlet control, losses), which do limit the flow.
+* Boann's ACC engine (Runner 3.133.0, Boann 10.6.0 culverts): a bridge or notch
+  is cut the same way; a culvert stays in the DEM and becomes a culvert link in
+  the deck's culvert file (HDS-5 inlet and outlet control between a patch of
+  cells at each end). A culvert the link cannot be placed for (ends too close
+  for the cell, no cell below its soffit) is cut as before, with a note.
 
 The report says which representation each structure got.
 """
@@ -97,13 +102,137 @@ class Structure:
         return d
 
 
+MODEL_BOANN_LINKS = "boann"    # 3.133.0: Boann's ACC engine with culvert links
+
+
 def structure_edits(structures, cell, models):
-    """Notches to cut for `models` ("lisflood" or "anuga")."""
+    """Notches to cut for `models` ("lisflood", "anuga" or MODEL_BOANN_LINKS). ANUGA and
+    Boann with culvert links leave culverts uncut (they model them as culverts)."""
     out = []
     for s in structures:
         if s.kind in (KIND_BRIDGE, KIND_NOTCH) or models == "lisflood":
             out.append(s.notch(cell))
     return out
+
+
+# --- 3.133.0: culvert links for Boann's ACC engine (Boann 10.6.0 'culvertfile') --------------
+BOANN_LINKS_ENV = "NDBREACH_BOANN_CULVERT_LINKS"
+
+
+def boann_links_setting(default=True, environ=None):
+    """Whether Boann ACC runs model culverts as links (True) or open cuts (False):
+    NDBREACH_BOANN_CULVERT_LINKS (0/1) when set, else `default`."""
+    v = (os.environ if environ is None else environ).get(BOANN_LINKS_ENV)
+    if v is None or not str(v).strip():
+        return bool(default)
+    return str(v).strip().lower() not in ("0", "no", "false", "off")
+
+
+def _link_invert(s, end, given, dem):
+    """An end's invert: the structure's own (inventory / reconcile_inverts), else the lowest
+    valid ground in the 3 x 3 cells around the end on the uncut model DEM (an end drawn on
+    the fill slope still reaches the channel beside it), else None."""
+    if given is not None:
+        return float(given), INV_GIVEN
+    r, c = dem.rc(float(end[0]), float(end[1]))
+    r, c = int(r), int(c)
+    ny, nx = dem.data.shape
+    r0, r1, c0, c1 = max(r - 1, 0), min(r + 2, ny), max(c - 1, 0), min(c + 2, nx)
+    if r0 >= r1 or c0 >= c1:
+        return None, INV_MODEL_DEM
+    win = dem.data[r0:r1, c0:c1]
+    ok = dem.valid()[r0:r1, c0:c1]
+    if not ok.any():
+        return None, INV_MODEL_DEM
+    return float(np.min(win[ok])), INV_MODEL_DEM
+
+
+def boann_culverts(structures, dem):
+    """Culvert links for Boann's ACC engine on the model DEM `dem` (bridges and notches
+    already cut, culverts NOT cut). Returns (specs, fallback, notes): specs are dicts for
+    write_boann_culvert_file (work CRS), fallback (culvert, its unique name) pairs to cut into
+    the DEM instead (the link could not be placed), notes one line per fallback.
+
+    Each link is placed exactly as the engine places it (hydro/culvert.py patches) so a
+    culvert that would stop the run is cut instead. Ends closer than two model cells are
+    moved apart symmetrically along the culvert to three cells (or min_cells, if more)."""
+    from .metalflood import bc9, culvert as cvmod
+    culverts = [s for s in structures or [] if s.kind == KIND_CULVERT]
+    if not culverts:
+        return [], [], []
+    cell = float(dem.dx)
+    grid = bc9.Grid(dem.data.shape[1], dem.data.shape[0], cell, dem.x0, dem.yll, dem.valid())
+    z = np.where(dem.valid(), dem.data, 1e9).astype(np.float64)
+    settings = cvmod.Settings()
+    specs, fallback, notes = [], [], []
+    counts = {}
+    for s in culverts:
+        counts[s.name or ""] = counts.get(s.name or "", 0) + 1
+    for k, s in enumerate(culverts):
+        # every link gets its own name (an inventory or guess layer can repeat one: 11 crossings
+        # of one road), so the report, the warnings and the engine's columns can be told apart
+        nm = s.name or "culvert"
+        if not s.name or counts[s.name] > 1:
+            nm = "{}-{}".format(nm, k + 1)
+        line = np.asarray(s.line, dtype=float)
+        if len(line) < 2:
+            fallback.append((s, nm))
+            notes.append("Culvert {}: needs a line with two ends; cut into the DEM.".format(nm))
+            continue
+        a, b = line[0].copy(), line[-1].copy()
+        L = float(np.hypot(*(b - a)))
+        need = max(3.0, float(s.min_cells or 0)) * cell
+        if 0.0 < L < 2.0 * cell:
+            u = (b - a) / L
+            ext = 0.5 * (need - L)
+            a, b = a - u * ext, b + u * ext
+        inv_up, src_up = _link_invert(s, a, s.invert_up_m, dem)
+        inv_dn, src_dn = _link_invert(s, b, s.invert_dn_m, dem)
+        if inv_up is None or inv_dn is None:
+            fallback.append((s, nm))
+            notes.append("Culvert {}: no ground at an end and no invert given; cut into the "
+                         "DEM.".format(nm))
+            continue
+        rise = float(s.height_m) if s.shape != "pipe" else float(s.width_m)
+        span = float(s.width_m)
+        spec = {"name": "".join(ch if ch.isalnum() or ch in "-_.:" else "_" for ch in nm),
+                "up": [float(a[0]), float(a[1])], "dn": [float(b[0]), float(b[1])],
+                "shape": "pipe" if s.shape == "pipe" else "box",
+                "span": span, "rise": rise, "inv_up": inv_up, "inv_dn": inv_dn,
+                "barrels": max(1, int(s.barrels)), "n": float(s.manning or 0.013),
+                "length": L if L > 0.0 else None,
+                "invert_source": [src_up, src_dn], "source": s.source}
+        try:
+            c = cvmod.Culvert(spec["name"], a[0], a[1], b[0], b[1], spec["shape"], span, rise,
+                              inv_up, inv_dn, barrels=spec["barrels"], n=spec["n"],
+                              length=spec["length"])
+            cvmod.patches(c, grid, z, settings.coupling, settings.depth_for(c),
+                          settings.sense_for(c))
+        except (cvmod.CulvertError, ValueError) as e:
+            fallback.append((s, nm))
+            notes.append("Culvert {}: no Boann culvert link ({}); cut into the DEM.".format(nm, e))
+            continue
+        specs.append(spec)
+    return specs, fallback, notes
+
+
+def write_boann_culvert_file(path, specs, x0=0.0, y0=0.0):
+    """The deck's culvert file (hydro/culvert.py read_culverts): one line per spec, the ends
+    shifted by (-x0, -y0) into the deck's local coordinates."""
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("# culvert links written by the ND Dam Breach Runner: name x_up y_up x_dn y_dn"
+                " key=value\n")
+        for sp in specs:
+            kv = ["shape={}".format(sp["shape"]), "span={:.4f}".format(sp["span"]),
+                  "rise={:.4f}".format(sp["rise"]), "inv_up={:.4f}".format(sp["inv_up"]),
+                  "inv_dn={:.4f}".format(sp["inv_dn"]), "barrels={}".format(sp["barrels"]),
+                  "n={:.4f}".format(sp["n"])]
+            if sp.get("length"):
+                kv.append("length={:.3f}".format(sp["length"]))
+            f.write("{} {:.3f} {:.3f} {:.3f} {:.3f} {}\n".format(
+                sp["name"], sp["up"][0] - x0, sp["up"][1] - y0, sp["dn"][0] - x0,
+                sp["dn"][1] - y0, " ".join(kv)))
+    return path
 
 
 # --- S7 (3.22.x): crossings still blocked after the cuts ------------------------------
@@ -619,9 +748,11 @@ def label_source(s, attrs):
     return s
 
 
-def describe(structures):
-    """One line per structure for the run report."""
+def describe(structures, boann_links=False):
+    """One line per structure for the run report. boann_links (3.133.0): the flood engine is
+    Boann's ACC with culvert links, so a culvert is a link there, not an open cut."""
     rows = []
+    cut = "Boann culvert link (HDS-5)" if boann_links else "LISFLOOD-FP open cut"
     for s in structures:
         tail = ""
         if getattr(s, "surveyed", True) is False:
@@ -630,9 +761,9 @@ def describe(structures):
                     if src.startswith("OSM") else
                     "; not surveyed (a guess, not a measured culvert)")
         if s.kind == KIND_CULVERT:
-            rows.append("{} (culvert, {} x {:.2f} x {:.2f} m {}): LISFLOOD-FP open cut; ANUGA "
+            rows.append("{} (culvert, {} x {:.2f} x {:.2f} m {}): {}; ANUGA "
                         "culvert operator{}{}".format(s.name or "?", s.barrels, s.width_m,
-                                                    s.height_m, s.shape,
+                                                    s.height_m, s.shape, cut,
                                                     "; " + s.invert_note if s.invert_note else "",
                                                     tail))
         else:
