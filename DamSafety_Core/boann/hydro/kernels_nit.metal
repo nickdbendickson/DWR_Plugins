@@ -81,6 +81,9 @@ typedef NIT_REAL nreal;
 #define C_VMAX 21
 #define C_TNEXT 22
 #define C_EPS 23
+#define C_THMIN 24        // theta blend floor (Params.theta = 1)
+#define C_GLO 25          // bed-slope gate: drop weight 0 at or below this bed slope
+#define C_GHI 26          // ... and 1 at or above this one (Params.gate = 1)
 #define C_WORDS 32
 
 // per-cell reduction slots (red), summed / maxed row by row
@@ -110,7 +113,9 @@ struct Params {
     uint n_series;
     uint rain1;           // rainfall series index + 1, 0 = no rain
     uint rule;            // face rule: 0 slope, 1 subedge
-    uint pad0, pad1, pad2, pad3;
+    uint gate;            // 1: the slope rule's drop is weighted by the bed-slope gate (10.5.0)
+    uint theta;           // 1: adaptive theta blend of the upstream face's old discharge (10.5.0)
+    uint pad2, pad3;
 };
 
 #define MF_ARGS_NIT \
@@ -143,7 +148,8 @@ struct Params {
     device nreal* mx B(26), \
     device nreal* arr B(27), \
     device nreal* ssamp B(28), \
-    constant Params& p B(29), \
+    device nreal* qo B(29), \
+    constant Params& p B(30), \
     uint2 gid GID
 
 // -- tables --------------------------------------------------------------------------------------
@@ -193,6 +199,24 @@ inline nreal nit_drop(uint rule, nreal eL, nreal eR, nreal zL, nreal zR) {
     return (d > 0) ? d : (nreal)0;
 }
 
+// bed-slope gate (10.5.0, ported from Segais's clean-room NIT): the weight of the slope rule's drop,
+// 0 at or below bed slope lo, 1 at or above hi, linear between (a step at lo when hi <= lo)
+inline nreal nit_gate(nreal s0, nreal lo, nreal hi) {
+    if (hi <= lo) return (s0 >= lo) ? (nreal)1 : (nreal)0;
+    nreal w = (s0 - lo) / (hi - lo);
+    return (w < 0) ? (nreal)0 : ((w > 1) ? (nreal)1 : w);
+}
+
+// the face's drop under the run's options: the slope rule's drop, times the gate weight of the
+// two cells' mean-bed slope when the gate is on (off: nit_drop itself, bit for bit)
+inline nreal nit_drop_p(constant Params& p, device const nreal* cst, nreal eL, nreal eR, nreal zL,
+                        nreal zR) {
+    nreal d = nit_drop(p.rule, eL, eR, zL, zR);
+    if (p.gate != 0u && d > 0)
+        d = d * nit_gate(fabs(zL - zR) / cst[C_DX], cst[C_GLO], cst[C_GHI]);
+    return d;
+}
+
 struct NitFace { nreal A, h, K; };
 
 // wet area, mean depth and conveyance depth [vO25] of a face at level ef over its sills
@@ -217,6 +241,26 @@ inline nreal nit_q(NitFace f, nreal q, nreal S, nreal n, nreal dt) {
     if (f.A <= (nreal)NIT_A_DRY) return 0;
     nreal g = (nreal)NIT_G;
     nreal num = q - g * f.h * dt * S;
+    nreal den = (nreal)1.0 + g * dt * n * n * fabs(q) * f.h / (f.K * f.K);
+    return num / den;
+}
+
+// nit_q with the adaptive theta blend (10.5.0; de Almeida et al. 2012 weighting, theta after
+// Sridharan et al. 2020 as in Nithila Devi & Kuiry 2024 Eq. 7-8, ported from Segais): the old
+// discharge in the numerator is theta q + (1 - theta) qnb, qnb the old discharge of the parallel
+// face one cell upstream (by the sign of q), theta = 1 - (dt / dx) min(|q| / h, sqrt(g h)) held
+// at or above thmin. The friction keeps |q|.
+inline nreal nit_q_theta(NitFace f, nreal q, nreal qnb, nreal S, nreal n, nreal dt, nreal dx,
+                         nreal thmin) {
+    if (f.A <= (nreal)NIT_A_DRY) return 0;
+    nreal g = (nreal)NIT_G;
+    nreal c = fabs(q) / f.h;
+    nreal cg = sqrt(g * f.h);
+    if (cg < c) c = cg;
+    nreal th = (nreal)1.0 - dt / dx * c;
+    if (th < thmin) th = thmin;
+    nreal qb = th * q + ((nreal)1.0 - th) * qnb;
+    nreal num = qb - g * f.h * dt * S;
     nreal den = (nreal)1.0 + g * dt * n * n * fabs(q) * f.h / (f.K * f.K);
     return num / den;
 }
@@ -329,11 +373,17 @@ kernel void k_faces_nit(MF_ARGS_NIT) {
             if (ok[L] != 0 && ok[R] != 0) {
                 nreal eL = eta[L], eR = eta[R];
                 nreal top = (eL > eR) ? eL : eR;
-                nreal ef = top - nit_drop(p.rule, eL, eR, zb[2u * L + 1u], zb[2u * R + 1u]);
+                nreal ef = top - nit_drop_p(p, cst, eL, eR, zb[2u * L + 1u], zb[2u * R + 1u]);
                 NitFace f = nit_face(sill, r, ef, dxf, dx);
                 nreal S = (eR - eL) / dx;
                 nreal n = (nreal)0.5 * (nf[L] + nf[R]);
-                q = nit_q(f, qx[fi], S, n, dt);
+                if (p.theta != 0u) {
+                    nreal q0 = qx[fi];
+                    q = nit_q_theta(f, q0, qo[(q0 >= 0) ? fi - 1u : fi + 1u], S, n, dt, dx,
+                                    cst[C_THMIN]);
+                } else {
+                    q = nit_q(f, qx[fi], S, n, dt);
+                }
             }
         } else if (i == 0u) {
             uint c = j * nx;
@@ -357,11 +407,18 @@ kernel void k_faces_nit(MF_ARGS_NIT) {
             if (ok[L] != 0 && ok[R] != 0) {
                 nreal eL = eta[L], eR = eta[R];
                 nreal top = (eL > eR) ? eL : eR;
-                nreal ef = top - nit_drop(p.rule, eL, eR, zb[2u * L + 1u], zb[2u * R + 1u]);
+                nreal ef = top - nit_drop_p(p, cst, eL, eR, zb[2u * L + 1u], zb[2u * R + 1u]);
                 NitFace f = nit_face(sill, r, ef, dxf, dx);
                 nreal S = (eR - eL) / dx;
                 nreal n = (nreal)0.5 * (nf[L] + nf[R]);
-                q = nit_q(f, qy[fi], S, n, dt);
+                if (p.theta != 0u) {
+                    nreal q0 = qy[fi];
+                    uint xf = ny * (nx + 1u);
+                    q = nit_q_theta(f, q0, qo[xf + ((q0 >= 0) ? fi - nx : fi + nx)], S, n, dt, dx,
+                                    cst[C_THMIN]);
+                } else {
+                    q = nit_q(f, qy[fi], S, n, dt);
+                }
             }
         } else if (j == 0u) {
             uint c = i;
@@ -409,6 +466,7 @@ kernel void k_scale_nit(MF_ARGS_NIT) {
         if (i > 0u && i < nx) qx[fi] = f * ((f > 0) ? lim[j * nx + i - 1u] : lim[j * nx + i]);
         else if (i == 0u) { if (f < 0) qx[fi] = f * lim[j * nx]; }
         else { if (f > 0) qx[fi] = f * lim[j * nx + nx - 1u]; }
+        if (p.theta != 0u) qo[fi] = qx[fi];
     }
     if (i < nx) {
         uint fi = j * nx + i;
@@ -416,6 +474,7 @@ kernel void k_scale_nit(MF_ARGS_NIT) {
         if (j > 0u && j < ny) qy[fi] = f * ((f > 0) ? lim[(j - 1u) * nx + i] : lim[j * nx + i]);
         else if (j == 0u) { if (f < 0) qy[fi] = f * lim[i]; }
         else { if (f > 0) qy[fi] = f * lim[(ny - 1u) * nx + i]; }
+        if (p.theta != 0u) qo[ny * (nx + 1u) + fi] = qy[fi];
     }
 }
 
@@ -547,7 +606,7 @@ kernel void k_track_nit(MF_ARGS_NIT) {
                 uint L = hi ? c : o, R = hi ? o : c;
                 nreal eL = eta[L], eR = eta[R];
                 nreal top = (eL > eR) ? eL : eR;
-                nreal ef = top - nit_drop(p.rule, eL, eR, zb[2u * L + 1u], zb[2u * R + 1u]);
+                nreal ef = top - nit_drop_p(p, cst, eL, eR, zb[2u * L + 1u], zb[2u * R + 1u]);
                 v = nit_speed(q, nit_face(sill, r, ef, dxf, dx));
             }
         }
@@ -566,7 +625,7 @@ kernel void k_track_nit(MF_ARGS_NIT) {
         device const nreal* sill = (xa ? sx : sy) + (size_t)fi * r;
         nreal eL = ec, eR = eta[o];
         nreal top = (eL > eR) ? eL : eR;
-        nreal ef = top - nit_drop(p.rule, eL, eR, zb[2u * c + 1u], zb[2u * o + 1u]);
+        nreal ef = top - nit_drop_p(p, cst, eL, eR, zb[2u * c + 1u], zb[2u * o + 1u]);
         NitFace f = nit_face(sill, r, ef, dxf, dx);
         if (f.h > (nreal)NIT_H_DRY) {
             nreal aL = nit_area(sc, p.m, asub, top);
