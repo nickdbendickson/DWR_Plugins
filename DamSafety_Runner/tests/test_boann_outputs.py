@@ -1,4 +1,4 @@
-"""Boann 9.2.0: the standalone products (DamSafety_Core/boann/hydro/outputs.py) that `boann run`
+"""Boann 10.2.0: the standalone products (DamSafety_Core/boann/hydro/outputs.py) that `boann run`
 writes beside the engine's own result grids. None of them changes a result number.
 
 - boann_geotiff_reads_back: the tiled, deflate GeoTIFF holds the grid value for value (NaN as the

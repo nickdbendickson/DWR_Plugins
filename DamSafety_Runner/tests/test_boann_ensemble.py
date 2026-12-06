@@ -1,9 +1,10 @@
-"""Boann 9.4.0: `boann ensemble` (DamSafety_Core/boann/hydro/ensemble.py).
+"""Boann 10.4.0: `boann ensemble` (DamSafety_Core/boann/hydro/ensemble.py).
 
 - boann_ensemble_maps_the_spread: three FV1 members of the valley case (inflow x0.75, x1, x1.25)
   write probability maps between 0 and 1 that fall as the depth rises, peak-depth percentiles in
   order (P10 <= P50 <= P90 <= max), arrival P10 <= P90, and the x1 member's peak depth equals a
   plain run of the case byte for byte; ensemble.json lists the members.
+  A TOML case runs as well (its [solver] name used).
 - boann_ensemble_member_files: nscale scales fpfric and the Manning grid, qscale scales only the
   QVAR inflow series, a members CSV gives the members directly, and a bad --vary is refused."""
 import json
@@ -74,6 +75,16 @@ def boann_ensemble_maps_the_spread():
         with open(os.path.join(out, mid, "results", "run.max"), "rb") as f:
             member = f.read()
         assert plain == member, "the x1 member differs from a plain run"
+        # a TOML case runs too, with the solver from its [solver] table
+        with open(os.path.join(os.path.dirname(case), "case.toml"), "w") as f:
+            f.write('[domain]\ndem = "run.dem.asc"\nroughness_file = "run.n.asc"\n'
+                    'crs = "EPSG:26914"\n[time]\nsim_time = 600.0\n[sources]\n'
+                    'bci = "run.bci"\nbdy = "run.bdy"\n[solver]\nname = "fv"\n')
+        out2 = os.path.join(tmp, "ens_toml")
+        js2 = ensemble.run(os.path.join(os.path.dirname(case), "case.toml"),
+                           vary=["nscale=0.8,1.2"], backend="cpu", out_dir=out2, quiet=True)
+        assert js2["solver"] == "fv" and len(js2["members"]) == 2, js2
+        assert os.path.isfile(os.path.join(out2, "ensemble_peak_depth_max.tif"))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

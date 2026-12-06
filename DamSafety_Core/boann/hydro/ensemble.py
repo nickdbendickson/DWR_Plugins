@@ -1,6 +1,6 @@
 """`boann ensemble`: run one case many times with some inputs changed, and map the spread.
 
-    python3 boann.py ensemble CASE.par --vary nscale=0.8,1,1.2 --vary qscale=0.75,1,1.25 \\
+    python3 boann.py ensemble CASE.par|CASE.toml --vary nscale=0.8,1,1.2 --vary qscale=0.75,1,1.25 \\
                               [--members members.csv] [--solver fv] [--out ensemble]
 
 Each member is the case with some keys replaced: any case key (fpfric, sim_time, ...), or
@@ -156,13 +156,26 @@ def write_member(case, member, folder):
     return path
 
 
-def run(case, vary=(), members_csv=None, solver="acc", backend="auto", out_dir=None,
+def run(case, vary=(), members_csv=None, solver=None, backend=None, out_dir=None,
         depths=None, quiet=False, log=print):
     from . import cli
     say = (lambda m: None) if quiet else log
     case = os.path.abspath(case)
     base = os.path.dirname(case)
     out_dir = os.path.abspath(out_dir or os.path.join(base, "ensemble"))
+    if case.lower().endswith(".toml"):          # a TOML case: its deck, written beside the maps
+        from . import tomldeck
+        os.makedirs(out_dir, exist_ok=True)
+        par = os.path.join(out_dir, "case.par")
+        try:
+            name, t_backend, _notes = tomldeck.write_par(case, par)
+        except tomldeck.TomlError as e:
+            raise EnsembleError(str(e))
+        solver = solver or name
+        backend = backend or t_backend
+        case, base = par, out_dir
+    solver = solver or "acc"
+    backend = backend or "auto"
     members = members_from(parse_vary(vary), members_csv)
     depths = tuple(depths) if depths else (0.001, 0.3, 0.6)
     par = read_par(case)

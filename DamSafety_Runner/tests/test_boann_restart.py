@@ -1,4 +1,4 @@
-"""Boann 9.4.0: restart files (DamSafety_Core/boann/hydro/restart.py).
+"""Boann 10.4.0: restart files (DamSafety_Core/boann/hydro/restart.py).
 
 - boann_restart_resumes_bit_for_bit: for ACC, FV1, FV2, DG2 and NIT on the CPU build, a run
   that writes restart files gives the same result files as one that does not, and a run resumed
