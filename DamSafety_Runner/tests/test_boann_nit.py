@@ -184,6 +184,64 @@ def _run(par, **kw):
 
 
 @test
+def nit_face_options_kernel_equals_the_float64_reference():
+    """10.5.0: the theta blend and the bed-slope gate (ported from Segais) give the same answer in
+    the compiled kernel as in the float64 reference, step for step."""
+    _need_cpu_build()
+    en, nb, nr, _nt = _mods()
+    d = tempfile.mkdtemp(prefix="nit_opt_")
+    try:
+        deck = en.Deck(_mixed_deck(d, extra=("subgrid 4", "nittheta 0.7",
+                                             "nitslopegate 0.01 0.05")))
+        assert deck.theta_min == 0.7 and deck.slope_gate == (0.01, 0.05)
+        m = en.Model(deck, nb.make_backend("cpu"))
+        assert m.p.theta == 1 and m.p.gate == 1
+        ser = [(np.asarray(ts), np.asarray(vs) * (deck.dxf / m.t.dx if k == 0 else 1.0))
+               for k, (ts, vs) in enumerate(deck.series)]
+        ref = nr.Model(m.t, m.ok, m.ncell, series=ser, points=m.points, ekind=m.ekind,
+                       elev=m.elev, eser=np.where(m.ekind == 3, m.eser, -1),
+                       face_rule=deck.rule, cfl=deck.cfl, dt_max=deck.dt_max,
+                       theta_min=0.7, slope_gate=(0.01, 0.05))
+        ref.V, ref.eta = m.ref.V.copy(), m.ref.eta.copy()
+        ref.V0 = ref.volume()
+        t = 0.0
+        for _ in range(300):
+            out = m.batch(t, 600.0, 1)
+            ref.step(float(m.a["cst"][nb.C["DT"]]))
+            t = out["t"]
+        eta = m.a["eta"].reshape(m.nyc, m.nxc)
+        assert np.abs(eta - ref.eta).max() < 1e-10, np.abs(eta - ref.eta).max()
+        assert abs(ref.mass_error()) < 1e-8 * max(ref.vol_in, 1.0), ref.mass_error()
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def nit_face_options_are_off_by_default_and_change_the_answer_when_on():
+    _need_cpu_build()
+    d = tempfile.mkdtemp(prefix="nit_optoff_")
+    try:
+        def run(tag, *extra):
+            s = _run(_mixed_deck(os.path.join(d, tag), sim=300.0, extra=("subgrid 4",) + extra))
+            return s, _read_asc(os.path.join(d, tag, "results", "run.max"))
+        s0, h0 = run("base")
+        assert s0["theta_min"] == 0.0 and s0["slope_gate"] is None
+        _s, h_off = run("off", "nittheta 0", "nitslopegate off")
+        assert np.array_equal(h0, h_off)
+        # a gate that is 1 everywhere is the slope rule; one that is 0 everywhere is subedge
+        _s, h_one = run("one", "nitslopegate 0 0")
+        assert np.array_equal(h0, h_one)
+        _s, h_sub = run("sub", "facerule subedge")
+        _s, h_zero = run("zero", "nitslopegate 1e9 1e9")
+        assert np.array_equal(h_sub, h_zero)
+        s_t, h_t = run("theta", "nittheta 0.7")
+        assert not np.array_equal(h0, h_t) and s_t["theta_min"] == 0.7
+        assert abs(s_t["mass_error_m3"]) < 1e-9 * max(s_t["injected_m3"], 1.0), s_t
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
 def nit_engine_balances_inflow_free_hfix_hvar_and_rain():
     _need_cpu_build()
     d = tempfile.mkdtemp(prefix="nit_bal_")
