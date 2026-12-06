@@ -1,4 +1,4 @@
-"""A TOML case file for Boann (Boann 9.1.0), beside the .par deck.
+"""A TOML case file for Boann (Boann 10.1.0), beside the .par deck.
 
 The TOML case is translated into an ordinary .par deck and run by the same solver code, so a TOML
 case and the .par deck it becomes give the same result bit for bit. `boann convert CASE.toml`

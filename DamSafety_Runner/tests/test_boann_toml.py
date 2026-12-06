@@ -1,4 +1,4 @@
-"""Boann 9.1.0: the TOML case file (DamSafety_Core/boann/hydro/tomldeck.py).
+"""Boann 10.1.0: the TOML case file (DamSafety_Core/boann/hydro/tomldeck.py).
 
 - a TOML case runs bit for bit as the .par deck it describes (ACC and FV1, CPU build);
 - `boann convert` writes that .par, and `boann run CASE.toml` takes the solver from [solver];
