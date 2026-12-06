@@ -169,7 +169,7 @@ Hazard reads a format-2 pack under the same layer names as a format-1 pack, so c
 3. Read the "Status:" line. A healthy pack shows no `CHECK:` text, and nothing appears in the QGIS message bar.
 4. Tick "Offline only" if this computer has no internet.
 
-Shortcut: when you choose a suite data folder that holds a format-2 pack (for example ND_Dam_Suite_Pack) and the Offline pack box is **empty**, Hazard fills the box with that folder too. If a different pack is already in the box, Hazard keeps it and only logs "Suite data folder ... kept as the Data folder; the offline pack stays ...". *(Pending decision: PierreD has not yet confirmed that filling an empty box this way is the behaviour he wants.)*
+Shortcut: when you choose a suite data folder that holds a format-2 pack (for example ND_Dam_Suite_Pack) and the Offline pack box is **empty**, Hazard fills the box with that folder too. If a different pack is already in the box, Hazard keeps it and only logs "Suite data folder ... kept as the Data folder; the offline pack stays ...".
 
 Hazard's automatic pack search does **not** find format-2 folders yet, so existing users are not switched to a different pack without noticing. Point the box at the folder yourself. *(Pending decision: whether auto-discovery should find format-2 folders such as ND_Dam_Suite_Pack.)*
 
