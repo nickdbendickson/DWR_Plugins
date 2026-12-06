@@ -28,11 +28,12 @@ import numpy as np
 from . import acc9_backend as ab
 from . import bc9
 from . import culvert as cv
+from . import tracker
 from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "10.3.0"
+VERSION = "10.4.0"
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -461,6 +462,17 @@ def _run(d, bk, progress, cancel, say):
     if d.breach is not None and 0.0 in bed_times:
         apply_bed(0.0)
     eng.observe0()
+    trk = tracker.for_run(d.par_path, d.ny, d.nx, d.xll, d.yll, d.dx, d.z, d.valid, d.sim_time,
+                          d.saveint)
+
+    def track(t):
+        h = h_now()
+        qx, qy = eng.faces()
+        u, v = tracker.cell_velocity(qx, qy, h)
+        trk.sample(t, h, u, v, faces=(qx, qy))
+
+    if trk is not None:
+        track(0.0)
     if snaps.size and not d.depthoff:
         dio._write_asc(_wd_name(root, 0), np.where(d.valid, h_now(), NODATA), d.xll, d.yll, d.dx)
     v_start = volume()
@@ -533,6 +545,8 @@ def _run(d, bk, progress, cancel, say):
         while t >= next_mass - 1e-9 * max(1.0, next_mass):
             write_row(t, qin, qout, lastdt)
             next_mass += d.massint
+        if trk is not None and trk.due(t):
+            track(t)
         if progress:
             progress(t, d.sim_time)
     # results
@@ -600,6 +614,8 @@ def _run(d, bk, progress, cancel, say):
     if culverts_out:
         stats["culverts"] = culverts_out
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
+    if trk is not None:
+        stats.update(trk.finish(root))
     say("finished: {} steps in {:.1f} s; volume error {:.3g} m3 (clamped {:.3g} m3)".format(
         tot["steps"], stats["wall_s"], stats["mass_error_m3"], tot["clip"]))
     return stats
