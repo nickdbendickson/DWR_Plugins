@@ -124,6 +124,8 @@ export QT_QPA_PLATFORM=offscreen
 # fast-checks (needs origin/main for the "versions only go up" checks). CI fetches it with
 # --depth=1 because its checkout is shallow anyway; in a full clone --depth=1 makes the clone
 # shallow, and `git merge origin/main` then refuses ("unrelated histories"), so leave it out.
+# On a push to main, CI compares with the commit before the push (github.event.before)
+# instead, so a PR merged while the run is going cannot fail the earlier merge's run.
 git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
 CI_BASE_REF=origin/main $PY tools/ci_checks.py
 $PY tools/test_ci_checks.py

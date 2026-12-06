@@ -31,7 +31,7 @@ def grid(folder, ext, root="run"):
         return np.loadtxt(f, ndmin=2)
 
 
-def same_files(a, b, skip=(".par",)):
+def same_files(a, b, skip=(".par", "_run.json")):   # run.json: wall time, threads, paths
     names = sorted(n for n in os.listdir(a) if not n.endswith(skip))
     other = sorted(n for n in os.listdir(b) if not n.endswith(skip))
     assert names == other, (names, other)
