@@ -16,7 +16,7 @@ import numpy as np
 
 from nd_breach_runner.core.metalflood import backends as mfb
 from nd_breach_runner.core.metalflood import cli
-from nd_breach_runner.core.metalflood import engine as mfe
+from nd_breach_runner.core.metalflood import fvdeck as mfe
 from nd_breach_runner.core.metalflood import engine_fv
 from nd_breach_runner.core.metalflood.cases import level_pool_lake, read_asc, write_asc
 from nd_breach_runner.core.metalflood.deckio import NODATA
@@ -101,8 +101,9 @@ def _ridge_deck(folder, sim_s=40.0, h0=1.5):
     return z, cells, pool
 
 
-_SOLVERS = (("acc", lambda par: mfe.run_par(par, backend="cpu")),
-            ("fv1", lambda par: engine_fv.run_par(par, backend="cpu", order=1)),
+# Boann 9.0.0: the ACC engine lowers the breach through bc9.Breach (its tests are in
+# test_boann_acc9.py); the shock-capturing solvers keep TerrainBreach (fvdeck.py), tested here.
+_SOLVERS = (("fv1", lambda par: engine_fv.run_par(par, backend="cpu", order=1)),
             ("fv2", lambda par: engine_fv.run_par(par, backend="cpu", order=2)),
             ("dg2", lambda par: engine_fv.run_par(par, backend="cpu", order=3)))
 
@@ -259,7 +260,7 @@ root, dest = sys.argv[1], sys.argv[2]
 sys.path.insert(0, root)
 from nd_breach_runner.core.metalflood import cli
 from nd_breach_runner.core.metalflood.cases import level_pool_lake
-for solver in ("acc", "fv"):
+for solver in ("fv",):
     folder = os.path.join(dest, solver)
     # Boann 8.0.0 moved the ACC default CFL to 0.6; name one so main and this tree run the same deck
     par = level_pool_lake(folder, n=14, sim_s=30.0, free="", inflow_cms=0.0, h0=0.4,
@@ -276,7 +277,7 @@ print("old-ok")
         if run.returncode != 0 or "old-ok" not in run.stdout:
             raise AssertionError("origin/main run failed:\n{}\n{}".format(run.stdout, run.stderr))
         with _env(DAMSAFETY_MF_THREADS="1"):
-            for solver in ("acc", "fv"):
+            for solver in ("fv",):
                 folder = os.path.join(out, "new", solver)
                 par = level_pool_lake(folder, n=14, sim_s=30.0, free="", inflow_cms=0.0, h0=0.4,
                                       extra=["cfl 0.7"])
@@ -328,8 +329,8 @@ def boann_instant_breach_matches_a_prelowered_bed():
                     "initial_tstep 1.0\nmassint 10.0\nsaveint 35.0\nfpfric 0.04\n"
                     "startfile run.start\nacceleration\n")
         with _env(DAMSAFETY_MF_THREADS="1"):
-            st_b = mfe.run_par(os.path.join(raw, "run.par"), backend="cpu")
-            st_p = mfe.run_par(os.path.join(pre, "run.par"), backend="cpu")
+            st_b = engine_fv.run_par(os.path.join(raw, "run.par"), backend="cpu", order=1)
+            st_p = engine_fv.run_par(os.path.join(pre, "run.par"), backend="cpu")
         assert st_b["batches"] == st_p["batches"]
         for name in ("run.max", "run.maxVc", "run.maxDV", "run.inittm", "run.maxtm", "run.mxe",
                      "run.mass"):
@@ -361,7 +362,7 @@ def boann_breach_bed_at_halfway_is_the_law_and_mass_holds():
         spec = _spec(cells, formation_s=20.0, update_s=10.0, start_s=0.0)
         _write_breach(d, spec, pool)
         with _env(DAMSAFETY_MF_THREADS="1", DAMSAFETY_MF_SKIP="0"):
-            stats = mfe.run_par(os.path.join(d, "run.par"), backend="cpu")
+            stats = engine_fv.run_par(os.path.join(d, "run.par"), backend="cpu")
         deck = mfe.Deck(os.path.join(d, "run.par"))
         bed = read_asc(os.path.join(d, "results", "run.bed"))
         expect = np.array(deck.z, dtype=np.float64)
@@ -375,12 +376,12 @@ def boann_breach_bed_at_halfway_is_the_law_and_mass_holds():
         assert stats["breach"]["updates"] >= 2
         # two one-core runs, and one core against four, match
         with _env(DAMSAFETY_MF_THREADS="1"):
-            mfe.run_par(os.path.join(d, "run.par"), backend="cpu")
+            engine_fv.run_par(os.path.join(d, "run.par"), backend="cpu")
             a = _files(d)
         d2 = os.path.join(d, "b")
         shutil.copytree(d, d2, ignore=shutil.ignore_patterns("results", "b"))
         with _env(DAMSAFETY_MF_THREADS="1"):
-            mfe.run_par(os.path.join(d2, "run.par"), backend="cpu")
+            engine_fv.run_par(os.path.join(d2, "run.par"), backend="cpu")
         b = _files(d2)
         for name in a:
             if name.startswith("run."):
@@ -388,7 +389,7 @@ def boann_breach_bed_at_halfway_is_the_law_and_mass_holds():
         d3 = os.path.join(d, "omp")
         shutil.copytree(d, d3, ignore=shutil.ignore_patterns("results", "b", "omp"))
         with _env(DAMSAFETY_MF_THREADS="4"):
-            mfe.run_par(os.path.join(d3, "run.par"), backend="cpu")
+            engine_fv.run_par(os.path.join(d3, "run.par"), backend="cpu")
         c = _files(d3)
         for name in ("run.max", "run.maxVc", "run.bed", "run.mxe", "run.mass"):
             assert a[name] == c[name], name
@@ -602,9 +603,9 @@ def boann_breach_cpu_tiles_match_the_whole_window():
         shutil.copytree(d, whole, ignore=shutil.ignore_patterns("whole", "tiles", "results"))
         shutil.copytree(d, tiles, ignore=shutil.ignore_patterns("whole", "tiles", "results"))
         with _env(DAMSAFETY_MF_SKIP="0", DAMSAFETY_MF_CPU_TILES=None, DAMSAFETY_MF_THREADS="1"):
-            mfe.run_par(os.path.join(whole, "run.par"), backend="cpu")
+            engine_fv.run_par(os.path.join(whole, "run.par"), backend="cpu")
         with _env(DAMSAFETY_MF_CPU_TILES="1", DAMSAFETY_MF_THREADS="1"):
-            mfe.run_par(os.path.join(tiles, "run.par"), backend="cpu")
+            engine_fv.run_par(os.path.join(tiles, "run.par"), backend="cpu")
         a, b = _files(whole), _files(tiles)
         for name in ("run.max", "run.maxVc", "run.maxDV", "run.mxe", "run.bed", "run.mass",
                      "run.pool"):
@@ -666,7 +667,7 @@ def boann_nested_basin_pool_peak_is_near_the_routed_peak():
     try:
         ny, nx, dx = 30, 60, 10.0
         nested_basin(d, ny=ny, nx=nx, dx=dx, inflow_cms=0.0, outer_floor=300.0,
-                     outer_rim=305.0, exit_low=290.0, sim_s=800.0)
+                     outer_rim=305.0, exit_low=290.0, sim_s=1500.0)
         z = read_asc(os.path.join(d, "run.dem.asc"))
         h = np.zeros_like(z)
         h[1:-1, 6:16] = np.maximum(0.0, 325.0 - z[1:-1, 6:16])
@@ -691,7 +692,7 @@ def boann_nested_basin_pool_peak_is_near_the_routed_peak():
         mfe.TerrainBreach.catch_up = spy
         try:
             with _env(DAMSAFETY_MF_THREADS="1"):
-                mfe.run_par(os.path.join(d, "run.par"), backend="cpu")
+                engine_fv.run_par(os.path.join(d, "run.par"), backend="cpu")
         finally:
             mfe.TerrainBreach.catch_up = orig
         # time-to-empty (pool at 5% of the start) against the pool volume sampled after every

@@ -23,9 +23,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 def boann_runner_paths_are_the_core_packages():
     import DamSafety_Core.boann.grid as core_grid
     import DamSafety_Core.boann.hydro as core_hydro
-    from nd_breach_runner.core.metalflood import engine_subli
+    from nd_breach_runner.core.metalflood import engine_nit
     assert mf is core_hydro and mt is core_grid
-    assert engine_subli.__name__ == "DamSafety_Core.boann.hydro.engine_subli"
+    assert engine_nit.__name__ == "DamSafety_Core.boann.hydro.engine_nit"
     assert lf.BOANN_DIR == os.path.dirname(os.path.abspath(core_hydro.__file__))
     shim = os.path.join(REPO, "DamSafety_Runner", "core", "metalflood")
     assert sorted(set(os.listdir(shim)) - {"__pycache__"}) == ["__init__.py"]
