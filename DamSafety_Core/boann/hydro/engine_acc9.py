@@ -27,6 +27,7 @@ import numpy as np
 
 from . import acc9_backend as ab
 from . import bc9
+from . import restart
 from . import tracker
 from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
@@ -463,6 +464,29 @@ def _run(d, bk, progress, cancel, say):
     next_mass = d.massint if d.massint > 0 else math.inf
     ei = 0
     qin = qout = lastdt = 0.0
+    ck = restart.for_run(d.par_path, root, "acc9", (d.ny, d.nx), eng.real,
+                         breach=d.breach is not None)
+    if ck is not None and ck.resume_path:
+        t, saved, rs, _logs, tstate = ck.load()
+        restart.restore_arrays(bk.arrays, saved)
+        eng.win = tuple(rs["win"]) if rs["win"] is not None else None
+        next_mass, qin, qout, lastdt = rs["next_mass"], rs["qin"], rs["qout"], rs["lastdt"]
+        v_start = rs["v_start"]
+        tot.update(rs["tot"])
+        mass_rows[:] = [tuple(r) for r in rs["mass_rows"]]
+        gauge_rows[:] = [list(r) for r in rs["gauge_rows"]]
+        last_row.update(rs["last_row"])
+        mindt_int[0] = rs["mindt_int"]
+        if trk is not None and tstate:
+            trk.restore(tstate)
+        say("resumed from {} at t = {:.1f} s".format(ck.resume_path, t))
+
+    def checkpoint(t):
+        ck.save(t, bk.arrays, {
+            "win": eng.win, "next_mass": next_mass, "qin": qin, "qout": qout, "lastdt": lastdt,
+            "v_start": v_start, "tot": tot, "mass_rows": mass_rows, "gauge_rows": gauge_rows,
+            "last_row": last_row, "mindt_int": mindt_int[0]}, tracker=trk)
+
     while t < d.sim_time - 1e-9 * d.sim_time:
         if cancel is not None and cancel():
             raise Cancelled("cancelled")
@@ -504,6 +528,8 @@ def _run(d, bk, progress, cancel, say):
             next_mass += d.massint
         if trk is not None and trk.due(t):
             track(t)
+        if ck is not None and ck.interval > 0 and ck.due(t) and t < d.sim_time - 1e-9 * d.sim_time:
+            checkpoint(t)
         if progress:
             progress(t, d.sim_time)
     # results
