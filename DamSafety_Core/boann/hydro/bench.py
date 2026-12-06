@@ -1,10 +1,10 @@
 """Speed test of the GPU flood engine: one synthetic dam-break valley run on the Apple GPU,
-on the CPU build of the same kernels (one core), and through LISFLOOD-FP when one is given or
-found, with the floods compared. Prints a table and writes metalflood_bench.json.
+on the CPU build of the same kernels, and through another program given with --ref-exe (run as
+`EXE run.par` in the deck folder), with the floods compared. Prints a table and writes metalflood_bench.json.
 
     <QGIS python> -m DamSafety_Core.boann.hydro.bench [--size small|medium|large]
         [--case valley|diagonal|compact] [--solver acc|fv|fv2|dg2|subfv] [--profile]
-        [--lisflood PATH] [--threads N] [--no-cpu] [--out DIR]
+        [--ref-exe PATH] [--ref-threads N] [--no-cpu] [--out DIR]
 
 small: 300 x 500 cells (10 m), 2 h.   medium: 800 x 1400 (5 m), 2 h.   large: 1600 x 2800
 (2.5 m), 1 h (4.5 M cells; the CPU build is skipped there unless --cpu).
@@ -12,12 +12,11 @@ small: 300 x 500 cells (10 m), 2 h.   medium: 800 x 1400 (5 m), 2 h.   large: 16
 --case (Boann 5.2.0): valley, the meandering west-to-east valley (the default, as before);
 diagonal, a narrow corner-to-corner valley whose wet window is mostly dry ground; compact, a
 breach onto a flat closed plain whose window is mostly water. --solver runs another Boann
-solver on the same deck (LISFLOOD-FP is compared for acc only). --profile prints where each
+solver on the same deck (a --ref-exe program is run for acc only). --profile prints where each
 Boann run's time went (cli.profile_lines: GPU time per step and per kernel, Python's encoding
 time, the wet share of the window) and writes it into the JSON; it changes no result. For a real
 deck (Lake Delhi), use `boann.py run DECK.par --profile --stats-json stats.json` instead."""
 import argparse
-import glob
 import json
 import os
 import platform
@@ -67,18 +66,6 @@ def _deck(folder, size, case="valley"):
                 sim_s=s["sim_s"], extra=extra)
 
 
-def _find_lisflood():
-    pats = [os.path.expanduser("~/Library/Application Support/QGIS/QGIS3/profiles/*/python/"
-                               "plugins/*/bin/macos-arm64/lisflood"),
-            os.path.expanduser("~/.local/share/QGIS/QGIS3/profiles/*/python/plugins/*/bin/"
-                               "linux-x64/lisflood")]
-    for p in pats:
-        for f in sorted(glob.glob(p)):
-            if os.access(f, os.X_OK):
-                return f
-    return None
-
-
 def _read(path):
     with open(path) as f:
         for _ in range(6):
@@ -113,8 +100,10 @@ def main(argv=None):
     ap.add_argument("--solver", default="acc", help="acc (default), fv, fv2, dg2 or subfv")
     ap.add_argument("--profile", action="store_true",
                     help="print and save where each Boann run's time went (no result changes)")
-    ap.add_argument("--lisflood", default=None, help="a LISFLOOD-FP executable to compare with")
-    ap.add_argument("--threads", type=int, default=0, help="LISFLOOD-FP threads (0 = all)")
+    ap.add_argument("--ref-exe", default=None,
+                    help="another program that reads the same .par deck, to time and compare with")
+    ap.add_argument("--ref-threads", type=int, default=0,
+                    help="OMP_NUM_THREADS for --ref-exe (0 = leave it unset)")
     ap.add_argument("--no-cpu", action="store_true", help="skip the one-core CPU build")
     ap.add_argument("--cpu", action="store_true", help="run the CPU build even for 'large'")
     ap.add_argument("--out", default=".")
@@ -145,24 +134,24 @@ def main(argv=None):
     # first and not the second)
     if not args.no_cpu and (args.size != "large" or args.cpu) and be.cpu_available(_spec(solver)):
         runs.append("cpu")
-    lf = args.lisflood or os.environ.get("NDBREACH_LISFLOOD") or _find_lisflood()
-    if lf and solver == "acc":
-        runs.append("lisflood")
+    ref_exe = args.ref_exe
+    if ref_exe and solver == "acc":
+        runs.append("ref")
     try:
         for name in runs:
             d = os.path.join(work, name)
             par = _deck(d, args.size, args.case)
             print("running {} ...".format(name), flush=True)
             t0 = time.time()
-            if name == "lisflood":
+            if name == "ref":
                 env = dict(os.environ)
-                if args.threads:
-                    env["OMP_NUM_THREADS"] = str(args.threads)
-                argv = [lf, "run.par"]
-                r = subprocess.run(argv, cwd=d, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args -- local speed test: fixed argv list, no shell, the user's own LISFLOOD-FP
+                if args.ref_threads:
+                    env["OMP_NUM_THREADS"] = str(args.ref_threads)
+                argv = [ref_exe, "run.par"]
+                r = subprocess.run(argv, cwd=d, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args -- local speed test: fixed argv list, no shell, the user's own program
                 wall = time.time() - t0
-                info["runs"][name] = {"wall_s": round(wall, 2), "exe": lf,
-                                      "threads": args.threads or os.cpu_count(),
+                info["runs"][name] = {"wall_s": round(wall, 2), "exe": ref_exe,
+                                      "threads": args.ref_threads or os.cpu_count(),
                                       "exit": r.returncode}
             else:
                 st = cli.run(par, solver=solver, backend=name, quiet=True, profile=args.profile)
@@ -177,7 +166,7 @@ def main(argv=None):
                         for line in cli.profile_lines(st):
                             print("  " + line)
             print("  {}: {:.1f} s".format(name, wall), flush=True)
-        ref = "lisflood" if "lisflood" in runs else ("cpu" if "cpu" in runs else None)
+        ref = "ref" if "ref" in runs else ("cpu" if "cpu" in runs else None)
         for name in runs:
             if ref and name != ref:
                 info["runs"][name]["vs_" + ref] = _compare(os.path.join(work, ref),
@@ -186,10 +175,10 @@ def main(argv=None):
         shutil.rmtree(work, True)
 
     print("\n{:<10} {:>10} {:>9}   {}".format("engine", "wall (s)", "speed-up", "notes"))
-    base = info["runs"].get("cpu") or info["runs"].get("lisflood")
+    base = info["runs"].get("cpu") or info["runs"].get("ref")
     for name, r in info["runs"].items():
         sp = base["wall_s"] / r["wall_s"] if base and r["wall_s"] > 0 else float("nan")
-        note = r.get("device") or "LISFLOOD-FP, {} threads".format(r.get("threads"))
+        note = r.get("device") or "{}, {} threads".format(os.path.basename(r.get("exe", "")), r.get("threads"))
         print("{:<10} {:>10.1f} {:>8.1f}x   {}".format(name, r["wall_s"], sp, note))
         for k, v in sorted(r.items()):
             if k.startswith("vs_"):

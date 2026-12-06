@@ -1,8 +1,7 @@
-# Boann — GPU flood engine (Metal)
+# Boann — GPU flood engine
 
-**Boann** (the Irish river goddess) is the suite's own flood engine: GPU compute kernels for the
-Apple GPU (and OpenCL), with a CPU build of the same kernels. It is not LISFLOOD-FP — reports, the
-run manifest and the classification record name it and say so.
+**Boann** (the Irish river goddess) is a 2-D flood engine: GPU compute kernels for the Apple GPU
+(Metal) and OpenCL, with a CPU build of the same kernels.
 
 Solvers (`--solver`):
 
@@ -15,21 +14,13 @@ Solvers (`--solver`):
 3. **Sub-grid** — sub-grid FV (`engine_subfv.py`) and NIT (`engine_nit.py`, the sub-grid
    local-inertial scheme; the old `subli` words run it).
 
-It reads the LISFLOOD-FP input deck the Runner already writes (`.par`, `.dem.asc`, `.bci`,
-`.bdy`, optional `.n.asc`, `.start`, `.gauge`) and writes the result files the Runner already
-reads (`.max`, `.maxVc`, `.maxDV`, `.inittm`, `.maxtm`, `.mxe`, `.mass`, `.discharge`, `-NNNN.wd`; and, only when a breach file is set, `.bed` and `.pool`), so it
-plugs into the Runner as an engine of its own.
+It reads a `.par` deck (`.par`, `.dem.asc`, `.bci`, `.bdy`, optional `.n.asc`, `.start`,
+`.gauge`, `.rain`, breach file) and writes ESRI ASCII result grids (`.max`, `.maxVc`, `.maxDV`,
+`.inittm`, `.maxtm`, `.mxe`, `-NNNN.wd`) plus `.mass`, `.discharge` and, only when a breach file is
+set, `.bed` and `.pool`.
 
-**Choosing it (Runner 3.22.0, Screening 0.21.0):** the Runner's run tools have "Flood engine"
-(LISFLOOD-FP, GPU engine, or — Runner 3.23.0 — GPU engine, shock-capturing), and the words `gpu`
-(ACC) and `shock` / `gpu-fv` (the FV scheme) work wherever a LISFLOOD-FP executable is asked for
-(also CLI `model.lisflood_exe`). Screening tool 7 has engine "GPU engine". On a Mac with a
-Metal GPU it runs there; elsewhere on the CPU build of the same kernels (needs a C++ compiler).
-`DAMSAFETY_MF_BACKEND=metal|cpu` forces one. Screening holds a copy of this folder's engine files
-(`DamSafety_Screening/core/metalflood`, checked byte for byte by its tests).
-
-Both are GPU engines, not LISFLOOD-FP: reports, the run manifest and the classification record
-name them and say so. Confirm a final hazard classification with a LISFLOOD-FP run.
+On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of the same kernels
+(a C++ compiler, or a prebuilt library). `DAMSAFETY_MF_BACKEND=metal|opencl|cpu` forces one.
 
 ## Files
 
@@ -44,7 +35,7 @@ name them and say so. Confirm a final hazard classification with a LISFLOOD-FP r
 | `culvert.py`, `culvert_cases.py` | Culverts for the ACC engine: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
 | `bc9.py` | The boundary loader (edges, points, series, gauges, breach notch), written fresh from the Boann 9 spec. |
 | `cases.py` | Synthetic valley decks for the tests and the speed test. |
-| `bench.py` | The speed test (GPU, CPU build, LISFLOOD-FP if found), with `--profile`. |
+| `bench.py` | The speed test (GPU, CPU build, and another program with `--ref-exe`), with `--profile`. |
 | `cli.py`, `boann.py`, `version.py` | The standalone command line, its launcher, and Boann's own version number. |
 
 Nothing to install on a Mac: Metal compiles the kernel source at run time, and the framework is
@@ -277,7 +268,7 @@ kind, closed-box mass, FREE / HFIX / HVAR / inflow / rain balance, breach cell d
 - The CPU build runs on several cores with OpenMP where the compiler has it (on a Mac, the
   performance cores only by default, Runner 3.89.0; `DAMSAFETY_MF_THREADS=N` picks N, 0 = every
   core). The thread count never changes a result. It exists to run the kernels where there is no
-  Apple GPU, not to replace LISFLOOD-FP.
+  Apple GPU.
 - Shock-capturing finite-volume scheme for steep dam-break fronts.
 
 ## The shock-capturing FV scheme
@@ -342,6 +333,5 @@ same wet-window batching, same fixed-point atomic reductions.
 - The CPU build runs on several cores with OpenMP where the compiler has it (on a Mac, the
   performance cores only by default, Runner 3.89.0; `DAMSAFETY_MF_THREADS=N` picks N, 0 = every
   core). The thread count never changes a result. It exists to run the kernels where there is no
-  Apple GPU, not to replace LISFLOOD-FP.
-- FV: second-order (MUSCL) reconstruction and an SSP-RK2 step; a head-to-head of the FV scheme
-  against LISFLOOD-FP's own FV1 solver on a steep ND dam-break.
+  Apple GPU.
+- FV: a head-to-head of the FV scheme against an independent FV code on a steep dam-break.
