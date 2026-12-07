@@ -24,10 +24,10 @@ dt_s                NDBREACH_HECRAS_DT_S               3        (none)
                     the cap / fixed step, seconds (a HEC-RAS interval: 0.1-60 s, snapped down
                     to the nearest one HEC-RAS has, e.g. 2.5 -> 2SEC).
 dt_max_s            NDBREACH_HECRAS_DT_MAX_S           24       (= dt_s)
-                    3.136.0, 'cap' mode: the longest step the adaptive step may DOUBLE up to
+                    3.137.0, 'cap' mode: the longest step the adaptive step may DOUBLE up to
                     once the Courant number allows it (the breach peak has passed). The plan
                     still starts at the capped Computation Interval and the Courant control
-                    (max 1 SWE) still halves it near the breach; before 3.136.0 the step could
+                    (max 1 SWE) still halves it near the breach; before 3.137.0 the step could
                     never climb above dt_s (Max Doubling 0 at a 3 s base), so a 48 h run spent
                     all of it at 0.375-3 s. 24 = 3 s doubled 3 times. Set it equal to dt_s
                     (or 0) for the old ceiling.

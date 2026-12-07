@@ -146,6 +146,15 @@ GRID_SPREAD_WARN_MEDIAN_FT = 1.0   # the wide-shallow signature: median wet dept
 # (DWR-2801: 10 m is the record cell PierreD chose, 5 m the check; ACER TM 11 lives GROW as the
 # grid refines, so the coarse run understates them).
 GRID_REFINE_CELL_M = 10.0
+# 3.136.0 (PierreD 2026-12-07, Boann settings review): the Runner's starting model cell is 4 m
+# (was 10 m). Boann ACC on 4 m cells is the everyday run; on DWR-2801 the CSI against DSS-WISE
+# rose 0.36 -> 0.43 -> 0.57 from 20 -> 10 -> 5 m, and Soukup (DWR-2653) FV1 4 m matched the 2 m
+# reference. A saved setting or a typed cell is kept as given.
+DEFAULT_CELL_M = 4.0
+# 3.136.0: the "Final run (EAP)" preset: Boann shock-capturing FV1 on FINAL_RUN_CELL_M cells (a
+# finer cell the engineer set is kept). FV1 is the engine every outside check of Boann measured
+# (Soukup B24, Malpasset, Toce, EA suite) and gives the velocities the depth x velocity hazard uses.
+FINAL_RUN_CELL_M = 4.0
 GRID_CHECK_CELL_M = 0.0           # check run OFF by default (PierreD, 2026-11-06): on DWR-2801
 GRID_CHECK_SUGGESTED_M = 5.0      # a 5 m check of a 10.5 M-cell domain took ~14 h; set 5 to opt in
 GRID_CHECK_MAX_CELLS = 40e6        # skip the check run when its grid would be larger than this
@@ -184,6 +193,8 @@ class RunSettings:
         self.breach_method = brmod.METHOD_PIPING
         self.overrides = brmod.BreachOverrides()
         self.user_hydrograph = None
+        # the library default stays 10 m; the run tool, the window, the wizard and the command
+        # line start at DEFAULT_CELL_M (3.136.0)
         self.cell_size_m = 10.0
         self.planning_cell_m = 30.0
         self.manning_n = 0.05            # uniform fallback where there is no n raster / NLCD class (shared default, Core defaults.json); prefer a land-cover raster
@@ -302,6 +313,8 @@ class RunSettings:
         # may still grow. None of the three is in as_dict at these values.
         self.steep_fv1 = _env_off("STEEP_FV1") is False
         self.steep_fv1_cell_m = lfmod.STEEP_FV1_CELL_M
+        # 3.136.0: set by apply_final_run (the "Final run (EAP)" preset); not in as_dict when off
+        self.final_run = False
         self.seed_plan = None
         self.rail_lines = []             # rail polylines in the work CRS (gmsh embankment lines)
         self.culvert_candidates = []     # listed in culvert_candidates.csv
@@ -594,6 +607,8 @@ class RunSettings:
                 continue                 # audit P2: automatic - the report stays as before
             elif k == "steep_fv1" and not v:
                 continue                 # 3.112.0: off - the report stays as before
+            elif k == "final_run" and not v:
+                continue                 # 3.136.0: off - the report stays as before
             elif k == "steep_fv1_cell_m" and (not getattr(self, "steep_fv1", False)
                                               or v == lfmod.STEEP_FV1_CELL_M):
                 continue                 # 3.112.0: off or the default cell - as before
@@ -760,6 +775,8 @@ def key_settings(st):
     # engine, cell and seed_plan, and seed_plan stays in ITS key)
     for k in ("steep_fv1", "steep_fv1_cell_m"):
         d.pop(k, None)
+    # 3.136.0: the preset only picks the engine and the cell, which are keys of their own
+    d.pop("final_run", None)
     if not getattr(st, "crest_burn", False):
         for k in ("crest_burn", "crest_burn_dem", "crest_burn_lines"):
             d.pop(k, None)
@@ -847,6 +864,22 @@ def _env_number(name, default):
 def _env_flag(name):
     v = os.environ.get("NDBREACH_" + name) or os.environ.get(name) or ""
     return v.strip().lower() in ("1", "true", "yes", "on")
+
+
+def apply_final_run(st):
+    """3.136.0: turn RunSettings st into the "Final run (EAP)" preset: Boann FV1 (gpu-fv) on
+    FINAL_RUN_CELL_M cells, or the run's own cell when that is finer. The steep-site FV1 re-run is
+    off (the run already is FV1). The run report records final_run = True. Returns st."""
+    try:
+        cell = float(st.cell_size_m or FINAL_RUN_CELL_M)
+    except (TypeError, ValueError):
+        cell = FINAL_RUN_CELL_M
+    st.lisflood_exe = lfmod.GPU_FV_EXE
+    st.cell_size_m = min(cell, FINAL_RUN_CELL_M)
+    st.planning_cell_m = max(30.0, st.cell_size_m)
+    st.steep_fv1 = False
+    st.final_run = True
+    return st
 
 
 def _env_off(name):

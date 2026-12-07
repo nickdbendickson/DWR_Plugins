@@ -62,7 +62,7 @@ def hecras_bands_row_offsets_and_settings():
     assert e2 == 287.5 and edge == 303.75
     assert np.allclose([o[0] for o in o2], [25, 75, 137.5, 231.25])
     c = hband.settings({}, environ={})
-    assert c["on"] and c["cell_ft"] == 50.0 and c["rows"] == 2 and c["grading"] == 1.5  # 3.136.0
+    assert c["on"] and c["cell_ft"] == 50.0 and c["rows"] == 2 and c["grading"] == 1.5  # 3.137.0
     assert c["classes"] == ("structure", "road", "rail", "breakline") and c["extent"] == "wet"
     assert c["wet_pad_ft"] == 500.0
     e = hband.settings({}, environ={"NDBREACH_BAND_CELL_FT": "50", "NDBREACH_BAND_ROWS": "2",
@@ -200,7 +200,7 @@ def hecras_bands_crossing_and_close_parallel_lines_no_near_duplicates_and_8_face
     """3.10.82 (#170, DWR-2801): crossing bands and parallel lines closer than their bands
     give no duplicate or near-duplicate seeds (none closer than MIN_FRAC = 0.7 x 20 ft after
     the bands, 0.5 x after fix_faces), at most 8 faces to a cell and no face under 0.5 ft
-    (a degenerate face), at 3 rows x 20 ft (the default before 3.136.0; the densest option,
+    (a degenerate face), at 3 rows x 20 ft (the default before 3.137.0; the densest option,
     kept here as the harder case)."""
     if not _has_scipy():
         print("  (skipped: no scipy)")
@@ -366,7 +366,7 @@ def _road_case(d):
 @test
 def hecras_bands_in_build_model_and_the_off_switch():
     """build_model: a road across the wet valley gets 'Band road' BreakLine blocks (50 ft
-    near, Near Repeats 2 by default since 3.136.0) with faces on it, only in the wet area + 500 ft by default;
+    near, Near Repeats 2 by default since 3.137.0) with faces on it, only in the wet area + 500 ft by default;
     line_bands='off' gives the grid without bands; a bad grading stops the build."""
     from nd_breach_runner.core import hecras_model as hm
     from nd_breach_runner.tests import test_hecras_seeds as ts

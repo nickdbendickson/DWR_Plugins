@@ -35,7 +35,7 @@ band_classes / NDBREACH_BAND_CLASSES ('road,rail,structure,breakline'; also 'cha
 run's flow path), band_extent / NDBREACH_BAND_EXTENT ('wet' | 'all'), band_wet_pad_ft /
 NDBREACH_BAND_WET_PAD_FT (500), band_lines / NDBREACH_BAND_LINES (vector file(s) of more
 breaklines, separated by ';;', class 'breakline'). Off reproduces the points of 3.10.75.
-3.136.0: the defaults are the 2 rows x 50 ft option PierreD compared (was 3 rows x 20 ft:
+3.137.0: the defaults are the 2 rows x 50 ft option PierreD compared (was 3 rows x 20 ft:
 NDBREACH_BAND_CELL_FT=20, NDBREACH_BAND_ROWS=3), fewer cells and a longer stable step at
 the roads (Absaraka: 277,281 cells banded vs 115,105 without, 0.375 s steps at the bands).
 """

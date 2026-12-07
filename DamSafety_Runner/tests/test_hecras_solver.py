@@ -119,7 +119,7 @@ def hecras_solver_settings_defaults_env_option_and_bad_values():
 def hecras_solver_time_step_cap_fixed_and_courant():
     c = {"adaptive": True, "max_doubling": 3, "max_halving": 3}
     s = hs.settings({}, environ={})
-    # cap: a 4 s Courant step starts at 3 s and (3.136.0) may double 3 times, to 24 s
+    # cap: a 4 s Courant step starts at 3 s and (3.137.0) may double 3 times, to 24 s
     sec, lab, c2, how = hs.time_step(4.0, s, hm.comp_interval, c)
     assert (sec, lab, c2["max_doubling"], c2["adaptive"]) == (3, "3SEC", 3, True), how
     assert "capped at 3SEC" in how and "to 24 s" in how
@@ -252,7 +252,7 @@ def hecras_solver_plan_lines_default_and_env():
         ci = _lines(f[".p01"], "Computation Interval=")
         assert ci == ["Computation Interval=3SEC"], ci          # synthetic Courant step 4 s
         assert _lines(f[".p01"], "Computation Time Step Max Doubling=") == \
-            ["Computation Time Step Max Doubling=3"]                 # 3 s -> 24 s (3.136.0)
+            ["Computation Time Step Max Doubling=3"]                 # 3 s -> 24 s (3.137.0)
         # the variable time step block, Courant target 1.0 / 0.45 (SWE)
         ct = _lines(f[".p01"], "Computation Time Step")
         assert ct[0] == "Computation Time Step Use Courant=        -1", ct
