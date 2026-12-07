@@ -29,13 +29,15 @@ protected points only where bands overlapped (a town's streets, DWR-2801) that f
 could not thin.
 
 Settings (options of hecras_model.build_model, else the environment variables):
-line_bands / NDBREACH_BAND ('on' | 'off'), band_cell_ft / NDBREACH_BAND_CELL_FT (20),
-band_rows / NDBREACH_BAND_ROWS (3; 0 = off), band_grading / NDBREACH_BAND_GRADING (1.5),
+line_bands / NDBREACH_BAND ('on' | 'off'), band_cell_ft / NDBREACH_BAND_CELL_FT (50),
+band_rows / NDBREACH_BAND_ROWS (2; 0 = off), band_grading / NDBREACH_BAND_GRADING (1.5),
 band_classes / NDBREACH_BAND_CLASSES ('road,rail,structure,breakline'; also 'channel', the
 run's flow path), band_extent / NDBREACH_BAND_EXTENT ('wet' | 'all'), band_wet_pad_ft /
 NDBREACH_BAND_WET_PAD_FT (500), band_lines / NDBREACH_BAND_LINES (vector file(s) of more
 breaklines, separated by ';;', class 'breakline'). Off reproduces the points of 3.10.75.
-The 2 rows x 50 ft option PierreD compared: NDBREACH_BAND_CELL_FT=50, NDBREACH_BAND_ROWS=2.
+3.137.0: the defaults are the 2 rows x 50 ft option PierreD compared (was 3 rows x 20 ft:
+NDBREACH_BAND_CELL_FT=20, NDBREACH_BAND_ROWS=3), fewer cells and a longer stable step at
+the roads (Absaraka: 277,281 cells banded vs 115,105 without, 0.375 s steps at the bands).
 """
 import math
 import os
@@ -45,7 +47,7 @@ import numpy as np
 from . import hecras_breaklines as hb
 
 CLASSES = ("structure", "road", "rail", "breakline", "channel")   # earlier classes win
-DEFAULTS = {"line_bands": "on", "band_cell_ft": 20.0, "band_rows": 3, "band_grading": 1.5,
+DEFAULTS = {"line_bands": "on", "band_cell_ft": 50.0, "band_rows": 2, "band_grading": 1.5,
             "band_classes": "road,rail,structure,breakline", "band_extent": "wet",
             "band_wet_pad_ft": 500.0, "band_lines": None}
 ENV = (("line_bands", "NDBREACH_BAND"), ("band_cell_ft", "NDBREACH_BAND_CELL_FT"),
