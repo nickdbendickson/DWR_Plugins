@@ -125,7 +125,7 @@ struct Params {
     uint n_bface;         // bridge faces (FV1, 10.11.0; 0: none), see mf_bface. Was src_cfl,
                           // never read by this family
     uint bbase;           // their block's offset in ser_q. Was advect, never read here
-    uint n_zface;         // breakline crest faces (FV1, 10.13.0; 0: none), see mf_zface
+    uint n_zface;         // breakline crest faces (FV1, 10.14.0; 0: none), see mf_zface
     uint zbase;           // their block's offset in ser_q
 };
 

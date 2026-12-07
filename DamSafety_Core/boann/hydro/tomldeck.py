@@ -53,9 +53,9 @@ writes that .par so it can be read or kept.
     limitslopes = true           # any other key is a .par word: true writes the bare word,
     facerule = "slope"           # false leaves it out, a value writes "word value"
 
-    [mesh]                       # Boann 10.15.0: the quadtree (qtbuild.py); kind = "uniform" is the default
+    [mesh]                       # Boann 10.16.0: the quadtree (qtbuild.py); kind = "uniform" is the default
     kind = "quadtree"            # runs FV1 on the quadtree (solver fvq; name "fv" or none), or
-                                 # ACC with name "acc" (solver accq, Boann 10.16.0)
+                                 # ACC with name "acc" (solver accq, Boann 10.17.0)
     finest = 2.0                 # m: must be the DEM's cell (qt_finest, checked)
     coarsest = 16.0              # m (qt_coarsest; default 8x finest)
     tol = 0.10                   # m: relief rule (qt_tol)
@@ -357,7 +357,7 @@ def read_case(path):
         if v is not None and not isinstance(v, str):
             raise TomlError("[solver] {} must be a string".format(what))
     if kind == "quadtree":
-        # the quadtree runs FV1 (the default) or ACC (Boann 10.16.0); a named solver becomes its
+        # the quadtree runs FV1 (the default) or ACC (Boann 10.17.0); a named solver becomes its
         # quadtree form
         if name in (None, "fv", "fv1", "shock", "gpu-fv", "fvq", "quadtree", "fv1q"):
             name = "fvq"

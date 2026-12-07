@@ -304,7 +304,7 @@ def default_answers(dams_folder=""):
         # 3.19.0: sunny-day starting pool (top of dam unless changed) and the auxiliary spillway
         "start_pool": _shared_start_pool(), "start_wse_ft": None,
         "aux_crest_ft": None, "aux_length_ft": None,
-        "tier": workflow.TIER_LISFLOOD, "cell_m": 10.0,
+        "tier": workflow.TIER_LISFLOOD, "cell_m": workflow.DEFAULT_CELL_M,
     }
 
 
@@ -350,7 +350,7 @@ def build_rundam_params(a):
         p["NLCD_RASTER"] = a["nlcd_id"]
     p["MANNING"] = float(a.get("manning_n", 0.05))
     p["TIER"] = TIER_IDS.index(a.get("tier", workflow.TIER_LISFLOOD))
-    p["CELL"] = float(a.get("cell_m", 10.0))
+    p["CELL"] = float(a.get("cell_m", 4.0))
     # Boann, fast (algorithms.FLOOD_ENGINES index 1). The wizard does not ask yet; a window
     # that has an engine choice passes it as answers["engine"].
     p["FLOOD_ENGINE"] = int(a["engine"]) if a.get("engine") is not None else 1
@@ -648,7 +648,7 @@ def review_text(a, estimate=None, warnings=()):
             a["start_wse_ft"]))
     lines += ["", "Models",
               "  {}".format(TIER_LABELS.get(a.get("tier"), a.get("tier"))),
-              "  Cell size: {:g} m".format(a.get("cell_m", 10.0))]
+              "  Cell size: {:g} m".format(a.get("cell_m", 4.0))]
     if estimate:
         lines += ["", "Run time"] + ["  " + ln for ln in estimate]
     if a.get("record_notes"):
