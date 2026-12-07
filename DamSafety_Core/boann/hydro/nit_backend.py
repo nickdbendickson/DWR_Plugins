@@ -41,19 +41,27 @@ class NitParams(ctypes.Structure):
     buffer (in the kernels' precision), so this struct is the same for float and double builds."""
     _fields_ = [(n, ctypes.c_uint32) for n in (
         "nx", "ny", "r", "m", "n_p", "n_series", "rain1", "rule", "gate", "theta", "n_culv", "cblk",
-        "n_bface", "bbase")]
+        "n_bface", "bbase", "nlev", "sw")]
 
 
-def layout(ny, nx, r, n_p, n_series, n_values, real=np.float64):
+def face_words(r, nlev=0):
+    """Words per face in sx / sy: the r sills, then (11.1.0) the 2 nlev + 2 ladder words when the
+    run has conveyance ladders (nit_tables.conv_ladders)."""
+    return int(r) + (2 * int(nlev) + 2 if nlev else 0)
+
+
+def layout(ny, nx, r, n_p, n_series, n_values, real=np.float64, nlev=0):
     """[(name, dtype, count)] in the order of kernels_nit.metal's buffer indices 0..29 (Params at
     30). qo (10.5.0) holds each face's discharge at the end of the last step, x faces then y faces,
-    for the theta blend. real is the kernels' nreal: float64 for the CPU build, float32 for Metal."""
+    for the theta blend. real is the kernels' nreal: float64 for the CPU build, float32 for Metal.
+    nlev > 0 (11.1.0) widens each face in sx / sy by its conveyance ladder (face_words)."""
     cells = ny * nx
     m = r * r
     xf, yf = ny * (nx + 1), (ny + 1) * nx
     ne = 2 * (nx + ny)
     f, u = real, np.uint32
-    return [("s", f, cells * m), ("sx", f, xf * r), ("sy", f, yf * r), ("zb", f, 2 * cells),
+    sw = face_words(r, nlev)
+    return [("s", f, cells * m), ("sx", f, xf * sw), ("sy", f, yf * sw), ("zb", f, 2 * cells),
             ("nf", f, cells), ("V", f, cells), ("eta", f, cells), ("qx", f, xf), ("qy", f, yf),
             ("lim", f, cells), ("ok", np.uint8, cells), ("src", f, cells), ("ekind", u, ne),
             ("elev", f, ne), ("eser", u, ne), ("pcell", u, n_p), ("pkind", u, n_p),

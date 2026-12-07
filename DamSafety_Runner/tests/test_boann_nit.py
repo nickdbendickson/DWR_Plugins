@@ -12,7 +12,9 @@ can run in the cloud on the CPU build:
   - NIT r = 1 on a straight slope runs at the Manning normal depth;
   - the compiled kernel equals the float64 reference (nit_ref.py) step for step;
   - the multi-core CPU build equals one core bit for bit;
-  - the float32 build (what the Apple GPU runs) stays within 1 cm and CSI 0.99 of float64.
+  - the float32 build (what the Apple GPU runs) stays within 1 cm and CSI 0.99 of float64;
+  - (11.1.0) the opt-in conveyance ladders follow the sub-edge sums, the kernel equals the
+    reference with them on, and off is the old answer bit for bit.
 
 Run standalone:  python3 -m nd_breach_runner.tests.run_tests (registered through tests.registry)
 """
@@ -237,6 +239,96 @@ def nit_face_options_are_off_by_default_and_change_the_answer_when_on():
         s_t, h_t = run("theta", "nittheta 0.7")
         assert not np.array_equal(h0, h_t) and s_t["theta_min"] == 0.7
         assert abs(s_t["mass_error_m3"]) < 1e-9 * max(s_t["injected_m3"], 1.0), s_t
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def nit_conv_ladder_follows_the_subedge_sums():
+    """11.1.0: a face's conveyance ladder (nit_tables.conv_ladders) is exact at its nodes, dry
+    below its lowest sill, and between nodes within 0.5 % of the sub-edge sums, flow-weighted."""
+    _en, _nb, _nr, nt = _mods()
+    rng = np.random.default_rng(7)
+    sills = np.cumsum(rng.uniform(0.0, 0.4, (400, 16)), axis=-1) + rng.uniform(0, 5, (400, 1))
+    sills = rng.permuted(sills, axis=-1)
+    L = 24
+    lad = nt.conv_ladders(sills, L, 6.0)
+    assert lad.shape == (400, 2 * L + 2)
+    u = np.arange(L) / (L - 1.0)
+    for k in (1, 5, L - 1):
+        lev = lad[:, 0] + lad[:, 1] * u[k] * u[k]
+        d = np.maximum(lev[:, None] - sills, 0.0)
+        sd, sk = nt.conv_lookup(lad, lev)
+        assert np.allclose(sd, d.sum(-1), rtol=1e-12, atol=1e-12)
+        assert np.allclose(sk, (d ** (5.0 / 3.0)).sum(-1), rtol=1e-9, atol=1e-12)
+    sd, sk = nt.conv_lookup(lad, sills.min(-1) - 0.01)
+    assert not sd.any() and not sk.any()
+    ef = sills.min(-1) + rng.uniform(0.0, 1.0, 400) ** 2 * (np.ptp(sills, -1) + 6.0)
+    d = np.maximum(ef[:, None] - sills, 0.0)
+    sd, sk = nt.conv_lookup(lad, ef)
+    e1 = np.abs(sd - d.sum(-1)).sum() / d.sum()
+    e53 = np.abs(sk - (d ** (5.0 / 3.0)).sum(-1)).sum() / (d ** (5.0 / 3.0)).sum()
+    assert e1 < 0.005 and e53 < 0.005, (e1, e53)
+
+
+@test
+def nit_conv_ladder_kernel_equals_the_float64_reference():
+    """11.1.0: with "nitconvtable" the compiled kernel (ladder after each face's sills) gives the
+    float64 reference's answer step for step, with the theta blend and the slope gate on too."""
+    _need_cpu_build()
+    en, nb, nr, _nt = _mods()
+    d = tempfile.mkdtemp(prefix="nit_conv_")
+    try:
+        deck = en.Deck(_mixed_deck(d, extra=("subgrid 4", "nitconvtable 12", "nitconvpad 3",
+                                             "nittheta 0.7", "nitslopegate 0.01 0.05")))
+        assert deck.conv_levels == 12 and deck.conv_pad == 3.0
+        m = en.Model(deck, nb.make_backend("cpu"))
+        assert m.p.nlev == 12 and m.p.sw == 4 + 26 and m.t.cx.shape[-1] == 26
+        ser = [(np.asarray(ts), np.asarray(vs) * (deck.dxf / m.t.dx if k == 0 else 1.0))
+               for k, (ts, vs) in enumerate(deck.series)]
+        ref = nr.Model(m.t, m.ok, m.ncell, series=ser, points=m.points, ekind=m.ekind,
+                       elev=m.elev, eser=np.where(m.ekind == 3, m.eser, -1),
+                       face_rule=deck.rule, cfl=deck.cfl, dt_max=deck.dt_max,
+                       theta_min=0.7, slope_gate=(0.01, 0.05))
+        ref.V, ref.eta = m.ref.V.copy(), m.ref.eta.copy()
+        ref.V0 = ref.volume()
+        t = 0.0
+        for _ in range(300):
+            out = m.batch(t, 600.0, 1)
+            ref.step(float(m.a["cst"][nb.C["DT"]]))
+            t = out["t"]
+        eta = m.a["eta"].reshape(m.nyc, m.nxc)
+        assert np.abs(eta - ref.eta).max() < 1e-10, np.abs(eta - ref.eta).max()
+        assert abs(ref.mass_error()) < 1e-8 * max(ref.vol_in, 1.0), ref.mass_error()
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def nit_conv_ladder_is_off_by_default_and_close_to_the_sums_when_on():
+    """11.1.0: no "nitconvtable" (or 0) is the sub-edge sums bit for bit; a 32-level ladder moves
+    the valley's maximum depth by under 3 cm and keeps the volume."""
+    _need_cpu_build()
+    from nd_breach_runner.core.metalflood.cases import valley_deck
+    d = tempfile.mkdtemp(prefix="nit_convoff_")
+    try:
+        def run(tag, *extra, **kw):
+            f = os.path.join(d, tag)
+            s = _run(valley_deck(f, sim_s=1800.0, extra=("subgrid 8",) + extra), **kw)
+            return s, _read_asc(os.path.join(f, "results", "run.max"))
+        s0, h0 = run("base")
+        assert s0["conv_levels"] == 0
+        _s, h_off = run("off", "nitconvtable 0")
+        assert np.array_equal(h0, h_off, equal_nan=True)
+        s1, h1 = run("on", "nitconvtable 32")
+        assert s1["conv_levels"] == 32 and not np.array_equal(h0, h1, equal_nan=True)
+        a, b = np.nan_to_num(h0), np.nan_to_num(h1)
+        w = (a >= 0.1) | (b >= 0.1)
+        assert np.abs(a - b)[w].max() < 0.03, np.abs(a - b)[w].max()
+        assert abs(s1["mass_error_m3"]) < 1e-9 * max(s1["injected_m3"], 1.0), s1
+        s2, h2 = run("f32", "nitconvtable 32", precision="f32")
+        c = np.nan_to_num(h2)
+        assert np.abs(b - c)[w].max() < 0.01, np.abs(b - c)[w].max()
     finally:
         shutil.rmtree(d, True)
 

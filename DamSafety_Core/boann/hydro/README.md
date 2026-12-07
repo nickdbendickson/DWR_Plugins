@@ -438,6 +438,14 @@ DEM cells.
   0.002 0.005), so gentle faces fall back toward `subedge`. Off is bit-identical to 10.3.0. In
   Segais the pair improved 8 of 9 Soukup / Absaraka CSI cells against FV1; whether Boann turns
   them on by default waits on the Lake Delhi gate.
+- **Conveyance ladders** (off; Boann 11.7.0, after Segais's conveyance tables): `nitconvtable L`
+  (bare `nitconvtable` = 32) gives every face an L-level depth ladder built once at the start
+  (after the crests): node k at `z0 + span (k / (L - 1))^2` from the face's lowest sill, span = its
+  sill spread + `nitconvpad` (default 10 m), storing `sum d` and `(sum d^(5/3))^(3/5)`. A face is
+  then one square root and two interpolations instead of r powers. Soukup ravine, 16 m cells on
+  the 1 m DEM (r = 16): 1.74x faster at L = 32, CSI 0.9993 against the sums, largest depth
+  difference 3 cm; at r = 4 it is slower (each face reads 2L + 2 more words), so use it at r >= 8.
+  Above the top node the last segment extrapolates (exact for `sum d` once every sub-edge is wet).
 - **Time step** `alpha dx / max(sqrt(g h) + |u|)`, alpha = min(cfl, 0.7), also held by each wet
   face's storage; the step's inflow counts as available water, so a breach cell's depth does not
   depend on cfl. Not for in-terrain breaches (`breachfile` is refused).
@@ -447,7 +455,7 @@ DEM cells.
 
 | File | What it is |
 |---|---|
-| `nit_tables.py` | Volume tables, face sills and crests from the fine DEM. |
+| `nit_tables.py` | Volume tables, face sills and crests from the fine DEM; the opt-in conveyance ladders (11.7.0). |
 | `nit_ref.py` | The float64 reference step (the kernels equal it to 1e-10 m). |
 | `kernels_nit.metal`, `cpu_kernels_nit.cpp`, `cpu_kernels_nit_f32.cpp` | The kernels. |
 | `nit_backend.py` | Params, buffer layout, dispatch plan; Metal float32, CPU float64. |
