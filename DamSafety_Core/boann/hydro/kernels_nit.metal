@@ -277,11 +277,12 @@ inline nreal nit_q_theta(NitFace f, nreal q, nreal qnb, nreal S, nreal n, nreal 
 // face's own (nit_q, or the theta blend) with
 //   - pier drag below the low chord in the implicit denominator, Cd beta' |q| / (2 h dx), beta'
 //     the piers' share of the opening times the share of the face's wet area below the chord;
-//   - rules 2 only: once the higher level passes the low chord, a cap on discharge running from
-//     the higher level to the lower: flow through the opening under the deck less the piers (the
-//     smaller of free sluice and submerged orifice flow, each summed over the face's sub-edges,
-//     opening Z_k = low chord - sill_k), plus weir flow over the deck (crest = the higher of the
-//     deck top and the sub-edge's sill), drowned past the modular limit M. The cap never raises a
+//   - rules 2 only: once the upstream energy level (level + the approach velocity head, 11.0.0)
+//     passes the low chord, a cap on discharge running from the higher level to the lower: flow
+//     through the opening under the deck less the piers (free sluice, or submerged orifice once
+//     the tailwater is above the low chord, each summed over the face's sub-edges, opening
+//     Z_k = low chord - sill_k), plus weir flow over the deck (crest = the higher of the deck top
+//     and the sub-edge's sill), drowned past the modular limit M, all on the energy level. The cap never raises a
 //     discharge or turns one round, so a pool at rest stays at rest.
 // Block of NIT_BBLK reals per bridge face at ser_v[p.bbase], as bridge.kernel_pack: key hi, key lo
 // (key = 2 f + axis, base 4096), low chord, deck top, beta, pier Cd, Cd free, Cd submerged, weir C,
@@ -321,6 +322,8 @@ inline nreal nit_theta_q0(NitFace f, nreal q, nreal qnb, nreal dt, nreal dx, nre
 
 // a bridge face's discharge per metre: e its block entry, sill its r sub-edge sills, ef the face
 // level, f the face at ef, q the old discharge (friction), qb the numerator's old discharge
+#define NIT_BSWITCH 0.05   // bridge.SWITCH_BAND
+
 inline nreal nit_bridge(device const nreal* e, device const nreal* sill, uint r, nreal ef,
                         NitFace f, nreal eL, nreal eR, nreal q, nreal qb, nreal S, nreal n,
                         nreal dt, nreal dxf, nreal dx) {
@@ -342,20 +345,32 @@ inline nreal nit_bridge(device const nreal* e, device const nreal* sill, uint r,
     if (e[10] > (nreal)1.5 && eL != eR) {
         nreal eu = (eL > eR) ? eL : eR, ed = (eL > eR) ? eR : eL;
         nreal sg = (eL > eR) ? (nreal)1.0 : (nreal)-1.0;
-        if (eu > zlow && qn * sg > 0) {
-            nreal qf = 0, as = 0, w = 0, M = e[9];
+        // upstream energy level: + the approach velocity head (the face's discharge over its
+        // mean depth, toward the bridge only, at most critical: h / 2) [11.0.0]
+        nreal qa = q * sg, E = eu;
+        if (qa > 0 && f.h > (nreal)NIT_A_DRY) {
+            nreal hv = qa * qa / ((nreal)2.0 * g * f.h * f.h);
+            E = eu + ((hv < (nreal)0.5 * f.h) ? hv : (nreal)0.5 * f.h);
+        }
+        if (E > zlow && qn * sg > 0) {
+            nreal qf = 0, w = 0, M = e[9];
             for (uint k = 0; k < r; ++k) {
                 nreal s = sill[k];
                 nreal Z = zlow - s;
                 if (Z > 0) {
                     nreal a = Z * ((nreal)1.0 - beta);
-                    nreal hd = eu - s - (nreal)0.5 * Z;
-                    qf += e[6] * a * sqrt((nreal)2.0 * g * ((hd > 0) ? hd : (nreal)0));
-                    as += a;
+                    nreal hd = E - s - (nreal)0.5 * Z;
+                    nreal sf = e[6] * a * sqrt((nreal)2.0 * g * ((hd > 0) ? hd : (nreal)0));
+                    nreal so = e[7] * a * sqrt((nreal)2.0 * g * (E - ed));
+                    // outlet free: sluice; tailwater above the low chord: orifice (blend over
+                    // the first NIT_BSWITCH of this sub-edge's opening height)
+                    nreal wb = (ed - zlow) / ((nreal)NIT_BSWITCH * Z);
+                    wb = (wb < 0) ? (nreal)0 : ((wb > (nreal)1.0) ? (nreal)1.0 : wb);
+                    qf += sf + wb * (so - sf);
                 }
                 nreal crest = (ztop > s) ? ztop : s;
-                if (eu > crest) {
-                    nreal H = eu - crest, Hd = ed - crest;
+                if (E > crest) {
+                    nreal H = E - crest, Hd = ed - crest;
                     nreal wk = e[8] * H * sqrt(H);
                     if (Hd > M * H) {
                         nreal sr = Hd / H;
@@ -365,8 +380,7 @@ inline nreal nit_bridge(device const nreal* e, device const nreal* sill, uint r,
                     w += wk;
                 }
             }
-            nreal qs = e[7] * as * sqrt((nreal)2.0 * g * (eu - ed));
-            nreal cap = (((qf < qs) ? qf : qs) + w) * dxf / dx;
+            nreal cap = (qf + w) * dxf / dx;
             if (fabs(qn) > cap) qn = sg * cap;
         }
     }

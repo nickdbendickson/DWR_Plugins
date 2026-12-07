@@ -57,11 +57,12 @@ def _b1(q, tail, rules="full", bridge=True, dx=2.0, backend="cpu", sim=2400.0, e
 
 
 def _solve_up(q, ed, zlow=3.0, ztop=4.0, beta=0.15):
-    """upstream level the full rules need to pass q per metre with downstream level ed"""
+    """upstream level the full rules need to pass q per metre with downstream level ed (bed 0:
+    the approach velocity head is (q / level)^2 / 2g)"""
     lo, hi = max(ed, zlow), 30.0
     for _ in range(80):
         m = 0.5 * (lo + hi)
-        c = br.cap(m, ed, 0.0, zlow, ztop, beta, 0.5, 0.8, 1.6, 0.5)
+        c = br.cap(m + br.approach_head(q, m), ed, 0.0, zlow, ztop, beta, 0.5, 0.8, 1.6, 0.5)
         lo, hi = (m, hi) if c < q else (lo, m)
     return 0.5 * (lo + hi)
 
@@ -161,17 +162,19 @@ def boann_bridge_low_flow_pier_loss():
 
 @test
 def boann_bridge_pressure_and_overtopping_follow_the_cap():
-    """160 m3/s at 2.5 m tailwater fills the opening (pressure flow), 280 m3/s tops the 4 m deck:
-    the upstream level is the one the sluice / orifice + deck weir rules need for the flow at the
-    downstream level, within 2 cm, at 2 and 4 m cells."""
+    """160 m3/s at 2.5 m tailwater fills the opening (pressure flow, free outlet), 280 m3/s at 3.5 m
+    tops the 4 m deck (orifice + weir): the upstream level is the one the sluice / orifice + deck
+    weir rules (on the upstream energy level) need for the flow at the downstream level, within
+    2 cm, at 2 and 4 m cells. (Tailwater above critical depth: at 280 m3/s and 2.5 m the outflow
+    is supercritical and the jump below the deck never settles.)"""
     for dx in (2.0, 4.0):
-        for q, tail in ((160.0, 2.5), (280.0, 2.5)):
+        for q, tail in ((160.0, 2.5), (280.0, 3.5)):
             up, dn, s = _b1(q, tail, rules="full", dx=dx)
             want = _solve_up(q / 20.0, dn)
             assert abs(up - want) < 0.02, (dx, q, up, want)
             assert up > 3.0, up
             assert abs(s["mass_error_m3"]) < 1e-3, s["mass_error_m3"]
-    up, _, _ = _b1(280.0, 2.5, rules="full")
+    up, _, _ = _b1(280.0, 3.5, rules="full")
     assert up > 4.0, up                          # the deck is overtopped
 
 
@@ -243,7 +246,7 @@ def boann_bridge_nit_matches_acc():
     """NIT runs ACC's bridge rules on its coarse faces: on B1 (low flow with the pier drag,
     pressure flow, overtopping) the upstream depth at 2 m cells (r 1) and 4 m coarse cells (r 2)
     is ACC's within 5 mm, with the same faces (10 at r 1, 5 at r 2) and the same pier share."""
-    for q, tail, rules in ((80.0, 2.0, "drag"), (160.0, 2.5, "full"), (280.0, 2.5, "full")):
+    for q, tail, rules in ((80.0, 2.0, "drag"), (160.0, 2.5, "full"), (280.0, 3.5, "full")):
         ua, _, sa = _b1(q, tail, rules=rules)
         for r in (1, 2):
             un, _, sn = _b1(q, tail, rules=rules, engine="nit", r=r, span=2.0)
@@ -260,7 +263,7 @@ def boann_bridge_fv1_follows_the_rules():
     (the surface drop between 15 m either side, less the open channel's, times 1 - Fr^2), within
     3 mm, at 2 and 4 m cells (1 m: the same, left out for time). Pressure flow and overtopping: the cell next to the deck stands at
     the level the sluice / orifice + deck weir rules need for the flow at the downstream cell's
-    level, within 2 cm, at 2 and 4 m cells."""
+    level, within 3 cm (FV1's approach velocity is the cell's own, not q / h), at 2 and 4 m cells."""
     for dx in (2.0, 4.0):
         u1, d1, s1 = _b1(80.0, 2.0, rules="drag", engine="fv1", dx=dx, at=15.0)
         u0, d0, _ = _b1(80.0, 2.0, bridge=False, engine="fv1", dx=dx, at=15.0)
@@ -270,10 +273,10 @@ def boann_bridge_fv1_follows_the_rules():
         want = 1.2 * 0.15 * v * v / (2.0 * G)
         assert abs(got - want) < 0.003, (dx, got, want)
     for dx in (2.0, 4.0):
-        for q, tail in ((160.0, 2.5), (280.0, 2.5)):
+        for q, tail in ((160.0, 2.5), (280.0, 3.5)):
             up, dn, s = _b1(q, tail, rules="full", engine="fv1", dx=dx)
             want = _solve_up(q / 20.0, dn)
-            assert abs(up - want) < 0.02, (dx, q, up, want)
+            assert abs(up - want) < 0.03, (dx, q, up, want)      # FV1: the cell's own velocity
             assert abs(s["mass_error_m3"]) < 1e-5 * q * 2400.0, s["mass_error_m3"]
 
 
@@ -307,3 +310,36 @@ def boann_bridge_nit_and_fv1_pool_at_rest_and_empty_file():
                 assert a == b, (name, ext)
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+# HEC-RAS 6.6 1D steady, B1 with Boann's coefficients (tools/validation/bridge_hecras, plan p02:
+# momentum + pressure/weir, sluice Cd 0.5, orifice Cd 0.8, weir C 1.6): water level 2 m upstream
+# of the deck (x 98)
+_HEC_B1 = {(160.0, 2.5): 3.1867, (200.0, 2.5): 4.0934, (160.0, 3.5): 4.0878}
+
+
+@test
+def boann_bridge_pressure_flow_matches_hecras():
+    """B1 in pressure flow (free outlet 160 and 200 m3/s at 2.5 m; submerged outlet with the
+    energy just over the deck, 160 m3/s at 3.5 m): the level 2 m upstream of the deck is HEC-RAS
+    6.6's (same coefficients) within 2 cm on ACC and NIT. FV1 within 5 cm on the free-outlet
+    cases (its downstream cell sits in the jet under the deck, so the submerged case is left to
+    the kit's report)."""
+    for (q, tail), want in _HEC_B1.items():
+        for engine in ("acc", "nit", "fv1"):
+            if engine == "fv1" and tail > 3.0:
+                continue
+            d = tempfile.mkdtemp(prefix="b1h_")
+            try:
+                extra = ["bridge_rules full"] + (["subgrid 1"] if engine == "nit" else [])
+                par = cc.b1_channel(d, dx=2.0, q=q, tail=tail, sim=2400.0, extra=extra)
+                run = {"acc": e9.run_par, "nit": en.run_par, "fv1": ef.run_par}[engine]
+                run(par, backend="cpu", log=_quiet)
+                h = read_asc(sorted(glob.glob(os.path.join(d, "res", "run-*.wd")))[-1])
+                prof = h.mean(axis=0)
+                xc = (np.arange(prof.size) + 0.5) * 2.0
+                got = float(np.interp(98.0, xc, prof))
+                tol = 0.05 if engine == "fv1" else 0.02
+                assert abs(got - want) < tol, (engine, q, tail, got, want)
+            finally:
+                shutil.rmtree(d, ignore_errors=True)
