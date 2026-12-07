@@ -137,7 +137,7 @@ struct Params {
     uint n_culv;          // culverts (their block follows the series in ser_ab); 0: none
     uint n_bface;         // bridge faces; 0: none
     uint bbase;           // where the bridge block starts in ser_ab
-    uint n_zface;         // breakline crest faces (Boann 10.14.0); 0: none
+    uint n_zface;         // breakline crest faces (Boann 11.1.0); 0: none
     uint zbase;           // where the crest block starts in ser_ab
     real dx;
     real dt_max;          // initial_tstep
@@ -222,7 +222,7 @@ inline uint a9_epos_w(uint r, uint nx) { return 2u * nx + r; }
 inline uint a9_epos_e(uint r, uint nx, uint ny) { return 2u * nx + ny + r; }
 
 // Interior face (spec: ACC face update, steps 1-8), between cell L (west / north) and R; zf: the
-// face bed, max(zL, zR), or a breakline's crest above both (Boann 10.14.0).
+// face bed, max(zL, zR), or a breakline's crest above both (Boann 11.1.0).
 // q: this face's previous discharge; qa, qb: the previous discharges one face before and after
 // along the flow direction; qp: mean of the four transverse faces touching this face; nf2: the
 // squared mean Manning n of the two cells.
@@ -254,14 +254,17 @@ inline real a9_face(real etaL, real etaR, real zf, real q, real qa, real qb, rea
 //   - pier drag below the low chord, a form loss Cd beta' q|q| / (2 h dx) in the implicit
 //     friction (beta': the piers' share of the width, times the share of the depth below the
 //     chord);
-//   - rules 2 only: once the higher level passes the low chord, a cap on discharge running from
-//     the higher level to the lower one: flow through the opening under the deck less the piers
-//     (the smaller of free sluice and submerged orifice flow), plus weir flow over the deck top
-//     (drowned past the modular limit M). The cap never raises a discharge or turns one round.
+//   - rules 2 only: once the upstream energy level (level + approach velocity head) passes the
+//     low chord, a cap on discharge running from the higher level to the lower one: flow through
+//     the opening under the deck less the piers (free sluice, or submerged orifice once the
+//     tailwater is above the low chord), plus weir flow over the deck top (drowned past the
+//     modular limit M), all driven by the energy level (11.0.0). The cap never raises a
+//     discharge or turns one round.
 // Block of A9_BBLK reals per bridge face at ser_ab[p.bbase], sorted by key = 2 f + axis stored
 // as hi, lo (base 4096): low chord, deck top, beta, pier Cd, Cd free, Cd submerged, weir C, M,
 // rules, bridge index.
 #define A9_BBLK 12u
+#define A9_BSWITCH RL(0.05)   // bridge.SWITCH_BAND
 
 #define A9_NOFACE 0xFFFFFFFFu
 
@@ -327,7 +330,7 @@ inline real a9_zface(device const real* ser_ab, uchar okL, uint f, uint axis, re
     return zf;
 }
 
-// the crest's free-overflow cap (Boann 10.14.0): a face on a crest above both cells passes at
+// the crest's free-overflow cap (Boann 11.1.0): a face on a crest above both cells passes at
 // most critical flow over a broad crest, q = C H^1.5 with H the upstream level over the crest
 // (C = sqrt(g) (2/3)^1.5 = 1.705 m^0.5/s), drowned once the downstream head passes M H as
 // q C H^1.5 min(1, s sqrt(1 - s) / (M sqrt(1 - M))), s = H_down / H (the bridge deck's weir
@@ -350,7 +353,8 @@ inline real a9_crest_cap(real qn, real etaL, real etaR, real zf) {
     return fabs(qn) > w ? sg * w : qn;
 }
 
-inline real a9_bridge(device const real* ser_ab, uint eo, real etaL, real etaR, real zf, real q,
+inline real a9_bridge(device const real* ser_ab, uint eo, real etaL, real etaR, real zL, real zR,
+                      real zf, real q,
                       real qa, real qb, real qp, real nf2, real dt, constant Params& p) {
     real hf = a9_max(etaL, etaR) - zf;
     if (hf <= p.h_dry) {
@@ -374,14 +378,25 @@ inline real a9_bridge(device const real* ser_ab, uint eo, real etaL, real etaR, 
     if (e[10] > RL(1.5) && etaL != etaR) {
         const real eu = a9_max(etaL, etaR), ed = a9_min(etaL, etaR);
         const real sg = etaL > etaR ? RL(1.0) : RL(-1.0);
-        if (eu > zlow && qn * sg > RL(0.0)) {
+        // upstream energy level: + the approach velocity head (the face's discharge over the
+        // upstream depth, toward the bridge only, at most critical: h / 2)
+        const real hu = eu - (etaL > etaR ? zL : zR), qa = q * sg;
+        real E = eu;
+        if (qa > RL(0.0) && hu > p.h_dry) {
+            E = eu + a9_min(qa * qa / (RL(2.0) * p.g * hu * hu), RL(0.5) * hu);
+        }
+        if (E > zlow && qn * sg > RL(0.0)) {
             const real Z = a9_max(zlow - zf, RL(0.0));
             const real a = Z * (RL(1.0) - beta);
-            const real qf = e[6] * a * sqrt(RL(2.0) * p.g * a9_max(eu - zf - RL(0.5) * Z, RL(0.0)));
-            const real qs = e[7] * a * sqrt(RL(2.0) * p.g * (eu - ed));
-            real cap = a9_min(qf, qs);
-            if (eu > ztop) {
-                const real H = eu - ztop, Hd = ed - ztop, M = e[9];
+            const real qf = e[6] * a * sqrt(RL(2.0) * p.g * a9_max(E - zf - RL(0.5) * Z, RL(0.0)));
+            const real qs = e[7] * a * sqrt(RL(2.0) * p.g * (E - ed));
+            // outlet free: sluice; tailwater above the low chord: orifice (straight blend over
+            // the first A9_BSWITCH of the opening height)
+            const real wb = Z > RL(0.0) ? a9_min(a9_max((ed - zlow) / (A9_BSWITCH * Z), RL(0.0)),
+                                                  RL(1.0)) : RL(1.0);
+            real cap = qf + wb * (qs - qf);
+            if (E > ztop) {
+                const real H = E - ztop, Hd = ed - ztop, M = e[9];
                 real w = e[8] * H * sqrt(H);
                 if (Hd > M * H) {
                     const real s = Hd / H;
@@ -790,7 +805,7 @@ kernel void k_faces(A9_ARGS) {
                 uint be = (ok[L] & A9_OK_BX) != 0 ? a9_bface(ser_ab, f, 0u, p) : A9_NOFACE;
                 real zf = a9_zface(ser_ab, ok[L], f, 0u, z[L], z[R], p);
                 if (be != A9_NOFACE) {
-                    qn = a9_bridge(ser_ab, be, z[L] + h[L], z[R] + h[R], zf, qx[f],
+                    qn = a9_bridge(ser_ab, be, z[L] + h[L], z[R] + h[R], z[L], z[R], zf, qx[f],
                                    qx[f - 1u], qx[f + 1u], qp, nf * nf, dt, p);
                 } else {
                     qn = a9_face(z[L] + h[L], z[R] + h[R], zf, qx[f], qx[f - 1u],
@@ -838,7 +853,7 @@ kernel void k_faces(A9_ARGS) {
                 uint be = (ok[L] & A9_OK_BY) != 0 ? a9_bface(ser_ab, f, 1u, p) : A9_NOFACE;
                 real zf = a9_zface(ser_ab, ok[L], f, 1u, z[L], z[R], p);
                 if (be != A9_NOFACE) {
-                    qn = a9_bridge(ser_ab, be, z[L] + h[L], z[R] + h[R], zf, qy[f],
+                    qn = a9_bridge(ser_ab, be, z[L] + h[L], z[R] + h[R], z[L], z[R], zf, qy[f],
                                    qy[f - nx], qy[f + nx], qp, nf * nf, dt, p);
                 } else {
                     qn = a9_face(z[L] + h[L], z[R] + h[R], zf, qy[f], qy[f - nx],
