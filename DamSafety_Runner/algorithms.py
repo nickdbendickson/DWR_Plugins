@@ -802,12 +802,29 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                    "crossings but carry no size)", advanced=True)
         self._bool("CULVERT_PACK_CROSSINGS", "Culvert guesses: also use the offline pack's SARP "
                    "and USGS stream crossings", True, advanced=True,
-                   help="3.137.0: the pack's ABI_small_barriers_surveyed, "
+                   help="3.138.0: the pack's ABI_small_barriers_surveyed, "
                    "ABI_road_crossings_unsurveyed and USGS_stream_crossings points. A point near "
                    "a road-crossing guess tags it with its type; a point on the flow path with no "
                    "road there becomes a crossing of its own; a crossing typed bridge, ford or "
                    "no crossing is not cut as a culvert (unless an inventory culvert sized it) "
                    "and a bridge is left open by the crest burn. They never give a size.")
+        self._bool("CULVERT_XING_TAG", "Crossing points: tag road-crossing guesses with their "
+                   "SARP / USGS source and type", True, advanced=True,
+                   help="Off: no point tags a guess, so no type drops a bridge or a ford.")
+        self._bool("CULVERT_XING_ADD", "Crossing points: add a crossing where a point lies on "
+                   "the flow path and no road line crosses", True, advanced=True)
+        self._bool("CULVERT_XING_MINOR_TAG", "Crossing points on trails / private roads (USGS, "
+                   "TIGER S1500, S1710-S1830): tag guesses", True, advanced=True)
+        self._bool("CULVERT_XING_MINOR_ADD", "Crossing points on trails / private roads: add "
+                   "crossings of their own", False, advanced=True)
+        self._bool("CULVERT_XING_MODEL", "Crossing points: model the crossings they add as "
+                   "culverts (off = list them only)", True, advanced=True)
+        self._bool("CULVERT_CUT", "Culvert guesses: allow cutting them into the DEM", True,
+                   advanced=True,
+                   help="Off: guessed and inventory-matched culverts are never cut through the "
+                   "embankment. Boann's ACC engine still models them as culvert links and ANUGA "
+                   "as culverts; LISFLOOD-FP and Boann without culvert links leave them out. "
+                   "Culverts in the STRUCTURES layer are not affected.")
         self._num("CULVERT_MATCH_M", "Culvert guesses: take the size of an inventory culvert "
                   "within (m; also drops a guess this close to a STRUCTURES line; starting value "
                   "75 is the engineer's, a screening value you choose)", 75.0, minimum=1.0,
@@ -1815,7 +1832,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                 os.path.basename(path), len(recs), sum(r["kind"] == "culvert" for r in recs),
                 ", {} crossing points".format(sum(r["kind"] == "crossing" for r in recs))
                 if any(r["kind"] == "crossing" for r in recs) else ""))
-        # 3.137.0: the offline pack's SARP / USGS crossing points (culvert_guess.crossing_record)
+        # 3.138.0: the offline pack's SARP / USGS crossing points (culvert_guess.crossing_record)
         use_pack = bool(self.parameterDefinition("CULVERT_PACK_CROSSINGS") is None or
                         self.parameterAsBool(parameters, "CULVERT_PACK_CROSSINGS", context))
         named = [p.strip().split("|", 1)[0] for p in
@@ -1945,6 +1962,14 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         st.culvert_match_m = match_m
         st.culvert_burn_matched = burn_matched
         st.culvert_burn_guesses = burn_guesses
+        for key, attr in (("CULVERT_XING_TAG", "culvert_xing_tag"),       # 3.138.0
+                          ("CULVERT_XING_ADD", "culvert_xing_add"),
+                          ("CULVERT_XING_MINOR_TAG", "culvert_xing_minor_tag"),
+                          ("CULVERT_XING_MINOR_ADD", "culvert_xing_minor_add"),
+                          ("CULVERT_XING_MODEL", "culvert_xing_model"),
+                          ("CULVERT_CUT", "culvert_cut")):
+            if self.parameterDefinition(key) is not None and parameters.get(key) is not None:
+                setattr(st, attr, self.parameterAsBool(parameters, key, context))
         try:
             st.invert_tol_m = float(self.parameterAsDouble(parameters, "S_INVERT_TOL_FT", context)) * FT
         except Exception:                                        # noqa

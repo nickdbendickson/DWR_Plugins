@@ -49,7 +49,7 @@ NBI_CULVERT_43B = "19"         # NBI item 43B: 19 = culvert
 
 def write_candidates_csv(path, rows):
     """Write road-crossing guesses. They are not surveyed and are not model structures.
-    3.137.0: crossing_source / crossing_type / crossing_m say which SARP / USGS crossing point
+    3.138.0: crossing_source / crossing_type / crossing_m say which SARP / USGS crossing point
     placed or typed the row (blank when none)."""
     import os
     folder = os.path.dirname(path)
@@ -113,7 +113,7 @@ def inventory_record(props, xy):
     None for anything else."""
     p = _low(props)
     if "sarpid" in p or "stream_crossing_id" in p:
-        return crossing_record(props, xy)               # 3.137.0: SARP / USGS crossing points
+        return crossing_record(props, xy)               # 3.138.0: SARP / USGS crossing points
     rec = {"x": float(xy[0]), "y": float(xy[1]), "span_ft": None, "rise_ft": None,
            "barrels": None, "shape": None, "notes": []}
     if "diameter_e" in p and ("pipe_desc" in p or "route_measure" in p or "left_elev_e" in p):
@@ -500,7 +500,7 @@ def report_entries(rows, burned):
     return out
 
 
-# ------------------------------------------------------------ crossing points (3.137.0) --
+# ------------------------------------------------------------ crossing points (3.138.0) --
 # SARP's Aquatic Barrier Inventory (the offline pack's ABI_small_barriers_surveyed and
 # ABI_road_crossings_unsurveyed) and the USGS Database of Stream Crossings (USGS_stream_crossings)
 # are POINTS where a road crosses a stream. They say where a crossing is and, often, what it is
@@ -710,13 +710,16 @@ def _tag(row, k, d):
 
 
 def apply_crossings(rows, points, lines, match_m=MATCH_M, snap_m=None,
-                    merge_m=CROSSING_MERGE_M, length_m=_X.GUESS_LENGTH_M):
+                    merge_m=CROSSING_MERGE_M, length_m=_X.GUESS_LENGTH_M, tag=True, add=True,
+                    minor_tag=True, minor_add=False):
     """Use SARP / USGS crossing points as crossing locations. rows: road-crossing guesses
     (guess_crossings dicts); points: crossing_record dicts (work CRS); lines: the flow path and
     the channel lines the guesses were made on. A point within match_m of a guess tags it (one
     point per guess, best rank then nearest first); a point with no guess near it, within snap_m
     (default match_m) of a line, becomes a new guess on the line there (its barrel along the
-    line). Returns (rows, notes)."""
+    line). tag / add switch those two uses for every point but the USGS ones on trails and
+    private roads (MINOR_MTFCC), which minor_tag / minor_add switch (by default they tag but add
+    nothing). Returns (rows, notes)."""
     rows = [dict(g) for g in rows or []]
     notes = []
     snap_m = float(match_m if snap_m is None else snap_m)
@@ -724,6 +727,8 @@ def apply_crossings(rows, points, lines, match_m=MATCH_M, snap_m=None,
     cands = []
     for ci, k in enumerate(clusters):
         r = k["rep"]
+        if not (minor_tag if r.get("minor") else tag):
+            continue
         for gi, g in enumerate(rows):
             c = g.get("xy") or _mid(g.get("line") or [])
             if c is None:
@@ -739,7 +744,7 @@ def apply_crossings(rows, points, lines, match_m=MATCH_M, snap_m=None,
         _tag(rows[gi], clusters[ci], d)
         used_c.add(ci)
         used_g.add(gi)
-    n_tag, n_new, n_minor = len(used_c), 0, 0
+    n_tag, n_new, n_minor, n_off = len(used_c), 0, 0, 0
     for ci, k in enumerate(clusters):
         if ci in used_c:
             continue
@@ -747,8 +752,11 @@ def apply_crossings(rows, points, lines, match_m=MATCH_M, snap_m=None,
         s = _snap(r["x"], r["y"], lines)
         if s is None or s[0] > snap_m:
             continue
-        if r.get("minor"):
+        if r.get("minor") and not minor_add:
             n_minor += 1                         # a trail / private road: no crossing of its own
+            continue
+        if not r.get("minor") and not add:
+            n_off += 1
             continue
         d, (px, py), u = s
         if any(math.hypot(px - c[0], py - c[1]) <= merge_m for c in
@@ -777,7 +785,10 @@ def apply_crossings(rows, points, lines, match_m=MATCH_M, snap_m=None,
                      "path".format(len(points), len(clusters), merge_m, n_tag, match_m, n_new,
                                    snap_m) +
                      ("; {} on a trail or private road (TIGER class) not added".format(n_minor)
-                      if n_minor else ""))
+                      if n_minor else "") +
+                     ("; {} not added (adding crossings is off)".format(n_off) if n_off else "") +
+                     ("" if tag else "; tagging is off") +
+                     ("" if minor_tag else "; trail / private-road points do not tag"))
     return rows, notes
 
 

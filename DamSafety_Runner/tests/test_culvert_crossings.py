@@ -1,4 +1,4 @@
-"""3.137.0: SARP / USGS stream crossing points as Runner crossing locations and types
+"""3.138.0: SARP / USGS stream crossing points as Runner crossing locations and types
 (core/culvert_guess.py crossing_record, apply_crossings, drop_not_culverts, bridge_crossings,
 write_shared_file). They place and type crossings; they never size one."""
 import json
@@ -228,6 +228,40 @@ def pack_crossing_files_found_by_manifest_and_old_names():
         assert cg.pack_crossing_files({}) == []
     finally:
         SD.active_pack = old
+
+
+@register
+def crossing_switches_tag_add_minor_and_no_cut():
+    """3.138.0 switches: tag / add for every point, minor_tag / minor_add for USGS points on
+    trails and private roads; a no_cut culvert is never cut (structure_edits)."""
+    import numpy as np
+    from nd_breach_runner.core import culvert_guess as cg
+    from nd_breach_runner.core import structures as S
+    g = cg.guess_crossings([[(0.0, -100.0), (0.0, 100.0)]], _path())
+    sp = _sarp("sm1", 10.0, 0.0)
+    far = _usgs("C9", 500.0, 10.0, "culvert")
+    tr = cg.inventory_record({"stream_crossing_id": "C20", "crossing_type": "tiger2020 road",
+                              "tiger2020_mtfcc_feature_class": "S1500"}, (800.0, 5.0))
+    rows, _ = cg.apply_crossings(g, [sp, far, tr], _path(), 75.0)
+    assert [r.get("crossing_source") for r in rows] == ["SARP sm1", "USGS C9"]
+    rows, n = cg.apply_crossings(g, [sp, far, tr], _path(), 75.0, tag=False)
+    assert rows[0].get("crossing_source") is None and len(rows) == 2 and "tagging is off" in n[0]
+    rows, n = cg.apply_crossings(g, [sp, far, tr], _path(), 75.0, add=False)
+    assert len(rows) == 1 and rows[0]["crossing_source"] == "SARP sm1"
+    assert "1 not added (adding crossings is off)" in n[0], n
+    rows, _ = cg.apply_crossings(g, [sp, far, tr], _path(), 75.0, minor_add=True)
+    assert [r.get("crossing_source") for r in rows] == ["SARP sm1", "USGS C9", "USGS C20"]
+    g2 = cg.guess_crossings([[(800.0, -50.0), (800.0, 50.0)]], _path())
+    rows, n = cg.apply_crossings(g2, [tr], _path(), 75.0, minor_tag=False)
+    assert rows[0].get("crossing_source") is None and "do not tag" in n[0]
+    # no_cut: never a notch, whatever the model; bridges still cut
+    ss = cg.guess_structures(cg.guess_crossings([[(0.0, -100.0), (0.0, 100.0)]], _path()))
+    assert len(S.structure_edits(ss, 10.0, "lisflood")) == 1
+    ss[0].no_cut = True
+    assert S.structure_edits(ss, 10.0, "lisflood") == []
+    br = S.Structure("bridge", np.array([[0.0, -10.0], [0.0, 10.0]]), 20.0, 3.0, 1, "box")
+    br.no_cut = True
+    assert len(S.structure_edits([br], 10.0, "boann")) == 1
 
 
 if __name__ == "__main__":
