@@ -56,7 +56,7 @@ python3 boann.py run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend aut
                               [--profile]
 python3 boann.py run CASE.toml [--solver ...] [--backend ...]   # a TOML case (Boann 10.1.0)
 python3 boann.py convert CASE.toml [-o DECK.par]                # the .par a TOML case runs as
-python3 boann.py init [CASE.toml] [--preset everyday|final|screen]   # a commented starting case (Boann 10.11.0)
+python3 boann.py init [CASE.toml] [--preset everyday|final|screen]   # a commented starting case (Boann 10.12.0)
 python3 boann.py check        # the device a run would use here
 python3 boann.py solvers      # the solvers and the Runner engine words that pick each
 python3 boann.py version      # Boann's version (version.py) and each solver's
@@ -327,7 +327,7 @@ deck's `.culvert` file and the engine stay in metres.
 The Runner calls the same code (its crest burn, culvert guesses, LiDAR inverts and culvert
 file writer), so a standalone case and a Runner run burn and guess the same way.
 
-## Bridges (`bridgefile`; ACC, Boann 10.8.0)
+## Bridges (`bridgefile`; ACC 10.8.0, NIT and FV1 10.11.0)
 
 A bridge stays a terrain opening (bare-earth LiDAR already leaves the deck out). The faces that
 cross the bridge's upstream deck edge, between the abutments, take extra rules (`bridge.py`,
@@ -363,7 +363,20 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   the rules' own equations within 2 cm at 2 and 4 m cells (1, 2 and 4 m cells agree within 2 mm);
   mass exact; a pool over the deck stays still; float32 within 1 cm. Not yet checked against an
   independent model with a bridge (needs the PC).
-- **Not yet.** NIT and the FV family (they stop with a message on a bridge deck), blockage.
+- **NIT (10.11.0).** The same rules on the coarse faces the deck line crosses (`nit_bridge` in
+  kernels_nit.metal, ok bits 8 / 16, block after the culverts' in `ser_v`): the share of the
+  face's wet area below the chord sets the pier drag, the opening (low chord - sill) and the deck
+  weir (crest = the higher of the deck top and the sill) are summed over the face's sub-edges, and
+  the deck top and the opening are read on the deck's own DEM. B1: ACC's upstream depth within
+  5 mm at r 1 and r 2.
+- **FV1 (10.11.0).** The cap acts on the HLLC mass flux (`mf_bridge_cap` in kernels_fv.metal): a
+  capped face carries the capped flux, the upstream cell gives it at its own face velocity, the
+  downstream cell gets it at the opening's velocity, each side keeps its own hydrostatic push and
+  the deck takes the rest. The pier drag is an exact implicit loss Cd beta' |u| hu / (4 dx) on
+  each of the face's two cells (k_cont_fv), so the pair loses Cd beta' V^2 / 2g of energy (the
+  surface drops that over 1 - Fr^2, as a momentum loss does in full shallow water). Params
+  `n_bface` / `bbase` were the never-read `src_cfl` / `advect` words.
+- **Not yet.** FV2, DG2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
 
 ## NIT, the sub-grid local-inertial scheme (`--solver nit`, Boann 8.6.0)
 

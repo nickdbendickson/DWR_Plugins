@@ -1,4 +1,4 @@
-"""Boann 10.11.0: `boann init` writes a commented starting TOML case with the recommended
+"""Boann 10.12.0: `boann init` writes a commented starting TOML case with the recommended
 settings (DamSafety_Core/boann/hydro/case_template.py):
 
 - each preset (everyday: ACC 4 m, final: FV1 4 m, screen: ACC 10 m) reads back through tomldeck
