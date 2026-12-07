@@ -1264,7 +1264,7 @@ def _classes():
         def initializePage(self):
             a = self.answers()
             self.tier.setCurrentIndex(max(self.tier.findData(a.get("tier")), 0))
-            self.cell.setValue(a.get("cell_m", 10.0))
+            self.cell.setValue(a.get("cell_m", 4.0))
             self.result.setText("Press the button to time a small test flood on this computer "
                                 "and estimate this dam's run.")
             self.rescale()

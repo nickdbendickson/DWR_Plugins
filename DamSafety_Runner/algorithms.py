@@ -948,8 +948,10 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         if hasattr(p, "setHelp"):
             p.setHelp(HECRAS_CREST_TIP)
         self.addParameter(set_advanced(p))
-        self._num("CELL", "Model cell size (m; 10 m = 32.8 ft default; on flat plains use 10 m, or 5 m finer/slower; avoid coarser than 10 m)",
-                  10.0, minimum=0.5)
+        # 3.136.0: 4 m (was 10 m) is the starting cell: Boann ACC on 4 m cells is the everyday run
+        self._num("CELL", "Model cell size (m; 4 m = 13.1 ft default; 10 m is quicker for a first "
+                  "look on a big domain; avoid coarser than 10 m)",
+                  workflow.DEFAULT_CELL_M, minimum=0.5)
         # 3.15.0: crest-burn terrain prep and the automatic finer grid (both on by default)
         self._bool("CREST_BURN", "Crest burn: keep road and rail embankments (on by default)",
                    True, advanced=True, help=(
@@ -1172,8 +1174,18 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   "Where it runs Boann and the model cell is 3 m or finer, it runs Boann's "
                   "sub-grid local inertial (r = 4: solver cells 4 times the model cell that keep "
                   "the fine ground; within about 0.1 ft of the fine run at a fraction of the time). "
-                  "'Advanced' solvers are for research and special cases.")
+                  "'Advanced' solvers are for research and special cases. Recommended: "
+                  "Boann, fast on 4 m cells for everyday runs; the Final run (EAP) switch below "
+                  "for a result you sign.")
         self.addParameter(p)
+        # 3.136.0: the "Final run (EAP)" preset (workflow.apply_final_run). Appended and off by
+        # default, so a saved model or a script keeps the engine and cell it names.
+        self._bool("FINAL_RUN", "Final run (EAP): Boann FV1 on 4 m cells", False, help=(
+                       "Overrides the flood engine; a finer model cell is kept. "
+                       "For a result you sign (EAP, a contested class): runs Boann's HLLC "
+                       "finite-volume solver (FV1), the engine every outside check of Boann "
+                       "measured, on 4 m cells or the model cell when that is finer. Slower "
+                       "than Boann, fast; its velocities feed the depth x velocity hazard."))
         # 3.39.0: the solver's Courant number and theta, exposed (were .par / env only). Empty =
         # each engine's stable default. Both reach LISFLOOD-FP and Boann through the .par; every
         # Boann solver caps the Courant number at its own stability ceiling, and a run that loses
@@ -1392,6 +1404,12 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             resume=self.parameterAsBool(parameters, "RESUME", context),
             impact_look_ahead_mi=g("LOOKAHEAD_MI") if self.parameterDefinition("LOOKAHEAD_MI") is not None else 5.0)
         st.planning_cell_m = max(30.0, st.cell_size_m)
+        if self.parameterDefinition("FINAL_RUN") is not None and \
+                self.parameterAsBool(parameters, "FINAL_RUN", context):
+            workflow.apply_final_run(st)                   # 3.136.0
+            if feedback is not None:
+                feedback.pushInfo("Final run (EAP): Boann FV1 on {:g} m cells".format(
+                    st.cell_size_m))
         st.allow_unpatched = str(_setting(SET_ALLOW_UNPATCHED, False)).lower() in (
             "true", "1", "yes", "on")
         # 3.39.0: user Courant / theta from the run tool (None = each engine's stable default).
