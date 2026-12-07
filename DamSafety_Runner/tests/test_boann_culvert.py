@@ -334,7 +334,7 @@ def boann_culvert_blocked_table_matches_direct_solve():
     c = cv.Culvert("c1", 0.0, 5.0, 12.0, 5.0, "box", 3.5, 1.0, 0.5, 0.5, length=10.0, n=0.012,
                    ke=0.5, br=0.4)
     st = cv.Settings()
-    assert st.blockage_for(c) == (0.4, 0.0)
+    assert st.blockage_for(c) == (0.4, 0.0, "area")
     cb = c.blocked(0.4)
     assert abs(cb.rise - 0.6) < 1e-12 and abs(cb.inv_up - 0.9) < 1e-12 and cb.span == 3.5
     hwmax, dhmax = 5.0, 5.0
@@ -404,3 +404,46 @@ def boann_culvert_blockage_not_triggered_changes_nothing():
         finally:
             shutil.rmtree(d0, ignore_errors=True)
             shutil.rmtree(d1, ignore_errors=True)
+
+
+@test
+def boann_culvert_energy_blockage_matches_the_published_loss():
+    """The energy-loss method's blocked entrance loss k'e = ((1 + sqrt(ke)) / (1 - br) - 1)^2
+    reproduces Ollett et al. (2017) Table 2 (ke 0.3 / 0.5 / 0.7 / 1.0 at 20, 50 and 80 % blocked,
+    to the table's rounding); the area stays the full barrel's and inlet control passes
+    (1 - br) of the open inlet's flow at the same headwater."""
+    table = {(0.3, 0.2): 0.9, (0.5, 0.2): 1.3, (0.7, 0.2): 1.7, (1.0, 0.2): 2.3,
+             (0.3, 0.5): 4.4, (0.5, 0.5): 5.8, (0.7, 0.5): 7.1, (1.0, 0.5): 9.0,
+             (0.3, 0.8): 45.0, (0.5, 0.8): 55.0, (0.7, 0.8): 65.0, (1.0, 0.8): 80.0}
+    for (ke, br), want in table.items():
+        c = cv.Culvert("c", 0.0, 0.0, 10.0, 0.0, "box", 2.0, 1.0, 0.0, 0.0, ke=ke)
+        got = c.blocked(br, "energy").ke
+        tol = 0.05 if want < 3 else (0.05 * want if want < 20 else 2.6)
+        assert abs(got - want) <= tol, (ke, br, got, want)
+    c = _box()
+    cb = c.blocked(0.5, "energy")
+    assert cb.rise == c.rise and cb.inv_up == c.inv_up and cb.sec.A_full == c.sec.A_full
+    hw_open = float(c.inlet_hw(1.5, 0.0))
+    assert abs(float(cb.inlet_hw(0.75, 0.0)) - hw_open) < 1e-12
+
+
+@test
+def boann_culvert_energy_blockage_raises_the_pool_to_the_blocked_hds5():
+    """The flat channel (outlet control) with the culvert's entrance half blocked
+    (culvert_blockage_method energy): the steady pool stands at the HDS-5 headwater with the
+    blocked entrance loss within 1 cm on ACC and FV1."""
+    from nd_breach_runner.core.metalflood import engine_fv as ef
+    for name, run, extra in (("acc", lambda p: e9.run_par(p, backend="cpu", log=_quiet),
+                              ["theta 0.7"]),
+                             ("fv1", lambda p: ef.run_par(p, backend="cpu", log=_quiet), [])):
+        d = tempfile.mkdtemp(prefix="culve_")
+        try:
+            _par, s, q, up, dn = _g1_blocked(d, run, 0.5, 0.0,
+                                             extra + ["culvert_blockage_method energy"])
+            hw = _box().blocked(0.5, "energy").headwater(q, dn - 0.5, False)[0] + 0.5
+            assert abs(q - 3.0) < 0.02, (name, q)
+            assert abs(up - hw) < 0.01, (name, up, hw)
+            assert s["culverts"][0]["blocked"] is True, s["culverts"][0]
+            assert s["culverts"][0]["blockage_method"] == "energy", s["culverts"][0]
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
