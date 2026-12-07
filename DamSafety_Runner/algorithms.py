@@ -1148,8 +1148,8 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         self.addParameter(p)
         # 3.136.0: the "Final run (EAP)" preset (workflow.apply_final_run). Appended and off by
         # default, so a saved model or a script keeps the engine and cell it names.
-        self._bool("FINAL_RUN", "Final run (EAP): Boann shock-capturing FV1 on 4 m cells "
-                   "(overrides the flood engine; a finer cell is kept)", False, help=(
+        self._bool("FINAL_RUN", "Final run (EAP): Boann FV1 on 4 m cells", False, help=(
+                       "Overrides the flood engine; a finer model cell is kept. "
                        "For a result you sign (EAP, a contested class): runs Boann's HLLC "
                        "finite-volume solver (FV1), the engine every outside check of Boann "
                        "measured, on 4 m cells or the model cell when that is finer. Slower "
