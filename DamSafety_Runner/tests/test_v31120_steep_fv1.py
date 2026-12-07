@@ -115,7 +115,7 @@ def v31120_flagged_run_is_repeated_with_fv1_at_4_m_for_the_record():
     once, calls = _fake_runs(True)
     st = wf.RunSettings(steep_fv1=True, cell_size_m=2.0, lisflood_exe=lf.GPU_SUBLI_EXE)
     st.user_cfl, st.user_theta, st.user_subgrid_r = 0.5, 0.8, 2
-    st.user_source_cfl, st.lisflood_rate, st.resume = True, 123.0, False
+    st.user_subgrid_upwind, st.lisflood_rate, st.resume = True, 123.0, False
     res, out = _run(st, once, inflow=(9.0, 9.0))
     assert [lf.is_gpu_fv(c["exe"]) for c in calls] == [False, True]
     a, f = calls
@@ -126,7 +126,7 @@ def v31120_flagged_run_is_repeated_with_fv1_at_4_m_for_the_record():
     s2 = f["st"]
     assert s2.fixed_plan is None and s2.steep_fv1 is False and s2.grid_refine is False
     assert (s2.user_cfl, s2.user_theta, s2.user_subgrid_r) == (None, None, None)   # ACC knobs
-    assert s2.user_source_cfl is False and s2.lisflood_rate is None
+    assert s2.user_subgrid_upwind is False and s2.lisflood_rate is None
     assert s2.as_dict()["seed_plan"]["sim_time"] == 7200.0
     assert wf.key_settings(s2) != wf.key_settings(st)        # its own checkpoint
     # the caller's settings are untouched
