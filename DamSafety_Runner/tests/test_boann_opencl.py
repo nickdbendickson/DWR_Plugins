@@ -157,11 +157,11 @@ def boann_opencl_accq_matches_cpu_build():
 
 @test
 def boann_opencl_qt_culverts_match_cpu_build():
-    """Culverts on both quadtree engines (test_boann_qt_culvert.qt_culvert_gpu_vs_cpu) on OpenCL
+    """Culverts on both quadtree engines (test_boann_qt_structures.qt_culvert_gpu_vs_cpu) on OpenCL
     against the CPU build (Boann 11.5.0)."""
     _need_opencl_device()
     from nd_breach_runner.tests import test_boann_accq as ta
-    from nd_breach_runner.tests import test_boann_qt_culvert as tc
+    from nd_breach_runner.tests import test_boann_qt_structures as tc
     ta._need_cpu_build()
     print("  quadtree culverts OpenCL vs CPU: {}".format(tc.qt_culvert_gpu_vs_cpu("opencl")))
 

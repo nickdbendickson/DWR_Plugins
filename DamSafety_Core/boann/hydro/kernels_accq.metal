@@ -262,6 +262,93 @@ inline real a9_crest_cap(real qn, real etaL, real etaR, real zf) {
     return fabs(qn) > w ? sg * w : qn;
 }
 
+#define A9_BBLK 12u
+#define A9_BSWITCH RL(0.05)   // bridge.SWITCH_BAND
+
+#define A9_NOFACE 0xFFFFFFFFu
+
+inline uint a9_bface(device const real* ser_ab, uint f, uint axis, constant Params& p) {
+    const uint key = 2u * f + axis;
+    const real hi = (real)(key >> 12), lo = (real)(key & 4095u);
+    device const real* blk = ser_ab + p.bbase;
+    uint a = 0u, b = p.n_bface;          // binary search over the sorted keys
+    while (a < b) {
+        uint m = (a + b) >> 1;
+        device const real* e = blk + m * A9_BBLK;
+        if (e[0] < hi || (e[0] == hi && e[1] < lo)) {
+            a = m + 1u;
+        } else {
+            b = m;
+        }
+    }
+    if (a < p.n_bface) {
+        device const real* e = blk + a * A9_BBLK;
+        if (e[0] == hi && e[1] == lo) {
+            return p.bbase + a * A9_BBLK;
+        }
+    }
+    return A9_NOFACE;
+}
+
+inline real a9_bridge(device const real* ser_ab, uint eo, real etaL, real etaR, real zL, real zR,
+                      real zf, real q,
+                      real qa, real qb, real qp, real nf2, real dt, constant Params& p) {
+    real hf = a9_max(etaL, etaR) - zf;
+    if (hf <= p.h_dry) {
+        return RL(0.0);
+    }
+    device const real* e = ser_ab + eo;
+    const real zlow = e[2], ztop = e[3], beta = e[4];
+    real hc = a9_min(hf, p.h_max);
+    real S = (etaR - etaL) / p.dx;
+    real Q = p.fric2d != 0u ? sqrt(q * q + qp * qp) : fabs(q);
+    real below = a9_min(a9_max((zlow - zf) / hf, RL(0.0)), RL(1.0));
+    real denom = RL(1.0) + p.g * dt * nf2 * Q * a9_inv73(hc) +
+                 dt * e[5] * beta * below * Q / (RL(2.0) * hc * p.dx);
+    real press = p.g * hc * dt * S;
+    real th = p.theta;
+    real qw = th * q + (RL(1.0) - th) * RL(0.5) * (qa + qb);
+    real qn = (qw - press) / denom;
+    if (th < RL(1.0) && ((qn > RL(0.0) && S > RL(0.0)) || (qn < RL(0.0) && S < RL(0.0)))) {
+        qn = (q - press) / denom;
+    }
+    if (e[10] > RL(1.5) && etaL != etaR) {
+        const real eu = a9_max(etaL, etaR), ed = a9_min(etaL, etaR);
+        const real sg = etaL > etaR ? RL(1.0) : RL(-1.0);
+        // upstream energy level: + the approach velocity head (the face's discharge over the
+        // upstream depth, toward the bridge only, at most critical: h / 2)
+        const real hu = eu - (etaL > etaR ? zL : zR), qa = q * sg;
+        real E = eu;
+        if (qa > RL(0.0) && hu > p.h_dry) {
+            E = eu + a9_min(qa * qa / (RL(2.0) * p.g * hu * hu), RL(0.5) * hu);
+        }
+        if (E > zlow && qn * sg > RL(0.0)) {
+            const real Z = a9_max(zlow - zf, RL(0.0));
+            const real a = Z * (RL(1.0) - beta);
+            const real qf = e[6] * a * sqrt(RL(2.0) * p.g * a9_max(E - zf - RL(0.5) * Z, RL(0.0)));
+            const real qs = e[7] * a * sqrt(RL(2.0) * p.g * (E - ed));
+            // outlet free: sluice; tailwater above the low chord: orifice (straight blend over
+            // the first A9_BSWITCH of the opening height)
+            const real wb = Z > RL(0.0) ? a9_min(a9_max((ed - zlow) / (A9_BSWITCH * Z), RL(0.0)),
+                                                  RL(1.0)) : RL(1.0);
+            real cap = qf + wb * (qs - qf);
+            if (E > ztop) {
+                const real H = E - ztop, Hd = ed - ztop, M = e[9];
+                real w = e[8] * H * sqrt(H);
+                if (Hd > M * H) {
+                    const real s = Hd / H;
+                    w = w * a9_min(RL(1.0), s * sqrt(RL(1.0) - s) / (M * sqrt(RL(1.0) - M)));
+                }
+                cap = cap + w;
+            }
+            if (fabs(qn) > cap) {
+                qn = sg * cap;
+            }
+        }
+    }
+    return qn;
+}
+
 inline real a9q_edge(uint kind, real level, real hcell, real zc, real eta_in, real qo, real qp,
                     real n2c, real dt, real dxf, constant Params& p) {
     real etac = zc + hcell;
@@ -669,7 +756,16 @@ kernel void k_faces(AQ_ARGS) {
         const real zb = a9_max(z[L], z[R]);
         const real zf = a9_max(zb, fzc[f]);
         const real dxf = RL(0.5) * (sz[L] + sz[R]) * p.dx;
-        qn = a9q_face(z[L] + h[L], z[R] + h[R], zf, qf[f], qa, qb, qp, nf * nf, dt, dxf, p);
+        // a bridge face (Boann 11.5.0): its two cells are fine leaves (dxf = p.dx), so it is the
+        // uniform ACC's bridge update word for word; the face key is this face's index
+        const uint be = (ok[L] & (axis == 0u ? A9_OK_BX : A9_OK_BY)) != 0
+                            ? a9_bface(ser_ab, f, axis, p) : A9_NOFACE;
+        if (be != A9_NOFACE) {
+            qn = a9_bridge(ser_ab, be, z[L] + h[L], z[R] + h[R], z[L], z[R], zf, qf[f], qa, qb,
+                           qp, nf * nf, dt, p);
+        } else {
+            qn = a9q_face(z[L] + h[L], z[R] + h[R], zf, qf[f], qa, qb, qp, nf * nf, dt, dxf, p);
+        }
         if (zf > zb) {
             qn = a9_crest_cap(qn, z[L] + h[L], z[R] + h[R], zf);
         }

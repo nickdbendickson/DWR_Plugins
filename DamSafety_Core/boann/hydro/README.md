@@ -464,11 +464,11 @@ G0, including water-level edges, point levels, theta < 1 and 1-D friction); wate
 point levels run on the quadtree ACC. Use it for subcritical floodplain and storm flow; on steep
 fast dam-break fronts the local-inertial scheme itself rings (no advection term), and the
 quadtree's level jumps damp that ringing, so peaks come out lower than the uniform ACC's there:
-use `fvq` or FV1 for those. Culverts run (Boann 11.5.0, below). Not on the quadtree ACC yet
-(refused with a message): bridges, an in-terrain breach; no restart files or tracker products.
+use `fvq` or FV1 for those. Culverts and bridges run (Boann 11.5.0, below). Not on the quadtree
+ACC yet (refused with a message): an in-terrain breach; no restart files or tracker products.
 CPU (float64, the reference), Metal and OpenCL (float32).
 
-## Culverts on the quadtree (`culvertfile`; `fvq` and `accq`, Boann 11.5.0)
+## Culverts and bridges on the quadtree (`culvertfile`: `fvq` and `accq`; `bridgefile`: `accq`; Boann 11.5.0)
 
 The same culvert file and links as the uniform ACC and FV1 (culvert.py; HDS-5 tables, patch
 coupling, relaxation, equalisation and draw limits, blockage). Every culvert inlet and outlet patch
@@ -477,8 +477,15 @@ rule; also on a block map given back with `qt_levels`), so the link's functions 
 engines' word for word (a test keeps them so) and read and feed exactly the cells they do there.
 A mesh of fine cells only runs a culvert deck to the uniform engine's bits; on the X1 valley (a
 road fill with a box culvert, 4 m cells, coarse cells away from the fill) the culvert's flow is
-the uniform engine's and the flooded area within CSI 0.99 (test_boann_qt_culvert.py). The run
+the uniform engine's and the flooded area within CSI 0.99 (test_boann_qt_structures.py). The run
 writes `<resroot>.culvert` and the stats' `culverts` list as the uniform engines do.
+
+Bridges run on the quadtree ACC: both cells of every bridge face are kept fine, so the face's
+update is the uniform ACC's bridge update word for word (slope over dx, pier drag, the energy-level
+sluice / orifice / deck weir cap of 11.0.0), the face found by its quadtree face index. On the B1
+channel the pools up- and downstream of the bridge match the uniform ACC within 1 cm in pressure
+flow and overtopping with 2 m leaves away from the bridge (theta 0.7; at theta 1 the uniform ACC
+itself rings on that 14 m2/s inflow). FV1 bridges stay on the uniform FV1 for now.
 
 ## Breaklines (`breaklinefile`; ACC and FV1, Boann 11.1.0)
 

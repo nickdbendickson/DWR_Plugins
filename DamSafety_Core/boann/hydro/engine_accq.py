@@ -19,7 +19,10 @@ Culverts (0.2.0, Boann 11.5.0): the uniform ACC's culvert links, word for word. 
 outlet patch cell and level cell is kept fine (also on a block map read back), so k_head reads and plans them as on the uniform
 grid.
 
-Not on the quadtree yet (refused, never dropped): bridges, an in-terrain breach.
+Bridges (0.2.0, Boann 11.5.0): the uniform ACC's bridge face update, word for word, on bridge
+faces whose two cells are kept fine (the face's slope over dx, as on the uniform grid).
+
+Not on the quadtree yet (refused, never dropped): an in-terrain breach.
 No dry-tile skip, no restart files, no particle tracker (the deck's tracker words are ignored with
 a note). Runs on the CPU (float64, the reference; cpu32 the float32 build), Metal and OpenCL.
 
@@ -33,6 +36,7 @@ import numpy as np
 from . import acc9_backend as ab
 from . import bc9
 from . import breakline as bl
+from . import bridge as br
 from . import culvert as cv
 from . import deckio as dio
 from . import engine_acc9 as e9
@@ -41,7 +45,7 @@ from . import qtmesh
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC on a quadtree (local inertial, block quadtree)"
-VERSION = "0.2.0"     # 0.2.0 (Boann 11.5.0): culvert links. 0.1.0 (Boann 11.4.0): first quadtree ACC (CPU, Metal, OpenCL)
+VERSION = "0.2.0"     # 0.2.0 (Boann 11.5.0): culvert links and bridges. 0.1.0 (Boann 11.4.0): first quadtree ACC (CPU, Metal, OpenCL)
 
 G, H_DRY, H_VEL, H_MAX = e9.G, e9.H_DRY, e9.H_VEL, e9.H_MAX
 NODATA = e9.NODATA
@@ -50,9 +54,6 @@ BATCH_STEPS = e9.BATCH_STEPS
 
 def refuse(d):
     """Stop on what the quadtree does not run yet, rather than run the deck without it."""
-    if getattr(d, "bridges", None):
-        raise EngineError("the .par file has a bridgefile, which Boann's quadtree ACC does not "
-                          "run yet. Use the ACC engine (--solver acc) for bridges.")
     if getattr(d, "breach", None) is not None:
         raise EngineError("the .par file has a breachfile, which Boann's quadtree ACC does not "
                           "lower into the bed yet. Use the ACC engine (--solver acc).")
@@ -104,12 +105,45 @@ def _gauge_cells(gauges, ny, nx):
 
 
 def _culvert_cells(d):
-    """(row, col) of every culvert patch and level cell: kept fine"""
+    """(row, col) of every culvert patch and level cell and of the two cells of every bridge
+    face: kept fine"""
     out = []
     for lk in getattr(d, "culverts", None) or []:
         for patch in (lk.pin, lk.pout, lk.sin, lk.sout):
             out += [(int(j), int(i)) for j, i in patch]
+    for pb in getattr(d, "bridges", None) or []:
+        for _ax, _f, L, R in pb.faces:
+            out += [divmod(int(L), d.nx), divmod(int(R), d.nx)]
     return out
+
+
+def _bridge_block(d, m):
+    """(block, [(leaf, bit)]) of bridge.kernel_pack with each face's key on the quadtree face
+    between its two (fine) cells"""
+    if not getattr(d, "bridges", None):
+        return np.zeros(0), []
+    block, _bits = br.kernel_pack(d.bridges, d.bridge_settings)
+    rows = block.reshape(-1, br.BLOCK).copy()
+    own = m.own.ravel()
+    faces = {}
+    for f in np.flatnonzero(m.kind == qtmesh.K_IN):
+        faces[(int(m.axis[f]), int(m.fcell[f, 0]), int(m.fcell[f, 1]))] = int(f)
+    where = {}
+    for pb in d.bridges:
+        for ax, f, L, R in pb.faces:
+            lf, rf = int(own[int(L)]), int(own[int(R)])
+            fq = faces.get((int(ax), lf, rf))
+            if fq is None or m.size[lf] != 1 or m.size[rf] != 1:
+                raise EngineError("a bridge face (cells {} / {}) is not between two fine quadtree "
+                                  "cells (mesh bug)".format(int(L), int(R)))
+            where[2 * int(f) + int(ax)] = (fq, int(ax), lf)
+    bits = []
+    for r in rows:
+        fq, ax, lf = where[int(round(r[0] * br.KEY_BASE + r[1]))]
+        r[0], r[1] = divmod(2 * fq + ax, int(br.KEY_BASE))
+        bits.append((lf, br.OK_BX if ax == 0 else br.OK_BY))
+    order = np.argsort(rows[:, 0] * br.KEY_BASE + rows[:, 1], kind="stable")
+    return rows[order].ravel(), bits
 
 
 class _Proxy:
@@ -180,8 +214,9 @@ class Engine:
         self.rain = rain
         nc, nf = m.nc, m.nf
         self.n_src = len(s_cell)
+        bblock, bbits = _bridge_block(d, m)
         lay = ab.accq_layout(nc, nf, m.cface.size, len(s_cell), len(series), real,
-                             n_cblock=cblock.size)
+                             n_cblock=cblock.size + bblock.size)
         a = self.a = backend.allocate(lay)
         a["z"][:] = m.z
         a["nm"][:] = m.n
@@ -201,6 +236,8 @@ class Engine:
                 ok[leaf] |= ab.OK_QVAR
             elif kind == ab.PLEVEL:
                 ok[leaf] |= ab.OK_LEVEL
+        for leaf, bit in bbits:                    # bridge faces, on the cell west / north
+            ok[leaf] |= np.uint8(bit)
         a["ok"][:] = ok
         a["h"][:] = m.h0
         a["fac"][:] = 1.0
@@ -245,6 +282,10 @@ class Engine:
                 sdh[s0:s0 + cv.N_STATE] = 0.0
                 sdh[s0 + 4] = sdh[s0 + 5] = -1.0e30 if real == np.float64 else -3.0e38
                 self.c_state.append(s0)
+        self.n_bface = bblock.size // br.BLOCK
+        self.bbase = 2 * len(series) + cblock.size
+        if self.n_bface:
+            a["ser_ab"][self.bbase:self.bbase + bblock.size] = bblock
         a["ust"][ab.U_NSTEP] = 2
         p = self.p = backend.params()
         p.nx, p.ny = d.nx, d.ny
@@ -252,6 +293,7 @@ class Engine:
         p.wr = ab.accq_rows(nc, nf)
         p.n_src, p.n_series = len(s_cell), len(series)
         p.n_culv = self.n_culv
+        p.n_bface, p.bbase = self.n_bface, self.bbase
         p.fric2d = 1 if d.fric2d else 0
         p.rain = rain
         p.dx, p.dt_max, p.alpha, p.g = d.dx, d.dt_max, d.alpha, G
@@ -509,6 +551,8 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
     }
     if culverts_out:
         stats["culverts"] = culverts_out
+    if d.bridges:
+        stats["bridges"] = br.summary(d.bridges, d.bridge_settings, say)
     if d.crest:
         stats["breaklines"] = bl.summary(d.crest, d.z, d.nx, d.dx)
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None

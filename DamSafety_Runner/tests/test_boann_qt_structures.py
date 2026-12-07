@@ -1,11 +1,20 @@
-"""Boann 11.5.0: culvert links on the quadtree (engine_accq.py / engine_fvq.py, the uniform ACC's
-and FV1's culvert link copied word for word into kernels_accq.metal / kernels_fvq.metal). Every
-culvert patch and level cell is kept fine. Gates: a mesh of fine cells only runs a culvert deck to
-the uniform engine's bits (the closed box, and the ACC flat channel with its water-level tail);
-on the X1 valley (a road fill with a box culvert, 4 m cells, the default mesh with coarse cells
-away from the fill) the culvert's flow is the uniform engine's, the flooded area within CSI 0.98
-and the volume kept; a block map read back that makes the culvert's cells coarse is made fine
-there rather than run."""
+"""Boann 11.5.0: culvert links (engine_accq.py and engine_fvq.py) and bridges (engine_accq.py) on
+the quadtree. The uniform ACC's and FV1's culvert link and the uniform ACC's bridge face update are
+copied word for word into kernels_accq.metal / kernels_fvq.metal; every culvert patch and level
+cell and both cells of every bridge face are kept fine.
+
+Culvert gates: a mesh of fine cells only runs a culvert deck to the uniform engine's bits (the
+closed box, and the ACC flat channel with its water-level tail); on the X1 valley (a road fill
+with a box culvert, 4 m cells, the default mesh with coarse cells away from the fill) the culvert's
+flow is the uniform engine's, the flooded area within CSI 0.98 and the volume kept; a block map
+read back that makes the culvert's cells coarse is made fine there rather than run.
+
+Bridge gates (ACC): the B1 channel on a mesh of fine cells only is the uniform ACC bit for bit;
+with coarse cells away from the bridge (1 m cells, 2 m leaves upstream and downstream) the steady
+pools upstream and downstream of the bridge are the uniform ACC's within 1 cm in pressure flow and
+overtopping (theta 0.7: at theta 1 the uniform ACC itself rings on this 14 m2/s inflow, 2 m cells
+blow up at the held corner, so the gate compares the damped scheme). FV1 bridges stay uniform-only.
+"""
 import os
 import shutil
 import tempfile
@@ -18,6 +27,7 @@ from nd_breach_runner.core.metalflood import engine_accq as eaq
 from nd_breach_runner.core.metalflood import engine_fv as efv
 from nd_breach_runner.core.metalflood import engine_fvq as efq
 from nd_breach_runner.core.metalflood import qtmesh
+from nd_breach_runner.tests.registry import Skip
 from nd_breach_runner.tests.registry import test
 from nd_breach_runner.tests.test_boann_accq import _need_cpu_build
 
@@ -41,6 +51,10 @@ def _fine_levels(par):
 
 
 def _pair(make, uniform, quad, levels=None):
+    return _pair_files(make, uniform, quad, (".max", ".maxVc", ".culvert"), levels)
+
+
+def _pair_files(make, uniform, quad, exts, levels=None):
     d = tempfile.mkdtemp(prefix="qtcv_")
     try:
         pu = make(os.path.join(d, "u"))
@@ -49,10 +63,12 @@ def _pair(make, uniform, quad, levels=None):
         kw = {} if levels is None else {"levels": levels(pq)}
         sq = quad(pq, backend="cpu", log=_quiet, **kw)
         out = {}
-        for ext in (".max", ".maxVc", ".culvert"):
+        for ext in exts:
             out[ext] = (_read(pu, ext), _read(pq, ext))
-        cu = np.loadtxt(_res(pu, ".culvert"), skiprows=1, ndmin=2)
-        cq = np.loadtxt(_res(pq, ".culvert"), skiprows=1, ndmin=2)
+        cu = cq = None
+        if ".culvert" in exts:
+            cu = np.loadtxt(_res(pu, ".culvert"), skiprows=1, ndmin=2)
+            cq = np.loadtxt(_res(pq, ".culvert"), skiprows=1, ndmin=2)
         mu = np.loadtxt(_res(pu, ".max"), skiprows=6)
         mq = np.loadtxt(_res(pq, ".max"), skiprows=6)
         return su, sq, out, (cu, cq), (mu, mq)
@@ -135,10 +151,65 @@ def boann_qt_culvert_cells_are_kept_fine_on_a_coarse_block_map():
             shutil.rmtree(d, ignore_errors=True)
 
 
+def _b1(q, tail, sim, dx=1.0):
+    def make(f):
+        return cc.b1_channel(f, dx=dx, q=q, tail=tail, sim=sim,
+                             extra=["qt_point_radius 10", "saveint {:g}".format(sim),
+                                    "theta 0.7"])
+    return make
+
+
+def _pools(par):
+    res = os.path.join(os.path.dirname(par), "res")
+    wd = sorted(f for f in os.listdir(res) if f.endswith(".wd"))[-1]
+    h = np.loadtxt(os.path.join(res, wd), skiprows=6)
+    nx = h.shape[1]
+    return float(h[:, int(0.30 * nx):int(0.45 * nx)].mean()), \
+        float(h[:, int(0.55 * nx):int(0.70 * nx)].mean())
+
+
+@test
+def boann_qt_bridge_all_fine_is_the_uniform_acc_bit_for_bit():
+    """G0 with a bridge: the B1 channel (pressure flow) on a mesh of fine cells only writes the
+    uniform ACC's .max and .maxVc, in the same steps."""
+    _need_cpu_build()
+    su, sq, out, _c, _m = _pair_files(_b1(160.0, 2.0, 600.0, dx=2.0), e9.run_par, eaq.run_par,
+                                      (".max", ".maxVc"), levels=_fine_levels)
+    _same_bits(out, "ACC bridge")
+    if su["steps"] != sq["steps"]:
+        raise AssertionError("steps {} vs {}".format(su["steps"], sq["steps"]))
+
+
+@test
+def boann_qt_bridge_pools_match_the_uniform_acc():
+    """The B1 channel at 1 m with 2 m leaves away from the bridge: in pressure flow (160 m3/s,
+    tail 2 m) and overtopping (280 m3/s, tail 3.5 m) the pools upstream and downstream of the
+    bridge at 40 min are the uniform ACC's within 1 cm; bridge stats written."""
+    _need_cpu_build()
+    for q, tail in ((160.0, 2.0), (280.0, 3.5)):
+        d = tempfile.mkdtemp(prefix="qtbr_")
+        try:
+            pu = _b1(q, tail, 2400.0)(os.path.join(d, "u"))
+            e9.run_par(pu, backend="cpu", log=_quiet)
+            pq = _b1(q, tail, 2400.0)(os.path.join(d, "q"))
+            sq = eaq.run_par(pq, backend="cpu", log=_quiet)
+            if len(sq["quadtree"]["cells_by_size"]) < 2:
+                raise AssertionError("one level: {}".format(sq["quadtree"]))
+            (uu, du), (uq, dq) = _pools(pu), _pools(pq)
+            if abs(uu - uq) > 0.01 or abs(du - dq) > 0.01:
+                raise AssertionError("q {}: pools {} / {} vs uniform {} / {}".format(
+                    q, uq, dq, uu, du))
+            if not sq.get("bridges"):
+                raise AssertionError("no bridge summary in the stats")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def qt_culvert_gpu_vs_cpu(backend):
     """The X1 valley (4 m) with its culvert on both quadtree engines, backend against the CPU build
     (ACC: the float64 build): the culvert's peak flow within 2 %, peak depth within 2 cm where
-    either is wet. test_boann_opencl.py runs it on OpenCL, the Metal workflow on the Mac."""
+    either is wet; and the ACC bridge (B1 pressure flow) pools within 1 cm. test_boann_opencl.py
+    runs it on OpenCL, the Metal workflow on the Mac."""
     out = {}
     for name, quad in (("accq", eaq.run_par), ("fvq", efq.run_par)):
         res = {}
@@ -160,6 +231,24 @@ def qt_culvert_gpu_vs_cpu(backend):
             raise AssertionError("{} on {}: culvert peak {} vs {}, depth {}".format(
                 name, backend, qb, qa, dh))
         out[name] = {"culvert_peak": (qa, qb), "max": dh}
+    # the ACC bridge: B1 pressure flow, 2 m cells
+    pools = {}
+    for bk in ("cpu", backend):
+        d = tempfile.mkdtemp(prefix="qtbrg_")
+        try:
+            par = _b1(160.0, 2.0, 1800.0, dx=2.0)(d)
+            s = eaq.run_par(par, backend=bk, log=_quiet)
+            if s["backend"] != bk:
+                raise AssertionError("accq bridge ran on {}".format(s["backend"]))
+            pools[bk] = _pools(par)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    du = abs(pools["cpu"][0] - pools[backend][0])
+    dd = abs(pools["cpu"][1] - pools[backend][1])
+    if du > 0.01 or dd > 0.01:
+        raise AssertionError("accq bridge on {}: pools {} vs {}".format(backend, pools[backend],
+                                                                       pools["cpu"]))
+    out["accq_bridge"] = {"pools": pools}
     return out
 
 
@@ -167,7 +256,6 @@ def qt_culvert_gpu_vs_cpu(backend):
 def boann_qt_culvert_metal_matches_cpu_build():
     """Culverts on both quadtree engines on the Apple GPU (qt_culvert_gpu_vs_cpu)."""
     from nd_breach_runner.core.metalflood import backends as mfb
-    from nd_breach_runner.tests.registry import Skip
     ok, why = mfb.metal_available()
     if not ok:
         raise Skip("no Metal GPU here ({})".format(why))
@@ -176,11 +264,11 @@ def boann_qt_culvert_metal_matches_cpu_build():
 
 
 if __name__ == "__main__":
-    from nd_breach_runner.tests.registry import TESTS, Skip as _Skip
+    from nd_breach_runner.tests.registry import TESTS
     for fn in TESTS:
-        if fn.__module__ == "__main__" or fn.__module__.endswith("test_boann_qt_culvert"):
+        if fn.__module__ == "__main__" or fn.__module__.endswith("test_boann_qt_structures"):
             try:
                 fn()
                 print("ok  ", fn.__name__, flush=True)
-            except _Skip as e:
+            except Skip as e:
                 print("skip", fn.__name__, e, flush=True)
