@@ -152,6 +152,28 @@ def hecras_windows_stale_results_overwritten_by_fresh_rasunsteady():
         shutil.rmtree(root, ignore_errors=True)
 
 
+@test
+def hecras_windows_failed_run_keeps_its_partial_results():
+    # 3.136.1: a Ras.exe that stops early leaves <name>.p01.tmp.hdf holding the hours it ran
+    # (Absaraka 12-07: 39 of 48 h); when RasUnsteady.exe cannot finish it either, the partial is
+    # moved to <name>.p01.partial.hdf, never deleted, and never left at the canonical name.
+    root = _tmp()
+    try:
+        _project(root)
+        run, calls = _runner(root, ras_writes=["Dam.b01", "Dam.x01", "Dam.p01.tmp.hdf"])
+        try:
+            HW.run_plan(root, d=_d(), env={}, runner=run, check=lambda p: False)
+            raise AssertionError("expected no results")
+        except HW.WindowsRunError as e:
+            assert "Dam.p01.partial.hdf" in str(e), e
+        assert [c[0] for c in calls] == ["Ras.exe", "RasUnsteady.exe"]
+        assert os.path.isfile(os.path.join(root, "Dam.p01.partial.hdf"))
+        assert not os.path.exists(os.path.join(root, "Dam.p01.tmp.hdf"))
+        assert not os.path.exists(os.path.join(root, "Dam.p01.hdf"))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 class _Ras:
     def __init__(self, root, write=True):
         self.root, self.write, self.calls = root, write, []

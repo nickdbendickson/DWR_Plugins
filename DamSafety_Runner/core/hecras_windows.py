@@ -276,6 +276,11 @@ def _run(cmd, cwd, timeout, runner):
                                          (getattr(r, "stderr", "") or ""))[-2000:]
 
 
+def partial_hdf(plan_file):
+    """<name>.p##.partial.hdf: where a run that stopped early leaves the results it wrote."""
+    return os.path.splitext(results_hdf(plan_file))[0] + ".partial.hdf"
+
+
 def run_headless(prj, plan_file, d, timeout=None, runner=_popen_run, check=None, log=None):
     """Ras.exe -c, then RasUnsteady.exe on the run inputs when needed. Returns the results
     HDF or raises WindowsRunError. A results HDF is accepted only when it is freshly produced
@@ -329,22 +334,29 @@ def run_headless(prj, plan_file, d, timeout=None, runner=_popen_run, check=None,
         raise WindowsRunError("RasUnsteady.exe could not be started: {}".format(e))
     log("RasUnsteady.exe {} x{}: exit {}".format(os.path.basename(tmp), num, rc2))
     # Promote the .tmp.hdf to the canonical results name ONLY when RasUnsteady succeeded and the
-    # tmp positively verifies; otherwise delete the partial so a failed/partial run never leaves a
+    # tmp positively verifies; otherwise move the partial aside to <name>.p##.partial.hdf (3.136.1:
+    # it was deleted, which threw away 39 simulated hours of a 48 h Absaraka run whose Ras.exe
+    # died; the hours it holds can still be read) so a failed/partial run never leaves a
     # file at <name>.p##.hdf for the resume path to pick up as finished. A stale pre-existing
     # <name>.p##.hdf (from an earlier run) is overwritten by the fresh verified tmp: it must not
     # block promotion, or this launch's real results are deleted and the run wrongly reports no
     # results (os.replace advances the mtime, so fresh(out) below then accepts it).
     if rc2 == 0 and os.path.isfile(tmp) and _has_results(tmp, check):
         os.replace(tmp, out)
-    elif os.path.isfile(tmp):
+    partial = None
+    if not (rc2 == 0 and fresh(out)) and os.path.isfile(tmp):
+        partial = partial_hdf(plan_file)
         try:
-            os.remove(tmp)
+            os.replace(tmp, partial)
+            log("kept the partial results as {}".format(os.path.basename(partial)))
         except OSError:                                          # noqa
-            pass
+            partial = None
     if rc2 == 0 and fresh(out):
         return out
     extra = ("; results could not be verified (h5py not available) - waiting for a manual run"
-             if _unverifiable(out, check) or _unverifiable(tmp, check) else "")
+             if _unverifiable(out, check) or _unverifiable(partial or tmp, check) else "")
+    if partial:
+        extra += "; the partial results are kept in {}".format(os.path.basename(partial))
     raise WindowsRunError("RasUnsteady.exe gave no results (exit {}){}{}".format(
         rc2, (": " + txt2.strip()) if txt2.strip() else "", extra))
 
