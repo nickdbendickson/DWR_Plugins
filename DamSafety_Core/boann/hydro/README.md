@@ -406,7 +406,7 @@ qtbuild.py). Each tile takes the finest level any rule asks for:
 
 | `.par` word | `[mesh]` key | rule | default |
 |---|---|---|---|
-| - | `kind = "quadtree"` | run FV1 on the quadtree (solver `fvq`) | `"uniform"` |
+| - | `kind = "quadtree"` | run FV1 on the quadtree (solver `fvq`), or ACC with `[solver] name = "acc"` (solver `accq`) | `"uniform"` |
 | `qt_finest M` | `finest` | must equal the DEM's cell (checked) | the DEM's cell |
 | `qt_coarsest M` | `coarsest` | coarsest cell, m (or `qt_maxlevel K`, 0..3) | 8x finest |
 | `qt_tol M` | `tol` | relief: the coarsest level whose leaf mean beds stand within M m of every fine bed | 0.10 |
@@ -434,6 +434,26 @@ level over each fine bed under it. A mesh of fine cells only gives the uniform F
 for bit (test_boann_fvq.py, gate G0). Not on the quadtree yet (refused with a message):
 culverts, bridges, water-level edges, an in-terrain breach, restart files. It runs on Metal,
 OpenCL or the CPU build, like FV1.
+
+## Quadtree ACC (`--solver accq`, alias `acc-quadtree`; Boann 10.16.0)
+
+The local-inertial ACC solver on the same quadtree and mesh words as `fvq` (quadtree design phase
+Q5; engine_accq.py, kernels_accq.metal). The uniform ACC's face, edge and step functions are
+copied word for word (a test keeps them so); what the quadtree changes: a face's slope is taken
+over its centre-to-centre distance (half the two cells' sides), the discharges the face update
+reads around it (behind, ahead, and the transverse ones for the friction speed) are each side's
+length-weighted mean, continuity and the positivity limiter use the cell's own side and area, and
+the wave speed that sets the global step is divided by the cell's side in fine cells. Gauge
+sections and places where an edge boundary changes kind (free / water level / wall) stay fine.
+
+A mesh of fine cells only gives the uniform ACC's answer bit for bit (test_boann_accq.py, gate
+G0, including water-level edges, point levels, theta < 1 and 1-D friction); water-level edges and
+point levels run on the quadtree ACC. Use it for subcritical floodplain and storm flow; on steep
+fast dam-break fronts the local-inertial scheme itself rings (no advection term), and the
+quadtree's level jumps damp that ringing, so peaks come out lower than the uniform ACC's there:
+use `fvq` or FV1 for those. Not on the quadtree ACC yet (refused with a message): culverts,
+bridges, an in-terrain breach; no restart files or tracker products. CPU (float64, the
+reference), Metal and OpenCL (float32).
 
 ## Breaklines (`breaklinefile`; ACC and FV1, Boann 10.13.0)
 
