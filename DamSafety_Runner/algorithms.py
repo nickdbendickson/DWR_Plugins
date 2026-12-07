@@ -800,25 +800,31 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                    "separated by ;; (NDDOT bridge inventory, NDDOT Center Line Pipes, NTAD NBI; "
                    "NBI item 43B = 19 is a culvert; SARP / USGS stream crossings place and type "
                    "crossings but carry no size)", advanced=True)
-        self._bool("CULVERT_PACK_CROSSINGS", "Culvert guesses: also use the offline pack's SARP "
-                   "and USGS stream crossings", True, advanced=True,
+        self._bool("CULVERT_PACK_CROSSINGS", "Culvert guesses: use the pack's SARP / USGS "
+                   "stream crossings", True, advanced=True,
                    help="3.138.0: the pack's ABI_small_barriers_surveyed, "
                    "ABI_road_crossings_unsurveyed and USGS_stream_crossings points. A point near "
                    "a road-crossing guess tags it with its type; a point on the flow path with no "
                    "road there becomes a crossing of its own; a crossing typed bridge, ford or "
                    "no crossing is not cut as a culvert (unless an inventory culvert sized it) "
                    "and a bridge is left open by the crest burn. They never give a size.")
-        self._bool("CULVERT_XING_TAG", "Crossing points: tag road-crossing guesses with their "
-                   "SARP / USGS source and type", True, advanced=True,
-                   help="Off: no point tags a guess, so no type drops a bridge or a ford.")
-        self._bool("CULVERT_XING_ADD", "Crossing points: add a crossing where a point lies on "
-                   "the flow path and no road line crosses", True, advanced=True)
-        self._bool("CULVERT_XING_MINOR_TAG", "Crossing points on trails / private roads (USGS, "
-                   "TIGER S1500, S1710-S1830): tag guesses", True, advanced=True)
+        self._bool("CULVERT_XING_TAG", "Crossing points: tag road-crossing guesses", True,
+                   advanced=True, help="A SARP / USGS point within the match distance tags a "
+                   "road-crossing guess with its source and type. Off: no point tags a guess, so "
+                   "no type drops a bridge or a ford.")
+        self._bool("CULVERT_XING_ADD", "Crossing points: add crossings where no road line "
+                   "crosses", True, advanced=True, help="A SARP / USGS point on the flow path (or "
+                   "a CHANNEL_LINES line) with no road-crossing guess near it becomes a guess of "
+                   "its own.")
+        self._bool("CULVERT_XING_MINOR_TAG", "Crossing points on trails / private roads: tag "
+                   "guesses", True, advanced=True, help="USGS points on TIGER classes S1500 and "
+                   "S1710-S1830 (4WD trails, walkways, private roads, bike paths ...).")
         self._bool("CULVERT_XING_MINOR_ADD", "Crossing points on trails / private roads: add "
-                   "crossings of their own", False, advanced=True)
-        self._bool("CULVERT_XING_MODEL", "Crossing points: model the crossings they add as "
-                   "culverts (off = list them only)", True, advanced=True)
+                   "crossings", False, advanced=True, help="USGS points on TIGER classes S1500 "
+                   "and S1710-S1830 become crossings of their own where no road line crosses.")
+        self._bool("CULVERT_XING_MODEL", "Crossing points: model added crossings as culverts", True,
+                   advanced=True, help="Off: the crossings the points add are listed in "
+                   "culvert_candidates.csv only, not modelled.")
         self._bool("CULVERT_CUT", "Culvert guesses: allow cutting them into the DEM", True,
                    advanced=True,
                    help="Off: guessed and inventory-matched culverts are never cut through the "
