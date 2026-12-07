@@ -85,3 +85,41 @@ deeper than 8.10.0 on the bumpy valley deck (failing `metalflood_fv2_has_no_velo
 gap bound). Limited to banks, the valley deck is within 0.6 cm of 8.10.0, and the draining-beach
 lake keeps less shoreline current than 8.10.0 (1.4e-4 vs 3.3e-4 m/s at 4 h; 0.41 m/s without the
 blend).
+
+## DG2 (Boann 12.0.0)
+
+Written 2026-12-07 by the same clean session, on main at Boann 11.0.0, after Nick asked for DG2 to
+stop reusing the earlier reconstruction. DG2 had none on main: its faces were plain Audusse.
+
+Sources used: this session's own `mf_srm` on main (`kernels_fv.metal`, written clean-room for
+10.0.0), main's `kernels_dg2.metal` (plain Audusse, no reconstruction), main's `kernels_fv2.metal`
+(the project's own per-stage friction, Boann 8.11.0; FV2 has no reconstruction), the spec's DG2
+section (rules a and b, friction inside each RK2 stage), `plane_table.md` and `film.py` (results
+and the test deck only), and black-box runs of main.
+
+Not opened: `kernels_dg2.metal` or any other file on `claude/dg2-thin-film`, its commits or diffs,
+and everything listed under "Not opened" above.
+
+Disclosure: the project's memory system again showed this session, unasked, short summaries of
+project notes that mention the unmerged DG2 port: that it used the reconstruction with
+per-stage friction and the fade, stored extra face terms because Metal's buffer slots were full, and
+held its planes only with the default limiter. No code; the spec already states the same rules.
+
+What was written:
+
+- The `mf_srm` block (from `mf_froude` to the end of `mf_srm`) copied byte for byte into
+  `kernels_dg2.metal` (each kernel file compiles alone); `metalflood_dg2_surface_reconstruction_is_fv1s_byte_for_byte`
+  keeps the two equal.
+- `mf_dg2_srm_x` / `mf_dg2_srm_y`: one face's reconstruction from the two cells' modal edge depths
+  (`h0 ± √3 · slope`, clipped at 0), their edge velocities, the cell-average beds and each cell's
+  minmod bed change across one cell (0 next to the domain edge or NoData), as FV1 feeds averages.
+- `k_faces_dg2` gives HLLC the reconstructed face depths `sL`, `sR`. `k_cont_dg2` calls the same
+  functions again for each of the cell's four faces (no free buffer slot; same inputs, same
+  answer): the average momentum equation adds `bL` / `bR` (rule a), the slope equations add
+  `½ g (h_edge² − s²)` (rule b).
+- Friction: `mf_dg2_fric` (the existing piecewise-planar exact Manning solve, moved into a
+  function) applied to each stage's forward-Euler state before the SSP-RK2 blend, with FV2's
+  handling of a dry stage state (no momentum) and of an overdrawn stage (retard the blend).
+
+Without the friction change the reconstruction alone left planes 35-90 % too shallow in a two-cell
+checkerboard: the frictionless predictor's velocities, not the faces, set the corrector's fluxes.

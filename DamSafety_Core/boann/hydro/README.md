@@ -535,6 +535,17 @@ forward Euler in time:
   predictor drove a thin sheet on a slope 10–20× past its steady speed and the corrector's fluxes
   broke the CFL limit: an inflow-fed sheet of 1–50 mm sat 50–85 % too shallow and never settled.
   Now within 0.1 % of Manning normal depth on 2 % and 30 % planes (1, 5 and 10 m cells).
+- **DG2 surface reconstruction and friction per stage (Boann 12.0.0)**: DG2 calls the same
+  `mf_srm` at each interior face (a byte-identical copy in `kernels_dg2.metal`; a test checks the
+  two copies match), fed with each side's modal edge depth instead of a cell average. Its face
+  depths go to HLLC; its bed terms enter only the element-average momentum equation; the slope
+  (first-moment) equations take the Audusse form `½ g (h_edge² − s²)` with the reconstructed face
+  depth `s`, so the reconstruction never forces a uniform sheet's discharge slope. Both kernels
+  recompute the reconstruction from the same inputs (Metal's buffer slots are full). Manning
+  friction acts inside each SSP-RK2 stage, piecewise planar (as FV2). An inflow-fed sheet on 2 %
+  and 30 % planes sits within 0.35 % of normal depth with the default limiter (was −45 % to
+  +266 %); without the limiter the 5 and 10 m cases hold too, while 1 m cells and 50 mm sheets hit
+  unlimited DG2's float32 slope noise, as before.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
   explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
   edges are reflective walls.
