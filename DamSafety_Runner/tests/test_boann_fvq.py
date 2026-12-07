@@ -32,12 +32,12 @@ from nd_breach_runner.tests.registry import Skip, test
 HERE = os.path.dirname(os.path.abspath(mfb.__file__))
 COPIED = ("mf_vel", "mf_mm", "mf_froude", "mf_srm_bed", "mf_srm", "mf_crest", "mf_hllc",
           "mf_ghost_wall", "mf_free_un", "mf_ghost_level", "mf_series", "mf_free_und",
-          "mf_edge_face")
+          "mf_edge_face", "mf_crest_cap")
 COPIED_LINES = ("#define MF_NODATA", "#define MF_TEPS", "#define MF_HVEL", "#define MF_SLOPE_EPS",
                 "#define MF_N ", "#define MF_S ", "#define MF_E ", "#define MF_W ",
                 "#define MF_SRM_D0", "#define MF_SRM_D1", "#define MF_SRM_F0", "#define MF_SRM_F1",
                 "#define MF_WL_NONE", "#define MF_WL_CUT", "struct F3 ", "struct SRM ",
-                "struct Gh ")
+                "struct Gh ", "#define MF_CREST_C", "#define MF_CREST_M")
 
 
 def _quiet(*_a, **_k):
@@ -209,6 +209,42 @@ def _valley(ny=40, nx=56, dx=5.0):
     z[5:8, 40:44] = np.nan
     h = np.where(xx < 15, np.maximum(2.0 - np.nan_to_num(z), 0), 0.0)
     return z, h
+
+
+@test
+def boann_fvq_fine_depths_keep_each_leafs_volume():
+    """qtmesh.depth_fine (review fix 2026-12-07): a wet coarse leaf's fine depths sum to its own
+    volume whether or not its level clears every fine bed under it (a shallow leaf on rough
+    ground pours its water into the low fine cells instead of writing them deep by up to the
+    relief tolerance); a level that clears every bed is unchanged; nothing negative."""
+    rng = np.random.default_rng(1)
+    ny, nx = 32, 48
+    z = rng.normal(0.0, 0.2, (ny, nx))
+    lv = np.zeros(qtmesh.tiles_of(ny, nx), int)
+    lv[0, 1], lv[1, 1], lv[0, 2], lv[1, 2] = 1, 2, 1, 1
+    m = qtmesh.Mesh(z, np.ones((ny, nx), bool), np.full((ny, nx), 0.03), np.zeros((ny, nx)),
+                    1.0, qtmesh.balance(lv), 16)
+    if len(m.stats()["cells_by_size"]) < 2:
+        raise AssertionError(m.stats())
+    h = np.abs(rng.normal(0.1, 0.1, m.nc))
+    hf = m.depth_fine(h, m.z, z, 1e-3)
+    if (hf < 0.0).any():
+        raise AssertionError("negative fine depth")
+    shallow = deep = 0
+    for leaf in np.flatnonzero((m.size > 1) & (h > 1e-3)):
+        cells = m.own == leaf
+        if abs(hf[cells].sum() - h[leaf] * m.size[leaf] ** 2) > 1e-9:
+            raise AssertionError("leaf {}: fine depths {} vs volume {}".format(
+                leaf, hf[cells].sum(), h[leaf] * m.size[leaf] ** 2))
+        if m.z[leaf] + h[leaf] >= z[cells].max():
+            deep += 1
+            if not np.allclose(hf[cells], m.z[leaf] + h[leaf] - z[cells], atol=1e-12):
+                raise AssertionError("a level clearing every bed moved")
+        else:
+            shallow += 1
+    if not shallow or not deep:
+        raise AssertionError("the case should hold both kinds of leaf ({}, {})".format(
+            shallow, deep))
 
 
 @test

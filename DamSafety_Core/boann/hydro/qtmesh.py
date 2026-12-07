@@ -338,17 +338,55 @@ class Mesh:
 
     def depth_fine(self, h, zleaf, zfine, dry):
         """fine depths from leaf depths: a fine-level leaf keeps its own depth; a wet coarse leaf
-        (h > dry) holds its level over each fine bed, max(0, z_leaf + h - z_fine)."""
+        (h > dry) holds one level over its fine beds that keeps its volume: z_leaf + h where that
+        clears every fine bed under it (z_leaf is their mean, so the fine depths sum to n h), else
+        the lower level eta with sum max(0, eta - z_fine) = n h (the leaf's water poured into its
+        own fine ground, the lowest cells first). A dry coarse leaf writes 0."""
         h = np.asarray(h, np.float64)
         hf = self.to_fine(h)
         m = self.own >= 0
         own = np.where(m, self.own, 0)
         coarse = m & (self.size[own] > 1)
-        if coarse.any():
-            eta = self.to_fine(np.asarray(zleaf, np.float64) + h)
-            wet = coarse & (hf > dry)
-            hf = np.where(coarse, np.where(wet, np.maximum(eta - zfine, 0.0), 0.0), hf)
-        return hf
+        if not coarse.any():
+            return hf
+        zleaf = np.asarray(zleaf, np.float64)
+        zfine = np.asarray(zfine, np.float64)
+        eta_leaf = zleaf + h
+        wetleaf = (self.size > 1) & (h > dry)
+        if wetleaf.any():
+            # leaves whose level dips under one of their fine beds
+            zmax = np.full(self.nc, -np.inf)
+            np.maximum.at(zmax, self.own[coarse], zfine[coarse])
+            low = np.flatnonzero(wetleaf & (eta_leaf < zmax))
+            if low.size:
+                eta_leaf = eta_leaf.copy()
+                eta_leaf[low] = self._pour(low, h[low], zfine)
+        eta = self.to_fine(eta_leaf)
+        wet = coarse & wetleaf[own]
+        return np.where(coarse, np.where(wet, np.maximum(eta - zfine, 0.0), 0.0), hf)
+
+    def _pour(self, leaves, h, zfine):
+        """for each coarse leaf: the level eta over its fine beds z (sorted z_1 <= ... <= z_n)
+        with sum max(0, eta - z_i) = n h, i.e. the first j with (n h + z_1 + .. + z_j) / j <= z_j+1"""
+        out = np.empty(leaves.size)
+        flat = self.own.ravel()
+        order = np.argsort(flat, kind="stable")
+        counts = np.bincount(flat[flat >= 0], minlength=self.nc)
+        start = np.concatenate([[0], np.cumsum(counts)])[:-1] + int((flat < 0).sum())
+        zf = zfine.ravel()[order]
+        sizes = self.size[leaves]
+        for s in np.unique(sizes):
+            k = np.flatnonzero(sizes == s)
+            n = int(s) * int(s)
+            idx = start[leaves[k]][:, None] + np.arange(n)[None, :]
+            z = np.sort(zf[idx], axis=1)
+            v = (h[k] * n)[:, None]
+            j = np.arange(1, n + 1)[None, :]
+            eta = (v + np.cumsum(z, axis=1)) / j
+            nxt = np.concatenate([z[:, 1:], np.full((z.shape[0], 1), np.inf)], axis=1)
+            first = np.argmax(eta <= nxt, axis=1)
+            out[k] = eta[np.arange(k.size), first]
+        return out
 
     def stats(self):
         lv, cnt = np.unique(self.size, return_counts=True)
