@@ -40,13 +40,13 @@ import time
 
 import numpy as np
 
-from . import conditioning as cond
 
-MIN_CELL_M = 4.0           # reads finer than this are not burned (the crest read near the dam)
-FINE_MAX_PX_M = 2.0        # a DEM this fine or finer can serve as the 1 m source
-MAX_RAISE_M = 5.0          # a larger raise is a hill or a mis-drawn line, not an embankment
-PATH_GUARD_CELLS = 1.5     # flow-path cells kept open: this many model cells either side
-BRIDGE_GUARD_CELLS = 1.5   # around a bridge point (plus half its span when known)
+# Boann 10.10.0: the burn itself (line_cells, guard_cells, burn and their constants) lives in
+# Boann's grid package (crest.py), so a standalone Boann case and this Runner burn the same way
+from .metalterrain.crest import (MIN_CELL_M, FINE_MAX_PX_M, MAX_RAISE_M,
+                                 PATH_GUARD_CELLS, BRIDGE_GUARD_CELLS, line_cells, guard_cells,
+                                 burn)
+_SHARED = (MAX_RAISE_M, PATH_GUARD_CELLS, BRIDGE_GUARD_CELLS)   # kept as this module's names
 CHUNK_CELLS = 256          # fine reads are made in blocks of this many model cells square
 RETRY_WAIT_S = (10.0, 30.0, 60.0)  # 3DEP 1 m tile retries (USGS gateway errors are common)
 FT = 0.3048
@@ -55,81 +55,6 @@ SRC_PARAMETER = "parameter"
 SRC_RUN_DEM = "run DEM"
 SRC_SUITE_DEM = "suite data folder DEM"
 SRC_3DEP = "USGS 3DEP 1 m (terrain cache)"
-
-
-def line_cells(shape, x0, y0, dx, lines):
-    """Boolean mask of the cells of a north-up grid (top-left x0 / y0, cell dx) that any of
-    `lines` (polylines of (x, y), same CRS) passes through. Lines are walked at dx / 4."""
-    ny, nx = shape
-    mask = np.zeros((ny, nx), dtype=bool)
-    step = dx / 4.0
-    xmax, ymin = x0 + nx * dx, y0 - ny * dx
-    for ln in lines or []:
-        a = np.asarray(ln, dtype=float)
-        if a.ndim != 2 or len(a) < 2:
-            continue
-        if (a[:, 0].max() < x0 or a[:, 0].min() > xmax or a[:, 1].max() < ymin
-                or a[:, 1].min() > y0):
-            continue
-        p = cond.densify(a, step)
-        c = np.floor((p[:, 0] - x0) / dx).astype(int)
-        r = np.floor((y0 - p[:, 1]) / dx).astype(int)
-        ok = (r >= 0) & (r < ny) & (c >= 0) & (c < nx)
-        mask[r[ok], c[ok]] = True
-    return mask
-
-
-def guard_cells(shape, x0, y0, dx, paths=(), points=()):
-    """Cells to leave alone: within PATH_GUARD_CELLS of any polyline in `paths`, and within
-    BRIDGE_GUARD_CELLS (+ the point's own radius) of each (x, y, radius_m) in `points`."""
-    ny, nx = shape
-    keep = np.zeros((ny, nx), dtype=bool)
-    xc = x0 + (np.arange(nx) + 0.5) * dx
-    yc = y0 - (np.arange(ny) + 0.5) * dx
-
-    def disk(x, y, rad):
-        c0 = max(0, int(math.floor((x - rad - x0) / dx)))
-        c1 = min(nx, int(math.ceil((x + rad - x0) / dx)) + 1)
-        r0 = max(0, int(math.floor((y0 - y - rad) / dx)))
-        r1 = min(ny, int(math.ceil((y0 - y + rad) / dx)) + 1)
-        if c0 >= c1 or r0 >= r1:
-            return
-        X, Y = np.meshgrid(xc[c0:c1], yc[r0:r1])
-        keep[r0:r1, c0:c1] |= np.hypot(X - x, Y - y) <= rad
-
-    rad_p = PATH_GUARD_CELLS * dx
-    for pth in paths or ():
-        a = np.asarray(pth, dtype=float)
-        if a.ndim != 2 or not len(a):
-            continue
-        pts = cond.densify(a, dx / 2.0) if len(a) > 1 else a
-        for x, y in pts:
-            disk(float(x), float(y), rad_p)
-    for x, y, extra in points or ():
-        disk(float(x), float(y), BRIDGE_GUARD_CELLS * dx + float(extra or 0.0))
-    return keep
-
-
-def burn(base, fine_max, lines_mask, keep=None, max_raise_m=MAX_RAISE_M):
-    """Pure: base (model-cell elevations, m) raised to fine_max (the fine DEM's per-cell
-    maximum, m) where lines_mask and not keep, the fine value is finite and above the base,
-    and the raise is at most max_raise_m. Returns (new array, stats dict)."""
-    base = np.asarray(base, dtype=float)
-    fm = np.asarray(fine_max, dtype=float)
-    cand = lines_mask & np.isfinite(base) & np.isfinite(fm)
-    if keep is not None:
-        cand &= ~keep
-    rise = np.where(cand, fm - base, 0.0)
-    too_big = cand & (rise > max_raise_m)
-    up = cand & (rise > 0.0) & ~too_big
-    out = base.copy()
-    out[up] = fm[up]
-    stats = {"line_cells": int(lines_mask.sum()), "kept_open": int((lines_mask & keep).sum())
-             if keep is not None else 0,
-             "raised": int(up.sum()), "skipped_over_max": int(too_big.sum()),
-             "mean_raise_m": float(rise[up].mean()) if up.any() else 0.0,
-             "max_raise_m": float(rise[up].max()) if up.any() else 0.0}
-    return out, stats
 
 
 def _no_overviews(gdal, kw):
