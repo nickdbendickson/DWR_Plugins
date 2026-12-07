@@ -237,7 +237,8 @@ def _fill_series(engine, dx, breakline):
 def boann_breakline_road_fill_gate_g5():
     """Gate G5 (design doc): the 10 m grid with a breakline holds the pool the 1 m grid holds,
     within 6 cm at 5, 15 and 30 min, and the flood reaches x = 700 m within 25 % of the 1 m time
-    (measured 2026-12-07: ACC 0-5 cm and 0 %, FV1 3-4 cm and 21 %). Without the breakline the 10 m
+    (measured 2026-12-07: ACC 0-5 cm and 0 %, FV1 3-4 cm and 21 % early; FV1's crest cap
+    leaves that arrival unchanged: the HLLC flux over this crest stays under the cap). Without the breakline the 10 m
     grid drains the pool half a metre too low."""
     for engine in ("acc", "fv1"):
         ref, t_ref = _fill_series(engine, 1.0, False)
@@ -247,6 +248,43 @@ def boann_breakline_road_fill_gate_g5():
         assert err < 0.06, (engine, ref, with_bl)
         assert abs(t_bl - t_ref) <= 0.25 * t_ref, (engine, t_ref, t_bl)
         assert max(abs(a - b) for a, b in zip(without, ref)) > 0.3, (engine, ref, without)
+
+
+@test
+def boann_breakline_steady_weir_head_on_acc_and_fv1():
+    """The crest's broad-crest cap: 1 m2/s over a 1 m crest across a 2 m grid channel, steady after
+    90 min. The upstream energy level (depth + velocity head, 10-40 m before the crest) is within
+    5 cm of the critical-flow weir E = crest + (q / 1.705)^(2/3) = 1.701 m on ACC and on FV1
+    (measured 2026-12-07: ACC 1.742, FV1 1.667; FV1 without its cap, before 11.1.0's audit, 1.602)."""
+    dx, W, L, q = 2.0, 10.0, 300.0, 1.0
+    nx, ny = int(L / dx), int(W / dx)
+    xc = (np.arange(nx) + 0.5) * dx
+    weir = 1.0 + (q / 1.7046) ** (2.0 / 3.0)
+    for engine in ("acc", "fv1"):
+        d = tempfile.mkdtemp(prefix="blw_")
+        try:
+            _asc(os.path.join(d, "dem.asc"), np.zeros((ny, nx)), dx)
+            _asc(os.path.join(d, "start.asc"), np.zeros((ny, nx)), dx)
+            bci = ["P {:g} {:g} QVAR inflow".format(0.5 * dx, W - (j + 0.5) * dx)
+                   for j in range(ny)] + ["E 0 {:g} FREE".format(W)]
+            with open(os.path.join(d, "run.bci"), "w", encoding="utf-8") as f:
+                f.write("\n".join(bci) + "\n")
+            with open(os.path.join(d, "run.bdy"), "w", encoding="utf-8") as f:
+                f.write("weir\ninflow\n2 seconds\n{0:g} 0\n{0:g} 99999\n".format(q))
+            _geojson(os.path.join(d, "bl.geojson"), [(151.0, -5.0), (151.0, W + 5.0)], 1.0)
+            with open(os.path.join(d, "run.par"), "w", encoding="utf-8") as f:
+                f.write("\n".join(["DEMfile dem.asc", "startfile start.asc", "bcifile run.bci",
+                                   "bdyfile run.bdy", "breaklinefile bl.geojson",
+                                   "sim_time 5400", "saveint 5400", "massint 60",
+                                   "fpfric 0.01", "dirroot res", "resroot run"]) + "\n")
+            {"acc": e9.run_par, "fv1": ef.run_par}[engine](os.path.join(d, "run.par"),
+                                                           backend="cpu", log=_quiet)
+            h = read_asc(sorted(glob.glob(os.path.join(d, "res", "run-*.wd")))[-1])
+            up = float(h[:, (xc > 110.0) & (xc < 140.0)].mean())
+            e = up + (q / up) ** 2 / (2.0 * 9.81)
+            assert abs(e - weir) < 0.05, (engine, e, weir)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 @test
