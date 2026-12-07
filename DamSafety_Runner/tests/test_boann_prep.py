@@ -12,7 +12,7 @@ import tempfile
 
 import numpy as np
 
-from nd_breach_runner.tests.registry import test
+from nd_breach_runner.tests.registry import need_osgeo, test
 
 X0, Y0 = 500000.0, 5200400.0      # top-left of the valley DEM (EPSG:26914)
 
@@ -76,6 +76,7 @@ def boann_prep_runner_uses_boanns_one_copy():
 
 @test
 def boann_prep_crest_burn_raises_the_road_cells_to_the_fine_crest():
+    need_osgeo()
     d = tempfile.mkdtemp()
     try:
         zf, _crest = _valley(1.0)
@@ -108,6 +109,7 @@ def boann_prep_crest_burn_raises_the_road_cells_to_the_fine_crest():
 
 @test
 def boann_prep_culverts_guess_the_crossing_and_feed_the_deck():
+    need_osgeo()
     from DamSafety_Core.boann.grid import crossings as X
     from DamSafety_Core.boann.hydro import culvert as CV
     d = tempfile.mkdtemp()
@@ -195,6 +197,7 @@ def boann_prep_culverts_on_a_us_foot_dem_and_in_metres():
     """The same valley on a US-foot CRS (EPSG:2266, x / y / z in feet): the guess is found at
     the same place, its sizes are the same in metres, and its inverts are read as metres from
     the foot elevations; --units si writes metres keys."""
+    need_osgeo()
     from DamSafety_Core.boann.grid import crossings as X
     ft = 0.3048
     x0, y0 = 2800000.0, 470000.0
