@@ -4,8 +4,8 @@ The old ACC engine's step looked only at the deepest water, so a large point sou
 cell at CFL 0.7 and 'sourcecfl' bounded the step at the source cells. Boann 9.0.0's ACC counts the
 step's inflow as the cell's water in its limiter (spec decision 2), so the source cell comes out
 where the converged run has it at any CFL and the keyword is not needed: a deck with it runs
-bit for bit as without it, and the log says so. The Runner still writes it (until its setting is
-retired), which is checked here too.
+bit for bit as without it, and the log says so. Runner 3.135.0 retired its model.source_cfl and
+model.acc_advection settings, which is checked here too.
 
 The case: a single 500 m3/s source cell on a 10 m plain (the old engine put 5.0 m in the source cell
 at CFL 0.7 against the converged 1.93 m at CFL 0.1)."""
@@ -85,30 +85,39 @@ def boann_acc_source_cell_is_converged_at_cfl_07_without_sourcecfl():
 
 
 @test
-def runner_source_cfl_writes_sourcecfl_for_boann_acc_and_subli_only():
-    """Runner 3.104.0: model.source_cfl (CLI) / RunSettings.user_source_cfl -> LisfloodSettings
-    source_cfl -> 'sourcecfl' in the .par of Boann's ACC and sub-grid local-inertial engines only
-    (LISFLOOD-FP itself and the other engines never get the keyword); off by default."""
+def runner_retired_source_cfl_and_advection_settings():
+    """Runner 3.135.0: model.source_cfl and model.acc_advection are no longer settings. A CLI
+    configuration that still sets them runs on (the keys are skipped with a note on stderr); no
+    engine's .par gets 'sourcecfl' or 'advection'."""
+    import contextlib
+    import io
     from nd_breach_runner.core import lisflood as lf, workflow
     from nd_breach_runner.core.breach import Hydrograph
     from nd_breach_runner.core.grid import Grid
     import nd_breach_runner.scripts.ndbreach_cli as cli
-    assert cli.MODEL_KEYS["source_cfl"] == ("user_source_cfl", ("bool",))
-    assert workflow.RunSettings().user_source_cfl is False
+    for key, attr in (("source_cfl", "user_source_cfl"), ("acc_advection", "user_acc_advection")):
+        assert key not in cli.MODEL_KEYS and key in cli.RETIRED_MODEL_KEYS
+        assert not hasattr(workflow.RunSettings(), attr)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            cfg = cli.Config({"model": {key: True, "cell_size_m": 10.0}})
+        assert key not in cfg.section("model") and "cell_size_m" in cfg.section("model")
+        assert "model.{} is no longer a setting".format(key) in err.getvalue(), err.getvalue()
+        try:
+            lf.LisfloodSettings(lf.GPU_EXE, **{key: True})
+            raise AssertionError("LisfloodSettings took " + key)
+        except TypeError:
+            pass
     dem = Grid(np.full((4, 4), 10.0), 0.0, 40.0, 10.0)
     hyd = Hydrograph(np.array([0.0, 60.0]), np.array([1.0, 0.0]), "t")
     d = tempfile.mkdtemp(prefix="srccfl_")
     try:
-        def par(exe, **kw):
+        for exe in (lf.GPU_EXE, lf.GPU_SUBLI_EXE, lf.BUILTIN_EXE, lf.GPU_FV_EXE):
             wd = tempfile.mkdtemp(dir=d)
-            st = lf.LisfloodSettings(exe, sim_time_s=60.0, **kw)
+            st = lf.LisfloodSettings(exe, sim_time_s=60.0)
             with open(lf.write_inputs(wd, dem, (5.0, 20.0), hyd, st), encoding="utf-8") as f:
-                return f.read().split("\n")
-        assert "sourcecfl" not in par(lf.GPU_EXE)
-        assert "sourcecfl" in par(lf.GPU_EXE, source_cfl=True)
-        assert "sourcecfl" in par(lf.GPU_SUBLI_EXE, source_cfl=True)
-        for exe in (lf.BUILTIN_EXE, lf.GPU_FV_EXE, lf.GPU_SUBFV_EXE):
-            assert "sourcecfl" not in par(exe, source_cfl=True), exe
+                words = f.read().split("\n")
+            assert "sourcecfl" not in words and "advection" not in words, exe
     finally:
         shutil.rmtree(d, True)
 

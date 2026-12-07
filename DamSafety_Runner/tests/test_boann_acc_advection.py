@@ -2,8 +2,8 @@
 
 Boann 9.0.0 drops the ACC advection option (Boann 9 spec decision 4: Segais showed the convective
 term moves arrival 10 minutes or less): a deck that asks for it runs plain ACC, bit for bit, and
-the run log says so. The Runner still writes the keyword for Boann ACC only (until its setting is
-retired), which is checked here too."""
+the run log says so. Runner 3.135.0 retired its model.acc_advection setting
+(test_boann_source_cfl.runner_retired_source_cfl_and_advection_settings)."""
 import os
 import shutil
 import tempfile
@@ -58,34 +58,6 @@ def boann_acc_advection_deck_runs_plain_acc_and_says_so():
         assert any("advection" in n and "plain ACC" in n for n in notes), notes
     finally:
         shutil.rmtree(root, True)
-
-
-@test
-def runner_acc_advection_writes_advection_for_boann_acc_only():
-    """Runner 3.115.0: model.acc_advection (CLI) / RunSettings.user_acc_advection ->
-    LisfloodSettings acc_advection -> 'advection' in the .par of Boann's ACC engine only
-    (LISFLOOD-FP itself and the other engines never get the keyword); off by default."""
-    from nd_breach_runner.core import lisflood as lf, workflow
-    from nd_breach_runner.core.breach import Hydrograph
-    from nd_breach_runner.core.grid import Grid
-    import nd_breach_runner.scripts.ndbreach_cli as cli
-    assert cli.MODEL_KEYS["acc_advection"] == ("user_acc_advection", ("bool",))
-    assert workflow.RunSettings().user_acc_advection is False
-    dem = Grid(np.full((4, 4), 10.0), 0.0, 40.0, 10.0)
-    hyd = Hydrograph(np.array([0.0, 60.0]), np.array([1.0, 0.0]), "t")
-    d = tempfile.mkdtemp(prefix="accadv_")
-    try:
-        def par(exe, **kw):
-            wd = tempfile.mkdtemp(dir=d)
-            st = lf.LisfloodSettings(exe, sim_time_s=60.0, **kw)
-            with open(lf.write_inputs(wd, dem, (5.0, 20.0), hyd, st), encoding="utf-8") as f:
-                return f.read().split("\n")
-        assert "advection" not in par(lf.GPU_EXE)
-        assert "advection" in par(lf.GPU_EXE, acc_advection=True)
-        for exe in (lf.BUILTIN_EXE, lf.GPU_FV_EXE, lf.GPU_SUBFV_EXE, lf.GPU_SUBLI_EXE):
-            assert "advection" not in par(exe, acc_advection=True), exe
-    finally:
-        shutil.rmtree(d, True)
 
 
 if __name__ == "__main__":
