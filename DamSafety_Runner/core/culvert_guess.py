@@ -35,43 +35,16 @@ culvert_candidates.csv and had no effect on the flow.
 import math
 
 from . import nddot_text as _nt
+# Boann 10.10.0: the crossing finder and the barrel line live in Boann's grid package
+# (crossings.py), the one copy a standalone Boann case, this Runner and the HEC-RAS export share
+from .metalterrain import crossings as _X
+from .metalterrain.crossings import (guess_crossings, burn_line, BURN_MARGIN_M,
+                                     dist_to_line as _dist_to_line, mid as _mid)
+_SHARED = (guess_crossings, BURN_MARGIN_M)       # kept as this module's names
 
 FT = 0.3048
 MATCH_M = 75.0                 # default guess-to-inventory match distance (m)
 NBI_CULVERT_43B = "19"         # NBI item 43B: 19 = culvert
-
-
-def _cross(a, b, c, d):
-    """Intersection of segments a-b and c-d, or None."""
-    ax, ay = a
-    bx, by = b
-    cx, cy = c
-    dx, dy = d
-    rx, ry = bx - ax, by - ay
-    sx, sy = dx - cx, dy - cy
-    den = rx * sy - ry * sx
-    if abs(den) < 1e-9:
-        return None
-    t = ((cx - ax) * sy - (cy - ay) * sx) / den
-    u = ((cx - ax) * ry - (cy - ay) * rx) / den
-    if 0.0 <= t <= 1.0 and 0.0 <= u <= 1.0:
-        return (ax + t * rx, ay + t * ry)
-    return None
-
-
-def _first_cross(line_a, line_b, with_seg=False):
-    for i in range(len(line_a) - 1):
-        for j in range(len(line_b) - 1):
-            hit = _cross(line_a[i], line_a[i + 1], line_b[j], line_b[j + 1])
-            if hit:
-                return (hit, (line_b[j], line_b[j + 1])) if with_seg else hit
-    return (None, None) if with_seg else None
-
-
-def _unit(a, b):
-    dx, dy = float(b[0]) - float(a[0]), float(b[1]) - float(a[1])
-    n = math.hypot(dx, dy)
-    return (dx / n, dy / n) if n > 0 else None
 
 
 def write_candidates_csv(path, rows):
@@ -109,44 +82,6 @@ def from_inventory(rows):
         item["surveyed"] = True
         item["name"] = item.get("name") or "inventory culvert {}".format(i + 1)
         out.append(item)
-    return out
-
-
-def guess_crossings(roads, channels, length_m=12.0):
-    """A road crossing a channel or a mapped depression is a guess, not a survey.
-
-    roads and channels are lists of polylines, each a list of (x, y).
-    """
-    out = []
-    for ri, road in enumerate(roads or []):
-        if len(road) < 2:
-            continue
-        for ci, chan in enumerate(channels or []):
-            if len(chan) < 2:
-                continue
-            hit, seg = _first_cross(road, chan, with_seg=True)
-            if not hit:
-                continue
-            # a short line across the road, so the barrel has two ends
-            ax, ay = road[0]
-            bx, by = road[-1]
-            dx, dy = bx - ax, by - ay
-            n = (dx * dx + dy * dy) ** 0.5 or 1.0
-            px, py = -dy / n * (length_m / 2.0), dx / n * (length_m / 2.0)
-            out.append({
-                "name": "guess: road {} crosses channel {}".format(ri + 1, ci + 1),
-                "kind": "culvert",
-                "shape": "box",
-                "barrels": 1,
-                "width_m": 1.2,
-                "height_m": 0.9,
-                "source": "guess",
-                "surveyed": False,
-                "line": [(hit[0] - px, hit[1] - py), (hit[0] + px, hit[1] + py)],
-                "note": "not surveyed; a road crossing a depression or channel",
-                "xy": (hit[0], hit[1]),
-                "chan_dir": _unit(seg[0], seg[1]),
-            })
     return out
 
 
@@ -326,29 +261,6 @@ def read_inventory_gpkg(path, make_transform=None, make_bbox=None):
     return out
 
 
-def _mid(line):
-    pts = list(line)
-    if not pts:
-        return None
-    if len(pts) == 1:
-        return (float(pts[0][0]), float(pts[0][1]))
-    a, b = pts[0], pts[-1]
-    return ((float(a[0]) + float(b[0])) / 2.0, (float(a[1]) + float(b[1])) / 2.0)
-
-
-def _dist_to_line(x, y, line):
-    pts = [(float(p[0]), float(p[1])) for p in line]
-    if len(pts) == 1:
-        return math.hypot(x - pts[0][0], y - pts[0][1])
-    best = float("inf")
-    for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
-        dx, dy = bx - ax, by - ay
-        L2 = dx * dx + dy * dy
-        t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / L2))
-        best = min(best, math.hypot(x - (ax + t * dx), y - (ay + t * dy)))
-    return best
-
-
 def match_inventory(guesses, inventory, match_m=MATCH_M):
     """Give each guess the size of the nearest inventory culvert within match_m metres.
     Returns (rows, notes). A matched row: span -> width_m, rise -> height_m (a pipe's rise
@@ -440,26 +352,7 @@ def drop_near_structures(guesses, structures, drop_m=MATCH_M):
     return kept, dropped
 
 
-BURN_MARGIN_M = 10.0           # added on each side of the barrel for the side slopes
 BURN_MIN_CELLS = 2             # the cut spans at least this many model cells
-
-
-def burn_line(g, margin_m=BURN_MARGIN_M):
-    """The cut line of a matched guess, upstream end first: along the channel through the
-    crossing point (the guess's own line is across the road chord and only 12 m long),
-    barrel length + 2 x margin long (the guess length when the inventory has no barrel
-    length)."""
-    line = [(float(p[0]), float(p[1])) for p in g["line"]]
-    xy = g.get("xy") or _mid(line)
-    d = g.get("chan_dir")
-    if d is None:
-        (ax, ay), (bx, by) = line[0], line[-1]
-        d = _unit((ax, ay), (bx, by)) or (1.0, 0.0)
-    L0 = math.hypot(line[-1][0] - line[0][0], line[-1][1] - line[0][1])
-    L = float(g["barrel_len_m"]) + 2.0 * margin_m if g.get("barrel_len_m") else L0
-    L = max(L, L0)
-    h = 0.5 * L
-    return [(xy[0] - d[0] * h, xy[1] - d[1] * h), (xy[0] + d[0] * h, xy[1] + d[1] * h)]
 
 
 def mark_on_dam(rows, dam_line):
@@ -481,7 +374,7 @@ def mark_on_dam(rows, dam_line):
         line = r.get("line")
         if line is None or len(line) < 2:
             continue
-        if _first_cross(burn_line(r), dl) is not None:
+        if _X.first_cross(burn_line(r), dl) is not None:
             r["on_dam"] = True
             if r.get("match_m") is None:
                 n += 1
@@ -555,21 +448,16 @@ def lidar_inverts(structures, read_dem, fine_cell=1.0, radius_m=None):
         line = np.asarray(s.line, dtype=float)
         if len(line) < 2:
             continue
-        r = radius_m or max(5.0, float(s.width_m) * max(1, int(s.barrels)))
+        r = radius_m or _X.invert_radius(s.width_m, s.barrels)
         inv = []
         for x, y in (line[0], line[-1]):
             g = read_dem((x - r - fine_cell, y - r - fine_cell, x + r + fine_cell,
                           y + r + fine_cell), fine_cell)
             z = np.asarray(g.data, dtype=float)
-            ny, nx = z.shape
-            xs = g.x0 + (np.arange(nx) + 0.5) * g.dx
-            ys = g.y0 - (np.arange(ny) + 0.5) * g.dx
-            X, Y = np.meshgrid(xs, ys)
-            ok = np.isfinite(z) & (np.hypot(X - x, Y - y) <= r)
             nd = getattr(g, "nodata", None)
             if nd is not None:
-                ok &= z != nd
-            inv.append(float(z[ok].min()) if ok.any() else None)
+                z = np.where(z == nd, np.nan, z)
+            inv.append(_X.lowest_ground(z, g.x0, g.y0, g.dx, x, y, r))
         if None in inv:
             notes.append("{}: no LiDAR at an end; inverts left to the model grid".format(s.name))
             continue

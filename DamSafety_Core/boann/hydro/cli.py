@@ -42,7 +42,7 @@ _KEYS = {k: k for k, _m, _d, _w in SOLVERS}
 for _k, _m, _d, _words in SOLVERS:
     for _w in _words:
         _KEYS[_w] = _k
-COMMANDS = ("run", "convert", "ensemble", "check", "solvers", "version")
+COMMANDS = ("run", "convert", "ensemble", "prep", "check", "solvers", "version")
 OUTPUTS = ((".max", "maximum depth (Depth)"), (".maxVc", "maximum velocity (Velocity)"),
            (".maxDV", "maximum depth x velocity, m2/s, at the same step "
             "(total water depth, not above the arrival depth)"),
@@ -323,6 +323,8 @@ def _parser():
     e.add_argument("--depths", metavar="D1,D2,...",
                    help="depths for the probability maps in m (default 0.001,0.3,0.6)")
     e.add_argument("--quiet", "-q", action="store_true", help="print nothing but errors")
+    sub.add_parser("prep", help="before a run: crest burn, culvert guesses and checks "
+                   "(boann prep -h)", add_help=False)
     sub.add_parser("check", help="which device a run would use here")
     sub.add_parser("solvers", help="list the solvers")
     sub.add_parser("version", help="Boann's version and each solver's")
@@ -353,6 +355,16 @@ def main(argv=None):
     rest = argv[1:]
     if rest and rest[0] not in COMMANDS and rest[0] not in ("-h", "--help", "--version"):
         return _legacy(argv)
+    if rest and rest[0] == "prep":                  # 10.10.0: its own parser (grid/prep.py)
+        # looked up by name, not imported: this engine folder also runs alone (a copy of
+        # hydro/ without the grid package), and then prep is simply not there
+        try:
+            prep = importlib.import_module(__name__.rsplit(".", 2)[0] + ".grid.prep")
+        except ImportError as e:
+            print("ERROR: boann prep needs the whole Boann package (its grid folder): {}"
+                  .format(e), file=sys.stderr)
+            return 1
+        return prep.main(rest[1:])
     args = _parser().parse_args(rest)
     if args.cmd in (None, "version"):
         print("boann " + BOANN_VERSION)

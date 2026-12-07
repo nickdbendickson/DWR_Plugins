@@ -157,6 +157,7 @@ def boann_culverts(structures, dem):
     culvert that would stop the run is cut instead. Ends closer than two model cells are
     moved apart symmetrically along the culvert to three cells (or min_cells, if more)."""
     from .metalflood import bc9, culvert as cvmod
+    from .metalterrain import crossings as X
     culverts = [s for s in structures or [] if s.kind == KIND_CULVERT]
     if not culverts:
         return [], [], []
@@ -195,7 +196,7 @@ def boann_culverts(structures, dem):
             continue
         rise = float(s.height_m) if s.shape != "pipe" else float(s.width_m)
         span = float(s.width_m)
-        spec = {"name": "".join(ch if ch.isalnum() or ch in "-_.:" else "_" for ch in nm),
+        spec = {"name": X.safe_name(nm),
                 "up": [float(a[0]), float(a[1])], "dn": [float(b[0]), float(b[1])],
                 "shape": "pipe" if s.shape == "pipe" else "box",
                 "span": span, "rise": rise, "inv_up": inv_up, "inv_dn": inv_dn,
@@ -218,21 +219,10 @@ def boann_culverts(structures, dem):
 
 def write_boann_culvert_file(path, specs, x0=0.0, y0=0.0):
     """The deck's culvert file (hydro/culvert.py read_culverts): one line per spec, the ends
-    shifted by (-x0, -y0) into the deck's local coordinates."""
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("# culvert links written by the ND Dam Breach Runner: name x_up y_up x_dn y_dn"
-                " key=value\n")
-        for sp in specs:
-            kv = ["shape={}".format(sp["shape"]), "span={:.4f}".format(sp["span"]),
-                  "rise={:.4f}".format(sp["rise"]), "inv_up={:.4f}".format(sp["inv_up"]),
-                  "inv_dn={:.4f}".format(sp["inv_dn"]), "barrels={}".format(sp["barrels"]),
-                  "n={:.4f}".format(sp["n"])]
-            if sp.get("length"):
-                kv.append("length={:.3f}".format(sp["length"]))
-            f.write("{} {:.3f} {:.3f} {:.3f} {:.3f} {}\n".format(
-                sp["name"], sp["up"][0] - x0, sp["up"][1] - y0, sp["dn"][0] - x0,
-                sp["dn"][1] - y0, " ".join(kv)))
-    return path
+    shifted by (-x0, -y0) into the deck's local coordinates. Boann 10.10.0: written by Boann's
+    own writer (grid/crossings.py), the one a standalone case uses."""
+    from .metalterrain import crossings as X
+    return X.write_culvert_file(path, specs, x0, y0, writer="the ND Dam Breach Runner")
 
 
 # --- S7 (3.22.x): crossings still blocked after the cuts ------------------------------
