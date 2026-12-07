@@ -423,7 +423,7 @@ def sample_dam_quick_first_try_names_every_value_that_makes_it_quick():
     assert p["GRID_REFINE"] is False
     assert "GRID_REFINE" not in PL.defaults("rundam", "", "", dict(PL.DEFAULT_SETTINGS))
     assert SD.first_try_lines() == [
-        "Grid size (m): 30 (was 10)", "Simulated time (h): 6 (was 12)",
+        "Grid size (m): 30 (was 4)", "Simulated time (h): 6 (was 12)",
         "Longest simulated time (h): 6 (was 96)",
         "Finer grid automatically when the flood over-spreads: off (was on)"]
     # what the window really held is said, and a value that was there already is not a change

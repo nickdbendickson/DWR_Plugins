@@ -137,7 +137,7 @@ struct Params {
     uint n_culv;          // culverts (their block follows the series in ser_ab); 0: none
     uint n_bface;         // bridge faces; 0: none
     uint bbase;           // where the bridge block starts in ser_ab
-    uint n_zface;         // breakline crest faces (Boann 10.13.0); 0: none
+    uint n_zface;         // breakline crest faces (Boann 10.14.0); 0: none
     uint zbase;           // where the crest block starts in ser_ab
     real dx;
     real dt_max;          // initial_tstep
@@ -222,7 +222,7 @@ inline uint a9_epos_w(uint r, uint nx) { return 2u * nx + r; }
 inline uint a9_epos_e(uint r, uint nx, uint ny) { return 2u * nx + ny + r; }
 
 // Interior face (spec: ACC face update, steps 1-8), between cell L (west / north) and R; zf: the
-// face bed, max(zL, zR), or a breakline's crest above both (Boann 10.13.0).
+// face bed, max(zL, zR), or a breakline's crest above both (Boann 10.14.0).
 // q: this face's previous discharge; qa, qb: the previous discharges one face before and after
 // along the flow direction; qp: mean of the four transverse faces touching this face; nf2: the
 // squared mean Manning n of the two cells.
@@ -327,7 +327,7 @@ inline real a9_zface(device const real* ser_ab, uchar okL, uint f, uint axis, re
     return zf;
 }
 
-// the crest's free-overflow cap (Boann 10.13.0): a face on a crest above both cells passes at
+// the crest's free-overflow cap (Boann 10.14.0): a face on a crest above both cells passes at
 // most critical flow over a broad crest, q = C H^1.5 with H the upstream level over the crest
 // (C = sqrt(g) (2/3)^1.5 = 1.705 m^0.5/s), drowned once the downstream head passes M H as
 // q C H^1.5 min(1, s sqrt(1 - s) / (M sqrt(1 - M))), s = H_down / H (the bridge deck's weir

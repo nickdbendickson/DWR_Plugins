@@ -38,7 +38,7 @@ from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing on a quadtree (HLLC finite volume, block quadtree)"
-VERSION = "0.1.0"     # 0.1.0 (Boann 10.14.0): first quadtree FV1 (CPU, Metal, OpenCL)
+VERSION = "0.1.0"     # 0.1.0 (Boann 10.15.0): first quadtree FV1 (CPU, Metal, OpenCL)
 G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA
