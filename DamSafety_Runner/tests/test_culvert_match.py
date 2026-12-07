@@ -104,7 +104,7 @@ def culvert_matched_rows_become_structures_and_csv():
     lines = open(p).read().splitlines()
     assert lines[0].split(",")[5] == "barrels" and lines[0].split(",")[8] == "match_m"
     assert lines[1].split(",")[6] == "NDDOT 09-116-20.0" and lines[1].split(",")[8] == "0.0"
-    assert lines[2].split(",")[7] == "no" and len(lines[2].split(",")) == 15
+    assert lines[2].split(",")[7] == "no" and len(lines[2].split(",")) == 18   # 3.137.0: +3 crossing_*
     assert lines[0].split(",")[14] == "on_dam" and lines[2].split(",")[14] == "no"
 
 
@@ -304,12 +304,12 @@ def culvert_guess_on_dam_marks_cut_crossing_dam_line():
     # no dam line: nothing marked
     none = cg.guess_crossings([road], [chan])
     assert cg.mark_on_dam(none, None) == 0 and none[0]["on_dam"] is False
-    # CSV carries the on_dam column as the last field
+    # CSV carries the on_dam column (3.137.0: the crossing_* columns follow it)
     p = _os.path.join(tempfile.mkdtemp(), "c.csv")
     cg.write_candidates_csv(p, rows)
     csv_lines = open(p).read().splitlines()
-    assert csv_lines[0].split(",")[-1] == "on_dam"
-    assert csv_lines[1].split(",")[-1] == "yes"
+    k = csv_lines[0].split(",").index("on_dam")
+    assert csv_lines[1].split(",")[k] == "yes"
     # the guessed-culvert report table carries an On dam column
     r = copy.deepcopy(_MIN_REPORT)
     r["culvert_guesses_cut"] = [{"name": "guess: road 1 crosses channel 1", "width_m": 1.2,

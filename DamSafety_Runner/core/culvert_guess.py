@@ -48,19 +48,21 @@ NBI_CULVERT_43B = "19"         # NBI item 43B: 19 = culvert
 
 
 def write_candidates_csv(path, rows):
-    """Write road-crossing guesses. They are not surveyed and are not model structures."""
+    """Write road-crossing guesses. They are not surveyed and are not model structures.
+    3.137.0: crossing_source / crossing_type / crossing_m say which SARP / USGS crossing point
+    placed or typed the row (blank when none)."""
     import os
     folder = os.path.dirname(path)
     if folder:
         os.makedirs(folder, exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("name,kind,shape,width_m,height_m,barrels,source,surveyed,match_m,"
-                 "x1,y1,x2,y2,note,on_dam\n")
+                 "x1,y1,x2,y2,note,on_dam,crossing_source,crossing_type,crossing_m\n")
         for s in rows or []:
             line = [] if s.get("line") is None else list(s.get("line"))  # may be an ndarray
             a = line[0] if line else ("", "")
             b = line[-1] if line else ("", "")
-            fh.write("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n".format(
+            fh.write("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n".format(
                 (s.get("name") or "").replace(",", ";"), s.get("kind") or "culvert",
                 s.get("shape") or "", s.get("width_m"), s.get("height_m"),
                 s.get("barrels") or "", s.get("source") or "guess",
@@ -68,7 +70,9 @@ def write_candidates_csv(path, rows):
                 "" if s.get("match_m") is None else round(float(s["match_m"]), 1),
                 a[0], a[1], b[0], b[1],
                 (s.get("note") or "not surveyed").replace(",", ";"),
-                "yes" if s.get("on_dam") else "no"))
+                "yes" if s.get("on_dam") else "no",
+                (s.get("crossing_source") or "").replace(",", ";"), s.get("crossing_type") or "",
+                "" if s.get("crossing_m") is None else s["crossing_m"]))
     return path
 
 
@@ -104,8 +108,12 @@ def inventory_record(props, xy):
     """One inventory point as {"x", "y", "id", "source", "kind", "span_ft", "rise_ft",
     "barrels", "shape", "notes"} from NDDOT bridge inventory fields (BRIDGE_ID,
     DESIGNMAINDESC, CULVERT, TOTAL_SPANS) or NBI fields (STRUCTURE_NUMBER_008,
-    STRUCTURE_TYPE_043B, MAIN_UNIT_SPANS_045, MAX_SPAN_LEN_MT_048); None for anything else."""
+    STRUCTURE_TYPE_043B, MAIN_UNIT_SPANS_045, MAX_SPAN_LEN_MT_048); a SARP (sarpid) or USGS
+    (stream_crossing_id) crossing point is a crossing_record (kind "crossing", no size);
+    None for anything else."""
     p = _low(props)
+    if "sarpid" in p or "stream_crossing_id" in p:
+        return crossing_record(props, xy)               # 3.137.0: SARP / USGS crossing points
     rec = {"x": float(xy[0]), "y": float(xy[1]), "span_ft": None, "rise_ft": None,
            "barrels": None, "shape": None, "notes": []}
     if "diameter_e" in p and ("pipe_desc" in p or "route_measure" in p or "left_elev_e" in p):
@@ -490,3 +498,365 @@ def report_entries(rows, burned):
             e["plan_datum_note"] = PLAN_DATUM_NOTE
         out.append(e)
     return out
+
+
+# ------------------------------------------------------------ crossing points (3.137.0) --
+# SARP's Aquatic Barrier Inventory (the offline pack's ABI_small_barriers_surveyed and
+# ABI_road_crossings_unsurveyed) and the USGS Database of Stream Crossings (USGS_stream_crossings)
+# are POINTS where a road crosses a stream. They say where a crossing is and, often, what it is
+# (culvert, bridge, ford), but none of them carries a size: the public SARP data has crossing
+# type, condition, constriction and road type, no span, rise or barrel count, and USGS takes its
+# culvert / bridge type from the 2019 NBI. So they place crossings and decide whether a crossing
+# is a culvert at all; the size still comes from the NDDOT / CLP / NBI inventory (match_inventory)
+# or stays the 1.2 x 0.9 m guess.
+#   - a point within match_m of a road-crossing guess tags that guess (crossing_source,
+#     crossing_type, crossing_m); the guess keeps its place (the road x flow-path crossing);
+#   - a point with no guess near it that lies within snap_m of the flow path (or a CHANNEL_LINES
+#     line) becomes a crossing of its own there: a road the roads layer does not have;
+#   - a crossing whose type is bridge, ford / low-water crossing or "no crossing" is not cut as a
+#     culvert (drop_not_culverts) unless an inventory culvert sized it; a bridge is left open by
+#     the crest burn (bridge_crossings).
+PACK_CROSSINGS = ("ABI_small_barriers_surveyed", "ABI_road_crossings_unsurveyed",
+                  "USGS_stream_crossings")
+PACK_CROSSING_ALIASES = {"ABI_small_barriers_surveyed": "SARP_surveyed_crossings",
+                         "ABI_road_crossings_unsurveyed": "SARP_unsurveyed_crossings"}
+CROSSING_MERGE_M = 20.0        # crossing points this close (or the same id) are one crossing
+NOT_CULVERT = ("bridge", "ford", "none")
+CROSSING_FIELDS = ("crossingtype", "crossing_type")
+# TIGER road classes of a USGS crossing that do not place a crossing of their own (they still tag
+# a guess): S1500 4WD vehicular trail, S1710 walkway, S1720 stairway, S1730 alley, S1740 private
+# road (driveways, farm and oil-field service roads), S1750 internal census use, S1780 parking lot
+# road, S1820 bike path, S1830 bridle path. Finder check 12-07: almost every USGS point the ND
+# NG9-1-1 roads x 3DHP crossings miss is on these or on an S1400 local road NG9-1-1 does not have.
+MINOR_MTFCC = ("S1500", "S1710", "S1720", "S1730", "S1740", "S1750", "S1780", "S1820", "S1830")
+
+
+def crossing_class(text):
+    """bridge / ford / none / culvert / unknown from a SARP CrossingType or a USGS
+    crossing_type ('tiger2020 road' = a modelled crossing of unknown type)."""
+    t = str(text or "").strip().lower()
+    if not t:
+        return "unknown"
+    if "bridge" in t:
+        return "bridge"
+    if "ford" in t or "low water" in t or "low-water" in t:
+        return "ford"
+    if "no crossing" in t or "no structure" in t:
+        return "none"
+    if "culvert" in t or "pipe" in t:
+        return "culvert"
+    return "unknown"
+
+
+def _ok_text(v):
+    t = _nt._txt(v)
+    return "" if t.lower() in ("", "unknown", "none", "null", "nan") else t
+
+
+def crossing_record(props, xy):
+    """A SARP (sarpid) or USGS (stream_crossing_id) crossing point: {"x", "y", "kind":
+    "crossing", "source" "SARP" | "USGS", "id", "crossing_type" (crossing_class), "type_text",
+    "rank" (0 SARP surveyed, 1 USGS with an NBI type, 2 SARP unsurveyed, 3 USGS modelled only),
+    "surveyed" (SARP field-surveyed), "road", "stream", "notes"}; never a size."""
+    p = _low(props)
+    rec = {"x": float(xy[0]), "y": float(xy[1]), "kind": "crossing", "span_ft": None,
+           "rise_ft": None, "barrels": None, "shape": None, "notes": []}
+    ttext = next((_nt._txt(p.get(k)) for k in CROSSING_FIELDS if _nt._txt(p.get(k))), "")
+    ctype = crossing_class(ttext)
+    if "sarpid" in p:
+        surveyed = _nt._txt(p.get("surveyed")).lower() not in ("not likely", "no", "false")
+        rec.update(source="SARP", id=_nt._txt(p.get("sarpid")), surveyed=surveyed,
+                   rank=0 if surveyed else 2, road=_ok_text(p.get("road")),
+                   stream=_ok_text(p.get("river") or p.get("stream")))
+        if _nt._txt(p.get("removed")).lower() in ("yes", "true", "1"):
+            rec["notes"].append("SARP: removed as a barrier (year {}); its crossing type is "
+                                "not used".format(_nt._txt(p.get("yearremoved")) or "?"))
+            ctype = "unknown"
+        for k in ("condition", "constriction", "roadtype"):
+            v = _ok_text(p.get(k))
+            if v:
+                rec[k] = v
+    else:
+        mtfcc = _nt._txt(p.get("tiger2020_mtfcc_feature_class")).upper()
+        rec.update(source="USGS", id=_nt._txt(p.get("stream_crossing_id")) or
+                   _nt._txt(p.get("objectid")), surveyed=False,
+                   rank=1 if ctype in ("bridge", "culvert") else 3,
+                   road=_ok_text(p.get("tiger2020_feature_names")),
+                   stream=_ok_text(p.get("nhdhr_gnis_stream_name")), road_class=mtfcc,
+                   minor=mtfcc in MINOR_MTFCC and ctype not in ("bridge", "culvert"))
+    rec.update(crossing_type=ctype, type_text=ttext)
+    return rec
+
+
+def split_crossings(records):
+    """(inventory records, crossing points) of read_inventory_gpkg's records."""
+    inv, pts = [], []
+    for r in records or []:
+        (pts if r.get("kind") == "crossing" else inv).append(r)
+    return inv, pts
+
+
+def pack_crossing_files(environ=None):
+    """The SARP / USGS crossing GeoPackages of the offline pack: the active pack (Data source)
+    first, then the pack ND_DAM_HAZARD_OFFLINE_PACK names; [] when there is none."""
+    import os
+    env = os.environ if environ is None else environ
+    try:
+        from ..damsuite import suitedata as SD
+    except Exception:                                     # noqa: BLE001 - outside a plugin
+        return []
+    packs = []
+    try:
+        pk = SD.active_pack()
+        if pk:
+            packs.append(pk)
+    except Exception:                                     # noqa: BLE001
+        pass
+    loc = (env.get("ND_DAM_HAZARD_OFFLINE_PACK") or "").strip()
+    if loc:
+        loc = os.path.abspath(os.path.expanduser(loc))
+        if os.path.exists(loc):
+            try:
+                from ..damsuite import gpkgpack as GP
+                loc = GP.pack_folder_of(loc) or loc
+            except Exception:                             # noqa: BLE001
+                pass
+            packs.append(loc)
+    out = []
+    for name in PACK_CROSSINGS:
+        for pk in packs:
+            p = ""
+            for nm in (name, PACK_CROSSING_ALIASES.get(name)):
+                if not nm:
+                    continue
+                try:
+                    p = SD.pack_file(nm, pk) or ""
+                except Exception:                         # noqa: BLE001
+                    p = ""
+                if p:
+                    break
+            if p:
+                if p not in out:
+                    out.append(p)
+                break
+    return out
+
+
+def _snap(x, y, lines):
+    """(distance, (px, py), unit direction of the segment) of the nearest point of `lines`."""
+    best = None
+    for ln in lines or []:
+        pts = [(float(q[0]), float(q[1])) for q in ln]
+        for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+            dx, dy = bx - ax, by - ay
+            L2 = dx * dx + dy * dy
+            if L2 == 0:
+                continue
+            t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / L2))
+            px, py = ax + t * dx, ay + t * dy
+            d = math.hypot(x - px, y - py)
+            if best is None or d < best[0]:
+                best = (d, (px, py), _X.unit((ax, ay), (bx, by)))
+    return best
+
+
+def _label(c):
+    return "{} {}".format(c.get("source"), c.get("id"))
+
+
+def _cluster(points, merge_m):
+    """Crossing points closer than merge_m (or with the same source and id) are one crossing;
+    the best-ranked point speaks for it. Returns [{"rep": point, "also": [points]}]."""
+    out = []
+    for c in sorted(points or [], key=lambda r: (r.get("rank", 9), str(r.get("id")))):
+        hit = None
+        for k in out:
+            for m in [k["rep"]] + k["also"]:
+                if (m.get("source"), m.get("id")) == (c.get("source"), c.get("id")) or \
+                        math.hypot(m["x"] - c["x"], m["y"] - c["y"]) <= merge_m:
+                    hit = k
+                    break
+            if hit:
+                break
+        if hit is None:
+            out.append({"rep": c, "also": []})
+        else:
+            hit["also"].append(c)
+    for k in out:
+        r = k["rep"]
+        k["type"] = r.get("crossing_type") or "unknown"
+        k["type_from"] = _label(r)
+        if k["type"] == "unknown":
+            for m in k["also"]:
+                if m.get("crossing_type") not in (None, "unknown"):
+                    k["type"], k["type_from"] = m["crossing_type"], _label(m)
+                    break
+    return out
+
+
+def _tag(row, k, d):
+    r = k["rep"]
+    row["crossing_source"] = "; ".join([_label(r)] + [_label(m) for m in k["also"]][:4])
+    row["crossing_type"] = k["type"]
+    row["crossing_m"] = round(float(d), 1)
+    bits = ["{} type: {}".format(k["type_from"], k["type"])]
+    if r.get("source") == "SARP":
+        bits.append("SARP {}".format("field-surveyed" if r.get("surveyed") else "unsurveyed"))
+    for key in ("condition", "constriction", "roadtype"):
+        if r.get(key):
+            bits.append("{} {}".format(key, r[key]))
+    bits += r.get("notes") or []
+    row["crossing_note"] = "; ".join(bits)
+
+
+def apply_crossings(rows, points, lines, match_m=MATCH_M, snap_m=None,
+                    merge_m=CROSSING_MERGE_M, length_m=_X.GUESS_LENGTH_M):
+    """Use SARP / USGS crossing points as crossing locations. rows: road-crossing guesses
+    (guess_crossings dicts); points: crossing_record dicts (work CRS); lines: the flow path and
+    the channel lines the guesses were made on. A point within match_m of a guess tags it (one
+    point per guess, best rank then nearest first); a point with no guess near it, within snap_m
+    (default match_m) of a line, becomes a new guess on the line there (its barrel along the
+    line). Returns (rows, notes)."""
+    rows = [dict(g) for g in rows or []]
+    notes = []
+    snap_m = float(match_m if snap_m is None else snap_m)
+    clusters = _cluster(points, merge_m)
+    cands = []
+    for ci, k in enumerate(clusters):
+        r = k["rep"]
+        for gi, g in enumerate(rows):
+            c = g.get("xy") or _mid(g.get("line") or [])
+            if c is None:
+                continue
+            d = math.hypot(r["x"] - c[0], r["y"] - c[1])
+            if d <= match_m:
+                cands.append((r.get("rank", 9), d, ci, gi))
+    cands.sort()
+    used_c, used_g = set(), set()
+    for _rank, d, ci, gi in cands:
+        if ci in used_c or gi in used_g:
+            continue
+        _tag(rows[gi], clusters[ci], d)
+        used_c.add(ci)
+        used_g.add(gi)
+    n_tag, n_new, n_minor = len(used_c), 0, 0
+    for ci, k in enumerate(clusters):
+        if ci in used_c:
+            continue
+        r = k["rep"]
+        s = _snap(r["x"], r["y"], lines)
+        if s is None or s[0] > snap_m:
+            continue
+        if r.get("minor"):
+            n_minor += 1                         # a trail / private road: no crossing of its own
+            continue
+        d, (px, py), u = s
+        if any(math.hypot(px - c[0], py - c[1]) <= merge_m for c in
+               ((g.get("xy") or _mid(g.get("line") or [])) for g in rows) if c is not None):
+            continue
+        u = u or (1.0, 0.0)
+        h = 0.5 * float(length_m)
+        where = " ({}{})".format(r["road"] + " over " if r.get("road") else "",
+                                 r.get("stream") or "stream") if r.get("road") or \
+            r.get("stream") else ""
+        g = {"name": "guess: {} crossing{}".format(_label(r), where), "kind": "culvert",
+             "shape": "box", "barrels": 1, "width_m": _X.GUESS_SPAN_M,
+             "height_m": _X.GUESS_RISE_M, "source": "guess", "surveyed": False,
+             # the short line across the crossing (perpendicular to the flow line)
+             "line": [(px + u[1] * h, py - u[0] * h), (px - u[1] * h, py + u[0] * h)],
+             "note": "not surveyed; a {} crossing point {:.0f} m from the flow path, no road "
+                     "line crosses there".format(r.get("source"), d),
+             "xy": (px, py), "chan_dir": u, "from_crossing": True}
+        _tag(g, k, d)
+        rows.append(g)
+        n_new += 1
+    if points:
+        notes.append("SARP / USGS crossing points: {} within the search ({} crossing(s) after "
+                     "merging points within {:.0f} m); {} tag a road-crossing guess within "
+                     "{:.0f} m, {} added as crossings of their own within {:.0f} m of the flow "
+                     "path".format(len(points), len(clusters), merge_m, n_tag, match_m, n_new,
+                                   snap_m) +
+                     ("; {} on a trail or private road (TIGER class) not added".format(n_minor)
+                      if n_minor else ""))
+    return rows, notes
+
+
+def drop_not_culverts(rows):
+    """(kept, dropped, notes): a row whose SARP / USGS crossing type is bridge, ford or no
+    crossing is not a culvert and is not cut, unless an inventory culvert sized it
+    (match_m set: the inventory wins and the row says so)."""
+    kept, dropped, notes = [], [], []
+    for g in rows or []:
+        t = g.get("crossing_type")
+        if t in NOT_CULVERT:
+            if g.get("match_m") is not None:
+                g["note"] = (g.get("note") or "") + "; {} says {}, the inventory culvert " \
+                    "is kept".format(str(g.get("crossing_source") or "").split(";")[0], t)
+                kept.append(g)
+                continue
+            g = dict(g)
+            g["kind"] = t if t != "none" else "no crossing"
+            g["note"] = "not modelled as a culvert: {} ({})".format(
+                {"bridge": "a bridge", "ford": "a ford / low-water crossing",
+                 "none": "no crossing structure"}[t], g.get("crossing_note") or "")
+            dropped.append(g)
+        else:
+            kept.append(g)
+    if dropped:
+        by = {}
+        for g in dropped:
+            by[g["kind"]] = by.get(g["kind"], 0) + 1
+        notes.append("{} road crossing(s) are not culverts by their SARP / USGS type ({}); they "
+                     "are listed in culvert_candidates.csv and not cut".format(
+                         len(dropped), ", ".join("{} {}".format(v, k) for k, v in
+                                                 sorted(by.items()))))
+    return kept, dropped, notes
+
+
+def bridge_crossings(points):
+    """The crossing points typed bridge, as crestburn.bridge_points dicts (kind "bridge", x, y;
+    no span), so the crest burn leaves them open."""
+    return [{"kind": "bridge", "x": p["x"], "y": p["y"], "span_ft": None,
+             "source": _label(p)} for p in points or []
+            if p.get("crossing_type") == "bridge"]
+
+
+SHARED_FILE = "culverts.geojson"
+
+
+def write_shared_file(path, rows, crs=None):
+    """The rows the run models (both inverts set) as Boann's shared culvert file (grid/
+    crossings.py write_geojson form: barrel lines, sizes in feet), so `boann prep deck`,
+    `boann prep check` and a standalone Boann case read the Runner's culverts. Each feature
+    also carries match_m, crossing_source, crossing_type and on_dam. Returns (path, n) or
+    (None, 0) when no row is modelled."""
+    import json
+    feats = []
+    for g in rows or []:
+        if g.get("invert_up_m") is None or g.get("invert_dn_m") is None:
+            continue
+        h = dict(g)
+        h["barrel_line"] = burn_line(g)
+        f = _X.to_feature(h, "us")
+        pr = f["properties"]
+        for k in ("match_m", "crossing_source", "crossing_type", "crossing_m"):
+            if g.get(k) is not None:
+                pr[k] = g[k]
+        pr["on_dam"] = bool(g.get("on_dam"))
+        feats.append(f)
+    if not feats:
+        return None, 0
+    fc = {"type": "FeatureCollection", "features": feats}
+    if crs:
+        c = str(crs)
+        fc["crs"] = {"type": "name", "properties": {"name": c if len(c) < 64 else
+                                                    (_epsg_of(c) or "work CRS")}}
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(fc, fh, indent=1)
+    return path, len(feats)
+
+
+def _epsg_of(wkt):
+    import re
+    m = re.findall(r'AUTHORITY\["EPSG","(\d+)"\]\]$', str(wkt).strip())
+    return "EPSG:{}".format(m[-1]) if m else None

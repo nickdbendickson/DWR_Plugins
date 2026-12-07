@@ -310,6 +310,9 @@ class RunSettings:
         # when culvert_burn_matched is set (screening values chosen by the engineer)
         self.culvert_inventory = []
         self.culvert_match_m = 75.0
+        # 3.137.0: SARP / USGS crossing points (in culvert_inventory, kind "crossing") snap to
+        # the flow path and to these CHANNEL_LINES lines (work CRS)
+        self.culvert_channel_lines = []
         self.culvert_burn_matched = False
         # 3.14.0: unmatched guesses are cut into the DEM as guessed / unverified culverts
         # (culvert_guess.guess_structures); False = listed only, as before 3.14.0
@@ -539,7 +542,7 @@ class RunSettings:
             elif k == "rail_lines":
                 if v:
                     d[k] = len(v)
-            elif k in ("culvert_inventory", "crest_burn_lines"):
+            elif k in ("culvert_inventory", "crest_burn_lines", "culvert_channel_lines"):
                 d[k] = len(v or [])
             elif k == "crest_burn_http":
                 d[k] = v is not None
@@ -2182,6 +2185,10 @@ def _bridge_points(st):
     """(x, y, half span m) of the bridges the crest burn leaves open: the run's bridge
     structures (the middle of each line) and any inventory crossings of kind bridge."""
     pts = crestburn.bridge_points(getattr(st, "crossings", None))
+    # 3.137.0: SARP / USGS crossing points typed bridge stay open too
+    from . import culvert_guess as _cg
+    pts += crestburn.bridge_points(_cg.bridge_crossings(
+        _cg.split_crossings(getattr(st, "culvert_inventory", None) or [])[1]))
     for s in getattr(st, "structures", None) or []:
         try:
             if s.kind != structmod.KIND_BRIDGE:
@@ -3329,6 +3336,27 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             candidates = guess_crossings(
                 [[(float(p[0]), float(p[1])) for p in np.asarray(ln)] for ln in roads],
                 [[(float(p[0]), float(p[1])) for p in path]])
+    # 3.137.0: SARP / USGS crossing points place crossings (a road the roads layer lacks) and
+    # type them (bridge / ford / culvert); they never size one (culvert_guess.apply_crossings)
+    not_culverts = []
+    from . import culvert_guess as _cg0
+    _inv_all = getattr(st, "culvert_inventory", None) or []
+    _xpts = _cg0.split_crossings(_inv_all)[1]
+    if _xpts and len(path) >= 2:
+        _xlines = [[(float(p[0]), float(p[1])) for p in path]] + [
+            [(float(p[0]), float(p[1])) for p in np.asarray(ln)]
+            for ln in (getattr(st, "culvert_channel_lines", None) or [])]
+        candidates, _xnotes = _cg0.apply_crossings(
+            candidates, _xpts, _xlines,
+            float(getattr(st, "culvert_match_m", _cg0.MATCH_M) or _cg0.MATCH_M))
+        for n in _xnotes:
+            log(n)
+        report["culvert_crossing_points"] = {
+            "points": len(_xpts),
+            "tagged": sum(1 for c in candidates if c.get("crossing_source") and
+                          not c.get("from_crossing")),
+            "added": sum(1 for c in candidates if c.get("from_crossing")),
+            "sources": sorted({c.get("source") for c in _xpts})}
     if candidates:
         from . import culvert_guess as cgmod
         match_m = float(getattr(st, "culvert_match_m", cgmod.MATCH_M) or cgmod.MATCH_M)
@@ -3338,12 +3366,22 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             if dropped:
                 log("{} culvert guess(es) within {:.0f} m of a STRUCTURES line dropped".format(
                     len(dropped), match_m))
-        inv = getattr(st, "culvert_inventory", None) or []
+        inv = cgmod.split_crossings(getattr(st, "culvert_inventory", None) or [])[0]
         if inv and candidates:
             candidates, mnotes = cgmod.match_inventory(candidates, inv, match_m)
             for n in mnotes:
                 log(n)
                 warnings.append(n)
+        if candidates and _xpts:
+            candidates, not_culverts, dnotes = cgmod.drop_not_culverts(candidates)
+            for n in dnotes:
+                log(n)
+                warnings.append(n)
+            if not_culverts:
+                report["culvert_crossings_not_culverts"] = [
+                    {"name": c.get("name"), "kind": c.get("kind"),
+                     "crossing_source": c.get("crossing_source"),
+                     "crossing_m": c.get("crossing_m")} for c in not_culverts]
     if candidates:
         from . import culvert_guess as cgmod
         n_match = sum(1 for c in candidates if c.get("match_m") is not None)
@@ -3352,7 +3390,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         # mark/report only - on_dam goes to the CSV and the report table, nothing is cut.
         n_on_dam = cgmod.mark_on_dam(candidates, getattr(dam, "crest_line_xy", None))
         csv_path = cgmod.write_candidates_csv(
-            os.path.join(model_dir, "culvert_candidates.csv"), candidates)
+            os.path.join(model_dir, "culvert_candidates.csv"), candidates + not_culverts)
         if n_on_dam:
             warnings.append(
                 "{} guessed culvert cut(s) cross a DWR dam embankment line (marked on_dam in "
@@ -3394,7 +3432,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                     c["note"] = cgmod.GUESS_NOTE
                     c["burned"] = True
                 st.structures = list(st.structures) + gss
-                cgmod.write_candidates_csv(csv_path, candidates)
+                cgmod.write_candidates_csv(csv_path, candidates + not_culverts)
                 report["culvert_guesses_cut"] = [
                     {"name": g.name, "width_m": g.width_m, "height_m": g.height_m,
                      "barrels": g.barrels, "shape": g.shape, "source": "guess",
@@ -3419,6 +3457,18 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                     "The name starts with 'guess:'. They were not surveyed.".format(
                         n_guess, os.path.basename(csv_path)))
             log(warnings[-1])
+    if candidates:
+        # 3.137.0: the culverts this run models, as Boann's shared culvert file (boann prep)
+        from . import culvert_guess as cgmod
+        try:
+            _cf, _nf = cgmod.write_shared_file(os.path.join(model_dir, cgmod.SHARED_FILE),
+                                               candidates, report.get("work_crs"))
+            if _cf:
+                report["culvert_file"] = {"path": os.path.basename(_cf), "culverts": _nf}
+                log("{} culvert(s) written to {} (Boann's shared culvert file)".format(
+                    _nf, os.path.basename(_cf)))
+        except Exception as e:                                   # noqa - never stop the run
+            log("shared culvert file not written: {}".format(e))
     max_extent = st.max_extent_mi * MILE
     step = st.expand_step_mi * MILE
     duration_s = max(hy.duration_s, hy_nb.duration_s if hy_nb is not None else 0.0)
@@ -6604,6 +6654,25 @@ def render_report(r):
                 str(m.get("name", "")).replace("|", "/"), float(m.get("width_m") or 0.0) / FT,
                 float(m.get("height_m") or 0.0) / FT, m.get("barrels", ""), m.get("shape", ""),
                 inv, "yes" if m.get("on_dam") else "no"))
+        lines.append("")
+    cxp = r.get("culvert_crossing_points")
+    if cxp or r.get("culvert_crossings_not_culverts") or r.get("culvert_file"):
+        lines += ["## Road crossings from SARP / USGS and the shared culvert file", ""]
+        if cxp:
+            lines.append("- {} SARP / USGS crossing point(s) within the search ({}): {} tag a "
+                         "road-crossing guess, {} placed a crossing of their own on the flow "
+                         "path. They give location and type (culvert / bridge / ford), never a "
+                         "size.".format(cxp.get("points", 0), ", ".join(cxp.get("sources") or []),
+                                        cxp.get("tagged", 0), cxp.get("added", 0)))
+        for m in r.get("culvert_crossings_not_culverts") or []:
+            lines.append("- Not cut as a culvert ({}): {} ({} m)".format(
+                m.get("kind"), str(m.get("crossing_source") or "").replace("|", "/"),
+                m.get("crossing_m")))
+        cf = r.get("culvert_file")
+        if cf:
+            lines.append("- {} modelled culvert(s) written to {} (Boann's shared culvert file: "
+                         "`boann prep deck` / `boann prep check` read it).".format(
+                             cf.get("culverts"), cf.get("path")))
         lines.append("")
     if r.get("receptors"):
         lines += ["## Receptors", ""]
