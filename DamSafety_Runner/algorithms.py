@@ -29,6 +29,7 @@ from .core import (workflow, breach as brmod, flood as floodmod, impacts as impm
 from .core.lisflood import Cancelled, ModelError, check_lisflood
 from .core.lisflood import MAIN_SOLVERS as lfmod_order, SOLVER_LABELS as lfmod_labels  # 3.16.0
 from .core import lisflood as lfmod_wall        # audit P2: the wall-clock limit defaults
+from .core.storm_grid import TEXTURES as STORM_TEXTURES     # 3.142.0
 from .core import sgc as sgc_defaults                # 3.26.0: sub-grid channel defaults
 from .damsuite import structure_flags as sflags
 from .core.anuga_model import check_anuga
@@ -509,6 +510,7 @@ def _set_help(param, text):
         param.setHelp(text)
     except Exception:                                            # noqa - older QGIS / test double
         pass
+
 
 class _Feedback:
     """Adapts QgsProcessingFeedback to the workflow callbacks."""
@@ -1154,6 +1156,23 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                        "finite-volume solver (FV1), the engine every outside check of Boann "
                        "measured, on 4 m cells or the model cell when that is finer. Slower "
                        "than Boann, fast; its velocities feed the depth x velocity hazard."))
+        # 3.142.0: a storm on the model grid with Boann's losses (core/storm_grid.py). Appended,
+        # advanced and empty by default, so a saved model or a script runs as before.
+        self._file("STORM_RAIN", "Storm on the model grid: CSV of hour, mm/h (or a .rain file; "
+                   "Boann engines only)", advanced=True)
+        for name, desc, opts in (
+                ("STORM_LOSSES", "Storm losses (the ground soaks up part of the rain)",
+                 ["None (all of it runs off)", "SCS curve number", "Green-Ampt (soil texture)"]),
+                ("STORM_TEXTURE", "Green-Ampt soil texture (Rawls et al. 1983)",
+                 list(STORM_TEXTURES))):
+            p = QgsProcessingParameterEnum(name, desc, options=opts, defaultValue=0 if
+                                           name == "STORM_LOSSES" else 3)
+            set_advanced(p)
+            self.addParameter(p)
+        self._num("STORM_CN", "Storm losses: curve number (SCS)", 75.0, minimum=1.0,
+                  maximum=100.0, advanced=True)
+        self._bool("STORM_RUNON", "Storm losses (Green-Ampt): ponded water soaks in too", False,
+                   advanced=True)
         # 3.39.0: the solver's Courant number and theta, exposed (were .par / env only). Empty =
         # each engine's stable default. Both reach LISFLOOD-FP and Boann through the .par; every
         # Boann solver caps the Courant number at its own stability ceiling, and a run that loses
@@ -1378,6 +1397,16 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             if feedback is not None:
                 feedback.pushInfo("Final run (EAP): Boann FV1 on {:g} m cells".format(
                     st.cell_size_m))
+        if self.parameterDefinition("STORM_RAIN") is not None:          # 3.142.0
+            st.storm_rain = self._fileparam(parameters, "STORM_RAIN", context)
+            k = self.parameterAsEnum(parameters, "STORM_LOSSES", context)
+            if st.storm_rain and k:
+                st.storm_losses = {
+                    "method": ("none", "scs", "greenampt")[k],
+                    "cn": self.parameterAsDouble(parameters, "STORM_CN", context),
+                    "texture": STORM_TEXTURES[self.parameterAsEnum(parameters, "STORM_TEXTURE",
+                                                                   context)],
+                    "runon": self.parameterAsBool(parameters, "STORM_RUNON", context)}
         st.allow_unpatched = str(_setting(SET_ALLOW_UNPATCHED, False)).lower() in (
             "true", "1", "yes", "on")
         # 3.39.0: user Courant / theta from the run tool (None = each engine's stable default).

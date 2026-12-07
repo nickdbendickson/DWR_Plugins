@@ -918,7 +918,7 @@ class LisfloodSettings:
                  initial_depth=None, gauges=None, snapshot_s=None, extra_sources=None,
                  solver=SOLVER_ACC, closed_edges=(), allow_unpatched=False, theta=1.0,
                  cfl=None, limit_slopes=True, max_wall_s=0.0, rate=None, sgc=None, subgrid_r=None,
-                 subgrid_upwind=False, terrain_breach=None, culverts=None):
+                 subgrid_upwind=False, terrain_breach=None, culverts=None, storm=None):
         if solver not in SOLVERS:
             raise ModelError("unknown LISFLOOD-FP solver '{}' (one of {})".format(
                 solver, ", ".join(SOLVERS)))
@@ -955,6 +955,8 @@ class LisfloodSettings:
         # engine (Boann 10.6.0 'culvertfile'); written to <name>.culvert for that engine only.
         # The DEM then keeps these culverts uncut (structures.MODEL_BOANN_LINKS).
         self.culverts = list(culverts or [])
+        # 3.142.0: a storm on the model grid with Boann's losses (core/storm_grid.py), or None
+        self.storm = storm
         # v3.11.0: domain edges written as closed walls ("N", "S", "E", "W") instead of free
         # outflow. The near-dam FV1 run closes the edges that face the reservoir: with FV1 a
         # free edge across ponded water brings water INTO the model (see core/refine.py).
@@ -1291,6 +1293,10 @@ def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflo
         write_boann_culvert_file(os.path.join(workdir, name + ".culvert"), cvs,
                                  dem_real.x0, dem_real.yll)
         lines.append("culvertfile {}.culvert".format(name))
+    storm = getattr(st, "storm", None)
+    if storm:                                          # 3.142.0: rain on the grid + losses
+        from .storm_grid import write as write_storm
+        lines += write_storm(workdir, name, storm, getattr(st, "exe", None))
     par = os.path.join(workdir, name + ".par")
     with open(par, "w", encoding="utf-8") as f:
         f.write("# written by ND Dam Breach Runner\n")
