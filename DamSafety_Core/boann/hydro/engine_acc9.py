@@ -637,13 +637,7 @@ def _run(d, bk, progress, cancel, say):
             for r in culvert_rows:
                 f.write("{:.3f} ".format(r[0]) + " ".join("{:.4f}".format(v) for v in r[1:])
                         + "\n")
-        for lk, stt in zip(d.culverts, eng.culvert_state()):
-            culverts_out.append({"name": lk.c.name, "peak_q_m3s": stt[3], "peak_eta_in_m": stt[4],
-                                 "peak_eta_out_m": stt[5], "inlet_cells": len(lk.pin),
-                                 "outlet_cells": len(lk.pout)})
-            say("culvert {}: peak Q {:.3f} m3/s, peak level {:.3f} m at the inlet, {:.3f} m at "
-                "the outlet ({} + {} cells)".format(lk.c.name, stt[3], stt[4], stt[5],
-                                                    len(lk.pin), len(lk.pout)))
+        culverts_out = cv.summary(d.culverts, eng.culvert_state(), say)
     if d.breach is not None:
         d.breach.write_bed(root + ".bed", np.asarray(eng.grid("z"), np.float64))
         if pool is not None:

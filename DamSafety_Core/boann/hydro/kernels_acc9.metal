@@ -539,7 +539,7 @@ inline void a9_end(device real* st, device uint* ust, device real* rows, device 
 // source, inlet count, first outlet source, outlet count, first state word, tau, kcap, equalisation factor m (0: off), first inlet level
 // source, inlet level count, first outlet level source, outlet level count. Tables:
 // Q at hw = hwmax (i / (nh-1))^2, dh = dhmax (j / (nt-1))^2, Q^2 interpolated.
-#define A9_CBLK 21u
+#define A9_CBLK 24u
 
 inline real a9_ctab(device const real* tb, real hw, real dh, real hwmax, real dhmax, uint nh,
                     uint nt) {
@@ -615,11 +615,18 @@ inline void a9_culverts(device const real* z, device const real* h, device real*
         const real w_in = a9_patch_water(h, s_cell, s_in, n_in, a);
         const real w_out = a9_patch_water(h, s_cell, s_out, n_out, a);
         const real de = e_in - e_out;
+        // blockage scenario (10.12.0): sticky once the inlet headwater reaches the trigger
+        if (sdh[s_st + 6u] == RL(0.0) && e_in - hd[0] >= hd[23]) {
+            sdh[s_st + 6u] = RL(1.0);
+        }
+        const bool bl = sdh[s_st + 6u] != RL(0.0);
         real q = RL(0.0);
         if (de > RL(0.0)) {
-            q = a9_ctab(blk + (uint)(hd[7] + RL(0.5)), e_in - hd[0], de, hd[2], hd[3], nh, nt);
+            q = a9_ctab(blk + (uint)(hd[bl ? 21 : 7] + RL(0.5)), e_in - hd[0], de, hd[2], hd[3],
+                        nh, nt);
         } else if (de < RL(0.0)) {
-            q = -a9_ctab(blk + (uint)(hd[8] + RL(0.5)), e_out - hd[1], -de, hd[2], hd[4], nh, nt);
+            q = -a9_ctab(blk + (uint)(hd[bl ? 22 : 8] + RL(0.5)), e_out - hd[1], -de, hd[2], hd[4],
+                         nh, nt);
         }
         const real ain = (real)n_in * a, aout = (real)n_out * a;
         const real m = hd[16];

@@ -436,7 +436,7 @@ inline nreal nit_next_knot(uint k, nreal t, nreal eps, device const uint* ser_of
 // outlet count, first state word, tau, kcap, m, first inlet level point, inlet level count, first
 // outlet level point, outlet level count. State words (pval): Q, eta_in, eta_out, |Q| max,
 // eta_in max, eta_out max.
-#define NIT_CBLK 21u
+#define NIT_CBLK 24u
 
 // Q at headwater depth hw and head difference dh: the table's nodes are square-root spaced and
 // Q^2 is interpolated; above hwmax Q grows as sqrt(hw)
@@ -499,12 +499,16 @@ inline void nit_culverts(device const nreal* zb, device const nreal* V, device c
         nreal w_in = nit_patch_water(V, pcell, s_in, n_in);
         nreal w_out = nit_patch_water(V, pcell, s_out, n_out);
         nreal de = e_in - e_out;
+        // blockage scenario (10.12.0): sticky once the inlet headwater reaches the trigger
+        if (pval[s_st + 6u] == 0 && e_in - hd[0] >= hd[23]) pval[s_st + 6u] = 1;
+        bool bl = pval[s_st + 6u] != 0;
         nreal q = 0;
         if (de > 0) {
-            q = nit_ctab(blk + (uint)(hd[7] + (nreal)0.5), e_in - hd[0], de, hd[2], hd[3], nh, nt);
+            q = nit_ctab(blk + (uint)(hd[bl ? 21 : 7] + (nreal)0.5), e_in - hd[0], de, hd[2], hd[3],
+                         nh, nt);
         } else if (de < 0) {
-            q = -nit_ctab(blk + (uint)(hd[8] + (nreal)0.5), e_out - hd[1], -de, hd[2], hd[4], nh,
-                          nt);
+            q = -nit_ctab(blk + (uint)(hd[bl ? 22 : 8] + (nreal)0.5), e_out - hd[1], -de, hd[2],
+                          hd[4], nh, nt);
         }
         // equalisation (off unless m > 0): on the patches' plan areas
         nreal ain = (nreal)n_in * dx * dx, aout = (nreal)n_out * dx * dx;

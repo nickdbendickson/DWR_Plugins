@@ -520,7 +520,7 @@ inline bool mf_face_y(device const uint* st, device const uint* ton, uint gx, ui
 // block start), first inlet entry, inlet count, first outlet entry, outlet count, first state
 // word, tau, kcap, m, first inlet level entry, count, first outlet level entry, count. State
 // words: Q, eta_in, eta_out, |Q| max, eta_in max, eta_out max.
-#define MF_CBLK 21u
+#define MF_CBLK 24u
 
 inline uint mf_cbase(constant Params& p) { return p.n_src + p.n_wl + 1u; }
 inline uint mf_ctail(constant Params& p) {
@@ -619,11 +619,18 @@ inline float mf_culverts(device const float* z, device const float* h, device fl
         float d_in = mf_patch_depth(h, s_cell, s_in, n_in);
         float d_out = mf_patch_depth(h, s_cell, s_out, n_out);
         float de = e_in - e_out;
+        // blockage scenario (10.12.0): sticky once the inlet headwater reaches the trigger
+        if (cw[s_st + 6u] == 0.0f && e_in - hd[0] >= hd[23]) {
+            cw[s_st + 6u] = 1.0f;
+        }
+        bool bl = cw[s_st + 6u] != 0.0f;
         float q = 0.0f;
         if (de > 0.0f) {
-            q = mf_ctab(blk + (uint)(hd[7] + 0.5f), e_in - hd[0], de, hd[2], hd[3], nh, nt);
+            q = mf_ctab(blk + (uint)(hd[bl ? 21 : 7] + 0.5f), e_in - hd[0], de, hd[2], hd[3], nh,
+                        nt);
         } else if (de < 0.0f) {
-            q = -mf_ctab(blk + (uint)(hd[8] + 0.5f), e_out - hd[1], -de, hd[2], hd[4], nh, nt);
+            q = -mf_ctab(blk + (uint)(hd[bl ? 22 : 8] + 0.5f), e_out - hd[1], -de, hd[2], hd[4],
+                         nh, nt);
         }
         float ain = (float)n_in * a, aout = (float)n_out * a;
         float m = hd[16];
