@@ -632,6 +632,45 @@ def horizontal_wkt(text):
     return text
 
 
+# 3.141.0 (2026-12-07 CRS and units review): the unit of a result raster, by its file name, written
+# as the band's unit type. The Runner's results are in feet, ft/s and hours while Boann's own
+# GeoTIFFs of the same flood are in metres and say so; a feet raster with no unit said nothing,
+# and DamSafety Hazard had to judge it from the file name. The names are workflow.py's
+# (FINAL_NAMES, the "Baseline " copies, INCREMENT_NAMES, PEAK_DV_NAME, QA_NAMES); any other raster
+# this writer makes (a conditioned DEM, a Manning grid) is left without a unit, as before.
+RESULT_UNITS = (("d x v (max).tif", "ft2/s"), ("incremental wse rise (max).tif", "ft"),
+                ("depth (max).tif", "ft"), ("wse (max).tif", "ft"), ("velocity (max).tif", "ft/s"),
+                ("arrival time.tif", "h"), ("hmax_ft.tif", "ft"), ("wsemax_ft.tif", "ft"),
+                ("vmax_fps.tif", "ft/s"), ("arr_hr.tif", "h"))
+
+
+def result_unit(path):
+    """'ft', 'ft/s', 'ft2/s' or 'h' for a Runner result raster's file name ('Depth (Max).tif',
+    'Baseline WSE (Max).tif', 'Incremental Depth (Max).tif' ...), else ''."""
+    name = os.path.basename(str(path or "")).lower()
+    for end, unit in RESULT_UNITS:
+        if name.endswith(end):
+            return unit
+    return ""
+
+
+def tag_result_unit(path):
+    """Write result_unit(path) as band 1's unit type. Values are not touched. Returns the unit
+    ('' when the name is not a result raster or the file cannot be updated - never raises)."""
+    unit = result_unit(path)
+    if not unit or not os.path.isfile(str(path)):
+        return ""
+    try:
+        gdal, _ = _gdal()
+        ds = GS.open_raster(path, update=True)
+        ds.GetRasterBand(1).SetUnitType(unit)
+        ds.FlushCache()
+        ds = None
+    except Exception:                                    # noqa - a label only
+        return ""
+    return unit
+
+
 class GeoTiffWriter:
     """writer for workflow.run_dam: writes the grid in the model CRS, then
     (optionally) re-projects it to the DEM's CRS with nearest-neighbour.
@@ -678,6 +717,7 @@ class GeoTiffWriter:
             GS.checked(gdal.Warp(path, tmp, options=gdal.WarpOptions(**no_vshift(gdal, kw))),
                        "reprojecting {}".format(path))
             drv.Delete(tmp)
+        tag_result_unit(path)            # 3.141.0: 'ft', 'ft/s', 'h' on the result rasters
         return path
 
 

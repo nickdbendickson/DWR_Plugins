@@ -220,6 +220,15 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
         outputs.products_wanted(deckio_par(par_path), products)    # a bad outputs word stops here
     except ValueError as e:
         raise CliError(str(e))
+    # Boann 11.6.0: a case whose coordinate system is in feet or degrees stops here (crs_units.py)
+    from . import crs_units
+    try:
+        case_crs = outputs.case_crs(deckio_par(par_path), os.path.dirname(os.path.abspath(par_path)))
+    except ValueError as e:
+        raise CliError(str(e))
+    trouble = crs_units.unit_problem(case_crs)
+    if trouble:
+        raise CliError(crs_units.stop_message(trouble, case_crs.source))
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     from . import backends
     was = os.environ.get(backends.PROFILE_ENV)
