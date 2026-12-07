@@ -253,14 +253,6 @@ MODEL_KEYS = {
     # surface checkerboards.
     "cfl": ("user_cfl", ("num", 0.05, 1.0)),
     "theta": ("user_theta", ("num", 0.05, 1.0)),
-    # 3.104.0: Boann's inflow-aware time step (Boann 6.13.0; "sourcecfl" in the .par): the step is
-    # also held to how fast each breach inflow cell pushes water out. Boann ACC (gpu) and sub-grid
-    # local inertial (gpu-subli) only; off by default (the step is LISFLOOD-FP 8.3's).
-    "source_cfl": ("user_source_cfl", ("bool",)),
-    # 3.115.0: Boann's ACC advection term (Boann 8.1.0; "advection" in the .par): adds the
-    # convective acceleration the local-inertial scheme leaves out, so ACC holds water in a steep
-    # winding ravine as FV1 does. Boann ACC (gpu) only; off by default.
-    "acc_advection": ("user_acc_advection", ("bool",)),
     # 3.112.0: when the ACC fast-flow check flags a Boann ACC (gpu) or sub-grid local-inertial
     # (gpu-subli) run - fast, steep flow, where ACC holds too little water and arrives early -
     # run the dam again with Boann FV1 on steep_fv1_cell_m cells (4 m; the run's own cell when
@@ -318,6 +310,13 @@ SECTIONS = {
     "batch": {"x_field": ("str",), "y_field": ("str",), "crs": ("str",), "fields": ("dict",),
               "skip_done": ("bool",), "use_dwr_lines": ("bool",),
               "structure_id_field": ("str",)},
+}
+# 3.135.0: model keys the Runner no longer offers. A configuration that still sets one runs on:
+# the key is skipped with a note on stderr. Boann 9.0.0's ACC engine already ignored both words.
+RETIRED_MODEL_KEYS = {
+    "source_cfl": "Boann's ACC time step always counts each inflow cell's water (Boann 9.0.0)",
+    "acc_advection": "Boann's ACC engine has no advection term (Boann 9.0.0); for steep, winding "
+                     "reaches use FV1 (model.steep_fv1 or the gpu-fv engine)",
 }
 DAM_KEYS = tuple(f.name for f in dataclasses.fields(brmod.DamData))
 OVERRIDE_KEYS = tuple(f.name for f in dataclasses.fields(brmod.BreachOverrides))
@@ -414,6 +413,10 @@ class Config(object):
             if k.startswith("_"):
                 continue
             where = "{}.{}".format(name, k)
+            if name == "model" and k in RETIRED_MODEL_KEYS:
+                sys.stderr.write("ndbreach: {} is no longer a setting and is ignored: {}\n".format(
+                    where, RETIRED_MODEL_KEYS[k]))
+                continue
             if k not in allowed:
                 raise CliError("unknown key '{}'{}; the keys of '{}' are: {}".format(
                     where, _suggest(k, sorted(allowed)), name, ", ".join(sorted(allowed))))

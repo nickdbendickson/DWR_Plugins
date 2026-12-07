@@ -213,3 +213,38 @@ def boann_toml_output_keys_reach_the_deck():
             assert os.path.normpath(d[k]) == os.path.normpath(os.path.join(tmp, name)), (k, d[k])
     finally:
         shutil.rmtree(tmp, True)
+
+
+@test
+def boann_toml_carries_culverts_and_bridges():
+    """Boann 10.9.0: [sources] culverts / bridges are the deck's culvertfile / bridgefile, and a
+    TOML case with them runs bit for bit as its .par (ACC, CPU build)."""
+    _need_cpu_build()
+    from nd_breach_runner.core.metalflood import culvert_cases as cc
+    tmp = tempfile.mkdtemp(prefix="boann_toml_cb_")
+    try:
+        for name, make, src in (
+                ("culvert", lambda d: cc.u2_box(d, dx=1.0, sim=300.0), 'culverts = "run.culvert"'),
+                ("bridge", lambda d: cc.b1_channel(d, dx=2.0, sim=300.0),
+                 'bci = "run.bci"\nbdy = "run.bdy"\nbridges = "run.bridge"')):
+            d = os.path.join(tmp, name)
+            par = make(d)
+            cli.run(par, solver="acc", backend="cpu", quiet=True)
+            words = dict(l.split(None, 1) for l in open(par) if " " in l.strip())
+            fric, mint = words["fpfric"].strip(), words["massint"].strip()
+            toml = os.path.join(d, "case.toml")
+            with open(toml, "w") as f:
+                f.write('[domain]\ndem = "dem.asc"\nstart = "start.asc"\nroughness = {}\n'
+                        '[time]\nsim_time = 300.0\ninitial_tstep = 1.0\nmassint = {}\n'
+                        '[sources]\n{}\n[output]\ndirroot = "toml_res"\nresroot = "run"\n'
+                        'saveint = 300.0\n[solver]\nname = "acc"\n'.format(fric, mint, src))
+            d_lines = dict(tomldeck.read_case(toml)[0])
+            key = "culvertfile" if name == "culvert" else "bridgefile"
+            assert os.path.basename(d_lines[key]) == "run." + name, d_lines
+            cli.run(toml, backend="cpu", quiet=True)
+            for ext in ("max", "mass"):
+                assert filecmp.cmp(os.path.join(d, "res", "run." + ext),
+                                   os.path.join(d, "toml_res", "run." + ext), shallow=False), \
+                    (name, ext)
+    finally:
+        shutil.rmtree(tmp, True)
