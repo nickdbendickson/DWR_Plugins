@@ -358,11 +358,17 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   head loss = Cd (pier frontal area / flow area) V^2 / 2g, i.e. Cd beta' q|q| / (2 h dx) on one
   face (beta' = the piers' share of the opening width, times the share of the depth that is
   below the chord).
-- **Above the low chord** (`bridge_rules full`, the default): a cap on discharge running from the
-  higher level to the lower: flow through the opening under the deck less the piers, the smaller
-  of free sluice flow Cd_free a sqrt(2g (eta_up - bed - Z/2)) and submerged orifice flow
-  Cd_sub a sqrt(2g (eta_up - eta_down)) (a = Z (1 - beta), Z = low chord - bed);
-- **above the deck top**, plus deck weir flow C H^1.5, drowned once the downstream head passes M H
+- **Above the low chord** (`bridge_rules full`, the default): once the upstream ENERGY level
+  E = eta_up + V^2/2g (V the approach velocity: the face's discharge over the upstream depth on
+  ACC and NIT, the upstream cell's velocity on FV1; at most critical, V^2/2g <= h/2) reaches the
+  low chord, a cap on discharge running from the higher level to the lower: flow through the
+  opening under the deck less the piers, free sluice flow Cd_free a sqrt(2g (E - bed - Z/2)) while
+  the tailwater is below the low chord, submerged orifice flow Cd_sub a sqrt(2g (E - eta_down))
+  once it is above (a straight blend over the first 5 % of Z, so the switch is continuous;
+  a = Z (1 - beta), Z = low chord - bed). These are the FHWA (Bradley HDS-1, HDS-7) / UK afflux-report forms;
+  10.8-10.12 used eta_up and the smaller of the two, 0.1-0.7 m high against an independent 1D
+  steady bridge model (the repository's tools/validation bridge kit);
+- **above the deck top**, plus deck weir flow C H^1.5 with H = E - deck top, drowned once the downstream head passes M H
   (q = C H^1.5 min(1, s sqrt(1 - s) / (M sqrt(1 - M))), equal to the free weir at s = M). The cap
   never raises or turns a discharge round, so a pool at rest stays at rest.
   `bridge_rules drag` keeps only the pier drag (design candidate B1).
@@ -380,10 +386,15 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   arithmetic as before (byte-identical, float64 and float32).
 - **Checked** (`DamSafety_Runner/tests/test_boann_bridge.py`, B1 channel 200 x 20 m, 3 piers 1 m,
   low chord 3 m, deck 4 m): low flow (80 m3/s, 2 m tail) extra drop over the open cut = the pier
-  loss within 3 mm; pressure flow (160 m3/s, 2.5 m) and overtopping (280 m3/s) upstream levels on
-  the rules' own equations within 2 cm at 2 and 4 m cells (1, 2 and 4 m cells agree within 2 mm);
-  mass exact; a pool over the deck stays still; float32 within 1 cm. Not yet checked against an
-  independent model with a bridge (needs the PC).
+  loss within 3 mm; pressure flow (160 m3/s, 2.5 m) and overtopping (280 m3/s, 3.5 m) upstream
+  levels on the rules' own equations within 2 cm at 2 and 4 m cells; mass exact; a pool over the
+  deck stays still; float32 within 1 cm. **Against an independent 1D steady bridge model
+  (11.0.0, the repository's tools/validation bridge kit, same coefficients), level 2 m upstream:** low flow within
+  2 cm; pressure flow with a free outlet (160, 200 m3/s) within 1 cm on ACC / NIT, +2 to +4 cm on
+  FV1; submerged outlet (160 m3/s, 3.5 m) within 1 cm on ACC / NIT, FV1 15 cm low (its downstream
+  cell sits in the jet under the deck); deck overtopped (240-320 m3/s) ACC / NIT -10 to +26 cm,
+  FV1 -2 to +8 cm: each solver's own tailwater next to the deck sets the orifice head and, near
+  the low chord, sluice vs orifice (ACC / NIT are local-inertial, so their tailwater runs low).
 - **NIT (10.11.0).** The same rules on the coarse faces the deck line crosses (`nit_bridge` in
   kernels_nit.metal, ok bits 8 / 16, block after the culverts' in `ser_v`): the share of the
   face's wet area below the chord sets the pier drag, the opening (low chord - sill) and the deck
@@ -399,7 +410,7 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   `n_bface` / `bbase` were the never-read `src_cfl` / `advect` words.
 - **Not yet.** FV2, DG2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
 
-## Breaklines (`breaklinefile`; ACC and FV1, Boann 10.14.0)
+## Breaklines (`breaklinefile`; ACC and FV1, Boann 11.1.0)
 
 A model cell holds the mean ground under it, so a road, rail, levee or dam crest narrower than a
 cell is averaged away and a flood sheets across a fill the real ground holds it behind (the
