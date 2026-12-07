@@ -17,6 +17,7 @@ on:
       - "DamSafety_Runner/tests/test_boann_opencl.py"
       - "DamSafety_Runner/tests/test_boann_fvq.py"
       - "DamSafety_Runner/tests/test_boann_accq.py"
+      - "DamSafety_Runner/tests/test_boann_qt_culvert.py"
       - "DamSafety_Runner/tests/test_boann_acc9.py"
       - ".github/workflows/opencl-engine.yml"
 

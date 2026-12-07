@@ -290,9 +290,9 @@ def boann_accq_level_jump_stays_between_fine_and_coarse():
 
 @test
 def boann_accq_refuses_what_it_does_not_run_yet():
-    """Culverts, bridges and an in-terrain breach are refused with a message, never run without
-    them."""
-    for word in ("culvert", "bridge", "breach"):
+    """Bridges and an in-terrain breach are refused with a message, never run without them
+    (culverts run since Boann 11.5.0, test_boann_qt_culvert.py)."""
+    for word in ("bridge", "breach"):          # culverts run since Boann 11.5.0
         deck = types.SimpleNamespace(culverts=["x"] if word == "culvert" else [],
                                      bridges=["x"] if word == "bridge" else [],
                                      breach=object() if word == "breach" else None)

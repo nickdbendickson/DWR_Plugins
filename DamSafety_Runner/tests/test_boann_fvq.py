@@ -348,11 +348,11 @@ def boann_fvq_dam_break_stays_in_the_uniform_band():
 
 @test
 def boann_fvq_refuses_what_it_does_not_run_yet():
-    """Culverts, bridges, water-level edges and an in-terrain breach are refused with a message,
-    never run without them."""
+    """Bridges, water-level edges and an in-terrain breach are refused with a message, never run
+    without them (culverts run since Boann 11.5.0, test_boann_qt_culvert.py)."""
     z = np.zeros((20, 20))
     h = np.zeros((20, 20))
-    for word in ("culvert", "bridge", "breach"):
+    for word in ("bridge", "breach"):          # culverts run since Boann 11.5.0
         deck = types.SimpleNamespace(culverts=["x"] if word == "culvert" else [],
                                      bridges=["x"] if word == "bridge" else [],
                                      breach=object() if word == "breach" else None, bounds=None)

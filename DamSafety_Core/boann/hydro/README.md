@@ -444,9 +444,9 @@ reconstruction. One global step, from each cell's own CFL (a coarse cell allows 
 
 Results are written on the fine grid: a fine cell's own values; a wet coarse cell holds its water
 level over each fine bed under it. A mesh of fine cells only gives the uniform FV1's answer bit
-for bit (test_boann_fvq.py, gate G0). Not on the quadtree yet (refused with a message):
-culverts, bridges, water-level edges, an in-terrain breach, restart files. It runs on Metal,
-OpenCL or the CPU build, like FV1.
+for bit (test_boann_fvq.py, gate G0). Culverts run (Boann 11.5.0, below). Not on the quadtree
+yet (refused with a message): bridges, water-level edges, an in-terrain breach, restart files. It
+runs on Metal, OpenCL or the CPU build, like FV1.
 
 ## Quadtree ACC (`--solver accq`, alias `acc-quadtree`; Boann 11.4.0)
 
@@ -464,9 +464,21 @@ G0, including water-level edges, point levels, theta < 1 and 1-D friction); wate
 point levels run on the quadtree ACC. Use it for subcritical floodplain and storm flow; on steep
 fast dam-break fronts the local-inertial scheme itself rings (no advection term), and the
 quadtree's level jumps damp that ringing, so peaks come out lower than the uniform ACC's there:
-use `fvq` or FV1 for those. Not on the quadtree ACC yet (refused with a message): culverts,
-bridges, an in-terrain breach; no restart files or tracker products. CPU (float64, the
-reference), Metal and OpenCL (float32).
+use `fvq` or FV1 for those. Culverts run (Boann 11.5.0, below). Not on the quadtree ACC yet
+(refused with a message): bridges, an in-terrain breach; no restart files or tracker products.
+CPU (float64, the reference), Metal and OpenCL (float32).
+
+## Culverts on the quadtree (`culvertfile`; `fvq` and `accq`, Boann 11.5.0)
+
+The same culvert file and links as the uniform ACC and FV1 (culvert.py; HDS-5 tables, patch
+coupling, relaxation, equalisation and draw limits, blockage). Every culvert inlet and outlet patch
+cell and every level cell is kept a fine cell (the tiles holding them go to level 0, then the 2:1
+rule; also on a block map given back with `qt_levels`), so the link's functions are the uniform
+engines' word for word (a test keeps them so) and read and feed exactly the cells they do there.
+A mesh of fine cells only runs a culvert deck to the uniform engine's bits; on the X1 valley (a
+road fill with a box culvert, 4 m cells, coarse cells away from the fill) the culvert's flow is
+the uniform engine's and the flooded area within CSI 0.99 (test_boann_qt_culvert.py). The run
+writes `<resroot>.culvert` and the stats' `culverts` list as the uniform engines do.
 
 ## Breaklines (`breaklinefile`; ACC and FV1, Boann 11.1.0)
 
