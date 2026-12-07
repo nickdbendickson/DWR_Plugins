@@ -53,7 +53,7 @@ writes that .par so it can be read or kept.
     limitslopes = true           # any other key is a .par word: true writes the bare word,
     facerule = "slope"           # false leaves it out, a value writes "word value"
 
-    [mesh]                       # Boann 10.16.0: the quadtree (qtbuild.py); kind = "uniform" is the default
+    [mesh]                       # Boann 11.3.0: the quadtree (qtbuild.py); kind = "uniform" is the default
     kind = "quadtree"            # runs FV1 on the quadtree (solver fvq; name "fv" or none)
     finest = 2.0                 # m: must be the DEM's cell (qt_finest, checked)
     coarsest = 16.0              # m (qt_coarsest; default 8x finest)
