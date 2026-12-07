@@ -81,7 +81,7 @@ shot(dlg, "run_tab_empty")
 
 # 2. advanced: the header carries the values and stays right on toggle and edits
 t0 = dlg.adv_section.title()
-assert t0 == "Advanced  ·  grid 10 m · 12 h simulated · up to 96 h", t0
+assert t0 == "Advanced  ·  grid 4 m · 12 h simulated · up to 96 h", t0
 for _ in range(3):
     dlg.adv_section.header.click()
 assert dlg.adv_section.is_expanded() and dlg.adv_section.inner().isVisible()
@@ -93,7 +93,7 @@ assert dlg.adv_section.header.text().startswith("▾ Advanced  ·  grid 5 m")
 assert dlg.settings()["force_anuga"] is True
 shot(dlg, "advanced_expanded")
 dlg.force_anuga.setChecked(False)
-dlg.grid_m.setValue(10.0)
+dlg.grid_m.setValue(4.0)
 # v3.10.22: the optional gmsh points for HEC-RAS: off by default, a plain checkbox in Advanced
 g = dlg.hecras_gmsh
 assert g.text() == "Refine HEC-RAS mesh with Gmsh points (optional)" and not g.isChecked()
