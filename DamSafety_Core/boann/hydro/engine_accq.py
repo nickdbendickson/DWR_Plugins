@@ -12,7 +12,7 @@ block map (<resroot>_blocks.asc / .tif / .geojson).
 A mesh of fine cells only runs the uniform ACC's deck to the same bits (gate G0, float64 CPU).
 
 Results on the fine grid as the quadtree FV1 writes them: a fine leaf's own values; a wet coarse
-leaf holds its water level over each fine bed, and its speed, arrival and time of peak spread over
+leaf holds one water level over its fine beds that keeps its volume, and its speed, arrival and time of peak spread over
 the fine cells it wets.
 
 Culverts (0.2.0, Boann 11.5.0): the uniform ACC's culvert links, word for word. Every inlet and

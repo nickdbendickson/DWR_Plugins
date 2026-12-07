@@ -435,18 +435,21 @@ qtbuild.py). Each tile takes the finest level any rule asks for:
 `STEM.asc` (cell size in metres per tile; edit it in QGIS and give it back as `levels`), `STEM.tif`
 and `STEM.geojson` (one polygon per cell size). Every quadtree run writes it too.
 
-Tiles holding NoData, reaching past the grid's edge, carrying a breakline face or a gauge line,
-or part wet and part dry at the start stay fine, then neighbouring tiles are held within one
+Tiles holding NoData, reaching past the grid's edge, carrying a breakline face, a gauge line or
+an inflow cell, or part wet and part dry at the start stay fine (an inflow cell stays fine even
+on a given `levels` map), then neighbouring tiles are held within one
 level of each other (2:1). A coarse cell's bed is the mean of its fine beds. Each face's flux
 leaves one cell and enters the other, so the volume balances to rounding; at a level jump the face
 is the Audusse hydrostatic reconstruction, between cells of one size the uniform FV1's surface
 reconstruction. One global step, from each cell's own CFL (a coarse cell allows a longer step).
 
-Results are written on the fine grid: a fine cell's own values; a wet coarse cell holds its water
-level over each fine bed under it. A mesh of fine cells only gives the uniform FV1's answer bit
-for bit (test_boann_fvq.py, gate G0). Culverts run (Boann 11.5.0, below). Not on the quadtree
-yet (refused with a message): bridges, water-level edges, an in-terrain breach, restart files. It
-runs on Metal, OpenCL or the CPU build, like FV1.
+Results are written on the fine grid: a fine cell's own values; a wet coarse cell holds one water
+level over the fine beds under it that keeps its volume (its own level where that clears every
+fine bed; on a shallow cell over rough ground a lower level, its water poured into the low fine
+cells, so the map holds what the mass balance holds). A mesh of fine cells only gives the uniform
+FV1's answer bit for bit (test_boann_fvq.py, gate G0). Culverts run (Boann 11.5.0, below). Not on
+the quadtree yet (refused with a message): bridges, water-level edges, an in-terrain breach,
+restart files. It runs on Metal, OpenCL or the CPU build, like FV1.
 
 ## Quadtree ACC (`--solver accq`, alias `acc-quadtree`; Boann 11.4.0)
 
@@ -514,13 +517,17 @@ breakline_width 6               # m: the transect across the line searched for t
   crest, drowned past a downstream head of 0.67 H (the bridge deck's weir form; `a9_crest_cap`).
 - **FV1.** The face is reconstructed on the crest (Audusse et al. 2004 with z_face = crest), with
   the Audusse bed terms on each side; the surface reconstruction is not used on a crest face.
-  A lake under the crest meets a wall; a lake over it stays at rest.
+  The ACC's broad-crest cap acts on the HLLC flux (`mf_crest_cap`): where the mass flux runs
+  downhill faster than 1.705 H^1.5 (drowned past 0.67 H), the mass and both momentum fluxes are
+  scaled by one ratio. A lake under the crest meets a wall; a lake over it stays at rest (no mass
+  flux, no cap). Steady 1 m2/s over a 1 m crest: upstream energy level 1.667 m against the weir's
+  1.701 m (1.602 m without the cap; ACC 1.742 m).
 - **Other engines.** FV2, DG2, sub-grid FV and NIT stop with a message on a breakline deck.
 - **Tests** (tests/test_boann_breakline.py): watertight diagonal; still water held, lake at rest
   above a crest, levelling over it (ACC, float32 ACC, FV1); a crest below ground is bit for bit no
   file; crest from a fine DEM with a gap; gate G5: a 1 m road fill (4 m top, 1:3 sides) in a
   1000 m channel on a 10 m grid holds the pool within 5 cm of the 1 m grid (ACC 0-5 cm, flood at
-  x = 700 m on time; FV1 3-4 cm, 21 % early), where the 10 m grid without the line drains it
+  x = 700 m on time; FV1 3-4 cm, 21 % early, which the cap does not change), where the 10 m grid without the line drains it
   half a metre too low.
 - TOML: `[sources] breaklines` and `breakline_dem`; `breakline_width` goes in `[solver]`.
 

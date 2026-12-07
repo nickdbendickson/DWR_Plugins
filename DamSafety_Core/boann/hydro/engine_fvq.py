@@ -10,9 +10,10 @@ the grid's edge, breakline faces, gauge lines and tiles part wet at the start st
 2:1 rule. Each run writes its block map (<resroot>_blocks.asc / .tif / .geojson); `boann mesh`
 writes it without running.
 
-Results on the fine grid: a fine leaf's own values; a wet coarse leaf holds its water level over
-each fine bed (depth max(0, level - fine bed)), and its speed, arrival and time of peak spread
-over the fine cells it wets.
+Results on the fine grid: a fine leaf's own values; a wet coarse leaf holds one water level over
+its fine beds (depth max(0, level - fine bed)) that keeps the leaf's volume (qtmesh.depth_fine: the
+leaf's level where it clears every fine bed, else lower, the water poured into the low fine cells),
+and its speed, arrival and time of peak spread over the fine cells it wets.
 
 Culverts (0.2.0, Boann 11.5.0): the uniform FV1's culvert links, word for word. Every inlet and
 outlet patch cell and level cell is kept fine (also on a block map read back), so the link reads

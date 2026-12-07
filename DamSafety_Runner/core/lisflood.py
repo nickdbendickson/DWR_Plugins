@@ -580,8 +580,9 @@ GPU_SUBLI_WORDS = ("gpu-nit", "nit", "metal-nit", "gpu-subli", "metal-subli", "s
 # or the deck needs them (relief, gauges, inflow points, breaklines), cells of 2, 4 or 8 DEM cells
 # a side elsewhere, results written at the DEM cell. FV1 on the quadtree is the shock-capturing
 # family; ACC on the quadtree is for subcritical floodplain flow (on steep fast fronts its peaks
-# come out lower than the uniform ACC's). Neither takes culvert links, bridges or an in-terrain
-# breach yet (the culverts are cut into the DEM, as for FV1). By name only.
+# come out lower than the uniform ACC's). 3.140.0: ACC on the quadtree takes the culvert links
+# (takes_culvert_links); FV1 on the quadtree does not get them from the Runner yet (its culverts
+# are cut into the DEM, as for FV1). Neither takes an in-terrain breach yet. By name only.
 GPU_FVQ_EXE = os.path.join(BOANN_DIR, "engine_fvq.py")
 GPU_FVQ_WORDS = ("gpu-fvq", "metal-fvq", "fvq", "fv1q", "quadtree", "shock quadtree",
                  "quadtree fv1", "fv quadtree")
