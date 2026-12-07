@@ -397,7 +397,7 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   `n_bface` / `bbase` were the never-read `src_cfl` / `advect` words.
 - **Not yet.** FV2, DG2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
 
-## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 10.14.0, CPU build)
+## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 10.14.0)
 
 The FV1 shock-capturing scheme on a static block quadtree: fine cells where the ground or the
 deck needs them, cells of 2, 4 or 8 fine cells a side elsewhere. The deck is the uniform FV1's;
@@ -420,8 +420,8 @@ reconstruction. One global step, from each cell's own CFL (a coarse cell allows 
 Results are written on the fine grid: a fine cell's own values; a wet coarse cell holds its water
 level over each fine bed under it. A mesh of fine cells only gives the uniform FV1's answer bit
 for bit (test_boann_fvq.py, gate G0). Not on the quadtree yet (refused with a message):
-culverts, bridges, water-level edges, an in-terrain breach, restart files; Metal and OpenCL come
-with the next phase.
+culverts, bridges, water-level edges, an in-terrain breach, restart files. It runs on Metal,
+OpenCL or the CPU build, like FV1.
 
 ## Breaklines (`breaklinefile`; ACC and FV1, Boann 10.13.0)
 

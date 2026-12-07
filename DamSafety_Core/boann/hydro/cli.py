@@ -30,7 +30,7 @@ SOLVERS = (
      ("gpu-fv2", "fv2")),
     ("fvq", "engine_fvq", "shock-capturing HLLC finite volume, 1st order, on a block quadtree "
      "(fine cells where the ground needs them; 'qt_tol' / 'qt_maxlevel' / 'qt_levels' in the "
-     ".par; CPU build)", ("quadtree", "fv1q", "fv-quadtree")),
+     ".par)", ("quadtree", "fv1q", "fv-quadtree")),
     ("dg2", "engine_dg2", "discontinuous Galerkin, 2nd order (RKDG2; slope limiter on by default)",
      ("gpu-dg2", "dg2")),
     ("subfv", "engine_subfv", "sub-grid finite volume (coarse HLLC with fine sub-cells; "

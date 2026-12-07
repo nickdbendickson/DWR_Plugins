@@ -24,7 +24,7 @@
   "grid/kernels_flow8.metal": "d57bd0ba59070acbf019b3d223e47c86d5cadef6c7a5b1508298e5dff0cff38f",
   "grid/prep.py": "b35d1df81d0612384a9ac3a660cdb4628f92f97829a0e5f1c7812850f0906df8",
   "grid/prism.py": "b56f19a08fe516a3386674223a3f2ba09ca43728de6b3b7fdef6257df6877f5f",
-  "hydro/README.md": "bfcdf7abeeef2747cfc64ca3bc5bad09fd44bc691cccdc1a95c438bc89adb716",
+  "hydro/README.md": "ef33178a5b523914bc7228f13732e6a993add8312fac3fc390eda7c99d31822f",
   "hydro/__init__.py": "49e31dfe776e4cad67ad3b453626c8eadf050a52b6b0af5334ce5a60104db7ff",
   "hydro/__main__.py": "84cb653f103583bcd92c9586eefc69f92603fc5f9431cf25196f1aa880b97fae",
   "hydro/acc9_backend.py": "f58b1db27817172c1d38b94a7c976a0e92cc0e4fa4da31c7fb74d39df562e3e3",
@@ -35,7 +35,7 @@
   "hydro/breakline.py": "1d432a4dfecacb1cb789e4e1ef7338a8ecf5011e6194ea953d264bd094095dbf",
   "hydro/bridge.py": "51c466db9c394842cb2e04b1ebe03d32f132cad00cc089c2a63b4d6e11721c24",
   "hydro/cases.py": "7d1cda414557b37e03bce8e931923fbd5c6d5f33cee56782fdbf7f8506e7b442",
-  "hydro/cli.py": "b38878b4d31c6b06b036fe4475d253da391b7b241e10361a1ae271cac50a552c",
+  "hydro/cli.py": "d61985580c1c0dabaa20af0444a53874535f465974477f923f8d2f5f19bc5338",
   "hydro/cpu_kernels_acc9.cpp": "058efc67bbc9734ccb79cc049b4b982a323ececdc4b31bb68d28829b5aadb823",
   "hydro/cpu_kernels_acc9_f32.cpp": "cd1d15e6f5c0bc14cc1dcb4f578c403b0a0ee46a79d99c3512839286a0d9649b",
   "hydro/cpu_kernels_dg2.cpp": "ba0fe2b258760557a73dc6751acc14cd5d138ef987dcaffbaef71cea91810a09",
@@ -54,7 +54,7 @@
   "hydro/engine_dg2.py": "7c6f9313c8d040fc9df3bd6295a04a1277e6cadc936039b6ca6ca1d83eb131fb",
   "hydro/engine_fv.py": "9b826a6bc027d689fa08a92b67a920c5b7f8c1a202b957ec56ce46af9f14821f",
   "hydro/engine_fv2.py": "a8035c4704367743474314fb1c6432148c851b9b7e2b1efb4f507df350803ac9",
-  "hydro/engine_fvq.py": "72984943d04db24b6d65541684f40fe1a63fec99fba0fe6518fcb941bb8c601b",
+  "hydro/engine_fvq.py": "6acb6af680dfc497531954933f12b3b7650ee7cb35c07463314e3eeeb307ffa9",
   "hydro/engine_nit.py": "f9b331e81653f8f3460c9c95b3ed37062ce325d8f406da13352c6249fbf6bacd",
   "hydro/engine_subfv.py": "800d11d7ff2e3acd847214c79cf2f4656fb653b72dac4a8c0bc017ba6d028cf6",
   "hydro/ensemble.py": "e6c6d448938e4bcaf461fd7253bdf7cff2e547aa0ddb589ffaaeeb8f6596f693",
@@ -83,6 +83,6 @@
   "hydro/subgrid.py": "2b784500e21f294b5faeb012ce01855631ea6697df530e71c8321bb0d03e7710",
   "hydro/tomldeck.py": "69f8462f712158b6adc8016f7bcf1ccff4aa7ef781661620bb31a93b2ae8d014",
   "hydro/tracker.py": "d5e494a2ddd24b851f79508f8fcaed501e8751001b02b29140a5c689ab22906c",
-  "hydro/version.py": "adc042400e91cfea86b0555010c1d65862dbba684835a5441dfaf3f46813195a"
+  "hydro/version.py": "d2f936ff8cb527a4d6554a75bb7ff6ae19b660d12c1957357727280f2f3a55a1"
  }
 }

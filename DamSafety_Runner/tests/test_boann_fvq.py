@@ -9,7 +9,8 @@ edge, NoData hole, inflow point, rain, breakline, gauge); a lake stays at rest a
 (G2); the volume balances on a mesh of four levels with inflow, rain and a free edge (G3); a
 dam break down a valley on the quadtree stays within the band of the uniform 5 m run
 (G4, measured 2026-12-07: CSI 0.96, mean peak-depth difference 4 cm) in fewer steps; the deck
-inputs the quadtree does not run yet are refused."""
+inputs the quadtree does not run yet are refused; the Metal GPU (here) and OpenCL
+(test_boann_opencl.py) runs stay within the uniform FV1's GPU tolerances of the CPU build (G8)."""
 import glob
 import json
 import os
@@ -347,8 +348,8 @@ def boann_fvq_dam_break_stays_in_the_uniform_band():
 
 @test
 def boann_fvq_refuses_what_it_does_not_run_yet():
-    """Culverts, bridges, water-level edges, an in-terrain breach and a GPU backend are refused
-    with a message, never run without them."""
+    """Culverts, bridges, water-level edges and an in-terrain breach are refused with a message,
+    never run without them."""
     z = np.zeros((20, 20))
     h = np.zeros((20, 20))
     for word in ("culvert", "bridge", "breach"):
@@ -374,13 +375,6 @@ def boann_fvq_refuses_what_it_does_not_run_yet():
         except eq.EngineError as e:
             if "water-level" not in str(e):
                 raise AssertionError(str(e))
-        par = _deck(d, z, h)
-        for bk in ("metal", "opencl"):
-            try:
-                eq.run_par(par, backend=bk, log=_quiet)
-                raise AssertionError("the quadtree claimed the {} backend".format(bk))
-            except eq.EngineError:
-                pass
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -393,3 +387,67 @@ def boann_fvq_is_a_cli_solver():
             raise AssertionError(w)
     if cli.solver_versions().get("fvq", ("", ""))[1] != eq.VERSION:
         raise AssertionError("boann version does not list the quadtree solver")
+
+
+def fvq_gpu_vs_cpu(backend):
+    """The quadtree FV1 on backend against the CPU build: a dam break down a bumpy valley on a
+    mesh of three levels with a free edge, rain and an inflow point. The uniform FV1's GPU
+    tolerances (1 cm peak depth, 0.1 m/s peak speed, 0.01 h arrival where the peak clears 1 cm,
+    steps within 0.5%) and the volume kept. test_boann_opencl.py runs it on OpenCL."""
+    ny, nx, dx = 48, 160, 5.0
+    yy, xx = np.mgrid[0:ny, 0:nx]
+    z = 0.004 * (nx - xx) * dx + 0.02 * np.abs(yy - 24) * dx \
+        + 0.3 * np.sin(xx / 9.0) * np.sin(yy / 6.0)
+    h = np.where(xx < 24, np.maximum(z[24, 0] + 3 - z, 0), 0.0)
+    out = {}
+    for bk in ("cpu", backend):
+        d = tempfile.mkdtemp(prefix="fvqg_")
+        try:
+            par = _deck(d, z, h, sim=900.0, extra=("qt_tol 0.25",), rain=20.0,
+                        source=(100 * dx + 2.5, 20 * dx + 2.5))
+            s = eq.run_par(par, backend=bk, log=_quiet)
+            out[bk] = (_results(d), s)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    (a, sa), (b, sb) = out["cpu"], out[backend]
+    if sb["backend"] != backend:
+        raise AssertionError("ran on {}".format(sb["backend"]))
+    if len(sb["quadtree"]["cells_by_size"]) < 3:
+        raise AssertionError("the mesh has fewer than three levels: {}".format(sb["quadtree"]))
+    if abs(sa["steps"] - sb["steps"]) > max(3, sa["steps"] // 200):
+        raise AssertionError("steps {} vs {}".format(sa["steps"], sb["steps"]))
+    worst = {}
+    for ext, tol in (("max", 0.01), ("maxVc", 0.1), ("inittm", 0.01)):
+        x, y = a[ext], b[ext]
+        m = (x != -9999.0) & (y != -9999.0)
+        if ext == "inittm":
+            m &= a["max"] >= 0.01
+        dd = float(np.abs(x - y)[m].max()) if m.any() else 0.0
+        worst[ext] = dd
+        if dd > tol:
+            raise AssertionError("{} on {}: {} > {}".format(ext, backend, dd, tol))
+    if abs(sb["mass_error_m3"]) > 1e-4 * max(sb["injected_m3"], 1.0):
+        raise AssertionError("volume error {}".format(sb["mass_error_m3"]))
+    return worst, sa["steps"], sb["steps"]
+
+
+@test
+def boann_fvq_metal_matches_cpu_build():
+    """Gate G8 on the Apple GPU: the quadtree FV1 on Metal within the uniform FV1's GPU
+    tolerances of the CPU build."""
+    ok, why = mfb.metal_available()
+    if not ok:
+        raise Skip("no Metal GPU here ({})".format(why))
+    _need_cpu_build()
+    print("  fvq Metal vs CPU: {}".format(fvq_gpu_vs_cpu("metal")))
+
+
+if __name__ == "__main__":
+    from nd_breach_runner.tests.registry import TESTS
+    for fn in TESTS:
+        if fn.__module__ == "__main__" or fn.__module__.endswith("test_boann_fvq"):
+            try:
+                fn()
+                print("ok  ", fn.__name__, flush=True)
+            except Skip as e:
+                print("skip", fn.__name__, e, flush=True)

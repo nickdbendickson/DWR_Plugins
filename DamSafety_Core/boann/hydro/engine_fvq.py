@@ -20,8 +20,8 @@ each fine bed (depth max(0, level - fine bed)), and its speed, arrival and time 
 over the fine cells it wets.
 
 Not on the quadtree yet (refused, never dropped): culverts, bridges, water-level edges (HFIX /
-HVAR), an in-terrain breach, restart files. CPU build in this phase; Metal and OpenCL come with
-phase Q3.
+HVAR), an in-terrain breach, restart files. Runs on Metal, OpenCL or the CPU build (phase Q3:
+float32 everywhere, the GPUs within the uniform FV1's GPU tolerances of the CPU build).
 
 Run it alone:  python -m boann.engine_fvq run.par [-backend cpu] [-v]"""
 import math
@@ -38,7 +38,7 @@ from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing on a quadtree (HLLC finite volume, block quadtree)"
-VERSION = "0.1.0"     # 0.1.0 (Boann 10.14.0): first quadtree FV1 (CPU)
+VERSION = "0.1.0"     # 0.1.0 (Boann 10.14.0): first quadtree FV1 (CPU, Metal, OpenCL)
 G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA
@@ -211,8 +211,9 @@ class Engine:
 
 def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", levels=None,
             tile=None):
-    """Run a .par file with the quadtree FV1. backend: 'auto' or 'cpu' (Metal / OpenCL: phase
-    Q3). levels / tile: a tile level map in place of the deck's (tests)."""
+    """Run a .par file with the quadtree FV1. backend: 'auto' (Metal on a Mac, else the CPU
+    build), 'metal', 'opencl' or 'cpu'. levels / tile: a tile level map in place of the deck's
+    (tests)."""
     def say(msg):
         if log:
             log(msg)
@@ -223,14 +224,8 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", leve
         deck.qt_levels_path = os.path.join(os.path.dirname(os.path.abspath(par_path)),
                                            str(deck.par["qt_levels"]))
     refuse(deck)
-    which = (backend or "auto").lower()
-    if which == "auto":
-        which = "cpu"
-    if which != "cpu":
-        raise EngineError("Boann's quadtree FV1 runs on the CPU build in this version; Metal and "
-                          "OpenCL come in the next phase (asked for {!r})".format(backend))
     try:
-        bk = be.make_backend("cpu", spec=be.FVQ_SPEC, log=say)
+        bk = be.make_backend(backend, spec=be.FVQ_SPEC, log=say)
     except be.BackendError as e:
         raise EngineError(str(e))
     try:

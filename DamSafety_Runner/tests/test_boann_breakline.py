@@ -273,6 +273,6 @@ def boann_breakline_other_engines_refuse_the_file():
 if __name__ == "__main__":
     from nd_breach_runner.tests.registry import TESTS
     for fn in TESTS:
-        if fn.__module__.endswith("test_boann_breakline"):
+        if fn.__module__ == "__main__" or fn.__module__.endswith("test_boann_breakline"):
             fn()
             print("ok", fn.__name__)
