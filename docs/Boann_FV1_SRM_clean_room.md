@@ -113,10 +113,11 @@ What was written:
 - `mf_dg2_srm_x` / `mf_dg2_srm_y`: one face's reconstruction from the two cells' modal edge depths
   (`h0 ± √3 · slope`, clipped at 0), their edge velocities, the cell-average beds and each cell's
   minmod bed change across one cell (0 next to the domain edge or NoData), as FV1 feeds averages.
-- `k_faces_dg2` gives HLLC the reconstructed face depths `sL`, `sR`. `k_cont_dg2` calls the same
-  functions again for each of the cell's four faces (no free buffer slot; same inputs, same
-  answer): the average momentum equation adds `bL` / `bR` (rule a), the slope equations add
-  `½ g (h_edge² − s²)` (rule b).
+- `k_faces_dg2` gives HLLC the reconstructed face depths `sL`, `sR` and stores the face's four bed
+  terms in a new face buffer `fs`. `k_cont_dg2` reads them: the average momentum equation adds
+  `bL` / `bR` (rule a), the slope equations add `½ g (h_edge² − s²)` (rule b). A first version
+  recomputed the reconstruction in `k_cont_dg2` from the neighbours' state, which other threads of
+  the same dispatch were overwriting (caught by the OpenMP-vs-one-core and dry-tile tests).
 - Friction: `mf_dg2_fric` (the existing piecewise-planar exact Manning solve, moved into a
   function) applied to each stage's forward-Euler state before the SSP-RK2 blend, with FV2's
   handling of a dry stage state (no momentum) and of an overdrawn stage (retard the blend).

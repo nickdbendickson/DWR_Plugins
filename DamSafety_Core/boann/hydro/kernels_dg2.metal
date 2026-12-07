@@ -150,11 +150,12 @@ struct Params {
     uint bbase;           // unused here (FV1's bridge block offset; keeps the layout)
 };
 
-// Buffer layout for the DG2 scheme (its own order, 0..28; Params at 29). The three conserved
+// Buffer layout for the DG2 scheme (its own order, 0..29; Params at 30). The three conserved
 // variables and their previous-step copy are stored packed (three modal coefficients per cell):
 // Uh/Uhu/Uhv and Uh0/Uhu0/Uhv0 each hold 3*cells floats. The bed z is one float per cell (piecewise
-// constant). The interface fluxes fxh..fyhv are as in the FV kernels. tseed and ton are the
-// dry-tile skip (one uint per tile). 29 buffers plus Params stay inside Metal's 31-slot cap.
+// constant). The interface fluxes fxh..fyhv are as in the FV kernels. fs holds the surface
+// reconstruction's bed terms per face (Boann 12, see mf_fs). tseed and ton are the dry-tile skip
+// (one uint per tile). 30 buffers plus Params fill Metal's 31-slot cap.
 inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
 
 #define MF_ARGS_DG2 \
@@ -185,9 +186,10 @@ inline uint mf_cells(constant Params& p) { return p.nx * p.ny; }
     device float* Uh0 B(24), \
     device float* Uhu0 B(25), \
     device float* Uhv0 B(26), \
-    device uint* tseed B(27), \
-    device uint* ton B(28), \
-    constant Params& p B(29), \
+    device float* fs B(27), \
+    device uint* tseed B(28), \
+    device uint* ton B(29), \
+    constant Params& p B(30), \
     uint2 gid GID
 
 struct F3 { float h, mn, mt; };   // flux: mass, normal momentum, tangential momentum
@@ -557,16 +559,37 @@ inline float mf_pvel(float q0, float h0c, float sq, float sh, float fac) {
     return u0 + fac * (sq - u0 * sh) / h0c;
 }
 
-// DG2's use of the surface reconstruction (Boann 11, clean-room): at a face, mf_srm takes the two
+// DG2's use of the surface reconstruction (Boann 12, clean-room): at a face, mf_srm takes the two
 // cells' modal EDGE depths (their linear modes evaluated at the face) and the cells' minmod bed changes
 // across one cell, exactly as FV1 takes cell averages. Its face depths feed HLLC; its bed terms
 // bL / bR enter only the element-average momentum equation (project rule a). The slope (first-moment)
 // equations take the bed term in the Audusse form 1/2 g (h_edge^2 - s^2) with the reconstruction's face
 // depth s (project rule b): the reconstruction's own bed term in the slope equation forces a uniform
-// sheet's discharge slope every stage. Both kernels call mf_dg2_srm_x / _y with the same inputs, so
-// k_cont_dg2 recomputes exactly what k_faces_dg2 handed to HLLC (no extra face buffer: Metal's slots
-// are full).
-struct DS { SRM s; float hL, hR; };   // the reconstruction plus the two edge depths it was given
+// sheet's discharge slope every stage. k_faces_dg2 computes each face's reconstruction once and
+// stores its four bed terms in fs (mf_fs); k_cont_dg2 reads them there and never a neighbour's state,
+// which other threads of the same dispatch are overwriting.
+struct DS { SRM s; float hL, hR; };
+
+// fs layout: for the x faces (xf = ny (nx + 1) of them, index r (nx + 1) + c) four runs of xf:
+// [0] bL, [1] bR (the average equation's bed term of the west / east cell, rule a), [2] and [3] the
+// slope equation's Audusse-form term of the west / east cell, rule b; then the same four runs over
+// the y faces (yf = (ny + 1) nx, index r nx + c; north = L, south = R). 0 on a domain-edge or NoData
+// face.
+inline uint mf_fs_x(constant Params& p) { return p.ny * (p.nx + 1u); }
+inline uint mf_fs_y(constant Params& p) { return (p.ny + 1u) * p.nx; }
+inline void mf_fs(device float* fs, uint base, uint n, uint f, DS q, float g) {
+    float hg = 0.5f * g;
+    fs[base + f] = q.s.bL;
+    fs[base + n + f] = q.s.bR;
+    fs[base + 2u * n + f] = hg * (q.hL * q.hL - q.s.sL * q.s.sL);
+    fs[base + 3u * n + f] = hg * (q.hR * q.hR - q.s.sR * q.s.sR);
+}
+inline void mf_fs_zero(device float* fs, uint base, uint n, uint f) {
+    fs[base + f] = 0.0f;
+    fs[base + n + f] = 0.0f;
+    fs[base + 2u * n + f] = 0.0f;
+    fs[base + 3u * n + f] = 0.0f;
+}   // the reconstruction plus the two edge depths it was given
 
 // the x-face between cells l (west, its +x edge) and l + 1 (east, its -x edge); c = l's column
 inline DS mf_dg2_srm_x(device const float* z, device const float* Uh, device const float* Uhu,
@@ -848,6 +871,8 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
 
     if (xon) {                        // x-face at (row r, face column c), 0..nx
         uint f = r * (nx + 1u) + c;
+        uint xfn = mf_fs_x(p);
+        mf_fs_zero(fs, 0u, xfn, f);
         F3 fl;
         fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
         if (c > 0u && c < nx) {       // interior face between l (+x edge) and rr (-x edge)
@@ -858,6 +883,7 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
                 float sel = mf_sx(Uh, l, h0l), ser = mf_sx(Uh, rr, h0r);
                 // face depths from the surface reconstruction of the two modal edge depths
                 DS q = mf_dg2_srm_x(z, Uh, Uhu, Uhv, ok, l, c - 1u, nx, g);
+                mf_fs(fs, 0u, xfn, f, q, g);
                 float hLs = q.s.sL;
                 float hRs = q.s.sR;
                 float uL = mf_pvel(Uhu[3u * l], h0l, mf_sx(Uhu, l, h0l), sel,  MF_SQ3);
@@ -894,6 +920,8 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
 
     if (yon) {                        // y-face at (face row r, col c), 0..ny. Normal = y (south +).
         uint f = r * nx + c;
+        uint yb = 4u * mf_fs_x(p), yfn = mf_fs_y(p);
+        mf_fs_zero(fs, yb, yfn, f);
         F3 fl;
         fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
         if (r > 0u && r < ny) {
@@ -903,6 +931,7 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
                 float h0u = Uh[3u * u], h0d = Uh[3u * d];
                 float seu = mf_sy(Uh, u, h0u), sed = mf_sy(Uh, d, h0d);
                 DS q = mf_dg2_srm_y(z, Uh, Uhu, Uhv, ok, u, r - 1u, nx, ny, g);
+                mf_fs(fs, yb, yfn, f, q, g);
                 float hUs = q.s.sL;
                 float hDs = q.s.sR;
                 float nU = mf_pvel(Uhv[3u * u], h0u, mf_sy(Uhv, u, h0u), seu,  MF_SQ3);
@@ -987,35 +1016,16 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
     float ux = mf_sx(Uhu, i, h0), uy = mf_sy(Uhu, i, h0);
     float vx = mf_sx(Uhv, i, h0), vy = mf_sy(Uhv, i, h0);
 
-    // -- bed terms per face (surface reconstruction, Boann 11) ---------------------------------
-    // For each of the cell's four faces whose neighbour is valid, mf_dg2_srm_* recomputes exactly
-    // what k_faces_dg2 used. bA: the reconstruction's bed term, as this cell's side sees it, for the
-    // element average (rule a). bS: the Audusse form 1/2 g (h_edge^2 - s^2) with this side's edge depth
-    // and reconstructed face depth, for the slope equation (rule b). A face on the domain edge or
-    // against NoData keeps the Audusse form from the cell's own edge (its flux is a ghost or a wall).
-    // edge / NoData faces: the cell's own bed is the face bed, so the Audusse term is 0
-    float bAxR = 0.0f, bAxL = 0.0f, bAyD = 0.0f, bAyU = 0.0f;
-    float bSxR = 0.0f, bSxL = 0.0f, bSyD = 0.0f, bSyU = 0.0f;
-    if (c + 1u < nx && ok[i + 1u] != 0) {                 // east face: this cell is L
-        DS q = mf_dg2_srm_x(z, Uh, Uhu, Uhv, ok, i, c, nx, g);
-        bAxR = q.s.bL;
-        bSxR = half_g * (q.hL * q.hL - q.s.sL * q.s.sL);
-    }
-    if (c > 0u && ok[i - 1u] != 0) {                      // west face: this cell is R
-        DS q = mf_dg2_srm_x(z, Uh, Uhu, Uhv, ok, i - 1u, c - 1u, nx, g);
-        bAxL = q.s.bR;
-        bSxL = half_g * (q.hR * q.hR - q.s.sR * q.s.sR);
-    }
-    if (r + 1u < ny && ok[i + nx] != 0) {                 // south face: this cell is L (north side)
-        DS q = mf_dg2_srm_y(z, Uh, Uhu, Uhv, ok, i, r, nx, ny, g);
-        bAyD = q.s.bL;
-        bSyD = half_g * (q.hL * q.hL - q.s.sL * q.s.sL);
-    }
-    if (r > 0u && ok[i - nx] != 0) {                      // north face: this cell is R (south side)
-        DS q = mf_dg2_srm_y(z, Uh, Uhu, Uhv, ok, i - nx, r - 1u, nx, ny, g);
-        bAyU = q.s.bR;
-        bSyU = half_g * (q.hR * q.hR - q.s.sR * q.s.sR);
-    }
+    // -- bed terms per face (surface reconstruction, Boann 12), as k_faces_dg2 stored them in fs:
+    // bA the reconstruction's bed term for the element average (rule a), bS the Audusse form
+    // 1/2 g (h_edge^2 - s^2) for the slope equation (rule b); this cell is the east face's L side,
+    // the west face's R side, the south face's L (north) side and the north face's R (south) side.
+    // 0 on a domain-edge or NoData face (its flux is a ghost or a wall).
+    uint xfn = mf_fs_x(p), yb = 4u * xfn, yfn = mf_fs_y(p);
+    float bAxR = fs[fx + 1u],                bAxL = fs[xfn + fx];
+    float bSxR = fs[2u * xfn + fx + 1u],     bSxL = fs[3u * xfn + fx];
+    float bAyD = fs[yb + i + nx],            bAyU = fs[yb + yfn + i];
+    float bSyD = fs[yb + 2u * yfn + i + nx], bSyU = fs[yb + 3u * yfn + i];
 
     // face momentum fluxes plus bed terms: average (A, rule a) and slope (S, rule b)
     float ChuE = fxhu[fx + 1u] + bAxR, ChuW = fxhu[fx] + bAxL;     // x normal momentum

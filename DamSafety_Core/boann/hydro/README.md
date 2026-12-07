@@ -540,10 +540,11 @@ forward Euler in time:
   two copies match), fed with each side's modal edge depth instead of a cell average. Its face
   depths go to HLLC; its bed terms enter only the element-average momentum equation; the slope
   (first-moment) equations take the Audusse form `½ g (h_edge² − s²)` with the reconstructed face
-  depth `s`, so the reconstruction never forces a uniform sheet's discharge slope. Both kernels
-  recompute the reconstruction from the same inputs (Metal's buffer slots are full). Manning
+  depth `s`, so the reconstruction never forces a uniform sheet's discharge slope. `k_faces_dg2`
+  stores each face's four bed terms in the face buffer `fs` (the last free Metal slot), so
+  `k_cont_dg2` never reads a neighbour's state while the neighbours are being updated. Manning
   friction acts inside each SSP-RK2 stage, piecewise planar (as FV2). An inflow-fed sheet on 2 %
-  and 30 % planes sits within 0.35 % of normal depth with the default limiter (was −45 % to
+  and 30 % planes sits within 0.45 % of normal depth with the default limiter (was −45 % to
   +266 %); without the limiter the 5 and 10 m cases hold too, while 1 m cells and 50 mm sheets hit
   unlimited DG2's float32 slope noise, as before.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
