@@ -112,6 +112,8 @@ def decide(st, final_model, receptors, structures, breach_xy):
                 _ord = "shock-capturing 2nd order (MUSCL + SSP-RK2 HLLC finite volume)"
             elif lfmod.is_gpu_subfv(getattr(st, "lisflood_exe", "")):
                 _ord = "sub-grid finite volume (coarse HLLC with per-cell LiDAR sub-cells)"
+            elif lfmod.is_gpu_fvq(getattr(st, "lisflood_exe", "")):
+                _ord = "shock-capturing on a block quadtree (HLLC finite volume)"
             else:
                 _ord = "shock-capturing (HLLC finite volume)"
             info["reason"] = ("the run used Boann, {}, "

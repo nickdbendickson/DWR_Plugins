@@ -74,7 +74,7 @@ TIERS = [(workflow.TIER_LISFLOOD, "LISFLOOD-FP only"),
 # 3.22.0: the run tools' flood engine choice. 3.121.0: Boann, fast (index 1, "gpu") is the
 # default. LISFLOOD-FP stays index 0. The index order is unchanged: a saved model keeps its engine.
 FLOOD_ENGINES = ("lisflood", "gpu", "gpu-fv", "gpu-fv2", "gpu-dg2", "gpu-sgc", "gpu-subfv",
-                 "auto", "gpu-subli")
+                 "auto", "gpu-subli", "gpu-fvq", "gpu-accq")
 # 3.44.0: plain labels (the engine runs on a Mac's GPU or any computer's CPU, so no label says
 # "Apple GPU"), research solvers marked Advanced, and "Recommended (auto)" APPENDED so saved
 # models and scripts keep their indices. 3.121.0: the default index is 1, Boann fast, not 0.
@@ -90,7 +90,10 @@ FLOOD_ENGINES_TEXT = [
     "Advanced: Boann, sub-grid finite volume (coarse grid; research, can over-pond narrow channels)",
     "Recommended (auto): picks for this computer",
     # 3.79.0, appended (indices 0-7 unchanged)
-    "Advanced: Boann, sub-grid local inertial (coarse cells that keep the DEM's detail; new)"]
+    "Advanced: Boann, sub-grid local inertial (coarse cells that keep the DEM's detail; new)",
+    # 3.139.0, appended (indices 0-8 unchanged): Boann on a block quadtree
+    "Advanced: Boann, shock-capturing on a quadtree (fine cells where the ground needs them; new)",
+    "Advanced: Boann, fast on a quadtree (ACC; floodplains, not steep fast fronts; new)"]
 DEFAULT_MAX_EXTENT_MI = 20.0     # the run tools' and Setup's default largest domain side
 ZUNITS = [("auto", "Detect from the raster"), ("feet", "Feet"),
           ("us_feet", "US survey feet"), ("meters", "Meters"),
