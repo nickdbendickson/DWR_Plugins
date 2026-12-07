@@ -13,6 +13,8 @@ writes beside the engine's own result grids. None of them changes a result numbe
   run counter-clockwise and holes clockwise.
 - boann_mass_csv_running_totals: the .mass log as CSV with headers, running totals and the
   cumulative error in per cent.
+- boann_mass_csv_reads_the_rain_column_as_a_running_total: the rain column is a running total,
+  read once (11.0.1).
 - boann_cli_writes_products_and_run_json: `boann run` on a valley deck writes the GeoTIFFs, the
   mass CSV, the extent and arrival GeoJSON and run.json (inputs with SHA-256, CRS, mass balance,
   warnings); the engine's own files are byte-identical to a run without the products; the CRS
@@ -217,6 +219,31 @@ def boann_mass_csv_running_totals():
         last = rows[2].split(",")
         assert float(last[10]) == 2000.0 and float(last[13]) == -10.0
         assert abs(pct - (-0.5)) < 1e-9 and abs(float(last[14]) + 0.5) < 1e-9
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_mass_csv_reads_the_rain_column_as_a_running_total():
+    """The .mass rain column (11) is the rain added so far (m3): rain_total_m3 is that column, the
+    rate is its change over the interval, and the per cent error is over start + rain (Boann
+    11.0.1; it was summed again as a rate, 50 mm on 9 km2 read as 2.4e9 m3)."""
+    tmp = tempfile.mkdtemp(prefix="boann_mass_rain_")
+    try:
+        m = os.path.join(tmp, "run.mass")
+        with open(m, "w") as f:
+            f.write("Time Tstep MinTstep NumTsteps Area Vol Qin Hds Qout Qerror Verror Rain\n")
+            f.write("100.0 1.0 0.5 100 400.0 1500.0 0.0 0.0 0.0 0.0 0.0 500.0\n")
+            f.write("200.0 1.0 0.5 200 800.0 1990.0 0.0 0.0 0.0 0.0 -10.0 1000.0\n")
+            f.write("300.0 1.0 0.5 300 800.0 1990.0 0.0 0.0 0.0 0.0 0.0 1000.0\n")
+        c = os.path.join(tmp, "run.csv")
+        pct = o.mass_csv(m, c, initial_volume=1000.0)
+        rows = [r.split(",") for r in open(c).read().splitlines()[1:]]
+        assert [float(r[12]) for r in rows] == [500.0, 1000.0, 1000.0]       # rain_total_m3
+        assert [float(r[9]) for r in rows] == [5.0, 5.0, 0.0]                # rain_m3s
+        assert abs(pct - 100.0 * -10.0 / 2000.0) < 1e-12, pct
+        # with no initial volume given it is read back from the first row: 1500 - 500 of rain
+        assert abs(o.mass_csv(m, c) - 100.0 * -10.0 / 2000.0) < 1e-12
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

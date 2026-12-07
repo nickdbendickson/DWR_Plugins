@@ -56,7 +56,7 @@ from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "2.0.0"   # 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
+VERSION = "2.0.1"   # 2.0.1 (Boann 11.0.1): .mass rain column a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
 DEFAULT_R = 4
 MAX_R = 16
 BATCH_STEPS = 256
@@ -619,7 +619,7 @@ def _run(d, bk, progress, cancel, say):
                      "{:<10.4f} {:<13.4f} {:<14.6f} {:<12.4f} {:<12.4f}\n".format(
                          tt, st["last_dt"], st["min_dt"] if st["min_dt"] else st["last_dt"],
                          st["steps"], area, vol, qin, 0.0, qout, 0.0, err - last["err"],
-                         (tot["vrain"] - last["vrain"]) / span))
+                         tot["vrain"]))      # rain so far, a running total as ACC and FV write it
         mass_f.flush()
         last.update(t=tt, vin=tot["vin"], vout=tot["vout"], vrain=tot["vrain"], err=err)
 
