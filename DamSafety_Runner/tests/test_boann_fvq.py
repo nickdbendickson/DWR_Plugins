@@ -403,8 +403,8 @@ def fvq_gpu_vs_cpu(backend):
     for bk in ("cpu", backend):
         d = tempfile.mkdtemp(prefix="fvqg_")
         try:
-            par = _deck(d, z, h, sim=900.0, extra=("qt_tol 0.25",), rain=20.0,
-                        source=(100 * dx + 2.5, 20 * dx + 2.5))
+            par = _deck(d, z, h, sim=900.0, extra=("qt_tol 0.25", "qt_point_radius 20"),
+                        rain=20.0, source=(100 * dx + 2.5, 20 * dx + 2.5))
             s = eq.run_par(par, backend=bk, log=_quiet)
             out[bk] = (_results(d), s)
         finally:
