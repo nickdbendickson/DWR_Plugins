@@ -9,12 +9,12 @@ three regimes: low flow (piers only), pressure flow (water on the low chord) and
 3 piers 1 m wide (pier share 0.15). Boann's rules: pier Cd 1.2, sluice Cd 0.5, orifice Cd 0.8,
 deck weir C 1.6 (SI), drowned past 0.5.
 
-| Profile | Q m3/s | Tailwater m | Regime at the bridge |
+| Profile | Q m3/s | Tailwater m | Regime at the bridge (HEC-RAS, matched plan) |
 |---|---|---|---|
-| Q40T20 / Q80T20 / Q120T20 | 40 / 80 / 120 | 2.0 | low flow (piers) |
-| Q160T25 / Q200T25 | 160 / 200 | 2.5 | pressure flow, outlet free (sluice) |
-| Q160T35 | 160 | 3.5 | pressure flow, outlet submerged (orifice) |
-| Q240T30 / Q280T35 / Q320T35 | 240 / 280 / 320 | 3.0 / 3.5 / 3.5 | over the deck |
+| Q40T20 / Q80T20 / Q120T20 | 40 / 80 / 120 | 2.0 | low flow (piers), class A |
+| Q160T25 | 160 | 2.5 | pressure flow, outlet free (sluice) |
+| Q200T25 / Q160T35 | 200 / 160 | 2.5 / 3.5 | pressure + weir (energy just over the deck) |
+| Q240T30 / Q280T35 / Q320T35 | 240 / 280 / 320 | 3.0 / 3.5 / 3.5 | pressure (orifice) + weir |
 
 Every tailwater is above critical depth, so the outflow end stays subcritical in both models.
 
@@ -39,10 +39,14 @@ bridge editor once and check that p02's coefficients read as above.
 
 ```
 python build_hecras_b1.py "C:\New folder\boann_bridge_b1\hec"
-powershell -ExecutionPolicy Bypass -File run_hecras_b1.ps1 -Prj "C:\New folder\boann_bridge_b1\hec\B1Bridge.prj"
+cd "C:\New folder\boann_bridge_b1\hec"
+for %p in (p01 p02 p03 p04) do "C:\Program Files (x86)\HEC\HEC-RAS\6.6\Ras.exe" -c "%CD%\B1Bridge.prj" "%CD%\B1Bridge.%p"
 python compare_b1.py "C:\New folder\boann_bridge_b1\hec" boann_b1.json "C:\New folder\boann_bridge_b1\out"
 ```
 
-(or open B1Bridge.prj in HEC-RAS and Run > Run Multiple Plans, all four). `compare_b1.py` reads
+`Ras.exe -c` computes a plan and exits (4-9 s each). `run_hecras_b1.ps1` (HEC-RAS controller,
+COM) failed on the PC with other HEC-RAS sessions open; use it only as a fallback. HEC-RAS writes
+the compute messages into the plan HDF (Results/Summary/Compute Messages) and the bridge inputs
+it read into Geometry/Structures/Bridge Coefficient Attributes. `compare_b1.py` reads
 the plan HDFs with h5py, or GDAL's HDF5 driver (the ndqgis env), and writes COMPARE.md,
 compare_b1.csv, the p02 HDF tree and the compute messages.

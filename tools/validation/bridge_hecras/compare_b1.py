@@ -19,8 +19,9 @@ def read_plan(path, tree_out=None):
         with h5py.File(path, "r") as f:
             if tree_out:
                 with open(tree_out, "w") as t:
-                    f.visititems(lambda n, o: t.write("{} {}\n".format(
-                        n, getattr(o, "shape", ""))))
+                    def show(n, o):          # returns None: h5py stops at a non-None
+                        t.write("{} {}\n".format(n, getattr(o, "shape", "")))
+                    f.visititems(show)
             ws = f[WS_PATH][()]
             rs = None
             if XS_ATTR in f:
