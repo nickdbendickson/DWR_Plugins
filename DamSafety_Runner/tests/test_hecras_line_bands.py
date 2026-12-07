@@ -62,7 +62,7 @@ def hecras_bands_row_offsets_and_settings():
     assert e2 == 287.5 and edge == 303.75
     assert np.allclose([o[0] for o in o2], [25, 75, 137.5, 231.25])
     c = hband.settings({}, environ={})
-    assert c["on"] and c["cell_ft"] == 20.0 and c["rows"] == 3 and c["grading"] == 1.5
+    assert c["on"] and c["cell_ft"] == 50.0 and c["rows"] == 2 and c["grading"] == 1.5  # 3.136.0
     assert c["classes"] == ("structure", "road", "rail", "breakline") and c["extent"] == "wet"
     assert c["wet_pad_ft"] == 500.0
     e = hband.settings({}, environ={"NDBREACH_BAND_CELL_FT": "50", "NDBREACH_BAND_ROWS": "2",
@@ -200,14 +200,15 @@ def hecras_bands_crossing_and_close_parallel_lines_no_near_duplicates_and_8_face
     """3.10.82 (#170, DWR-2801): crossing bands and parallel lines closer than their bands
     give no duplicate or near-duplicate seeds (none closer than MIN_FRAC = 0.7 x 20 ft after
     the bands, 0.5 x after fix_faces), at most 8 faces to a cell and no face under 0.5 ft
-    (a degenerate face), at the default 3 rows x 20 ft."""
+    (a degenerate face), at 3 rows x 20 ft (the default before 3.136.0; the densest option,
+    kept here as the harder case)."""
     if not _has_scipy():
         print("  (skipped: no scipy)")
         return
     need_osgeo()                      # perimeter_clip clips with osgeo.ogr
     from nd_breach_runner.core.hecras_model import perimeter_clip
     assert hband.MIN_FRAC >= 0.7, hband.MIN_FRAC
-    assert hband.DEFAULTS["band_rows"] == 3 and hband.DEFAULTS["band_cell_ft"] == S
+    assert hband.DEFAULTS["band_rows"] == 2 and hband.DEFAULTS["band_cell_ft"] == 50.0
     pts, perim, lines = _crossing_and_close_parallel()
     out, prot, st = hband.apply(pts, perim, lines, S, 3, 1.5, CELL, ranks=[1] * len(lines))
     assert st["band_points"] > 0
@@ -364,8 +365,8 @@ def _road_case(d):
 
 @test
 def hecras_bands_in_build_model_and_the_off_switch():
-    """build_model: a road across the wet valley gets 'Band road' BreakLine blocks (20 ft
-    near, Near Repeats 3) with faces on it, only in the wet area + 500 ft by default;
+    """build_model: a road across the wet valley gets 'Band road' BreakLine blocks (50 ft
+    near, Near Repeats 2 by default since 3.136.0) with faces on it, only in the wet area + 500 ft by default;
     line_bands='off' gives the grid without bands; a bad grading stops the build."""
     from nd_breach_runner.core import hecras_model as hm
     from nd_breach_runner.tests import test_hecras_seeds as ts
@@ -384,14 +385,14 @@ def hecras_bands_in_build_model_and_the_off_switch():
         assert p0.unknown_keywords(g) == set(), p0.unknown_keywords(g)
         assert "BreakLine Name=Band road 1" in txt
         assert re.search(r"BreakLine Name=Band road 1\r?\n(.*\r?\n){0,4}BreakLine Near "
-                         r"Repeats=3", txt), "Near Repeats"
+                         r"Repeats=2", txt), "Near Repeats"
         pts = ts._g01_points(g)
         assert len(pts) == r["info"]["cells"]
         assert info["points_added"] > 0
         lw = info["classes"]["road"]["length"]
         # wet: 800 m wide + 500 ft each side (~3,625 ft)
         assert 3400 < lw < 4000, lw
-        assert any(n.startswith("Line bands: 3 row(s) of 20") for n in r["notes"])
+        assert any(n.startswith("Line bands: 2 row(s) of 50") for n in r["notes"])
         ra = hm.build_model(d, out_folder=os.path.join(d, "ma"), options={"band_extent": "all"})
         assert ra["info"]["line_bands"]["classes"]["road"]["length"] > lw + 500
         r0 = hm.build_model(d, out_folder=os.path.join(d, "m0"), options={"line_bands": "off"})

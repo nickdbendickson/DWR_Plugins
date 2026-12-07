@@ -366,7 +366,7 @@ class Model:
         self.comp_interval = "5SEC"
         # adaptive time step (see courant_lines()); None = fixed Computation Interval
         self.courant = dict(COURANT_DEFAULTS)
-        self.output_interval = "1MIN"
+        self.output_interval = "5MIN"       # 3.136.0: was 1MIN (5x fewer hydrograph writes)
         self.mapping_interval = "5MIN"
         self.detail_interval = "1HOUR"
         self.equation = EQ_SWE

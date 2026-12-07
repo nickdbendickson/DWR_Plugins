@@ -23,6 +23,15 @@ dt_mode             NDBREACH_HECRAS_DT_MODE            cap      courant
 dt_s                NDBREACH_HECRAS_DT_S               3        (none)
                     the cap / fixed step, seconds (a HEC-RAS interval: 0.1-60 s, snapped down
                     to the nearest one HEC-RAS has, e.g. 2.5 -> 2SEC).
+dt_max_s            NDBREACH_HECRAS_DT_MAX_S           24       (= dt_s)
+                    3.136.0, 'cap' mode: the longest step the adaptive step may DOUBLE up to
+                    once the Courant number allows it (the breach peak has passed). The plan
+                    still starts at the capped Computation Interval and the Courant control
+                    (max 1 SWE) still halves it near the breach; before 3.136.0 the step could
+                    never climb above dt_s (Max Doubling 0 at a 3 s base), so a 48 h run spent
+                    all of it at 0.375-3 s. 24 = 3 s doubled 3 times. Set it equal to dt_s
+                    (or 0) for the old ceiling.
+max_doubling        NDBREACH_HECRAS_MAX_DOUBLING       3        3 (limited to dt_s in 'cap')
 d1d2_maxiter        NDBREACH_HECRAS_D1D2_MAXITER       3        0
                     'UNET D1D2 MaxIter': iterations between the reservoir storage area and the
                     2D area at the dam connection each step (HEC-RAS: 0-20, default 0; HEC
@@ -103,7 +112,8 @@ ANUGA_MESH_CSV = os.path.join("anuga", "mesh_boundary.csv")
 OUTFLOW_NAME = "Outflow {}"     # the extra normal-depth lines: Outflow 1, Outflow 2, ...
 MAX_OUTFLOW_LINES = 20
 
-DEFAULTS = {"max_iter": 20, "dt_mode": "cap", "dt_s": 3.0, "d1d2_maxiter": 3,
+DEFAULTS = {"max_iter": 20, "dt_mode": "cap", "dt_s": 3.0, "dt_max_s": 24.0, "max_doubling": 3,
+            "d1d2_maxiter": 3,
             "conn_spacing": None, "dam_weir_coef": 2.6, "struct_weir_coef": 2.6,
             "culvert_ke_pipe": 0.5, "culvert_ke_box": 0.4, "culvert_exit_loss": 1.0,
             "outflow": "auto", "outflow_min_cells": 1.0, "anuga_mesh": "",
@@ -111,7 +121,8 @@ DEFAULTS = {"max_iter": 20, "dt_mode": "cap", "dt_s": 3.0, "d1d2_maxiter": 3,
             "max_halving": 3, "cores": "auto", "cores_small": 4, "cores_small_cells": 10000,
             "ic_time_hr": 0.5, "ic_ramp_frac": 0.5, "breach_progression": "sine"}
 # the settings of 3.10.84 (for comparisons and the README)
-OLD = {"max_iter": 20, "dt_mode": "courant", "dt_s": None, "d1d2_maxiter": 0,
+OLD = {"max_iter": 20, "dt_mode": "courant", "dt_s": None, "dt_max_s": None, "max_doubling": 3,
+       "d1d2_maxiter": 0,
        "conn_spacing": None, "dam_weir_coef": 2.6, "struct_weir_coef": 2.6,
        "culvert_ke_pipe": 0.5, "culvert_ke_box": 0.4, "culvert_exit_loss": 1.0,
        "outflow": "single", "outflow_min_cells": None, "anuga_mesh": "",
@@ -177,6 +188,9 @@ CHECKS = {
     "max_iter": lambda v: _num("max_iter", v, 1, MAX_ITER_LIMIT, True),
     "dt_mode": lambda v: _choice("dt_mode", v, DT_MODES),
     "dt_s": lambda v: _num("dt_s", v, 0.1, 60.0),
+    "dt_max_s": lambda v: (None if v is None or str(v).strip() == "" or float(v) == 0
+                           else _num("dt_max_s", v, 0.1, 600.0)),
+    "max_doubling": lambda v: _num("max_doubling", v, 0, 10, True),
     "d1d2_maxiter": lambda v: _num("d1d2_maxiter", v, 0, D1D2_LIMIT, True),
     "conn_spacing": lambda v: (None if v is None or str(v).strip().lower() in ("", "auto")
                                else _num("conn_spacing", v, 0.1, 1.0)),
@@ -203,7 +217,8 @@ CHECKS = {
 
 # the adaptive time step dict keys (hecras_model.COURANT_DEFAULTS) each setting overrides
 COURANT_KEYS = {"adaptive": "adaptive", "courant_max": "max", "courant_min": "min",
-                "count_to_double": "count_to_double", "max_halving": "max_halving"}
+                "count_to_double": "count_to_double", "max_halving": "max_halving",
+                "max_doubling": "max_doubling"}
 
 
 def settings(options=None, environ=None):
@@ -245,8 +260,8 @@ def time_step(courant_dt_s, s, comp_interval, courant=None):
     """(seconds, label, courant dict, how) of the plan's Computation Interval under the
     settings `s`: comp_interval(dt) -> (seconds, label) is hecras_model's; `courant` the
     adaptive-step dict (COURANT_DEFAULTS merged with the build's time_step), which is
-    returned changed (cap: max_doubling limited so the step stays at or below dt_s; fixed:
-    adaptive off)."""
+    returned changed (cap: max_doubling limited so the step stays at or below dt_max_s, or dt_s
+    when that is larger or unset; fixed: adaptive off)."""
     c = dict(courant or {})
     mode = s["dt_mode"]
     if mode == "courant":
@@ -259,14 +274,18 @@ def time_step(courant_dt_s, s, comp_interval, courant=None):
     sec, lab = comp_interval(min(float(courant_dt_s), cap_s))
     how = "Courant estimate {:.2f} s, capped at {}".format(courant_dt_s, cap_lab)
     if c.get("adaptive"):
+        top = max(cap_s, float(s.get("dt_max_s") or 0.0))
         k = 0
-        while sec * 2 ** (k + 1) <= cap_s + 1e-9:
+        while sec * 2 ** (k + 1) <= top + 1e-9:
             k += 1
         asked = int(c.get("max_doubling") or 0)
         if asked > k:
             c["max_doubling"] = k
             how += "; adaptive step may double {} time(s) (was {}) so it stays at or below " \
-                   "{}".format(k, asked, cap_lab)
+                   "{:g} s".format(k, asked, top)
+        elif asked:
+            how += "; adaptive step may double up to {} time(s) (to {:g} s) once the Courant " \
+                   "number allows".format(asked, sec * 2 ** asked)
     return sec, lab, c, how
 
 
