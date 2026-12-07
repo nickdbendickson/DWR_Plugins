@@ -389,6 +389,38 @@ inline F3 mf_hllc(float hL, float hnL, float htL, float hR, float hnR, float htR
     return f;
 }
 
+// the crest's free-overflow cap (Boann 11.1.0, the ACC's a9_crest_cap on the HLLC flux): a face
+// on a crest above both cells passes at most critical flow over a broad crest, q = C H^1.5 with H
+// the upstream level over the crest (C = sqrt(g) (2/3)^1.5 = 1.705 m^0.5/s), drowned once the
+// downstream head passes M H as q C H^1.5 min(1, s sqrt(1 - s) / (M sqrt(1 - M))), s = H_down / H.
+// Where the HLLC mass flux runs downhill faster than that, the mass flux and both momentum fluxes
+// are scaled by one ratio. It never raises a flux or turns one round; a lake at rest has no mass
+// flux, so it stays at rest.
+#define MF_CREST_C 1.7046f
+#define MF_CREST_M 0.67f
+inline F3 mf_crest_cap(F3 fl, float etaL, float etaR, float zc) {
+    float eu = fmax(etaL, etaR), ed = fmin(etaL, etaR);
+    float sg = etaL > etaR ? 1.0f : -1.0f;
+    if (!(eu > zc) || fl.h * sg <= 0.0f) {
+        return fl;
+    }
+    float H = eu - zc, Hd = ed - zc;
+    float w = MF_CREST_C * H * sqrt(H);
+    if (Hd > MF_CREST_M * H) {
+        float s = Hd / H;
+        w = w * fmin(1.0f, s * sqrt(1.0f - s) / (MF_CREST_M * sqrt(1.0f - MF_CREST_M)));
+    }
+    float a = fabs(fl.h);
+    if (a > w) {
+        float r = w / a;
+        fl.h *= r;
+        fl.mn *= r;
+        fl.mt *= r;
+    }
+    return fl;
+}
+
+
 // -- water-level (stage) boundary --------------------------------------------------------
 // Water-level face j (0 <= j < n_wl) is s_cell[n_src + j] = its edge position
 // (W: row, E: ny + row, N: 2 ny + column, S: 2 ny + nx + column) and s_series[n_src + j] = its
@@ -1014,6 +1046,9 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                               : mf_srm(zl, h[l], zr, h[rr], mL, mR,
                                        mf_froude(uL, vL, h[l], uR, vR, h[rr], g), g);
                 fl = mf_hllc(s.sL, uL, vL, s.sR, uR, vR, g);
+                if (crest) {
+                    fl = mf_crest_cap(fl, zl + h[l], zr + h[rr], zc);
+                }
                 bxL = s.bL;
                 bxR = s.bR;
                 if (p.n_bface != 0u && (ok[l] & MF_OK_BX) != 0u) {
@@ -1077,6 +1112,9 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                               : mf_srm(zu, h[u], zd, h[d], mU, mD,
                                        mf_froude(nU, tU, h[u], nD, tD, h[d], g), g);
                 fl = mf_hllc(s.sL, nU, tU, s.sR, nD, tD, g);
+                if (crest) {
+                    fl = mf_crest_cap(fl, zu + h[u], zd + h[d], zc);
+                }
                 byU = s.bL;
                 byD = s.bR;
                 if (p.n_bface != 0u && (ok[u] & MF_OK_BY) != 0u) {

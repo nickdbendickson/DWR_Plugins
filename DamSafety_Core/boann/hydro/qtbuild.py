@@ -278,6 +278,10 @@ def levels_for_deck(d, log=None):
             notes["inflow_points"] = len(set(pts))
     cells = qtmesh.gauge_cells(getattr(d, "gauges", []), ny, nx, dx, d.xll, d.yll)
     cells += qtmesh.crest_cells(getattr(d, "crest", None) or {}, nx)
+    # the inflow (breach) cells themselves, also on a block map given back (review fix
+    # 2026-12-07): a coarse leaf there spreads the jet over the leaf, too shallow and too slow;
+    # the point_radius neighbourhood stays a rule of the generated map
+    cells += [(int(r), int(c)) for r, c, _k in getattr(d, "src_cells", [])]
     lv[qtmesh.forced_fine(d.valid, tile, cells)] = 0
     lv[wetdry_tiles(d.h0, d.valid, tile)] = 0
     return tile, qtmesh.balance(lv), notes

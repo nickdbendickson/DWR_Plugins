@@ -142,6 +142,31 @@ def boann_qtbuild_block_map_round_trip():
         shutil.rmtree(d0, ignore_errors=True)
 
 
+@test
+def boann_qtbuild_block_map_keeps_the_inflow_cell_fine():
+    """A block map given back (qt_levels) that makes the inflow (breach) cell coarse: its own tile
+    is made fine (review fix 2026-12-07), then the 2:1 rule; the point_radius neighbourhood is a
+    rule of the generated map only, so tiles far from it keep the map's level."""
+    z = _plain()
+    d = _deck_obj(z, par={"qt_tol": "5", "qt_point_radius": "0"})
+    tile, lv, _n = qtbuild.levels_for_deck(d)
+    if lv.max() < 2:
+        raise AssertionError("the plain should coarsen: {}".format(np.unique(lv)))
+    d0 = tempfile.mkdtemp(prefix="qtpin_")
+    try:
+        paths = qtbuild.write_block_map(os.path.join(d0, "blocks"), lv, d, tile)
+        d2 = _deck_obj(z, par={"qt_levels": paths[0], "qt_point_radius": "300"},
+                       src=[(70, 90, 0)])
+        _t, lv2, _n2 = qtbuild.levels_for_deck(d2)
+        if lv2[70 // tile, 90 // tile] != 0:
+            raise AssertionError("the inflow cell's tile is level {}".format(
+                lv2[70 // tile, 90 // tile]))
+        if lv2[0, 0] != lv[0, 0] or lv2[0, 0] == 0:
+            raise AssertionError("a far tile changed: {} -> {}".format(lv[0, 0], lv2[0, 0]))
+    finally:
+        shutil.rmtree(d0, ignore_errors=True)
+
+
 def _toml_case(d, mesh, solver=None):
     ny, nx, dx = 48, 96, 5.0
     yy, xx = np.mgrid[0:ny, 0:nx]
