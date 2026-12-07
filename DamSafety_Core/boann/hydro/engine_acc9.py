@@ -36,7 +36,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "11.1.0"   # 11.1.0: rainfall losses (losses.py; off by default); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
+VERSION = "11.2.0"   # 11.2.0: run-on infiltration, frozen ground, snowmelt, soil recovery (losses.py; off by default); 11.1.0: rainfall losses (losses.py; off by default); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -148,7 +148,7 @@ class Deck:
             a = np.asarray(a, np.float64)
             a = np.where(np.isfinite(a) & (a != nods), a, 0.0)
             self.h0 = np.where(self.valid & (a > 0.0), a, 0.0)
-        # rainfall losses (losses.py, Boann 11.1.0): None unless the deck names a method
+        # losses (losses.py, Boann 11.1.0 / 11.2.0): None unless the deck asks for them
         self.losses = losses.from_par(par, self.wd, self.z.shape, self.valid)
         # boundaries, rain, gauges, breach (bc9)
         self.grid = bc9.Grid(self.nx, self.ny, self.dx, self.xll, self.yll, self.valid)
@@ -163,10 +163,20 @@ class Deck:
             raise EngineError(str(e))
         except OSError as e:
             raise EngineError("cannot read a deck file: {}".format(e))
-        if self.losses is not None and self.rain is None:
-            notes.append("'losses' does nothing without a rainfall file: the losses take only the "
-                         "rain (losses.py); this deck runs without them.")
-            self.losses = None
+        lo = self.losses
+        if lo is not None:
+            if lo.melt is not None:
+                # the kernels add rain + potential melt; each cell's factor says what it gets
+                g = lo.grid_series(None if self.rain is None else (self.rain.t, self.rain.v))
+                self.rain = bc9.Series("rain", g[0], g[1])
+            elif self.rain is not None:
+                lo.grid_series((self.rain.t, self.rain.v))
+            elif not lo.runon:
+                notes.append("'losses' does nothing without a rainfall file or snowmelt: the "
+                             "losses take only the rain (losses.py); this deck runs without them.")
+                self.losses = lo = None
+            if lo is not None and lo.runon:
+                lo.set_runon_cells(self.h0)
         # culverts (culvert.py): links between an inlet and an outlet patch of cells
         self.culverts = []
         self.culvert_settings = None
@@ -359,6 +369,16 @@ class Engine:
         n = self.d.ny * self.d.nx
         self.bk.arrays["nm"][n:2 * n] = np.asarray(f, np.float64).ravel()
 
+    def take_water(self, depth):
+        """Take depth (m per cell, at most the cell's water) off the grid; returns what it took
+        (the float32 grid's own difference, so the mass check stays exact)."""
+        n = self.d.ny * self.d.nx
+        h = self.bk.arrays["h"]
+        old = np.array(h[:n], np.float64)
+        new = np.maximum(old - np.asarray(depth, np.float64).ravel(), 0.0).astype(h.dtype)
+        self.bk.arrays["h"][:n] = new
+        return (old - new.astype(np.float64)).reshape(self.d.ny, self.d.nx)
+
     def faces(self):
         d = self.d
         ax = self.bk.arrays
@@ -481,11 +501,13 @@ def _run(d, bk, progress, cancel, say):
     # events a step lands on
     snaps = d.snapshot_times()
     ev = [bc9.event_times(d.bounds, d.rain, d.breach, d.sim_time), snaps, [d.sim_time]]
-    lo = d.losses if eng.loss else None
+    lo = d.losses
     if lo is not None:
         ev.append(lo.times(d.sim_time))       # the factors change only at these times
-        rain_ts, rain_rate = np.asarray(d.rain.t, np.float64), np.asarray(d.rain.v, np.float64)
-        say("rainfall losses: {} (factors every {:g} s)".format(lo.method, lo.lossint))
+        say("losses: {} (factors every {:g} s{}{}{})".format(
+            lo.method, lo.lossint, "; run-on" if lo.runon else "",
+            "; frozen " + lo.frozen if lo.frozen else "", "; snowmelt" if lo.melt is not None
+            else ""))
     events = np.unique(np.concatenate([np.asarray(e, np.float64) for e in ev]))
     events = events[(events > 0.0) & (events <= d.sim_time)]
     bed_times = set(np.round(d.breach.update_times(d.sim_time), 9)) if d.breach else set()
@@ -520,7 +542,8 @@ def _run(d, bk, progress, cancel, say):
     if snaps.size and not d.depthoff:
         dio._write_asc(_wd_name(root, 0), np.where(d.valid, h_now(), NODATA), d.xll, d.yll, d.dx)
     v_start = volume()
-    tot = dict(vin=0.0, vout=0.0, clip=0.0, rain=0.0, steps=0, rain_gross=0.0, loss=0.0)
+    tot = dict(vin=0.0, vout=0.0, clip=0.0, rain=0.0, steps=0, rain_gross=0.0, loss=0.0,
+               melt=0.0, runon=0.0)
     loss_plan = dict(t_next=0.0, sumf=float(nvalid))
     mass_rows = []
     gauge_rows = []
@@ -533,7 +556,8 @@ def _run(d, bk, progress, cancel, say):
         dvin = tot["vin"] - last_row["vin"]
         dvout = tot["vout"] - last_row["vout"]
         drain = tot["rain"] - last_row["rain"]
-        verr = (v - last_row["v"]) - (dvin + drain) + dvout
+        drunon = tot["runon"] - last_row.get("runon", 0.0)
+        verr = (v - last_row["v"]) - (dvin + drain) + dvout + drunon
         wet = float(np.count_nonzero(h_now() > H_DRY)) * dx2
         mass_rows.append((t, lastdt, mindt_int[0] if math.isfinite(mindt_int[0]) else lastdt,
                           tot["steps"], wet, v, qin, 0.0, qout, 0.0, verr, tot["rain"]))
@@ -544,7 +568,8 @@ def _run(d, bk, progress, cancel, say):
             gauge_rows.append([t] + [g.discharge(qx, qy, d.dx) for g in d.gauges])
         if d.culverts:
             culvert_rows.append([t] + [v for c in eng.culvert_state() for v in c[:3]])
-        last_row.update(t=t, v=v, vin=tot["vin"], vout=tot["vout"], rain=tot["rain"])
+        last_row.update(t=t, v=v, vin=tot["vin"], vout=tot["vout"], rain=tot["rain"],
+                        runon=tot["runon"])
         mindt_int[0] = math.inf
 
     t = 0.0
@@ -573,6 +598,18 @@ def _run(d, bk, progress, cancel, say):
             trk.restore(tstate)
         say("resumed from {} at t = {:.1f} s".format(ck.resume_path, t))
 
+    def loss_end():
+        """The loss interval just ended: run-on soaks in, the dry soil recovers."""
+        if not lo.t1 > lo.t0:
+            return
+        if lo.runon:
+            cap = lo.runon_capacity(h_now())
+            if cap is not None:
+                took = lo.book_runon(eng.take_water(cap)) * dx2
+                tot["runon"] += took
+                tot["loss"] += took
+        lo.end_interval(h_now() if lo.wants_depth() else None)
+
     def checkpoint(t):
         ck.save(t, bk.arrays, {
             "win": eng.win, "next_mass": next_mass, "qin": qin, "qout": qout, "lastdt": lastdt,
@@ -588,10 +625,12 @@ def _run(d, bk, progress, cancel, say):
             ei += 1
         t_end = float(events[ei]) if ei < len(events) else d.sim_time
         if lo is not None and t >= loss_plan["t_next"] - 1e-9 * max(1.0, t):
+            loss_end()
             # a new loss interval (or a resumed run): each cell's share of its rain
             t_next = min(lo.next_time(t), d.sim_time)
-            f = lo.plan(t, t_next, rain_ts, rain_rate)
-            eng.set_rain_factor(f)
+            f = lo.plan(t, t_next)
+            if eng.loss:
+                eng.set_rain_factor(f)
             loss_plan.update(t_next=t_next, sumf=float(np.sum(f[d.valid], dtype=np.float64)))
         # a front moves at most one cell a step, so a window grown by the batch's step count
         # (+2) holds every cell the batch can wet; the batch's steps are capped to that count
@@ -610,12 +649,13 @@ def _run(d, bk, progress, cancel, say):
             t_new, landed, bt = eng.batch(t, t_end, next_mass, nst)
         for k in ("vin", "vout", "clip"):
             tot[k] += bt[k]
-        if lo is not None:
+        if lo is not None and eng.loss:
             # the kernels added bt["rain"] (m) x each cell's factor: net = depth x sum of factors
-            lo.commit(bt["rain"])
+            _g, _n, mel = lo.commit(bt["rain"])
             tot["rain"] += bt["rain"] * dx2 * loss_plan["sumf"]
-            tot["rain_gross"] += bt["rain"] * dx2 * nvalid
-            tot["loss"] += bt["rain"] * dx2 * (nvalid - loss_plan["sumf"])
+            tot["rain_gross"] += bt["rain"] * dx2 * lo.sumw
+            tot["loss"] += bt["rain"] * dx2 * (lo.sumw - loss_plan["sumf"])
+            tot["melt"] += mel * dx2
         else:
             tot["rain"] += bt["rain"] * dx2 * nvalid
         tot["steps"] += bt["steps"]
@@ -639,6 +679,8 @@ def _run(d, bk, progress, cancel, say):
             checkpoint(t)
         if progress:
             progress(t, d.sim_time)
+    if lo is not None:
+        loss_end()
     # results
     hmax = np.asarray(eng.grid("hmax"), np.float64)
     vmax = np.asarray(eng.grid("vmax"), np.float64)
@@ -692,7 +734,8 @@ def _run(d, bk, progress, cancel, say):
         "initial_volume_m3": v_start, "final_volume_m3": v_end, "injected_m3": tot["vin"] + tot["rain"],   # point inflow + rain, as the FV family reports it
         "inflow_m3": tot["vin"],
         "outflow_m3": tot["vout"], "rain_m3": tot["rain"], "clipped_m3": tot["clip"],
-        "mass_error_m3": v_end - v_start - (tot["vin"] + tot["rain"]) + tot["vout"],
+        "mass_error_m3": v_end - v_start - (tot["vin"] + tot["rain"]) + tot["vout"]
+        + tot["runon"],
         "window": list(eng.win) if eng.win else None,
     }
     if lo is not None:
@@ -700,6 +743,13 @@ def _run(d, bk, progress, cancel, say):
                        fmt="%.4f")
         stats["rain_gross_m3"] = tot["rain_gross"]
         stats["loss_m3"] = tot["loss"]
+        if lo.runon:
+            stats["runon_m3"] = tot["runon"]
+        if lo.melt is not None:
+            stats["melt_m3"] = tot["melt"]
+            if lo.has_swe():
+                dio._write_asc(root + ".swe", np.where(d.valid, lo.swe, NODATA), d.xll, d.yll,
+                               d.dx, fmt="%.4f")
         stats["losses"] = lo.summary()
     if culverts_out:
         stats["culverts"] = culverts_out

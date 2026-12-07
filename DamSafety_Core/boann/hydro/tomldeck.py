@@ -51,7 +51,7 @@ writes that .par so it can be read or kept.
     limitslopes = true           # any other key is a .par word: true writes the bare word,
     facerule = "slope"           # false leaves it out, a value writes "word value"
 
-    [losses]                     # rainfall losses (losses.py, Boann 11.1.0); off when absent
+    [losses]                     # losses (losses.py, Boann 11.1.0 / 11.2.0); off when absent
     method = "scs"               # losses: scs (curve number) or greenampt
     interval = 60.0              # lossint, s
     cn = 75                      # cn (one value) ...
@@ -61,6 +61,16 @@ writes that .par so it can be read or kept.
     psi = 110.1                  # ga_psi, mm (or psi_file -> ga_psifile)
     dtheta = 0.3                 # ga_dtheta (or dtheta_file -> ga_dthetafile)
     f0 = 0.0                     # ga_f0, mm infiltrated at the start
+    runon = true                 # runon: standing water soaks in too (greenampt; 11.2.0)
+    dry_hours = 6                # scs_dry_h: a cell dry this long starts a new storm
+    recovery_hours = 24          # ga_recover_h: e-folding hours of the soil's recovery
+    frozen = "limited"           # frozen: restricted, limited or unlimited
+    frozen_cap = 10              # frozen_cap, mm (or frozen_cap_file -> frozen_capfile)
+    frozen_until = 12            # frozen_until, hours from the start
+    snowmelt_file = "melt.rain"  # snowmelt: melt-rate series, mm/h ...
+    snow_temp_file = "t.txt"     # ... or snow_tempfile: air temperature, deg C, with
+    ddf = 3.0                    # snow_ddf, mm per deg C per day, and tbase -> snow_tbase
+    swe = 40                     # swe, mm on the ground (or swe_file -> swefile)
 
     [terrain]                    # conditioning: not run by `boann run` yet (refused, not ignored)
 
@@ -84,7 +94,9 @@ PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfil
          ("output", "pointfile"): "pointfile", ("output", "flowlines"): "flowlines",
          ("output", "restartfile"): "restartfile", ("losses", "cn_file"): "cnfile",
          ("losses", "ks_file"): "ga_ksfile", ("losses", "psi_file"): "ga_psifile",
-         ("losses", "dtheta_file"): "ga_dthetafile"}
+         ("losses", "dtheta_file"): "ga_dthetafile", ("losses", "frozen_cap_file"): "frozen_capfile",
+         ("losses", "snowmelt_file"): "snowmelt", ("losses", "snow_temp_file"): "snow_tempfile",
+         ("losses", "swe_file"): "swefile"}
 NUMBERS = {("domain", "roughness"): "fpfric", ("domain", "arrival_depth"): "inittm_depth",
            ("time", "sim_time"): "sim_time", ("time", "initial_tstep"): "initial_tstep",
            ("time", "cfl"): "cfl", ("time", "theta"): "theta", ("time", "massint"): "massint",
@@ -93,10 +105,13 @@ NUMBERS = {("domain", "roughness"): "fpfric", ("domain", "arrival_depth"): "init
            ("losses", "interval"): "lossint", ("losses", "cn"): "cn",
            ("losses", "lambda"): "scs_lambda", ("losses", "ks"): "ga_ks",
            ("losses", "psi"): "ga_psi", ("losses", "dtheta"): "ga_dtheta",
-           ("losses", "f0"): "ga_f0"}
+           ("losses", "f0"): "ga_f0", ("losses", "dry_hours"): "scs_dry_h",
+           ("losses", "recovery_hours"): "ga_recover_h", ("losses", "frozen_cap"): "frozen_cap",
+           ("losses", "frozen_until"): "frozen_until", ("losses", "ddf"): "snow_ddf",
+           ("losses", "tbase"): "snow_tbase", ("losses", "swe"): "swe"}
 WORDS = {("output", "dirroot"): "dirroot", ("output", "resroot"): "resroot",
-         ("losses", "method"): "losses"}
-FLAGS = {("sources", "physicalinflow"): "physicalinflow"}
+         ("losses", "method"): "losses", ("losses", "frozen"): "frozen"}
+FLAGS = {("sources", "physicalinflow"): "physicalinflow", ("losses", "runon"): "runon"}
 KEPT = {("domain", "crs"), ("domain", "dx_fine"), ("output", "arrival_depths"),
         ("output", "outputs"), ("output", "extent_depths"), ("output", "arrival_bands")}
 SPECIAL = {("domain", "dem_fine"), ("domain", "r"), ("solver", "name"), ("solver", "backend")}

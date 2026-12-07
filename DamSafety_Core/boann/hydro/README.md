@@ -307,7 +307,7 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
   HDS-5 headwater within 3 cm at 1 m cells (float32 within 5 mm of float64).
 
-## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.1.0)
+## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.1.0; run-on, frozen ground, snowmelt, recovery 11.2.0)
 
 Rain on the grid is 100 % runoff unless the deck names a loss method. Off by default: a deck
 without `losses` writes the same files as before. Written from the published methods only
@@ -327,14 +327,41 @@ coming interval's rain that reaches the grid (rainfall excess), and the kernels 
 After each batch the losses book the rain the kernels actually added, so the cumulative excess
 follows the method exactly and the lost volume is gross minus net from the kernels' own totals
 (the mass check stays exact). NIT runs the losses on the fine cells and gives each coarse cell the
-mean of its fine cells' shares. What it leaves out: the losses take only the rain (water that runs
-onto a cell from upstream does not soak in), and the soil
-does not recover between bursts.
+mean of its fine cells' shares. By default the losses take only the rain (water that runs onto a
+cell from upstream does not soak in) and the soil does not recover between bursts; 11.2.0 adds
+these, each off unless asked:
+
+- `runon` (with `losses greenampt`): at the end of every `lossint` the water standing on a cell
+  soaks in up to what Green-Ampt lets it over the interval (ponded from the interval's start),
+  less what the interval's rain already put in. The engine takes it off the grid (FV1 keeps the
+  velocity, NIT lowers the coarse level through its volume table) and books it, so the mass check
+  stays exact (run stat `runon_m3`, inside `loss_m3`). Only cells dry at the start: a river or a
+  reservoir does not drain into its bed. The split is first order in `lossint`: on a closed box of
+  loam it matches a fine integration of the same supply-limited equation within 1 %.
+- `frozen restricted | limited | unlimited` (the three classes of Gray et al. 2001, Hydrol.
+  Process. 15): restricted takes nothing, limited takes everything up to `frozen_cap` mm (or
+  `frozen_capfile`) in total, unlimited takes everything. Boann does not estimate the limited
+  total; give it. `frozen_until H` thaws the ground H hours from the start (default: frozen all
+  run); after the thaw the method starts where it was before the frost (the curve number: a new
+  storm). With `losses none` (or no method) only the frozen rule runs.
+- Snowmelt input: `snowmelt FILE` (a melt-rate series in mm/h, the `.rain` file layout) or
+  `snow_tempfile FILE` (air temperature in deg C, same layout) with `snow_ddf D` (mm per deg C per
+  day) and `snow_tbase T` (deg C, default 0) for degree-day melt. `swe W` or `swefile GRID` (mm)
+  limits each cell's melt (default: no limit). The kernels add rain + potential melt on every
+  cell and each cell's share says what it really gets, so melt runs with or without a rainfall
+  file and with any method. Output `<resroot>.swe` (snow left, m) when `swe` is given; run stat
+  `melt_m3` (inside `rain_gross_m3`).
+- Recovery: `scs_dry_h H` (curve number) starts a new storm on a cell that has had no rain or
+  melt for H hours; `ga_recover_h T` (Green-Ampt) lets the infiltrated depth relax back toward
+  `ga_f0` with an e-folding time of T hours while the cell gets no water (with `runon`, while no
+  water stands on it either). No default: the times are the modeller's.
 
 Outputs: `<resroot>.infil` (the lost depth per cell, m); run stats `rain_gross_m3`, `loss_m3`
 and `losses` (`rain_m3` and the `.mass` rain column are the rain that reached the grid).
 Restart files carry the losses' state. TOML: a `[losses]` table (`method`, `interval`, `cn`,
-`cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`).
+`cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`; 11.2.0:
+`runon`, `dry_hours`, `recovery_hours`, `frozen`, `frozen_cap`, `frozen_cap_file`,
+`frozen_until`, `snowmelt_file`, `snow_temp_file`, `ddf`, `tbase`, `swe`, `swe_file`).
 
 Grids from land cover and soils (`boann losses`, inputs as ASCII grids on the DEM's grid):
 
