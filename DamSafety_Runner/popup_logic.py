@@ -92,7 +92,7 @@ WITH_DAM_ID = frozenset({"products", "submittal"})
 WITH_DEM = frozenset({"conditiondem", "animation"})
 
 DEFAULT_SETTINGS = {"dams_folder": "", "dam_id": "", "dem": "", "settings_file": "",
-                    "grid_m": 10.0, "simh": 12.0, "simmax": 96.0, "force_anuga": False, "length_mi": 4.0, "half_width_mi": 1.0,
+                    "grid_m": 4.0, "simh": 12.0, "simmax": 96.0, "force_anuga": False, "length_mi": 4.0, "half_width_mi": 1.0,
                     "reservoir_carve": "off", "hecras_gmsh": False,
                     "hecras_dam_axis": "crest",
                     # 3.125.0: the window's flood engine (algorithms.FLOOD_ENGINES index). 1 is
@@ -138,10 +138,18 @@ def engine_note(index, cell_m=None):
         except Exception as e:                                   # noqa
             return "Recommended (auto) could not be checked ({})".format(e)
     if i == 1:
-        return ("Boann, fast (ACC): no separate install. It runs on a Mac GPU or on the CPU. "
+        return ("Boann, fast (ACC): the everyday run, on 4 m cells. No separate install; it "
+                "runs on a Mac GPU, OpenCL or the CPU. Tick Final run (EAP) for a result you sign. "
                 "Recommended (auto) picks Boann on a Mac with an Apple GPU, otherwise "
                 "LISFLOOD-FP when that is installed, otherwise Boann on the CPU.")
     return ""
+
+
+# 3.136.0: the window's "Final run (EAP)" switch (the run tool's FINAL_RUN)
+FINAL_RUN_TIP = ("For a result you sign (EAP, a contested class): runs Boann's shock-capturing "
+                 "FV1 solver on 4 m cells (the grid size when that is finer), whatever the engine "
+                 "box says. Slower than Boann, fast; FV1 is the engine every outside check of "
+                 "Boann measured, and its velocities feed the depth x velocity hazard.")
 
 
 ELEV_DATUM_TIP = ("The datum of the dam elevations (top of dam, normal / PMF pool, spillway "
@@ -624,7 +632,8 @@ def defaults(alg, dams_folder, dam_id, settings=None):
     if alg == "hecrasimport" and folder and os.path.isdir(folder):
         put("DAM_FOLDER", folder)
     if alg == "rundam":
-        put("CELL", float(S["grid_m"] if S.get("grid_m") is not None else 10.0))
+        put("CELL", float(S["grid_m"] if S.get("grid_m") is not None
+                          else DEFAULT_SETTINGS["grid_m"]))
         simh = float(S["simh"] if S.get("simh") is not None else 12.0)
         scen = int(S.get("scenario") or 0)
         # A flood left on the window's 12 h starting value takes an automatic clock, which
@@ -639,6 +648,8 @@ def defaults(alg, dams_folder, dam_id, settings=None):
         if eng is None:
             eng = DEFAULT_SETTINGS["engine"]
         p["FLOOD_ENGINE"] = int(eng)
+        if S.get("final_run"):                                   # 3.136.0: off = as before
+            p["FINAL_RUN"] = True
         if scen:
             p["SCENARIO"] = scen
         if scen and (S.get("inflow_csv") or "").strip():
