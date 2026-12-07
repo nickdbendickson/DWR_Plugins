@@ -15,9 +15,10 @@ NoData, the grid's edge, breakline faces and gauge lines keep their tiles at lev
 whose leaves would be part wet and part dry at the start is kept fine too (a lake stays at
 rest); then the 2:1 rule.
 
-Results on the fine grid: a fine leaf's own values; a wet coarse leaf holds its water level over
-each fine bed (depth max(0, level - fine bed)), and its speed, arrival and time of peak spread
-over the fine cells it wets.
+Results on the fine grid: a fine leaf's own values; a wet coarse leaf holds one water level over
+its fine beds (depth max(0, level - fine bed)) that keeps the leaf's volume (qtmesh.depth_fine: the
+leaf's level where it clears every fine bed, else lower, the water poured into the low fine cells),
+and its speed, arrival and time of peak spread over the fine cells it wets.
 
 Not on the quadtree yet (refused, never dropped): culverts, bridges, water-level edges (HFIX /
 HVAR), an in-terrain breach, restart files. Runs on Metal, OpenCL or the CPU build (phase Q3:
