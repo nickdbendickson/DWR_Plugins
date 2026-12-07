@@ -321,3 +321,86 @@ def boann_culvert_other_fv_solvers_refuse_the_file():
             raise AssertionError(name + " ran a culvert deck")
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+# -- blockage scenario (10.12.0: reduced area, bottom-up) ------------------------------------------
+
+@test
+def boann_culvert_blocked_table_matches_direct_solve():
+    """A culvert blocked 40 % (reduced area, bottom-up: rise 0.6 m, inverts raised 0.4 m) gets
+    tables on the open culvert's axes: their lookups equal the blocked culvert's own HDS-5 solve at
+    the headwater and tailwater above the raised inverts within 1 %, and pass nothing until the
+    water tops the sediment."""
+    c = cv.Culvert("c1", 0.0, 5.0, 12.0, 5.0, "box", 3.5, 1.0, 0.5, 0.5, length=10.0, n=0.012,
+                   ke=0.5, br=0.4)
+    st = cv.Settings()
+    assert st.blockage_for(c) == (0.4, 0.0)
+    cb = c.blocked(0.4)
+    assert abs(cb.rise - 0.6) < 1e-12 and abs(cb.inv_up - 0.9) < 1e-12 and cb.span == 3.5
+    hwmax, dhmax = 5.0, 5.0
+    tab = cb.rating_table(hwmax, dhmax, shift=0.4)
+    for hw, tw in ((0.3, 0.0), (0.8, 0.2), (1.2, 0.9), (2.0, 0.5), (3.0, 2.5)):
+        got = cv.table_lookup(tab, hw, hw - tw, hwmax, dhmax)
+        want = float(cb.q_direct(hw - 0.4, max(tw - 0.4, 0.0)))
+        if hw <= 0.4:
+            assert got == 0.0, (hw, got)
+        else:
+            assert abs(got - want) <= 0.01 * want + 1e-3, (hw, tw, got, want)
+
+
+def _g1_blocked(d, run, br, tr, extra=()):
+    par = cc.g1_channel(d, 1.0, sim=1800.0, massint=2.0,
+                        extra=list(extra) + ["culvert_blockage {:g}".format(br),
+                                             "culvert_blockage_trigger {:g}".format(tr)])
+    s = run(par)
+    a = np.loadtxt(_res(par, ".culvert"), skiprows=1)
+    a = a[a[:, 0] > 1100.0]
+    q, up, dn = a[:, 1].mean(), a[:, 2].mean(), a[:, 3].mean()
+    return par, s, q, up, dn
+
+
+@test
+def boann_culvert_blockage_raises_the_pool_to_the_blocked_hds5():
+    """The flat channel with the culvert blocked half (culvert_blockage 0.5, from the start): the
+    steady pool stands at the blocked culvert's HDS-5 headwater (rise 0.5 m on 0.5 m of sediment)
+    within 1 cm on ACC and FV1, about 20 cm above the open culvert's, and the run reports the
+    culvert blocked."""
+    from nd_breach_runner.core.metalflood import engine_fv as ef
+    for name, run, extra in (("acc", lambda p: e9.run_par(p, backend="cpu", log=_quiet),
+                              ["theta 0.7"]),
+                             ("fv1", lambda p: ef.run_par(p, backend="cpu", log=_quiet), [])):
+        d = tempfile.mkdtemp(prefix="culvb_")
+        try:
+            _par, s, q, up, dn = _g1_blocked(d, run, 0.5, 0.0, extra)
+            hw = _box().blocked(0.5).headwater(q, dn - 1.0, False)[0] + 1.0
+            assert abs(q - 3.0) < 0.02, (name, q)
+            assert abs(up - hw) < 0.01, (name, up, hw)
+            assert up - (_box().headwater(q, dn - 0.5, False)[0] + 0.5) > 0.15, (name, up)
+            assert s["culverts"][0]["blocked"] is True, s["culverts"][0]
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_culvert_blockage_not_triggered_changes_nothing():
+    """A blockage whose trigger the water never reaches (50 rises) leaves every output file as
+    the open culvert's, on ACC, NIT and FV1, and the run reports it not blocked."""
+    from nd_breach_runner.core.metalflood import engine_fv as ef
+    for name, run, extra in (("acc", lambda p: e9.run_par(p, backend="cpu", log=_quiet), []),
+                             ("nit", lambda p: _run_nit(p), ["subgrid 2"]),
+                             ("fv1", lambda p: ef.run_par(p, backend="cpu", log=_quiet), [])):
+        d0, d1 = tempfile.mkdtemp(prefix="culv0_"), tempfile.mkdtemp(prefix="culv1_")
+        try:
+            p0 = cc.g1_channel(d0, 1.0, sim=300.0, extra=extra)
+            p1 = cc.g1_channel(d1, 1.0, sim=300.0, extra=extra + ["culvert_blockage 0.5",
+                                                                  "culvert_blockage_trigger 50"])
+            run(p0)
+            s1 = run(p1)
+            assert s1["culverts"][0]["blocked"] is False, s1["culverts"][0]
+            for ext in (".max", ".maxVc", ".mass", ".culvert"):
+                a = open(_res(p0, ext), "rb").read()
+                b = open(_res(p1, ext), "rb").read()
+                assert a == b, (name, ext)
+        finally:
+            shutil.rmtree(d0, ignore_errors=True)
+            shutil.rmtree(d1, ignore_errors=True)
