@@ -1,10 +1,13 @@
-"""Boann bridges (DamSafety_Core/boann/hydro/bridge.py + the bridge faces in kernels_acc9.metal):
+"""Boann bridges (DamSafety_Core/boann/hydro/bridge.py + the bridge faces in kernels_acc9.metal,
+kernels_nit.metal and kernels_fv.metal):
 the bridge file reader and its defaults (deck top from the DEM, low chord = deck top - 1.0 m marked
 assumed), the faces a deck line crosses closing the opening, and the B1 channel (200 x 20 m, 3
 piers) at low flow (pier form loss), pressure flow (sluice through the opening) and deck
 overtopping (opening plus deck weir) against the face rules' own equations, a pool at rest under
 a bridge staying still, a deck with an empty bridge file running exactly as one with none, and
-the engines that do not run bridges yet refusing the file."""
+the engines that do not run bridges yet refusing the file. NIT (10.11.0) runs the same rules on its
+coarse faces and must match ACC on B1; FV1 (10.11.0) caps the HLLC mass flux and puts the pier drag
+on the face's two cells, so it is held to the rules' own equations."""
 import glob
 import math
 import os
@@ -29,17 +32,25 @@ def _quiet(*_a, **_k):
     pass
 
 
-def _b1(q, tail, rules="full", bridge=True, dx=2.0, backend="cpu", sim=2400.0, **kw):
-    """(upstream depth, downstream depth, stats) next to the bridge at the run's end."""
+def _b1(q, tail, rules="full", bridge=True, dx=2.0, backend="cpu", sim=2400.0, engine="acc",
+        r=1, span=None, at=None, **kw):
+    """(upstream depth, downstream depth, stats) next to the bridge at the run's end: the cells
+    within `span` m of the deck line (default one model cell: dx, or dx r on NIT), or with `at`
+    the cells whose centres are nearest `at` m upstream and downstream of it."""
     d = tempfile.mkdtemp(prefix="b1_")
     try:
-        par = cc.b1_channel(d, dx=dx, q=q, tail=tail, sim=sim, bridge=bridge,
-                            extra=["bridge_rules " + rules], **kw)
-        s = e9.run_par(par, backend=backend, log=_quiet)
+        extra = ["bridge_rules " + rules] + (["subgrid {}".format(r)] if engine == "nit" else [])
+        par = cc.b1_channel(d, dx=dx, q=q, tail=tail, sim=sim, bridge=bridge, extra=extra, **kw)
+        run = {"acc": e9.run_par, "nit": en.run_par, "fv1": ef.run_par}[engine]
+        s = run(par, backend=backend, log=_quiet)
         h = read_asc(sorted(glob.glob(os.path.join(d, "res", "run-*.wd")))[-1])
         xc = (np.arange(h.shape[1]) + 0.5) * dx
-        up = float(h[:, (xc < 100.0) & (xc > 100.0 - dx - 1e-9)].mean())
-        dn = float(h[:, (xc > 100.0) & (xc < 100.0 + dx + 1e-9)].mean())
+        w = span if span is not None else dx * (r if engine == "nit" else 1)
+        if at is not None:
+            return (float(h[:, np.argmin(np.abs(xc - 100.0 + at))].mean()),
+                    float(h[:, np.argmin(np.abs(xc - 100.0 - at))].mean()), s)
+        up = float(h[:, (xc < 100.0) & (xc > 100.0 - w - 1e-9)].mean())
+        dn = float(h[:, (xc > 100.0) & (xc < 100.0 + w + 1e-9)].mean())
         return up, dn, s
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -209,17 +220,90 @@ def boann_bridge_empty_file_changes_nothing():
 
 @test
 def boann_bridge_other_engines_refuse_the_file():
-    """NIT and the FV family do not run bridges yet: they stop with a message naming ACC."""
+    """FV2, DG2 and sub-grid FV do not run bridges yet: they stop with a message naming ACC."""
+    from nd_breach_runner.core.metalflood import engine_subfv as es
     d = tempfile.mkdtemp(prefix="b1x_")
     try:
         par = cc.b1_channel(d, dx=4.0, q=80.0, tail=2.0, sim=60.0)
-        for run in (lambda: en.run_par(par, backend="cpu", log=_quiet),
-                    lambda: ef.run_par(par, backend="cpu", log=_quiet)):
+        for run in (lambda: ef.run_par(par, backend="cpu", order=2, log=_quiet),
+                    lambda: ef.run_par(par, backend="cpu", order=3, log=_quiet),
+                    lambda: es.run_par(par, backend="cpu", log=_quiet)):
             try:
                 run()
             except Exception as e:                       # noqa: BLE001  (EngineError either way)
                 assert "bridgefile" in str(e) and "ACC" in str(e), str(e)
                 continue
             raise AssertionError("ran a bridge deck")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_bridge_nit_matches_acc():
+    """NIT runs ACC's bridge rules on its coarse faces: on B1 (low flow with the pier drag,
+    pressure flow, overtopping) the upstream depth at 2 m cells (r 1) and 4 m coarse cells (r 2)
+    is ACC's within 5 mm, with the same faces (10 at r 1, 5 at r 2) and the same pier share."""
+    for q, tail, rules in ((80.0, 2.0, "drag"), (160.0, 2.5, "full"), (280.0, 2.5, "full")):
+        ua, _, sa = _b1(q, tail, rules=rules)
+        for r in (1, 2):
+            un, _, sn = _b1(q, tail, rules=rules, engine="nit", r=r, span=2.0)
+            assert abs(un - ua) < 0.005, (q, r, un, ua)
+            b = sn["bridges"][0]
+            assert b["faces"] == 10 // r and abs(b["pier_share"] - 0.15) < 1e-9, b
+            vol = q * 2400.0
+            assert abs(sn["mass_error_m3"]) < 1e-6 * vol, (q, r, sn["mass_error_m3"])
+
+
+@test
+def boann_bridge_fv1_follows_the_rules():
+    """FV1 on B1. Low flow: the pier drag takes the energy Cd beta V^2 / 2g across the bridge
+    (the surface drop between 15 m either side, less the open channel's, times 1 - Fr^2), within
+    3 mm, at 2 and 4 m cells (1 m: the same, left out for time). Pressure flow and overtopping: the cell next to the deck stands at
+    the level the sluice / orifice + deck weir rules need for the flow at the downstream cell's
+    level, within 2 cm, at 2 and 4 m cells."""
+    for dx in (2.0, 4.0):
+        u1, d1, s1 = _b1(80.0, 2.0, rules="drag", engine="fv1", dx=dx, at=15.0)
+        u0, d0, _ = _b1(80.0, 2.0, bridge=False, engine="fv1", dx=dx, at=15.0)
+        v = 4.0 / u1
+        fr2 = v * v / (G * u1)
+        got = ((u1 - d1) - (u0 - d0)) * (1.0 - fr2)
+        want = 1.2 * 0.15 * v * v / (2.0 * G)
+        assert abs(got - want) < 0.003, (dx, got, want)
+    for dx in (2.0, 4.0):
+        for q, tail in ((160.0, 2.5), (280.0, 2.5)):
+            up, dn, s = _b1(q, tail, rules="full", engine="fv1", dx=dx)
+            want = _solve_up(q / 20.0, dn)
+            assert abs(up - want) < 0.02, (dx, q, up, want)
+            assert abs(s["mass_error_m3"]) < 1e-5 * q * 2400.0, s["mass_error_m3"]
+
+
+@test
+def boann_bridge_nit_and_fv1_pool_at_rest_and_empty_file():
+    """NIT (float64 and float32) and FV1: a still pool over the deck stays still under the full
+    rules, and an empty bridge file writes the same files as none."""
+    d = tempfile.mkdtemp(prefix="b1rn_")
+    try:
+        for name, run in (("nit", lambda p: en.run_par(p, backend="cpu", log=_quiet)),
+                          ("nit32", lambda p: en.run_par(p, backend="cpu", precision="f32",
+                                                         log=_quiet)),
+                          ("fv1", lambda p: ef.run_par(p, backend="cpu", log=_quiet))):
+            f = os.path.join(d, name)
+            par = cc.b1_channel(f, dx=2.0, q=0.0, tail=5.0, sim=600.0)
+            run(par)
+            h = read_asc(sorted(glob.glob(os.path.join(f, "res", "run-*.wd")))[-1])
+            assert np.abs(h - 5.0).max() < 1e-5, (name, np.abs(h - 5.0).max())
+            f0, f1 = os.path.join(d, name + "0"), os.path.join(d, name + "1")
+            p0 = cc.b1_channel(f0, dx=4.0, q=80.0, tail=2.0, sim=300.0, bridge=False)
+            p1 = cc.b1_channel(f1, dx=4.0, q=80.0, tail=2.0, sim=300.0, bridge=False)
+            with open(os.path.join(f1, "run.bridge"), "w") as fh:
+                fh.write("# no bridges\n")
+            with open(p1, "a") as fh:
+                fh.write("bridgefile run.bridge\n")
+            run(p0)
+            run(p1)
+            for ext in (".max", ".maxVc", ".mass"):
+                a = open(os.path.join(f0, "res", "run" + ext), "rb").read()
+                b = open(os.path.join(f1, "res", "run" + ext), "rb").read()
+                assert a == b, (name, ext)
     finally:
         shutil.rmtree(d, ignore_errors=True)
