@@ -36,7 +36,7 @@ from . import qtmesh
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC on a quadtree (local inertial, block quadtree)"
-VERSION = "0.1.0"     # 0.1.0 (Boann 10.17.0): first quadtree ACC (CPU, Metal, OpenCL)
+VERSION = "0.1.0"     # 0.1.0 (Boann 11.4.0): first quadtree ACC (CPU, Metal, OpenCL)
 
 G, H_DRY, H_VEL, H_MAX = e9.G, e9.H_DRY, e9.H_VEL, e9.H_MAX
 NODATA = e9.NODATA

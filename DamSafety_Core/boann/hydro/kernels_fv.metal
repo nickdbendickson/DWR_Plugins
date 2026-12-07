@@ -125,7 +125,7 @@ struct Params {
     uint n_bface;         // bridge faces (FV1, 10.11.0; 0: none), see mf_bface. Was src_cfl,
                           // never read by this family
     uint bbase;           // their block's offset in ser_q. Was advect, never read here
-    uint n_zface;         // breakline crest faces (FV1, 10.14.0; 0: none), see mf_zface
+    uint n_zface;         // breakline crest faces (FV1, 11.1.0; 0: none), see mf_zface
     uint zbase;           // their block's offset in ser_q
 };
 
@@ -737,10 +737,11 @@ inline float mf_culverts(device const float* z, device const float* h, device fl
 //     Cd beta' |u| hu / (4 dx) (implicit, k_cont_fv), so the two together lose the head
 //     Cd beta' V^2 / 2g across the face (beta': the piers' share of the opening times the share of
 //     the cell's depth below the chord);
-//   - rules 2 only: once the higher level passes the low chord, the face's mass flux running from
-//     the higher level to the lower is capped at flow through the opening under the deck less the
-//     piers (the smaller of free sluice and submerged orifice flow) plus weir flow over the deck
-//     (drowned past the modular limit M). A capped face carries the capped mass flux, its momentum
+//   - rules 2 only: once the upstream energy level (level + the upstream cell's velocity head)
+//     passes the low chord, the face's mass flux running from the higher level to the lower is
+//     capped at flow through the opening under the deck less the piers (free sluice, or submerged
+//     orifice once the tailwater is above the low chord) plus weir flow over the deck (drowned
+//     past the modular limit M), all on the energy level (11.0.0). A capped face carries the capped mass flux, its momentum
 //     at the upstream face velocity, and each side's own hydrostatic push, as at a wall: the deck
 //     takes the difference. The cap never raises a flux or turns one round.
 // Block of MF_BBLK floats per bridge face at ser_q[p.bbase], as bridge.kernel_pack (levels on the
@@ -750,6 +751,7 @@ inline float mf_culverts(device const float* z, device const float* h, device fl
 #define MF_OK_BX 8u
 #define MF_OK_BY 16u
 #define MF_BBLK 12u
+#define MF_BSWITCH 0.05f   // bridge.SWITCH_BAND
 #define MF_NOFACE 0xFFFFFFFFu
 
 // ser_q offset of bridge face (f, axis)'s entry; MF_NOFACE when it has none
@@ -775,7 +777,8 @@ struct BF { float h, mn, mt, bL, bR; };
 // surfaces, zf the face bed, sL / sR the face depths, tL / tR the tangential velocities, bL / bR
 // the bed terms
 inline BF mf_bridge_cap(device const float* ser_q, uint o, float eL, float eR, float zf, float sL,
-                        float sR, float tL, float tR, float g, F3 fl, float bL, float bR) {
+                        float sR, float tL, float tR, float g, F3 fl, float bL, float bR,
+                        float hL, float hR, float nL, float nR) {
     BF out;
     out.h = fl.h; out.mn = fl.mn; out.mt = fl.mt; out.bL = bL; out.bR = bR;
     if (ser_q[o + 10u] < 1.5f || eL == eR) {
@@ -784,16 +787,27 @@ inline BF mf_bridge_cap(device const float* ser_q, uint o, float eL, float eR, f
     float zlow = ser_q[o + 2u], ztop = ser_q[o + 3u], beta = ser_q[o + 4u];
     float eu = fmax(eL, eR), ed = fmin(eL, eR);
     float sg = eL > eR ? 1.0f : -1.0f;
-    if (eu <= zlow || fl.h * sg <= 0.0f) {
+    // upstream energy level: + the upstream cell's velocity head (moving toward the bridge only,
+    // at most critical: h / 2) [11.0.0]
+    float hu = sg > 0.0f ? hL : hR;
+    float nu = (sg > 0.0f ? nL : nR) * sg, tu = sg > 0.0f ? tL : tR;
+    float E = eu;
+    if (nu > 0.0f && hu > MF_HVEL) {
+        E = eu + fmin((nu * nu + tu * tu) / (2.0f * g), 0.5f * hu);
+    }
+    if (E <= zlow || fl.h * sg <= 0.0f) {
         return out;
     }
     float Z = fmax(zlow - zf, 0.0f);
     float a = Z * (1.0f - beta);
-    float qf = ser_q[o + 6u] * a * sqrt(2.0f * g * fmax(eu - zf - 0.5f * Z, 0.0f));
-    float qs = ser_q[o + 7u] * a * sqrt(2.0f * g * (eu - ed));
-    float cap = fmin(qf, qs);
-    if (eu > ztop) {
-        float H = eu - ztop, Hd = ed - ztop, M = ser_q[o + 9u];
+    float qf = ser_q[o + 6u] * a * sqrt(2.0f * g * fmax(E - zf - 0.5f * Z, 0.0f));
+    float qs = ser_q[o + 7u] * a * sqrt(2.0f * g * (E - ed));
+    // outlet free: sluice; tailwater above the low chord: orifice (straight blend over the first
+    // MF_BSWITCH of the opening height)
+    float wb = Z > 0.0f ? fmin(fmax((ed - zlow) / (MF_BSWITCH * Z), 0.0f), 1.0f) : 1.0f;
+    float cap = qf + wb * (qs - qf);
+    if (E > ztop) {
+        float H = E - ztop, Hd = ed - ztop, M = ser_q[o + 9u];
         float w = ser_q[o + 8u] * H * sqrt(H);
         if (Hd > M * H) {
             float sr = Hd / H;
@@ -1007,7 +1021,7 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                     if (bo != MF_NOFACE) {
                         BF bf = mf_bridge_cap(ser_q, bo, zl + h[l], zr + h[rr],
                                               crest ? zc : fmax(zl, zr), s.sL,
-                                              s.sR, vL, vR, g, fl, bxL, bxR);
+                                              s.sR, vL, vR, g, fl, bxL, bxR, h[l], h[rr], uL, uR);
                         fl.h = bf.h; fl.mn = bf.mn; fl.mt = bf.mt; bxL = bf.bL; bxR = bf.bR;
                     }
                 }
@@ -1070,7 +1084,7 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                     if (bo != MF_NOFACE) {
                         BF bf = mf_bridge_cap(ser_q, bo, zu + h[u], zd + h[d],
                                               crest ? zc : fmax(zu, zd), s.sL,
-                                              s.sR, tU, tD, g, fl, byU, byD);
+                                              s.sR, tU, tD, g, fl, byU, byD, h[u], h[d], nU, nD);
                         fl.h = bf.h; fl.mn = bf.mn; fl.mt = bf.mt; byU = bf.bL; byD = bf.bR;
                     }
                 }
