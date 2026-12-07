@@ -231,7 +231,8 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
 
 - **Deck.** `culvertfile FILE` in the .par; one culvert a line:
   `name x_up y_up x_dn y_dn shape=box|pipe span=.. rise=.. inv_up=.. inv_dn=.. [barrels=1]
-  [length=end-to-end] [n=0.013] [ke=from inlet] [inlet=box_wingwall_30_75|...] [wall=0.15]`
+  [length=end-to-end] [n=0.013] [ke=from inlet] [inlet=box_wingwall_30_75|...] [wall=0.15]
+  [br=0] [tr=0] [bm=area|energy]`
   (metres, map coordinates; the ends are just outside the embankment toes; `rise` is the pipe
   diameter). An empty file changes nothing. Optional .par keys: `culvert_coupling patch|cell`
   (default patch; cell = one cell each end, for comparison only), `culvert_sense` (m from each
@@ -256,7 +257,27 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   two levels; the run log and stats carry each culvert's peak Q and levels.
 - **Not yet.** GPU runs (Metal/OpenCL compile the same source but are not yet run against the
   CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), FV2, DG2 and
-  sub-grid FV (they stop with a message on a culvert deck), blockage, momentum at the outlet.
+  sub-grid FV (they stop with a message on a culvert deck), momentum at the outlet.
+- **Blockage scenario (Boann 10.12.0; ACC, NIT, FV1; off by default).** After De Vos et al.
+  (2026): a blockage ratio (blocked share of the area) per culvert (`br=` on its line) or for all
+  (`culvert_blockage BR` in the .par), switched on the first time the inlet headwater reaches a
+  trigger (`tr=` / `culvert_blockage_trigger TR`, headwater over rise; 0 = blocked from the
+  start), and never cleared. Two methods, after Ollett, Ryan & Syme (2017, J. Hydrol. (NZ) 56)
+  and Sellevold et al. (2023, J. Irrig. Drain. Eng. 150):
+  - `area` (default; `bm=area` / `culvert_blockage_method area`): the reduced-area method for
+    bottom-up blockage (sediment, the whole barrel): the same culvert with rise (1 - BR) on
+    inverts raised BR x rise (a pipe: a pipe of the reduced diameter; HDS-5 has no silted-pipe
+    inlet form).
+  - `energy`: the energy-loss method for blockage at the entrance (debris; the barrel stays
+    clear): outlet control takes k'e = ((1 + sqrt(ke)) / (1 - BR) - 1)^2 on the full barrel's
+    velocity (Ollett et al. Eq. 10 = Sellevold et al. Eq. 6; reproduces Ollett's Table 2);
+    inlet control, which has no energy form, passes (1 - BR) of the open inlet's flow at the same
+    headwater (the reduced-area ratio, Sellevold et al. Eq. 8). Sellevold et al. measured lower
+    losses than this for bevelled and socket inlets, so it leans conservative.
+  The blocked culvert's two rating tables are solved at load on the open culvert's axes, so the
+  kernel only swaps table offsets once a sticky state word says so: open culverts and
+  untriggered blockages run the same arithmetic as before. Stats and the log say each blocked
+  culvert's ratio, method, trigger and whether it blocked.
 - **NIT and FV1 (Boann 10.7.0).** The same culvert file, keys, tables and limits.
   - *NIT* places each culvert on its coarse cells: patches and level cells on the coarse grid (a
     coarse cell qualifies when its lowest pixel is below the soffit), the fill height read on the
