@@ -90,7 +90,7 @@ def hecras_solver_settings_defaults_env_option_and_bad_values():
     s = hs.settings({"solver": {"max_iter": 20, "dt_mode": "courant", "d1d2_maxiter": 0,
                                 "outflow": "single", "cores": "all",
                                 "ic_time_hr": 0, "ic_ramp_frac": 0.1,
-                                "breach_progression": "linear"}}, environ={})
+                                "breach_progression": "linear", "dt_max_s": 0}}, environ={})
     assert [k for k, _, _ in hs.changed(s)] == ["dt_s", "outflow_min_cells"]
     # bad values name the variable
     for env_, word in (({"NDBREACH_HECRAS_MAX_ITER": "50"}, "MAX_ITER"),
@@ -119,13 +119,23 @@ def hecras_solver_settings_defaults_env_option_and_bad_values():
 def hecras_solver_time_step_cap_fixed_and_courant():
     c = {"adaptive": True, "max_doubling": 3, "max_halving": 3}
     s = hs.settings({}, environ={})
-    # cap: a 4 s Courant step becomes 3 s and may not double above it
+    # cap: a 4 s Courant step starts at 3 s and (3.137.0) may double 3 times, to 24 s
     sec, lab, c2, how = hs.time_step(4.0, s, hm.comp_interval, c)
-    assert (sec, lab, c2["max_doubling"], c2["adaptive"]) == (3, "3SEC", 0, True), how
-    assert "capped at 3SEC" in how
-    # cap: a 1 s Courant step stays, doubling once more keeps it at 2 s <= 3 s
+    assert (sec, lab, c2["max_doubling"], c2["adaptive"]) == (3, "3SEC", 3, True), how
+    assert "capped at 3SEC" in how and "to 24 s" in how
+    # cap: a 1 s Courant step stays and may double 3 times (8 s <= 24 s)
     sec, lab, c2, how = hs.time_step(1.0, s, hm.comp_interval, c)
-    assert (sec, lab, c2["max_doubling"]) == (1, "1SEC", 1), how
+    assert (sec, lab, c2["max_doubling"]) == (1, "1SEC", 3), how
+    # the old ceiling (dt_max_s 0 = dt_s): a 3 s step may not double, a 1 s step once
+    old = hs.settings({"solver": {"dt_max_s": 0}}, environ={})
+    sec, lab, c2, how = hs.time_step(4.0, old, hm.comp_interval, c)
+    assert (sec, c2["max_doubling"]) == (3, 0), how
+    sec, lab, c2, how = hs.time_step(1.0, old, hm.comp_interval, c)
+    assert (sec, c2["max_doubling"]) == (1, 1), how
+    # a ceiling of 12 s holds a 3 s step to 2 doublings
+    t = hs.settings({}, environ={"NDBREACH_HECRAS_DT_MAX_S": "12"})
+    sec, lab, c2, how = hs.time_step(4.0, t, hm.comp_interval, c)
+    assert (sec, c2["max_doubling"]) == (3, 2), how
     # cap with no adaptive step: nothing to limit
     sec, lab, c2, how = hs.time_step(10.0, s, hm.comp_interval, {"adaptive": False})
     assert (sec, lab) == (3, "3SEC") and "max_doubling" not in c2
@@ -242,7 +252,7 @@ def hecras_solver_plan_lines_default_and_env():
         ci = _lines(f[".p01"], "Computation Interval=")
         assert ci == ["Computation Interval=3SEC"], ci          # synthetic Courant step 4 s
         assert _lines(f[".p01"], "Computation Time Step Max Doubling=") == \
-            ["Computation Time Step Max Doubling=0"]
+            ["Computation Time Step Max Doubling=3"]                 # 3 s -> 24 s (3.137.0)
         # the variable time step block, Courant target 1.0 / 0.45 (SWE)
         ct = _lines(f[".p01"], "Computation Time Step")
         assert ct[0] == "Computation Time Step Use Courant=        -1", ct
