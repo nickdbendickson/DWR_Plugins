@@ -35,6 +35,7 @@ MATCH_M = 75.0                 # a guess this near a known culvert is the same c
 INVERT_RADIUS_M = 5.0          # inverts: lowest ground within this (or the opening) of an end
 CHECK_INVERT_TOL_M = 0.5       # an invert this far above the ground at its end floats
 N_DEFAULT = 0.013
+FT = 0.3048                    # the shared file's US unit (international foot), in metres
 
 
 # ------------------------------------------------------------------------- geometry --
@@ -148,10 +149,11 @@ def guess_crossings(roads, channels, length_m=GUESS_LENGTH_M):
     return out
 
 
-def burn_line(g, margin_m=BURN_MARGIN_M):
+def burn_line(g, margin_m=BURN_MARGIN_M, crs_unit_m=1.0):
     """A crossing's barrel line, upstream end first: along the channel through the crossing
     point (a guess's own line is across the road chord and only 12 m long), barrel length +
-    2 x margin long (the guess length when there is no barrel length)."""
+    2 x margin long (the guess length when there is no barrel length). The line and the margin
+    are in CRS units of crs_unit_m metres; barrel_len_m is metres."""
     line = [(float(p[0]), float(p[1])) for p in g["line"]]
     xy = g.get("xy") or mid(line)
     d = g.get("chan_dir")
@@ -159,7 +161,8 @@ def burn_line(g, margin_m=BURN_MARGIN_M):
         (ax, ay), (bx, by) = line[0], line[-1]
         d = unit((ax, ay), (bx, by)) or (1.0, 0.0)
     L0 = math.hypot(line[-1][0] - line[0][0], line[-1][1] - line[0][1])
-    L = float(g["barrel_len_m"]) + 2.0 * margin_m if g.get("barrel_len_m") else L0
+    L = (float(g["barrel_len_m"]) / crs_unit_m + 2.0 * margin_m if g.get("barrel_len_m")
+         else L0)
     L = max(L, L0)
     h = 0.5 * L
     return [(xy[0] - d[0] * h, xy[1] - d[1] * h), (xy[0] + d[0] * h, xy[1] + d[1] * h)]
@@ -263,55 +266,66 @@ def invert_radius(width_m, barrels):
     return max(INVERT_RADIUS_M, float(width_m) * max(1, int(barrels)))
 
 
-def set_inverts(rows, z, x0, y0, dx):
+def set_inverts(rows, z, x0, y0, dx, crs_unit_m=1.0):
     """Rows without inverts get the lowest ground within invert_radius of each end of their
-    barrel line (burn_line), read on the given (fine) grid. Returns notes."""
+    barrel line (burn_line), read on the given (fine) grid of elevations in metres; the grid's
+    coordinates are in a CRS unit of crs_unit_m metres. Returns notes."""
     notes = []
     for g in rows or []:
         if g.get("invert_up_m") is not None and g.get("invert_dn_m") is not None:
             continue
-        line = burn_line(g)
-        r = invert_radius(g.get("width_m") or GUESS_SPAN_M, g.get("barrels") or 1)
+        line = g.get("barrel_line") or burn_line(g, BURN_MARGIN_M / crs_unit_m, crs_unit_m)
+        r = invert_radius(g.get("width_m") or GUESS_SPAN_M, g.get("barrels") or 1) / crs_unit_m
         inv = [lowest_ground(z, x0, y0, dx, p[0], p[1], r) for p in (line[0], line[-1])]
         if None in inv:
             notes.append("{}: no ground at an end; inverts left unset".format(g.get("name")))
             continue
         g["invert_up_m"], g["invert_dn_m"] = inv
-        g["invert_note"] = "inverts = lowest ground within {:.0f} m of each end".format(r)
+        g["invert_note"] = "inverts = lowest ground within {:.0f} m of each end".format(
+            r * crs_unit_m)
     return notes
 
 
 # -------------------------------------------------------------------- culvert files --
-PROPS = ("name", "shape", "span_m", "rise_m", "barrels", "n", "invert_up_m", "invert_dn_m",
-         "length_m", "source", "surveyed", "note")
+# The shared culvert file carries its sizes and inverts in US units (feet; the default) or in
+# metres: the keys say which (span_ft / span_m ...) and "units" records it. Coordinates are the
+# DEM's own. read_geojson accepts either and hands back metres.
+SIZE_KEYS = ("span", "rise", "invert_up", "invert_dn", "length")
+UNITS = {"us": ("ft", FT), "si": ("m", 1.0)}
 
 
-def to_feature(g):
-    """One row as a GeoJSON LineString feature (the barrel line, upstream end first)."""
+def to_feature(g, units="us"):
+    """One row (sizes in metres, *_m keys) as a GeoJSON LineString feature (the barrel line,
+    upstream end first) with its sizes in `units` ("us" feet, "si" metres)."""
+    sfx, f = UNITS[units]
     line = g.get("barrel_line") or burn_line(g)
-    props = {
-        "name": g.get("name") or "culvert",
-        "shape": "pipe" if g.get("shape") == "pipe" else "box",
-        "span_m": float(g.get("width_m") or GUESS_SPAN_M),
-        "rise_m": float(g.get("height_m") or GUESS_RISE_M),
-        "barrels": int(g.get("barrels") or 1),
-        "n": float(g.get("n") or N_DEFAULT),
-        "invert_up_m": g.get("invert_up_m"),
-        "invert_dn_m": g.get("invert_dn_m"),
-        "length_m": g.get("barrel_len_m"),
-        "source": g.get("source") or "guess",
-        "surveyed": bool(g.get("surveyed")),
-        "note": g.get("note") or "",
-    }
+
+    def conv(v):
+        return None if v is None else round(float(v) / f, 4)
+
+    props = {"name": g.get("name") or "culvert",
+             "shape": "pipe" if g.get("shape") == "pipe" else "box",
+             "span_" + sfx: conv(g.get("width_m") or GUESS_SPAN_M),
+             "rise_" + sfx: conv(g.get("height_m") or GUESS_RISE_M),
+             "barrels": int(g.get("barrels") or 1),
+             "n": float(g.get("n") or N_DEFAULT),
+             "invert_up_" + sfx: conv(g.get("invert_up_m")),
+             "invert_dn_" + sfx: conv(g.get("invert_dn_m")),
+             "length_" + sfx: conv(g.get("barrel_len_m")),
+             "source": g.get("source") or "guess",
+             "surveyed": bool(g.get("surveyed")),
+             "note": g.get("note") or "",
+             "units": "feet" if units == "us" else "metres"}
     return {"type": "Feature", "properties": props,
             "geometry": {"type": "LineString",
                          "coordinates": [[float(p[0]), float(p[1])] for p in line]}}
 
 
-def write_geojson(path, rows, crs=None):
+def write_geojson(path, rows, crs=None, units="us"):
     """The shared culvert file: a GeoJSON FeatureCollection of barrel lines (upstream end
-    first) with PROPS. `crs` (e.g. 'EPSG:26914') is recorded as the collection's "crs" name."""
-    fc = {"type": "FeatureCollection", "features": [to_feature(g) for g in rows or []]}
+    first), sizes and inverts in `units` ("us" feet by default, "si" metres). `crs` (e.g.
+    'EPSG:2266') is recorded as the collection's "crs" name."""
+    fc = {"type": "FeatureCollection", "features": [to_feature(g, units) for g in rows or []]}
     if crs:
         fc["crs"] = {"type": "name", "properties": {"name": str(crs)}}
     with open(path, "w", encoding="utf-8") as f:
@@ -320,8 +334,10 @@ def write_geojson(path, rows, crs=None):
 
 
 def read_geojson(path):
-    """Rows of a shared culvert file: dicts with the PROPS keys plus "line" (the barrel line,
-    upstream end first). A feature without two points is refused."""
+    """Rows of a shared culvert file: dicts with its properties, the sizes and inverts as
+    span_m, rise_m, invert_up_m, invert_dn_m and length_m in metres whichever unit the file
+    used (a key ending _ft is feet), and "line" (the barrel line, upstream end first). A
+    feature without two points is refused."""
     with open(path, encoding="utf-8") as f:
         fc = json.load(f)
     rows = []
@@ -333,6 +349,10 @@ def read_geojson(path):
         if g.get("type") not in ("LineString", "MultiLineString") or len(coords) < 2:
             raise ValueError("{} feature {}: a culvert needs a line with two ends".format(path, k))
         p = dict(ft.get("properties") or {})
+        for key in SIZE_KEYS:
+            v_ft = p.pop(key + "_ft", None)
+            if p.get(key + "_m") is None and v_ft is not None:
+                p[key + "_m"] = float(v_ft) * FT
         p["line"] = [(float(c[0]), float(c[1])) for c in coords]
         rows.append(p)
     return rows
@@ -387,13 +407,14 @@ def write_culvert_file(path, specs_, x0=0.0, y0=0.0, writer="Boann"):
 
 
 # --------------------------------------------------------------------------- checks --
-def check(culverts, grid, z, coupling="patch", depth_for=None, sense_for=None):
+def check(culverts, grid, z, coupling="patch", depth_for=None, sense_for=None, units="si"):
     """Problems a culvert file would cause on a deck, found before the run: a list of
     (culvert name, "error" | "warning", text). `culverts` are hydro/culvert.py Culverts in
     the deck's coordinates, `grid` a bc9.Grid, `z` its bed (m). Errors: an end off the grid,
     an end with no cell below the soffit, inlet and outlet patches that overlap, two culverts
     sharing cells. Warning: an invert more than CHECK_INVERT_TOL_M above the lowest ground of
-    its end patch (the barrel floats above the channel)."""
+    its end patch (the barrel floats above the channel). Elevations are metres; `units` "us"
+    words the warnings in feet."""
     from ..hydro import culvert as CV
     out = []
     owner = {}
@@ -414,9 +435,10 @@ def check(culverts, grid, z, coupling="patch", depth_for=None, sense_for=None):
         for cells, inv, nm in ((pin, c.inv_up, "upstream"), (pout, c.inv_dn, "downstream")):
             low = min(float(z[j, i]) for j, i in cells)
             if inv > low + CHECK_INVERT_TOL_M:
-                out.append((c.name, "warning", "its {} invert {:.2f} m is {:.2f} m above the "
-                            "lowest ground at that end ({:.2f} m)".format(nm, inv, inv - low,
-                                                                         low)))
+                sfx, f = UNITS[units]
+                out.append((c.name, "warning", "its {} invert {:.2f} {s} is {:.2f} {s} above "
+                            "the lowest ground at that end ({:.2f} {s})".format(
+                                nm, inv / f, (inv - low) / f, low / f, s=sfx)))
         for cell in set(pin) | set(pout):
             if cell in owner and owner[cell] != c.name:
                 out.append((c.name, "error", "it shares cells with culvert {}".format(

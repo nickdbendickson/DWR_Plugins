@@ -290,28 +290,37 @@ a case models exactly the DEM and the culvert file it is given. Code in `../grid
 `../grid/crossings.py` and `../grid/prep.py`; vector inputs are GeoJSON in the DEM's
 coordinates.
 
+**US units by default.** `--units us` (the default) takes and reports sizes, inverts and
+raises in feet and drainage areas in square miles, and writes the culvert file's sizes in
+feet (`span_ft`, `rise_ft`, `invert_up_ft`, `invert_dn_ft`, `length_ft`, `"units": "feet"`);
+`--units si` gives metres and km2 (`span_m` ...). `deck` and `check` read either. Distances on
+the ground follow the DEM's CRS (a US-foot CRS such as EPSG:2266 works), and the DEM's
+elevations are taken in its CRS's linear unit unless `--z-unit ft|m` says otherwise. The
+deck's `.culvert` file and the engine stay in metres.
+
 - `boann prep crest DEM OUT.tif --lines roads.geojson --fine LIDAR [--keep-open lines]
-  [--bridges points]`: crest burn. Each cell of 4 m or more that a road or rail line crosses
+  [--bridges points] [--max-raise 16.4]`: crest burn. Each cell of 4 m (13 ft) or more that a road or rail line crosses
   is raised to the highest ground of a 2 m or finer DEM inside it (GDAL "max" at full
-  resolution), never lowered, never by more than 5 m, and never within 1.5 cells of a
+  resolution), never lowered, never by more than 5 m (16.4 ft), and never within 1.5 cells of a
   `--keep-open` line or a bridge point. A cell's average loses a 1-2 m embankment that the
   real ground holds a flood behind.
 - `boann prep culverts DEM OUT.geojson --roads roads.geojson (--channels lines |
-  --min-area-km2 A) [--known culverts.geojson] [--fine LIDAR]`: the culvert finder. Every
+  --min-area A) [--known culverts.geojson] [--fine LIDAR]`: the culvert finder. Every
   road / drainage crossing becomes a GUESSED culvert, named "guess: ...", `surveyed` false,
-  one 1.2 x 0.9 m box along the channel, inverts the lowest ground within 5 m (or the
+  one 1.2 x 0.9 m (3.9 x 3.0 ft) box along the channel, inverts the lowest ground within
+  5 m (16 ft, or the
   opening) of each end. Without `--channels`, the drainage lines are the D4 lines draining
-  at least A km2 (`grid/flow.py`); crossings closer than three cells (or 12 m) are one. A
-  guess within 75 m of a `--known` culvert is dropped and the known ones are written first.
+  at least A square miles (km2 with `--units si`; `grid/flow.py`); crossings closer than
+  three cells (or 12 m / 39 ft) are one. A guess within 75 m (246 ft) of a `--known` culvert is dropped and the known ones are written first.
   The output is the ONE shared culvert file (GeoJSON LineStrings, upstream end first,
-  properties name, shape, span_m, rise_m, barrels, n, invert_up_m, invert_dn_m, length_m,
-  source, surveyed, note): edit it, then hand the same file to every engine.
+  properties name, shape, span, rise, barrels, n, invert_up, invert_dn, length (in feet or
+  metres as above), source, surveyed, note, units): edit it, then hand the same file to every engine.
 - `boann prep deck CULVERTS.geojson OUT.culvert [--origin X0 Y0]`: that file as the deck's
   `culvertfile`, coordinates shifted by the deck's origin.
 - `boann prep check CULVERTS DEM [--origin X0 Y0]`: what a culvert file (.geojson or
   .culvert) would hit before a run: an end off the grid, no cell under the soffit, inlet and
   outlet patches that overlap or two culverts sharing cells (errors, exit 1), and an invert
-  more than 0.5 m above the lowest ground at its end (warning).
+  more than 0.5 m (1.6 ft) above the lowest ground at its end (warning).
 
 The Runner calls the same code (its crest burn, culvert guesses, LiDAR inverts and culvert
 file writer), so a standalone case and a Runner run burn and guess the same way.

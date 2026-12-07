@@ -31,13 +31,13 @@ def _valley(dx):
     return np.maximum(z, fill), crest[:, 0]
 
 
-def _tif(path, z, dx):
+def _tif(path, z, dx, x0=X0, y0=Y0, epsg=26914):
     from osgeo import gdal, osr
     gdal.UseExceptions()
     ds = gdal.GetDriverByName("GTiff").Create(path, z.shape[1], z.shape[0], 1, gdal.GDT_Float32)
-    ds.SetGeoTransform((X0, dx, 0, Y0, 0, -dx))
+    ds.SetGeoTransform((x0, dx, 0, y0, 0, -dx))
     s = osr.SpatialReference()
-    s.ImportFromEPSG(26914)
+    s.ImportFromEPSG(epsg)
     ds.SetProjection(s.ExportToWkt())
     ds.GetRasterBand(1).SetNoDataValue(-9999.0)
     ds.GetRasterBand(1).WriteArray(z.astype(np.float32))
@@ -117,13 +117,18 @@ def boann_prep_culverts_guess_the_crossing_and_feed_the_deck():
         _lines_geojson(os.path.join(d, "road.geojson"), [_road()])
         gj = os.path.join(d, "culverts.geojson")
         rc, said = _prep(["culverts", os.path.join(d, "dem.tif"), gj, "--roads",
-                          os.path.join(d, "road.geojson"), "--min-area-km2", "0.02"])
+                          os.path.join(d, "road.geojson"), "--min-area", "0.0077"])
         assert rc == 0, said
+        with open(gj) as f:
+            p0 = json.load(f)["features"][0]["properties"]
+        assert p0["units"] == "feet" and abs(p0["span_ft"] - 1.2 / 0.3048) < 1e-3, p0
+        assert "span_m" not in p0 and any("sq" in s or "mi2" in s for s in said), said
         rows = X.read_geojson(gj)
         assert len(rows) == 1, said        # side-by-side floor lines are one crossing
         r = rows[0]
         assert r["name"].startswith("guess:") and r["surveyed"] is False
-        assert (r["span_m"], r["rise_m"], r["barrels"]) == (1.2, 0.9, 1)
+        assert abs(r["span_m"] - 1.2) < 1e-4 and abs(r["rise_m"] - 0.9) < 1e-4, r
+        assert r["barrels"] == 1
         mx, my = X.mid(r["line"])
         assert abs(mx - (X0 + 200.0)) < 3.0 and abs(my - (Y0 - 200.0)) < 6.0, (mx, my)
         assert r["line"][0][0] < r["line"][-1][0]          # upstream (west) end first
@@ -183,3 +188,41 @@ def boann_prep_guess_crossings_bbox_skip_finds_the_same_rows():
             if X.first_cross(rd, ch):
                 want.append("guess: road {} crosses channel {}".format(ri + 1, ci + 1))
     assert [r["name"] for r in rows] == want and len(want) > 10
+
+
+@test
+def boann_prep_culverts_on_a_us_foot_dem_and_in_metres():
+    """The same valley on a US-foot CRS (EPSG:2266, x / y / z in feet): the guess is found at
+    the same place, its sizes are the same in metres, and its inverts are read as metres from
+    the foot elevations; --units si writes metres keys."""
+    from DamSafety_Core.boann.grid import crossings as X
+    ft = 0.3048
+    x0, y0 = 2800000.0, 470000.0
+    d = tempfile.mkdtemp()
+    try:
+        z, _crest = _valley(2.0)
+        _tif(os.path.join(d, "dem.tif"), z / ft, 2.0 / ft, x0, y0, 2266)
+        _lines_geojson(os.path.join(d, "road.geojson"),
+                       [[(x0 + 200.0 / ft, y0 - 5.0 / ft), (x0 + 200.0 / ft, y0 - 395.0 / ft)]])
+        for units, key in (("us", "span_ft"), ("si", "span_m")):
+            gj = os.path.join(d, units + ".geojson")
+            rc, said = _prep(["culverts", os.path.join(d, "dem.tif"), gj, "--roads",
+                              os.path.join(d, "road.geojson"), "--min-area-km2", "0.02",
+                              "--units", units])
+            assert rc == 0, said
+            with open(gj) as f:
+                assert key in json.load(f)["features"][0]["properties"]
+            rows = X.read_geojson(gj)
+            assert len(rows) == 1, said
+            r = rows[0]
+            assert abs(r["span_m"] - 1.2) < 1e-4, r
+            mx, my = X.mid(r["line"])
+            assert abs(mx - (x0 + 200.0 / ft)) < 10.0 and abs(my - (y0 - 200.0 / ft)) < 20.0
+            line_m = (r["line"][-1][0] - r["line"][0][0]) * ft
+            assert abs(line_m - 12.0) < 0.01, line_m   # the 12 m guess line, drawn in feet
+            bed_up = 30.0 - 0.03 * (r["line"][0][0] - x0) * ft
+            assert abs(r["invert_up_m"] - bed_up) < 0.2, (r["invert_up_m"], bed_up)
+            rc, said = _prep(["check", gj, os.path.join(d, "dem.tif"), "--units", units])
+            assert rc == 0, said
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
