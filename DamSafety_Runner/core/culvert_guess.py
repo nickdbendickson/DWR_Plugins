@@ -553,6 +553,17 @@ def _ok_text(v):
     return "" if t.lower() in ("", "unknown", "none", "null", "nan") else t
 
 
+def sarp_surveyed(p):
+    """Whether a SARP row (lower-case keys) is a field-surveyed crossing. Only an explicit yes
+    counts: with a "surveyed" field, its value must be "yes" (blank, "unknown", "not surveyed",
+    "likely", "not likely" are not); a layer without that field (the public API's surveyed small
+    barriers) counts a row surveyed only when it has a survey year (yearsurveyed > 0)."""
+    if "surveyed" in p:
+        return _nt._txt(p.get("surveyed")).strip().lower() in ("yes", "y", "true", "1")
+    yr = _nt._num(p.get("yearsurveyed"))
+    return yr is not None and yr > 0
+
+
 def crossing_record(props, xy):
     """A SARP (sarpid) or USGS (stream_crossing_id) crossing point: {"x", "y", "kind":
     "crossing", "source" "SARP" | "USGS", "id", "crossing_type" (crossing_class), "type_text",
@@ -564,7 +575,7 @@ def crossing_record(props, xy):
     ttext = next((_nt._txt(p.get(k)) for k in CROSSING_FIELDS if _nt._txt(p.get(k))), "")
     ctype = crossing_class(ttext)
     if "sarpid" in p:
-        surveyed = _nt._txt(p.get("surveyed")).lower() not in ("not likely", "no", "false")
+        surveyed = sarp_surveyed(p)
         rec.update(source="SARP", id=_nt._txt(p.get("sarpid")), surveyed=surveyed,
                    rank=0 if surveyed else 2, road=_ok_text(p.get("road")),
                    stream=_ok_text(p.get("river") or p.get("stream")))

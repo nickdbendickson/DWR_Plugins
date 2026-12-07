@@ -15,7 +15,7 @@ FT = 0.3048
 def _sarp(sid, x, y, ctype="Culvert", surveyed=None, removed="no", **kw):
     from nd_breach_runner.core import culvert_guess as cg
     p = {"SARPID": sid, "CrossingType": ctype, "Removed": removed, "River": "Maple River",
-         "Road": "Cass 10", "Condition": "Poor", "Constriction": "Severe"}
+         "Road": "Cass 10", "Condition": "Poor", "Constriction": "Severe", "YearSurveyed": 2019}
     if surveyed is not None:
         p["Surveyed"] = surveyed
     p.update(kw)
@@ -44,6 +44,21 @@ def crossing_records_read_sarp_and_usgs_types_ranks_no_size():
     assert s["condition"] == "Poor" and s["road"] == "Cass 10"
     u = _sarp("cr2", 0.0, 0.0, "Assumed culvert", surveyed="not likely")
     assert u["rank"] == 2 and u["surveyed"] is False and u["crossing_type"] == "culvert"
+    # only an explicit yes is surveyed (Nick's review 12-07): blank / unknown / not surveyed /
+    # likely rank as unsurveyed; without a surveyed field, a survey year is needed
+    for v in ("", "unknown", "not surveyed", "likely", "Not Likely", "no"):
+        r = _sarp("x", 0, 0, surveyed=v)
+        assert r["surveyed"] is False and r["rank"] == 2, (v, r)
+    assert _sarp("x", 0, 0, surveyed="Yes")["rank"] == 0
+    assert _sarp("x", 0, 0, YearSurveyed=0)["surveyed"] is False
+    assert _sarp("x", 0, 0, YearSurveyed="")["surveyed"] is False
+    # a blank-surveyed bridge no longer outranks a USGS NBI-typed culvert at the same place
+    from nd_breach_runner.core import culvert_guess as cg0
+    blank = _sarp("smB", 5.0, 0.0, "Bridge", surveyed="")
+    nbi = _usgs("C7", 0.0, 0.0, "culvert")
+    g0 = cg0.guess_crossings([[(0.0, -100.0), (0.0, 100.0)]], _path())
+    r0, _ = cg0.apply_crossings(g0, [blank, nbi], _path(), 75.0)
+    assert r0[0]["crossing_type"] == "culvert" and r0[0]["crossing_source"].startswith("USGS C7")
     assert _sarp("sm3", 0, 0, "Bridge")["crossing_type"] == "bridge"
     assert _sarp("sm4", 0, 0, "Ford / low water crossing")["crossing_type"] == "ford"
     assert _sarp("sm5", 0, 0, "Natural ford")["crossing_type"] == "ford"
