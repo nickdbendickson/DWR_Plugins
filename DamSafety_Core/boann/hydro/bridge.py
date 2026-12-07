@@ -204,17 +204,24 @@ def road_crest(b, grid, z):
     return top
 
 
+def _valid_faces(b, grid):
+    v = grid.valid.ravel()
+    return [f for f in bridge_faces(b, grid) if v[f[2]] and v[f[3]]]
+
+
 class Placed:
     """A bridge on the grid: its faces and the levels they use."""
 
-    def __init__(self, b, grid, z):
+    def __init__(self, b, grid, z, fine=None):
+        """fine: (grid, z) of the deck's own DEM when `grid` is a coarser solver grid (NIT): the
+        road crest and the opening are read there, the faces are `grid`'s."""
         self.b = b
-        self.faces = [f for f in bridge_faces(b, grid)
-                      if grid.valid.ravel()[f[2]] and grid.valid.ravel()[f[3]]]
+        self.faces = _valid_faces(b, grid)
         if not self.faces:
             raise BridgeError("bridge {}: its deck line crosses no face between two valid "
                               "cells".format(b.name))
-        self.deck_top = b.deck_top if b.deck_top is not None else road_crest(b, grid, z)
+        fgrid, fz = fine if fine is not None else (grid, z)
+        self.deck_top = b.deck_top if b.deck_top is not None else road_crest(b, fgrid, fz)
         self.low_chord = b.low_chord if b.low_chord is not None else \
             self.deck_top - b.deck_depth
         if self.low_chord > self.deck_top:
@@ -224,7 +231,8 @@ class Placed:
         # past the banks counts only where there are cells), at most the line's length
         (x1, y1), (x2, y2) = b.p1, b.p2
         ux, uy = abs(x2 - x1) / b.length, abs(y2 - y1) / b.length
-        self.opening = min(b.length, len(self.faces) * grid.dx / (ux + uy))
+        nfine = len(self.faces) if fine is None else len(_valid_faces(b, fgrid))
+        self.opening = min(b.length, nfine * fgrid.dx / (ux + uy))
         self.beta = b.piers * b.pier_width / self.opening
         if self.beta >= 1.0:
             raise BridgeError("bridge {}: the piers ({} x {:g} m) fill the whole {:.1f} m "
@@ -249,10 +257,11 @@ class Settings:
         return cls(r)
 
 
-def load(path, grid, z, par):
-    """(settings, [Placed]) for the deck's bridge file. Two bridges may not share a face."""
+def load(path, grid, z, par, fine=None):
+    """(settings, [Placed]) for the deck's bridge file. Two bridges may not share a face. fine:
+    (grid, z) of the deck's own DEM when grid is a coarser solver grid (Placed)."""
     settings = Settings.from_par(par)
-    placed = [Placed(b, grid, z) for b in read_bridges(path)]
+    placed = [Placed(b, grid, z, fine) for b in read_bridges(path)]
     seen = {}
     for pb in placed:
         for ax, f, _, _ in pb.faces:
