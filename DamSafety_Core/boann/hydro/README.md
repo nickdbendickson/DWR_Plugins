@@ -33,6 +33,7 @@ On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
 | `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT and FV1 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
+| `case_template.py` | `boann init`: a commented starting TOML case with the recommended settings (everyday = ACC on 4 m cells, final = FV1 on 4 m cells for a result you sign, screen = ACC on 10 m cells). |
 | `tomldeck.py` | The TOML case file: tables `[domain]`, `[time]`, `[sources]`, `[output]`, `[solver]` (see its docstring), translated to a `.par` deck and run as one. |
 | `bc9.py` | The boundary loader (edges, points, series, gauges, breach notch), written fresh from the Boann 9 spec. |
 | `cases.py` | Synthetic valley decks for the tests and the speed test. |
@@ -55,6 +56,7 @@ python3 boann.py run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend aut
                               [--profile]
 python3 boann.py run CASE.toml [--solver ...] [--backend ...]   # a TOML case (Boann 10.1.0)
 python3 boann.py convert CASE.toml [-o DECK.par]                # the .par a TOML case runs as
+python3 boann.py init [CASE.toml] [--preset everyday|final|screen]   # a commented starting case (Boann 10.13.0)
 python3 boann.py check        # the device a run would use here
 python3 boann.py solvers      # the solvers and the Runner engine words that pick each
 python3 boann.py version      # Boann's version (version.py) and each solver's
@@ -397,7 +399,7 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   `n_bface` / `bbase` were the never-read `src_cfl` / `advect` words.
 - **Not yet.** FV2, DG2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
 
-## Breaklines (`breaklinefile`; ACC and FV1, Boann 10.13.0)
+## Breaklines (`breaklinefile`; ACC and FV1, Boann 10.14.0)
 
 A model cell holds the mean ground under it, so a road, rail, levee or dam crest narrower than a
 cell is averaged away and a flood sheets across a fill the real ground holds it behind (the
