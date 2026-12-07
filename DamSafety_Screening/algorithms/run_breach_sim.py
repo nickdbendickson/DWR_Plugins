@@ -511,7 +511,7 @@ class RunBreachSim(UnitAlgorithm):
                                      "bed calibration)", behavior=FILE_FOLDER,
                                      optional=True))
         P(QgsProcessingParameterNumber("CELL", "Model cell size (m), 0 = automatic by reservoir size",
-                                       NUM_DOUBLE, 20.0, minValue=0.0))
+                                       NUM_DOUBLE, 10.0, minValue=0.0))
         P(QgsProcessingParameterNumber("SIMH", "Simulated time (h), 0 = automatic",
                                        NUM_DOUBLE, 12.0, minValue=0.0))
         P(QgsProcessingParameterNumber("SIMMAX", "Longest allowed simulated time (h)",

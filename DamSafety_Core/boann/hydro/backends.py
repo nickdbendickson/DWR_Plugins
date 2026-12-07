@@ -91,7 +91,7 @@ class Params(ctypes.Structure):
     # deck without one. "n_bface" / "bbase" (Boann 10.11.0; were the old ACC engine's src_cfl /
     # advect switches, never read by this family): FV1's bridge faces and the offset of their
     # block in ser_q (bridge.kernel_pack); FV2 / DG2 declare them to keep the layout, 0.
-    # "n_zface" / "zbase" (Boann 10.13.0): FV1's breakline crest faces and their block's
+    # "n_zface" / "zbase" (Boann 10.14.0): FV1's breakline crest faces and their block's
     # offset in ser_q (breakline.kernel_pack); 0 in FV2 / DG2 and in a deck without one.
 
 
