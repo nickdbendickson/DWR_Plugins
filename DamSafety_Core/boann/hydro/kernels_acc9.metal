@@ -249,14 +249,17 @@ inline real a9_face(real etaL, real etaR, real zL, real zR, real q, real qa, rea
 //   - pier drag below the low chord, a form loss Cd beta' q|q| / (2 h dx) in the implicit
 //     friction (beta': the piers' share of the width, times the share of the depth below the
 //     chord);
-//   - rules 2 only: once the higher level passes the low chord, a cap on discharge running from
-//     the higher level to the lower one: flow through the opening under the deck less the piers
-//     (the smaller of free sluice and submerged orifice flow), plus weir flow over the deck top
-//     (drowned past the modular limit M). The cap never raises a discharge or turns one round.
+//   - rules 2 only: once the upstream energy level (level + approach velocity head) passes the
+//     low chord, a cap on discharge running from the higher level to the lower one: flow through
+//     the opening under the deck less the piers (free sluice, or submerged orifice once the
+//     tailwater is above the low chord), plus weir flow over the deck top (drowned past the
+//     modular limit M), all driven by the energy level (11.0.0). The cap never raises a
+//     discharge or turns one round.
 // Block of A9_BBLK reals per bridge face at ser_ab[p.bbase], sorted by key = 2 f + axis stored
 // as hi, lo (base 4096): low chord, deck top, beta, pier Cd, Cd free, Cd submerged, weir C, M,
 // rules, bridge index.
 #define A9_BBLK 12u
+#define A9_BSWITCH RL(0.05)   // bridge.SWITCH_BAND
 
 #define A9_NOFACE 0xFFFFFFFFu
 
@@ -309,14 +312,25 @@ inline real a9_bridge(device const real* ser_ab, uint eo, real etaL, real etaR, 
     if (e[10] > RL(1.5) && etaL != etaR) {
         const real eu = a9_max(etaL, etaR), ed = a9_min(etaL, etaR);
         const real sg = etaL > etaR ? RL(1.0) : RL(-1.0);
-        if (eu > zlow && qn * sg > RL(0.0)) {
+        // upstream energy level: + the approach velocity head (the face's discharge over the
+        // upstream depth, toward the bridge only, at most critical: h / 2)
+        const real hu = eu - (etaL > etaR ? zL : zR), qa = q * sg;
+        real E = eu;
+        if (qa > RL(0.0) && hu > p.h_dry) {
+            E = eu + a9_min(qa * qa / (RL(2.0) * p.g * hu * hu), RL(0.5) * hu);
+        }
+        if (E > zlow && qn * sg > RL(0.0)) {
             const real Z = a9_max(zlow - zf, RL(0.0));
             const real a = Z * (RL(1.0) - beta);
-            const real qf = e[6] * a * sqrt(RL(2.0) * p.g * a9_max(eu - zf - RL(0.5) * Z, RL(0.0)));
-            const real qs = e[7] * a * sqrt(RL(2.0) * p.g * (eu - ed));
-            real cap = a9_min(qf, qs);
-            if (eu > ztop) {
-                const real H = eu - ztop, Hd = ed - ztop, M = e[9];
+            const real qf = e[6] * a * sqrt(RL(2.0) * p.g * a9_max(E - zf - RL(0.5) * Z, RL(0.0)));
+            const real qs = e[7] * a * sqrt(RL(2.0) * p.g * (E - ed));
+            // outlet free: sluice; tailwater above the low chord: orifice (straight blend over
+            // the first A9_BSWITCH of the opening height)
+            const real wb = Z > RL(0.0) ? a9_min(a9_max((ed - zlow) / (A9_BSWITCH * Z), RL(0.0)),
+                                                  RL(1.0)) : RL(1.0);
+            real cap = qf + wb * (qs - qf);
+            if (E > ztop) {
+                const real H = E - ztop, Hd = ed - ztop, M = e[9];
                 real w = e[8] * H * sqrt(H);
                 if (Hd > M * H) {
                     const real s = Hd / H;
