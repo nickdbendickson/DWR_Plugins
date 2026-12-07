@@ -100,7 +100,7 @@ def wizard_builds_the_tool_parameters():
     assert p["DAM_ID"] == "ND00123" and p["HEIGHT_FT"] == 25.0 and p["STORAGE_ACFT"] == 500.0
     assert p["DAM_POINT"] == "350000.000,5230000.000 [EPSG:26914]"
     assert p["DEM"] == "dem_1" and p["DEM_Z"] == wl.Z_IDS.index("meters")
-    assert p["METHOD"] == 0 and p["SCENARIO"] == 0 and p["TIER"] == 0 and p["CELL"] == 10.0
+    assert p["METHOD"] == 0 and p["SCENARIO"] == 0 and p["TIER"] == 0 and p["CELL"] == 4.0
     assert p["MANNING"] == 0.05 and p["DAMS_FOLDER"] == "/tmp/dams"
     assert p["FLOOD_ENGINE"] == 1
     assert wl.build_rundam_params(valid_answers(engine=0))["FLOOD_ENGINE"] == 0
@@ -301,13 +301,13 @@ def wizard_estimate_cache_reuses_plan_and_rate():
     a = valid_answers()
     assert c.lines(a) is None and not c.has_plan(a)
     first = c.compute(a)
-    assert calls == {"plan": 1, "rate": 1} and any("400,000 cells at 10 m" in ln for ln in first)
+    assert calls == {"plan": 1, "rate": 1} and any("400,000 cells at 4 m" in ln for ln in first)
     assert c.lines(a) == first
     # only the cell size or the tier changed: rescaled, nothing recomputed
     a2 = valid_answers(cell_m=20.0)
     assert c.has_plan(a2)
     l2 = c.lines(a2)
-    assert l2 is not None and any("100,000 cells at 20 m" in ln for ln in l2)
+    assert l2 is not None and any("16,000 cells at 20 m" in ln for ln in l2)
     assert c.compute(a2) == l2 and calls == {"plan": 1, "rate": 1}
     a3 = valid_answers(tier="lisflood+anuga", manning_n=0.08, dams_folder="/elsewhere")
     assert c.has_plan(a3) and any("ANUGA adds" in ln for ln in c.lines(a3))

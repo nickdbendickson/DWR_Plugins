@@ -334,7 +334,7 @@ def run_headless(prj, plan_file, d, timeout=None, runner=_popen_run, check=None,
         raise WindowsRunError("RasUnsteady.exe could not be started: {}".format(e))
     log("RasUnsteady.exe {} x{}: exit {}".format(os.path.basename(tmp), num, rc2))
     # Promote the .tmp.hdf to the canonical results name ONLY when RasUnsteady succeeded and the
-    # tmp positively verifies; otherwise move the partial aside to <name>.p##.partial.hdf (3.136.1:
+    # tmp positively verifies; otherwise move the partial aside to <name>.p##.partial.hdf (3.137.1:
     # it was deleted, which threw away 39 simulated hours of a 48 h Absaraka run whose Ras.exe
     # died; the hours it holds can still be read) so a failed/partial run never leaves a
     # file at <name>.p##.hdf for the resume path to pick up as finished. A stale pre-existing
