@@ -1,4 +1,4 @@
-"""`boann init`: write a commented starting TOML case (Boann 10.12.0).
+"""`boann init`: write a commented starting TOML case (Boann 10.13.0).
 
 Three presets carry the project's recommended settings (2026-12-07 Boann settings review):
 

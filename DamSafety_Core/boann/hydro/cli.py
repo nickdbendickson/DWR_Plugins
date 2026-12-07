@@ -401,7 +401,7 @@ def main(argv=None):
             print("OpenCL device {}: {} ({}, {}, {:.1f} GB, {} compute units{})".format(
                 i, d[2], d[0], d[3], d[5] / 2.0 ** 30, d[6], ", GPU" if d[4] else ""))
         return 0 if ok else 1
-    if args.cmd == "init":                          # 10.12.0
+    if args.cmd == "init":                          # 10.13.0
         from . import case_template
         try:
             case_template.write(args.toml, args.preset, force=args.force)
