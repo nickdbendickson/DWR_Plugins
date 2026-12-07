@@ -98,7 +98,7 @@ FIRST_TRY_LABELS = {"grid_m": "Grid size (m)", "simh": "Simulated time (h)",
                     "grid_refine": "Finer grid automatically when the flood over-spreads"}
 # The Runner window's starting values (DamSafety_Runner/popup_logic.DEFAULT_SETTINGS): what to
 # set back when the window cannot say what it held before
-RUNNER_STARTS = {"grid_m": 10.0, "simh": 12.0, "simmax": 96.0, "grid_refine": True}
+RUNNER_STARTS = {"grid_m": 4.0, "simh": 12.0, "simmax": 96.0, "grid_refine": True}
 
 
 def _say(value):

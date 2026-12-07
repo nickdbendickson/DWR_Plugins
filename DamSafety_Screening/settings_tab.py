@@ -52,7 +52,7 @@ class SettingsTabMixin(object):
         self.grid_m.setDecimals(1)
         self.grid_m.setSingleStep(1.0)
         self.grid_m.setToolTip("Step 7: the flood grid. 0 = chosen from the reservoir size. "
-                               "It can be coarser than the DEM. The starting value is 20 m.")
+                               "It can be coarser than the DEM. The starting value is 10 m (Boann, fast).")
         self.simh = QDoubleSpinBox()
         self.simh.setRange(0.0, 240.0)
         self.simh.setDecimals(1)

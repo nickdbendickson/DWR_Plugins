@@ -258,6 +258,9 @@ MODEL_KEYS = {
     # run the dam again with Boann FV1 on steep_fv1_cell_m cells (4 m; the run's own cell when
     # that is coarser) and keep that run as the record. Off by default.
     "steep_fv1": ("steep_fv1", ("bool",)),
+    # 3.136.0: the "Final run (EAP)" preset (workflow.apply_final_run): Boann FV1 on 4 m cells,
+    # or the model cell when finer; overrides lisflood_exe. Off by default.
+    "final_run": ("final_run", ("bool",)),
     "steep_fv1_cell_m": ("steep_fv1_cell_m", ("num", 0.5, None)),
     # 3.26.0: LISFLOOD-FP sub-grid river channels (core/sgc.py; ACC only, off by default)
     "lisflood_sgc": ("lisflood_sgc", ("bool",)),
@@ -566,7 +569,7 @@ TEMPLATE = {
                  "4, and so does a config that leaves this out. sim_max_hr: longest simulated "
                  "time (hr) while the flood is still spreading; the dialog starts at 96, and so "
                  "does a config that leaves this out. 0 or null keeps the built-in 336 h cap.",
-        "tier": "lisflood", "cell_size_m": 10.0, "arrival_depth_ft": 0.1,
+        "tier": "lisflood", "cell_size_m": workflow.DEFAULT_CELL_M, "arrival_depth_ft": 0.1,
         "edge_tolerance_ft": 1.0, "outflow_extend_pct": workflow.OUTFLOW_WARN_PCT,
         "initial_length_mi": 4.0, "half_width_mi": 1.0,
         "expand_step_mi": 3.0, "max_extent_mi": 20.0, "qa_maps": "inflow+depth",
@@ -1128,7 +1131,7 @@ def _open_gdal(cfg, d, path, dam_pt, cache):
     target, res = None, None
     if unit and not gdal_io.same_crs(wkt, work_text):
         target = gdal_io.epsg_of(wkt) or wkt
-        res = cfg.get("model", "cell_size_m", 10.0) / unit
+        res = cfg.get("model", "cell_size_m", workflow.DEFAULT_CELL_M) / unit
     writer = gdal_io.GeoTiffWriter(work_text, target, res)
     frame = Frame(dem_srs, work_srs, osr, gdal_io.epsg_of(wkt))
     s = Setup(terrain, writer, frame, work_text, bounds)
@@ -1188,7 +1191,7 @@ def find_models(cfg, opts, need_lisflood=True, need_anuga=None):
     if raw and lfmod.is_auto_word(raw):         # 3.44.0: "auto" / "recommended"
         # 3.91.0: on a model cell of 3 m or finer auto runs Boann sub-grid local inertial
         resolved, _why = lfmod.choose_auto(nd_data.detect_lisflood(),
-                                           cfg.get("model", "cell_size_m", 10.0))
+                                           cfg.get("model", "cell_size_m", workflow.DEFAULT_CELL_M))
         print(_why, file=sys.stderr)
         if not resolved:
             raise CliError(_why)
@@ -1216,6 +1219,7 @@ def find_models(cfg, opts, need_lisflood=True, need_anuga=None):
 
 def build_settings(cfg, opts, need_models=True):
     st = workflow.RunSettings()
+    st.cell_size_m = workflow.DEFAULT_CELL_M     # 3.136.0: a config without cell_size_m: 4 m
     for key, (attr, _spec) in MODEL_KEYS.items():
         if key in cfg.section("model"):
             v = cfg.get("model", key)
@@ -1270,6 +1274,9 @@ def build_settings(cfg, opts, need_models=True):
             raise CliError(d["reason"] + " Nothing was run. Use model.tier 'lisflood' or set "
                            "up HEC-RAS (docs/HEC-RAS_2D_engine_plan.md).")
     st.planning_cell_m = max(30.0, st.cell_size_m)
+    if getattr(st, "final_run", False):                    # 3.136.0
+        workflow.apply_final_run(st)
+        say("Final run (EAP): Boann FV1 on {:g} m cells".format(st.cell_size_m))
     st.overrides = breach_overrides(cfg)
     st.breach_method = cfg.get("breach", "method", st.breach_method)
     st.user_hydrograph = cfg.get_path("breach", "user_csv") or None
