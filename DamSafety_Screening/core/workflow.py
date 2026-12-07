@@ -177,7 +177,8 @@ DEFAULT_SETTINGS = {
     "building_raise_ft": 10.0, "building_n": 0.15,
     "incremental": False,
     # step 2 writes the DEM; the flood grid is its own size (0 = automatic)
-    "dem_cell": 10.0, "grid_m": 20.0, "simh": 12.0, "simmax": 96.0,
+    # 0.78.0: the flood grid starts at 10 m (was 20 m), Boann ACC (PierreD 2026-12-07)
+    "dem_cell": 10.0, "grid_m": 10.0, "simh": 12.0, "simmax": 96.0,
     "ref_folder": "",         # tool 11: reference rasters (per-dam sub-folders / files by dam ID)
     "ref_units": 0,           # tool 11: 0 US (ft, ft/s, h), 1 metric
     "old_inventory": "",      # tool 13: the previous tool-1 layer / DWR export

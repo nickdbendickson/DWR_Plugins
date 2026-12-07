@@ -248,7 +248,16 @@ class NDBreachRunnerDialog(QDialog):
         self.engine_note.setStyleSheet("color: {};".format(TOKENS["muted"]))
         grid.addWidget(QLabel("Engine:"), 3, 0)
         grid.addWidget(self.engine_combo, 3, 1, 1, 3)
-        grid.addWidget(self.engine_note, 4, 1, 1, 3)
+        # 3.136.0: the "Final run (EAP)" preset: Boann FV1 on 4 m cells for a result you sign
+        self.final_run = QCheckBox("Final run (EAP): Boann shock-capturing FV1 on 4 m cells")
+        self.final_run.setToolTip(pl.FINAL_RUN_TIP)
+        self.final_run.toggled.connect(self._changed)
+        _eng_box = QWidget()
+        _eng_lay = QVBoxLayout(_eng_box)
+        _eng_lay.setContentsMargins(0, 0, 0, 0)
+        _eng_lay.addWidget(self.engine_note)
+        _eng_lay.addWidget(self.final_run)
+        grid.addWidget(_eng_box, 4, 1, 1, 3)
         self.scenario_combo = QComboBox()
         self.scenario_combo.addItem("Sunny day (no inflow)")
         self.scenario_combo.addItem("Flood, with the breach")
@@ -298,7 +307,7 @@ class NDBreachRunnerDialog(QDialog):
         self.grid_m.setRange(0.5, 500.0)
         self.grid_m.setDecimals(1)
         self.grid_m.setSingleStep(1.0)
-        self.grid_m.setToolTip("The flood grid. 10 m is the starting value. On flat plains use 10 m, or 5 m (finer, slower) when you can afford the run time; avoid coarser than 10 m (DWR-2801 vs DSS-WISE CSI at >=0.5 ft: 0.36 at 20 m, 0.43 at 10 m, 0.57 at 5 m). Coarser is faster; finer than the DEM does not add terrain that was never surveyed.")
+        self.grid_m.setToolTip("The flood grid. 4 m is the starting value (Boann, fast on 4 m cells is the everyday run); 10 m is quicker for a first look on a big domain; avoid coarser than 10 m (DWR-2801 vs DSS-WISE CSI at >=0.5 ft: 0.36 at 20 m, 0.43 at 10 m, 0.57 at 5 m). Coarser is faster; finer than the DEM does not add terrain that was never surveyed.")
         self.simh = QDoubleSpinBox()
         self.simh.setRange(0.0, 240.0)
         self.simh.setDecimals(1)
@@ -924,6 +933,8 @@ class NDBreachRunnerDialog(QDialog):
         dpc = self.dpc_combo.currentData() if hasattr(self, "dpc_combo") else None
         if dpc and dpc != pl.DAM_POINT_CHECK_DEFAULT:    # the default leaves it as before
             out["dam_point_check"] = dpc
+        if hasattr(self, "final_run") and self.final_run.isChecked():   # 3.136.0; off as before
+            out["final_run"] = True
         return out
 
     def _apply(self, s):
@@ -969,6 +980,8 @@ class NDBreachRunnerDialog(QDialog):
             self.pool_edit.setText("" if pool in (None, "") else str(pool))
             self._sync_scenario()
         self._show_engine()
+        if hasattr(self, "final_run"):
+            self.final_run.setChecked(bool(s.get("final_run", False)))
         self.crest_burn.setChecked(bool(s.get("crest_burn", True)))
         self.grid_refine.setChecked(bool(s.get("grid_refine", True)))
         dpc = pl.dam_point_check_choice(s.get("dam_point_check"))
