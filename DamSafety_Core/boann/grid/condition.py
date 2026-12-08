@@ -80,7 +80,7 @@ def _gdal():
 def _linear(g, ogr):
     """`g` in types GDAL's rasterizer burns: it leaves out curves (CurvePolygon, MultiSurface,
     CircularString, ...; an Esri town limit with true arcs keeps them in a GeoPackage) and
-    triangles, TINs and polyhedral surfaces, without an error (Boann 13.4.0)."""
+    triangles, TINs and polyhedral surfaces, without an error (Boann 13.5.0)."""
     if g.HasCurveGeometry():
         g = g.GetLinearGeometry()
     t = ogr.GT_Flatten(g.GetGeometryType())
@@ -104,7 +104,7 @@ def keepout_mask(shape, geotransform, wkt, layers, buffer_m=DEFAULT_BUFFER_M):
     CRS's area; a GeoPackage layer that GDAL 3.8 or earlier saved with no CRS, which reads back as
     "Undefined geographic SRS") or used (a ring not closed), one with a CRS on a grid with none, or
     one that cannot be burned raises RuntimeError naming it. Both GDAL modes do the same (Boann
-    13.4.0: in the default mode GDAL printed an error and the feature was left out, or, for a
+    13.5.0: in the default mode GDAL printed an error and the feature was left out, or, for a
     layer in a CRS GDAL could not move onto the grid's, burned where it was)."""
     gdal, ogr, osr = _gdal()
     ny, nx = shape
@@ -248,7 +248,7 @@ def _read_raster(path):
 def _write_geotiff(path, a, gt, wkt, nodata=-9999.0):
     """Write `a` (NaN = NoData) as a Float32 GeoTIFF; RuntimeError "creating <path> failed: ..."
     or "writing <path> failed: ..." in both GDAL modes when it cannot be (a full disk included:
-    the file is read back, as GDAL 3.8 can lose the error). Boann 13.4.0. Returns `path`, which
+    the file is read back, as GDAL 3.8 can lose the error). Boann 13.5.0. Returns `path`, which
     may be path-like."""
     from . import gdalsafe as GS
     gdal, _ogr, _osr = _gdal()

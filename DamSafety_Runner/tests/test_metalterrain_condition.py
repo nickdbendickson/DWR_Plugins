@@ -214,7 +214,7 @@ def condition_file_keeps_carves_out_of_house_lots():
 
 @test
 def condition_file_leaves_no_earlier_record_when_its_write_fails():
-    """A conditioned DEM whose write fails (a full disk, Boann 13.4.0) raises, and the <out>.json
+    """A conditioned DEM whose write fails (a full disk, Boann 13.5.0) raises, and the <out>.json
     and <out>.deltalog.md of an earlier run are gone: they described the file being replaced."""
     _need_cpu_build()
     _need_gdal()

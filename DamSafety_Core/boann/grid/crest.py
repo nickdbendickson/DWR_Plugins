@@ -136,7 +136,7 @@ def _gdal():
     # never gdal.UseExceptions(): it switches GDAL for the whole process, and in QGIS that is
     # QGIS and every plugin (this package loads there with the Runner, core/metalterrain). Opens,
     # bands and closes go through gdalsafe.py and the other GDAL / OSR calls that can fail through
-    # GS.call, which raise RuntimeError naming the file in both modes (Boann 13.4.0)
+    # GS.call, which raise RuntimeError naming the file in both modes (Boann 13.5.0)
     from osgeo import gdal, osr
     return gdal, osr
 

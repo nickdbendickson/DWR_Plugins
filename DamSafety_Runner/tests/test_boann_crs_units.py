@@ -16,17 +16,17 @@ or in degrees used to run and give a wrong flood whose GeoTIFFs said metres.
 - boann_run_stops_on_feet_or_degrees: `boann run` stops with a message that names the system and
   the remedy, before any result file is written, for a crs key and for a .prj beside the DEM;
   a metre system and a case with no crs run as before.
-- boann_run_checks_the_coordinate_system_before_the_declaration (13.4.0): the coordinate system
+- boann_run_checks_the_coordinate_system_before_the_declaration (13.5.0): the coordinate system
   is checked before the deck's z_units / xy_units, so a .prj in feet gets its own route.
-- boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet (13.4.0): when the deck
+- boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet (13.5.0): when the deck
   also declares feet, the stop says whether its route converts the heights (a vertical system in
   feet kept on NAVD88 / NGVD29) or they are to be multiplied once (a vertical system in metres,
   none, -novshift, a local or ArcInfo system), and a crs key's system is named for gdalwarp
   (a code with no vertical datum gets a target with none) and the key changed after.
-- boann_crs_compound_epsg_codes (13.4.0): a compound EPSG code is judged by its parts
+- boann_crs_compound_epsg_codes (13.5.0): a compound EPSG code is judged by its parts
   (crs_units.COMPOUND: EPSG:8707, ND North ft + NAVD88 ft, stops on its horizontal part; one in
   metres runs), and the table agrees with GDAL's registry where GDAL has the code.
-- boann_crs_stop_routes_convert_declared_feet_heights_once (13.4.0, GDAL 3.8 or later):
+- boann_crs_stop_routes_convert_declared_feet_heights_once (13.5.0, GDAL 3.8 or later):
   following the stops for a deck in feet on EPSG:4269+5703, EPSG:2265+5703 and
   EPSG:26914+6360, with a crs key naming an ArcInfo .prj in State Plane feet, and with a crs key
   of EPSG:8707 (running the gdalwarp command the stop gives), ends with the grid where it
@@ -254,7 +254,7 @@ def boann_run_stops_on_feet_or_degrees():
                "EPSG:2265")
         _stops(valley_deck(os.path.join(tmp, "deg"), sim_s=600.0, extra=["crs 4326"]),
                "EPSG:4326", "degrees")
-        # a compound code (13.4.0): ND North ft + NAVD88 ft ran before, read as metres
+        # a compound code (13.5.0): ND North ft + NAVD88 ft ran before, read as metres
         _stops(valley_deck(os.path.join(tmp, "cmp"), sim_s=600.0, extra=["crs EPSG:8707"]),
                "EPSG:8707, whose horizontal part is EPSG:2265", "does not measure in metres")
         p = valley_deck(os.path.join(tmp, "prj"), sim_s=600.0)
@@ -275,7 +275,7 @@ def boann_run_stops_on_feet_or_degrees():
 
 @test
 def boann_run_checks_the_coordinate_system_before_the_declaration():
-    """Boann 13.4.0 on 13.3.1: a deck that declares feet, on a case whose .prj is in feet, stops
+    """Boann 13.5.0 on 13.4.1: a deck that declares feet, on a case whose .prj is in feet, stops
     on the coordinate system's message with the route for that system (a local or ArcInfo system
     cannot take a gdalwarp -s_srs route), and with no "units not declared" warning before it.
     Once that route has converted the heights, the declaration's stop says only the declaration
@@ -334,7 +334,7 @@ ND_FT_HEIGHT_M = ('COMPD_CS["NAD83 / North Dakota North (ft) + NAVD88 height",' 
 
 @test
 def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
-    """Boann 13.4.0 review: a deck in feet on a .prj in degrees or feet whose heights are in
+    """Boann 13.5.0 review: a deck in feet on a .prj in degrees or feet whose heights are in
     metres (EPSG:4269+5703, 2265+5703) took the stop's reprojection for the conversion, and ran
     with heights 3.28 times too high. The stop now says what its route does to the heights."""
     from nd_breach_runner.core.metalflood import deckio
@@ -425,7 +425,7 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
 
 @test
 def boann_crs_compound_epsg_codes():
-    """Boann 13.4.0: 12.5.0's lists hold projected, geographic, Mercator and Plate Carree codes,
+    """Boann 13.5.0: 12.5.0's lists hold projected, geographic, Mercator and Plate Carree codes,
     so a crs key with a compound code (EPSG:8707, ND North ft + NAVD88 ft; EPSG:5498, NAD83 +
     NAVD88) passed and ran in feet or degrees. COMPOUND lists the registry's compound codes whose
     horizontal part the lists stop, with their heights' unit and vertical datum."""
@@ -506,7 +506,7 @@ def boann_crs_compound_epsg_codes():
 
 @test
 def boann_crs_stop_routes_convert_declared_feet_heights_once():
-    """Boann 13.4.0 review, with GDAL: a deck declaring feet whose heights are in feet, on a .prj
+    """Boann 13.5.0 review, with GDAL: a deck declaring feet whose heights are in feet, on a .prj
     in degrees or feet across with heights in metres (EPSG:4269+5703, 2265+5703), or in metres
     across with heights in US survey feet (26914+6360). Doing what the stops say (the route's
     gdalwarp, multiplying when the note says so, then the declaration) ends with the heights in

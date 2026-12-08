@@ -344,7 +344,7 @@ def mesh_command(par_path, log=print):
     st = m.stats()
     st.update(notes)
     st["block_map"] = paths
-    bw = list(getattr(d, "breakline_warnings", None) or [])    # breakline.load's (Boann 13.4.0)
+    bw = list(getattr(d, "breakline_warnings", None) or [])    # breakline.load's (Boann 13.5.0)
     if bw:
         st["breakline_warnings"] = bw
     if log:
