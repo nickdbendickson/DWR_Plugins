@@ -101,7 +101,7 @@ separate polygons; every ring is simple) in the case's own coordinates, named in
 member. The NetCDF names its CRS with WKT, built in for WGS 84 / NAD83 geographic and their UTM
 zones, or taken from the `crs` key's WKT or .prj.
 
-## Units and the coordinate system (Boann 12.5.0, the deck's declaration 12.6.0)
+## Units and the coordinate system (Boann 12.5.0, the deck's declaration 12.7.0)
 
 Boann computes in SI and reads every number of a case as SI: the DEM's cell size and heights in
 metres, depths in metres, flows in m3/s (a `.bdy` series in m2/s, per metre of width), Manning's
@@ -118,7 +118,7 @@ and of geographic codes (`crs_units.py`). A case with no `crs` and no `.prj` can
 and runs with the "no coordinate system" warning; a height in feet in a metre system is not
 detected either, so check the DEM's vertical unit yourself.
 
-**The deck's declaration (Boann 12.6.0, the DEM unit contract).** `z_units` and `xy_units` in the
+**The deck's declaration (Boann 12.7.0, the DEM unit contract).** `z_units` and `xy_units` in the
 `.par` (`[domain] z_units` / `xy_units` in a TOML case) say what the DEM's heights and coordinates
 are in. `metres` runs. A feet unit (`feet`, `ft`, `US survey feet` and the like) stops `boann run`
 before the solver starts, with how to convert; any other unit stops too. Left unset, the run warns
@@ -598,7 +598,7 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   flux, no cap). Steady 1 m2/s over a 1 m crest: upstream energy level 1.667 m against the weir's
   1.701 m (1.602 m without the cap; ACC 1.742 m).
 - **Other engines.** FV2, DG2, sub-grid FV and NIT stop with a message on a breakline deck.
-- **Units** (Boann 12.6.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
+- **Units** (Boann 12.7.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
   breaklines. Crest heights (vertex z, `crest_z`, the `breaklinedem`) are metres on the DEM's
   datum, and the coordinates are in the DEM's CRS.
   - **Stops:**

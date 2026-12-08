@@ -1,4 +1,4 @@
-"""Boann breaklines under the DEM unit contract (Boann 12.6.0, breakline.load's unit checks):
+"""Boann breaklines under the DEM unit contract (Boann 12.7.0, breakline.load's unit checks):
 
 breakline heights (vertex z, crest_z, the breaklinedem) are metres on the DEM's datum and the
 coordinates are in the DEM's CRS. A crest face that reads as feet stops: as metres it stands
