@@ -63,7 +63,7 @@ writes that .par so it can be read or kept.
     psi = 110.1                  # ga_psi, mm (or psi_file -> ga_psifile)
     dtheta = 0.3                 # ga_dtheta (or dtheta_file -> ga_dthetafile)
     f0 = 0.0                     # ga_f0, mm infiltrated at the start
-    [mesh]                       # Boann 11.4.0: the quadtree (qtbuild.py); kind = "uniform" is the default
+    [mesh]                       # Boann 12.2.0: the quadtree (qtbuild.py); kind = "uniform" is the default
     kind = "quadtree"            # runs FV1 on the quadtree (solver fvq; name "fv" or none)
     finest = 2.0                 # m: must be the DEM's cell (qt_finest, checked)
     coarsest = 16.0              # m (qt_coarsest; default 8x finest)
