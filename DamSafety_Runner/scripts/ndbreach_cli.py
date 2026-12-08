@@ -266,7 +266,7 @@ MODEL_KEYS = {
     # hour, mm/h or a .rain file, and Boann's losses as a table (method, cn, texture, saturation,
     # runon, recovery_hours, frozen, frozen_cap_mm, frozen_until_hr, snowmelt, swe_mm, words)
     "storm_rain": ("storm_rain", ("path",)),
-    # 3.152.0: Boann breaklines (layers.breaklines): the crest raster (a finer terrain such as
+    # 3.153.0: Boann breaklines (layers.breaklines): the crest raster (a finer terrain such as
     # 1 m lidar; null = the run's DEM), its elevation unit, and the transect width (m, default 8)
     "breakline_dem": ("breakline_dem", ("path",)),
     "breakline_dem_z": ("breakline_dem_z", ("enum", gdal_io.Z_CHOICES)),
@@ -1268,7 +1268,7 @@ def build_settings(cfg, opts, need_models=True):
                 v = [float(x) for x in v]
             if key == "crest_burn_dem":
                 v = v or ""
-            if key == "breakline_dem":                     # 3.152.0: relative to the file
+            if key == "breakline_dem":                     # 3.153.0: relative to the file
                 v = cfg.path_of(v) if v and not str(v).startswith("/vsi") else (v or None)
             if key == "lisflood_rate" and not v:           # audit P2: 0 / null = unknown
                 v = None
@@ -1533,7 +1533,7 @@ def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
         kept = near(feats, "line")
         dropped("refine_lines", feats, kept)
         st.refine_lines = [p for parts, _pr in kept for p in parts if len(p) >= 2]
-    # 3.152.0: Boann breaklines (road / rail / levee lines; crests from model.breakline_dem)
+    # 3.153.0: Boann breaklines (road / rail / levee lines; crests from model.breakline_dem)
     feats = layer("breaklines")
     st.boann_breaklines = []
     if feats is not None:

@@ -50,7 +50,7 @@ from . import flood as floodmod
 from . import impacts as impmod
 from . import structures as structmod
 from . import storm_grid as stormmod         # 3.147.0
-from . import boann_breaklines as blmod      # 3.152.0
+from . import boann_breaklines as blmod      # 3.153.0
 from . import terrain
 from . import grid_default as griddef
 from . import crestburn
@@ -356,9 +356,9 @@ class RunSettings:
         # control, Boann 10.6.0) instead of open cuts; NDBREACH_BOANN_CULVERT_LINKS=0 cuts them
         # as before. Bridges and notches are cut either way; other engines are unaffected.
         self.boann_culvert_links = structmod.boann_links_setting(True)
-        # 3.152.0: opt-in culvert links for Boann FV1 / FV1 on the quadtree too
+        # 3.153.0: opt-in culvert links for Boann FV1 / FV1 on the quadtree too
         self.boann_culvert_links_fv = structmod.boann_links_fv_setting()
-        # 3.152.0: road / rail / levee breaklines for Boann ([(name, (n, 2) xy)] in the model CRS;
+        # 3.153.0: road / rail / levee breaklines for Boann ([(name, (n, 2) xy)] in the model CRS;
         # core/boann_breaklines.py): each line's crest from breakline_dem (a finer terrain, e.g.
         # 1 m lidar; None = the terrain source) across breakline_width_m; empty = none, as before
         self.boann_breaklines = []
@@ -626,16 +626,16 @@ class RunSettings:
             elif k == "boann_culvert_links" and v:
                 continue                 # 3.133.0 default: engine_key / boann_culvert_links say it
             elif k == "boann_culvert_links_fv" and not v:
-                continue                 # 3.152.0: off (the default) - as before
+                continue                 # 3.153.0: off (the default) - as before
             elif k == "boann_breaklines":
                 if not v:
-                    continue             # 3.152.0: none - the report and key stay as before
+                    continue             # 3.153.0: none - the report and key stay as before
                 d[k] = {"lines": len(v), "xy_sum": round(float(sum(
                     float(np.sum(np.asarray(xy, float))) for _n, xy in v)), 0)}
             elif k in ("breakline_dem", "breakline_width_m") and not v:
-                continue                 # 3.152.0: not set
+                continue                 # 3.153.0: not set
             elif k == "breakline_dem_z" and v in ("auto", None, ""):
-                continue                 # 3.152.0: the default
+                continue                 # 3.153.0: the default
             elif k == "breach_in_terrain" and not v:
                 continue                 # off: the report stays as before (the flood is unchanged)
             elif k == "hecras_mesh_seeds" and v in ("grid", None, ""):
@@ -2996,7 +2996,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     _bl_cache = {}
 
     def breaklines_for(dem):
-        """3.152.0: the Boann breaklines of this run ([(name, (m, 3) x y crest_m)] in the model
+        """3.153.0: the Boann breaklines of this run ([(name, (m, 3) x y crest_m)] in the model
         CRS), crest taken once from st.breakline_dem (else the terrain source); None without
         lines or on an engine that does not take them (said once in the warnings)."""
         lines = getattr(st, "boann_breaklines", None) or []
@@ -6796,7 +6796,7 @@ def render_report(r):
             lines += ["", "Cut into the DEM instead (no link could be placed): {}.".format(
                 ", ".join(bl["cut_instead"]))]
         lines += [""]
-    if r.get("boann_breaklines"):                     # 3.152.0
+    if r.get("boann_breaklines"):                     # 3.153.0
         bk = r["boann_breaklines"]
         lines += ["## Breaklines (Boann)", "",
                   "{} line(s), {} crest points: each line's crest is the highest ground across a "

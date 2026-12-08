@@ -582,7 +582,7 @@ GPU_SUBLI_WORDS = ("gpu-nit", "nit", "metal-nit", "gpu-subli", "metal-subli", "s
 # family; ACC on the quadtree is for subcritical floodplain flow (on steep fast fronts its peaks
 # come out lower than the uniform ACC's). 3.145.0: ACC on the quadtree takes the culvert links
 # (takes_culvert_links); FV1 on the quadtree does not get them from the Runner yet (its culverts
-# are cut into the DEM, as for FV1). 3.150.0 (Boann 13.5.0): both take an in-terrain breach (the
+# are cut into the DEM, as for FV1). 3.151.0 (Boann 13.5.0): both take an in-terrain breach (the
 # breach cells kept fine). By name only.
 GPU_FVQ_EXE = os.path.join(BOANN_DIR, "engine_fvq.py")
 GPU_FVQ_WORDS = ("gpu-fvq", "metal-fvq", "fvq", "fv1q", "quadtree", "shock quadtree",
@@ -746,7 +746,7 @@ def is_gpu_quadtree(exe):
 def takes_culvert_links(exe, fv=False):
     """3.145.0: the engines the Runner hands its culverts as Boann culvert links (the rest get
     them cut into the DEM): Boann ACC (3.133.0) and ACC on a quadtree (Boann 12.4.0). fv
-    (3.152.0, opt-in NDBREACH_BOANN_CULVERT_LINKS=all): also Boann FV1 (Boann 10.7.0) and FV1 on
+    (3.153.0, opt-in NDBREACH_BOANN_CULVERT_LINKS=all): also Boann FV1 (Boann 10.7.0) and FV1 on
     the quadtree (Boann 12.4.0)."""
     return is_gpu(exe) or is_gpu_accq(exe) or (bool(fv) and (is_gpu_fv(exe) or is_gpu_fvq(exe)))
 
@@ -1016,7 +1016,7 @@ class LisfloodSettings:
         self.culverts = list(culverts or [])
         # 3.147.0: a storm on the model grid with Boann's losses (core/storm_grid.py), or None
         self.storm = storm
-        # 3.152.0: Boann breaklines [(name, (m, 3) x y crest_m)] in the work CRS
+        # 3.153.0: Boann breaklines [(name, (m, 3) x y crest_m)] in the work CRS
         # (core/boann_breaklines.py), written to <name>.breakline for the engines that take them
         self.breaklines = list(breaklines or [])
         # v3.11.0: domain edges written as closed walls ("N", "S", "E", "W") instead of free
@@ -1351,13 +1351,13 @@ def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflo
         lines.append(write_deck(workdir, name, dem, tb))
     cvs = getattr(st, "culverts", None)
     if cvs and takes_culvert_links(getattr(st, "exe", None), fv=True):  # 3.133.0 / 3.145.0 /
-        # 3.152.0: links (the list is filled only when the run gives this engine links)
+        # 3.153.0: links (the list is filled only when the run gives this engine links)
         from .structures import write_boann_culvert_file
         write_boann_culvert_file(os.path.join(workdir, name + ".culvert"), cvs,
                                  dem_real.x0, dem_real.yll)
         lines.append("culvertfile {}.culvert".format(name))
     bls = getattr(st, "breaklines", None)
-    if bls:                                            # 3.152.0: Boann breaklines
+    if bls:                                            # 3.153.0: Boann breaklines
         from . import boann_breaklines as blmod
         if blmod.takes(getattr(st, "exe", None)):
             blmod.write(os.path.join(workdir, name + ".breakline"), bls, dem_real.x0,

@@ -26,7 +26,7 @@ model.storm_losses; run tool STORM_RAIN, STORM_LOSSES, STORM_CN, STORM_TEXTURE):
                     "return_hours": null,          ... through a store of this time constant
                     "words": []}                   any further Boann .par words, as written
 
-Losses run on ACC, FV1, NIT and (Runner 3.151.0, Boann 13.7.0) the quadtree FV1 / ACC, there
+Losses run on ACC, FV1, NIT and (Runner 3.152.0, Boann 13.7.0) the quadtree FV1 / ACC, there
 without runon; a storm with losses on another Boann engine is refused. On NIT
 the deck also gets `nitfloor 1` (the thin-sheet work after Boann 12.4.0: NIT's depth floor for thin rain sheets on the slope
 face rule; an earlier Boann ignores the word).

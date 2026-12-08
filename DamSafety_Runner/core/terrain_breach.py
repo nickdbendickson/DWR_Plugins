@@ -29,7 +29,7 @@ def refuse(st):
         return
     from . import lisflood as lf
     exe = getattr(st, "lisflood_exe", "") or ""
-    # 3.150.0: also Boann FV1 and ACC on the quadtree (the breach cells are kept fine there)
+    # 3.151.0: also Boann FV1 and ACC on the quadtree (the breach cells are kept fine there)
     if not (lf.is_gpu(exe) or lf.is_gpu_fv(exe) or lf.is_gpu_fv2(exe) or lf.is_gpu_dg2(exe)
             or lf.is_gpu_quadtree(exe)):
         raise brmod.BreachInputError(
