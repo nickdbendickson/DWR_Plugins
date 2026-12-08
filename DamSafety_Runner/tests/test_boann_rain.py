@@ -199,7 +199,7 @@ def boann_rain_fv1_runs_off_a_slope_and_balances():
 
 @test
 def boann_rain_mass_log_is_a_running_total_and_the_csv_reads_it_once():
-    """Boann 11.0.1: the .mass rain column is the rain added so far (m3), a running total, in ACC,
+    """Boann 11.1.1: the .mass rain column is the rain added so far (m3), a running total, in ACC,
     FV1 and NIT alike (NIT wrote the interval's rate before), and outputs.mass_csv takes it as
     such. Before, mass_csv summed the running total again as if it were a rate (50 mm on 9 km2
     reported as 2.4 billion m3), which inflated the water held and shrank the reported per cent

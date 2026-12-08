@@ -14,7 +14,7 @@ writes beside the engine's own result grids. None of them changes a result numbe
 - boann_mass_csv_running_totals: the .mass log as CSV with headers, running totals and the
   cumulative error in per cent.
 - boann_mass_csv_reads_the_rain_column_as_a_running_total: the rain column is a running total,
-  read once (11.0.1).
+  read once (11.1.1).
 - boann_cli_writes_products_and_run_json: `boann run` on a valley deck writes the GeoTIFFs, the
   mass CSV, the extent and arrival GeoJSON and run.json (inputs with SHA-256, CRS, mass balance,
   warnings); the engine's own files are byte-identical to a run without the products; the CRS
@@ -227,7 +227,7 @@ def boann_mass_csv_running_totals():
 def boann_mass_csv_reads_the_rain_column_as_a_running_total():
     """The .mass rain column (11) is the rain added so far (m3): rain_total_m3 is that column, the
     rate is its change over the interval, and the per cent error is over start + rain (Boann
-    11.0.1; it was summed again as a rate, 50 mm on 9 km2 read as 2.4e9 m3)."""
+    11.1.1; it was summed again as a rate, 50 mm on 9 km2 read as 2.4e9 m3)."""
     tmp = tempfile.mkdtemp(prefix="boann_mass_rain_")
     try:
         m = os.path.join(tmp, "run.mass")

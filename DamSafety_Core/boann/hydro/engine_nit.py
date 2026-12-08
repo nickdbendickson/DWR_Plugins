@@ -56,7 +56,7 @@ from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "2.0.1"   # 2.0.1 (Boann 11.0.1): .mass rain column a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
+VERSION = "2.0.1"   # 2.0.1 (Boann 11.1.1): .mass rain column a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
 DEFAULT_R = 4
 MAX_R = 16
 BATCH_STEPS = 256
@@ -95,6 +95,10 @@ class Deck:
         def path(key):
             v = par.get(key)
             return os.path.join(wd, str(v)) if v and v is not True else None
+        if path("breaklinefile"):
+            raise EngineError("Boann NIT does not run breaklines (breaklinefile) yet: its coarse "
+                              "faces carry sub-grid conveyance tables, not a single crest. Use ACC "
+                              "or FV1 for breaklines.")
         if path("breachfile"):
             raise EngineError("Boann NIT cannot run an in-terrain breach (breachfile): its volume "
                               "tables are built from the bed at the start. Use ACC or FV1 for an "
