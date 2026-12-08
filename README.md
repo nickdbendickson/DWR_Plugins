@@ -41,7 +41,7 @@ on its first run with the computer's C++ compiler (*First run*, step 3), and LIS
 want it, is built as described under step 4 (or use the Mac installer, which builds it).
 
 **2. Mac installer.** `tools/mac/` is a self-contained package for an Apple Silicon Mac: conda
-QGIS 3.34 in its own profile, ANUGA, LISFLOOD-FP built on the Mac from the official 8.3 source
+QGIS 3.34 in its own profile, ANUGA (optional), LISFLOOD-FP (optional) built on the Mac from the official 8.3 source
 with the Runner's patch, and the plugin zips (`tools/mac/README_MAC.md`).
 
 **The install path is the suite installer, not the Plugin Manager list.** On a Mac that is
@@ -91,6 +91,8 @@ Windows, Linux x64 and Apple Silicon.
    `g++`, for example from Git for Windows or MSYS2), which takes a minute or two. Which Boann
    solver and cell size to pick for which job is in `docs/USER_GUIDE.md`, *Your first dam* and
    *Which flood engine to pick*.
+   **Boann is all a run needs.** Steps 4 and 5 (LISFLOOD-FP and ANUGA) are optional, as is
+   HEC-RAS (the Runner writes a HEC-RAS 2D package; HEC-RAS itself is installed separately).
 4. **LISFLOOD-FP** (optional: only to match an existing LISFLOOD-FP model; a build with the
    arrival-depth patch is required, an unpatched one is refused).
    - *Windows, Linux x64, macOS Apple Silicon (once a release is tagged):* the Runner zip of a GitHub Release carries a
