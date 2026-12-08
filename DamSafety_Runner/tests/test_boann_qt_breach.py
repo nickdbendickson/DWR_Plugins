@@ -39,7 +39,7 @@ def _deck(folder, z, h, cells, pool, spec, sim_s, dx=10.0):
     sp = dict(spec, version=1, cells=cells, pool_mask="run.pool.asc")
     with open(os.path.join(folder, "run.breach.json"), "w", encoding="utf-8") as f:
         json.dump(sp, f)
-    lines = ["DEMfile run.dem.asc", "resroot run", "dirroot results",
+    lines = ["DEMfile run.dem.asc", "resroot run", "dirroot results", "qt_dryskip 0",
              "sim_time {:.1f}".format(sim_s), "initial_tstep 1.0", "massint 10.0",
              "saveint {:.1f}".format(sim_s + 10.0), "fpfric 0.04", "startfile run.start",
              "acceleration", "breachfile run.breach.json"]
@@ -132,7 +132,9 @@ def _fine(case):
 @test
 def boann_qt_breach_all_fine_fvq_is_the_uniform_fv1_bit_for_bit():
     """Gate G0 with a breach: peak depth, peak water level, final bed, mass and pool files of
-    the quadtree FV1 on fine cells only are the uniform FV1's, byte for byte."""
+    the quadtree FV1 on fine cells only are the uniform FV1's, byte for byte (dry-tile skip off:
+    its chunks move the batch ends, and the pool file writes a row at a batch end once update_s
+    has passed; the skip's own gate is test_boann_fvq.py)."""
     _need_cpu_build()
     case = _ridge()
     a, sa, _ = _run("fv", case)

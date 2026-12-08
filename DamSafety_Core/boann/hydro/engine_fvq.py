@@ -45,7 +45,7 @@ from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing on a quadtree (HLLC finite volume, block quadtree)"
-VERSION = "0.3.0"     # 0.3.0 (Boann 13.4.0): in-terrain breach. 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
+VERSION = "0.4.0"     # 0.4.0 (Boann 13.5.0): dry-tile skip. 0.3.0 (Boann 13.4.0): in-terrain breach. 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
 G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA
@@ -188,10 +188,12 @@ class Engine:
             # entries after the point sources and one header word, on the zref datum
             cpack = cv.kernel_pack(self.culverts, d.grid, d.culvert_settings,
                                    len(d.src_cells) + 1, zshift=self.zref)
+        nty, ntx = qtmesh.tiles_of(d.ny, d.nx, tile)
+        self.nt = nty * ntx
         a = self.a = backend.allocate(be.fvq_buffer_layout(
             nc, nf, m.cface.size, len(d.src_cells), len(self.series), n_values,
             n_culv_src=len(cpack[0]) if cpack else 0,
-            n_cblock=cpack[3].size if cpack else 0))
+            n_cblock=cpack[3].size if cpack else 0, nt=self.nt))
         a["z"][:] = m.z - self.zref
         a["n2"][:] = m.n ** 2
         a["h"][:] = m.h0
@@ -257,9 +259,70 @@ class Engine:
         p.dry, p.arr_depth = DRY_M, d.arr_depth
         p.rain = int(d.rain is not None)
         p.n_culv = len(self.culverts)
+        self._skip_setup(d, m, tile, nty, ntx)
         self.area = (m.size.astype(np.float64) * d.dx) ** 2
         self.rain_area = float(self.area.sum())
         self.scheme = "fvq"
+
+    # -- dry-tile skip (Boann 13.5.0) -------------------------------------------------------------
+    # A step wets at most one more cell across a face, so in k steps water moves at most k cells
+    # out from where it is. A tile of 16 fine cells holds at least 16 / s cells a side when its
+    # largest cell is s fine cells, so water from a wet tile reaches a tile D tiles away
+    # (Chebyshev) only after D - 1 whole tiles, at least (D - 1) 16 / s + 1 steps. The host marks
+    # the tiles that held water in the last chunk (the kernels' flags) plus the tiles that always
+    # run (point sources, culvert cells, breach cells), widens that by SKIP_D tiles and runs
+    # SKIP_D x 16 / s steps on it before it looks again. A tile off holds no water and gets none,
+    # so skipping its cells and the faces between two of them changes no bit (gate: skip on ==
+    # skip off, on the same batches). Off with rain on the grid, `qt_dryskip 0`, or
+    # DAMSAFETY_MF_TILES=0. A batch ends at each redraw, so the float32 batch clocks add up in
+    # other pieces than with the skip off: times, and so depths, can differ in the last bits.
+
+    SKIP_D = 2
+
+    def _skip_setup(self, d, m, tile, nty, ntx):
+        a, p = self.a, self.p
+        self.nty, self.ntx = nty, ntx
+        ltile = (m.r0 // tile) * ntx + (m.c0 // tile)
+        a["ltile"][:] = ltile.astype(np.uint32)
+        self.ltile = ltile
+        word = str(d.par.get("qt_dryskip", "1")).strip().lower()
+        on = (d.rain is None and be.tiles_wanted() and word not in ("0", "no", "false", "off"))
+        p.skip, p.nt = int(on), self.nt
+        self.chunked = on                 # batches end at each redraw (p.skip off: tests only)
+        self.skip_k = max(1, self.SKIP_D * (tile // int(m.size.max())))
+        seeds = np.zeros(self.nt, bool)
+        rcs = [(r, c) for r, c, _k in d.src_cells] + culvert_cells(d) + breach_cells(d)
+        for r, c in rcs:
+            seeds[(r // tile) * ntx + (c // tile)] = True
+        self.seeds = seeds
+        self.k_left = 0
+        self.redraws = 0
+        self.active_tiles = 0
+
+    def redraw(self):
+        """the tiles the next chunk runs: those that held water (the kernels' marks; at the start,
+        the start depths) or always run, widened by SKIP_D tiles"""
+        a, nt = self.a, self.nt
+        tfl = a["tfl"]
+        if self.redraws == 0:
+            wet = np.bincount(self.ltile, weights=(a["h"] > 0.0), minlength=nt) > 0
+        else:
+            wet = tfl[nt:2 * nt] != 0
+        g = (wet | self.seeds).reshape(self.nty, self.ntx)
+        for _ in range(self.SKIP_D):
+            w = g.copy()
+            w[1:, :] |= g[:-1, :]
+            w[:-1, :] |= g[1:, :]
+            g = w
+            w = g.copy()
+            w[:, 1:] |= g[:, :-1]
+            w[:, :-1] |= g[:, 1:]
+            g = w
+        tfl[:nt] = g.ravel().astype(np.uint32)
+        tfl[nt:2 * nt] = 0
+        self.k_left = self.skip_k
+        self.redraws += 1
+        self.active_tiles += int(g.sum())
 
     def h_leaf(self):
         return self.a["h"].astype(np.float64)
@@ -292,7 +355,13 @@ class Engine:
         st[:] = 0
         st[S_WMAX] = wm
         _setf(st, S_MINDT, 1e30)
+        if self.chunked:
+            if self.k_left <= 0:
+                self.redraw()
+            nsteps = min(nsteps, self.k_left)
         self.b.run_batch(p, nsteps, 0)
+        if self.chunked:
+            self.k_left -= int(st[S_STEPS])
         return {"t_local": _f(st, S_T), "dt": _f(st, S_LASTDT), "steps": int(st[S_STEPS]),
                 "min_dt": _f(st, S_MINDT), "vin": _f(st, S_VIN), "vout": _f(st, S_VOUT),
                 "clip": int(st[S_CLIP]) * MF_FIX, "qin": _f(st, S_QIN),
@@ -481,7 +550,11 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
              "wall_s": round(wall, 2), "cells": nx * ny, "leaf_cells": nc,
              "injected_m3": vin, "outflow_m3": vout, "final_volume_m3": vol,
              "mass_error_m3": vol - (vol0 + vin - vout), "clipped_m3": clip, "rain_m3": vrain,
-             "quadtree": dict(m.stats(), block_map=blocks, **eng.mesh_notes)}
+             "quadtree": dict(m.stats(), block_map=blocks, **eng.mesh_notes),
+             "dry_skip": {"on": bool(eng.p.skip), "chunk_steps": eng.skip_k,
+                          "redraws": eng.redraws,
+                          "mean_active_share": round(eng.active_tiles / max(1, eng.redraws)
+                                                     / max(1, eng.nt), 4)}}
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     if br is not None:
         stats["breach"] = br.stats()

@@ -112,7 +112,8 @@ def _accq_params_cls(real):
         """struct Params of kernels_accq.metal, field for field."""
         _fields_ = [(n, ctypes.c_uint32) for n in (
             "nx", "ny", "r0", "c0", "wr", "wc", "n_src", "n_series", "fric2d", "rain", "mode",
-            "n_culv", "n_bface", "bbase", "n_zface", "zbase", "nc", "nf", "gw", "pad")] + [
+            "n_culv", "n_bface", "bbase", "n_zface", "zbase", "nc", "nf", "gw", "skip", "nt",
+            "pad")] + [
                 (n, real) for n in ("dx", "dt_max", "alpha", "g", "h_dry", "h_vel", "h_max",
                                     "theta", "arr_depth", "t_end", "t_soft", "t_base")]
     return Params
@@ -127,9 +128,10 @@ def accq_rows(nc, nf, gw=ACCQ_GW):
     return max(-(-max(nc, 1) // gw), -(-max(nf, 1) // gw))
 
 
-def accq_layout(nc, nf, nside, n_src, n_series, real, n_cblock=0):
-    """[(name, dtype, count)] in the order of kernels_accq.metal's buffer indices 0..28.
-    n_cblock: reals of the culvert block that follows the series in ser_ab."""
+def accq_layout(nc, nf, nside, n_src, n_series, real, n_cblock=0, nt=1):
+    """[(name, dtype, count)] in the order of kernels_accq.metal's buffer indices 0..30.
+    n_cblock: reals of the culvert block that follows the series in ser_ab; nt: the mesh's
+    tiles (the dry-tile skip's tile of each leaf and its run / held-water flags)."""
     f, u = real, np.uint32
     return [("z", f, nc), ("nm", f, nc), ("ok", np.uint8, nc), ("h", f, nc), ("qf", f, nf),
             ("qfn", f, nf), ("fac", f, nc), ("inq", f, nc), ("hmax", f, nc), ("tmax", f, nc),
@@ -138,7 +140,8 @@ def accq_layout(nc, nf, nside, n_src, n_series, real, n_cblock=0):
             ("ser_ab", f, 2 * n_series + n_cblock), ("st", f, S_WORDS), ("ust", u, U_WORDS),
             ("rows", f, (accq_rows(nc, nf) + 1) * RW), ("sdh", f, n_src), ("sz", f, nc),
             ("fcn", u, 4 * nf), ("finfo", u, nf), ("flen", f, nf), ("fzc", f, nf),
-            ("coff", u, 4 * nc + 1), ("cface", u, nside)]
+            ("coff", u, 4 * nc + 1), ("cface", u, nside), ("ltile", u, nc),
+            ("tfl", u, 2 * max(nt, 1))]
 
 
 def _accq_plan(p):
