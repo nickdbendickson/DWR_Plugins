@@ -86,7 +86,7 @@ QT_PAST = 0xFFFFFFFE     # kernels_fvq.metal: fnb past the grid's edge
 def _fnb_past(m):
     """The mesh's fnb with QT_PAST where an interior face's cell behind L / ahead of R would lie
     past the grid's edge (both sides one size), so the kernel gives the edge cell its inward bed
-    slope next to a FREE edge, as the uniform FV1 does (Boann 13.4.0)."""
+    slope next to a FREE edge, as the uniform FV1 does (Boann 14.0.0)."""
     fnb = m.fnb.copy()
     inn = np.flatnonzero(m.kind == qtmesh.K_IN)
     L, R, ax = m.fcell[inn, 0], m.fcell[inn, 1], m.axis[inn]

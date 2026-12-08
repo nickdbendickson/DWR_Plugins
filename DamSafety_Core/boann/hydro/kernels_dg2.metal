@@ -611,7 +611,7 @@ inline DS mf_dg2_srm_x(device const float* z, device const float* Uh, device con
     DS o;
     o.hL = fmax(0.0f, h0l + MF_SQ3 * sel);
     o.hR = fmax(0.0f, h0r - MF_SQ3 * ser);
-    // next to a FREE domain edge the edge cell's slope is its inward one (Boann 13.4.0, as FV1)
+    // next to a FREE domain edge the edge cell's slope is its inward one (Boann 14.0.0, as FV1)
     float mL = (c >= 1u && ok[l - 1u] != 0) ? mf_minmod(zl - z[l - 1u], zr - zl)
              : (c == 0u && (free & MF_W) != 0u) ? fmax(zr - zl, 0.0f) : 0.0f;
     float mR = (c + 2u < nx && ok[rr + 1u] != 0) ? mf_minmod(zr - zl, z[rr + 1u] - zr)
@@ -816,7 +816,7 @@ kernel void k_limit_dg2(MF_ARGS_DG2) {
 // inward, so a flooded basin that decelerates into a FREE boundary still drains instead of
 // ponding. 0 when either does not fall outward, and at an established outflow the cell's own
 // velocity already exceeds it, so the transmissive outflow is only ever raised, never cut.
-// Boann 13.4.0: the bed fall caps it. On the surface fall alone the floor fed itself: it drained
+// Boann 14.0.0: the bed fall caps it. On the surface fall alone the floor fed itself: it drained
 // the edge cell, which steepened the surface into it, which raised the floor, until the edge cell
 // held a few cm moving at 20 m/s and the momentum it carried out backed the river up behind it
 // (a 200 m channel at normal depth 1.42 m stood at 2.6 m at 2 m cells, 4.6 m at 1 m).
@@ -869,7 +869,7 @@ inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zin, 
     return fl;
 }
 
-// a FREE domain-edge face that no water level drives (Boann 13.4.0; FV1's rule, mf_edge_face in
+// a FREE domain-edge face that no water level drives (Boann 14.0.0; FV1's rule, mf_edge_face in
 // kernels_fv.metal, on DG2's modal edge state). The ground and the water go on past the edge: a
 // ghost one cell out stands on a bed that keeps the fall from the inward cell to the edge cell (none
 // where it rises), its surface falling by that much or by the surface's own fall into the edge cell,

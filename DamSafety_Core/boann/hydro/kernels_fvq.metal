@@ -399,7 +399,7 @@ inline float mf_series(uint k, float tm, device const uint* ser_off,
 // inward, so a flooded basin that decelerates into a FREE boundary still drains instead of
 // ponding. 0 when either does not fall outward, and at an established outflow the cell's own
 // velocity already exceeds it, so the transmissive outflow is only ever raised, never cut.
-// Boann 13.4.0: the bed fall caps it. On the surface fall alone the floor fed itself: it drained
+// Boann 14.0.0: the bed fall caps it. On the surface fall alone the floor fed itself: it drained
 // the edge cell, which steepened the surface into it, which raised the floor, until the edge cell
 // held a few cm moving at 20 m/s and the momentum it carried out backed the river up behind it
 // (a 200 m channel at normal depth 1.42 m stood at 2.6 m at 2 m cells, 4.6 m at 1 m).
@@ -421,7 +421,7 @@ inline float mf_free_und(float etac, float etain, float hc, float n2c, float dx,
 // grid; sgn: the outward sign; dx: centre to centre to the inward cell; cs: the edge cell's size.
 // The flux is in grid axes. qout / qin collect the volume rate per unit width that leaves / enters
 // through the face (FREE and water-level faces; a closed face passes none).
-// FREE (Boann 13.4.0): the ground and the water go on past the edge. The ghost stands one cell
+// FREE (Boann 14.0.0): the ground and the water go on past the edge. The ghost stands one cell
 // out on a bed that keeps the fall from the inward cell to the edge cell (no fall where the bed
 // rises outward, so a high last cell never builds a sill); its surface falls by that much or by
 // the surface's own fall into the edge cell, whichever is more (so a pool against an edge whose

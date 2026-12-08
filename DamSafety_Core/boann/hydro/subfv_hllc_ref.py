@@ -113,7 +113,7 @@ def _hllc(AL, WL, I1L, uL, vL, AR, WR, I1R, uR, vR):
 
 
 def _edge(zf, wsub, etac, A, W, I1, un, ut, dzo, und, sgn):
-    """One line of FREE domain-edge faces (Boann 13.4.0), mirrors mf_subfv_edge: the ghost beyond
+    """One line of FREE domain-edge faces (Boann 14.0.0), mirrors mf_subfv_edge: the ghost beyond
     the edge holds the edge cell's surface lowered by dzo (<= 0: the larger of the lowest-sub-cell
     fall and the surface fall into the edge cell) on the same edge sub-bed, with the
     edge cell's velocity raised to the floor und outward and cut to outflow only; the interior HLLC
@@ -139,7 +139,7 @@ def _free_und(etac, etain, A, W, nc2, dx, zc, zin):
     lowest-sub-cell fall (zc, zin) from the inner cell (0 where either does not fall outward, or
     the face is dry). The FREE-edge drainage floor: at a coarse cell a narrow sub-grid outlet carries
     flow far faster than the cell's bulk velocity, so the transmissive flux under-drains and the
-    valley ponds; this restores it. The bed fall caps it (Boann 13.4.0: on the surface fall alone it
+    valley ponds; this restores it. The bed fall caps it (Boann 14.0.0: on the surface fall alone it
     fed itself and backed a river up from the edge). Mirrors mf_subfv_und in kernels_subfv.metal."""
     slope = np.maximum(np.minimum(etain - etac, zin - zc) / dx, 0.0)
     Rh = A / np.maximum(W, 1e-9)
@@ -251,7 +251,7 @@ class SubFVHLLCRef:
         # domain-boundary faces: FREE = OUTFLOW ONLY (an inward velocity is cut to 0, so no water
         # enters from outside the model) against a ghost one cell out whose surface keeps the bed
         # fall to the edge, with a Manning normal-depth floor (so a coarse cell's diluted bulk
-        # velocity still drains the valley); _edge, Boann 13.4.0. Else a reflective wall. Either
+        # velocity still drains the valley); _edge, Boann 14.0.0. Else a reflective wall. Either
         # way the cell reconstructs against its own edge sub-bed; the first moment is stored so the bed
         # source cancels the wall/edge pressure at rest. nc2 = self.ncell2 (per-cell roughness n^2).
         fm = self.free_mask

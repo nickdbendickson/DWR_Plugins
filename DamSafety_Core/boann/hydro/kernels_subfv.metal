@@ -278,7 +278,7 @@ kernel void k_eta_subfv(MF_ARGS_SUBFV) {
 // cell's bulk u, so the pure transmissive flux (A * bulk u) under-drains and the valley ponds; this
 // floor restores the drainage. It is 0 when the surface does not slope outward (slope <= 0), so a
 // lake at rest at a FREE edge stays at rest, and at native resolution the bulk u already exceeds it.
-// Boann 13.4.0: the slope is the smaller of the surface fall and the fall of the cells' lowest
+// Boann 14.0.0: the slope is the smaller of the surface fall and the fall of the cells' lowest
 // sub-cell (zc, zin) to the edge. On the surface fall alone it fed itself (it drained the edge
 // cell, which steepened the surface into it, which raised it), and the momentum it carried out
 // backed a river up 2.5 m over a 1.42 m normal depth at r = 1.
@@ -291,7 +291,7 @@ inline float mf_subfv_und(float etac, float etain, float A, float W, float nc2c,
     return sqrt(slope) * pow(Rh, 2.0f / 3.0f) / sqrt(fmax(nc2c, 1e-12f));
 }
 
-// one FREE domain-edge face (Boann 13.4.0). The ground and the water go on past the edge: a ghost
+// one FREE domain-edge face (Boann 14.0.0). The ground and the water go on past the edge: a ghost
 // cell beyond it holds the edge cell's surface lowered by dzo (<= 0: the fall of the lowest sub-cell
 // from the inward cell to the edge cell, none where it rises, or the surface's own fall into the
 // edge cell if that is more), read on the same edge sub-bed profile zf, with

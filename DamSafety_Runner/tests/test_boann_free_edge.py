@@ -133,3 +133,22 @@ def boann_free_edge_quadtree_fv1_and_subgrid_fv_hold_normal_depth():
     _check("quadtree FV1", "N", 2.0, lambda p: eq.run_par(p, backend="cpu", log=_quiet))
     _check("sub-grid FV r 1", "E", 2.0, lambda p: es.run_par(p, backend="cpu", log=_quiet),
            extra=("subgrid 1",), booked=False)     # (its .mass books no Qout column)
+
+
+@test
+def boann_free_edge_keeps_volume_on_a_valley_with_four_free_edges():
+    """The free-edge rule keeps volume where the flood reaches the open edges of a real-looking
+    valley (cases.valley_deck: NSEW FREE, NoData hole, pond, Manning file). FV2's one-sided edge
+    slope first drained more than the edge cell held (a FREE-edge cell's depth slope must keep both
+    of its edge depths >= 0): 13,000 m3 clipped and 26,000 m3 of volume error on the CPU build,
+    1.2 million m3 clipped on OpenCL."""
+    _need_cpu_build()
+    from nd_breach_runner.core.metalflood.cases import valley_deck
+    d = tempfile.mkdtemp(prefix="fev_")
+    try:
+        for order, name in ((1, "FV1"), (2, "FV2"), (3, "DG2")):
+            s = ef.run_par(valley_deck(os.path.join(d, name)), backend="cpu", log=_quiet, order=order)
+            assert abs(s["mass_error_m3"]) < 1e-4 * s["injected_m3"], (name, s["mass_error_m3"])
+            assert s["clipped_m3"] < 1e-4 * s["injected_m3"], (name, s["clipped_m3"])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)

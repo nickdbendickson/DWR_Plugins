@@ -196,7 +196,7 @@ inline float mf_minmod(float a, float b) {
     return 0.0f;
 }
 
-// Boann 13.4.0: minmod of a cell's two one-sided differences where ext marks a cell on a FREE
+// Boann 14.0.0: minmod of a cell's two one-sided differences where ext marks a cell on a FREE
 // domain edge: the ground and the flow go on past the edge, so the missing difference is the
 // inward one and the slope is that difference (a free edge was first order, its slope 0: the
 // edge cell then felt half the gravity of a sloping reach, and a river backed up from the edge,
@@ -216,7 +216,8 @@ inline float mf_sl(device const float* a, uint i, uint lo, uint hi, bool hlo, bo
     float c = a[i];
     float dl = hlo ? (c - a[lo]) : 0.0f;
     float dh = hhi ? (a[hi] - c) : 0.0f;
-    return mf_minmod_e(dl, dh, hlo, hhi, ext);
+    float s = mf_minmod_e(dl, dh, hlo, hhi, ext);
+    return ext ? fmin(fmax(s, -2.0f * fmax(c, 0.0f)), 2.0f * fmax(c, 0.0f)) : s;
 }
 
 // the same for the free surface eta = z + h (reconstructing eta, not h, is what keeps rest well
@@ -252,7 +253,8 @@ inline float mf_sle_d(device const float* z, uint i, uint lo, uint hi, float hc,
 inline float mf_slh_d(float hc, float hlo_d, float hhi_d, bool hlo, bool hhi, bool ext) {
     float dl = hlo ? (hc - hlo_d) : 0.0f;
     float dh = hhi ? (hhi_d - hc) : 0.0f;
-    return mf_minmod_e(dl, dh, hlo, hhi, ext);
+    float s = mf_minmod_e(dl, dh, hlo, hhi, ext);
+    return ext ? fmin(fmax(s, -2.0f * fmax(hc, 0.0f)), 2.0f * fmax(hc, 0.0f)) : s;
 }
 
 // minmod-limited slope of the VELOCITY q / h across cell i (primitive variable): the face velocity
@@ -583,7 +585,7 @@ kernel void k_save_fv2(MF_ARGS_FV2) {
 // inward, so a flooded basin that decelerates into a FREE boundary still drains instead of
 // ponding. 0 when either does not fall outward, and at an established outflow the cell's own
 // velocity already exceeds it, so the transmissive outflow is only ever raised, never cut.
-// Boann 13.4.0: the bed fall caps it. On the surface fall alone the floor fed itself: it drained
+// Boann 14.0.0: the bed fall caps it. On the surface fall alone the floor fed itself: it drained
 // the edge cell, which steepened the surface into it, which raised the floor, until the edge cell
 // held a few cm moving at 20 m/s and the momentum it carried out backed the river up behind it
 // (a 200 m channel at normal depth 1.42 m stood at 2.6 m at 2 m cells, 4.6 m at 1 m).
