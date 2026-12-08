@@ -631,7 +631,14 @@ DEM cells.
   mean-bed fall, but the sills sit at the higher pixel across the face, so on a smooth slope the
   face loses about `dx_f S / 2` of depth: a sheet thinner than that does not move (rain on a 1 %
   plane at r 1: 5 % of the rain leaves; r 4: 48 %; `subedge` at r 1 matches the kinematic plane,
-  at r 4 drains too fast). Not changed in 13.0.0; for rain-on-grid use ACC or FV1.
+  at r 4 drains too fast). **`nitfloor 1` (13.2.0, off by default)** holds the drop so the face
+  is at least as deep, over its mean sill, as the upstream cell's mean depth V / dx^2: at r 1 the
+  slope rule becomes `subedge` exactly, and the plane drains like the kinematic plane at r 1 and
+  r 4 (1 % plane: 93.3 / 93.8 % vs 94.2 %). Off by default because it moves dam-break maps
+  (DWR-2801 30 m 24 h: CSI 0.70 against the slope rule, 27 % more wet cells). It does not undo the
+  shallow water a coarse cell holds behind face sills higher than its own low ground (David &
+  Schmalz 2021: sub-grid cells of 10 m or more delay rain runoff); for rain-on-grid ACC or FV1 at
+  5 m or finer stay the first choice.
 - **Hidden barriers** (on; `nitcrests 0` turns it off): a road or levee crest a sub-cell path
   climbs over between two coarse cells is raised into the face sills when it stands 0.15 m or more
   above the lowest path (`nitcrestheight`).
