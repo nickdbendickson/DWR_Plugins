@@ -128,7 +128,7 @@ STRUCT_EDGE_CELLS = 2.0        # 3.10.56: both ends of a connection line at leas
 CULVERT_CLEAR_FRAC = 1.25
 CULVERT_CLEAR_ENV = "NDBREACH_HECRAS_CULVERT_CLEAR"
 STRUCT_ADVERSE_FT = 0.5        # a culvert whose outlet invert is this much above its inlet is noted
-# 3.148.0 (Absaraka hec_3137_g14, HEC-RAS 7.0.2, 12-08: 1,919 lines at the 20-iteration limit in
+# 3.149.0 (Absaraka hec_3137_g14, HEC-RAS 7.0.2, 12-08: 1,919 lines at the 20-iteration limit in
 # 2 simulated hours, all in the band cells beside four culvert connections; the water there
 # went over and back under a 1,500-2,000 ft weir crest 0.1-1.4 ft above the cell beds on 57-72%
 # of steps, and the step halved and doubled 512 times):
@@ -151,7 +151,7 @@ STRUCT_CLIP_ENV = "NDBREACH_HECRAS_STRUCT_CLIP_FT"
 STRUCT_CLIP_SIDE_FT = 25.0     # the ground each side is read this far beyond the road's top
 DROP_GUESS_NO_FILL_ENV = "NDBREACH_HECRAS_DROP_GUESS_NO_FILL"
 SEAT_INVERTS_ENV = "NDBREACH_HECRAS_SEAT_INVERTS"
-# 3.148.0 (HEC-RAS "Barrel GIS Data", 6.6 culvert editor; keywords read from a geometry HEC-RAS
+# 3.149.0 (HEC-RAS "Barrel GIS Data", 6.6 culvert editor; keywords read from a geometry HEC-RAS
 # 6.6 saved, 12-08: 'Conn Culvert Barrel=<n>,<name>,<points>' + the X Y points after the barrel
 # station line; 'Conn Culv Depth Blocked=' after 'Conn Culv Bottom n=' / 'Conn Culv Bottom
 # Depth='; HEC-RAS stored Default Centerline 0 and the depth in the geometry HDF): each barrel
@@ -168,12 +168,12 @@ BLOCKED_MAX_FRAC = 0.9
 
 
 def barrel_gis(environ=None):
-    """3.148.0: True (default) = each culvert barrel gets its own GIS line."""
+    """3.149.0: True (default) = each culvert barrel gets its own GIS line."""
     return _env_flag(BARREL_GIS_ENV, True, environ)
 
 
 def depth_blocked_ft(environ=None):
-    """3.148.0: NDBREACH_HECRAS_CULVERT_DEPTH_BLOCKED in ft (default 0 = none)."""
+    """3.149.0: NDBREACH_HECRAS_CULVERT_DEPTH_BLOCKED in ft (default 0 = none)."""
     env = os.environ if environ is None else environ
     v = str(env.get(DEPTH_BLOCKED_ENV, "")).strip()
     if v == "":
@@ -201,22 +201,22 @@ def _env_flag(name, default=True, environ=None):
 
 
 def struct_overflow_2d(environ=None):
-    """3.148.0: True (default) = the flow over a structure connection takes the 2D equations."""
+    """3.149.0: True (default) = the flow over a structure connection takes the 2D equations."""
     return _env_flag(STRUCT_OVERFLOW_2D_ENV, True, environ)
 
 
 def drop_guess_no_fill(environ=None):
-    """3.148.0: True (default) = leave out a guessed culvert with no road over its barrel."""
+    """3.149.0: True (default) = leave out a guessed culvert with no road over its barrel."""
     return _env_flag(DROP_GUESS_NO_FILL_ENV, True, environ)
 
 
 def seat_inverts(environ=None):
-    """3.148.0: True (default) = terrain / guessed culvert inverts sit on their cells' beds."""
+    """3.149.0: True (default) = terrain / guessed culvert inverts sit on their cells' beds."""
     return _env_flag(SEAT_INVERTS_ENV, True, environ)
 
 
 def struct_clip_ft(environ=None):
-    """3.148.0: STRUCT_CLIP_FT, or NDBREACH_HECRAS_STRUCT_CLIP_FT (0 = off)."""
+    """3.149.0: STRUCT_CLIP_FT, or NDBREACH_HECRAS_STRUCT_CLIP_FT (0 = off)."""
     env = os.environ if environ is None else environ
     v = str(env.get(STRUCT_CLIP_ENV, "")).strip()
     if v == "":
@@ -231,7 +231,7 @@ def struct_clip_ft(environ=None):
 
 
 def is_guess(s):
-    """3.148.0: a structure whose size was not surveyed (a culvert guess, an OSM crossing)."""
+    """3.149.0: a structure whose size was not surveyed (a culvert guess, an OSM crossing)."""
     return (str(getattr(s, "source", "") or "") == "guess"
             or getattr(s, "surveyed", True) is False)
 
@@ -627,7 +627,7 @@ def barrel_ends(c):
     connection line, across it, the barrel length long. The line is drawn left to right looking
     downstream, so the headwater side is on its right."""
     cv = c.get("culvert") or {}
-    if cv.get("gis"):                    # 3.148.0: the barrels' own lines
+    if cv.get("gis"):                    # 3.149.0: the barrels' own lines
         return [(tuple(u), tuple(d)) for u, d in cv["gis"]]
     A = np.asarray(c["line"][0], float)
     B = np.asarray(c["line"][-1], float)
@@ -661,7 +661,7 @@ def structure_block(c, now):
           # 1 = weir, gates and culverts, inside a 2D area (BaldEagleDamBrk.g03 'Lower Levee');
           # NOT 3 (a family of rating curves there: HEC-RAS stops, "check the To:")
           "Conn Routing Type= {} ".format(ROUTING_WEIR_CULVERTS),
-          # 3.148.0: the 2D equations over the road by default (STRUCT_OVERFLOW_2D_ENV)
+          # 3.149.0: the 2D equations over the road by default (STRUCT_OVERFLOW_2D_ENV)
           "Conn Use RC Family=False",
           "Conn OverFlow Method 2D={}".format("True" if c.get("overflow_2d") else "False"),
           "Conn Weir WD={}".format(num(c["weir_width"], 2)),
@@ -685,7 +685,7 @@ def structure_block(c, now):
             st += [s, s]                         # upstream and downstream station of a barrel
         L += lines8(st)
         for i, (u, d) in enumerate(culv.get("gis") or [], 1):
-            # 3.148.0: Barrel GIS Data, as HEC-RAS 6.6 saves it
+            # 3.149.0: Barrel GIS Data, as HEC-RAS 6.6 saves it
             L.append("Conn Culvert Barrel={},Barrel #{},2".format(i, i))
             L += lines_xy([u, d], 2)
         L.append("Conn Culv Bottom n={}".format(num(culv["n"], 4)))
@@ -1336,7 +1336,7 @@ def structure_crest(line, ground, step, flat=0.0):
 
 
 def _barrel_lines(A, B, stations, length, ground, step, cell):
-    """3.148.0: one line per barrel, across the connection line A-B at the barrel's station
+    """3.149.0: one line per barrel, across the connection line A-B at the barrel's station
     (headwater end on the right of the line looking from A to B, as barrel_ends), each end at the
     lowest ground from half the barrel length out to BARREL_REACH_CELLS cells beyond it (the
     nearest of equal lows). Returns [(headwater end, tailwater end)]."""
@@ -1376,10 +1376,10 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
       the 2D area
       and half way (less half a cell) from the crest of any other structure, so that two
       structures on one road get two connections that do not touch.
-    * The weir is the terrain along that line (the road crest). 3.148.0: the 2D equations
+    * The weir is the terrain along that line (the road crest). 3.149.0: the 2D equations
       take the flow over it (struct_overflow_2d), or else HEC-RAS's weir equation; the line
       ends where the road stands less than STRUCT_CLIP_FT above the ground on both sides.
-    * 3.148.0: a guessed culvert (is_guess) with the road in the terrain lower than the top of
+    * 3.149.0: a guessed culvert (is_guess) with the road in the terrain lower than the top of
       its barrel is left out (drop_guess_no_fill).
     * A culvert is one culvert group of the Runner's size, in project units: a box (shape 2,
       chart 8 scale 1) or a concrete pipe (shape 1, chart 1 scale 1), its line's length,
@@ -1452,7 +1452,7 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
         high = np.nonzero(z[:end] >= zc + rise)[0]
         half = float(ts[high[0]]) if len(high) else float(ts[end - 1])
         if clip_h > 0:
-            # 3.148.0: end where the road stands less than clip_h above the ground on both
+            # 3.149.0: end where the road stands less than clip_h above the ground on both
             # sides for a cell's length (no embankment), past the culvert and two cells
             zu, zd = ground(pts + off * d[None, :]), ground(pts - off * d[None, :])
             low = (z - np.fmax(zu, zd)) < clip_h
@@ -1516,7 +1516,7 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
                           "n": float(s.manning or 0.013), "inv_up": round(inv[0], 2),
                           "inv_dn": round(inv[1], 2), "barrels": nb, "stations": stations,
                           "inverts_from": " / ".join("run" if g else "terrain" for g in given),
-                          # 3.148.0: inverts not surveyed (terrain, or a guessed culvert's)
+                          # 3.149.0: inverts not surveyed (terrain, or a guessed culvert's)
                           "seat": [bool(out["guess"] or not g) for g in given]}
         cv_ = out["culvert"]
         if (barrel_gis() if gis is None else gis):
@@ -6202,7 +6202,7 @@ def clear_culverts(pts, prot, footprints, frac, keep=None):
 
 
 def _overflow_text(sinfo, u):
-    """3.148.0: how the flow over the roads at the structures is computed."""
+    """3.149.0: how the flow over the roads at the structures is computed."""
     ex = sinfo.get("exported") or []
     n2d = sum(1 for c in ex if c.get("overflow_2d"))
     if ex and n2d == len(ex):
@@ -6266,7 +6266,7 @@ def structures_readme(m, sinfo):
         out.append("")
         gs = [c["name"] for c in ex if c.get("guess")]
         if gs:
-            # 3.148.0: the guesses need field data (HEC's culvert notes assume surveyed data)
+            # 3.149.0: the guesses need field data (HEC's culvert notes assume surveyed data)
             out += ["**Guessed, size not surveyed - needs field data (shape, size, inverts, "
                     "road profile) before the results near it are relied on: {} of {}: {}.**"
                     .format(len(gs), len(ex), ", ".join(gs)), ""]
@@ -6279,7 +6279,7 @@ def structures_readme(m, sinfo):
                 "the connection line). The Runner's own lines are in the layout GeoPackage "
                 "(layer 'Structures from the run').".format(1.1)]
         if any((c.get("culvert") or {}).get("gis") for c in ex):
-            out += ["- Barrel GIS Data (3.148.0): each barrel has its own line across the "
+            out += ["- Barrel GIS Data (3.149.0): each barrel has its own line across the "
                     "connection, its ends at the lowest ground within {:g} cell beyond the "
                     "barrel's half length on each side, so it drains the channel cell rather "
                     "than the road shoulder ({}=0 for HEC-RAS's default barrels).".format(
@@ -6307,7 +6307,7 @@ def structures_readme(m, sinfo):
     fit = sinfo.get("fit") or []
     if fit:
         out += ["Fitted to the cells they connect (3.10.56; HEC-RAS refuses a weir or a culvert "
-                "invert below the lowest ground of a connected cell; 3.148.0: an invert that was "
+                "invert below the lowest ground of a connected cell; 3.149.0: an invert that was "
                 "not surveyed also sits on its cell's bed, with no adverse barrel, {}=0 turns "
                 "that off; the terrain is unchanged):".format(SEAT_INVERTS_ENV),
                 ""]

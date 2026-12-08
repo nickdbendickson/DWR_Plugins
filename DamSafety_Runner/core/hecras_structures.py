@@ -635,7 +635,7 @@ def fit_to_cells(conns, check, units, seat=None):
     each culvert invert below (or less than FIT_MARGIN_FT above) its cell, to the cell's lowest
     ground + FIT_MARGIN_FT. Returns the list of changes.
 
-    3.148.0 (seat, default hm.seat_inverts()): an invert that was not surveyed (the culvert's
+    3.149.0 (seat, default hm.seat_inverts()): an invert that was not surveyed (the culvert's
     'seat' flags: from the terrain, or a guessed culvert) is also LOWERED to its cell's bed +
     FIT_MARGIN_FT (the highest bed among the barrels), and then the inlet raised to the outlet
     if the outlet is still higher (no adverse barrel), so the culvert neither sits perched
