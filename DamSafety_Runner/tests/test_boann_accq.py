@@ -290,12 +290,13 @@ def boann_accq_level_jump_stays_between_fine_and_coarse():
 
 @test
 def boann_accq_refuses_what_it_does_not_run_yet():
-    """Culverts, bridges and an in-terrain breach are refused with a message, never run without
-    them."""
-    for word in ("culvert", "bridge", "breach"):
+    """Culverts, bridges, rainfall losses and an in-terrain breach are refused with a message,
+    never run without them."""
+    for word in ("culvert", "bridge", "breach", "losses"):
         deck = types.SimpleNamespace(culverts=["x"] if word == "culvert" else [],
                                      bridges=["x"] if word == "bridge" else [],
-                                     breach=object() if word == "breach" else None)
+                                     breach=object() if word == "breach" else None,
+                                     losses=object() if word == "losses" else None)
         try:
             eq.refuse(deck)
             raise AssertionError("the quadtree ACC ran a deck with a {}".format(word))
