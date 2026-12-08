@@ -15,6 +15,9 @@ on:
     paths:
       - "DamSafety_Core/boann/**"
       - "DamSafety_Runner/tests/test_boann_opencl.py"
+      - "DamSafety_Runner/tests/test_boann_fvq.py"
+      - "DamSafety_Runner/tests/test_boann_accq.py"
+      - "DamSafety_Runner/tests/test_boann_qt_structures.py"
       - "DamSafety_Runner/tests/test_boann_acc9.py"
       - ".github/workflows/opencl-engine.yml"
 

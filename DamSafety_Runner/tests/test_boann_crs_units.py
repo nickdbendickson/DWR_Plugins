@@ -1,4 +1,4 @@
-"""Boann 11.6.0 (2026-12-07 CRS and units review): a case in feet or degrees stops before the run.
+"""Boann 12.5.0 (2026-12-07 CRS and units review): a case in feet or degrees stops before the run.
 
 Boann reads a case's cell size and heights as metres. A grid whose coordinate system is in feet
 or in degrees used to run and give a wrong flood whose GeoTIFFs said metres.

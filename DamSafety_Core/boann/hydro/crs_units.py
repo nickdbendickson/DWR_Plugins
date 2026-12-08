@@ -1,4 +1,4 @@
-"""Boann 11.6.0 (2026-12-07 CRS and units review): does a case's coordinate system measure in metres?
+"""Boann 12.5.0 (2026-12-07 CRS and units review): does a case's coordinate system measure in metres?
 
 Boann computes in SI: the cell size of the DEM is read as metres, depths as metres. A grid in
 feet or in degrees runs without an error and gives a wrong flood (a 10 ft cell read as 10 m),

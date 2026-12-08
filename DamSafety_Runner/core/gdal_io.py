@@ -632,7 +632,7 @@ def horizontal_wkt(text):
     return text
 
 
-# 3.141.0 (2026-12-07 CRS and units review): the unit of a result raster, by its file name, written
+# 3.146.0 (2026-12-07 CRS and units review): the unit of a result raster, by its file name, written
 # as the band's unit type. The Runner's results are in feet, ft/s and hours while Boann's own
 # GeoTIFFs of the same flood are in metres and say so; a feet raster with no unit said nothing,
 # and DamSafety Hazard had to judge it from the file name. The names are workflow.py's
@@ -717,7 +717,7 @@ class GeoTiffWriter:
             GS.checked(gdal.Warp(path, tmp, options=gdal.WarpOptions(**no_vshift(gdal, kw))),
                        "reprojecting {}".format(path))
             drv.Delete(tmp)
-        tag_result_unit(path)            # 3.141.0: 'ft', 'ft/s', 'h' on the result rasters
+        tag_result_unit(path)            # 3.146.0: 'ft', 'ft/s', 'h' on the result rasters
         return path
 
 

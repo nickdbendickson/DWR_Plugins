@@ -1,7 +1,7 @@
-"""Runner 3.141.0 (2026-12-07 CRS and units review): a result raster says its unit in the file.
+"""Runner 3.146.0 (2026-12-07 CRS and units review): a result raster says its unit in the file.
 
 The Runner writes depths and water levels in feet, speeds in ft/s, depth x velocity in ft2/s and
-arrival in hours; until 3.141.0 none of its GeoTIFFs said so, while Boann's own GeoTIFFs of the
+arrival in hours; until 3.146.0 none of its GeoTIFFs said so, while Boann's own GeoTIFFs of the
 same flood are in metres and say 'm'.
 
 - result_unit_by_file_name: every result name of workflow.py has its unit, any other name none.
