@@ -36,28 +36,47 @@ def _failed(what, gdal, msg=""):
     return RuntimeError("{} failed{}".format(what, ": " + msg if msg else ""))
 
 
+# GDAL's utility functions (gdal.Warp and the like) report failure by returning None. When one
+# recovers from a failure along the way (a broken mask sidecar, say), exception mode clears it on
+# success, while the default mode leaves it in GDAL's error state; `call` ignores that state for
+# them, as exception mode does.
+_UTILITIES = frozenset((
+    "Info", "VectorInfo", "MultiDimInfo", "Translate", "Warp", "VectorTranslate", "DEMProcessing",
+    "Nearblack", "Grid", "Rasterize", "Footprint", "BuildVRT", "TileIndex", "MultiDimTranslate"))
+
+
+def _utility(fn):
+    return (getattr(fn, "__module__", None) == "osgeo.gdal"
+            and getattr(fn, "__name__", None) in _UTILITIES)
+
+
 def call(what, fn, *args, **kw):
     """fn(*args, **kw): a GDAL / OGR / OSR call that returns a dataset, a geometry, an array, a
     flag or an error code (Warp, Create, ReadAsArray, WriteArray, SetGeoTransform, ImportFromWkt,
     Transform, Intersects, ...). The same in both modes: RuntimeError "<what> failed: <GDAL
     message>" when the call raises (exception mode), or returns None or a non-zero error code
     (CE_None and OGRERR_NONE are 0), or leaves a failure in GDAL's error state, as exception mode
-    raises then. Boann 13.4.0."""
+    raises then (not for gdal.Warp and GDAL's other utility functions: exception mode clears a
+    failure they recovered from). What a failed call returned is let go of before the error is
+    raised, so a dataset it opened is closed. Boann 13.4.0."""
     from osgeo import gdal
     gdal.ErrorReset()
     try:
         r = fn(*args, **kw)
     except RuntimeError as e:
         raise _failed(what, gdal, str(e)) from None
-    if r is None or (type(r) is int and r != 0) or gdal.GetLastErrorType() >= gdal.CE_Failure:
-        raise _failed(what, gdal)
+    if r is None or (type(r) is int and r != 0) or (
+            not _utility(fn) and gdal.GetLastErrorType() >= gdal.CE_Failure):
+        err = _failed(what, gdal)
+        r = None                    # close it now; the raised error's traceback keeps this frame
+        raise err
     return r
 
 
 def features(layer, what):
     """The features of an OGR layer, from its first; RuntimeError "<what> failed: ..." when one
     cannot be read, in both modes. In the default mode GDAL 3.8 gives the features of a cut-short
-    shapefile with no geometry, and leaves the read error only in its error state."""
+    shapefile with no geometry: the read error is only printed and left in its error state."""
     from osgeo import gdal
     layer.ResetReading()
     while True:
@@ -75,22 +94,25 @@ def features(layer, what):
 
 def create(driver, path, *args, **kw):
     """driver.Create(path, ...), or RuntimeError "creating <path> failed: ...". Create replaces
-    a file already at `path`; in exception mode GDAL 3.8 instead raises, with no message, when
-    that file is a GeoTIFF cut short (by a full disk, say). Then the file is removed and Create
-    tried once more, as it is replaced in the default mode. `path` may be path-like."""
+    a file already at `path`; when that file is a GeoTIFF cut short (by a full disk, say), GDAL
+    3.8 instead raises, with no message, in exception mode, and in the default mode gives a
+    dataset with a failure in its error state. Then the file is removed and Create tried once
+    more, as it is replaced in the default mode. No dataset of the first try is open at the
+    removal (Windows cannot remove an open file). `path` may be path-like."""
     import os
     path = os.fspath(path)                  # GDAL before 3.8 takes only str
     what = "creating {}".format(path)
+    first = None
     try:
         return call(what, driver.Create, path, *args, **kw)
     except RuntimeError as e:
         if not os.path.isfile(path):
             raise
-        first = e
+        first = str(e)                      # the message only: the error holds call's frame
     try:
         os.remove(path)
     except OSError:
-        raise first from None
+        raise RuntimeError(first) from None
     return call(what, driver.Create, path, *args, **kw)
 
 

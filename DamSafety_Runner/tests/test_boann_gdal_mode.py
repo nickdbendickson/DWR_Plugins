@@ -163,6 +163,11 @@ def boann_gdal_mode_crest_burn_and_prep_readers_keep_the_mode_and_raise_runtimee
         nocrs = os.path.join(d, "dem_nocrs.tif")        # a DEM with no coordinate system
         _tif(nocrs, zf.reshape(20, 10, 20, 10).mean(axis=(1, 3)), 10.0, epsg=None)
         gpkg = _two_raster_gpkg(os.path.join(d, "two.gpkg"), dem)    # opens with no bands
+        masked = os.path.join(d, "masked", "fine.tif")  # the fine DEM, and a mask sidecar cut short
+        os.makedirs(os.path.dirname(masked))
+        shutil.copyfile(fine, masked)
+        with open(masked + ".msk", "wb") as f:          # a TIFF header and no directory: GDAL
+            f.write(b"II*\x00\x08\x00\x00\x00")         # warps without it, and succeeds
         burnt = {}
         for mode in ((0, 0, 0), (1, 1, 1)):
             _set(mode)
@@ -184,6 +189,11 @@ def boann_gdal_mode_crest_burn_and_prep_readers_keep_the_mode_and_raise_runtimee
             assert st.get("raised", 0) > 0, st
             assert _modes() == mode, ("burn_file", mode, _modes())
             burnt[mode] = gdal.Open(out).ReadAsArray()
+            # gdal.Warp recovers from the broken sidecar: exception mode clears that failure, and
+            # the default mode, which leaves it in GDAL's error state, must not stop on it
+            out_m = os.path.join(d, "burnt_masked_{}.tif".format(mode[0]))
+            assert crest.burn_file(dem, out_m, [road], masked).get("raised", 0) > 0
+            assert np.array_equal(gdal.Open(out_m).ReadAsArray(), burnt[mode]), mode
             said, err = [], io.StringIO()
             with contextlib.redirect_stderr(err):
                 rc = prep.main(["crest", dem, os.path.join(d, "cli_{}.tif".format(mode[0])),
@@ -293,14 +303,15 @@ def boann_gdal_mode_conditioner_raises_runtimeerror_in_both_modes():
     """grid/condition.py: its DEM reader and writer, and its keep-out mask, keep the mode and
     give the same mask in both. A missing, band-less or cut-short DEM, an unwritable output, and
     a keep-out layer that is cut short (in the default mode GDAL 3.8 read 1 of a shapefile's 10
-    footprints, without a word), holds a point at 0, 0 (outside UTM 14N's area) or a footprint
-    whose ring is not closed (GEOS refuses it; the default mode left only an error state), is in a
-    local system, has a coordinate system when the DEM has none, or fails to burn: each raises
-    RuntimeError naming the file or layer. A layer with no coordinate system is taken to be in the
-    DEM's, as before."""
+    footprints, printed an error and went on), holds a point at 0, 0 (outside UTM 14N's area) or
+    a footprint whose ring is not closed (GEOS refuses it; the default mode went on there too),
+    is in a local system, has a coordinate system when the DEM has none, or fails to burn: each
+    raises RuntimeError naming the file or layer. A layer with no coordinate system is taken to be
+    in the DEM's, now also on a DEM with none in exception mode (it raised there). Curved and
+    triangulated footprints burn as their polygons (GDAL's rasterizer leaves them out)."""
     need_osgeo()
     import pathlib
-    from osgeo import gdal
+    from osgeo import gdal, ogr, osr
     from DamSafety_Core.boann.grid import condition as C
     before = _modes()
     d = tempfile.mkdtemp(prefix="boann_gdal_mode_")
@@ -324,6 +335,8 @@ def boann_gdal_mode_conditioner_raises_runtimeerror_in_both_modes():
         lot = (X0 + 50.0, Y0 - 60.0, X0 + 70.0, Y0 - 40.0)           # a 20 m footprint
         ten = [(X0 + 15.0 * i, Y0 - 30.0, X0 + 15.0 * i + 10.0, Y0 - 20.0) for i in range(10)]
         good = _shapefile(os.path.join(d, "good"), [lot])
+        lots = [(lot[0] + dx, lot[1], lot[2] + dx, lot[3]) for dx in (0.0, 50.0, 100.0)]
+        flat = _shapefile(os.path.join(d, "flat"), lots)        # the lots as plain polygons
         noprj = _shapefile(os.path.join(d, "noprj"), [lot], prj=False)
         local = _shapefile(os.path.join(d, "local"), [lot], local=True)
         whole = _shapefile(os.path.join(d, "whole"), ten)
@@ -347,6 +360,21 @@ def boann_gdal_mode_conditioner_raises_runtimeerror_in_both_modes():
                 "name": "urn:ogc:def:crs:EPSG::26914"}}, "features": [{
                     "type": "Feature", "properties": {},
                     "geometry": {"type": "Polygon", "coordinates": [ring]}}]}, f)
+        curves = None              # three lots: a curve polygon, a multisurface and a TIN
+        if ogr.GetDriverByName("GPKG") is not None:
+            curves = os.path.join(d, "town_limits.gpkg")
+            s = osr.SpatialReference()
+            s.ImportFromEPSG(26914)
+            ds = ogr.GetDriverByName("GPKG").CreateDataSource(curves)
+            lyr = ds.CreateLayer("town_limits", s, ogr.wkbUnknown)
+            box = "({0} {1},{2} {1},{2} {3},{0} {3},{0} {1})"
+            tin = "TIN((({0} {1},{2} {1},{2} {3},{0} {1})),(({0} {1},{2} {3},{0} {3},{0} {1})))"
+            for w in ("CURVEPOLYGON(COMPOUNDCURVE({}))".format(box.format(*lots[0])),
+                      "MULTISURFACE(({}))".format(box.format(*lots[1])), tin.format(*lots[2])):
+                f = ogr.Feature(lyr.GetLayerDefn())
+                f.SetGeometry(ogr.CreateGeometryFromWkt(w))
+                lyr.CreateFeature(f)
+            ds = None
         masks = {}
         for mode in ((0, 0, 0), (1, 1, 1)):
             _set(mode)
@@ -358,6 +386,16 @@ def boann_gdal_mode_conditioner_raises_runtimeerror_in_both_modes():
             m, n, per = C.keepout_mask(a.shape, gt, wkt, [good, whole])
             assert n == 11 and per == {good: 1, whole: 10} and m[4:7, 4:8].all(), (n, per)
             masks[mode] = m
+            if curves:
+                for buf in (0.0, 25.0):
+                    mc, nc, _p = C.keepout_mask(a.shape, gt, wkt, [curves], buffer_m=buf)
+                    mg, _n, _p = C.keepout_mask(a.shape, gt, wkt, [flat], buffer_m=buf)
+                    near = mg.copy()                # the lots' cells, and one more around them
+                    for i in (-1, 1):
+                        near |= np.roll(mg, i, 0) | np.roll(mg, i, 1)
+                    near |= np.roll(near, 1, 0) | np.roll(near, -1, 0)
+                    assert nc == 3 and (mc >= mg).all() and not (mc & ~near).any(), (
+                        mode, buf, nc, int(mc.sum()), int(mg.sum()))
             _a, gt0, wkt0 = C._read_raster(nocrs)
             assert wkt0 == ""
             m0, n0, _p = C.keepout_mask(a.shape, gt0, wkt0, [noprj], buffer_m=0.0)
@@ -532,6 +570,21 @@ mode, d, dem = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 for m in (gdal, ogr, osr):
     (m.UseExceptions if mode else m.DontUseExceptions)()
 gdal.PushErrorHandler("CPLQuietErrorHandler")
+if os.path.isdir("/proc/self/fd"):          # Windows' rule: a file open in GDAL cannot be removed
+    def _open_on(path):
+        fds = []
+        for fd in os.listdir("/proc/self/fd"):
+            try:
+                fds.append(os.readlink("/proc/self/fd/" + fd))
+            except OSError:
+                pass
+        return os.path.abspath(path) in fds
+    _remove = os.remove
+    def _windows_remove(path):
+        if _open_on(path):
+            raise PermissionError(13, "in use (Windows)", path)
+        _remove(path)
+    os.remove = _windows_remove
 import numpy as np
 from DamSafety_Core.boann.grid import condition, crest, delta_log
 a = (np.arange(400 * 400, dtype=np.int64).reshape(400, 400) * 7919 % 32000).astype(np.int16)
@@ -570,8 +623,10 @@ def boann_gdal_mode_a_full_disk_raises_and_the_process_lives_on():
     unchanged, no second error printed as Python drops the dataset, and no crash (GDAL 3.8 to
     3.10 freed a dataset twice
     when its Close raised). Then, with room again, the same write over the file cut short works
-    (GDAL 3.8's Create raised there in exception mode). A file-size limit stands for the full
-    disk (POSIX). Without Dataset.Close (GDAL before 3.8) only the process's survival, the mode
+    (GDAL 3.8's Create raised there in exception mode, and in the default mode gave a dataset and
+    an error, which must be closed before the file is removed: where /proc/self/fd shows open
+    files, removing an open one fails here, as it does on Windows). A file-size limit stands for
+    the full disk (POSIX). Without Dataset.Close (GDAL before 3.8) only the process's survival, the mode
     and the rewrite are checked; the raise and the no-second-error checks need 3.8+."""
     need_osgeo()
     try:

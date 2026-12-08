@@ -77,15 +77,35 @@ def _gdal():
     return gdal, ogr, osr
 
 
+def _linear(g, ogr):
+    """`g` in types GDAL's rasterizer burns: it leaves out curves (CurvePolygon, MultiSurface,
+    CircularString, ...; an Esri town limit with true arcs keeps them in a GeoPackage) and
+    triangles, TINs and polyhedral surfaces, without an error (Boann 13.4.0)."""
+    if g.HasCurveGeometry():
+        g = g.GetLinearGeometry()
+    t = ogr.GT_Flatten(g.GetGeometryType())
+    if t in (ogr.wkbTriangle, ogr.wkbTIN, ogr.wkbPolyhedralSurface):
+        return ogr.ForceToMultiPolygon(g)
+    if t == ogr.wkbGeometryCollection:
+        c = ogr.Geometry(ogr.wkbGeometryCollection)
+        for i in range(g.GetGeometryCount()):
+            c.AddGeometry(_linear(g.GetGeometryRef(i).Clone(), ogr))
+        return c
+    return g
+
+
 def keepout_mask(shape, geotransform, wkt, layers, buffer_m=DEFAULT_BUFFER_M):
     """Burn the features of `layers` (vector paths) onto a grid of `shape` / `geotransform` /
     `wkt`, each grown by `buffer_m` metres (in the grid's CRS, so the grid must be projected in
     metres). Returns (mask bool array, n_features, per-layer counts dict). A layer with no CRS is
-    taken to be in the grid's. A layer that cannot be opened raises IOError. One that cannot be
-    read to its end (a cut-short shapefile), whose feature cannot be moved onto the grid's CRS (a
-    point outside that CRS's area, or a grid with no CRS) or used (a ring not closed), or that
-    cannot be burned raises RuntimeError naming it. Both GDAL modes do the same (Boann 13.4.0: in
-    the default mode such a feature was left out without a word)."""
+    taken to be in the grid's. Curved and triangulated geometries are burned as polygons and
+    lines. A layer that cannot be opened raises IOError. One that cannot be read to its end (a
+    cut-short shapefile), whose feature cannot be moved onto the grid's CRS (a point outside that
+    CRS's area; a GeoPackage layer that GDAL 3.8 or earlier saved with no CRS, which reads back as
+    "Undefined geographic SRS") or used (a ring not closed), one with a CRS on a grid with none, or
+    one that cannot be burned raises RuntimeError naming it. Both GDAL modes do the same (Boann
+    13.4.0: in the default mode GDAL printed an error and the feature was left out, or, for a
+    layer in a CRS GDAL could not move onto the grid's, burned where it was)."""
     gdal, ogr, osr = _gdal()
     ny, nx = shape
     from . import gdalsafe as GS
@@ -115,14 +135,19 @@ def keepout_mask(shape, geotransform, wkt, layers, buffer_m=DEFAULT_BUFFER_M):
             lyr = src.GetLayer(li)
             name = "keep-out layer {}{}".format(
                 path, " ({})".format(lyr.GetName()) if src.GetLayerCount() > 1 else "")
-            onto = "the DEM's coordinate system"
             srs = lyr.GetSpatialRef()
             tr = None
-            if srs is not None and dst is None:
-                raise RuntimeError("moving {} onto {} failed: the DEM has none".format(name, onto))
+            if srs is not None:
+                own = srs.GetName() or "unnamed"
+                onto = "from its coordinate system ({}) onto the DEM's".format(own)
+                if own.startswith("Undefined"):     # a GeoPackage's srs_id 0 or -1
+                    onto += (" (GDAL 3.8 and earlier save a GeoPackage layer with no coordinate "
+                             "system as {}; give the layer the DEM's)".format(own))
+                if dst is None:
+                    raise RuntimeError("moving {} {} failed: the DEM has none".format(name, onto))
             if srs is not None and not srs.IsSame(dst):
                 srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-                tr = GS.call("moving {} onto {}".format(name, onto),
+                tr = GS.call("moving {} {}".format(name, onto),
                              osr.CreateCoordinateTransformation, srs, dst)
             tmp = ogr.GetDriverByName("Memory").CreateDataSource("keepout")
             out = tmp.CreateLayer("keepout", dst, ogr.wkbUnknown)
@@ -133,7 +158,8 @@ def keepout_mask(shape, geotransform, wkt, layers, buffer_m=DEFAULT_BUFFER_M):
                 at = "feature {} of {}".format(feat.GetFID(), name)
                 g = g.Clone()
                 if tr is not None:
-                    GS.call("moving {} onto {}".format(at, onto), g.Transform, tr)
+                    GS.call("moving {} {}".format(at, onto), g.Transform, tr)
+                g = GS.call("using " + at, _linear, g, ogr)
                 if not GS.call("placing " + at, g.Intersects, box):
                     continue
                 if buffer_m > 0:
@@ -220,9 +246,10 @@ def _read_raster(path):
 
 
 def _write_geotiff(path, a, gt, wkt, nodata=-9999.0):
-    """Write `a` (NaN = NoData) as a Float32 GeoTIFF; RuntimeError "writing <path> failed: ..."
-    in both GDAL modes when it cannot be (a full disk included: the file is read back, as GDAL 3.8
-    can lose the error). Boann 13.4.0. Returns `path`, which may be path-like."""
+    """Write `a` (NaN = NoData) as a Float32 GeoTIFF; RuntimeError "creating <path> failed: ..."
+    or "writing <path> failed: ..." in both GDAL modes when it cannot be (a full disk included:
+    the file is read back, as GDAL 3.8 can lose the error). Boann 13.4.0. Returns `path`, which
+    may be path-like."""
     from . import gdalsafe as GS
     gdal, _ogr, _osr = _gdal()
     res = np.where(np.isfinite(a), a, nodata).astype(np.float32)
