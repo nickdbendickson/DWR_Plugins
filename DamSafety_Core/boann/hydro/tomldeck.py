@@ -26,6 +26,7 @@ writes that .par so it can be read or kept.
     bdy = "run.bdy"
     rain = "storm.rain"          # rainfall
     breach = "breach.txt"        # breachfile
+    reservoir = "dam.reservoir.json"  # reservoirfile: level-pool reservoir + breach (reservoir.py)
     gauges = "run.gauge"         # gaugefile
     culverts = "run.culvert"     # culvertfile (ACC, NIT, FV1; culvert_* tuning words go in [solver])
     bridges = "run.bridge"       # bridgefile (ACC, NIT, FV1; bridge_rules goes in [solver])
@@ -108,6 +109,7 @@ PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfil
          ("domain", "start"): "startfile", ("sources", "bci"): "bcifile",
          ("sources", "bdy"): "bdyfile", ("sources", "rain"): "rainfall",
          ("sources", "breach"): "breachfile", ("sources", "gauges"): "gaugefile",
+         ("sources", "reservoir"): "reservoirfile",
          ("sources", "culverts"): "culvertfile", ("sources", "bridges"): "bridgefile",
          ("sources", "breaklines"): "breaklinefile", ("sources", "breakline_dem"): "breaklinedem",
          ("output", "pointfile"): "pointfile", ("output", "flowlines"): "flowlines",
