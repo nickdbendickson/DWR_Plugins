@@ -101,6 +101,28 @@ separate polygons; every ring is simple) in the case's own coordinates, named in
 member. The NetCDF names its CRS with WKT, built in for WGS 84 / NAD83 geographic and their UTM
 zones, or taken from the `crs` key's WKT or .prj.
 
+## Units and the coordinate system (Boann 12.5.0)
+
+Boann computes in SI and reads every number of a case as SI: the DEM's cell size and heights in
+metres, depths in metres, flows in m3/s (a `.bdy` series in m2/s, per metre of width), Manning's
+n in s/m^(1/3), times in seconds in the deck and hours in the arrival grids. Its GeoTIFFs name
+their unit (`m`, `m/s`, `m2/s`, `h`).
+
+`boann run` therefore stops before the solver starts when the case's coordinate system is in
+feet (a State Plane system in feet, for example EPSG:2265) or in degrees (EPSG:4326, EPSG:4269):
+such a grid would run and give a wrong flood, a 10 ft cell read as 10 m. Reproject the DEM to a
+metre system first (`gdalwarp -t_srs EPSG:26914 -tr 10 10 in.tif out.tif`) and convert heights in
+feet to metres. The unit is read from the WKT (the `crs` key or the `.prj` beside the DEM), or,
+for a bare EPSG code, from the EPSG registry's list of projected codes that are not in metres
+and of geographic codes (`crs_units.py`). A case with no `crs` and no `.prj` cannot be judged
+and runs with the "no coordinate system" warning; a height in feet in a metre system is not
+detected either, so check the DEM's vertical unit yourself.
+
+Gravity: ACC and NIT use g = 9.81 m/s2; FV1, FV2, DG2, the sub-grid FV scheme and the culvert
+and bridge rules use 9.80665. The two are 0.03 % apart, far below any other error in a flood
+run. They are left as they are because making them equal would move every ACC and NIT result
+for no gain in accuracy.
+
 ## Time-sampled products (Boann 10.3.0)
 
 While `boann run` writes products, the ACC, FV1 / FV2 / DG2 and NIT engines hand their state to
