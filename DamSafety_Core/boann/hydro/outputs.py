@@ -154,6 +154,12 @@ def builtin_wkt(epsg):
                 cm=6 * zone - 183, fn=10000000 if south else 0, c=epsg)
 
 
+def is_crs_code(value):
+    """True for a crs value parse_crs reads as a code ('EPSG:26914', '26914', 'ESRI:102003'),
+    not as WKT or a file (ensemble.write_member keeps such a value as it is)."""
+    return bool(_EPSG_RE.match(str(value)))
+
+
 def parse_crs(value, base_dir="."):
     """Crs from a case's crs value: 'EPSG:26914', '26914', 'ESRI:102003' (Boann 13.5.0), WKT
     text or a path to a WKT file."""
@@ -166,7 +172,15 @@ def parse_crs(value, base_dir="."):
     if m:
         code = int(m.group(2))
         if (m.group(1) or "").upper() == "ESRI":
-            from .crs_units import esri_code
+            from .crs_units import ESRI_NOT_EPSG, esri_code
+            if code in ESRI_NOT_EPSG:
+                raise ValueError(
+                    "crs '{0}': ESRI:{1} ({2}) is another system than EPSG:{1}, which Boann reads "
+                    "a bare {1} as: give the system's WKT as a .prj".format(
+                        s, code, ESRI_NOT_EPSG[code]))
+            if code >= 900000:
+                raise ValueError("crs '{}': ESRI has no code from 900000 up: give the system's "
+                                 "WKT as a .prj".format(s))
             if not esri_code(code):
                 raise ValueError(
                     "crs '{}': below 37000 Boann reads a code as EPSG's (an ArcGIS WKID there is "
@@ -791,7 +805,7 @@ def input_files(par_path, par):
     return out
 
 
-def manifest_warnings(stats, mass_pct, crs, tif=False):
+def manifest_warnings(stats, mass_pct, crs, tif=False, geojson=False):
     w = []
     if mass_pct is not None and abs(mass_pct) > 1.0:
         w.append("cumulative volume error {:.2f}% is over 1%".format(mass_pct))
@@ -817,8 +831,8 @@ def manifest_warnings(stats, mass_pct, crs, tif=False):
             w.append("the GeoTIFFs name {0} in a user-defined GeoKey (a GeoKey holds only an "
                      "EPSG code below 32767) but carry none of its parameters, and GDAL reads "
                      "them as a local system with no georeference: assign it to them before use "
-                     "(for example gdal_edit.py -a_srs {0} <the .tif>); the GeoJSON files name "
-                     "it".format(crs.label()))
+                     "(for example gdal_edit.py -a_srs {0} <the .tif>){1}".format(
+                         crs.label(), "; the GeoJSON files name it" if geojson else ""))
     bl = stats.get("breaklines")
     if isinstance(bl, dict):                  # breakline.load's unit warnings (Boann 13.5.0)
         w.extend(str(m) for m in bl.get("warnings") or ())
@@ -984,7 +998,8 @@ def post_run(par_path, stats, solver=None, products=None, command=None, started=
                           if held > 0 and stats.get("mass_error_m3") is not None else None),
             "cumulative_error_pct_mass_log": mass_pct,
         },
-        "warnings": manifest_warnings(stats, mass_pct, crs, tif="tif" in want),
+        "warnings": manifest_warnings(stats, mass_pct, crs, tif="tif" in want,
+                                      geojson="geojson" in want),
     }
     if stats.get("losses"):
         run["losses"] = dict(stats["losses"])

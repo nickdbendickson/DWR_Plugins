@@ -37,7 +37,10 @@ or in degrees used to run and give a wrong flood whose GeoTIFFs said metres.
   with GDAL, the ESRI lists agree with it.
 - boann_crs_esri_codes_below_37000_and_the_esri_key (13.5.0): the 34 codes below 37000 PROJ has
   only as ESRI's (26788, NAD27 Michigan North ft, among them) are read as ESRI's and stop when in
-  feet or degrees; the key takes ESRI:102003 and refuses ESRI: on a code EPSG has.
+  feet or degrees; the key takes ESRI:102003 (and boann ensemble keeps it) and refuses ESRI: on a
+  code EPSG has, saying why for ESRI:4812 and from 900000 up.
+- boann_crs_esri_metre_case_runs_and_run_json_warns (13.5.0, CPU build): a case on an ESRI code
+  in metres runs, and run.json warns of its GeoTIFFs (the GeoJSON named only when written).
 - boann_crs_wkt_route_keeps_a_3d_geographic_systems_heights (13.5.0, GDAL): a 3D geographic
   system given as a key file or .prj gets -novshift for its target with no vertical CRS, which
   keeps its heights.
@@ -913,7 +916,9 @@ def boann_crs_esri_codes():
         # with no EPSG code); not when no GeoTIFF is written, nor for an EPSG code
         w = o.manifest_warnings({}, 0.0, metre, tif=True)
         assert len(w) == 1 and "the GeoTIFFs name ESRI:102003 in a user-defined GeoKey" in w[0] \
-            and "gdal_edit.py -a_srs ESRI:102003 <the .tif>" in w[0], w
+            and "gdal_edit.py -a_srs ESRI:102003 <the .tif>" in w[0] and "GeoJSON" not in w[0], w
+        w = o.manifest_warnings({}, 0.0, metre, tif=True, geojson=True)
+        assert len(w) == 1 and w[0].endswith("; the GeoJSON files name it"), w
         wkt_only = o.parse_crs(UTM_M)                  # a WKT with no authority
         assert wkt_only.epsg is None, wkt_only.epsg
         w = o.manifest_warnings({}, 0.0, wkt_only, tif=True)
@@ -996,16 +1001,39 @@ def boann_crs_esri_codes_below_37000_and_the_esri_key():
     assert cu.unit_problem(o.parse_crs("ESRI:102720")).startswith(
         "the coordinate system (ESRI:102720) does not measure in metres")
     assert o.parse_crs("ESRI:26788").label() == "ESRI:26788"
-    for value, code in (("ESRI:26914", 26914), ("ESRI:4812", 4812)):
+    for value, says in (
+            ("ESRI:26914", "below 37000 Boann reads a code as EPSG's"),
+            ("esri:26914", "give crs EPSG:26914 if that is the system"),
+            # ESRI:4812 (Voirol 1960 Paris, grads) is not EPSG:4812 (a Gauss-Kruger zone in metres)
+            ("ESRI:4812", "ESRI:4812 (GCS_Voirol_Unifie_1960_Paris, in grads) is another system "
+                          "than EPSG:4812"),
+            ("ESRI:900913", "ESRI has no code from 900000 up")):
         try:
             o.parse_crs(value)
         except ValueError as e:
-            assert "below 37000 Boann reads a code as EPSG's" in str(e) \
-                and "give crs EPSG:{} if that is the system".format(code) in str(e), str(e)
+            assert says in str(e), (value, str(e))
+            assert value == "ESRI:4812" or "EPSG:4812" not in str(e), str(e)
+            assert value not in ("ESRI:4812", "ESRI:900913") or "give crs EPSG" not in str(e), \
+                str(e)
         else:
             raise AssertionError("read: " + value)
+    assert set(cu.ESRI_NOT_EPSG) == {4812} and not any(
+        a <= c <= b for c in cu.ESRI_NOT_EPSG for a, b in cu.ESRI_BELOW)
     tmp = tempfile.mkdtemp(prefix="boann_crs_units_")
     try:
+        # boann ensemble keeps a code as it is in each member's deck (it took ESRI:102003 for a
+        # file name beside the case)
+        from nd_breach_runner.core.metalflood import ensemble
+        from nd_breach_runner.core.metalflood.deckio import read_par
+        for value, label in (("ESRI:102003", "ESRI:102003"), ("esri: 31917", "ESRI:31917"),
+                             ("102003", "ESRI:102003"), ("EPSG:26914", "EPSG:26914")):
+            case = valley_deck(os.path.join(tmp, "ens", value.replace(":", "_").replace(" ", "")),
+                               sim_s=600.0, extra=["crs " + value])
+            member = ensemble.write_member(case, {"name": "a"},
+                                           os.path.join(os.path.dirname(case), "member"))
+            par = read_par(member)
+            assert par["crs"] == value.strip(), (value, par["crs"])
+            assert o.parse_crs(par["crs"], os.path.dirname(member)).label() == label, value
         _stops(valley_deck(os.path.join(tmp, "michigan"), sim_s=600.0, extra=["crs 26788"]),
                "(ESRI:26788) does not measure in metres", "-s_srs ESRI:26788")
         _stops(valley_deck(os.path.join(tmp, "esri_key"), sim_s=600.0,
@@ -1017,8 +1045,20 @@ def boann_crs_esri_codes_below_37000_and_the_esri_key():
         from osgeo import gdal, osr
     except ImportError:
         return
+    # the registry's ESRI codes below 37000 are ESRI_BELOW and ESRI_NOT_EPSG (PROJ 9.4 and 9.8.1;
+    # a later registry may add one, which the lists would then need)
+    below = {int(i.code) for i in osr.GetCRSInfoListFromDatabase("ESRI")
+             if i.code.isdigit() and int(i.code) < 37000}
+    listed = {c for a, b in cu.ESRI_BELOW for c in range(a, b + 1)} | set(cu.ESRI_NOT_EPSG)
+    if (osr.GetPROJVersionMajor(), osr.GetPROJVersionMinor()) <= (9, 8):
+        assert below <= listed, sorted(below - listed)
     gdal.PushErrorHandler("CPLQuietErrorHandler")
     try:
+        for code in cu.ESRI_NOT_EPSG:                # EPSG has the number, for another system
+            e, r = osr.SpatialReference(), osr.SpatialReference()
+            if e.SetFromUserInput("EPSG:{}".format(code)) == 0 and \
+                    r.SetFromUserInput("ESRI:{}".format(code)) == 0:
+                assert e.IsGeographic() != r.IsGeographic(), code
         for lo, hi in cu.ESRI_BELOW:
             for code in range(lo, hi + 1):
                 s = osr.SpatialReference()
@@ -1037,6 +1077,37 @@ def boann_crs_esri_codes_below_37000_and_the_esri_key():
                     assert s.IsProjected() and abs(s.GetLinearUnits() - 1.0) < 1e-9, code
     finally:
         gdal.PopErrorHandler()
+
+
+@test
+def boann_crs_esri_metre_case_runs_and_run_json_warns():
+    """Boann 13.5.0 review rounds 4-5, a real run (CPU build): a case on an ESRI code in metres
+    (ESRI:31491, below 37000; ESRI:102003 written with its prefix) runs, and run.json warns that
+    GDAL reads its GeoTIFFs as a local system and how to assign the system, naming the GeoJSON
+    files only when they are written; no warning when no GeoTIFF is written, nor on an EPSG
+    code."""
+    _need_cpu_build()
+    tmp = tempfile.mkdtemp(prefix="boann_crs_units_")
+    try:
+        for name, crs, products, says in (
+                ("tif", "31491", "tif", "the GeoTIFFs name ESRI:31491"),
+                ("tifgj", "ESRI:102003", "tif,geojson", "the GeoTIFFs name ESRI:102003"),
+                ("csv", "31491", "csv", None),
+                ("epsg", "EPSG:26914", "tif", None)):
+            case = valley_deck(os.path.join(tmp, name), sim_s=600.0,
+                               extra=["crs " + crs, "z_units metres", "xy_units metres"])
+            st = cli.run(case, solver="fv", backend="cpu", quiet=True, products=products)
+            with open(st["run_json"]) as f:
+                warnings = json.load(f)["warnings"]
+            geo = [w for w in warnings if "user-defined GeoKey" in w]
+            if says is None:
+                assert not geo, (name, warnings)
+                continue
+            assert len(geo) == 1 and geo[0].startswith(says), (name, warnings)
+            assert ("GeoJSON" in geo[0]) == ("geojson" in products), (name, geo)
+            assert any(f.endswith(".tif") for f in os.listdir(os.path.dirname(st["run_json"])))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 @test

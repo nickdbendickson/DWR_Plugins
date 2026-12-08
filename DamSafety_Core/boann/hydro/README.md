@@ -289,7 +289,8 @@ are in `reservoir.py`'s notes.
 
 `<resroot>.reservoir.csv` holds the routed pool every step (time, level, volume, inflow, breach
 and spillway flow, tailwater, breach invert and bottom width), written once the run has finished
-(Boann 13.5.0: a case the engine stops leaves the results folder as it was); the run's stats and `run.json`
+(Boann 13.5.0: a case the engine stops, on a breakline in feet for example, leaves an earlier
+run's table as it was; the derived deck is written beside the deck before the engine runs); the run's stats and `run.json`
 carry the peak, its time, the volume released and the parameters used (and where Froehlich's
 filled them in). The flow series on the grid is thinned to stay within 0.2 % of the peak and
 scaled to keep the routed volume.

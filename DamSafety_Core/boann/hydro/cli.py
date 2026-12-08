@@ -254,10 +254,11 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
         raise CliError(str(e))
     # Boann 13.4.0 (#687): a level-pool reservoir with a breach (reservoirfile) is routed here and
     # its outflow put on the grid as point inflows in a derived deck (reservoir.py). After the
-    # coordinate-system check and the declaration, so a case they stop writes nothing. The
-    # breakline unit checks run in the engine, after the derived deck is written beside the case,
-    # so the routed table goes into the results folder only once the run has finished
-    # (Boann 13.5.0): a case they stop leaves that folder as it was
+    # coordinate-system check and the declaration, so a .par case they stop writes nothing (a
+    # TOML case's deck went into its results folder above, before any check). The breakline unit
+    # checks run in the engine, after the derived deck is written beside the deck, so the routed
+    # table goes into the results folder only once the run has finished (Boann 13.5.0): a case
+    # they stop leaves an earlier run's table as it was
     from . import reservoir
     try:
         par_path, res_summary = reservoir.prepare(par_path, log=None if quiet else out,

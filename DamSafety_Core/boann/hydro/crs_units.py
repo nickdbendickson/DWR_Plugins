@@ -69,6 +69,11 @@ ESRI_BELOW = _ranges("""
 """)
 
 
+# ESRI's codes below 37000 whose EPSG code of the same number is another system: Boann reads a bare
+# code as the EPSG one, and `crs ESRI:<code>` is refused (outputs.parse_crs)
+ESRI_NOT_EPSG = {4812: "GCS_Voirol_Unifie_1960_Paris, in grads"}
+
+
 def esri_code(code):
     """True for a code Boann reads as ESRI's: from 37000 up (not 900913, which PROJ has as
     EPSG:900913), or one of ESRI_BELOW."""
