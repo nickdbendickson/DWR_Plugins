@@ -139,6 +139,8 @@ struct Params {
     uint bbase;           // where the bridge block starts in ser_ab
     uint n_zface;         // breakline crest faces (Boann 11.1.0); 0: none
     uint zbase;           // where the crest block starts in ser_ab
+    uint loss;            // 1: rainfall losses (losses.py): nm[nx*ny + C] is cell C's share of the
+                          // rain that reaches the grid (0..1); 0: every cell gets all of it
     real dx;
     real dt_max;          // initial_tstep
     real alpha;           // min(cfl, CFL_MAX)
@@ -918,7 +920,14 @@ kernel void k_scale(A9_ARGS) {
                    a9_max(qs, RL(0.0));
         real dt = st[S_DT];
         real vout = dt * p.dx * out;
-        real avail = h[C] * p.dx * p.dx + inq[C] + st[S_RDEPTH] * p.dx * p.dx;
+        real avail;
+        if (p.loss != 0u) {
+            // rainfall losses (losses.py): the cell's share of the rain; the plain expression
+            // below is kept as it was so a run without losses is computed exactly as before
+            avail = h[C] * p.dx * p.dx + inq[C] + (st[S_RDEPTH] * nm[p.nx * p.ny + C]) * p.dx * p.dx;
+        } else {
+            avail = h[C] * p.dx * p.dx + inq[C] + st[S_RDEPTH] * p.dx * p.dx;
+        }
         if (vout > avail) {
             f = a9_max(avail, RL(0.0)) / vout;   // avail < 0 only where a culvert draws
         }
@@ -1030,7 +1039,12 @@ kernel void k_update(A9_ARGS) {
             inq[C] = RL(0.0);
         }
         if ((okc & A9_OK_VALID) != 0) {
-            real hn = hc + st[S_RDEPTH];
+            real hn;
+            if (p.loss != 0u) {
+                hn = hc + st[S_RDEPTH] * nm[p.nx * p.ny + C];   // rainfall losses: the cell's share
+            } else {
+                hn = hc + st[S_RDEPTH];
+            }
             if (hn < RL(0.0)) {
                 clip = -hn * a;
                 hn = RL(0.0);
