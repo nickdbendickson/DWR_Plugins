@@ -13,7 +13,7 @@ def vtg_1990_absaraka_worked_values():
     hw_m = 28.0 * FT
     vw_m3 = 1615.496 * ACFT
     b, tf_s, z = br.vtg_1990(vw_m3, hw_m, erodible=True)
-    # Bave = 2.5 hw + Cb (m); tf = 0.015 hw (h); side slope 1H:1V (3.143.0, HEC TD-39; 0.5H:1V
+    # Bave = 2.5 hw + Cb (m); tf = 0.015 hw (h); side slope 1H:1V (3.146.0, HEC TD-39; 0.5H:1V
     # for cohesive soils)
     assert abs(b - (2.5 * hw_m + 18.3)) < 1e-9, b
     assert abs(tf_s / 3600.0 - 0.015 * hw_m) < 1e-12, tf_s

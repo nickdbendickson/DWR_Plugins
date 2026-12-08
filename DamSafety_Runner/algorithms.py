@@ -53,7 +53,7 @@ SET_CREST_DEM = "NDBREACH_CREST_BURN_DEM"         # 3.15.0: the 1 m DEM (VRT) th
 METHODS = [(m, brmod.METHOD_LABELS[m]) for m in brmod.METHODS]
 
 
-# 3.143.0: the breach weir coefficient choices (BreachOverrides.weir_c, display text)
+# 3.146.0: the breach weir coefficient choices (BreachOverrides.weir_c, display text)
 BREACH_WEIR_C_CHOICES = (
     (None, "Fread broad-crested 3.1 (sides 2.45) - the standing default"),
     (brmod.WEIR_C_TD39, "HEC TD-39: 2.6 widening phase / 3.2 still cutting down, by the "
@@ -64,7 +64,7 @@ BREACH_WEIR_C_CHOICES = (
 
 def _xz_overrides(alg, parameters, context):
     """3.21.0: the Xu & Zhang (2009) dam type and erodibility, when the algorithm has them.
-    3.143.0: also the Von Thun & Gillette cohesive switch and the breach weir coefficient."""
+    3.146.0: also the Von Thun & Gillette cohesive switch and the breach weir coefficient."""
     out = {}
     if alg.parameterDefinition("VTG_COHESIVE") is not None:
         out["vtg_cohesive"] = alg.parameterAsBool(parameters, "VTG_COHESIVE", context)
@@ -90,7 +90,7 @@ TIERS = [(workflow.TIER_LISFLOOD, "LISFLOOD-FP only"),
 # 3.22.0: the run tools' flood engine choice. 3.121.0: Boann, fast (index 1, "gpu") is the
 # default. LISFLOOD-FP stays index 0. The index order is unchanged: a saved model keeps its engine.
 FLOOD_ENGINES = ("lisflood", "gpu", "gpu-fv", "gpu-fv2", "gpu-dg2", "gpu-sgc", "gpu-subfv",
-                 "auto", "gpu-subli")
+                 "auto", "gpu-subli", "gpu-fvq", "gpu-accq")
 # 3.44.0: plain labels (the engine runs on a Mac's GPU or any computer's CPU, so no label says
 # "Apple GPU"), research solvers marked Advanced, and "Recommended (auto)" APPENDED so saved
 # models and scripts keep their indices. 3.121.0: the default index is 1, Boann fast, not 0.
@@ -106,7 +106,10 @@ FLOOD_ENGINES_TEXT = [
     "Advanced: Boann, sub-grid finite volume (coarse grid; research, can over-pond narrow channels)",
     "Recommended (auto): picks for this computer",
     # 3.79.0, appended (indices 0-7 unchanged)
-    "Advanced: Boann, sub-grid local inertial (coarse cells that keep the DEM's detail; new)"]
+    "Advanced: Boann, sub-grid local inertial (coarse cells that keep the DEM's detail; new)",
+    # 3.144.0, appended (indices 0-8 unchanged): Boann on a block quadtree
+    "Advanced: Boann, shock-capturing on a quadtree (fine cells where the ground needs them; new)",
+    "Advanced: Boann, fast on a quadtree (ACC; floodplains, not steep fast fronts; new)"]
 DEFAULT_MAX_EXTENT_MI = 20.0     # the run tools' and Setup's default largest domain side
 ZUNITS = [("auto", "Detect from the raster"), ("feet", "Feet"),
           ("us_feet", "US survey feet"), ("meters", "Meters"),
@@ -687,9 +690,9 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             self._bool("VTG_COHESIVE", "Von Thun & Gillette: cohesive soils", False,
                        advanced=True,
                        help="Breach side slopes 0.5H:1V for cohesive embankments, else 1H:1V "
-                            "(HEC TD-39).")                                 # 3.143.0
+                            "(HEC TD-39).")                                 # 3.146.0
             p = QgsProcessingParameterEnum(
-                "BREACH_WEIR_C", "Breach weir coefficient (3.143.0)",
+                "BREACH_WEIR_C", "Breach weir coefficient (3.146.0)",
                 [t for _k, t in BREACH_WEIR_C_CHOICES], defaultValue=0)
             set_advanced(p)
             self.addParameter(p)
@@ -1006,7 +1009,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   maximum=1.0)
         self._num("NEAR_DAM_N", "Manning's n x this just below the dam, back to normal by a "
                   "mile (HEC TD-39 suggests 2; 1 = off)", 1.0, minimum=1.0, maximum=3.0,
-                  advanced=True)                                             # 3.143.0
+                  advanced=True)                                             # 3.146.0
         self.addParameter(QgsProcessingParameterRasterLayer(
             "MANNING_RASTER", "Manning's n raster (values of n)", optional=True))
         self.addParameter(QgsProcessingParameterRasterLayer(
@@ -1449,7 +1452,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         if self.parameterDefinition("SUBGRID_R") is not None:
             _sr = self._opt(parameters, "SUBGRID_R", context)
             st.user_subgrid_r = int(_sr) if _sr is not None else None
-        if self.parameterDefinition("NEAR_DAM_N") is not None:              # 3.143.0
+        if self.parameterDefinition("NEAR_DAM_N") is not None:              # 3.146.0
             st.near_dam_n_factor = float(g("NEAR_DAM_N") or 1.0)
         if self.parameterDefinition("PIPE_FRACTION") is not None:
             st.overrides = brmod.BreachOverrides(

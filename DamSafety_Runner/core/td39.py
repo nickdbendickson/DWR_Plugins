@@ -1,4 +1,4 @@
-"""3.143.0: checks from HEC Training Document 39, "Using HEC-RAS for Dam Break Studies"
+"""3.146.0: checks from HEC Training Document 39, "Using HEC-RAS for Dam Break Studies"
 (USACE HEC, August 2014).
 
 level_pool_error  Fread (2006), TD-39 Figure 1: the error in the rising limb / peak of the
@@ -90,7 +90,7 @@ def level_pool_text(r):
     return t
 
 
-# 3.143.0, TD-39 "Manning's n Values Immediately below Dam": the breach flood carries sediment
+# 3.146.0, TD-39 "Manning's n Values Immediately below Dam": the breach flood carries sediment
 # and debris and is very turbulent, which raises the water surface; a reasonable approach is
 # double the normal n directly below the dam, back to normal where that recedes.
 NEAR_DAM_N_FULL_FT = 1000.0

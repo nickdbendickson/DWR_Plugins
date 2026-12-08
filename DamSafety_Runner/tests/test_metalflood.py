@@ -1006,7 +1006,8 @@ def sgc_engine_is_retired_and_its_slot_kept():
         # left an engine unreachable, #446). This guards that drift for every entry.
         exe_for = {"gpu": lf.GPU_EXE, "gpu-fv": lf.GPU_FV_EXE, "gpu-fv2": lf.GPU_FV2_EXE,
                    "gpu-dg2": lf.GPU_DG2_EXE,
-                   "gpu-subfv": lf.GPU_SUBFV_EXE, "gpu-subli": lf.GPU_SUBLI_EXE}
+                   "gpu-subfv": lf.GPU_SUBFV_EXE, "gpu-subli": lf.GPU_SUBLI_EXE,
+                   "gpu-fvq": lf.GPU_FVQ_EXE, "gpu-accq": lf.GPU_ACCQ_EXE}
         for _w in algs.FLOOD_ENGINES[1:]:               # every engine except LISFLOOD-FP (index 0)
             if _w in ("auto", "gpu-sgc"):               # auto: tested below; gpu-sgc: retired
                 continue
