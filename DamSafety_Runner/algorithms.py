@@ -798,7 +798,39 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   "to the LiDAR; farther off = the LiDAR inverts are used and the run report says so.")
         self._text("CULVERT_INVENTORY", "Culvert guesses: inventory GeoPackages that size them, "
                    "separated by ;; (NDDOT bridge inventory, NDDOT Center Line Pipes, NTAD NBI; "
-                   "NBI item 43B = 19 is a culvert)", advanced=True)
+                   "NBI item 43B = 19 is a culvert; SARP / USGS stream crossings place and type "
+                   "crossings but carry no size)", advanced=True)
+        self._bool("CULVERT_PACK_CROSSINGS", "Culvert guesses: use the pack's SARP / USGS "
+                   "stream crossings", True, advanced=True,
+                   help="3.138.0: the pack's ABI_small_barriers_surveyed, "
+                   "ABI_road_crossings_unsurveyed and USGS_stream_crossings points. A point near "
+                   "a road-crossing guess tags it with its type; a point on the flow path with no "
+                   "road there becomes a crossing of its own; a crossing typed bridge, ford or "
+                   "no crossing is not cut as a culvert (unless an inventory culvert sized it) "
+                   "and a bridge is left open by the crest burn. They never give a size.")
+        self._bool("CULVERT_XING_TAG", "Crossing points: tag road-crossing guesses", True,
+                   advanced=True, help="A SARP / USGS point within the match distance tags a "
+                   "road-crossing guess with its source and type. Off: no point tags a guess, so "
+                   "no type drops a bridge or a ford.")
+        self._bool("CULVERT_XING_ADD", "Crossing points: add crossings where no road line "
+                   "crosses", True, advanced=True, help="A SARP / USGS point on the flow path (or "
+                   "a CHANNEL_LINES line) with no road-crossing guess near it becomes a guess of "
+                   "its own.")
+        self._bool("CULVERT_XING_MINOR_TAG", "Crossing points on trails / private roads: tag "
+                   "guesses", True, advanced=True, help="USGS points on TIGER classes S1500 and "
+                   "S1710-S1830 (4WD trails, walkways, private roads, bike paths ...).")
+        self._bool("CULVERT_XING_MINOR_ADD", "Crossing points on trails / private roads: add "
+                   "crossings", False, advanced=True, help="USGS points on TIGER classes S1500 "
+                   "and S1710-S1830 become crossings of their own where no road line crosses.")
+        self._bool("CULVERT_XING_MODEL", "Crossing points: model added crossings as culverts", True,
+                   advanced=True, help="Off: the crossings the points add are listed in "
+                   "culvert_candidates.csv only, not modelled.")
+        self._bool("CULVERT_CUT", "Culvert guesses: allow cutting them into the DEM", True,
+                   advanced=True,
+                   help="Off: guessed and inventory-matched culverts are never cut through the "
+                   "embankment. Boann's ACC engine still models them as culvert links and ANUGA "
+                   "as culverts; LISFLOOD-FP and Boann without culvert links leave them out. "
+                   "Culverts in the STRUCTURES layer are not affected.")
         self._num("CULVERT_MATCH_M", "Culvert guesses: take the size of an inventory culvert "
                   "within (m; also drops a guess this close to a STRUCTURES line; starting value "
                   "75 is the engineer's, a screening value you choose)", 75.0, minimum=1.0,
@@ -1787,29 +1819,31 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         burn_guesses = bool(self.parameterDefinition("CULVERT_BURN_GUESSES") is None or
                             self.parameterAsBool(parameters, "CULVERT_BURN_GUESSES", context))
         inventory = []
+
+        def _mk(srs_id, _work=work):
+            ct = QgsCoordinateTransform(QgsCoordinateReferenceSystem("EPSG:{}".format(srs_id)),
+                                        _work, context.transformContext())
+
+            def _f(x, y):
+                q = ct.transform(QgsPointXY(x, y))
+                return q.x(), q.y()
+            return _f
+
+        def _bb(srs_id, _work=work):
+            from qgis.core import QgsRectangle
+            # the search square around the dam, in the layer's CRS (filter before parsing)
+            ct = QgsCoordinateTransform(_work, QgsCoordinateReferenceSystem(
+                "EPSG:{}".format(srs_id)), context.transformContext())
+            r = QgsRectangle(center_xy[0] - radius, center_xy[1] - radius,
+                             center_xy[0] + radius, center_xy[1] + radius)
+            q = ct.transformBoundingBox(r)
+            return (q.xMinimum(), q.yMinimum(), q.xMaximum(), q.yMaximum())
+
         for path in str(parameters.get("CULVERT_INVENTORY") or "").split(";;"):
             path = path.strip().split("|", 1)[0]
             if not path:
                 continue
             from .core.culvert_guess import read_inventory_gpkg
-
-            def _mk(srs_id, _work=work):
-                ct = QgsCoordinateTransform(QgsCoordinateReferenceSystem("EPSG:{}".format(srs_id)),
-                                            _work, context.transformContext())
-
-                def _f(x, y):
-                    q = ct.transform(QgsPointXY(x, y))
-                    return q.x(), q.y()
-                return _f
-            def _bb(srs_id, _work=work):
-                from qgis.core import QgsRectangle
-                # the search square around the dam, in the layer's CRS (filter before parsing)
-                ct = QgsCoordinateTransform(_work, QgsCoordinateReferenceSystem(
-                    "EPSG:{}".format(srs_id)), context.transformContext())
-                r = QgsRectangle(center_xy[0] - radius, center_xy[1] - radius,
-                                 center_xy[0] + radius, center_xy[1] + radius)
-                q = ct.transformBoundingBox(r)
-                return (q.xMinimum(), q.yMinimum(), q.xMaximum(), q.yMaximum())
             try:
                 recs = read_inventory_gpkg(path, _mk, _bb)
             except Exception as e:                               # noqa
@@ -1818,9 +1852,33 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             recs = [r for r in recs if math.hypot(r["x"] - center_xy[0],
                                                   r["y"] - center_xy[1]) <= radius]
             inventory.extend(recs)
-            notes.append("Culvert inventory {}: {} record(s) within the search ({} culverts)".format(
-                os.path.basename(path), len(recs), sum(r["kind"] == "culvert" for r in recs)))
+            notes.append("Culvert inventory {}: {} record(s) within the search ({} culverts{})".format(
+                os.path.basename(path), len(recs), sum(r["kind"] == "culvert" for r in recs),
+                ", {} crossing points".format(sum(r["kind"] == "crossing" for r in recs))
+                if any(r["kind"] == "crossing" for r in recs) else ""))
+        # 3.138.0: the offline pack's SARP / USGS crossing points (culvert_guess.crossing_record)
+        use_pack = bool(self.parameterDefinition("CULVERT_PACK_CROSSINGS") is None or
+                        self.parameterAsBool(parameters, "CULVERT_PACK_CROSSINGS", context))
+        named = [p.strip().split("|", 1)[0] for p in
+                 str(parameters.get("CULVERT_INVENTORY") or "").split(";;") if p.strip()]
+        pack_x = []
+        if use_pack:
+            from .core.culvert_guess import pack_crossing_files
+            pack_x = [p for p in pack_crossing_files() if p not in named]
+        for path in pack_x:
+            from .core.culvert_guess import read_inventory_gpkg
+            try:
+                recs = read_inventory_gpkg(path, _mk, _bb)
+            except Exception as e:                               # noqa
+                notes.append("Crossing points {} not read: {}".format(path, e))
+                continue
+            recs = [r for r in recs if math.hypot(r["x"] - center_xy[0],
+                                                  r["y"] - center_xy[1]) <= radius]
+            inventory.extend(recs)
+            notes.append("Crossing points {} (offline pack): {} within the search".format(
+                os.path.basename(path), len(recs)))
         self._record("Culvert inventory", parameters.get("CULVERT_INVENTORY") or "")
+        self._record("Culvert crossing points (pack)", ";;".join(pack_x))
         # structures
         src = self.parameterAsSource(parameters, "STRUCTURES", context)
         structs = []
@@ -1899,6 +1957,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             if csrc is not None:
                 a, b = tf(csrc)
                 chans = [x[0] for x in qio.lines(csrc, a, b, center_xy, radius)]
+            st.culvert_channel_lines = chans
             if chans:
                 from .core.culvert_guess import guess_crossings
                 rows = guess_crossings(
@@ -1927,6 +1986,14 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         st.culvert_match_m = match_m
         st.culvert_burn_matched = burn_matched
         st.culvert_burn_guesses = burn_guesses
+        for key, attr in (("CULVERT_XING_TAG", "culvert_xing_tag"),       # 3.138.0
+                          ("CULVERT_XING_ADD", "culvert_xing_add"),
+                          ("CULVERT_XING_MINOR_TAG", "culvert_xing_minor_tag"),
+                          ("CULVERT_XING_MINOR_ADD", "culvert_xing_minor_add"),
+                          ("CULVERT_XING_MODEL", "culvert_xing_model"),
+                          ("CULVERT_CUT", "culvert_cut")):
+            if self.parameterDefinition(key) is not None and parameters.get(key) is not None:
+                setattr(st, attr, self.parameterAsBool(parameters, key, context))
         try:
             st.invert_tol_m = float(self.parameterAsDouble(parameters, "S_INVERT_TOL_FT", context)) * FT
         except Exception:                                        # noqa
