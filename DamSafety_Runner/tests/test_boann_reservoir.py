@@ -1,0 +1,245 @@
+"""Boann 13.4.0: level-pool reservoir with a breach (reservoir.py), breach ensembles and ARR 2019
+hazard classes (ensemble.py, hazard.py).
+
+- boann_reservoir_routing_matches_analytic: a prism pool drained by a full rectangular breach at
+  once (no side slope, no inflow) follows H(t) = (H0^-1/2 + C b t / (2 A))^-2, and the routed
+  outflow volume equals the storage the pool lost.
+- boann_reservoir_breach_laws: Froehlich (2008) fills width / time / side slope from Vw and hb;
+  the opening grows linearly or along a half cosine; Villemonte drowning lowers the flow and
+  stops it when the tailwater reaches the pool; a piping breach flows as an orifice first; an
+  erosion breach grows faster with a larger kd; bad files are refused.
+- boann_reservoir_run_puts_the_outflow_on_the_grid: `boann run` with a reservoirfile (ACC and
+  FV1, CPU) writes the derived deck, the .reservoir.csv and the hazard GeoTIFF, and the grid
+  takes in the routed volume; the TOML [sources] reservoir key runs the same deck.
+- boann_reservoir_breach_ensemble: --sample with --dist draws Latin-hypercube members (one per
+  stratum), res_* keys land in each member's reservoir copy (with absolute CSV paths), and the
+  hazard probability maps fall as the class rises.
+- boann_hazard_arr_classes: the ARR 2019 class limits."""
+import json
+import math
+import os
+import shutil
+import tempfile
+
+import numpy as np
+
+from nd_breach_runner.core.metalflood import cli, ensemble, hazard, outputs, reservoir
+from nd_breach_runner.core.metalflood.cases import valley_deck
+from nd_breach_runner.core.metalflood.deckio import read_par
+from nd_breach_runner.tests.registry import Skip, test
+
+
+def _need_cpu_build():
+    from nd_breach_runner.core.metalflood import backends as mfb
+    if mfb.prebuilt_available():
+        return
+    if os.name == "nt":
+        raise Skip("the engine's CPU build is not made on Windows (a release ships it prebuilt)")
+    if not mfb.find_compiler():
+        raise Skip("no C++ compiler for the engine's CPU build")
+
+
+def _res(**kw):
+    spec = {"version": 1, "inject": [0.0, 0.0], "area_m2": 1.0e5, "floor": 100.0,
+            "start_level": 108.0, "crest": 108.0,
+            "breach": {"mode": "overtopping", "bottom": 100.0, "width": 20.0, "hours": 0.0,
+                       "side_slope": 0.0, "start_h": 0.0}}
+    for k, v in kw.items():
+        if k == "breach":
+            spec["breach"].update(v)
+        else:
+            spec[k] = v
+    return reservoir.Reservoir(spec, tempfile.gettempdir())
+
+
+@test
+def boann_reservoir_routing_matches_analytic():
+    r = _res(dt_s=1.0)
+    tab = r.route(3600.0)
+    A, b, H0 = 1.0e5, 20.0, 8.0
+    C = reservoir.C_RECT
+    t = tab["t_s"]
+    exact = (H0 ** -0.5 + C * b * t / (2.0 * A)) ** -2.0
+    err = np.max(np.abs((tab["level_m"] - 100.0) - exact))
+    assert err < 1e-4, err
+    q = tab["breach_m3s"]
+    vol = float(np.sum(0.5 * (q[1:] + q[:-1]) * np.diff(t)))
+    lost = tab["volume_m3"][0] - tab["volume_m3"][-1]
+    assert abs(vol - lost) / lost < 2e-3, (vol, lost)
+    assert abs(reservoir.C_RECT - 1.7049) < 1e-3 and abs(reservoir.C_TRI - 1.2680) < 1e-3
+
+
+@test
+def boann_reservoir_breach_laws():
+    # Froehlich 2008
+    r = _res(breach={"width": "froehlich2008", "hours": "froehlich2008", "side_slope": None})
+    vw, hb = 8.0e5, 8.0
+    b_avg = 0.27 * 1.3 * vw ** 0.32 * hb ** 0.04
+    assert abs(r.breach.z - 1.0) < 1e-12
+    assert abs(r.breach.width - (b_avg - hb)) < 1e-9
+    assert abs(r.breach.hours * 3600.0 - 63.2 * math.sqrt(vw / (9.80665 * hb * hb))) < 1e-6
+    rp = _res(breach={"mode": "piping", "width": "froehlich2008", "hours": "froehlich2008",
+                      "side_slope": None})
+    assert abs(rp.breach.z - 0.7) < 1e-12
+    assert abs(rp.breach.width - (0.27 * vw ** 0.32 * hb ** 0.04 - 0.7 * hb)) < 1e-9
+    # growth: linear vs sine at a quarter of the formation
+    for prog, want in (("linear", 0.25), ("sine", 0.5 * (1 - math.cos(math.pi * 0.25)))):
+        g = _res(breach={"hours": 1.0, "progression": prog})
+        g.breach.check_start(0.0, 108.0)
+        assert abs(g.breach.frac(900.0) - want) < 1e-12
+    # Villemonte drowning
+    w = _res(tailwater=[[0.0, 100.0], [1.0e5, 100.0]])
+    free = w.breach.q(10.0, 108.0)
+    half = w.breach.q(10.0, 108.0, tw=104.0)
+    assert abs(half - free * (1 - 0.5 ** 1.5) ** 0.385) < 1e-9
+    assert w.breach.q(10.0, 108.0, tw=108.0) == 0.0
+    # piping: orifice while the pool is above the pipe top
+    p = _res(breach={"mode": "piping", "hours": 1.0, "start_h": 0.0, "pipe_level": 100.0})
+    p.breach.check_start(0.0, 108.0)
+    kind, zb, s, z, top = p.breach.opening(900.0, 108.0)
+    assert kind == "pipe" and abs(s - 2.0) < 1e-9 and abs(top - 102.0) < 1e-9
+    q = p.breach.q(900.0, 108.0)
+    assert abs(q - 0.6 * 4.0 * math.sqrt(2 * 9.80665 * 7.0)) < 1e-9
+    tab = p.route(7200.0)
+    assert tab["bottom_width_m"][-1] > 19.9 and abs(tab["invert_m"][-1] - 100.0) < 1e-9
+    # erosion: a larger kd breaches sooner
+    peaks = []
+    for kd in (2.0, 20.0):
+        e = _res(start_level=108.2, inflow_cms=30.0,
+                 breach={"mode": "erosion", "width": 40.0, "hours": None, "start_h": None,
+                         "side_slope": 1.0, "kd_cm3_per_Ns": kd, "tau_c_Pa": 1.0})
+        t = e.route(4 * 3600.0)
+        peaks.append(t["t_s"][int(np.argmax(t["breach_m3s"]))])
+        assert t["invert_m"][-1] < 108.0 and t["bottom_width_m"][-1] > 1.0
+    assert peaks[1] < peaks[0], peaks
+    # refusals
+    for bad in ({"breach": {"bottom": 109.0}}, {"breach": {"mode": "slide"}},
+                {"breach": {"mode": "erosion"}}, {"breach": {"weir_c": 3.0}},
+                {"start_level": None}):
+        try:
+            _res(**bad)
+        except reservoir.ReservoirError:
+            pass
+        else:
+            raise AssertionError("accepted {}".format(bad))
+
+
+def _case(tmp, extra_res=None, solver_line=None):
+    case = valley_deck(os.path.join(tmp, "case"), gauge=False, sim_s=2 * 3600.0,
+                       extra=["crs EPSG:26914"])
+    base = os.path.dirname(case)
+    x0, y0 = 500000.0 + 1.5 * 20.0, 5200000.0
+    with open(os.path.join(base, "area.csv"), "w") as f:
+        f.write("level,area\n300,0\n305,200000\n312,600000\n")
+    spec = {"version": 1, "inject": [[x0, y0 + 300.0], [x0, y0 + 900.0]], "area": "area.csv",
+            "start_level": 310.5, "crest": 311.0, "inflow_cms": 5.0,
+            "breach": {"mode": "overtopping", "bottom": 304.0, "start_h": 0.1}}
+    spec["breach"].update(extra_res or {})
+    # the reservoir is the only inflow (the valley deck's own point inflow is dropped)
+    with open(os.path.join(base, "run.bci")) as f:
+        keep = [ln for ln in f if not ln.startswith("P ")]
+    with open(os.path.join(base, "run.bci"), "w") as f:
+        f.writelines(keep)
+    with open(os.path.join(base, "dam.reservoir.json"), "w") as f:
+        json.dump(spec, f)
+    with open(case) as f:
+        s = f.read()
+    with open(case, "w") as f:
+        f.write(s + "reservoirfile dam.reservoir.json\n")
+    return case
+
+
+@test
+def boann_reservoir_run_puts_the_outflow_on_the_grid():
+    _need_cpu_build()
+    tmp = tempfile.mkdtemp(prefix="boann_res_")
+    try:
+        case = _case(tmp)
+        base = os.path.dirname(case)
+        for solver in ("acc", "fv"):
+            st = cli.run(case, solver=solver, backend="cpu", quiet=True)
+            assert st["reservoir_mode"] == "overtopping" and st["reservoir_cells"] >= 25
+            assert any("Froehlich" in n for n in st["reservoir_notes"])
+            assert abs(st["reservoir_to_grid_m3"] - st["reservoir_outflow_m3"]) \
+                < 1e-6 * st["reservoir_outflow_m3"]
+            got = float(st.get("injected_m3") or 0.0)
+            assert abs(got - st["reservoir_to_grid_m3"]) < 0.01 * st["reservoir_to_grid_m3"], \
+                (solver, got, st["reservoir_to_grid_m3"])
+            assert os.path.isfile(os.path.join(base, "results", "run.reservoir.csv"))
+            assert os.path.isfile(os.path.join(base, "results", "run_hazard_arr.tif"))
+            run = json.load(open(st["run_json"]))
+            assert run["reservoir"]["peak_m3s"] > 100.0
+        derived = read_par(os.path.join(base, "run.reservoir.par"))
+        assert "reservoirfile" not in derived and derived["bcifile"] == "run.reservoir.bci"
+        with open(os.path.join(base, "run.reservoir.bci")) as f:
+            bci = f.read()
+        assert "FREE" in bci and bci.count("QVAR reservoir_out") == st["reservoir_cells"]
+        # the TOML key gives the same deck
+        with open(os.path.join(base, "case.toml"), "w") as f:
+            f.write('[domain]\ndem = "run.dem.asc"\nroughness = 0.05\ncrs = "EPSG:26914"\n'
+                    '[time]\nsim_time = 3600.0\n[sources]\nreservoir = "dam.reservoir.json"\n'
+                    '[output]\noutputs = "none"\n[solver]\nname = "acc"\n')
+        st2 = cli.run(os.path.join(base, "case.toml"), backend="cpu", quiet=True)
+        assert st2["reservoir_mode"] == "overtopping"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_reservoir_breach_ensemble():
+    _need_cpu_build()
+    d = ensemble.parse_dist(["res_width=tri:10,20,40", "res_hours=lognormal:0.5,0.4",
+                             "res_mode=choice:overtopping,piping"])
+    ms = ensemble.sample_members(d, 8, seed=3)
+    w = sorted(float(m["res_width"]) for m in ms)
+    # one draw per stratum of the triangular CDF
+    for k, x in enumerate(w):
+        u = ((x - 10) ** 2 / (30 * 10)) if x < 20 else 1 - (40 - x) ** 2 / (30 * 20)
+        assert k / 8.0 - 1e-9 <= u <= (k + 1) / 8.0 + 1e-9, (k, x, u)
+    assert ms == ensemble.sample_members(d, 8, seed=3)
+    for bad in (["res_width=tri:3,2,1"], ["res_width=normal:1,2"], ["res_width"]):
+        try:
+            ensemble.parse_dist(bad)
+        except ensemble.EnsembleError:
+            pass
+        else:
+            raise AssertionError("accepted {}".format(bad))
+    tmp = tempfile.mkdtemp(prefix="boann_resens_")
+    try:
+        case = _case(tmp)
+        p = ensemble.write_member(case, {"name": "a", "res_width": "12", "res_mode": "piping",
+                                         "res_start_level": "310"}, os.path.join(tmp, "a"))
+        spec = json.load(open(read_par(p)["reservoirfile"]))
+        assert spec["breach"]["width"] == 12.0 and spec["breach"]["mode"] == "piping"
+        assert spec["start_level"] == 310.0 and os.path.isabs(spec["area"])
+        out = os.path.join(tmp, "ens")
+        rc = cli.main(["boann", "ensemble", case, "--solver", "acc", "--backend", "cpu",
+                       "--sample", "3", "--dist", "res_width=uniform:10,40",
+                       "--dist", "res_hours=uniform:0.3,1.5", "--out", out, "--quiet"])
+        assert rc == 0, rc
+        js = json.load(open(os.path.join(out, "ensemble.json")))
+        assert [m["name"] for m in js["members"]] == ["s001", "s002", "s003"]
+        assert all(m["reservoir_peak_m3s"] > 0 for m in js["members"])
+        from nd_breach_runner.tests.test_boann_outputs import _read_tiff
+        maps = []
+        for k in (3, 4, 5, 6):
+            a = _read_tiff(os.path.join(out, "ensemble_hazard_ge_H{}.tif".format(k)))[0]
+            a = np.where(a == outputs.NODATA, 0.0, a.astype(np.float64))
+            assert a.min() >= 0.0 and a.max() <= 1.0
+            maps.append(a)
+        for hi, lo in zip(maps[1:], maps[:-1]):
+            assert np.all(hi <= lo + 1e-9)
+        assert maps[0].max() > 0.0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_hazard_arr_classes():
+    d = np.array([0.01, 0.2, 0.4, 1.0, 1.5, 3.0, 5.0, 0.2])
+    v = np.array([3.0, 1.0, 1.0, 0.5, 0.5, 0.5, 0.5, 2.5])
+    c = hazard.arr_classes(d, v)
+    assert c.tolist() == [0, 1, 2, 3, 4, 5, 6, 5], c.tolist()
+    # the engine's own depth x speed peak wins over the product of the peaks
+    c2 = hazard.arr_classes(np.array([0.4]), np.array([1.0]), np.array([0.2]))
+    assert c2.tolist() == [2]
