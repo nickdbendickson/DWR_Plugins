@@ -576,11 +576,11 @@ GPU_SUBLI_OLD_EXE = os.path.join(BOANN_DIR, "engine_subli.py")
 GPU_SUBLI_WORDS = ("gpu-nit", "nit", "metal-nit", "gpu-subli", "metal-subli", "subli", "subgrid-li",
                    "sub-grid li", "gpu subli", "subgrid local inertial", "sub-grid local inertial")
 
-# 3.139.0: Boann on a block quadtree (Boann quadtree design phase Q6): fine cells where the ground
+# 3.144.0: Boann on a block quadtree (Boann quadtree design phase Q6): fine cells where the ground
 # or the deck needs them (relief, gauges, inflow points, breaklines), cells of 2, 4 or 8 DEM cells
 # a side elsewhere, results written at the DEM cell. FV1 on the quadtree is the shock-capturing
 # family; ACC on the quadtree is for subcritical floodplain flow (on steep fast fronts its peaks
-# come out lower than the uniform ACC's). 3.140.0: ACC on the quadtree takes the culvert links
+# come out lower than the uniform ACC's). 3.145.0: ACC on the quadtree takes the culvert links
 # (takes_culvert_links); FV1 on the quadtree does not get them from the Runner yet (its culverts
 # are cut into the DEM, as for FV1). Neither takes an in-terrain breach yet. By name only.
 GPU_FVQ_EXE = os.path.join(BOANN_DIR, "engine_fvq.py")
@@ -729,12 +729,12 @@ def is_gpu_subli(exe):
 
 
 def is_gpu_fvq(exe):
-    """3.139.0: Boann FV1 on a block quadtree"""
+    """3.144.0: Boann FV1 on a block quadtree"""
     return bool(exe) and os.path.abspath(str(exe)) == GPU_FVQ_EXE
 
 
 def is_gpu_accq(exe):
-    """3.139.0: Boann ACC on a block quadtree"""
+    """3.144.0: Boann ACC on a block quadtree"""
     return bool(exe) and os.path.abspath(str(exe)) == GPU_ACCQ_EXE
 
 
@@ -743,7 +743,7 @@ def is_gpu_quadtree(exe):
 
 
 def takes_culvert_links(exe):
-    """3.140.0: the engines the Runner hands its culverts as Boann culvert links (the rest get
+    """3.145.0: the engines the Runner hands its culverts as Boann culvert links (the rest get
     them cut into the DEM): Boann ACC (3.133.0) and ACC on a quadtree (Boann 11.5.0)"""
     return is_gpu(exe) or is_gpu_accq(exe)
 
@@ -1341,7 +1341,7 @@ def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflo
         from .terrain_breach import write_deck
         lines.append(write_deck(workdir, name, dem, tb))
     cvs = getattr(st, "culverts", None)
-    if cvs and takes_culvert_links(getattr(st, "exe", None)):   # 3.133.0 / 3.140.0: links
+    if cvs and takes_culvert_links(getattr(st, "exe", None)):   # 3.133.0 / 3.145.0: links
         from .structures import write_boann_culvert_file
         write_boann_culvert_file(os.path.join(workdir, name + ".culvert"), cvs,
                                  dem_real.x0, dem_real.yll)
@@ -1545,7 +1545,7 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
     lines = []
     exe = st.exe
     if is_gpu_fvq(exe):
-        # 3.139.0: the quadtree engines are imported direct, as sub-grid FV is (below)
+        # 3.144.0: the quadtree engines are imported direct, as sub-grid FV is (below)
         from .metalflood import engine_fvq as _fvq
         runner, name, version = _fvq.run_par, _fvq.NAME, _fvq.VERSION
         tag = "Boann (shock-capturing, quadtree)"

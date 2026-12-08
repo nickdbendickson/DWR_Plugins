@@ -825,7 +825,7 @@ def engine_key(st):
 
 def boann_links_on(st):
     """3.133.0: whether this run's flood engine models its culverts as Boann culvert links: the
-    Boann ACC engine (3.140.0: or ACC on a quadtree), boann_culvert_links on, and at least one
+    Boann ACC engine (3.145.0: or ACC on a quadtree), boann_culvert_links on, and at least one
     culvert among the structures."""
     return (bool(getattr(st, "boann_culvert_links", True))
             and lfmod.takes_culvert_links(getattr(st, "lisflood_exe", None))
