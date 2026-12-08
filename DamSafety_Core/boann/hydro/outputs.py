@@ -79,7 +79,8 @@ class Crs(object):
         if self.wkt:
             w = self.wkt.lstrip().upper()
             return w.startswith(("GEOGCS", "GEOGCRS", "GEODCRS"))
-        return self.epsg is not None and 4000 <= self.epsg < 5000
+        from .crs_units import epsg_geographic      # 12.5.0: the registry's list, not 4000-4999
+        return epsg_geographic(self.epsg)
 
     def label(self):
         if self.epsg:
