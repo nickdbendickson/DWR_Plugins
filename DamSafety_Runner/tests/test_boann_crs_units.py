@@ -932,16 +932,17 @@ def boann_crs_esri_codes():
             from osgeo import gdal, osr
         except ImportError:
             return
-        sr = gdal.Open(tif).GetSpatialRef()
-        # GDAL reads the user-defined key as a local system with that name, no georeference
-        assert sr.GetName() == "ESRI:102003" and sr.IsLocal() and not sr.IsProjected()
-        ds = gdal.Open(tif, gdal.GA_Update)             # the warning's gdal_edit.py -a_srs
-        a_srs = osr.SpatialReference()
-        a_srs.SetFromUserInput("ESRI:102003")
-        ds.SetSpatialRef(a_srs)
-        ds = None
-        sr = gdal.Open(tif).GetSpatialRef()
-        assert sr.IsProjected() and "Albers" in sr.GetName(), sr.ExportToWkt()
+        if int(gdal.VersionInfo()) >= 3080000:         # as the README and warning say it
+            sr = gdal.Open(tif).GetSpatialRef()
+            # GDAL reads the user-defined key as a local system with that name, no georeference
+            assert sr.GetName() == "ESRI:102003" and sr.IsLocal() and not sr.IsProjected()
+            ds = gdal.Open(tif, gdal.GA_Update)         # the warning's gdal_edit.py -a_srs
+            a_srs = osr.SpatialReference()
+            a_srs.SetFromUserInput("ESRI:102003")
+            ds.SetSpatialRef(a_srs)
+            ds = None
+            sr = gdal.Open(tif).GetSpatialRef()
+            assert sr.IsProjected() and "Albers" in sr.GetName(), sr.ExportToWkt()
         nm = gg = 0
         gdal.PushErrorHandler("CPLQuietErrorHandler")
         try:
@@ -1045,12 +1046,13 @@ def boann_crs_esri_codes_below_37000_and_the_esri_key():
         from osgeo import gdal, osr
     except ImportError:
         return
-    # the registry's ESRI codes below 37000 are ESRI_BELOW and ESRI_NOT_EPSG (PROJ 9.4 and 9.8.1;
-    # a later registry may add one, which the lists would then need)
+    # the registry's ESRI codes below 37000 are ESRI_BELOW and ESRI_NOT_EPSG in PROJ 9.4 to 9.8.1
+    # (PROJ 8.2 to 9.3 list more, ESRI:20002 and 20003 among them, which EPSG 9.2 also has for
+    # other systems; a later registry may add one, which the lists would then need)
     below = {int(i.code) for i in osr.GetCRSInfoListFromDatabase("ESRI")
              if i.code.isdigit() and int(i.code) < 37000}
     listed = {c for a, b in cu.ESRI_BELOW for c in range(a, b + 1)} | set(cu.ESRI_NOT_EPSG)
-    if (osr.GetPROJVersionMajor(), osr.GetPROJVersionMinor()) <= (9, 8):
+    if (9, 4) <= (osr.GetPROJVersionMajor(), osr.GetPROJVersionMinor()) <= (9, 8):
         assert below <= listed, sorted(below - listed)
     gdal.PushErrorHandler("CPLQuietErrorHandler")
     try:
@@ -1122,6 +1124,8 @@ def boann_crs_wkt_route_keeps_a_3d_geographic_systems_heights():
         from osgeo import gdal, osr
     except ImportError:
         raise Skip("needs GDAL")
+    if int(gdal.VersionInfo()) < 3080000:
+        raise Skip("the routes were followed with GDAL 3.8 or later")
     import numpy as np
     g3d = osr.SpatialReference()
     g3d.ImportFromEPSG(4957)
