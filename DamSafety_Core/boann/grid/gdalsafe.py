@@ -31,6 +31,108 @@ def checked(result, what, gdal=None):
     return result
 
 
+def call(what, fn, *args, **kw):
+    """fn(*args, **kw): a GDAL / OSR call that returns a dataset, an array or an error code
+    (Warp, Create, ReadAsArray, WriteArray, SetGeoTransform, ImportFromWkt, ...). The same in
+    both modes: RuntimeError "<what> failed: <GDAL message>" when the call raises (exception
+    mode) or returns None or a non-zero error code (CE_None and OGRERR_NONE are 0). Boann 13.3.0."""
+    from osgeo import gdal
+    gdal.ErrorReset()
+    try:
+        r = fn(*args, **kw)
+    except RuntimeError as e:
+        msg = str(e).strip() or last_error(gdal)
+        raise RuntimeError("{} failed{}".format(what, ": " + msg if msg else "")) from None
+    if r is None or (type(r) is int and r != 0):
+        msg = last_error(gdal)
+        raise RuntimeError("{} failed{}".format(what, ": " + msg if msg else ""))
+    return r
+
+
+def create(driver, path, *args, **kw):
+    """driver.Create(path, ...), or RuntimeError "creating <path> failed: ...". Create replaces
+    a file already at `path`; in exception mode GDAL 3.8 instead raises, with no message, when
+    that file is a GeoTIFF cut short (by a full disk, say). Then the file is removed and Create
+    tried once more, as it is replaced in the default mode."""
+    import os
+    what = "creating {}".format(path)
+    try:
+        return call(what, driver.Create, path, *args, **kw)
+    except RuntimeError as e:
+        if not os.path.isfile(path):
+            raise
+        first = e
+    try:
+        os.remove(path)
+    except OSError:
+        raise first from None
+    return call(what, driver.Create, path, *args, **kw)
+
+
+def band(ds, path, i=1):
+    """ds.GetRasterBand(i), or RuntimeError naming `path`. A file GDAL opens with no bands (a
+    GeoPackage or netCDF of several rasters) gives None in both modes, with no GDAL error."""
+    b = ds.GetRasterBand(i) if ds.RasterCount >= i else None
+    if b is None:
+        subs = [s[0] for s in (ds.GetSubDatasets() or [])]
+        raise RuntimeError("reading {} failed: it has no raster band {}{}".format(
+            path, i, "; give one of its rasters instead: " + ", ".join(subs[:4]) if subs else ""))
+    return b
+
+
+def close(ds, what):
+    """Close a dataset that was written to, RuntimeError "<what> failed: ..." when its final
+    flush fails (a full disk), in both modes. GDAL 3.7+: Dataset.Close, which can also report the
+    failure only in GDAL's error state; before 3.7, FlushCache leaves it there. Drop band
+    references first; the dataset is closed either way."""
+    from osgeo import gdal
+    gdal.ErrorReset()
+    try:
+        if hasattr(ds, "Close"):
+            err = ds.Close()
+        else:
+            ds.FlushCache()
+            err = 0
+    except RuntimeError as e:
+        # GDAL 3.7 to 3.10: Close freed the dataset, then raised before the wrapper let go of it,
+        # so dropping the wrapper would free it again (a crash). Let go of it here.
+        if hasattr(ds, "Close") and getattr(ds, "this", None) is not None:
+            ds.thisown = 0
+            ds.this = None
+        raise RuntimeError("{} failed: {}".format(what, e)) from None
+    if err or gdal.GetLastErrorType() >= gdal.CE_Failure:
+        msg = last_error(gdal)
+        raise RuntimeError("{} failed{}".format(what, ": " + msg if msg else ""))
+
+
+def reads_back(path, expected, what, i=1):
+    """After close: RuntimeError "<what> failed: ..." unless band i of `path` reads back equal to
+    `expected`, the array written (NaN equal to NaN). GDAL can lose a write error: with GDAL 3.8,
+    a disk that fills while the last compressed tiles are flushed leaves the file cut short and
+    unreadable, while Close reports success and GDAL's error state is empty."""
+    import numpy as np
+    try:
+        ds = open_raster(path)              # held while its band is read
+        got = call(what, band(ds, path, i).ReadAsArray)
+    except RuntimeError as e:
+        raise RuntimeError("{} failed: the file does not read back ({})".format(what, e)) from None
+    ds = None
+    exp = np.asarray(expected)
+    if got.shape != exp.shape or not np.array_equal(got, exp, equal_nan=exp.dtype.kind == "f"):
+        raise RuntimeError("{} failed: the file does not read back as written".format(what))
+
+
+def abandon(ds):
+    """Close a dataset whose writing has already failed, quietly: the error being raised is the
+    one to report. GDAL 3.7+ closes it now and lets go of the file; otherwise Python would close
+    it when it drops the dataset, and in exception mode print a second error as it does. Older
+    GDAL closes it when Python drops it. Never raises; drop band references first."""
+    try:
+        close(ds, "closing")
+    except Exception:                                            # noqa
+        pass
+
+
 def open_raster(path, update=False):
     """gdal.Open(path) (read-only, or update), or RuntimeError naming the file."""
     from osgeo import gdal
