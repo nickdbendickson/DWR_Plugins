@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Runner 3.142.0: room around culverts in the HEC-RAS mesh (HEC-RAS meshes move near culverts).** No computation point within 1.25 x a culvert's total opening of its barrels, so the cells it discharges into are not smaller than the opening (Absaraka 7.0.2: NBI 9122230, 2 x 9.8 ft boxes into 20 ft band cells, one cell at the iteration limit every step). `NDBREACH_HECRAS_CULVERT_CLEAR` sets the factor, 0 = off; the build report gains `culvert_room`. Tests `test_hecras_culvert_room` (3).
+
 - **Runner 3.137.1: a HEC-RAS run that stops early keeps its partial results (no result moves).** On Windows, when `Ras.exe -c` dies and the `RasUnsteady.exe` fallback cannot finish either, `<name>.p##.tmp.hdf` is moved to `<name>.p##.partial.hdf` (named in the error) instead of deleted; an Absaraka 48 h run lost 39 computed hours that way on 12-07. Test `hecras_windows_failed_run_keeps_its_partial_results`.
 
 - **Runner 3.137.0: faster HEC-RAS export defaults (HEC-RAS results move).** The adaptive time step may double up to 24 s once the Courant number allows (solver setting `dt_max_s` / `NDBREACH_HECRAS_DT_MAX_S`, default 24; `max_doubling` 3); before, the 3 s cap set Max Doubling 0, so a 48 h Absaraka run spent every step at 0.375-3 s. Road / rail line bands default to 2 rows x 50 ft (were 3 x 20 ft; `NDBREACH_BAND_CELL_FT=20 NDBREACH_BAND_ROWS=3` restores them), fewer cells and a longer stable step at the roads. Hydrograph output every 5 min (was 1 min). The equation stays full SWE (HEC's choice for dam breaks). Tests: `test_hecras_solver`, `test_hecras_line_bands` updated.
