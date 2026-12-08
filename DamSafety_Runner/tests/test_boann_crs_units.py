@@ -25,7 +25,8 @@ or in degrees used to run and give a wrong flood whose GeoTIFFs said metres.
   (a code with no vertical datum gets a target with none) and the key changed after.
 - boann_crs_stop_routes_convert_declared_feet_heights_once (13.4.0, GDAL 3.8 or later):
   following the stops for a deck in feet on EPSG:4269+5703, EPSG:2265+5703 and
-  EPSG:26914+6360 ends with the heights in metres, converted once."""
+  EPSG:26914+6360, and with a crs key naming an ArcInfo .prj in State Plane feet, ends with the
+  grid where it belongs and the heights in metres, converted once."""
 import os
 import shutil
 import tempfile
@@ -357,7 +358,7 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
     key = o.Crs(epsg=2265, source="crs key")
     m = cu.stop_message(cu.unit_problem(key), "crs key", crs=key, key=True, declared=("z",))
     assert "-s_srs EPSG:2265 -t_srs EPSG:26914 -ot Float32" in m and "26914+5703" not in m, m
-    assert "naming its .prj" not in m and "set the key to the system it is then in" in m, m
+    assert "naming its .prj" not in m and "set the key to the system gdalwarp wrote" in m, m
     assert "gives no unit for the heights" in m and one in m, m
     path = os.path.join("cases", "ft.prj")
     filed = o.Crs(wkt=ND_FT, source=path)
@@ -366,6 +367,28 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
     inline = o.Crs(wkt=ND_FT, source="crs key")
     m = cu.stop_message(cu.unit_problem(inline), "crs key", crs=inline, key=True)
     assert "-s_srs <the crs key's WKT, saved to a file>" in m, m
+    # ESRI codes the stop knows go to gdalwarp as ESRI: (PROJ has no EPSG:102100); 900913 is
+    # PROJ's EPSG:900913
+    for code, name in ((102100, "ESRI:102100"), (54004, "ESRI:54004"), (102421, "ESRI:102421"),
+                       (900913, "EPSG:900913"), (3857, "EPSG:3857")):
+        c = o.Crs(epsg=code, source="crs key")
+        m = cu.stop_message(cu.unit_problem(c), "crs key", crs=c, key=True)
+        assert "-s_srs {} -t_srs EPSG:26914 -ot".format(name) in m, (code, m)
+    # an ArcInfo file the key names: GDAL reads it only beside the DEM, so it is copied there
+    arc = o.Crs(wkt=ARC_SP_FT, source=os.path.join("cases", "site.prj"))
+    m = cu.stop_message(cu.unit_problem(arc), arc.source, crs=arc, key=True, declared=("z",))
+    assert "so copy the file the crs key names there first" in m and "(no -s_srs)" in m, m
+    assert "set the key to the system gdalwarp wrote" in m, m
+    assert "copy the file" not in cu.stop_message(cu.unit_problem(arc), "run.dem.prj", crs=arc)
+    # a local system cannot be reprojected: the key becomes the site system in metres
+    site = o.Crs(wkt=LOCAL_FTUS, source=os.path.join("cases", "site.prj"))
+    m = cu.stop_message(cu.unit_problem(site), site.source, crs=site, key=True)
+    assert "set the key to the site system as it then is, in metres" in m, m
+    assert "crs EPSG:26914" not in m and "gdalwarp wrote" not in m, m
+    # a Zunits number (units per metre) is named as the unit it is
+    zn = o.Crs(wkt=ARC_UTM_M.replace("Zunits        NO", "Zunits        3.2808"))
+    m = cu.stop_message(cu.unit_problem(zn), "run.dem.prj", crs=zn, declared=("z",))
+    assert "gives the heights in a unit of 0.304804 m (Zunits 3.2808) too" in m, m
     # through `boann run`: a crs key in feet, and a .prj in degrees with heights in metres
     tmp = tempfile.mkdtemp(prefix="boann_crs_units_")
     try:
@@ -490,5 +513,57 @@ def boann_crs_stop_routes_convert_declared_feet_heights_once():
             assert ok.sum() > 100, (code, ok.sum())
             ratio = float(np.median(a[ok] / t[ok]))
             assert abs(ratio - 1.0) < 0.002, (code, ratio, first)
+        # a crs key naming an ArcInfo .prj (State Plane, Units FEET, Zunits NO), none beside the
+        # DEM: gdalwarp cannot read it through -s_srs, and without a .prj beside the DEM it only
+        # relabels the grid, so the stop has the file copied there first
+        d = os.path.join(tmp, "arcinfo_key")
+        par = valley_deck(d, sim_s=600.0, extra=["z_units feet", "xy_units feet", "crs site.prj"],
+                          hole=False, pond=False, nfile=False, gauge=False, free="")
+        dem = os.path.join(d, "run.dem.asc")
+        truth = os.path.join(d, "truth.asc")
+        shutil.copy(dem, truth)
+        src = gdal.Warp("", truth, format="MEM", srcSRS="EPSG:26914", dstSRS="EPSG:2265",
+                        xRes=60.0, yRes=60.0, dstNodata=-9999, outputType=gdal.GDT_Float32)
+        b = src.GetRasterBand(1)
+        a = b.ReadAsArray()
+        b.WriteArray(np.where(a == -9999, a, a / 0.3048006096012192).astype(np.float32))
+        gdal.Translate(dem, src, **opts())
+        src = None
+        if os.path.exists(os.path.join(d, "run.dem.prj")):
+            os.remove(os.path.join(d, "run.dem.prj"))
+        with open(os.path.join(d, "site.prj"), "w") as f:
+            f.write(ARC_SP_FT)
+        first = stop(par)
+        assert "copy the file the crs key names there first" in first, first
+        assert "multiply them once" in first and "gdalwarp wrote (for example crs EPSG:26914)" in first
+        shutil.copy(os.path.join(d, "site.prj"), os.path.join(d, "run.dem.prj"))
+        out = os.path.join(d, "w.asc")
+        gdal.Warp(out, dem, dstSRS="EPSG:26914", xRes=10, yRes=10, dstNodata=-9999, **opts())
+        shutil.copy(out, dem)
+        shutil.copy(os.path.join(d, "w.prj"), os.path.join(d, "run.dem.prj"))
+        ds = gdal.Open(dem)
+        a = ds.GetRasterBand(1).ReadAsArray()
+        mem = gdal.Translate("", ds, format="MEM")
+        ds = None
+        mem.GetRasterBand(1).WriteArray(np.where(a == -9999, a, a * 0.3048))
+        gdal.Translate(dem, mem, **opts())
+        mem = None
+        shutil.copy(os.path.join(d, "w.prj"), os.path.join(d, "run.dem.prj"))
+        setpar(par, "crs", "EPSG:26914")
+        assert stop(par).startswith("the deck's "), "the declaration is left"
+        setpar(par, "z_units", "metres")
+        setpar(par, "xy_units", "metres")
+        c = o.case_crs(deckio.read_par(par), d)
+        assert cu.unit_problem(c) == "" and c.epsg == 26914, c.as_dict()
+        assert deckio.resolve_units(deckio.read_par(par)) == ("metres (declared)",) * 2
+        a, gt, nx, ny = read(dem)
+        t = gdal.Warp("", truth, format="MEM", srcSRS="EPSG:26914", dstSRS="EPSG:26914",
+                      outputBounds=(gt[0], gt[3] + ny * gt[5], gt[0] + nx * gt[1], gt[3]),
+                      width=nx, height=ny, resampleAlg="bilinear",
+                      dstNodata=-9999).ReadAsArray().astype(float)
+        ok = (a != -9999) & (t != -9999) & (t > 0)
+        assert ok.sum() > 100, ("the grid is not where the truth is", gt, ok.sum())
+        ratio = float(np.median(a[ok] / t[ok]))
+        assert abs(ratio - 1.0) < 0.002, ("arcinfo key", ratio, first)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -388,8 +388,16 @@ def height_unit(crs):
     if is_arcinfo(w):
         z = _ARC_ZUNITS_RE.search(w)
         f = _arc_factor(z.group(1)) if z else None
-        return (z.group(1), f) if f is not None else None
+        if f is None:
+            return None
+        return "a unit of {:.6g} m (Zunits {})".format(f, z.group(1)), f
     return wkt_vertical_unit(w)
+
+
+def _code(code):
+    """A code as gdalwarp takes it: the ESRI codes Boann stops on (37000 and up; not 900913,
+    which PROJ has as EPSG:900913) as ESRI:<code>, the rest as EPSG:<code>."""
+    return ("ESRI:{}" if 37000 <= int(code) < 900000 else "EPSG:{}").format(code)
 
 
 def _key_source(crs, source):
@@ -477,8 +485,12 @@ def stop_message(problem, source=None, crs=None, key=False, declared=()):
         route = "arcinfo"
         body = ("GDAL reads an ArcInfo .prj only as dem.prj beside dem.asc, and not at all "
                 "when it is saved with a byte-order mark (save it without one: with the mark, "
-                "the gdalwarp below only relabels the grid). It takes only FEET, METERS or a "
-                "number as its Units (change FT or FOOT to FEET) and never reads Zunits. Reproject the DEM to a metre system with gdalwarp "
+                "the gdalwarp below only relabels the grid). "
+                + ("Copy the file the crs key names there first (gdalwarp does not read the "
+                   "deck, cannot read an ArcInfo file through -s_srs, and with no .prj beside "
+                   "the DEM only relabels the grid). " if key else "") +
+                "It takes only FEET, METERS or a number as its Units (change FT or FOOT to "
+                "FEET) and never reads Zunits. Reproject the DEM to a metre system with gdalwarp "
                 "-t_srs EPSG:26914 -ot Float32 -tr 10 10 (no -s_srs), and {}; then set "
                 "Zunits to METERS or remove the .prj's Zunits line. ".format(multiply))
     else:
@@ -491,8 +503,8 @@ def stop_message(problem, source=None, crs=None, key=False, declared=()):
             body = ("Reproject the DEM to a metre system first, naming the crs key's system "
                     "with -s_srs (gdalwarp does not read the deck). This code has no vertical "
                     "datum to keep, so give the target none, and GDAL leaves the heights as "
-                    "they are: for example gdalwarp -s_srs EPSG:{} -t_srs EPSG:26914 -ot Float32 "
-                    "-tr 10 10; then {}. ".format(crs.epsg, multiply))
+                    "they are: for example gdalwarp -s_srs {} -t_srs EPSG:26914 -ot Float32 "
+                    "-tr 10 10; then {}. ".format(_code(crs.epsg), multiply))
         elif key:
             name = ("Reproject the DEM to a metre system first, naming the crs key's system "
                     "with -s_srs (gdalwarp does not read the deck). Keep its vertical datum")
@@ -514,6 +526,9 @@ def stop_message(problem, source=None, crs=None, key=False, declared=()):
     if key:
         body += ("The deck's crs key gives this system ([domain] crs in a TOML case), and "
                  "`boann run` reads it before any .prj beside the DEM: once the grid is "
-                 "converted, set the key to the system it is then in (for example crs "
-                 "EPSG:26914) or remove it. ")
+                 "converted, " + (
+                     "set the key to the site system as it then is, in metres (its WKT, or a "
+                     "file holding it), or remove it. " if route == "local" else
+                     "set the key to the system gdalwarp wrote (for example crs EPSG:26914) "
+                     "or remove it. "))
     return head + body + _deck_notes(problem, route, crs, declared) + tail

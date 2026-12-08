@@ -144,11 +144,15 @@ says what its route does to the heights, so they are converted once: a reproject
 NAVD88 or NGVD29 vertical system in feet, in metres, converts them; one from a vertical system in
 metres (EPSG:4269+5703, 2265+5703), from none or with `-novshift`, and a local or ArcInfo system,
 convert nothing, and they are multiplied by 0.3048 once. A system from the `crs` key is named for
-`gdalwarp -s_srs` (gdalwarp does not read the deck; a bare EPSG code, which has no vertical datum,
-gets a target with none), and the key is changed after, as `boann run` reads it before any
-`.prj`. Past that check, the declaration's message says to change only the declaration when the
-heights or the grid are in metres, and to convert them once otherwise; it never counts a
-reprojection from a vertical system in metres as their conversion. A deck that
+`gdalwarp -s_srs`, which does not read the deck: a bare EPSG code, which has no vertical datum,
+with a target with none, and an ESRI code as `ESRI:` (PROJ has no `EPSG:102100`). An ArcInfo
+`.prj` the key names is copied beside the DEM first, the only place GDAL reads one (without it,
+gdalwarp only relabels the grid). The key is changed after, to the system gdalwarp wrote (a local
+system's, in metres, as rescaled), as `boann run` reads it before any `.prj`. Past that check, the
+declaration's message says to change only the declaration when the heights or the grid are in
+metres, and to convert them once otherwise; it never counts a reprojection from a vertical system
+in metres as their conversion, and says that an EPSG code alone tells `boann run` nothing of the
+heights (a compound code in feet, such as EPSG:8707, passes its check). A deck that
 says its heights are in feet is stopped even when its coordinate system says nothing of heights,
 or there is none, which the check above cannot see. The declaration covers breaklines too
 (below).

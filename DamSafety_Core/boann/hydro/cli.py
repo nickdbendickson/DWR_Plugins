@@ -239,8 +239,8 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
     from . import deckio
     if trouble:
         # Boann 13.4.0: the stop says what its route does to the heights the deck declares in
-        # feet (converted by the reprojection, or to be multiplied once), and names a crs key's
-        # system for gdalwarp, which does not read the deck
+        # feet (converted by the reprojection, or to be multiplied once), and how gdalwarp,
+        # which does not read the deck, is given a crs key's system
         par = deckio_par(par_path)
         raise CliError(crs_units.stop_message(
             trouble, case_crs.source, crs=case_crs, key=par.get("crs") not in (None, True, ""),
