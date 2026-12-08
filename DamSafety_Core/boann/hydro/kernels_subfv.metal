@@ -278,12 +278,41 @@ kernel void k_eta_subfv(MF_ARGS_SUBFV) {
 // cell's bulk u, so the pure transmissive flux (A * bulk u) under-drains and the valley ponds; this
 // floor restores the drainage. It is 0 when the surface does not slope outward (slope <= 0), so a
 // lake at rest at a FREE edge stays at rest, and at native resolution the bulk u already exceeds it.
-inline float mf_subfv_und(float etac, float etain, float A, float W, float nc2c, float dx) {
+// Boann 13.4.0: the slope is the smaller of the surface fall and the fall of the cells' lowest
+// sub-cell (zc, zin) to the edge. On the surface fall alone it fed itself (it drained the edge
+// cell, which steepened the surface into it, which raised it), and the momentum it carried out
+// backed a river up 2.5 m over a 1.42 m normal depth at r = 1.
+inline float mf_subfv_und(float etac, float etain, float A, float W, float nc2c, float dx, float zc,
+                          float zin) {
     if (A <= 0.0f) return 0.0f;
-    float slope = (etain - etac) / dx;
+    float slope = fmin(etain - etac, zin - zc) / dx;
     if (slope <= MF_SLOPE_EPS) return 0.0f;   // deadband: no drainage drive below this surface slope
     float Rh = A / fmax(W, 1e-9f);
     return sqrt(slope) * pow(Rh, 2.0f / 3.0f) / sqrt(fmax(nc2c, 1e-12f));
+}
+
+// one FREE domain-edge face (Boann 13.4.0). The ground and the water go on past the edge: a ghost
+// cell beyond it holds the edge cell's surface lowered by dzo (<= 0: the fall of the lowest sub-cell
+// from the inward cell to the edge cell, none where it rises, or the surface's own fall into the
+// edge cell if that is more), read on the same edge sub-bed profile zf, with
+// the edge cell's velocity, its outward part raised to the floor und and an inward part cut to 0.
+// The face takes the interior HLLC flux between the two, so in uniform flow the edge passes what an
+// interior face does and a river leaves the grid at its normal depth (it once passed A u^2 + g I1 of
+// the edge cell alone, a little less than each sloping interior face, and the river backed up about
+// 15 % over the last cells). A, W, I1: the edge cell's own reconstruction on zf; sgn: the outward
+// sign. A face that would draw water in is a wall (pressure only).
+inline F3 mf_subfv_edge(device const float* zf, uint R, float wsub, float etac, float A, float W,
+                        float I1, float un, float ut, float dzo, float und, float sgn, float g) {
+    F3 f; f.A = 0.0f; f.Fn = g * I1; f.Ft = 0.0f; f.smax = 0.0f;
+    if (A <= 0.0f) return f;
+    if (und > 0.0f) un = sgn > 0.0f ? fmax(un, und) : fmin(un, -und);
+    un = sgn > 0.0f ? fmax(un, 0.0f) : fmin(un, 0.0f);   // outflow only: nothing enters from outside
+    float Ag, Wg, I1g;
+    mf_face_recon(zf, R, wsub, etac + dzo, &Ag, &Wg, &I1g);
+    F3 h = sgn > 0.0f ? mf_hllc_sub(A, W, I1, un, ut, Ag, Wg, I1g, un, ut, g)
+                      : mf_hllc_sub(Ag, Wg, I1g, un, ut, A, W, I1, un, ut, g);
+    if (h.A * sgn >= 0.0f) return h;
+    return f;
 }
 
 // every face: HLLC flux of the Audusse-reconstructed sub-grid states
@@ -318,10 +347,13 @@ kernel void k_faces_subfv(MF_ARGS_SUBFV) {
                 float A, W, I1; mf_face_recon(zf, R, wsub, eta[i], &A, &W, &I1);
                 float u = mf_vel(Px[i], V[i], vfloor), v = mf_vel(Py[i], V[i], vfloor);
                 if (fm & MF_W) {
-                    float und = (nx > 1u) ? mf_subfv_und(eta[i], eta[i + 1u], A, W, nc2[i], dx) : 0.0f;
-                    if (und > 0.0f) u = fmin(u, -und);     // at least und outward (-x)
-                    u = fmin(u, 0.0f);                       // outflow only: nothing enters from outside
-                    f.A = A * u; f.Fn = A * u * u + g * I1; f.Ft = A * u * v;
+                    bool hin = nx > 1u && ok[i + 1u] != 0;
+                    float zc = s[(size_t)i * p.m];                       // lowest sub-cells
+                    float zin = hin ? s[(size_t)(i + 1u) * p.m] : zc;
+                    float deo = hin ? fmin(eta[i] - eta[i + 1u], 0.0f) : 0.0f;          // surface fall
+                    float und = hin ? mf_subfv_und(eta[i], eta[i + 1u], A, W, nc2[i], dx, zc, zin) : 0.0f;
+                    f = mf_subfv_edge(zf, R, wsub, eta[i], A, W, I1, u, v, fmin(fmin(zc - zin, 0.0f), deo), und,
+                                      -1.0f, g);
                 }
                 else { f.Fn = g * I1; }
             }
@@ -331,10 +363,13 @@ kernel void k_faces_subfv(MF_ARGS_SUBFV) {
                 float A, W, I1; mf_face_recon(zf, R, wsub, eta[i], &A, &W, &I1);
                 float u = mf_vel(Px[i], V[i], vfloor), v = mf_vel(Py[i], V[i], vfloor);
                 if (fm & MF_E) {
-                    float und = (nx > 1u) ? mf_subfv_und(eta[i], eta[i - 1u], A, W, nc2[i], dx) : 0.0f;
-                    if (und > 0.0f) u = fmax(u, und);      // at least und outward (+x)
-                    u = fmax(u, 0.0f);                       // outflow only: nothing enters from outside
-                    f.A = A * u; f.Fn = A * u * u + g * I1; f.Ft = A * u * v;
+                    bool hin = nx > 1u && ok[i - 1u] != 0;
+                    float zc = s[(size_t)i * p.m];                       // lowest sub-cells
+                    float zin = hin ? s[(size_t)(i - 1u) * p.m] : zc;
+                    float deo = hin ? fmin(eta[i] - eta[i - 1u], 0.0f) : 0.0f;          // surface fall
+                    float und = hin ? mf_subfv_und(eta[i], eta[i - 1u], A, W, nc2[i], dx, zc, zin) : 0.0f;
+                    f = mf_subfv_edge(zf, R, wsub, eta[i], A, W, I1, u, v, fmin(fmin(zc - zin, 0.0f), deo), und,
+                                      1.0f, g);
                 }
                 else { f.Fn = g * I1; }
             }
@@ -368,10 +403,13 @@ kernel void k_faces_subfv(MF_ARGS_SUBFV) {
                 float A, W, I1; mf_face_recon(zf, R, wsub, eta[i], &A, &W, &I1);
                 float nv = mf_vel(Py[i], V[i], vfloor), tu = mf_vel(Px[i], V[i], vfloor);
                 if (fm & MF_N) {
-                    float und = (ny > 1u) ? mf_subfv_und(eta[i], eta[i + nx], A, W, nc2[i], dx) : 0.0f;
-                    if (und > 0.0f) nv = fmin(nv, -und);   // at least und outward (-y)
-                    nv = fmin(nv, 0.0f);                     // outflow only: nothing enters from outside
-                    f.A = A * nv; f.Fn = A * nv * nv + g * I1; f.Ft = A * nv * tu;
+                    bool hin = ny > 1u && ok[i + nx] != 0;
+                    float zc = s[(size_t)i * p.m];                       // lowest sub-cells
+                    float zin = hin ? s[(size_t)(i + nx) * p.m] : zc;
+                    float deo = hin ? fmin(eta[i] - eta[i + nx], 0.0f) : 0.0f;          // surface fall
+                    float und = hin ? mf_subfv_und(eta[i], eta[i + nx], A, W, nc2[i], dx, zc, zin) : 0.0f;
+                    f = mf_subfv_edge(zf, R, wsub, eta[i], A, W, I1, nv, tu, fmin(fmin(zc - zin, 0.0f), deo), und,
+                                      -1.0f, g);
                 }
                 else { f.Fn = g * I1; }
             }
@@ -381,10 +419,13 @@ kernel void k_faces_subfv(MF_ARGS_SUBFV) {
                 float A, W, I1; mf_face_recon(zf, R, wsub, eta[i], &A, &W, &I1);
                 float nv = mf_vel(Py[i], V[i], vfloor), tu = mf_vel(Px[i], V[i], vfloor);
                 if (fm & MF_S) {
-                    float und = (ny > 1u) ? mf_subfv_und(eta[i], eta[i - nx], A, W, nc2[i], dx) : 0.0f;
-                    if (und > 0.0f) nv = fmax(nv, und);    // at least und outward (+y)
-                    nv = fmax(nv, 0.0f);                     // outflow only: nothing enters from outside
-                    f.A = A * nv; f.Fn = A * nv * nv + g * I1; f.Ft = A * nv * tu;
+                    bool hin = ny > 1u && ok[i - nx] != 0;
+                    float zc = s[(size_t)i * p.m];                       // lowest sub-cells
+                    float zin = hin ? s[(size_t)(i - nx) * p.m] : zc;
+                    float deo = hin ? fmin(eta[i] - eta[i - nx], 0.0f) : 0.0f;          // surface fall
+                    float und = hin ? mf_subfv_und(eta[i], eta[i - nx], A, W, nc2[i], dx, zc, zin) : 0.0f;
+                    f = mf_subfv_edge(zf, R, wsub, eta[i], A, W, I1, nv, tu, fmin(fmin(zc - zin, 0.0f), deo), und,
+                                      1.0f, g);
                 }
                 else { f.Fn = g * I1; }
             }
