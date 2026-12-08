@@ -86,6 +86,7 @@ typedef NIT_REAL nreal;
 #define C_THMIN 24        // theta blend floor (Params.theta = 1)
 #define C_GLO 25          // bed-slope gate: drop weight 0 at or below this bed slope
 #define C_GHI 26          // ... and 1 at or above this one (Params.gate = 1)
+#define C_RAIND 27        // rainfall losses (Params.loss = 1): gross rain depth this batch (m)
 #define C_WORDS 32
 
 // per-cell reduction slots (red), summed / maxed row by row
@@ -121,6 +122,7 @@ struct Params {
     uint cblk;
     uint n_bface;         // bridge faces (0: none, 10.11.0); their block is ser_v[bbase ..)
     uint bbase;
+    uint loss;      // 1: rainfall losses (losses.py): nf[nx*ny + c] is coarse cell c's share of the rain
 };
 
 #define MF_ARGS_NIT \
@@ -718,8 +720,16 @@ kernel void k_limit_nit(MF_ARGS_NIT) {
     nreal a = qx[fx + 1u], b = -qx[fx], cc = qy[c + nx], d = -qy[c];
     nreal out = ((((a > 0) ? a : (nreal)0) + ((b > 0) ? b : (nreal)0)) + ((cc > 0) ? cc : (nreal)0)
                  + ((d > 0) ? d : (nreal)0)) * dt * dx;
-    nreal avail = ((ok[c] != 0) ? V[c] : (nreal)0) + src[c]
-                  + ((ok[c] != 0) ? cst[C_RAIN] * dt * dx * dx : (nreal)0);
+    nreal avail;
+    if (p.loss != 0u) {
+        // rainfall losses (losses.py): the cell's share of the rain; the plain expression below
+        // is kept as it was so a run without losses is computed exactly as before
+        avail = ((ok[c] != 0) ? V[c] : (nreal)0) + src[c]
+                + ((ok[c] != 0) ? cst[C_RAIN] * dt * dx * dx * nf[p.nx * p.ny + c] : (nreal)0);
+    } else {
+        avail = ((ok[c] != 0) ? V[c] : (nreal)0) + src[c]
+                + ((ok[c] != 0) ? cst[C_RAIN] * dt * dx * dx : (nreal)0);
+    }
     lim[c] = (out > avail) ? avail / out : (nreal)1.0;
 }
 
@@ -816,7 +826,14 @@ kernel void k_eta_nit(MF_ARGS_NIT) {
     nreal dx = cst[C_DX];
     nreal Vn = V[c];
     nreal rain = 0;
-    if (cst[C_RAIN] > 0) { rain = cst[C_RAIN] * dt * dx * dx; Vn = Vn + rain; }
+    if (cst[C_RAIN] > 0) {
+        if (p.loss != 0u) {
+            rain = cst[C_RAIN] * dt * dx * dx * nf[p.nx * p.ny + c];   // losses: the cell's share
+            Vn = Vn + rain;
+        } else {
+            rain = cst[C_RAIN] * dt * dx * dx; Vn = Vn + rain;
+        }
+    }
     nreal dl = 0;
     if (lvl[c] != 0u) {
         uint k = lvl[c] - 1u;
@@ -963,6 +980,7 @@ kernel void k_end_nit(MF_ARGS_NIT) {
     cst[C_VIN] = cst[C_VIN] + t[R_EIN] * dt * dx + t[R_RAIN] + t[R_LVL];
     cst[C_VOUT] = cst[C_VOUT] + t[R_EOUT] * dt * dx;
     cst[C_VRAIN] = cst[C_VRAIN] + t[R_RAIN];
+    if (p.loss != 0u) cst[C_RAIND] = cst[C_RAIND] + cst[C_RAIN] * dt;
     cst[C_WSIG] = t[R_WSIG];
     cst[C_RATE] = t[R_RATE];
     cst[C_HMAX] = t[R_HMAX];
