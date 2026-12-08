@@ -53,8 +53,9 @@ def create(driver, path, *args, **kw):
     """driver.Create(path, ...), or RuntimeError "creating <path> failed: ...". Create replaces
     a file already at `path`; in exception mode GDAL 3.8 instead raises, with no message, when
     that file is a GeoTIFF cut short (by a full disk, say). Then the file is removed and Create
-    tried once more, as it is replaced in the default mode."""
+    tried once more, as it is replaced in the default mode. `path` may be path-like."""
     import os
+    path = os.fspath(path)                  # GDAL before 3.8 takes only str
     what = "creating {}".format(path)
     try:
         return call(what, driver.Create, path, *args, **kw)
@@ -82,9 +83,10 @@ def band(ds, path, i=1):
 
 def close(ds, what):
     """Close a dataset that was written to, RuntimeError "<what> failed: ..." when its final
-    flush fails (a full disk), in both modes. GDAL 3.7+: Dataset.Close, which can also report the
-    failure only in GDAL's error state; before 3.7, FlushCache leaves it there. Drop band
-    references first; the dataset is closed either way."""
+    flush fails (a full disk), in both modes. GDAL 3.8+: Dataset.Close, which can also report the
+    failure only in GDAL's error state, and closes the dataset either way; before 3.8 (no Close),
+    FlushCache, which leaves the failure there, and the dataset closes when Python drops it.
+    Drop band references first."""
     from osgeo import gdal
     gdal.ErrorReset()
     try:
@@ -94,7 +96,7 @@ def close(ds, what):
             ds.FlushCache()
             err = 0
     except RuntimeError as e:
-        # GDAL 3.7 to 3.10: Close freed the dataset, then raised before the wrapper let go of it,
+        # GDAL 3.8 to 3.10: Close freed the dataset, then raised before the wrapper let go of it,
         # so dropping the wrapper would free it again (a crash). Let go of it here.
         if hasattr(ds, "Close") and getattr(ds, "this", None) is not None:
             ds.thisown = 0
@@ -111,6 +113,8 @@ def reads_back(path, expected, what, i=1):
     a disk that fills while the last compressed tiles are flushed leaves the file cut short and
     unreadable, while Close reports success and GDAL's error state is empty."""
     import numpy as np
+    import os
+    path = os.fspath(path)
     try:
         ds = open_raster(path)              # held while its band is read
         got = call(what, band(ds, path, i).ReadAsArray)
@@ -124,9 +128,10 @@ def reads_back(path, expected, what, i=1):
 
 def abandon(ds):
     """Close a dataset whose writing has already failed, quietly: the error being raised is the
-    one to report. GDAL 3.7+ closes it now and lets go of the file; otherwise Python would close
-    it when it drops the dataset, and in exception mode print a second error as it does. Older
-    GDAL closes it when Python drops it. Never raises; drop band references first."""
+    one to report. GDAL 3.8+ closes it now and lets go of the file; otherwise Python would close
+    it when it drops the dataset, and in exception mode print a second error as it does. Before
+    3.8 it is closed when Python drops it, so the caller drops it too. Never raises; drop band
+    references first."""
     try:
         close(ds, "closing")
     except Exception:                                            # noqa
@@ -134,8 +139,11 @@ def abandon(ds):
 
 
 def open_raster(path, update=False):
-    """gdal.Open(path) (read-only, or update), or RuntimeError naming the file."""
+    """gdal.Open(path) (read-only, or update), or RuntimeError naming the file. `path` may be
+    path-like (GDAL before 3.8 takes only str)."""
+    import os
     from osgeo import gdal
+    path = os.fspath(path)
     mode = gdal.GA_Update if update else gdal.GA_ReadOnly
     try:
         ds = gdal.Open(path, mode)
@@ -145,8 +153,10 @@ def open_raster(path, update=False):
 
 
 def open_vector(path, update=False):
-    """ogr.Open(path), or RuntimeError naming the file."""
+    """ogr.Open(path), or RuntimeError naming the file. `path` may be path-like."""
+    import os
     from osgeo import ogr
+    path = os.fspath(path)
     try:
         ds = ogr.Open(path, 1 if update else 0)
     except RuntimeError as e:

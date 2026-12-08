@@ -273,6 +273,7 @@ class DeltaLog:
         except BaseException:
             b = None
             GS.abandon(ds)
+            ds = None                   # (before GDAL 3.8, dropping it is what closes it)
             raise
         b = None
         GS.close(ds, what)              # a failed final flush (a full disk) raises too

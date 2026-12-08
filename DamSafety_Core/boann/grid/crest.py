@@ -293,6 +293,7 @@ def burn_file(dem_in, dem_out, lines, fine_path, paths=(), points=(), z_to_m=1.0
     except BaseException:
         ob = None
         GS.abandon(o)               # close it now; the error above is the one to report
+        o = None                    # (before GDAL 3.8, dropping it is what closes it)
         raise
     ob = None
     GS.close(o, what)

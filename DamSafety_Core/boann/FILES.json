@@ -12,13 +12,13 @@
   "grid/cpu_kernels_fill.cpp": "7e727aefdcc83428835a62cbdc995eef197fe80a9e82f858c6f16e99997d900d",
   "grid/cpu_kernels_flow.cpp": "577dd696431052281f5d40b9f031531c8d551a5fb3cc293431049eb88d8ddafa",
   "grid/cpu_kernels_flow8.cpp": "a0b61eb0002d106e66e864fde294d807c17df9d7e88d2ae09428c0e8655b8c13",
-  "grid/crest.py": "e2e6fd16167969b54d868880b94f48fb044e6f5876591fb41efe0efc19fad183",
+  "grid/crest.py": "772e5081f2137cdc99999d75a711336f6bf968cc33ad5871c402b5e728d05f39",
   "grid/crossings.py": "1a13622320a747e9de21c16e4483e2a6c3a5871ad9444b9f3241549d91dccbcd",
   "grid/culvert.py": "3a7bddcf00895e9817277275a83e910cc9352648c962099c64fda78f6852fdc8",
-  "grid/delta_log.py": "1325bbbfca12dffaf9be5f10bbb98e3376bae688b601374b71d9b614d4d992b3",
+  "grid/delta_log.py": "09ca721730694c9ce826a34e43c99089c5d189f5912e4f85ffbf2a4a1d985a3f",
   "grid/fill.py": "65a3889cc6f19336df13e808df8f0252e5de8dc61c41674d8a3923f69fb3c534",
   "grid/flow.py": "cb15b30ad7fbc7b82ade9d4be6ebd4014270ea182c81cacfafce8d40f6a5c724",
-  "grid/gdalsafe.py": "44ccb8f52f578b86f904983804d2e1d092979645b580e0999abcf61d3211ef35",
+  "grid/gdalsafe.py": "171a15f931c1eaa96e9489037b270f32f561a38abea75ff9c6512451b0c475fe",
   "grid/kernels_fill.metal": "be6fc55b73e736619d37273fee02313c9455957fd9a41cd00c605d3a82a653ca",
   "grid/kernels_flow.metal": "e534dbade18e05120823cf3ca0290120b176cdcd9725cb0e99a79325c23bd2b1",
   "grid/kernels_flow8.metal": "d57bd0ba59070acbf019b3d223e47c86d5cadef6c7a5b1508298e5dff0cff38f",
@@ -92,6 +92,6 @@
   "hydro/subgrid.py": "2b784500e21f294b5faeb012ce01855631ea6697df530e71c8321bb0d03e7710",
   "hydro/tomldeck.py": "085034c406f4d929155ba4b8d0ded38e085e2726cc40d19f729718d160fffdef",
   "hydro/tracker.py": "d5e494a2ddd24b851f79508f8fcaed501e8751001b02b29140a5c689ab22906c",
-  "hydro/version.py": "1241c558d771919afd0c61c41828ca251cc8d7102f35a26d840c4111004e8b47"
+  "hydro/version.py": "92451338565f8c156704a5b31b2f2f6cfcb694eea85ae36965829745db25e0ab"
  }
 }

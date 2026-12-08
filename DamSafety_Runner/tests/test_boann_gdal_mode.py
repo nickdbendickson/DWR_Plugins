@@ -245,6 +245,9 @@ def boann_gdal_mode_delta_log_raster_export_raises_in_both_modes():
             assert log.export_edit_class_raster(np.ones((2, 2), np.int16), ok,
                                                 (0, 1, 0, 0, 0, -1)) is True
             assert gdal.Open(ok).ReadAsArray().sum() == 4
+            import pathlib                      # a path-like path (GDAL before 3.8 takes str)
+            assert log.export_edit_class_raster(np.ones((2, 2), np.int16), pathlib.Path(ok),
+                                                (0, 1, 0, 0, 0, -1)) is True
             bad = os.path.join(d, "no_such_folder", "edit.tif")
             _expect_runtime_error(
                 lambda p: log.export_edit_class_raster(np.ones((2, 2), np.int16), p,
@@ -258,7 +261,7 @@ def boann_gdal_mode_delta_log_raster_export_raises_in_both_modes():
 
 
 class _Written(object):
-    """Stands for a dataset that was written to: Close gives `result` (GDAL 3.7+), or raises it."""
+    """Stands for a dataset that was written to: Close gives `result` (GDAL 3.8+), or raises it."""
     def __init__(self, result):
         self.result = result
 
@@ -269,7 +272,7 @@ class _Written(object):
 
 
 class _WrittenOld(object):
-    """A dataset on GDAL before 3.7 (no Close): FlushCache reports a failure in GDAL's error
+    """A dataset on GDAL before 3.8 (no Close): FlushCache reports a failure in GDAL's error
     state, as a failed write does."""
     def FlushCache(self):
         from osgeo import gdal
@@ -387,7 +390,7 @@ def boann_gdal_mode_boann_prep_leaves_gdals_warning_to_its_host():
             seen[how] = [ln for ln in r.stdout.splitlines() if ln.startswith("host warned")]
         # GDAL 3.7+ warns the control; older GDAL warns neither
         assert seen["prep"] == seen["control"], seen
-        if hasattr(gdal.Dataset, "Close"):
+        if int(gdal.VersionInfo("VERSION_NUM")) >= 3070000:
             assert seen["control"] == ["host warned True"], seen
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -435,10 +438,11 @@ def boann_gdal_mode_a_full_disk_raises_and_the_process_lives_on():
     """A disk that fills while BoannGrid writes a GeoTIFF (the edit-class export, the crest burn),
     early, in the final flush, or in a last tile GDAL does not report (GDAL 3.8: the file is read
     back): RuntimeError "writing <file> failed" in both modes, the mode unchanged, no second error
-    printed as Python drops the dataset, and no crash (GDAL 3.7 to 3.10 freed a dataset twice
+    printed as Python drops the dataset, and no crash (GDAL 3.8 to 3.10 freed a dataset twice
     when its Close raised). Then, with room again, the same write over the file cut short works
     (GDAL 3.8's Create raised there in exception mode). A file-size limit stands for the full
-    disk (POSIX); on GDAL before 3.7 the outcome of each write is not checked, only the rest."""
+    disk (POSIX). Without Dataset.Close (GDAL before 3.8) only the process's survival, the mode
+    and the rewrite are checked; the raise and the no-second-error checks need 3.8+."""
     need_osgeo()
     try:
         import resource  # noqa: F401
