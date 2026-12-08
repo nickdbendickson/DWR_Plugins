@@ -262,6 +262,93 @@ inline real a9_crest_cap(real qn, real etaL, real etaR, real zf) {
     return fabs(qn) > w ? sg * w : qn;
 }
 
+#define A9_BBLK 12u
+#define A9_BSWITCH RL(0.05)   // bridge.SWITCH_BAND
+
+#define A9_NOFACE 0xFFFFFFFFu
+
+inline uint a9_bface(device const real* ser_ab, uint f, uint axis, constant Params& p) {
+    const uint key = 2u * f + axis;
+    const real hi = (real)(key >> 12), lo = (real)(key & 4095u);
+    device const real* blk = ser_ab + p.bbase;
+    uint a = 0u, b = p.n_bface;          // binary search over the sorted keys
+    while (a < b) {
+        uint m = (a + b) >> 1;
+        device const real* e = blk + m * A9_BBLK;
+        if (e[0] < hi || (e[0] == hi && e[1] < lo)) {
+            a = m + 1u;
+        } else {
+            b = m;
+        }
+    }
+    if (a < p.n_bface) {
+        device const real* e = blk + a * A9_BBLK;
+        if (e[0] == hi && e[1] == lo) {
+            return p.bbase + a * A9_BBLK;
+        }
+    }
+    return A9_NOFACE;
+}
+
+inline real a9_bridge(device const real* ser_ab, uint eo, real etaL, real etaR, real zL, real zR,
+                      real zf, real q,
+                      real qa, real qb, real qp, real nf2, real dt, constant Params& p) {
+    real hf = a9_max(etaL, etaR) - zf;
+    if (hf <= p.h_dry) {
+        return RL(0.0);
+    }
+    device const real* e = ser_ab + eo;
+    const real zlow = e[2], ztop = e[3], beta = e[4];
+    real hc = a9_min(hf, p.h_max);
+    real S = (etaR - etaL) / p.dx;
+    real Q = p.fric2d != 0u ? sqrt(q * q + qp * qp) : fabs(q);
+    real below = a9_min(a9_max((zlow - zf) / hf, RL(0.0)), RL(1.0));
+    real denom = RL(1.0) + p.g * dt * nf2 * Q * a9_inv73(hc) +
+                 dt * e[5] * beta * below * Q / (RL(2.0) * hc * p.dx);
+    real press = p.g * hc * dt * S;
+    real th = p.theta;
+    real qw = th * q + (RL(1.0) - th) * RL(0.5) * (qa + qb);
+    real qn = (qw - press) / denom;
+    if (th < RL(1.0) && ((qn > RL(0.0) && S > RL(0.0)) || (qn < RL(0.0) && S < RL(0.0)))) {
+        qn = (q - press) / denom;
+    }
+    if (e[10] > RL(1.5) && etaL != etaR) {
+        const real eu = a9_max(etaL, etaR), ed = a9_min(etaL, etaR);
+        const real sg = etaL > etaR ? RL(1.0) : RL(-1.0);
+        // upstream energy level: + the approach velocity head (the face's discharge over the
+        // upstream depth, toward the bridge only, at most critical: h / 2)
+        const real hu = eu - (etaL > etaR ? zL : zR), qa = q * sg;
+        real E = eu;
+        if (qa > RL(0.0) && hu > p.h_dry) {
+            E = eu + a9_min(qa * qa / (RL(2.0) * p.g * hu * hu), RL(0.5) * hu);
+        }
+        if (E > zlow && qn * sg > RL(0.0)) {
+            const real Z = a9_max(zlow - zf, RL(0.0));
+            const real a = Z * (RL(1.0) - beta);
+            const real qf = e[6] * a * sqrt(RL(2.0) * p.g * a9_max(E - zf - RL(0.5) * Z, RL(0.0)));
+            const real qs = e[7] * a * sqrt(RL(2.0) * p.g * (E - ed));
+            // outlet free: sluice; tailwater above the low chord: orifice (straight blend over
+            // the first A9_BSWITCH of the opening height)
+            const real wb = Z > RL(0.0) ? a9_min(a9_max((ed - zlow) / (A9_BSWITCH * Z), RL(0.0)),
+                                                  RL(1.0)) : RL(1.0);
+            real cap = qf + wb * (qs - qf);
+            if (E > ztop) {
+                const real H = E - ztop, Hd = ed - ztop, M = e[9];
+                real w = e[8] * H * sqrt(H);
+                if (Hd > M * H) {
+                    const real s = Hd / H;
+                    w = w * a9_min(RL(1.0), s * sqrt(RL(1.0) - s) / (M * sqrt(RL(1.0) - M)));
+                }
+                cap = cap + w;
+            }
+            if (fabs(qn) > cap) {
+                qn = sg * cap;
+            }
+        }
+    }
+    return qn;
+}
+
 inline real a9q_edge(uint kind, real level, real hcell, real zc, real eta_in, real qo, real qp,
                     real n2c, real dt, real dxf, constant Params& p) {
     real etac = zc + hcell;
@@ -418,6 +505,158 @@ inline real a9_speed(real q, real hf, constant Params& p) {
     return hf > p.h_vel ? fabs(q) / hf : RL(0.0);
 }
 
+// -- culverts (Boann culvert design, 2026-12-05) ------------------------------------------------
+//
+// A culvert links an inlet patch of cells to an outlet patch. Each step k_head reads the
+// mean water level (over wet cells) at each end, on the patch itself or on a layer of cells a
+// set distance beyond it (culvert_sense), looks Q up in the culvert's rating table
+// (HDS-5 inlet / outlet control, solved by culvert.py at load), limits it, and plans the volume
+// each patch cell gives or gets this step in sdh; the limiter (k_scale) sees the draw as water
+// the cell must keep, and k_update applies the plan. Limits, in order:
+//   - the table: no flow against the head (Q has the sign of eta_in - eta_out);
+//   - equalisation (when m > 0): Q dt at most m times what would level the two patches in one
+//     step, the patches alone (m = 1) being far smaller than the pools they sit in;
+//   - relaxation: Q moves toward the table value over tau seconds (0: at once), the water in
+//     the barrel slowing down or turning round no faster than that even when a passing wave
+//     flips the head for a moment (a hard stop there sets the pools ringing);
+//   - draw: Q dt at most kcap times the water the giving patch holds.
+// The giving patch's cells give in proportion to their water, the other patch's cells get equal
+// shares. Block of BLK reals per culvert at ser_ab[2 n_series]: inv_up, inv_dn, hwmax, dhmax
+// forward, dhmax reverse, nh, nt, forward table offset, reverse table offset, first inlet
+// source, inlet count, first outlet source, outlet count, first state word, tau, kcap, equalisation factor m (0: off), first inlet level
+// source, inlet level count, first outlet level source, outlet level count. Tables:
+// Q at hw = hwmax (i / (nh-1))^2, dh = dhmax (j / (nt-1))^2, Q^2 interpolated.
+#define A9_CBLK 24u
+
+inline real a9_ctab(device const real* tb, real hw, real dh, real hwmax, real dhmax, uint nh,
+                    uint nt) {
+    if (hw <= RL(0.0) || dh <= RL(0.0)) {
+        return RL(0.0);
+    }
+    real scale = RL(1.0);
+    if (hw > hwmax) {
+        scale = sqrt(hw / hwmax);       // above the table: flow grows as sqrt(head)
+        hw = hwmax;
+    }
+    dh = a9_min(dh, dhmax);
+    real sh = sqrt(hw / hwmax) * (real)(nh - 1u);
+    uint i = (uint)sh;
+    i = i > nh - 2u ? nh - 2u : i;
+    real fh = sh - (real)i;
+    real sd = sqrt(dh / dhmax) * (real)(nt - 1u);
+    uint j = (uint)sd;
+    j = j > nt - 2u ? nt - 2u : j;
+    real fd = sd - (real)j;
+    real q00 = tb[i * nt + j], q01 = tb[i * nt + j + 1u];
+    real q10 = tb[(i + 1u) * nt + j], q11 = tb[(i + 1u) * nt + j + 1u];
+    real q2 = (RL(1.0) - fh) * ((RL(1.0) - fd) * q00 * q00 + fd * q01 * q01) +
+              fh * ((RL(1.0) - fd) * q10 * q10 + fd * q11 * q11);
+    return scale * sqrt(a9_max(q2, RL(0.0)));
+}
+
+inline real a9_patch_eta(device const real* z, device const real* h, device const uint* s_cell,
+                         uint s0, uint n, real h_dry) {
+    real es = RL(0.0), ws = RL(0.0), zmin = RL(0.0);
+    for (uint s = s0; s < s0 + n; ++s) {
+        const uint C = s_cell[s];
+        const real hh = h[C];
+        zmin = s == s0 ? z[C] : a9_min(zmin, z[C]);
+        if (hh > h_dry) {
+            es += hh + z[C];
+            ws += RL(1.0);
+        }
+    }
+    return ws > RL(0.0) ? es / ws : zmin;
+}
+
+inline real a9_patch_water(device const real* h, device const uint* s_cell, uint s0, uint n,
+                           real a) {
+    real w = RL(0.0);
+    for (uint s = s0; s < s0 + n; ++s) {
+        w += a9_max(h[s_cell[s]], RL(0.0)) * a;
+    }
+    return w;
+}
+
+inline void a9_culverts(device const real* z, device const real* h, device real* inq,
+                        device const uint* s_cell, device const real* ser_ab, device real* sdh,
+                        device real* st, constant Params& p) {
+    const real dt = st[S_DT];
+    if (dt <= RL(0.0)) {
+        return;
+    }
+    const real a = p.dx * p.dx;
+    device const real* blk = ser_ab + 2u * p.n_series;
+    for (uint k = 0u; k < p.n_culv; ++k) {
+        device const real* hd = blk + k * A9_CBLK;
+        const uint nh = (uint)(hd[5] + RL(0.5)), nt = (uint)(hd[6] + RL(0.5));
+        const uint s_in = (uint)(hd[9] + RL(0.5)), n_in = (uint)(hd[10] + RL(0.5));
+        const uint s_out = (uint)(hd[11] + RL(0.5)), n_out = (uint)(hd[12] + RL(0.5));
+        const uint s_st = (uint)(hd[13] + RL(0.5));
+        const uint l_in = (uint)(hd[17] + RL(0.5)), m_in = (uint)(hd[18] + RL(0.5));
+        const uint l_out = (uint)(hd[19] + RL(0.5)), m_out = (uint)(hd[20] + RL(0.5));
+        const real e_in = a9_patch_eta(z, h, s_cell, l_in, m_in, p.h_dry);
+        const real e_out = a9_patch_eta(z, h, s_cell, l_out, m_out, p.h_dry);
+        const real w_in = a9_patch_water(h, s_cell, s_in, n_in, a);
+        const real w_out = a9_patch_water(h, s_cell, s_out, n_out, a);
+        const real de = e_in - e_out;
+        // blockage scenario (10.12.0): sticky once the inlet headwater reaches the trigger
+        if (sdh[s_st + 6u] == RL(0.0) && e_in - hd[0] >= hd[23]) {
+            sdh[s_st + 6u] = RL(1.0);
+        }
+        const bool bl = sdh[s_st + 6u] != RL(0.0);
+        real q = RL(0.0);
+        if (de > RL(0.0)) {
+            q = a9_ctab(blk + (uint)(hd[bl ? 21 : 7] + RL(0.5)), e_in - hd[0], de, hd[2], hd[3],
+                        nh, nt);
+        } else if (de < RL(0.0)) {
+            q = -a9_ctab(blk + (uint)(hd[bl ? 22 : 8] + RL(0.5)), e_out - hd[1], -de, hd[2], hd[4],
+                         nh, nt);
+        }
+        const real ain = (real)n_in * a, aout = (real)n_out * a;
+        const real m = hd[16];
+        const real qeq = m > RL(0.0) ? m * fabs(de) * (ain * aout / (ain + aout)) / dt
+                                     : RL(3.0e38);
+        if (fabs(q) > qeq) {
+            q = q > RL(0.0) ? qeq : -qeq;
+        }
+        const real tau = hd[14];
+        if (tau > RL(0.0)) {
+            const real qp = sdh[s_st];
+            q = qp + (q - qp) * a9_min(RL(1.0), dt / tau);
+            if (fabs(q) > qeq) {
+                q = q > RL(0.0) ? qeq : -qeq;
+            }
+        }
+        const real wsrc = q > RL(0.0) ? w_in : w_out;
+        if (fabs(q) * dt > hd[15] * wsrc) {
+            q = (q > RL(0.0) ? RL(1.0) : RL(-1.0)) * hd[15] * wsrc / dt;
+        }
+        sdh[s_st] = q;
+        sdh[s_st + 1u] = e_in;
+        sdh[s_st + 2u] = e_out;
+        sdh[s_st + 3u] = a9_max(sdh[s_st + 3u], fabs(q));
+        sdh[s_st + 4u] = a9_max(sdh[s_st + 4u], e_in);
+        sdh[s_st + 5u] = a9_max(sdh[s_st + 5u], e_out);
+        const real v = fabs(q) * dt;
+        const uint g0 = q > RL(0.0) ? s_in : s_out, gn = q > RL(0.0) ? n_in : n_out;
+        const uint r0 = q > RL(0.0) ? s_out : s_in, rn = q > RL(0.0) ? n_out : n_in;
+        const real hsum = wsrc / a;
+        for (uint s = g0; s < g0 + gn; ++s) {
+            const uint C = s_cell[s];
+            const real d = (v > RL(0.0) && hsum > RL(0.0)) ? v * (a9_max(h[C], RL(0.0)) / hsum)
+                                                             : RL(0.0);
+            sdh[s] = -d;
+            inq[C] -= d;                 // the limiter keeps this water in the cell
+        }
+        const real give = v / (real)rn;
+        for (uint s = r0; s < r0 + rn; ++s) {
+            sdh[s] = give;
+            inq[s_cell[s]] += give;      // and lets the cell pass on what it gets
+        }
+    }
+}
+
 // -- the quadtree's own -------------------------------------------------------------------------
 
 inline uint aq_index(uint2 g, constant Params& p) { return g.y * p.gw + g.x; }
@@ -483,6 +722,11 @@ kernel void k_head(AQ_ARGS) {
     a9_end(st, ust, rows, s_kind, sdh, p);
     if (p.mode == 0u) {
         a9_begin(st, inq, s_cell, s_kind, s_ser, ser_ab, p);
+        if (p.n_culv != 0u) {
+            // culvert patches and level cells are fine leaves (engine_accq.mesh_levels), so
+            // the uniform ACC's culvert step reads and plans them unchanged
+            a9_culverts(z, h, inq, s_cell, ser_ab, sdh, st, p);
+        }
     }
 }
 
@@ -512,7 +756,16 @@ kernel void k_faces(AQ_ARGS) {
         const real zb = a9_max(z[L], z[R]);
         const real zf = a9_max(zb, fzc[f]);
         const real dxf = RL(0.5) * (sz[L] + sz[R]) * p.dx;
-        qn = a9q_face(z[L] + h[L], z[R] + h[R], zf, qf[f], qa, qb, qp, nf * nf, dt, dxf, p);
+        // a bridge face (Boann 12.4.0): its two cells are fine leaves (dxf = p.dx), so it is the
+        // uniform ACC's bridge update word for word; the face key is this face's index
+        const uint be = (ok[L] & (axis == 0u ? A9_OK_BX : A9_OK_BY)) != 0
+                            ? a9_bface(ser_ab, f, axis, p) : A9_NOFACE;
+        if (be != A9_NOFACE) {
+            qn = a9_bridge(ser_ab, be, z[L] + h[L], z[R] + h[R], z[L], z[R], zf, qf[f], qa, qb,
+                           qp, nf * nf, dt, p);
+        } else {
+            qn = a9q_face(z[L] + h[L], z[R] + h[R], zf, qf[f], qa, qb, qp, nf * nf, dt, dxf, p);
+        }
         if (zf > zb) {
             qn = a9_crest_cap(qn, z[L] + h[L], z[R] + h[R], zf);
         }
@@ -657,6 +910,8 @@ kernel void k_cont(AQ_ARGS) {
                 real dh;
                 if (s_kind[s] == A9_QVAR) {
                     dh = a9_series(ser_ab, s_ser[s], tm) * p.dx * dt / a;
+                } else if (s_kind[s] == A9_CULV) {
+                    dh = sdh[s] / a;         // k_head's plan for this culvert patch cell
                 } else {
                     continue;
                 }

@@ -580,8 +580,9 @@ GPU_SUBLI_WORDS = ("gpu-nit", "nit", "metal-nit", "gpu-subli", "metal-subli", "s
 # or the deck needs them (relief, gauges, inflow points, breaklines), cells of 2, 4 or 8 DEM cells
 # a side elsewhere, results written at the DEM cell. FV1 on the quadtree is the shock-capturing
 # family; ACC on the quadtree is for subcritical floodplain flow (on steep fast fronts its peaks
-# come out lower than the uniform ACC's). Neither takes culvert links, bridges or an in-terrain
-# breach yet (the culverts are cut into the DEM, as for FV1). By name only.
+# come out lower than the uniform ACC's). 3.145.0: ACC on the quadtree takes the culvert links
+# (takes_culvert_links); FV1 on the quadtree does not get them from the Runner yet (its culverts
+# are cut into the DEM, as for FV1). Neither takes an in-terrain breach yet. By name only.
 GPU_FVQ_EXE = os.path.join(BOANN_DIR, "engine_fvq.py")
 GPU_FVQ_WORDS = ("gpu-fvq", "metal-fvq", "fvq", "fv1q", "quadtree", "shock quadtree",
                  "quadtree fv1", "fv quadtree")
@@ -739,6 +740,12 @@ def is_gpu_accq(exe):
 
 def is_gpu_quadtree(exe):
     return is_gpu_fvq(exe) or is_gpu_accq(exe)
+
+
+def takes_culvert_links(exe):
+    """3.145.0: the engines the Runner hands its culverts as Boann culvert links (the rest get
+    them cut into the DEM): Boann ACC (3.133.0) and ACC on a quadtree (Boann 12.4.0)"""
+    return is_gpu(exe) or is_gpu_accq(exe)
 
 
 def is_gpu_fv_any(exe):
@@ -1334,7 +1341,7 @@ def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflo
         from .terrain_breach import write_deck
         lines.append(write_deck(workdir, name, dem, tb))
     cvs = getattr(st, "culverts", None)
-    if cvs and is_gpu(getattr(st, "exe", None)):       # 3.133.0: Boann ACC culvert links
+    if cvs and takes_culvert_links(getattr(st, "exe", None)):   # 3.133.0 / 3.145.0: links
         from .structures import write_boann_culvert_file
         write_boann_culvert_file(os.path.join(workdir, name + ".culvert"), cvs,
                                  dem_real.x0, dem_real.yll)

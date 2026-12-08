@@ -87,3 +87,21 @@ if __name__ == "__main__":
                 print("ok  ", fn.__name__, flush=True)
             except Skip as e:
                 print("skip", fn.__name__, e, flush=True)
+
+
+@test
+def runner_quadtree_acc_takes_culvert_links():
+    """3.145.0: the quadtree ACC gets the Runner's culverts as Boann culvert links (Boann 12.4.0),
+    like the uniform ACC; the FV1 engines, quadtree or not, still get them cut into the DEM."""
+    from nd_breach_runner.core import structures as structmod
+    from nd_breach_runner.core import workflow as wf
+    for exe, want in ((lf.GPU_EXE, True), (lf.GPU_ACCQ_EXE, True), (lf.GPU_FVQ_EXE, False),
+                      (lf.GPU_FV_EXE, False)):
+        if lf.takes_culvert_links(exe) != want:
+            raise AssertionError(exe)
+        st = _St(exe)
+        st.boann_culvert_links = True
+        st.lisflood_solver = lf.SOLVER_ACC
+        st.structures = [type("S", (), {"kind": structmod.KIND_CULVERT})()]
+        if wf.boann_links_on(st) != want:
+            raise AssertionError("boann_links_on {} for {}".format(not want, exe))
