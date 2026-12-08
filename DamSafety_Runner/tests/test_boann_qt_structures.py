@@ -15,7 +15,7 @@ pools upstream and downstream of the bridge are the uniform ACC's within 1 cm in
 overtopping (theta 0.7: at theta 1 the uniform ACC itself rings on this 14 m2/s inflow, 2 m cells
 blow up at the held corner, so the gate compares the damped scheme).
 
-Bridge gates (FV1, Boann 13.7.0; `fvq` refuses water-level edges, so the B1 channel ends in a free
+Bridge gates (FV1, Boann 13.8.0; `fvq` refuses water-level edges, so the B1 channel ends in a free
 outfall): on a mesh of fine cells only it is the uniform FV1 bit for bit; on a sloped B1 channel
 at 1 m with coarse cells away from the bridge the steady depths along the channel are the uniform
 FV1's within 5 cm in pressure flow.
@@ -232,7 +232,7 @@ def _b1_fv(deck_top, sim=300.0, dx=1.0, free=False):
 
 @test
 def boann_qt_fv1_bridge_all_fine_is_the_uniform_fv1_bit_for_bit():
-    """G0 with an FV1 bridge (Boann 13.7.0): the B1 channel, closed and with a free outfall, on a
+    """G0 with an FV1 bridge (Boann 13.8.0): the B1 channel, closed and with a free outfall, on a
     mesh of fine cells only writes the uniform FV1's .max and .maxVc, in the same steps."""
     _need_cpu_build()
     for free in (False, True):
@@ -319,7 +319,7 @@ def qt_culvert_gpu_vs_cpu(backend):
         raise AssertionError("accq bridge on {}: pools {} vs {}".format(backend, pools[backend],
                                                                        pools["cpu"]))
     out["accq_bridge"] = {"pools": pools}
-    # the FV1 bridge (Boann 13.7.0): B1 closed, pressure flow, 1 m with 2 m leaves
+    # the FV1 bridge (Boann 13.8.0): B1 closed, pressure flow, 1 m with 2 m leaves
     pools = {}
     for bk in ("cpu", backend):
         d = tempfile.mkdtemp(prefix="qtbrfg_")
