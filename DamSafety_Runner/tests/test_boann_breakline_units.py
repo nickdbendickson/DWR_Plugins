@@ -4,13 +4,17 @@ breakline heights (vertex z, crest_z, the breaklinedem) are metres on the DEM's 
 coordinates are in the DEM's CRS. A crest face that reads as feet stops: as metres it stands more
 than 100 m above the ground under it, and the same heights in feet would put it between 50 m below
 and 300 m above that ground. Each line's own faces are tested, so a high fill, one vertex in feet
-or a breaklinedem only partly in feet stops too; `breakline_heights metres` keeps a wall that
-reads as feet, and a crest far higher (9999) runs. A breakline file none of whose lines meets the
-grid stops, and so does a breaklinedem whose extent misses it (another CRS); a line inside the
-grid that gives no face, and a breaklinedem clipped to a strip, run. A breaklinedem more than
-15 m from the model DEM over nine tenths of their overlap warns (another datum), past 350 m it
-stops (another unit); one clipped to a dam's footprint does not warn. A line whose crest lies
-more than 15 m below the ground warns. Through cli.run a feet breakline stops with the message."""
+or a breaklinedem only partly in feet stops too, and each vertex height is tested as well (a
+vertex in feet off the grid or on NoData stops); `breakline_heights metres` keeps a wall that
+reads as feet, and a crest far higher (9999) runs. A breakline file all of whose lines lie far off
+the grid stops (another CRS), and so does a breaklinedem whose extent misses it; lines that only
+miss the grid run and warn, as do lines far off beside lines on it; a line inside the grid that
+gives no face, and a breaklinedem clipped to a strip, run. A breaklinedem more than 15 m from the
+model DEM over nine tenths of their overlap warns (another datum), past 350 m it stops (another
+unit); one clipped to a dam's footprint does not warn. A line whose crest lies more than 15 m
+below the ground in the median warns, whatever its source and whether or not it gives faces;
+through the engines (ACC, FV1) the warnings are in the run's stats and run.json. Through cli.run
+a feet breakline stops with the message."""
 import json
 import os
 import shutil
@@ -136,9 +140,12 @@ def boann_breakline_file_off_the_grid_stops():
         msg = _stops(lambda: _load(d, [(sp, {"crest_z": g + 2.0})]),
                      ["no line in the breakline file", "reaches the model grid", "Reproject"])
         assert "x 1900000 to 1900000" in msg and "x 500000 to 500400" in msg, msg
-        # one line off the grid beside one on it runs (a roads file may cover more than one model)
-        crest = _load(d, [(sp, {"crest_z": g + 2.0}), (_line(), {"crest_z": g + 2.0})])
-        assert len(crest) > 30, len(crest)
+        # far off beside a line on the grid: runs, and the warning names the far line
+        crest, said = _quiet(lambda: _load(d, [(sp, {"crest_z": g + 2.0}),
+                                               (_line(), {"crest_z": g + 2.0})]))
+        assert len(crest) > 30 and len(said) == 1, (len(crest), said)
+        assert "1 line(s)" in said[0] and "far off" in said[0] and ": line1." in said[0], said
+        assert "far off the model grid at x 500000 to 500400" in said[0], said
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -248,6 +255,11 @@ def boann_breaklinedem_clipped_to_a_strip_or_a_dam_footprint_runs_quietly():
         assert _quiet(lambda: _with_dem(d, s)) == (full, [])
         bl.SAMPLE_CAP = 50                  # a lattice that misses the strip: every valid cell
         assert _quiet(lambda: _with_dem(d, s)) == (full, [])
+        fine = bl.FineDEM(os.path.join(d, "lidar.asc"), deckio._read_asc)
+        assert len(bl._fine_pairs(fine, _grid(), _terrain())[0]) >= bl.MIN_PAIRS
+        hi = np.where(s > -9000.0, s + 25.0, s)    # the same strip 25 m high warns: compared
+        crest, said = _quiet(lambda: _with_dem(d, hi))
+        assert any("lidar.asc is 25" in m for m in said), said
         bl.SAMPLE_CAP = old
         # a 45 m earth dam (10 m crest, 2.5:1 sides) the model DEM leaves out, its lidar clipped
         # to the footprint on the same datum: its median is the dam, its toes meet the ground
@@ -275,6 +287,7 @@ def boann_breaklinedem_far_off_stops_and_a_low_crest_warns():
         g = _ground_on_line()
         crest, said = _quiet(lambda: _load(d, [(_line(), {"crest_z": g - 27.0})]))
         assert crest == {} and len(said) == 1 and "line1 (27" in said[0], said
+        assert "crest from crest_z" in said[0] and "placeholders" not in said[0], said
         # a crest just under the ground (a line along a cut) gives no face and no warning
         assert _quiet(lambda: _load(d, [(_line(), {"crest_z": g - 3.0})])) == ({}, [])
     finally:
@@ -295,7 +308,40 @@ def boann_breakline_inside_the_grid_without_a_face_runs():
         corner = [([[XLL - 50.0, YLL + 60.0], [XLL + 60.0, YLL - 50.0]], {"crest_z": g + 2.0})]
         _load(d, corner)
         miss = [([[XLL - 50.0, YLL + 30.0], [XLL + 30.0, YLL - 50.0]], {"crest_z": g + 2.0})]
-        _stops(lambda: _load(d, miss), ["reaches the model grid"])    # passes outside it
+        crest, said = _quiet(lambda: _load(d, miss))       # passes 14 m outside it: warns, runs
+        assert crest == {} and len(said) == 1 and "lies 14 m from it" in said[0], said
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breakline_warnings_reach_the_run_record_on_acc_and_fv1():
+    d = tempfile.mkdtemp(prefix="boann_bl_record_")
+    try:
+        # load() with a notes list keeps its warnings there instead of Python's warnings
+        notes = []
+        path = os.path.join(d, "low.geojson")
+        _geojson(path, [(_line(), {"crest_z": _ground_on_line() - 27.0})])
+        crest, said = _quiet(lambda: bl.load(path, _grid(), _terrain(), {}, d, notes=notes))
+        assert crest == {} and said == [] and len(notes) == 1 and "line1 (27" in notes[0], notes
+        # a deck whose breaklinedem is 25 m high (another datum): the warning is in the run's
+        # stats and its run.json warnings, on ACC and FV1
+        for solver in ("acc", "fv"):
+            w = os.path.join(d, solver)
+            par = cases.valley_deck(w, ny=30, nx=45, dx=20.0, sim_s=60.0, hole=False,
+                                    extra=("z_units metres", "xy_units metres",
+                                           "breaklinefile bl.geojson", "breaklinedem lidar.asc"))
+            z, xll, yll, dx, _nod = deckio._read_asc(os.path.join(w, "run.dem.asc"))
+            _asc(os.path.join(w, "lidar.asc"), np.asarray(z, float) + 25.0, dx, xll, yll)
+            x = xll + 20.0 * 20
+            _geojson(os.path.join(w, "bl.geojson"), [([[x, yll + 40.0], [x, yll + 560.0]], {})])
+            stats, said = _quiet(lambda: cli.run(par, solver=solver, backend="cpu", quiet=True))
+            got = stats["breaklines"].get("warnings") or []
+            assert len(got) == 1 and "lidar.asc is 25" in got[0], (solver, got)
+            with open(stats["run_json"], encoding="utf-8") as f:
+                run = json.load(f)
+            assert got[0] in run["warnings"], (solver, run["warnings"])
+            assert not [m for m in said if "lidar.asc" in m], (solver, said)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -322,5 +368,189 @@ def boann_breakline_in_feet_stops_a_run_and_the_feet_messages_name_breaklines():
                 raise AssertionError("feet should be refused")
             except deckio.EngineError as e:
                 assert words in str(e), (axis, str(e))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breakline_file_near_the_grid_warns_and_far_off_stops():
+    d = tempfile.mkdtemp(prefix="boann_bl_near_")
+    try:
+        g = _ground_on_line()
+        # the lines of a roads file in the DEM's CRS that only miss this model: warn and run
+        for off, words in ((5.0, "lies 5 m"), (2000.0, "lies 2000 m")):
+            x = XLL + NX * DX + off
+            crest, said = _quiet(lambda: _load(d, [([[x, YLL + 20.0], [x, YLL + 380.0]],
+                                                    {"crest_z": g + 2.0})]))
+            assert crest == {} and len(said) == 1, said
+            assert "no line of the breakline file" in said[0] and words in said[0], said
+        line = _line()
+        # the same line in the DEM's CRS but in feet, or in longitude and latitude: stops
+        feet = [[c[0] / FT, c[1] / FT] for c in line]
+        _stops(lambda: _load(d, [(feet, {"crest_z": g + 2.0})]), ["reaches the model grid",
+                                                                 "in feet", "Reproject"])
+        lonlat = [[-97.1, 47.9], [-97.1, 47.91]]
+        _stops(lambda: _load(d, [(lonlat, {"crest_z": g + 2.0})]), ["longitude and latitude"])
+        # in longitude and latitude beside a line on the grid: runs and names it
+        crest, said = _quiet(lambda: _load(d, [(line, {"crest_z": g + 2.0}),
+                                               (lonlat, {"crest_z": g + 2.0})]))
+        assert len(crest) == 36 and len(said) == 1 and ": line2." in said[0], said
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breakline_one_vertex_in_feet_off_the_grid_or_on_nodata_stops():
+    d = tempfile.mkdtemp(prefix="boann_bl_vertex_")
+    try:
+        g = _ground_on_line()
+        top, bottom = YLL + NY * DX, YLL
+        # the vertex in feet 150 m south of the grid, the other in metres on it
+        cs = [[X_LINE, bottom - 150.0, (g + 2.0) / FT], [X_LINE, top - 20.0, g + 2.0]]
+        msg = _stops(lambda: _load(d, [(cs, {})]),
+                     ["line1", "vertices (vertex z) read as feet", "off the grid or on NoData",
+                      "0.3048", "breakline_heights metres"])
+        assert "1 of its 2 vertices" in msg, msg
+        assert len(_load(d, [(cs, {})], {"breakline_heights": "metres"})) > 0
+        # vertices every 20 m, one in feet: every vertex is tested, wherever the faces fall
+        ys = np.arange(bottom + 20.0, top - 10.0, 20.0)
+        cs = [[X_LINE + 3.0, y, g + 2.0] for y in ys]
+        cs[9][2] = (g + 2.0) / FT
+        _stops(lambda: _load(d, [(cs, {})]), ["line1", "read as feet"])
+        # the vertex in feet on NoData (a DEM clipped to the watershed), too far into it for
+        # the faces near it to fall on valid cells
+        valid = np.ones((NY, NX), bool)
+        valid[NY - 15:, :] = False
+        path = os.path.join(d, "nod.geojson")
+        _geojson(path, [([[X_LINE, bottom + 5.0, (g + 2.0) / FT], [X_LINE, top - 20.0, g + 2.0]],
+                         {})])
+        _stops(lambda: bl.load(path, bc9.Grid(NX, NY, DX, XLL, YLL, valid), _terrain(), {}, d),
+               ["vertices (vertex z) read as feet", "on NoData"])
+        # a vertex in metres far from the grid (5 km) on higher ground runs
+        cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, top - 380.0, g + 2.0],
+              [X_LINE, bottom - 5000.0, g + 60.0]]
+        assert len(_load(d, [(cs, {})])) > 0
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breakline_feet_vertex_far_off_or_in_a_valley_stops():
+    d = tempfile.mkdtemp(prefix="boann_bl_vfar_")
+    try:
+        g = _ground_on_line()
+        top, bottom = YLL + NY * DX, YLL
+        # the vertex in feet 2.1 km and 5 km south of the grid, its segment crossing it: the
+        # faces on the grid fall between the face test's bands, the vertex test still stops
+        for off in (2100.0, 5000.0):
+            cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, bottom - off, (g + 2.0) / FT]]
+            _stops(lambda: _load(d, [(cs, {})]), ["1 of its 2 vertices (vertex z) read as feet",
+                                                   "the median under the line"])
+        # in a valley 58 m below the line's ground, south of the grid: against the median it
+        # would be 58 m below, so it is its neighbour (in metres, on the ground) that tells
+        cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, bottom - 150.0, (g - 56.0) / FT]]
+        msg = _stops(lambda: _load(d, [(cs, {})]), ["vertices (vertex z) read as feet",
+                                                     "times the height of its neighbour", "3.28"])
+        # the same valley in metres runs, and so does the line above in metres
+        cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, bottom - 150.0, g - 56.0]]
+        _quiet(lambda: _load(d, [(cs, {})]))
+        assert len(_load(d, [(_line(z=[g + 2.0, g + 2.0]), {})])) > 30
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breakline_file_in_another_crs_or_zone_stops():
+    d = tempfile.mkdtemp(prefix="boann_bl_crs_")
+    try:
+        g = _ground_on_line()
+        path = os.path.join(d, "bl.geojson")
+        sxll, syll = 577000.0, 125500.0          # ND South State Plane, metres (EPSG:32121)
+        sp = bc9.Grid(NX, NY, DX, sxll, syll, np.ones((NY, NX), bool))
+        on = [[sxll + 200.0, syll + 20.0], [sxll + 200.0, syll + 380.0]]
+
+        def load(feats, grid=sp):
+            _geojson(path, feats)
+            return bl.load(path, grid, _terrain(), {}, d)
+        assert len(load([(on, {"crest_z": g + 2.0})])) > 30
+        # the same file in longitude and latitude, or in the same system in US survey feet: stops
+        _stops(lambda: load([([[-100.6, 46.81], [-100.6, 46.82]], {"crest_z": g + 2.0})]),
+               ["no line in the breakline file", "look like longitude and latitude"])
+        feet = [[x / FT, y / FT] for x, y in on]
+        _stops(lambda: load([(feet, {"crest_z": g + 2.0})]),
+               ["no line in the breakline file", "read as feet", "Reproject"])
+        # one line of a feet file lands within 50 km of the grid: the far ones still stop it
+        nearish = [[sxll - 30000.0, syll], [sxll - 30000.0, syll + 400.0]]
+        _stops(lambda: load([(nearish, {"crest_z": g + 2.0}), (feet, {"crest_z": g + 2.0})]),
+               ["1 of its 2 lines lie far off"])
+        # a file in UTM zone 15N beside a zone 14N grid (about 450 km off): stops
+        z15 = [[XLL - 454000.0, YLL + 20.0], [XLL - 454000.0, YLL + 380.0]]
+        _stops(lambda: _load(d, [(z15, {"crest_z": g + 2.0})]), ["the next UTM zone"])
+        # the Runner's local grid frame (corner at 0, 0): lines of the same frame a few km off
+        # are another area, not another CRS: they warn and run; beside a line on it, nothing
+        loc = bc9.Grid(NX, NY, DX, 0.0, 0.0, np.ones((NY, NX), bool))
+        near = [[NX * DX + 3000.0, 20.0], [NX * DX + 3000.0, 380.0]]
+        crest, said = _quiet(lambda: load([(near, {"crest_z": g + 2.0})], loc))
+        assert crest == {} and len(said) == 1 and "lies 3000 m" in said[0], said
+        crest, said = _quiet(lambda: load([([[200.0, 20.0], [200.0, 380.0]], {"crest_z": g + 2.0}),
+                                           (near, {"crest_z": g + 2.0})], loc))
+        assert len(crest) > 30 and said == [], said
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breakline_coordinates_must_be_finite_numbers():
+    d = tempfile.mkdtemp(prefix="boann_bl_nan_")
+    try:
+        path = os.path.join(d, "bl.geojson")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('{"type": "Feature", "properties": {"name": "levee"}, "geometry": '
+                    '{"type": "LineString", "coordinates": [[500200, NaN], [500200, 5200380]]}}')
+        _stops(lambda: bl.load(path, _grid(), _terrain(), {}, d),
+               ["levee", "not a finite number"])
+        _stops(lambda: _load(d, [(_line(), {"crest_z": "high"})]), ["crest_z that is not"])
+        txt = os.path.join(d, "bl.txt")
+        with open(txt, "w", encoding="utf-8") as f:
+            f.write("road 500200 5200020 500200 inf\n")
+        _stops(lambda: bl.load(txt, _grid(), _terrain(), {}, d), ["road", "not a finite number"])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breakline_low_lines_warn_with_their_source():
+    d = tempfile.mkdtemp(prefix="boann_bl_low_")
+    try:
+        g = _ground_on_line()
+        # one tile of the breaklinedem 27 m low (ellipsoidal heights) under a short line: the
+        # breaklinedem as a whole is on the datum, the line's crest is not
+        m = _fine()
+        m[: FNY // 4, C_LINE - 25:C_LINE + 25] -= 27.0
+        short = ([[X_LINE, YLL + NY * DX - 20.0], [X_LINE, YLL + NY * DX - 80.0]], {})
+        crest, said = _quiet(lambda: _with_dem(d, m, [short]))
+        assert crest == {} and len(said) == 1, said
+        assert "line1 (2" in said[0] and "crest from the breaklinedem" in said[0], said
+        assert "or the breaklinedem may be where they cross it" in said[0], said
+        # a line with its own heights that still gives faces where it rises: warns too
+        cs = [[X_LINE, YLL + 20.0, g - 40.0], [X_LINE, YLL + 320.0, g - 40.0],
+              [X_LINE, YLL + 330.0, g + 3.0], [X_LINE, YLL + 380.0, g + 3.0]]
+        crest, said = _quiet(lambda: _load(d, [(cs, {})]))
+        assert len(crest) > 0 and len(said) == 1 and "crest from vertex z" in said[0], said
+        assert "; {} crest faces)".format(len(crest)) in said[0], said
+        # the same line on a breaklinedem deck: its crest is its own, so the breaklinedem is not
+        # named as a cause
+        crest, said = _quiet(lambda: _with_dem(d, _fine(), [(cs, {})]))
+        assert len(said) == 1 and "crest from vertex z" in said[0], said
+        assert "breaklinedem may be" not in said[0], said
+        # vertex z all 0 (a 3-D export with no heights) beside crest_z: the warning says so
+        cs = [[X_LINE, YLL + 20.0, 0.0], [X_LINE, YLL + 380.0, 0.0]]
+        crest, said = _quiet(lambda: _load(d, [(cs, {"crest_z": g + 2.0})]))
+        assert crest == {} and len(said) == 1, said
+        assert "every vertex z 0" in said[0] and "drop the third coordinate" in said[0], said
+        # a crest in feet just under the ground: the message says below, not a negative above
+        msg = _stops(lambda: _load(d, [(_line(), {"crest_z": (g - 27.0) / FT})]),
+                     ["read as feet"])
+        assert "would be 27.0 m below it" in msg, msg
     finally:
         shutil.rmtree(d, ignore_errors=True)

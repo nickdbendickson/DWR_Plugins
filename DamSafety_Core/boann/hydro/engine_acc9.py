@@ -185,10 +185,12 @@ class Deck:
                 raise EngineError("cannot read the bridge file: {}".format(e))
         # breaklines (breakline.py): crest elevations on the faces a line runs along
         self.crest = {}
+        self.breakline_warnings = []        # breakline.load's warnings, for the run's stats
         lf = path("breaklinefile")
         if lf:
             try:
-                self.crest = bl.load(lf, self.grid, self.z, par, self.wd)
+                self.crest = bl.load(lf, self.grid, self.z, par, self.wd,
+                                     notes=self.breakline_warnings)
             except bl.BreaklineError as e:
                 raise EngineError(str(e))
             except OSError as e:
@@ -676,10 +678,13 @@ def _run(d, bk, progress, cancel, say):
         stats["culverts"] = culverts_out
     if d.bridges:
         stats["bridges"] = br.summary(d.bridges, d.bridge_settings, say)
-    if d.crest:
+    bw = list(getattr(d, "breakline_warnings", None) or [])
+    if d.crest or bw:
         stats["breaklines"] = bl.summary(d.crest, d.z, d.nx, d.dx)
         say("Breaklines: {faces} faces ({length_m} m), crest {rise_m_mean} m above the cells on "
             "average, {rise_m_max} m at most.".format(**stats["breaklines"]))
+        if bw:
+            stats["breaklines"]["warnings"] = bw          # outputs.manifest_warnings: run.json
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     if trk is not None:
         stats.update(trk.finish(root))

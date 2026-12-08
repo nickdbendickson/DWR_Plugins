@@ -166,8 +166,9 @@ def resolve_units(par):
     A non-metre ``z_units`` / ``xy_units`` declaration is refused (convert the heights or
     reproject the grid to metres first); an undeclared unit warns and is recorded as an
     unverified metre assumption. The declaration covers every height and coordinate in the
-    deck: breakline.load() also stops on breakline heights or a breakline file that read as
-    feet or miss the grid. A TOML case declares them as [domain] z_units / xy_units
+    deck: breakline.load() also stops on breakline heights that read as feet, on a breakline
+    file none of whose lines meets the grid while some lie far off it, and on a breaklinedem
+    that reads as feet, misses the grid or is far from the model DEM. A TOML case declares them as [domain] z_units / xy_units
     (tomldeck.py writes them into the .par). Returns the (vertical, horizontal) unit strings
     for the run's stats / manifest, so the basis is never left implicit.
     """
