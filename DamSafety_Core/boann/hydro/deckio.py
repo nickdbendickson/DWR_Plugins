@@ -177,12 +177,25 @@ def resolve_units(par):
             return "metres (declared)", False
         if norm in _FOOT_UNITS or "foot" in norm or "feet" in norm:
             if axis == "z":
-                fix = ("Convert the heights to metres (multiply feet by 0.3048, US survey "
-                       "feet by 0.3048006; reprojecting with gdalwarp -t_srs does not "
-                       "rescale heights)")
+                fix = ("Convert the heights to metres, one way only: multiply them by 0.3048 "
+                       "(US survey feet: 0.3048006), keeping them as floating point (for "
+                       "example gdal_calc.py --type=Float32), or, if the grid's .prj records "
+                       "its vertical CRS in feet as WKT on NAVD88 or NGVD29, reproject to the "
+                       "same vertical datum in metres, which GDAL 3.4 or later does by "
+                       "converting them (in UTM zone 14N: gdalwarp -s_srs <the grid's .prj> "
+                       "-t_srs EPSG:26914+5703 -ot Float32 for NAVD88, EPSG:26914+7968 for "
+                       "NGVD29)")
             else:
-                fix = ("Reproject the grid to a metre CRS (for example gdalwarp -t_srs "
-                       "EPSG:26914 -tr 10 10) and convert its heights too if they are in feet")
+                fix = ("Reproject the grid to a metre CRS, for example gdalwarp -s_srs <the "
+                       "grid's .prj, or its CRS code if it has none, such as EPSG:2265> -t_srs "
+                       "EPSG:26914 -ot Float32 -tr 10 10 (without a source CRS gdalwarp only "
+                       "relabels the grid). If that CRS has a vertical CRS on NAVD88 or "
+                       "NGVD29, keep it in metres in the target (EPSG:26914+5703 or "
+                       "EPSG:26914+7968): GDAL 3.4 or later then converts heights in feet. "
+                       "For any other vertical CRS add -novshift, or GDAL may shift the "
+                       "heights to another datum or to ellipsoidal heights. Multiply heights "
+                       "in feet that GDAL did not convert by 0.3048, keeping them as floating "
+                       "point")
             raise EngineError(
                 "the deck's {0}_units '{1}' is feet: Boann solves in metres and does not "
                 "convert units. {2}, then set {3}.".format(axis, decl, fix, _declare(axis)))

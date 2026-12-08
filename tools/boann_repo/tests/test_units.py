@@ -70,7 +70,10 @@ def test_feet_messages_name_the_right_fix_for_each_axis():
         assert False, "z feet should be refused"
     except deckio.EngineError as e:
         m = str(e)
-        assert "0.3048" in m and "does not rescale heights" in m, m
+        assert "0.3048" in m and "one way only" in m and "EPSG:26914+5703" in m, m
+        assert "-s_srs" in m and "-ot Float32" in m, m
+        assert "--type=Float32" in m and "EPSG:26914+7968" in m, m
+        assert "does not rescale" not in m, m      # GDAL 3.4+ does, when the .prj says feet
         assert "'z_units metres'" in m and '[domain] z_units = "metres"' in m, m
     try:
         deckio.resolve_units({"xy_units": "us-ft"})
@@ -78,6 +81,8 @@ def test_feet_messages_name_the_right_fix_for_each_axis():
     except deckio.EngineError as e:
         m = str(e)
         assert "Reproject the grid" in m and '[domain] xy_units = "metres"' in m, m
+        assert "-s_srs" in m and "EPSG:26914+5703" in m and "ellipsoidal" in m, m
+        assert "-novshift" in m and "its CRS code if it has none" in m, m
 
 
 def _toml_case(d, units):
