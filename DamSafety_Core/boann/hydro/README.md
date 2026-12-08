@@ -568,7 +568,7 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   flux, no cap). Steady 1 m2/s over a 1 m crest: upstream energy level 1.667 m against the weir's
   1.701 m (1.602 m without the cap; ACC 1.742 m).
 - **Other engines.** FV2, DG2, sub-grid FV and NIT stop with a message on a breakline deck.
-- **Units** (Boann 12.5.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
+- **Units** (Boann 12.6.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
   breaklines. Crest heights (vertex z, `crest_z`, the `breaklinedem`) are metres on the DEM's
   datum, and the coordinates are in the DEM's CRS.
   - **Stops:**
