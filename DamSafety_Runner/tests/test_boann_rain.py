@@ -259,7 +259,10 @@ def boann_rain_fv1_gpu_matches_cpu_build():
 def boann_rain_matches_lisflood_fp():
     """The same rain deck through LISFLOOD-FP (NDBREACH_LISFLOOD) and Boann ACC. On 2026-11-23
     against LISFLOOD-FP 8.3: the same 3,820 steps, rain volume equal to 0.002 m3, the final volume
-    2443.30 vs 2443.25 m3, max depths within 1 mm (the .max file's rounding)."""
+    2443.30 vs 2443.25 m3, max depths within 1 mm (the .max file's rounding). Boann 12.0.0 solves
+    the Manning friction on the new discharge, which LISFLOOD-FP does not (it takes the old one),
+    so the two are no longer the same scheme: on this deck Boann ends 0.2 % higher (2447.76 m3;
+    11.0.0 2442.44, FV1 2379.58), max depths still within 5 mm. The volume band is 0.5 %."""
     exe = os.environ.get("NDBREACH_LISFLOOD")
     if not exe or not os.path.isfile(exe):
         raise Skip("NDBREACH_LISFLOOD is not set")
@@ -277,7 +280,7 @@ def boann_rain_matches_lisflood_fp():
         lf_last = open(os.path.join(d, "lf", "results", "run.mass")).read().split("\n")[-2].split()
         lf_vol, lf_rain = float(lf_last[5]), float(lf_last[-1])
         assert abs(st["rain_m3"] - lf_rain) < 1e-3 * lf_rain, (st["rain_m3"], lf_rain)
-        assert abs(st["final_volume_m3"] - lf_vol) < 1e-3 * lf_vol, (st["final_volume_m3"], lf_vol)
+        assert abs(st["final_volume_m3"] - lf_vol) < 5e-3 * lf_vol, (st["final_volume_m3"], lf_vol)
     finally:
         shutil.rmtree(d, True)
 
