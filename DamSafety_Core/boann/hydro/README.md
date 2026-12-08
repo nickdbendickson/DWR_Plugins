@@ -619,8 +619,10 @@ breakline_heights metres        # optional: keep heights that are metres but rea
       source (its own heights or the `breaklinedem`) and whether or not it gives faces. The
       warning names the source, and vertex z that are all 0 (placeholders from a 3-D export,
       which come before `crest_z`).
-  - The warnings are in the run's stats (`breaklines.warnings`; ACC and FV1, uniform and on
-    the quadtree) and in `run.json`'s `warnings`.
+  - The warnings are in the run's stats (`breaklines.warnings`) on every engine that runs the
+    deck: ACC and FV1, uniform and on the quadtree, and FV2, DG2 and sub-grid FV when the lines
+    give no crest face (they stop on one). They are in `run.json`'s `warnings` too, and
+    `boann mesh` prints them.
   - **Not caught:** vertex z or `crest_z` in decimetres, centimetres or millimetres (a
     `breaklinedem` in them stops); a file in UTM zone 13N that happens to land on a zone 14N
     grid (the zones' coordinates repeat); a file in North Dakota's other State Plane zone

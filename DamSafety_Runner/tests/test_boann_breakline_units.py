@@ -21,8 +21,8 @@ with a byte-order mark, are read, and a file that is not UTF-8 stops. A breaklin
 15 m from the model DEM over nine tenths of their overlap warns (another datum), past 350 m it
 stops (another unit); one clipped to a dam's footprint does not warn. A line whose crest lies
 more than 15 m below the ground in the median warns, whatever its source and whether or not it
-gives faces; through the engines (ACC and FV1, uniform and quadtree) the warnings are in the
-run's stats and run.json. Through cli.run a feet breakline stops with the message."""
+gives faces; through every engine that runs the deck the warnings are in the run's stats and
+run.json, and `boann mesh` prints them. Through cli.run a feet breakline stops with the message."""
 import json
 import os
 import shutil
@@ -36,6 +36,7 @@ from nd_breach_runner.core.metalflood import breakline as bl
 from nd_breach_runner.core.metalflood import cases
 from nd_breach_runner.core.metalflood import cli
 from nd_breach_runner.core.metalflood import deckio
+from nd_breach_runner.core.metalflood import qtbuild
 from nd_breach_runner.core.metalflood.culvert_cases import _asc
 from nd_breach_runner.tests.registry import test
 
@@ -356,6 +357,37 @@ def boann_breakline_warnings_reach_the_run_record_on_acc_fv1_fvq_and_accq():
                 run = json.load(f)
             assert got[0] in run["warnings"], (solver, run["warnings"])
             assert not [m for m in said if "lidar.asc" in m], (solver, said)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breakline_warnings_reach_boann_mesh_and_the_engines_that_run_a_line_with_no_face():
+    d = tempfile.mkdtemp(prefix="boann_bl_noface_")
+    try:
+        # a crest 40 m below the ground gives no crest face, so FV2, DG2 and sub-grid FV run the
+        # deck (they stop only on crest faces); the low-crest warning is in their stats and run.json
+        for solver in ("fv2", "dg2", "subfv"):
+            w = os.path.join(d, solver)
+            par = cases.valley_deck(w, ny=30, nx=45, dx=20.0, sim_s=60.0, hole=False,
+                                    extra=("z_units metres", "xy_units metres",
+                                           "breaklinefile bl.geojson"))
+            z, xll, yll, _dx, _nod = deckio._read_asc(os.path.join(w, "run.dem.asc"))
+            x = xll + 20.0 * 20
+            g = float(np.median(np.asarray(z, float)[:, 19:21]))
+            _geojson(os.path.join(w, "bl.geojson"),
+                     [([[x, yll + 40.0], [x, yll + 560.0]], {"crest_z": g - 40.0})])
+            stats, said = _quiet(lambda: cli.run(par, solver=solver, backend="cpu", quiet=True))
+            got = (stats.get("breaklines") or {}).get("warnings") or []
+            assert len(got) == 1 and "below the model ground" in got[0], (solver, got)
+            with open(stats["run_json"], encoding="utf-8") as f:
+                assert got[0] in json.load(f)["warnings"], solver
+            assert not said, (solver, said)
+        # `boann mesh` reads the same deck and prints the warning as `boann run` does
+        out = []
+        st = qtbuild.mesh_command(par, log=out.append)
+        assert st.get("breakline_warnings") == got, st.get("breakline_warnings")
+        assert ["warning: " + got[0]] == [m for m in out if m.startswith("warning:")], out
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

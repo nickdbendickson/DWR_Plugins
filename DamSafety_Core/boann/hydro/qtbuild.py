@@ -344,6 +344,9 @@ def mesh_command(par_path, log=print):
     st = m.stats()
     st.update(notes)
     st["block_map"] = paths
+    bw = list(getattr(d, "breakline_warnings", None) or [])    # breakline.load's (Boann 12.6.0)
+    if bw:
+        st["breakline_warnings"] = bw
     if log:
         log("Quadtree: {:,} cells for {:,} fine cells ({}x fewer), {:,} faces".format(
             st["leaf_cells"], st["fine_cells"], st["reduction"], st["faces"]))
@@ -354,4 +357,6 @@ def mesh_command(par_path, log=print):
                 log("  {}: {}".format(k, notes[k]))
         for p in paths:
             log("  wrote " + p)
+        for w in bw:
+            log("warning: " + w)                    # as `boann run` prints them (outputs.post_run)
     return st

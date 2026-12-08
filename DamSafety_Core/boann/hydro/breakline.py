@@ -77,9 +77,10 @@ as its toes meet the ground, but one clipped to a strip along a fill over about 
 model DEM leaves out can. And it warns when a line's crest lies more than 15 m below the ground
 under it in the median, whatever the crest's source (its own heights or the breaklinedem) and
 whether or not the line gives faces; the warning names the source, and vertex z that are all 0
-(placeholders, which come before crest_z). The ACC and FV1 engines, uniform and on the
-quadtree, put the warnings in the run's stats (breaklines.warnings), and outputs.post_run in
-run.json's warnings.
+(placeholders, which come before crest_z). Every engine that runs the deck puts the warnings in
+the run's stats (breaklines.warnings): ACC and FV1, uniform and on the quadtree, and FV2, DG2
+and sub-grid FV when the lines give no crest face (they stop on one). outputs.post_run puts them
+in run.json's warnings, and `boann mesh` prints them.
 
 Not caught: vertex z or crest_z in decimetres, centimetres or millimetres (a breaklinedem in them
 stops); a file in UTM zone 13N that happens to land on a zone 14N grid (the zones' coordinates
