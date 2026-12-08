@@ -1128,7 +1128,7 @@ def breach_values(dam, params, units, crest_length_u):
          "left_slope": float(z), "right_slope": float(z), "formation_hr": float(tf),
          "piping": piping, "piping_coef": float(p.get("pipe_cd") or hecras.PIPING_COEF),
          "piping_elev": None,
-         # 3.146.0: the run's own breach weir coefficient (BreachOverrides.weir_c / HEC TD-39),
+         # 3.147.0: the run's own breach weir coefficient (BreachOverrides.weir_c / HEC TD-39),
          # else the plugin's 3.1
          "weir_coef": units.weir_coef(float(p.get("breach_weir_c") or hecras.BREACH_WEIR_COEF)),
          "trigger_wse": None}
@@ -3232,11 +3232,11 @@ class _Res2DFallback(Exception):
     layout instead, with the reason as a warning."""
 
 
-BC_RECEPTOR_WARN_FT = 2640.0      # 3.146.0: half a mile
+BC_RECEPTOR_WARN_FT = 2640.0      # 3.147.0: half a mile
 
 
 def _bc_receptor_distance(model_dir, to_model, m, units):
-    """3.146.0 (HEC TD-39, "Downstream Boundary Conditions"): the normal-depth boundary should
+    """3.147.0 (HEC TD-39, "Downstream Boundary Conditions"): the normal-depth boundary should
     sit downstream of every place whose stage is counted, so its error cannot reach them. The
     distance (ft) from the run's flooded receptors (receptors_flooded.csv) to the nearest
     normal-depth outflow line; a warning under BC_RECEPTOR_WARN_FT. None without receptors or
@@ -3275,7 +3275,7 @@ def _bc_receptor_distance(model_dir, to_model, m, units):
 
 
 def _level_pool_error(dam, params, bvals, reservoir, A, B, units, res2d):
-    """3.146.0: Fread's level-pool routing error (HEC TD-39 Figure 1, core/td39.py) for this
+    """3.147.0: Fread's level-pool routing error (HEC TD-39 Figure 1, core/td39.py) for this
     reservoir: Dr = half the dam height, Lr = the farthest point of the reservoir outline from
     the middle of the dam (else the top-of-dam surface area over the crest length), Tr = the
     breach formation time (TD-39's chart is for an inflow's time of rise; the breach's rise is
@@ -4820,7 +4820,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     if structs:
         progress(84, "culverts and bridges")
     drop_dry = str(o.get("drop_dry_structures") or os.environ.get(hstr.DROP_DRY_ENV) or
-                   "").strip().lower() in ("1", "on", "true", "yes")         # 3.146.0
+                   "").strip().lower() in ("1", "on", "true", "yes")         # 3.147.0
     sinfo = dict(hstr.connections(structs, s_to_model, perim, cell, terrain_tif, srs, units, log,
                                   wet_mask=band_wet, drop_dry=drop_dry),
                  source=ssrc)
@@ -5123,8 +5123,8 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
         log(notes[-1])
     record_run_report(run_rep, "hecras_dam_line",
                       dict(crest_rec, folder=out), log)
-    lp_err = _level_pool_error(dam, params, bvals, reservoir, A, B, units, res2d)   # 3.146.0
-    bc_dist = _bc_receptor_distance(model_dir, to_model, m, units)                   # 3.146.0
+    lp_err = _level_pool_error(dam, params, bvals, reservoir, A, B, units, res2d)   # 3.147.0
+    bc_dist = _bc_receptor_distance(model_dir, to_model, m, units)                   # 3.147.0
     if bc_dist and bc_dist.get("warn"):
         notes.append("WARNING: " + bc_dist["warn"])
         log(notes[-1])
@@ -5140,8 +5140,8 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             "equation": EQUATIONS[m.equation][1], "scenario": report.get("scenario"),
             "edits": settings.get("edits"), "dem": dem_path, "mesh_check": mc,
             "structures": sinfo,                # v3.12.0
-            "level_pool_error": lp_err,         # 3.146.0 (HEC TD-39 Figure 1, Fread 2006)
-            "bc_receptor_distance": bc_dist,    # 3.146.0 (HEC TD-39 downstream boundary)
+            "level_pool_error": lp_err,         # 3.147.0 (HEC TD-39 Figure 1, Fread 2006)
+            "bc_receptor_distance": bc_dist,    # 3.147.0 (HEC TD-39 downstream boundary)
             # HEC-RAS 2D engine (hecras_engine): the inflow point and the CRSs, for the
             # hydrograph-inflow mode and for putting the results back on the run's grid
             "inflow_xy_model": (None if inflow_m is None else [float(v) for v in inflow_m]),
