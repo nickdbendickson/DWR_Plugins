@@ -27,6 +27,7 @@ if runner is not None:
     print("Runner breach equations from", os.path.dirname(os.path.dirname(runner.__file__)))
     for vw, hw, a in ((1.0e6, 10.0, 500.0), (2.5e5, 4.0, 120.0), (3.0e7, 25.0, 2000.0)):
         assert bh.mlm_1984(vw, hw, a) == runner.mlm_1984(vw, hw, a)
+        assert bh.mlm_1984(vw, hw, a, hw, 3.7, 6.0) == runner.mlm_1984(vw, hw, a, hw, 3.7, 6.0)
     for h, c, u, d in ((25.0, 12.0, 3.0, 3.0), (8.0, 10.0, 2.5, 2.0)):
         assert bh.embankment_area_ft2(h, c, u, d) == runner.embankment_area_ft2(h, c, u, d)
     for args in ((1000.0, 30.0, 2000.0), (50.0, 12.0, 400.0), (20000.0, 60.0, 5000.0),
@@ -58,7 +59,7 @@ assert [v[2] for v in VARIANTS[:6]] == ["base: Froehlich 2008, n x1", "Froehlich
 assert VARIANTS[6][0] == "MLM" and VARIANTS[7][0] == "TR60"
 m = bh.macdonald(1.0e6, 10.0)
 a_m2 = bh.embankment_area_ft2(10.0 / 0.3048, 12.0, 3.0, 3.0) * 0.3048 ** 2
-assert abs(m["bavg_m"] - bh.mlm_1984(1.0e6, 10.0, a_m2)[0]) < 1e-9 and m["z"] == 1.0 and "assumed" in m["note"]
+assert abs(m["bavg_m"] - bh.mlm_1984(1.0e6, 10.0, a_m2, 10.0, 12.0 * 0.3048, 6.0)[0]) < 1e-9 and m["z"] == 0.5 and "assumed" in m["note"]
 
 # ---------------------------------------------------------------- 3. resolve_params / source text
 eq = {"bavg_m": 20.0, "tf_s": 900.0, "z": 0.7}
