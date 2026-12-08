@@ -576,6 +576,19 @@ GPU_SUBLI_OLD_EXE = os.path.join(BOANN_DIR, "engine_subli.py")
 GPU_SUBLI_WORDS = ("gpu-nit", "nit", "metal-nit", "gpu-subli", "metal-subli", "subli", "subgrid-li",
                    "sub-grid li", "gpu subli", "subgrid local inertial", "sub-grid local inertial")
 
+# 3.144.0: Boann on a block quadtree (Boann quadtree design phase Q6): fine cells where the ground
+# or the deck needs them (relief, gauges, inflow points, breaklines), cells of 2, 4 or 8 DEM cells
+# a side elsewhere, results written at the DEM cell. FV1 on the quadtree is the shock-capturing
+# family; ACC on the quadtree is for subcritical floodplain flow (on steep fast fronts its peaks
+# come out lower than the uniform ACC's). Neither takes culvert links, bridges or an in-terrain
+# breach yet (the culverts are cut into the DEM, as for FV1). By name only.
+GPU_FVQ_EXE = os.path.join(BOANN_DIR, "engine_fvq.py")
+GPU_FVQ_WORDS = ("gpu-fvq", "metal-fvq", "fvq", "fv1q", "quadtree", "shock quadtree",
+                 "quadtree fv1", "fv quadtree")
+GPU_ACCQ_EXE = os.path.join(BOANN_DIR, "engine_accq.py")
+GPU_ACCQ_WORDS = ("gpu-accq", "metal-accq", "accq", "acc-quadtree", "quadtree acc",
+                  "acc quadtree")
+
 # 3.44.0: "Recommended (auto)": the engine is picked for this computer, by an explicit choice only
 # (never as a silent fallback for a named engine). A Mac with an Apple GPU runs Boann's ACC scheme
 # (the same scheme as LISFLOOD-FP 8.3, matched within millimetres, many times faster there); any
@@ -714,6 +727,20 @@ def is_gpu_subli(exe):
     return bool(exe) and os.path.abspath(str(exe)) == GPU_SUBLI_EXE
 
 
+def is_gpu_fvq(exe):
+    """3.144.0: Boann FV1 on a block quadtree"""
+    return bool(exe) and os.path.abspath(str(exe)) == GPU_FVQ_EXE
+
+
+def is_gpu_accq(exe):
+    """3.144.0: Boann ACC on a block quadtree"""
+    return bool(exe) and os.path.abspath(str(exe)) == GPU_ACCQ_EXE
+
+
+def is_gpu_quadtree(exe):
+    return is_gpu_fvq(exe) or is_gpu_accq(exe)
+
+
 def is_gpu_fv_any(exe):
     """Either shock-capturing finite-volume scheme (FV1 1st order or FV2 2nd order)."""
     return is_gpu_fv(exe) or is_gpu_fv2(exe)
@@ -723,14 +750,16 @@ def is_gpu_shock(exe):
     """Any of Boann's shock-capturing solvers: FV1, FV2 (finite volume), DG2 (discontinuous
     Galerkin) or the sub-grid finite-volume scheme - as opposed to the diffusive ACC scheme or the
     built-in engine."""
-    return is_gpu_fv(exe) or is_gpu_fv2(exe) or is_gpu_dg2(exe) or is_gpu_subfv(exe)
+    return (is_gpu_fv(exe) or is_gpu_fv2(exe) or is_gpu_dg2(exe) or is_gpu_subfv(exe)
+            or is_gpu_fvq(exe))
 
 
 def is_gpu_any(exe):
     """Any GPU engine: the ACC scheme, the sub-grid local-inertial scheme, or any shock-capturing
     scheme (FV1, FV2, DG2 or sub-grid FV)."""
     return (is_gpu(exe) or is_gpu_fv(exe) or is_gpu_fv2(exe)
-            or is_gpu_dg2(exe) or is_gpu_subfv(exe) or is_gpu_subli(exe))
+            or is_gpu_dg2(exe) or is_gpu_subfv(exe) or is_gpu_subli(exe)
+            or is_gpu_quadtree(exe))
 
 
 def boann_info(exe):
@@ -741,7 +770,8 @@ def boann_info(exe):
         return None
     from .metalflood.version import BOANN_VERSION
     from .metalflood import cli as _cli
-    key = ("dg2" if is_gpu_dg2(exe) else
+    key = ("fvq" if is_gpu_fvq(exe) else "accq" if is_gpu_accq(exe) else
+           "dg2" if is_gpu_dg2(exe) else
            "subfv" if is_gpu_subfv(exe) else "nit" if is_gpu_subli(exe) else
            "fv2" if is_gpu_fv2(exe) else
            "fv" if is_gpu_fv(exe) else "acc")
@@ -788,7 +818,7 @@ def _legacy_boann(v):
     if new == GPU_SUBLI_OLD_EXE:
         return GPU_SUBLI_EXE
     return new if new in (GPU_EXE, GPU_FV_EXE, GPU_FV2_EXE, GPU_DG2_EXE,
-                          GPU_SUBFV_EXE, GPU_SUBLI_EXE) else None
+                          GPU_SUBFV_EXE, GPU_SUBLI_EXE, GPU_FVQ_EXE, GPU_ACCQ_EXE) else None
 
 
 def _is_retired_sgc(v):
@@ -814,6 +844,10 @@ def resolve_exe(exe):
         return GPU_SUBLI_EXE  # Boann 9.0.0: a saved path to the old sub-grid LI engine runs NIT
     if v.lower() in BUILTIN_WORDS:
         return BUILTIN_EXE
+    if v.lower() in GPU_FVQ_WORDS:
+        return GPU_FVQ_EXE
+    if v.lower() in GPU_ACCQ_WORDS:
+        return GPU_ACCQ_EXE
     if v.lower() in GPU_DG2_WORDS:
         return GPU_DG2_EXE
     if v.lower() in GPU_SUBFV_WORDS:
@@ -835,6 +869,12 @@ def describe_exe(exe):
         return "the built-in engine (local inertial, in numpy; NOT LISFLOOD-FP)"
     if is_gpu(exe):
         return "Boann (LISFLOOD-FP 8.3's ACC scheme on the GPU; NOT LISFLOOD-FP)"
+    if is_gpu_fvq(exe):
+        return ("Boann, shock-capturing on a quadtree (HLLC finite volume, fine cells where the "
+                "ground needs them; NOT LISFLOOD-FP)")
+    if is_gpu_accq(exe):
+        return ("Boann, fast on a quadtree (ACC local inertial, fine cells where the ground needs "
+                "them; NOT LISFLOOD-FP)")
     if is_gpu_subfv(exe):
         return ("Boann, sub-grid finite volume (coarse HLLC with per-cell LiDAR sub-cells on the "
                 "GPU; NOT LISFLOOD-FP)")
@@ -863,6 +903,10 @@ def engine_label(exe):
         return "built-in engine (local inertial, numpy; NOT LISFLOOD-FP)"
     if is_gpu(exe):
         return "Boann (ACC scheme on the GPU; NOT LISFLOOD-FP)"
+    if is_gpu_fvq(exe):
+        return "Boann, shock-capturing on a quadtree (HLLC finite volume; NOT LISFLOOD-FP)"
+    if is_gpu_accq(exe):
+        return "Boann, fast on a quadtree (ACC local inertial; NOT LISFLOOD-FP)"
     if is_gpu_subfv(exe):
         return "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells; NOT LISFLOOD-FP)"
     if is_gpu_subli(exe):
@@ -879,6 +923,10 @@ def engine_label(exe):
 
 def engine_name(exe):
     """A short noun for log lines and prose: "the built-in engine" or "LISFLOOD-FP"."""
+    if is_gpu_fvq(exe):
+        return "Boann (shock-capturing, quadtree)"
+    if is_gpu_accq(exe):
+        return "Boann (quadtree)"
     if is_gpu_dg2(exe):
         return "Boann (discontinuous Galerkin, 2nd order)"
     if is_gpu_fv2(exe):
@@ -1489,7 +1537,16 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
     t0 = time.time()
     lines = []
     exe = st.exe
-    if is_gpu_dg2(exe):
+    if is_gpu_fvq(exe):
+        # 3.144.0: the quadtree engines are imported direct, as sub-grid FV is (below)
+        from .metalflood import engine_fvq as _fvq
+        runner, name, version = _fvq.run_par, _fvq.NAME, _fvq.VERSION
+        tag = "Boann (shock-capturing, quadtree)"
+    elif is_gpu_accq(exe):
+        from .metalflood import engine_accq as _accq
+        runner, name, version = _accq.run_par, _accq.NAME, _accq.VERSION
+        tag = "Boann (quadtree)"
+    elif is_gpu_dg2(exe):
         runner, name, version = mf.run_par_dg2, mf.DG2_NAME, mf.DG2_VERSION
         tag = "Boann (discontinuous Galerkin, 2nd order)"
     elif is_gpu_subfv(exe):
@@ -1945,6 +2002,8 @@ def check_lisflood(exe, workdir, solver=SOLVER_ACC, sgc=False):
     deep = int((env.depth.data >= 0.3 - ARRIVAL_TOL_M).sum())
     patched = raw_wet <= 1.03 * deep + 3
     who = ("The built-in engine" if is_builtin(exe)
+           else "Boann (shock-capturing, quadtree)" if is_gpu_fvq(exe)
+           else "Boann (quadtree)" if is_gpu_accq(exe)
            else "Boann (discontinuous Galerkin, 2nd order)" if is_gpu_dg2(exe)
            else "Boann (sub-grid finite volume)" if is_gpu_subfv(exe)
            else "Boann (sub-grid local inertial)" if is_gpu_subli(exe)
@@ -1973,6 +2032,11 @@ def check_lisflood(exe, workdir, solver=SOLVER_ACC, sgc=False):
     if is_gpu_subli(exe):
         msg += (" This is Boann, sub-grid local inertial NIT (coarse local inertial with per-cell "
                 "LiDAR sub-cells on {}), NOT LISFLOOD-FP itself.".format(gpu_backend_note()))
+    if is_gpu_quadtree(exe):
+        msg += (" This is Boann, {} on a block quadtree (fine cells where the ground needs them, "
+                "coarser cells elsewhere, on {}), NOT LISFLOOD-FP itself.".format(
+                    "shock-capturing HLLC" if is_gpu_fvq(exe) else "ACC local inertial",
+                    gpu_backend_note()))
     if not patched and not is_inprocess(exe):
         msg += (" The arrival-depth patch is NOT active (arrival time will be the first "
                 "wetting, about 1 mm). Rebuild with scripts/build_lisflood_linux.sh on Linux or "

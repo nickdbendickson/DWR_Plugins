@@ -4043,6 +4043,9 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         elif lfmod.is_gpu_subfv(st.lisflood_exe):
             _scheme = ("sub-grid finite volume (a coarse HLLC solver, each cell keeping its LiDAR "
                        "sub-cells as stage tables, of")
+        elif lfmod.is_gpu_fvq(st.lisflood_exe):
+            _scheme = ("shock-capturing on a block quadtree (an HLLC finite-volume solver, fine "
+                       "cells where the ground needs them, of")
         else:
             _scheme = "shock-capturing (an HLLC finite-volume solver of"
         fmsg = ("This run uses Boann, {} the 2-D shallow-water equations, on {}), not LISFLOOD-FP "
@@ -4952,6 +4955,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     _builtin_run = lfmod.is_builtin(st.lisflood_exe)
     report["flood_engine"] = ("Built-in engine (local inertial, numpy; NOT LISFLOOD-FP)"
                               if _builtin_run else
+                              lfmod.engine_label(st.lisflood_exe)
+                              if lfmod.is_gpu_quadtree(st.lisflood_exe) else
                               "Boann (ACC scheme on the GPU; NOT LISFLOOD-FP)"
                               if lfmod.is_gpu(st.lisflood_exe) else
                               "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells; "
