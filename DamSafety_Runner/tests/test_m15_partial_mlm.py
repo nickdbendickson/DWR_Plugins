@@ -25,7 +25,7 @@ def _ctx(depth_frac):
 
 
 def _wash(ver, hb_ft, crest_ft=12.0, z3=6.0):
-    """3.147.0 (HEC TD-39): MLM's average width from the State of Washington bottom width with
+    """3.148.0 (HEC TD-39): MLM's average width from the State of Washington bottom width with
     0.5H:1V sides, all in metres."""
     hb, c = hb_ft * FT, crest_ft * FT
     wb = (ver - hb ** 2 * (c * 0.5 + hb * 0.5 * z3 / 3.0)) / (hb * (c + hb * z3 / 2.0))
@@ -44,7 +44,7 @@ def m15_mlm_partial_breach_uses_breach_height_area():
     ver = 0.0261 * (c.vw * (c.wse0_m - c.bottom_m)) ** 0.769
     a_breach = br.embankment_area_ft2(25.0, 12.0, 3.0, 3.0) * FT * FT     # over the breach height
     a_full = br.embankment_area_ft2(50.0, 12.0, 3.0, 3.0) * FT * FT       # the old (full) section
-    # 3.147.0: the Washington width over the breach height (not the full section)
+    # 3.148.0: the Washington width over the breach height (not the full section)
     assert abs(b - _wash(ver, 25.0)) < 1e-6, (b, _wash(ver, 25.0))
     assert abs(b - _wash(ver, 50.0)) > 1.0, b
     assert a_breach < a_full

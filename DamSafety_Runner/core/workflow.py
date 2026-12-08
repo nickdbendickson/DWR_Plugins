@@ -199,7 +199,7 @@ class RunSettings:
         self.planning_cell_m = 30.0
         self.manning_n = 0.05            # uniform fallback where there is no n raster / NLCD class (shared default, Core defaults.json); prefer a land-cover raster
         self.manning_scale = 1.0         # multiplies the Manning raster too (sensitivity)
-        # 3.147.0 (HEC TD-39): n x near_dam_n_factor within near_dam_n_full_ft of the dam, back
+        # 3.148.0 (HEC TD-39): n x near_dam_n_factor within near_dam_n_full_ft of the dam, back
         # to 1 by near_dam_n_end_ft (sediment, debris, turbulence just below a breach). 1 = off
         self.near_dam_n_factor = 1.0
         self.near_dam_n_full_ft = 1000.0
@@ -753,7 +753,7 @@ def key_settings(st):
         for k in _REFINE_KEYS:
             d.pop(k, None)
     d.pop("lisflood_solver_error", None)
-    # 3.147.0: the breach weir coefficient and the VTG cohesive switch are in the key only when
+    # 3.148.0: the breach weir coefficient and the VTG cohesive switch are in the key only when
     # set (an earlier checkpoint still resumes)
     ov = d.get("overrides")
     if isinstance(ov, dict):
@@ -763,7 +763,7 @@ def key_settings(st):
         if not ov.get("vtg_cohesive"):
             ov.pop("vtg_cohesive", None)
         d["overrides"] = ov
-    # 3.147.0: the near-dam roughness is in the key only when it is on
+    # 3.148.0: the near-dam roughness is in the key only when it is on
     if float(getattr(st, "near_dam_n_factor", 1.0) or 1.0) == 1.0:
         for k in ("near_dam_n_factor", "near_dam_n_full_ft", "near_dam_n_end_ft"):
             d.pop(k, None)
@@ -2915,7 +2915,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         man = terrain_src.manning(bnds, cell) if hasattr(terrain_src, "manning") else None
         if man is not None and getattr(st, "manning_scale", 1.0) != 1.0:
             man = man.like(np.where(man.valid(), man.data * st.manning_scale, man.data))
-        # 3.147.0 (HEC TD-39): rougher ground just below the dam, on request
+        # 3.148.0 (HEC TD-39): rougher ground just below the dam, on request
         f = float(getattr(st, "near_dam_n_factor", 1.0) or 1.0)
         if f != 1.0 and (man is not None or like is not None):
             from . import td39

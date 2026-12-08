@@ -90,7 +90,7 @@ def von_thun_gillette(vw_m3, hw_m, erodible=True, z=None, cohesive=False):
 
     tf = 0.015 hw (h) easily erodible, 0.020 hw + 0.25 (h) erosion resistant.
     Side slope: 1H:1V, or 0.5H:1V with `cohesive` (0.79.0, as the Runner's vtg_1990 since
-    3.147.0 and HEC TD-39; before, 0.5 always); `z` sets it outright.
+    3.148.0 and HEC TD-39; before, 0.5 always); `z` sets it outright.
     """
     if z is None:
         z = 0.5 if cohesive else 1.0
@@ -116,7 +116,7 @@ MLM_SIDE_SLOPE = 0.5
 def mlm_1984(vw_m3, hw_m, embankment_area_m2, hb_m=None, crest_m=None, z3=None):
     """MacDonald & Langridge-Monopolis (1984), earthfill: eroded volume
     Ver = 0.0261 (Vw hw)^0.769 (m3), formation time tf = 0.0179 Ver^0.364 (hr).
-    0.79.0 (as the Runner since 3.147.0, HEC TD-39): 0.5H:1V sides; with hb / crest / Z3 (the
+    0.79.0 (as the Runner since 3.148.0, HEC TD-39): 0.5H:1V sides; with hb / crest / Z3 (the
     two face slopes added) the bottom width erodes Ver out of the embankment (State of
     Washington 1992): Wb = (Ver - hb^2 (C Zb + hb Zb Z3 / 3)) / (hb (C + hb Z3 / 2)), average
     width Wb + Zb hb; without them Ver over the embankment cross-section.

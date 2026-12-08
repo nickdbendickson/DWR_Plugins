@@ -41,7 +41,7 @@ from .units import FT
 
 GROUP_WIDTH, GROUP_TIME, GROUP_N, GROUP_METHOD, GROUP_BASE = (
     "breach width", "formation time", "roughness", "method", "base")
-GROUP_WEIR = "breach weir coefficient"   # 3.147.0 (HEC TD-39 Table 2: 2.6 / 3.2)
+GROUP_WEIR = "breach weir coefficient"   # 3.148.0 (HEC TD-39 Table 2: 2.6 / 3.2)
 GROUP_GRID = "grid"                       # v3.4.0: the cell-size check
 DEFAULT_MAX_CELLS = 4000000               # the engineer's cell budget for the finer run
 GRID_FACTORS = (0.5, 0.6, 0.7, 0.8)       # half first, then the next coarser that fits
@@ -161,7 +161,7 @@ class Case:
     n_factor: float = 1.0
     method: str = ""              # empty = the base method
     note: str = ""
-    weir_c: object = None         # 3.147.0: breach weir coefficient (None = the base run's)
+    weir_c: object = None         # 3.148.0: breach weir coefficient (None = the base run's)
 
 
 def default_cases(base_method, width=(0.7, 1.4), time=(0.5, 2.0), manning=(0.75, 1.3),
@@ -176,7 +176,7 @@ def default_cases(base_method, width=(0.7, 1.4), time=(0.5, 2.0), manning=(0.75,
         cs.append(Case("Time x{:g}".format(f), GROUP_TIME, time_factor=f))
     for f in manning:
         cs.append(Case("Manning x{:g}".format(f), GROUP_N, n_factor=f))
-    # 3.147.0 HEC TD-39 Table 2: the breach weir coefficient's range for earthen dams (routed
+    # 3.148.0 HEC TD-39 Table 2: the breach weir coefficient's range for earthen dams (routed
     # methods only: TR-60 has no weir), with the other breach-method cases
     if methods and base_method in brmod.ROUTED_METHODS:
         for w in weirs or ():
@@ -217,7 +217,7 @@ def _case_settings(st, case, base_params, plan):
         c.breach_method = case.method
         c.overrides = brmod.BreachOverrides(
             depth_fraction=getattr(st.overrides, "depth_fraction", None),
-            weir_c=getattr(st.overrides, "weir_c", None),                      # 3.147.0
+            weir_c=getattr(st.overrides, "weir_c", None),                      # 3.148.0
             vtg_cohesive=getattr(st.overrides, "vtg_cohesive", False))
     else:
         w = base_params.get("avg_breach_width_ft")

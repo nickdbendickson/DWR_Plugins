@@ -307,7 +307,7 @@ SECTIONS = {
                "vector_crs": ("str",), "dam_lines": ("path",)},
     "manning": {"n": ("num", 0.005, 1.0), "raster": ("path",), "nlcd": ("path",),
                 "nlcd_n": ("any",),
-                # 3.147.0 (HEC TD-39): rougher ground just below the dam (1 = off)
+                # 3.148.0 (HEC TD-39): rougher ground just below the dam (1 = off)
                 "near_dam_factor": ("num", 1.0, 3.0), "near_dam_full_ft": ("num", 0.0, 50000.0),
                 "near_dam_end_ft": ("num", 0.0, 100000.0)},
     "model": dict((k, v[1]) for k, v in MODEL_KEYS.items()),
@@ -449,7 +449,7 @@ class Config(object):
                         k, _suggest(k, OVERRIDE_KEYS), ", ".join(OVERRIDE_KEYS)))
                 if k in ("vtg_erodible", "vtg_cohesive"):
                     _check_value("breach.overrides." + k, v, ("bool",))
-                elif k == "weir_c":                                  # 3.147.0
+                elif k == "weir_c":                                  # 3.148.0
                     if not brmod.is_td39(v):
                         try:
                             brmod.weir_c_value(v)
@@ -1269,7 +1269,7 @@ def build_settings(cfg, opts, need_models=True):
     if "sim_max_hr" not in model:
         st.sim_max_hr = 96.0
     st.manning_n = cfg.get("manning", "n", st.manning_n)
-    st.near_dam_n_factor = float(cfg.get("manning", "near_dam_factor", 1.0) or 1.0)   # 3.147.0
+    st.near_dam_n_factor = float(cfg.get("manning", "near_dam_factor", 1.0) or 1.0)   # 3.148.0
     st.near_dam_n_full_ft = float(cfg.get("manning", "near_dam_full_ft", 1000.0))
     st.near_dam_n_end_ft = float(cfg.get("manning", "near_dam_end_ft", 5280.0))
     if st.near_dam_n_end_ft < st.near_dam_n_full_ft:
