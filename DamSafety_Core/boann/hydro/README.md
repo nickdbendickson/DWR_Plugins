@@ -194,8 +194,12 @@ routes the pool through the breach before the solver starts and writes `<deck>.r
 the `inject` line, sharing the outflow equally. Every solver that takes point inflows runs it
 (acc, fv, fv2, dg2, nit, fvq, accq). The routing is level pool (no wave inside the reservoir),
 which USACE guidance finds close to dynamic routing by the time the wave is downstream for most
-small reservoirs; the downstream water level only acts through the optional `tailwater` rating
-(the grid's own level does not feed back).
+small reservoirs. The downstream water level drowns the breach through an optional `tailwater`
+rating, or with `"tailwater": "grid"` through the grid's own level at `tailwater_point` (Boann 13.5.0) (default
+the middle of the inject line): the run is then repeated, each pass routing the pool against the
+level the last pass computed (half old, half new, so the passes settle), up to `passes`
+(default 4) runs or until the peak outflow moves less than `tol` (default 0.01 = 1 %). The run
+stats list the peak of each pass.
 
 ```json
 {"version": 1,
@@ -215,7 +219,7 @@ small reservoirs; the downstream water level only acts through the optional `tai
 | `start_level`, `crest` | Pool level at t = 0 and the top of the dam, m. |
 | `inflow` / `inflow_cms` | Inflow to the pool `[[t_h, m3/s], ...]` (or CSV), or a constant. |
 | `spillway` | Optional rating `[[level, m3/s], ...]`; its flow is put on the grid with the breach flow. |
-| `tailwater` | Optional downstream rating `[[m3/s, level], ...]` that drowns the breach (Villemonte). |
+| `tailwater` | Optional downstream rating `[[m3/s, level], ...]` that drowns the breach (Villemonte), or `"grid"` for the grid's own level (repeated passes; `tailwater_point`, `passes`, `tol`). |
 | `breach.mode` | `overtopping`, `piping` or `erosion`. |
 | `breach.bottom`, `width`, `hours`, `side_slope` | Final invert, final bottom width, formation time and side slope (H:V). `froehlich2008` (the default for width and hours) fills them from Froehlich (2008). |
 | `breach.start_h` / `trigger_level` | Start at a time, or when the pool first reaches a level (default: the crest; piping starts at t = 0). |
@@ -725,7 +729,7 @@ breakline_width 6               # m: the transect across the line searched for t
   half a metre too low.
 - TOML: `[sources] breaklines` and `breakline_dem`; `breakline_width` goes in `[solver]`.
 
-## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 13.5.0)
+## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 13.6.0)
 
 One GeoJSON file, one feature per structure, the `type` property saying what it is. Weir, road and
 gate lines are snapped to cell edges like breaklines and their law sets the flow on those faces;
