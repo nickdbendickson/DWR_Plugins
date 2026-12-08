@@ -53,9 +53,25 @@ SET_CREST_DEM = "NDBREACH_CREST_BURN_DEM"         # 3.15.0: the 1 m DEM (VRT) th
 METHODS = [(m, brmod.METHOD_LABELS[m]) for m in brmod.METHODS]
 
 
+# 3.143.0: the breach weir coefficient choices (BreachOverrides.weir_c, display text)
+BREACH_WEIR_C_CHOICES = (
+    (None, "Fread broad-crested 3.1 (sides 2.45) - the standing default"),
+    (brmod.WEIR_C_TD39, "HEC TD-39: 2.6 widening phase / 3.2 still cutting down, by the "
+                        "breach phase at the peak"),
+    (2.6, "2.6 (TD-39 broad-crested, large storage)"),
+    (3.2, "3.2 (TD-39 sharp-crested, small storage or clay)"))
+
+
 def _xz_overrides(alg, parameters, context):
-    """3.21.0: the Xu & Zhang (2009) dam type and erodibility, when the algorithm has them."""
+    """3.21.0: the Xu & Zhang (2009) dam type and erodibility, when the algorithm has them.
+    3.143.0: also the Von Thun & Gillette cohesive switch and the breach weir coefficient."""
     out = {}
+    if alg.parameterDefinition("VTG_COHESIVE") is not None:
+        out["vtg_cohesive"] = alg.parameterAsBool(parameters, "VTG_COHESIVE", context)
+    if alg.parameterDefinition("BREACH_WEIR_C") is not None:
+        i = alg.parameterAsEnum(parameters, "BREACH_WEIR_C", context)
+        if 0 < i < len(BREACH_WEIR_C_CHOICES):
+            out["weir_c"] = BREACH_WEIR_C_CHOICES[i][0]
     if alg.parameterDefinition("XZ_DAM_TYPE") is not None:
         i = alg.parameterAsEnum(parameters, "XZ_DAM_TYPE", context)
         out["xz_dam_type"] = brmod.XZ_DAM_TYPES[i] if 0 <= i < len(brmod.XZ_DAM_TYPES) \
@@ -668,6 +684,13 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                       minimum=0.05, advanced=True)
             self._bool("VTG_ERODIBLE", "Von Thun & Gillette: erodible embankment (else "
                        "resistant)", True, advanced=True)
+            self._bool("VTG_COHESIVE", "Von Thun & Gillette: cohesive soils (0.5H:1V sides, "
+                       "else 1H:1V; HEC TD-39)", False, advanced=True)      # 3.143.0
+            p = QgsProcessingParameterEnum(
+                "BREACH_WEIR_C", "Breach weir coefficient (3.143.0)",
+                [t for _k, t in BREACH_WEIR_C_CHOICES], defaultValue=0)
+            set_advanced(p)
+            self.addParameter(p)
             for pid, desc, opts in (
                     ("XZ_DAM_TYPE", "Xu & Zhang: dam type",
                      [brmod.XZ_DAM_TYPE_TEXT[k] for k in brmod.XZ_DAM_TYPES]),
@@ -979,6 +1002,9 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         self.addParameter(set_advanced(p))
         self._num("MANNING", "Manning's n (where there is no n raster)", 0.05, minimum=0.005,
                   maximum=1.0)
+        self._num("NEAR_DAM_N", "Manning's n x this just below the dam, back to normal by a "
+                  "mile (HEC TD-39 suggests 2; 1 = off)", 1.0, minimum=1.0, maximum=3.0,
+                  advanced=True)                                             # 3.143.0
         self.addParameter(QgsProcessingParameterRasterLayer(
             "MANNING_RASTER", "Manning's n raster (values of n)", optional=True))
         self.addParameter(QgsProcessingParameterRasterLayer(
@@ -1421,6 +1447,8 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         if self.parameterDefinition("SUBGRID_R") is not None:
             _sr = self._opt(parameters, "SUBGRID_R", context)
             st.user_subgrid_r = int(_sr) if _sr is not None else None
+        if self.parameterDefinition("NEAR_DAM_N") is not None:              # 3.143.0
+            st.near_dam_n_factor = float(g("NEAR_DAM_N") or 1.0)
         if self.parameterDefinition("PIPE_FRACTION") is not None:
             st.overrides = brmod.BreachOverrides(
                 self._opt(parameters, "BREACH_WIDTH", context),

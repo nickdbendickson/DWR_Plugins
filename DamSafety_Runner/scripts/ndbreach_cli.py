@@ -306,7 +306,10 @@ SECTIONS = {
                "refine_lines": ("path",), "gauges": ("path",), "gauge_name_field": ("str",),
                "vector_crs": ("str",), "dam_lines": ("path",)},
     "manning": {"n": ("num", 0.005, 1.0), "raster": ("path",), "nlcd": ("path",),
-                "nlcd_n": ("any",)},
+                "nlcd_n": ("any",),
+                # 3.143.0 (HEC TD-39): rougher ground just below the dam (1 = off)
+                "near_dam_factor": ("num", 1.0, 3.0), "near_dam_full_ft": ("num", 0.0, 50000.0),
+                "near_dam_end_ft": ("num", 0.0, 100000.0)},
     "model": dict((k, v[1]) for k, v in MODEL_KEYS.items()),
     "output": {"folder": ("path",), "keep_model_files": ("bool",), "products": ("bool",),
                "resume": ("bool",)},
@@ -444,8 +447,14 @@ class Config(object):
                 if k not in OVERRIDE_KEYS:
                     raise CliError("unknown key 'breach.overrides.{}'{}; the keys are: {}".format(
                         k, _suggest(k, OVERRIDE_KEYS), ", ".join(OVERRIDE_KEYS)))
-                if k == "vtg_erodible":
-                    _check_value("breach.overrides.vtg_erodible", v, ("bool",))
+                if k in ("vtg_erodible", "vtg_cohesive"):
+                    _check_value("breach.overrides." + k, v, ("bool",))
+                elif k == "weir_c":                                  # 3.143.0
+                    if not brmod.is_td39(v):
+                        try:
+                            brmod.weir_c_value(v)
+                        except brmod.BreachInputError as e:
+                            raise CliError("breach.overrides.weir_c: {}".format(e))
                 elif k in ("xz_dam_type", "xz_erodibility"):
                     _check_value("breach.overrides." + k, v, ("enum", brmod.XZ_DAM_TYPES
                                                               if k == "xz_dam_type"
@@ -540,8 +549,11 @@ TEMPLATE = {
         "vector_crs": None, "dam_lines": None},
     "manning": {
         "_help": "n where there is no raster; raster of n values, or an NLCD class raster "
-                 "(nlcd, with nlcd_n overrides like {\"82\": 0.05}).",
-        "n": 0.05, "raster": None, "nlcd": None, "nlcd_n": None},
+                 "(nlcd, with nlcd_n overrides like {\"82\": 0.05}). near_dam_factor (1 = "
+                 "off; HEC TD-39 suggests 2): n times this within near_dam_full_ft of the dam, "
+                 "back to normal by near_dam_end_ft.",
+        "n": 0.05, "raster": None, "nlcd": None, "nlcd_n": None, "near_dam_factor": 1.0,
+        "near_dam_full_ft": 1000.0, "near_dam_end_ft": 5280.0},
     "model": {
         "_help": "tier: lisflood or lisflood+anuga. Paths left empty are auto-detected "
                  "(NDBREACH_LISFLOOD, NDBREACH_ANUGA_PYTHON, the usual install places). qa_maps: "
@@ -1257,6 +1269,11 @@ def build_settings(cfg, opts, need_models=True):
     if "sim_max_hr" not in model:
         st.sim_max_hr = 96.0
     st.manning_n = cfg.get("manning", "n", st.manning_n)
+    st.near_dam_n_factor = float(cfg.get("manning", "near_dam_factor", 1.0) or 1.0)   # 3.143.0
+    st.near_dam_n_full_ft = float(cfg.get("manning", "near_dam_full_ft", 1000.0))
+    st.near_dam_n_end_ft = float(cfg.get("manning", "near_dam_end_ft", 5280.0))
+    if st.near_dam_n_end_ft < st.near_dam_n_full_ft:
+        raise CliError("manning.near_dam_end_ft must be at least manning.near_dam_full_ft")
     try:                                   # 3.15.0: where USGS 3DEP 1 m tiles are cached
         st.crest_burn_data_folder = importlib.import_module(
             PKG + ".damsuite.suitedata").data_folder() or ""

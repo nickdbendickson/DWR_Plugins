@@ -126,10 +126,34 @@ def load_run_structures(path):
 
 
 # ---------------------------------------------------------------- connections -------------
+DROP_DRY_ENV = "NDBREACH_HECRAS_DROP_DRY_STRUCTURES"
+
+
+def is_dry(line_u, wet_mask):
+    """3.143.0: True when the run's flood (wet_mask = (bool array, x0, y0, cell), model
+    coordinates) reaches no cell within one cell of the structure line's ends or middle."""
+    if wet_mask is None or len(line_u) < 2:
+        return False
+    wet, x0, y0, c = wet_mask
+    ny, nx = wet.shape
+    a, b = np.asarray(line_u[0], float), np.asarray(line_u[-1], float)
+    for p in (a, b, (a + b) / 2.0):
+        col = int(np.floor((p[0] - x0) / c))
+        row = int(np.floor((y0 - p[1]) / c))
+        r0, r1 = max(row - 1, 0), min(row + 2, ny)
+        c0, c1 = max(col - 1, 0), min(col + 2, nx)
+        if r0 < r1 and c0 < c1 and wet[r0:r1, c0:c1].any():
+            return False
+    return True
+
+
 def connections(structs, to_model, perim, cell, terrain_tif, srs, units, log=None,
-                used=None):
+                used=None, wet_mask=None, drop_dry=False):
     """The build loop of build_model: each structure as a connection inside the 2D area.
-    Returns {'exported': [...], 'skipped': [...]} (the sinfo of build_model, less 'source')."""
+    Returns {'exported': [...], 'skipped': [...]} (the sinfo of build_model, less 'source').
+    3.143.0 (HEC TD-39: a structure the water never reaches need not be modelled, and
+    structures are a main source of instability): drop_dry leaves out a structure the run's
+    flood (wet_mask) never reached, as skipped with the reason."""
     log = log or (lambda m: None)
     used = set(used or (hm.CONN_NAME, hm.AREA_NAME, hm.SA_NAME))
     out = {"exported": [], "skipped": [], "renamed": []}
@@ -144,6 +168,12 @@ def connections(structs, to_model, perim, cell, terrain_tif, srs, units, log=Non
             continue
         if len(line_u) < 2:
             todo.append((s, label, line_u, None, "needs a line with two ends"))
+            continue
+        if drop_dry and is_dry(line_u, wet_mask):
+            todo.append((s, label, line_u, None, "the run's flood never reached it (HEC TD-39: "
+                                                 "a structure the water never reaches need not "
+                                                 "be modelled; {} off keeps it)".format(
+                                                     DROP_DRY_ENV)))
             continue
         pad = units.from_ft(hm.STRUCT_MAX_HALF_FT) + 4 * cell
         sb = (line_u[:, 0].min() - pad, line_u[:, 1].min() - pad,

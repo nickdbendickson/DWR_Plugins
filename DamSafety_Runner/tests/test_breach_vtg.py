@@ -13,10 +13,12 @@ def vtg_1990_absaraka_worked_values():
     hw_m = 28.0 * FT
     vw_m3 = 1615.496 * ACFT
     b, tf_s, z = br.vtg_1990(vw_m3, hw_m, erodible=True)
-    # Bave = 2.5 hw + Cb (m); tf = 0.015 hw (h); side slope 0.5H:1V
+    # Bave = 2.5 hw + Cb (m); tf = 0.015 hw (h); side slope 1H:1V (3.143.0, HEC TD-39; 0.5H:1V
+    # for cohesive soils)
     assert abs(b - (2.5 * hw_m + 18.3)) < 1e-9, b
     assert abs(tf_s / 3600.0 - 0.015 * hw_m) < 1e-12, tf_s
-    assert z == 0.5
+    assert z == 1.0
+    assert br.vtg_1990(vw_m3, hw_m, erodible=True, cohesive=True)[2] == 0.5
     # worked once by hand: 130.0 ft average breach width, 0.128 h formation time
     assert abs(b / FT - 130.0) < 0.1, b / FT
     assert abs(tf_s / 3600.0 - 0.128) < 0.001, tf_s / 3600.0
@@ -28,5 +30,5 @@ def vtg_1990_absaraka_worked_values():
     p = br.make_hydrograph(d, br.METHOD_VTG).params
     assert p["avg_breach_width_ft"] == 130.0, p["avg_breach_width_ft"]
     assert p["formation_time_hr"] == 0.128, p["formation_time_hr"]
-    assert p["side_slope_h"] == 0.5
+    assert p["side_slope_h"] == 1.0
     assert p["breach_parameters"] == "Von Thun & Gillette (1990), easily erodible"

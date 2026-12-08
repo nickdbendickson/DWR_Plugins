@@ -199,6 +199,11 @@ class RunSettings:
         self.planning_cell_m = 30.0
         self.manning_n = 0.05            # uniform fallback where there is no n raster / NLCD class (shared default, Core defaults.json); prefer a land-cover raster
         self.manning_scale = 1.0         # multiplies the Manning raster too (sensitivity)
+        # 3.143.0 (HEC TD-39): n x near_dam_n_factor within near_dam_n_full_ft of the dam, back
+        # to 1 by near_dam_n_end_ft (sediment, debris, turbulence just below a breach). 1 = off
+        self.near_dam_n_factor = 1.0
+        self.near_dam_n_full_ft = 1000.0
+        self.near_dam_n_end_ft = 5280.0
         self.arrival_depth_ft = ARRIVAL_DEPTH_FT    # 0.1 ft since 3.10.53 (was 1 ft)
         self.edge_tolerance_ft = 1.0
         # Grok audit 3.1 (3.16.8): once this % of the breach volume has left the model, the
@@ -748,6 +753,10 @@ def key_settings(st):
         for k in _REFINE_KEYS:
             d.pop(k, None)
     d.pop("lisflood_solver_error", None)
+    # 3.143.0: the near-dam roughness is in the key only when it is on
+    if float(getattr(st, "near_dam_n_factor", 1.0) or 1.0) == 1.0:
+        for k in ("near_dam_n_factor", "near_dam_n_full_ft", "near_dam_n_end_ft"):
+            d.pop(k, None)
     # 3.26.0: the sub-grid channel settings change the flood only while channels are on
     if not getattr(st, "lisflood_sgc", False):
         for k in ("lisflood_sgc", "sgc_min_area_km2", "sgc_upstream_sqmi", "sgc_channel_n",
@@ -2891,10 +2900,25 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 warnings.append(line)
         return start_cache[key]
 
-    def manning_for(bnds, cell):
+    def manning_for(bnds, cell, like=None):
         man = terrain_src.manning(bnds, cell) if hasattr(terrain_src, "manning") else None
         if man is not None and getattr(st, "manning_scale", 1.0) != 1.0:
             man = man.like(np.where(man.valid(), man.data * st.manning_scale, man.data))
+        # 3.143.0 (HEC TD-39): rougher ground just below the dam, on request
+        f = float(getattr(st, "near_dam_n_factor", 1.0) or 1.0)
+        if f != 1.0 and (man is not None or like is not None):
+            from . import td39
+            base = man if man is not None else st.manning_n * getattr(st, "manning_scale", 1.0)
+            man = td39.near_dam_manning(man if man is not None else like, base, dam_xy, f,
+                                        st.near_dam_n_full_ft, st.near_dam_n_end_ft)
+            line = ("Manning's n x{:g} within {:,.0f} ft of the dam, back to normal by {:,.0f} "
+                    "ft (HEC TD-39: sediment, debris and turbulence below a breach)".format(
+                        f, st.near_dam_n_full_ft, st.near_dam_n_end_ft))
+            if line not in warnings:
+                warnings.append(line)
+                log(line)
+            report["near_dam_n"] = {"factor": f, "full_ft": st.near_dam_n_full_ft,
+                                    "end_ft": st.near_dam_n_end_ft}
         return man
 
     refill_paths = []
@@ -3752,7 +3776,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
 
     def lisflood_run(tag, hyd, bnds, sim_s, prog, gauges=None, snap=None):
         dem, cv_links = flood_dem(bnds, cs)
-        man = manning_for(bnds, cs)
+        man = manning_for(bnds, cs, dem)
         # A notch in the bed needs the crest up before the reservoir is staged. Off, the
         # crest is raised after the start depth, as before, so that order does not move.
         tb_spec = None
@@ -3963,7 +3987,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     def load_lisflood(tag, hyd, bnds, sim_s):
         """Results of a finished run (resume)."""
         dem, cv_links = flood_dem(bnds, cs)
-        man = manning_for(bnds, cs)
+        man = manning_for(bnds, cs, dem)
         tb_spec = None
         if _notch_this_pass(tag, tb_on):
             init, tb_spec = _stage_notch_pass(dem, dam, st, dam_xy, inflow_xy, tb_geom,
@@ -4549,7 +4573,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                 sim_time / 3600.0))
         dem_a = dem_for("anuga", bounds, cs)
         flooded = np.isfinite(lf_env.depth.data) & (lf_env.depth.data > 0.05)
-        man_a = manning_for(dem_a.bounds, cs)
+        man_a = manning_for(dem_a.bounds, cs, dem_a)
         ast = anmod.AnugaSettings(st.anuga_python, st.threads, st.manning_n, man_a,
                                   arrival_m, sim_time, 300.0, st.anuga_near_field_mi * MILE,
                                   st.anuga_fine_area_m2, st.anuga_coarse_area_m2,

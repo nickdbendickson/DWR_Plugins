@@ -76,6 +76,12 @@ Settings (environment variables, or the `env` dict of each function):
     NDBREACH_HECRAS_INFLOW_MODE  'auto' (default), 'hydrograph' or 'breach' (see write_project)
     NDBREACH_HECRAS_BASE_FLOW_CFS  base flow of the inflow hydrograph (default 0, see below)
     NDBREACH_HECRAS_TAIL         'recession' (default) or 'hold' (see inflow_series)
+    NDBREACH_HECRAS_BASE_FLOW_CFS also takes a share of the breach peak, e.g. '1%' (3.143.0,
+                                 HEC TD-39: about 1 % of the peak, never over 10 %)
+    NDBREACH_HECRAS_BREACH_CHECK  on: a hydrograph-mode build also writes the breach model
+                                 (HEC-RAS computes the breach itself from the full pool) in
+                                 <model folder>/breach_check, to compare HEC-RAS's breach peak
+                                 with the plugin's (3.143.0, HEC TD-39; default off)
 
 Inflow modes (write_project):
   auto        (the default) 'hydrograph' when the run has a usable inflow point (the run's,
@@ -136,6 +142,9 @@ INFLOW_BC_SLOPE = 0.001            # energy slope HEC-RAS distributes the inflow
 ENV_MODE = "NDBREACH_HECRAS_INFLOW_MODE"
 ENV_BASE = "NDBREACH_HECRAS_BASE_FLOW_CFS"
 ENV_TAIL = "NDBREACH_HECRAS_TAIL"
+ENV_BREACH_CHECK = "NDBREACH_HECRAS_BREACH_CHECK"
+BREACH_CHECK_DIR = "breach_check"
+BASE_FLOW_MAX_FRAC = 0.10          # TD-39: never above 10 % of the peak
 INFLOW_MODES = ("auto", "hydrograph", "breach")
 MODE_AUTO = "auto"
 TAILS = ("recession", "hold")
@@ -755,9 +764,11 @@ def write_project(dam_folder, out_folder=None, options=None, inflow_mode=None,
     log = log or (lambda m: None)
     inflow_mode = _mode(inflow_mode, env)
     if base_flow_cfs is None:
-        base_flow_cfs = _float_env(env, ENV_BASE, None)
+        base_flow_cfs = _env(env).get(ENV_BASE)
+        if base_flow_cfs is not None and not str(base_flow_cfs).strip():
+            base_flow_cfs = None
     if base_flow_cfs is None:
-        base_flow_cfs = float((options or {}).get("base_flow_cfs") or 0.0)
+        base_flow_cfs = (options or {}).get("base_flow_cfs") or 0.0
     tail = (tail or (_env(env).get(ENV_TAIL) or "").strip().lower() or "recession")
     if tail not in TAILS:
         raise HecRasEngineError("tail must be 'recession' or 'hold' (got {!r}; {})".format(
@@ -829,6 +840,9 @@ def write_project(dam_folder, out_folder=None, options=None, inflow_mode=None,
         direction = np.array([-along[1], along[0]])
     line = inflow_bc_line(xy, direction)
     hy = load(dam_folder)[0]
+    base_flow_cfs, base_how = base_flow_value(base_flow_cfs, hy)
+    if base_how:
+        log("HEC-RAS inflow base flow: " + base_how)
     interval, vals, sinfo = inflow_series(hy, m.units.flow, m.sim_hours,
                                           base_flow_cfs=base_flow_cfs, tail=tail)
     with open(paths["g01"], encoding="ascii", newline="") as f:
@@ -861,7 +875,88 @@ def write_project(dam_folder, out_folder=None, options=None, inflow_mode=None,
         "no breach.".format(len(vals), interval, sinfo["end_hr"], sinfo["record_end_hr"], tail,
                             sinfo["final_cfs"], sinfo["volume_exported_acft"],
                             sinfo["volume_record_acft"], dry_wse))
+    _readme_hydrograph_note(paths.get("readme"), float(getattr(hy, "peak_cfs", 0.0) or 0.0),
+                            dry_wse, base_how)
+    if _on(_env(env).get(ENV_BREACH_CHECK)) or (options or {}).get("breach_check"):
+        res["breach_check"] = _breach_check(dam_folder, res, options, build, load, log, env)
     return res
+
+
+def _on(v):
+    return str(v or "").strip().lower() in ("1", "on", "true", "yes")
+
+
+def base_flow_value(v, hy):
+    """3.143.0: (cfs, how) of a base-flow setting: a number of cfs, or a share of the breach
+    hydrograph's peak ('1%', '0.01' is cfs). HEC TD-39 (2014): start with about 1 % of the peak
+    and never go above 10 %, which would raise the computed peak and stage."""
+    t = str(v if v is not None else "").strip()
+    if not t:
+        return 0.0, ""
+    if t.endswith("%"):
+        try:
+            f = float(t[:-1]) / 100.0
+        except ValueError:
+            raise HecRasEngineError("{} must be cfs or a share of the peak like '1%' (got "
+                                    "{!r})".format(ENV_BASE, v))
+        if not 0.0 <= f <= BASE_FLOW_MAX_FRAC:
+            raise HecRasEngineError("{} {} is outside 0-10 % of the peak (HEC TD-39: never "
+                                    "above 10 %)".format(ENV_BASE, t))
+        peak = float(getattr(hy, "peak_cfs", 0.0) or 0.0)
+        return f * peak, "{} of the {:,.0f} cfs breach peak = {:,.1f} cfs".format(
+            t, peak, f * peak)
+    try:
+        cfs = float(t)
+    except ValueError:
+        raise HecRasEngineError("{} must be cfs or a share of the peak like '1%' (got {!r})"
+                                .format(ENV_BASE, v))
+    peak = float(getattr(hy, "peak_cfs", 0.0) or 0.0)
+    how = ""
+    if peak > 0 and cfs > BASE_FLOW_MAX_FRAC * peak:
+        how = ("{:,.0f} cfs is over 10 % of the {:,.0f} cfs breach peak; HEC TD-39 warns that "
+               "raises the computed peak and stage".format(cfs, peak))
+    return max(cfs, 0.0), how
+
+
+def _readme_hydrograph_note(readme, peak_cfs, dry_wse, base_how):
+    """3.143.0: README_HECRAS.md says, at the top, that this plan is the hydrograph model (no
+    breach in HEC-RAS, dry reservoir), so its breach rows read as the breach that made the
+    hydrograph."""
+    if not readme or not os.path.exists(readme):
+        return
+    with open(readme, encoding="utf-8") as f:
+        text = f.read()
+    note = ("\n> **Inflow mode: hydrograph.** This plan has NO breach: the plugin's routed breach "
+            "hydrograph ({:,.0f} cfs peak) enters the 2D area on the 'Breach Inflow' line, and "
+            "the reservoir storage area starts dry at {:.2f}. The breach rows below (width, "
+            "slopes, weir coefficient, progression) describe the breach that made that "
+            "hydrograph, not a breach HEC-RAS computes. For HEC-RAS's own breach from the full "
+            "pool set NDBREACH_HECRAS_BREACH_CHECK=on (a second model in breach_check/) or "
+            "NDBREACH_HECRAS_INFLOW_MODE=breach.{}\n".format(
+                peak_cfs, dry_wse,
+                (" Base flow: " + base_how + ".") if base_how else ""))
+    lines = text.split("\n", 1)
+    text = lines[0] + "\n" + note + ("\n" + lines[1] if len(lines) > 1 else "")
+    atomicio.write_text(readme, text)
+
+
+def _breach_check(dam_folder, res, options, build, load, log, env):
+    """3.143.0 (HEC TD-39 'Recommended Approach'): the breach model (HEC-RAS breaches the dam
+    from the full pool) in <model folder>/breach_check, beside the hydrograph model, so HEC-RAS's
+    own breach peak and its flow through the breach can be compared with the plugin's routed
+    breach. A failure is logged and recorded, never raised: the hydrograph model stands."""
+    out = os.path.join(res["folder"], BREACH_CHECK_DIR)
+    try:
+        r = write_project(dam_folder, out, options=dict(options or {}, breach_check=False),
+                          inflow_mode="breach", build=build, load=load, log=log,
+                          env=dict(_env(env), **{ENV_BREACH_CHECK: ""}))
+        ref = (r.get("info") or {}).get("plugin_reference") or {}
+        log("HEC-RAS breach check model: {} (compare its 'Dam' connection flow with the "
+            "plugin's {} cfs)".format(out, ref.get("peak_cfs")))
+        return {"folder": out, "plugin_peak_cfs": ref.get("peak_cfs"), "error": None}
+    except Exception as e:               # the check never breaks the main model
+        log("WARNING: the HEC-RAS breach check model was not built: {}".format(e))
+        return {"folder": out, "plugin_peak_cfs": None, "error": str(e)}
 
 
 def results_t0_hr(res):
