@@ -36,7 +36,7 @@ from . import qtmesh
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC on a quadtree (local inertial, block quadtree)"
-VERSION = "0.1.0"     # 0.1.0 (Boann 11.4.0): first quadtree ACC (CPU, Metal, OpenCL)
+VERSION = "0.1.0"     # 0.1.0 (Boann 11.5.0): first quadtree ACC (CPU, Metal, OpenCL)
 
 G, H_DRY, H_VEL, H_MAX = e9.G, e9.H_DRY, e9.H_VEL, e9.H_MAX
 NODATA = e9.NODATA
@@ -45,6 +45,9 @@ BATCH_STEPS = e9.BATCH_STEPS
 
 def refuse(d):
     """Stop on what the quadtree does not run yet, rather than run the deck without it."""
+    if getattr(d, "losses", None) is not None:
+        raise EngineError("the .par file asks for rainfall losses, which Boann's quadtree ACC "
+                          "does not run yet. Use the ACC engine (--solver acc) for losses.")
     if getattr(d, "culverts", None):
         raise EngineError("the .par file has a culvertfile, which Boann's quadtree ACC does not "
                           "run yet. Use the ACC engine (--solver acc) for culverts.")
