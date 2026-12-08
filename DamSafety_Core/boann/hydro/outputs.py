@@ -79,10 +79,9 @@ class Crs(object):
 
     @property
     def geographic(self):
+        from .crs_units import epsg_geographic, wkt_geographic
         if self.wkt:
-            w = self.wkt.lstrip().upper()
-            return w.startswith(("GEOGCS", "GEOGCRS", "GEODCRS"))
-        from .crs_units import epsg_geographic      # 12.5.0: the registry's list, not 4000-4999
+            return wkt_geographic(self.wkt)         # searched: a compound or bound system wraps it
         return epsg_geographic(self.epsg)
 
     def label(self):
@@ -95,13 +94,12 @@ class Crs(object):
 
 
 _EPSG_RE = re.compile(r"^\s*(?:EPSG\s*:\s*)?(\d{4,6})\s*$", re.I)
-_WKT_EPSG_RE = re.compile(r'(?:AUTHORITY\["EPSG",\s*"?|ID\["EPSG",\s*)(\d{4,6})', re.I)
 
 
 def _wkt_epsg(wkt):
-    """The EPSG code of the whole CRS in a WKT (its last authority), or None."""
-    found = _WKT_EPSG_RE.findall(wkt or "")
-    return int(found[-1]) if found else None
+    """The EPSG code of the CRS in a WKT (its horizontal system's own authority), or None."""
+    from .crs_units import wkt_epsg
+    return wkt_epsg(wkt)
 
 
 _DATUMS = {   # geographic EPSG: (name, datum, spheroid, a, 1/f, datum EPSG, spheroid EPSG)
@@ -154,7 +152,7 @@ def parse_crs(value, base_dir="."):
         return Crs(epsg=int(m.group(1)), source="crs key")
     path = s if os.path.isabs(s) else os.path.join(base_dir, s)
     if os.path.isfile(path):
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:    # no BOM in the WKT
             wkt = f.read().strip()
         return Crs(epsg=_wkt_epsg(wkt), wkt=wkt, source=path)
     if "[" in s:
