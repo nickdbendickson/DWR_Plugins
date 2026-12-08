@@ -63,6 +63,10 @@ def tiles_wanted():
 def tile_count(ny, nx):
     """Tiles of the largest window (the whole grid): the length of the tseed / ton buffers."""
     return (-(-int(ny) // TILE)) * (-(-int(nx) // TILE))
+# Kernels a step dispatches only when the deck asks for them (Boann 13.6.0: depth-varying n and
+# DG2's eddy viscosity); a run without the words never calls them (the profiler lists none).
+OPTIONAL_KERNELS = frozenset(("k_ndep", "k_ndep_fv", "k_ndep_dg2", "k_viscn_dg2", "k_viscf_dg2",
+                              "k_visca_dg2"))
 FV_KERNELS = ("k_begin_fv", "k_ndep_fv", "k_faces_fv", "k_cont_fv", "k_end_fv",
               "k_tclear_fv", "k_tseed_fv", "k_tgrow_fv")
 FV2_KERNELS = ("k_stage_p_fv2", "k_begin_fv2", "k_save_fv2", "k_faces_fv2", "k_cont_fv2",
