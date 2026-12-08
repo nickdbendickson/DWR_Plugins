@@ -4,24 +4,23 @@ finite-volume scheme (kernels_fv.metal) on the leaf cells of a static block quad
 2, 4 or 8 fine cells a side elsewhere, one global time step. The same .par deck and the same
 result files as engine_fv.py, written on the deck's fine grid.
 
-The mesh, from the .par:
-    qt_levels FILE     the tile levels, one integer per tile of qt_tile x qt_tile fine cells
-                       (whitespace text, rows north to south); else built from the bed:
-    qt_maxlevel K      coarsest level (0..3: leaves of 1, 2, 4 or 8 fine cells; default 3)
-    qt_tol M           a tile takes the coarsest level whose leaf mean beds stand within M
-                       metres of every fine bed under them (default 0.10)
-    qt_tile T          tile side in fine cells (default 16)
-NoData, the grid's edge, breakline faces and gauge lines keep their tiles at level 0; a tile
-whose leaves would be part wet and part dry at the start is kept fine too (a lake stays at
-rest); then the 2:1 rule.
+The mesh comes from the .par's qt_* words (qtbuild.py: relief, channels, breaklines, inflow
+points, area polygons, or an edited block map; a TOML case's [mesh] table writes them). NoData,
+the grid's edge, breakline faces, gauge lines and tiles part wet at the start stay fine; then the
+2:1 rule. Each run writes its block map (<resroot>_blocks.asc / .tif / .geojson); `boann mesh`
+writes it without running.
 
 Results on the fine grid: a fine leaf's own values; a wet coarse leaf holds one water level over
 its fine beds (depth max(0, level - fine bed)) that keeps the leaf's volume (qtmesh.depth_fine: the
 leaf's level where it clears every fine bed, else lower, the water poured into the low fine cells),
 and its speed, arrival and time of peak spread over the fine cells it wets.
 
-Not on the quadtree yet (refused, never dropped): culverts, bridges, water-level edges (HFIX /
-HVAR), an in-terrain breach, restart files. Runs on Metal, OpenCL or the CPU build (phase Q3:
+Culverts (0.2.0, Boann 12.4.0): the uniform FV1's culvert links, word for word. Every inlet and
+outlet patch cell and level cell is kept fine (also on a block map read back), so the link reads
+and feeds them as on the uniform grid.
+
+Not on the quadtree yet (refused, never dropped): bridges, water-level edges (HFIX / HVAR), an
+in-terrain breach, restart files. Runs on Metal, OpenCL or the CPU build (phase Q3:
 float32 everywhere, the GPUs within the uniform FV1's GPU tolerances of the CPU build).
 
 Run it alone:  python -m boann.engine_fvq run.par [-backend cpu] [-v]"""
@@ -34,17 +33,18 @@ import numpy as np
 from . import deckio as bl
 from . import backends as be
 from . import breakline as brk
+from . import culvert as cv
 from . import fvdeck as mfe
+from . import qtbuild
 from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing on a quadtree (HLLC finite volume, block quadtree)"
-VERSION = "0.1.0"     # 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
+VERSION = "0.2.0"     # 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
 G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA
 BATCH_STEPS = 64
-TOL_DEFAULT = 0.10
 
 EngineError = bl.EngineError
 Cancelled = bl.Cancelled
@@ -60,9 +60,6 @@ def refuse(d):
     if getattr(d, "losses", None) is not None:
         raise EngineError("the .par file asks for rainfall losses, which Boann's quadtree FV1 "
                           "does not run yet. Use the FV1 engine (--solver fv) for losses.")
-    if getattr(d, "culverts", None):
-        raise EngineError("the .par file has a culvertfile, which Boann's quadtree FV1 does not "
-                          "run yet. Use the FV1 engine (--solver fv) for culverts.")
     if getattr(d, "bridges", None):
         raise EngineError("the .par file has a bridgefile, which Boann's quadtree FV1 does not "
                           "run yet. Use the FV1 engine (--solver fv) for bridges.")
@@ -74,52 +71,22 @@ def refuse(d):
                           "Boann's quadtree FV1 does not support yet. Use the FV1 engine.")
 
 
-def _num(par, key, default):
-    v = par.get(key, default)
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        raise EngineError("the .par file's '{}' is not a number ({!r})".format(key, v))
+def culvert_cells(d):
+    """(row, col) of every culvert patch and level cell: kept fine on the quadtree"""
+    out = []
+    for lk in getattr(d, "culverts", None) or []:
+        for patch in (lk.pin, lk.pout, lk.sin, lk.sout):
+            out += [(int(j), int(i)) for j, i in patch]
+    return out
 
 
-def wetdry_tiles(h0, valid, tile, max_level):
-    """tiles where a leaf of some level 1..max_level would be part wet, part dry at the start"""
-    ny, nx = h0.shape
-    nty, ntx = qtmesh.tiles_of(ny, nx, tile)
-    wet = np.zeros((nty * tile, ntx * tile), bool)
-    wet[:ny, :nx] = (h0 > 0) & valid
-    w = wet.reshape(nty, tile, ntx, tile)
-    return w.any(axis=(1, 3)) & ~w.all(axis=(1, 3))
-
-
-def mesh_levels(d):
-    """the deck's tile levels (qt_levels file, else from the bed), 2:1 balanced"""
-    par = d.par
-    tile = int(_num(par, "qt_tile", qtmesh.TILE))
-    if tile < 1 or tile & (tile - 1):
-        raise EngineError("qt_tile must be a power of two (got {})".format(tile))
-    kmax = int(_num(par, "qt_maxlevel", qtmesh.MAX_LEVEL))
-    kmax = max(0, min(kmax, tile.bit_length() - 1))
-    nty, ntx = qtmesh.tiles_of(d.ny, d.nx, tile)
-    cells = qtmesh.crest_cells(getattr(d, "crest", {}) or {}, d.nx)
-    cells += qtmesh.gauge_cells(d.gauges, d.ny, d.nx, d.dx, d.xll, d.yll)
-    if "qt_levels" in par and par["qt_levels"] is not True:
-        path = getattr(d, "qt_levels_path", None) or str(par["qt_levels"])
-        try:
-            lv = np.loadtxt(path, dtype=np.int64, ndmin=2)
-        except (OSError, ValueError) as e:
-            raise EngineError("cannot read the qt_levels file: {}".format(e))
-        if lv.shape != (nty, ntx):
-            raise EngineError("the qt_levels file is {} x {} tiles; this grid needs {} x {} "
-                              "tiles of {} cells".format(lv.shape[0], lv.shape[1], nty, ntx,
-                                                         tile))
-        lv = np.clip(lv, 0, kmax)
-    else:
-        tol = _num(par, "qt_tol", TOL_DEFAULT)
-        lv = qtmesh.levels_by_relief(d.z, d.valid, tol, kmax, tile)
-    lv[qtmesh.forced_fine(d.valid, tile, cells)] = 0
-    lv[wetdry_tiles(d.h0, d.valid, tile, kmax)] = 0
-    return tile, qtmesh.balance(lv)
+def keep_fine(levels, valid, tile, cells):
+    """levels with the tiles holding cells at level 0, then the 2:1 rule"""
+    if not cells:
+        return np.asarray(levels)
+    lv = np.array(levels)
+    lv[qtmesh.forced_fine(valid, tile, cells)] = 0
+    return qtmesh.balance(lv)
 
 
 class Engine:
@@ -127,10 +94,13 @@ class Engine:
         self.d = d = deck
         self.b = backend
         refuse(d)
+        self.mesh_notes = {}
         if levels is None:
-            tile, levels = mesh_levels(d)
+            tile, levels, self.mesh_notes = qtbuild.levels_for_deck(d)
         else:
             tile = tile or qtmesh.TILE
+        levels = keep_fine(levels, d.valid, tile, culvert_cells(d))
+        self.levels, self.tile = np.asarray(levels), tile
         self.zref = float(d.z[d.valid].min()) if d.valid.any() else 0.0
         try:
             m = self.mesh = qtmesh.Mesh(d.z, d.valid, d.n, d.h0, d.dx, levels, tile,
@@ -140,8 +110,17 @@ class Engine:
         self.series = list(d.series) + ([("rain",) + tuple(d.rain)] if d.rain is not None else [])
         n_values = sum(len(s[1]) for s in self.series)
         nc, nf = m.nc, m.nf
+        self.culverts = list(getattr(d, "culverts", None) or [])
+        self.c_state = []
+        cpack = None
+        if self.culverts:
+            # entries after the point sources and one header word, on the zref datum
+            cpack = cv.kernel_pack(self.culverts, d.grid, d.culvert_settings,
+                                   len(d.src_cells) + 1, zshift=self.zref)
         a = self.a = backend.allocate(be.fvq_buffer_layout(
-            nc, nf, m.cface.size, len(d.src_cells), len(self.series), n_values))
+            nc, nf, m.cface.size, len(d.src_cells), len(self.series), n_values,
+            n_culv_src=len(cpack[0]) if cpack else 0,
+            n_cblock=cpack[3].size if cpack else 0))
         a["z"][:] = m.z - self.zref
         a["n2"][:] = m.n ** 2
         a["h"][:] = m.h0
@@ -163,6 +142,25 @@ class Engine:
                     r, c))
             a["s_cell"][i] = leaf
             a["s_series"][i] = k
+        if cpack is not None:
+            cells, _kinds, _ci, block = cpack
+            cb = len(d.src_cells) + 1
+            a["s_cell"][cb - 1] = n_values                 # the culvert block's offset in ser_q
+            leaves = []
+            for c in cells:
+                r, cc = divmod(int(c), d.nx)
+                leaf = int(m.own[r, cc])
+                if leaf < 0 or m.size[leaf] != 1:
+                    raise EngineError("a culvert cell (row {}, col {}) is not a fine quadtree "
+                                      "cell (mesh bug)".format(r, cc))
+                leaves.append(leaf)
+            a["s_cell"][cb:cb + len(cells)] = leaves
+            a["ser_q"][n_values:n_values + block.size] = block
+            for k in range(len(self.culverts)):
+                s0 = int(round(block[k * cv.BLOCK + 13]))      # absolute entry index
+                w = nc + s0 - cb
+                a["src"][w + 4] = a["src"][w + 5] = -3.0e38
+                self.c_state.append(w)
         a["fcell"][:] = m.fcell.ravel()
         a["fnb"][:] = m.fnb.ravel()
         a["finfo"][:] = (m.axis | (m.kind << 1)).astype(np.uint32)
@@ -182,6 +180,7 @@ class Engine:
         p.dx, p.dt0, p.alpha, p.g = d.dx, d.dt0, d.cfl, G
         p.dry, p.arr_depth = DRY_M, d.arr_depth
         p.rain = int(d.rain is not None)
+        p.n_culv = len(self.culverts)
         self.area = (m.size.astype(np.float64) * d.dx) ** 2
         self.rain_area = float(self.area.sum())
         self.scheme = "fvq"
@@ -195,6 +194,18 @@ class Engine:
     def h_fine(self, h=None):
         h = self.h_leaf() if h is None else np.asarray(h, np.float64)
         return self.mesh.depth_fine(h, self.mesh.z, self.d.z, DRY_M)
+
+    def culvert_state(self):
+        """[(Q, eta_in, eta_out, |Q| max, eta_in max, eta_out max)] per culvert (levels on the
+        deck's datum), as the last step left them (engine_fv.Engine.culvert_state)"""
+        src = self.a["src"]
+        out = []
+        for w in self.c_state:
+            v = [float(x) for x in src[w:w + cv.N_STATE]]
+            for k in (1, 2, 4, 5):
+                v[k] += self.zref
+            out.append(tuple(v))
+        return out
 
     def batch(self, t, t_event, nsteps, clip):
         st = self.a["st"]
@@ -247,6 +258,8 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
     root = d.root
     sim, massint, saveint = d.sim, d.massint, d.saveint
     gauges = qtmesh.gauge_faces(m, d.gauges, xll, yll)
+    blocks = qtbuild.write_block_map(qtbuild.blockmap_stem(d), eng.levels, d, eng.tile,
+                                     qtbuild.case_crs(d))
     say("Quadtree: {leaf_cells:,} cells for {fine_cells:,} fine cells ({reduction}x fewer), "
         "{faces:,} faces; cells by side (fine cells): {cells_by_size}".format(**m.stats()))
 
@@ -292,8 +305,11 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
             dis_f.write("{:.3f}".format(tt) + "".join(" {:.4f}".format(v) for v in gauge_q())
                         + "\n")
             dis_f.flush()
+        if eng.culverts:
+            culvert_rows.append([tt] + [v for c in eng.culvert_state() for v in c[:3]])
     write_mass.last_err = 0.0
     write_mass.last_t = 0.0
+    culvert_rows = []
 
     try:
         while t < sim - 1e-6:
@@ -368,8 +384,11 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
              "wall_s": round(wall, 2), "cells": nx * ny, "leaf_cells": nc,
              "injected_m3": vin, "outflow_m3": vout, "final_volume_m3": vol,
              "mass_error_m3": vol - (vol0 + vin - vout), "clipped_m3": clip, "rain_m3": vrain,
-             "quadtree": m.stats()}
+             "quadtree": dict(m.stats(), block_map=blocks, **eng.mesh_notes)}
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
+    if eng.culverts:
+        cv.write_series(root, eng.culverts, culvert_rows)
+        stats["culverts"] = cv.summary(eng.culverts, eng.culvert_state(), say)
     bw = list(getattr(d, "breakline_warnings", None) or [])
     if getattr(d, "crest", None) or bw:
         stats["breaklines"] = brk.summary(getattr(d, "crest", None) or {}, d.z, d.nx, d.dx)

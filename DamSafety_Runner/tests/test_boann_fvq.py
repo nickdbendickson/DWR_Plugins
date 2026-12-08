@@ -32,7 +32,9 @@ from nd_breach_runner.tests.registry import Skip, test
 HERE = os.path.dirname(os.path.abspath(mfb.__file__))
 COPIED = ("mf_vel", "mf_mm", "mf_froude", "mf_srm_bed", "mf_srm", "mf_crest", "mf_hllc",
           "mf_ghost_wall", "mf_free_un", "mf_ghost_level", "mf_series", "mf_free_und",
-          "mf_edge_face", "mf_crest_cap")
+          "mf_edge_face", "mf_crest_cap",
+          # Boann 12.4.0: the culvert link
+          "mf_ctab", "mf_patch_eta", "mf_patch_depth", "mf_culvert_clear", "mf_culverts")
 COPIED_LINES = ("#define MF_NODATA", "#define MF_TEPS", "#define MF_HVEL", "#define MF_SLOPE_EPS",
                 "#define MF_N ", "#define MF_S ", "#define MF_E ", "#define MF_W ",
                 "#define MF_SRM_D0", "#define MF_SRM_D1", "#define MF_SRM_F0", "#define MF_SRM_F1",
@@ -384,11 +386,11 @@ def boann_fvq_dam_break_stays_in_the_uniform_band():
 
 @test
 def boann_fvq_refuses_what_it_does_not_run_yet():
-    """Culverts, bridges, rainfall losses, water-level edges and an in-terrain breach are refused
-    with a message, never run without them."""
+    """Bridges, rainfall losses, water-level edges and an in-terrain breach are refused with a
+    message, never run without them (culverts run since Boann 12.4.0: test_boann_qt_structures.py)."""
     z = np.zeros((20, 20))
     h = np.zeros((20, 20))
-    for word in ("culvert", "bridge", "breach", "losses"):
+    for word in ("bridge", "breach", "losses"):   # culverts run since Boann 12.4.0
         deck = types.SimpleNamespace(culverts=["x"] if word == "culvert" else [],
                                      bridges=["x"] if word == "bridge" else [],
                                      breach=object() if word == "breach" else None, bounds=None,
@@ -440,8 +442,8 @@ def fvq_gpu_vs_cpu(backend):
     for bk in ("cpu", backend):
         d = tempfile.mkdtemp(prefix="fvqg_")
         try:
-            par = _deck(d, z, h, sim=900.0, extra=("qt_tol 0.25",), rain=20.0,
-                        source=(100 * dx + 2.5, 20 * dx + 2.5))
+            par = _deck(d, z, h, sim=900.0, extra=("qt_tol 0.25", "qt_point_radius 20"),
+                        rain=20.0, source=(100 * dx + 2.5, 20 * dx + 2.5))
             s = eq.run_par(par, backend=bk, log=_quiet)
             out[bk] = (_results(d), s)
         finally:

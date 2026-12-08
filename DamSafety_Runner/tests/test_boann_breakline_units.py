@@ -21,8 +21,8 @@ with a byte-order mark, are read, and a file that is not UTF-8 stops. A breaklin
 15 m from the model DEM over nine tenths of their overlap warns (another datum), past 350 m it
 stops (another unit); one clipped to a dam's footprint does not warn. A line whose crest lies
 more than 15 m below the ground in the median warns, whatever its source and whether or not it
-gives faces; through the engines (ACC, FV1, quadtree FV1) the warnings are in the run's stats
-and run.json. Through cli.run a feet breakline stops with the message."""
+gives faces; through the engines (ACC and FV1, uniform and quadtree) the warnings are in the
+run's stats and run.json. Through cli.run a feet breakline stops with the message."""
 import json
 import os
 import shutil
@@ -329,7 +329,7 @@ def boann_breakline_inside_the_grid_without_a_face_runs():
 
 
 @test
-def boann_breakline_warnings_reach_the_run_record_on_acc_fv1_and_fvq():
+def boann_breakline_warnings_reach_the_run_record_on_acc_fv1_fvq_and_accq():
     d = tempfile.mkdtemp(prefix="boann_bl_record_")
     try:
         # load() with a notes list keeps its warnings there instead of Python's warnings
@@ -339,8 +339,8 @@ def boann_breakline_warnings_reach_the_run_record_on_acc_fv1_and_fvq():
         crest, said = _quiet(lambda: bl.load(path, _grid(), _terrain(), {}, d, notes=notes))
         assert crest == {} and said == [] and len(notes) == 1 and "line1 (27" in notes[0], notes
         # a deck whose breaklinedem is 25 m high (another datum): the warning is in the run's
-        # stats and its run.json warnings, on ACC, FV1 and the quadtree FV1
-        for solver in ("acc", "fv", "fvq"):
+        # stats and its run.json warnings, on ACC and FV1, uniform and on the quadtree
+        for solver in ("acc", "fv", "fvq", "accq"):
             w = os.path.join(d, solver)
             par = cases.valley_deck(w, ny=30, nx=45, dx=20.0, sim_s=60.0, hole=False,
                                     extra=("z_units metres", "xy_units metres",
