@@ -35,7 +35,7 @@ COPIED = ("mf_vel", "mf_mm", "mf_froude", "mf_srm_bed", "mf_srm", "mf_crest", "m
           "mf_edge_face", "mf_crest_cap",
           # Boann 12.4.0: the culvert link
           "mf_ctab", "mf_patch_eta", "mf_patch_depth", "mf_culvert_clear", "mf_culverts",
-          # Boann 13.7.0: the bridge face
+          # Boann 13.8.0: the bridge face
           "mf_bface", "mf_bridge_cap", "mf_bdrag")
 COPIED_LINES = ("#define MF_NODATA", "#define MF_TEPS", "#define MF_HVEL", "#define MF_SLOPE_EPS",
                 "#define MF_N ", "#define MF_S ", "#define MF_E ", "#define MF_W ",
@@ -390,7 +390,7 @@ def boann_fvq_dam_break_stays_in_the_uniform_band():
 
 @test
 def boann_fvq_dry_tile_skip_changes_no_bit():
-    """Boann 13.5.0: the dry-tile skip (on by default) writes the same bits as the skip off on the
+    """Boann 13.6.0: the dry-tile skip (on by default) writes the same bits as the skip off on the
     same batches (the skip's batches end at each redraw; the kernels' skip switched off):
     peak depth, speed, arrival, snapshots, mass and gauge rows, steps; on the G4 valley (coarse
     cells, a wet front crossing dry tiles), with an inflow point far from the start water (a tile
@@ -446,7 +446,7 @@ def boann_fvq_dry_tile_skip_changes_no_bit():
 
 @test
 def boann_fvq_plane_relief_coarsens_an_even_slope_not_its_ditch():
-    """Boann 13.5.0, `qt_relief plane`: on a 5 % slope the mean rule keeps every tile fine (an
+    """Boann 13.6.0, `qt_relief plane`: on a 5 % slope the mean rule keeps every tile fine (an
     8-cell leaf's beds stand 0.875 m off its mean), the plane rule takes the coarsest level, and
     a 0.4 m ditch cut across the slope keeps its own tile fine under both. The TOML [mesh] keys
     relief = "plane" and dry_skip = false write qt_relief plane / qt_dryskip 0."""
@@ -479,9 +479,9 @@ def boann_fvq_plane_relief_coarsens_an_even_slope_not_its_ditch():
 @test
 def boann_fvq_refuses_what_it_does_not_run_yet():
     """Run-on infiltration and water-level edges are refused with a message, never run without
-    them (culverts run since Boann 12.4.0 and bridges since 13.7.0: test_boann_qt_structures.py;
-    an in-terrain breach since Boann 13.4.0: test_boann_qt_breach.py; the other losses since
-    13.6.0: test_boann_qt_losses.py)."""
+    them (culverts run since Boann 12.4.0 and bridges since 13.8.0: test_boann_qt_structures.py;
+    an in-terrain breach since Boann 13.5.0: test_boann_qt_breach.py; the other losses since
+    13.7.0: test_boann_qt_losses.py)."""
     z = np.zeros((20, 20))
     h = np.zeros((20, 20))
     for word in ("runon",):

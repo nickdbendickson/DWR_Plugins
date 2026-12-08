@@ -87,7 +87,7 @@ def forced_fine(valid, tile=TILE, cells=()):
 def levels_by_relief(z, valid, tol, max_level=MAX_LEVEL, tile=TILE, plane=False):
     """The coarsest level of each tile whose leaf-cell mean beds stand within tol (m) of every
     fine bed under them (the bed the coarse cell keeps); NoData tiles 0.
-    plane (Boann 13.5.0, `qt_relief plane`): within tol of the leaf's least-squares plane
+    plane (Boann 13.6.0, `qt_relief plane`): within tol of the leaf's least-squares plane
     through its fine beds instead of its mean, so an even slope coarsens and a ditch, road or
     bank on it does not (a finite-volume cell keeps its mean bed, the plane's value at its
     centre; the slope between cells of one size is still there, cell to cell)."""
