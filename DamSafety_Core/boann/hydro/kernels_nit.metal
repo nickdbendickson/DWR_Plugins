@@ -123,7 +123,7 @@ struct Params {
     uint n_bface;         // bridge faces (0: none, 10.11.0); their block is ser_v[bbase ..)
     uint bbase;
     uint loss;      // 1: rainfall losses (losses.py): nf[nx*ny + c] is coarse cell c's share of the rain
-    uint nlev;            // conveyance-ladder levels per face (0: off, sums over the sills; 11.7.0)
+    uint nlev;            // conveyance-ladder levels per face (0: off, sums over the sills; 12.1.0)
     uint sw;              // words per face in sx / sy: r sills, then 2 nlev + 2 ladder words
 };
 
@@ -245,7 +245,7 @@ inline NitFace nit_face(device const nreal* sill, uint r, nreal ef, nreal dxf, n
     return f;
 }
 
-// the face under the run's options (11.7.0): the sums from the face's conveyance ladder when the
+// the face under the run's options (12.1.0): the sums from the face's conveyance ladder when the
 // run has them (nit_tables.conv_ladders / conv_lookup; after Segais's clean-room conveyance tables),
 // else nit_face over the sills, bit for bit. The ladder follows the r sills: [z0, span, Sh_0..L-1,
 // T_0..L-1], node k at z0 + span (k / (L - 1))^2; Sh and T = (sum d^(5/3))^(3/5) are interpolated
