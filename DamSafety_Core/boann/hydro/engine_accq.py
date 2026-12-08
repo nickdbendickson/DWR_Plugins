@@ -54,6 +54,9 @@ BATCH_STEPS = e9.BATCH_STEPS
 
 def refuse(d):
     """Stop on what the quadtree does not run yet, rather than run the deck without it."""
+    if getattr(d, "structures", None) is not None:
+        raise EngineError("the .par file has a structurefile, which Boann's quadtree ACC does "
+                          "not run yet. Use the uniform engine for weirs, gates and pumps.")
     if getattr(d, "losses", None) is not None:
         raise EngineError("the .par file asks for rainfall losses, which Boann's quadtree ACC "
                           "does not run yet. Use the ACC engine (--solver acc) for losses.")

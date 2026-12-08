@@ -649,6 +649,45 @@ breakline_width 6               # m: the transect across the line searched for t
   half a metre too low.
 - TOML: `[sources] breaklines` and `breakline_dem`; `breakline_width` goes in `[solver]`.
 
+## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 13.6.0)
+
+One GeoJSON file, one feature per structure, the `type` property saying what it is. Weir, road and
+gate lines are snapped to cell edges like breaklines and their law sets the flow on those faces;
+a pump is a culvert link that runs on a level switch. Written clean-room from Henderson (1966,
+ch. 6), Chow (1959), Villemonte (1947) and FHWA HDS-5.
+
+```
+structurefile works.geojson
+```
+
+| type | properties | law per metre of width |
+|---|---|---|
+| `weir` | `crest_z` (or line z, or `breaklinedem`), `c` (1.705), `n` (1.5) | q = C H^1.5 (1 - (Hd/H)^n)^0.385, linear to 0 past Hd/H 0.95 |
+| `road` | as weir, `c` 1.656 (HDS-5 Cr in SI), `culvert` (name in the culvert file) | the weir law; reported with its culvert as one crossing |
+| `gate` | `sill` (or the face bed), `opening` (m, or [[hours, m], ...]), `cc` / `cs` (0.61), `width` | the sill weir while H <= a; above it the smaller of the weir and the gate: free Cc a sqrt(2gH)/sqrt(1+Cc a/H), submerged Cs a sqrt(2g(H-Hd)), blended over 5 % of a |
+| `pump` | line from intake to outlet; `on`, `off`, `curve` [[lift m, Q m3/s], ...] or `q`, `radius` | Q from the curve at the static lift while running |
+
+- **Head.** H is on the upstream energy level (level + approach velocity head, at most half the
+  depth), as for bridges; Hd is the downstream level, each over the crest or sill.
+- **ACC, NIT.** The solver's face discharge stands unless it exceeds the law, then it is the law
+  (a cap). NIT sums the law over each coarse face's sub-edges, each on the higher of the
+  structure's crest and its own sill.
+- **FV1.** The face mass flux is the law (HLLC on a step passes too little to reach a cap), from
+  the levels one cell further out, at most critical flow of the giving cell; the momentum flux is
+  the law's jet, each side keeping its own pressure.
+- **Share.** A line drawn at an angle runs along more cell edges than its own length; each face's
+  law is scaled by (line length) / (staircase length), and a gate by `width` / staircase length.
+- **Output.** `<resroot>.structure`: each structure's signed Q at every mass row, and for a road
+  that names a culvert, a `<name>_crossing_Q` column (culvert + overtopping); run stats
+  `structures`. Pumps are in `<resroot>.culvert` with `pump: true`.
+- **Checks** on 2 m channels: weir free and drowned (q 0.5-2 m2/s) ACC and NIT within 1 % of the
+  law, FV1 within 1.5 %; submerged gates within 0.5 %; closed gate passes nothing; pump stops at
+  its off level, mass exact. A road + culvert crossing reports the culvert and overtopping flow
+  summing to the inflow. NIT on a bare 2 m drop surges with or without a gate (a NIT property).
+- **Other engines.** FV2, DG2, sub-grid FV, `fvq` and `accq` stop with a message on a structure
+  deck. Decks without a structure file run bit for bit as before.
+- **Tests:** tests/test_boann_structure.py. TOML: `[sources] structures`.
+
 ## NIT, the sub-grid local-inertial scheme (`--solver nit`, Boann 8.6.0)
 
 The local-inertial scheme run on **coarse cells that keep the DEM's detail**, after Nithila Devi

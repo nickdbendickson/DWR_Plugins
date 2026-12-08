@@ -56,11 +56,13 @@ from . import bc9
 from . import culvert as cv
 from . import losses
 from . import bridge as br
+from . import structure as stc
+from . import breakline as bl_mod
 from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "3.3.0"   # 3.3.0 (Boann 13.3.0): run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 3.2.0 (Boann 13.2.0): nitfloor; 3.1.0 (Boann 13.1.0): opt-in conveyance ladders (nitconvtable); 3.0.0 (Boann 13.0.0): friction on the new discharge, clamp after the rain; 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
+VERSION = "3.4.0"   # 3.4.0 (Boann 13.6.0): face structures (weirs, roads, gates on coarse faces; pumps; structure.py); 3.3.0 (Boann 13.3.0): run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 3.2.0 (Boann 13.2.0): nitfloor; 3.1.0 (Boann 13.1.0): opt-in conveyance ladders (nitconvtable); 3.0.0 (Boann 13.0.0): friction on the new discharge, clamp after the rain; 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
 DEFAULT_R = 4
 MAX_R = 16
 DEFAULT_CONV_LEVELS = 32   # "nitconvtable" with no number
@@ -270,6 +272,8 @@ class Deck:
         self.culvert_path = path("culvertfile")
         # bridges (bridge.py): rules on the coarse faces under a bridge deck, placed by Model
         self.bridge_path = path("bridgefile")
+        # weirs, roads, gates and pumps (structure.py): placed on the coarse grid by Model
+        self.structure_path = path("structurefile")
 
 
 class Model:
@@ -394,6 +398,29 @@ class Model:
                 raise EngineError(str(e))
             except OSError as e:
                 raise EngineError("cannot read the culvert file: {}".format(e))
+        # weirs, roads, gates (coarse faces, crests read on the deck's own DEM) and pumps (on
+        # the culvert link, after the culverts)
+        self.structures = None
+        if d.structure_path:
+            cgrid = bc9.Grid(nxc, nyc, dxc, d.xll, ytop - nyc * dxc, ok)
+            fgrid = bc9.Grid(d.nxf, d.nyf, d.dxf, d.xll, d.yll, d.valid)
+            try:
+                self.structures = stc.load(d.structure_path, cgrid, t.zbed, d.par,
+                                           os.path.dirname(d.par_path),
+                                           fine_grid=(fgrid, d.z))
+                pumps, pnotes = stc.pump_links_coarse(self.structures, cgrid, t.zbed)
+                d.notes.extend(pnotes)
+                if pumps:
+                    _ps = cv.Settings.from_par(d.par)
+                    cells, kinds, _ci, pblock = cv.kernel_pack(
+                        self.culverts + pumps, cgrid, _ps, len(points))
+                    self.culverts = self.culverts + pumps
+                    cpts, cblock = (cells, kinds, _ci), pblock
+                stc.crossings(self.structures, [lk.c.name for lk in self.culverts])
+            except (stc.StructureError, bl_mod.BreaklineError, cv.CulvertError) as e:
+                raise EngineError(str(e))
+            except OSError as e:
+                raise EngineError("cannot read the structure file: {}".format(e))
         n_cp = len(cpts[0])
         # bridges: rules on the coarse faces the deck line crosses (road crest and opening read
         # on the deck's own DEM); their block goes after the culverts' in ser_v
@@ -411,12 +438,26 @@ class Model:
                 raise EngineError("cannot read the bridge file: {}".format(e))
             if self.bridges:
                 bblock, bbits = br.kernel_pack(self.bridges, self.bridge_settings)
+        # weir / road / gate faces: their block after the bridges' in ser_v; a gate's opening is
+        # one more series (a height, never scaled as the point inflows are)
+        sblock, sbits = np.zeros(0), []
+        if self.structures is not None and self.structures.faces:
+            d.series = list(d.series)
+
+            def series_index(op):
+                ts, vs = ((list(op.ts), list(op.vs)) if hasattr(op, "ts")
+                          else ([0.0], [float(op)]))
+                d.series.append((ts, vs))
+                return len(d.series) - 1
+            sblock, sbits = stc.crest_pack({}, self.structures, nxc, series_index)
+            sbits = [(c, 32 if bit == bl_mod.OK_CX else 64) for c, bit in sbits]
         # kernel buffers
         n_values = sum(len(s[0]) for s in d.series)
         real = self.real = nb.real_dtype(bk)
         self.loss = d.losses is not None and d.rain_index is not None
         a = self.a = bk.allocate(nb.layout(nyc, nxc, r, len(points) + n_cp, len(d.series),
-                                           n_values + cblock.size + bblock.size, real=real,
+                                           n_values + cblock.size + bblock.size + sblock.size,
+                                           real=real,
                                            loss=self.loss, nlev=d.conv_levels))
         a["s"][:] = t.s.reshape(-1)
         if d.conv_levels:          # each face: its r sills, then its ladder (kernels_nit.metal)
@@ -475,6 +516,14 @@ class Model:
             for c, bit in bbits:                       # on the cell west / north of the face
                 okb[c] |= np.uint8(bit)
             p.n_bface, p.bbase = bblock.size // br.BLOCK, b0
+        if sblock.size:
+            s0 = n_values + cblock.size + bblock.size
+            a["ser_v"][s0:s0 + sblock.size] = sblock
+            okb = a["ok"]
+            for c, bit in sbits:                       # on the cell west / north of the face
+                okb[c] |= np.uint8(bit)
+            p.n_sface = len(self.structures.faces)
+            p.sbase = s0
         p.nx, p.ny, p.r, p.m = nxc, nyc, r, r * r
         p.nlev, p.sw = d.conv_levels, nb.face_words(r, d.conv_levels)
         p.n_p, p.n_series = len(points) + n_cp, len(d.series)
@@ -736,10 +785,18 @@ def _run(d, bk, progress, cancel, say):
           "vmax": 0.0}
     last = {"t": 0.0, "vin": 0.0, "vout": 0.0, "vrain": 0.0, "err": 0.0}
     culvert_rows = []
+    struct_rows = []
+    struct_on = m.structures is not None and bool(m.structures.rows)
 
     def write_mass(tt):
         if m.culverts:
             culvert_rows.append([tt] + [v for c in m.culvert_state() for v in c[:3]])
+        if struct_on:
+            aa = m.a
+            struct_rows.append([tt, stc.face_flows(
+                m.structures, np.asarray(aa["qx"], np.float64).reshape(nyc, nxc + 1),
+                np.asarray(aa["qy"], np.float64).reshape(nyc + 1, nxc), dxc),
+                [c[0] for c in m.culvert_state()] if m.culverts else []])
         vol = m.volume()
         err = vol - (vol0 + tot["vin"] - tot["vout"] - tot.get("runon", 0.0) + tot.get("ret", 0.0))
         span = max(tt - last["t"], 1e-9)
@@ -979,6 +1036,11 @@ def _run(d, bk, progress, cancel, say):
         stats["culverts"] = cv.summary(m.culverts, m.culvert_state(), say)
     if m.bridges:
         stats["bridges"] = br.summary(m.bridges, m.bridge_settings, say)
+    if struct_on:
+        stc.write_series(root, m.structures, struct_rows, [lk.c.name for lk in m.culverts])
+        peaks = [max([abs(r[1][k]) for r in struct_rows] or [0.0])
+                 for k in range(len(m.structures.rows))]
+        stats["structures"] = stc.summary(m.structures, peaks, say)
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     if trk is not None:
         stats.update(trk.finish(root))

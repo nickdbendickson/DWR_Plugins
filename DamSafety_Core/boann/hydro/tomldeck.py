@@ -31,6 +31,7 @@ writes that .par so it can be read or kept.
     bridges = "run.bridge"       # bridgefile (ACC, NIT, FV1; bridge_rules goes in [solver])
     breaklines = "fills.geojson" # breaklinefile: crest elevations on cell edges (ACC, FV1)
     breakline_dem = "lidar1m.asc"  # breaklinedem: where crests come from when the lines carry no z
+    structures = "works.geojson" # structurefile: weirs, roads, gates, pumps (ACC, NIT, FV1)
     physicalinflow = true
 
     [output]
@@ -110,6 +111,7 @@ PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfil
          ("sources", "breach"): "breachfile", ("sources", "gauges"): "gaugefile",
          ("sources", "culverts"): "culvertfile", ("sources", "bridges"): "bridgefile",
          ("sources", "breaklines"): "breaklinefile", ("sources", "breakline_dem"): "breaklinedem",
+         ("sources", "structures"): "structurefile",
          ("output", "pointfile"): "pointfile", ("output", "flowlines"): "flowlines",
          ("output", "restartfile"): "restartfile", ("losses", "cn_file"): "cnfile",
          ("losses", "ks_file"): "ga_ksfile", ("losses", "psi_file"): "ga_psifile",
