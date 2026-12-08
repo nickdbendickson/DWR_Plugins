@@ -77,9 +77,10 @@ def test_feet_messages_name_the_right_fix_for_each_axis():
         assert m.index("are in metres, only change the declaration") < m.index("0.3048"), m
         assert "convert them once" in m and "do not count one as their conversion" in m, m
         assert "already in metres" not in m and "as a coordinate-system stop advised" not in m, m
-        # an EPSG code alone tells `boann run` nothing of the heights (a compound code in feet
-        # passes its check), and a reprojection from it after multiplying converts them again
-        assert "reads none from an EPSG code alone" in m and "converts them again" in m, m
+        # `boann run` reads no heights from a system with no vertical part, or from an EPSG code
+        # newer than its lists, and a reprojection from a system in feet after multiplying
+        # converts them again
+        assert "nor from an EPSG code newer than its lists" in m and "converts them again" in m, m
         assert "0.3048006" in m and "--type=Float32" in m, m
         assert "-s_srs" not in m and "26914+5703" not in m, m
         assert "'z_units metres'" in m and '[domain] z_units = "metres"' in m, m
@@ -95,7 +96,7 @@ def test_feet_messages_name_the_right_fix_for_each_axis():
         assert "<the grid's .prj" not in m, m
         assert "EPSG:26914+5703" in m and "ellipsoidal" in m and "-novshift" in m, m
         assert "If the grid is in metres, only change the declaration" in m, m
-        assert "a compound code in feet passes it" in m, m
+        assert "compound codes), so a code newer than them passes it" in m, m
 
 
 def _toml_case(d, units):

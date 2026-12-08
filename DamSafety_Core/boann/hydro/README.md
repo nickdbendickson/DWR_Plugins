@@ -129,7 +129,9 @@ and with no vertical system `-t_srs EPSG:26914`; then multiply heights in feet b
 survey feet 0.3048006), keeping floating point (`-ot Float32`). The unit is read from the WKT (the `crs` key or the `.prj` beside the DEM;
 the EPSG code is the horizontal system's own, else a compound system's own), or, for a bare EPSG
 code, from the EPSG registry's lists of projected codes that are not in metres, of geographic
-codes and of Mercator and Plate Carree codes (`crs_units.py`). A case with no `crs` and no `.prj` cannot be judged and runs with the "no
+codes, of Mercator and Plate Carree codes and (Boann 13.4.0) of compound codes whose horizontal
+part those lists stop, with their heights' unit and vertical datum (`crs_units.py`; such as
+EPSG:8707, ND North ft + NAVD88 ft, and EPSG:5498, NAD83 + NAVD88). A case with no `crs` and no `.prj` cannot be judged and runs with the "no
 coordinate system" warning; a height in feet under a `.prj` that says nothing of heights is not
 detected either, so check the DEM's vertical unit yourself.
 
@@ -151,8 +153,8 @@ gdalwarp only relabels the grid). The key is changed after, to the system gdalwa
 system's, in metres, as rescaled), as `boann run` reads it before any `.prj`. Past that check, the
 declaration's message says to change only the declaration when the heights or the grid are in
 metres, and to convert them once otherwise; it never counts a reprojection from a vertical system
-in metres as their conversion, and says that an EPSG code alone tells `boann run` nothing of the
-heights (a compound code in feet, such as EPSG:8707, passes its check). A deck that
+in metres as their conversion, and says that `boann run` reads no heights from a system with no
+vertical part, or from an EPSG code newer than its lists. A deck that
 says its heights are in feet is stopped even when its coordinate system says nothing of heights,
 or there is none, which the check above cannot see. The declaration covers breaklines too
 (below).

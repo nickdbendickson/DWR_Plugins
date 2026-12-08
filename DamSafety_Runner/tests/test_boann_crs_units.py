@@ -23,10 +23,14 @@ or in degrees used to run and give a wrong flood whose GeoTIFFs said metres.
   feet kept on NAVD88 / NGVD29) or they are to be multiplied once (a vertical system in metres,
   none, -novshift, a local or ArcInfo system), and a crs key's system is named for gdalwarp
   (a code with no vertical datum gets a target with none) and the key changed after.
+- boann_crs_compound_epsg_codes (13.4.0): a compound EPSG code is judged by its parts
+  (crs_units.COMPOUND: EPSG:8707, ND North ft + NAVD88 ft, stops on its horizontal part; one in
+  metres runs), and the table agrees with GDAL's registry where GDAL has the code.
 - boann_crs_stop_routes_convert_declared_feet_heights_once (13.4.0, GDAL 3.8 or later):
   following the stops for a deck in feet on EPSG:4269+5703, EPSG:2265+5703 and
-  EPSG:26914+6360, and with a crs key naming an ArcInfo .prj in State Plane feet, ends with the
-  grid where it belongs and the heights in metres, converted once."""
+  EPSG:26914+6360, with a crs key naming an ArcInfo .prj in State Plane feet, and with a crs key
+  of EPSG:8707 (running the gdalwarp command the stop gives), ends with the grid where it
+  belongs and the heights in metres, converted once."""
 import os
 import shutil
 import tempfile
@@ -250,6 +254,9 @@ def boann_run_stops_on_feet_or_degrees():
                "EPSG:2265")
         _stops(valley_deck(os.path.join(tmp, "deg"), sim_s=600.0, extra=["crs 4326"]),
                "EPSG:4326", "degrees")
+        # a compound code (13.4.0): ND North ft + NAVD88 ft ran before, read as metres
+        _stops(valley_deck(os.path.join(tmp, "cmp"), sim_s=600.0, extra=["crs EPSG:8707"]),
+               "EPSG:8707, whose horizontal part is EPSG:2265", "does not measure in metres")
         p = valley_deck(os.path.join(tmp, "prj"), sim_s=600.0)
         with open(os.path.join(tmp, "prj", "run.dem.prj"), "w") as f:
             f.write(ND_FT)
@@ -417,6 +424,87 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
 
 
 @test
+def boann_crs_compound_epsg_codes():
+    """Boann 13.4.0: 12.5.0's lists hold projected, geographic, Mercator and Plate Carree codes,
+    so a crs key with a compound code (EPSG:8707, ND North ft + NAVD88 ft; EPSG:5498, NAD83 +
+    NAVD88) passed and ran in feet or degrees. COMPOUND lists the registry's compound codes whose
+    horizontal part the lists stop, with their heights' unit and vertical datum."""
+    assert len(cu.COMPOUND) == 245
+    for code, (h, (name, factor), datum) in cu.COMPOUND.items():
+        assert cu.unit_problem(cu._Code(h)), (code, h)          # every horizontal part stops
+        assert name in ("metre", "foot", "US survey foot") and datum in ("", "NAVD88", "NGVD29")
+    for code, says, height, datum in (
+            (8707, "(EPSG:8707, whose horizontal part is EPSG:2265) does not measure in metres",
+             ("foot", 0.3048), "NAVD88"),
+            (5498, "(EPSG:5498, whose horizontal part is EPSG:4269) is in degrees", ("metre", 1.0),
+             "NAVD88"),
+            (7406, "(EPSG:7406, whose horizontal part is EPSG:4267) is in degrees",
+             ("US survey foot", 0.3048006096012192), "NGVD29"),
+            (6871, "(EPSG:6871, whose horizontal part is EPSG:3857) is a Mercator projection",
+             ("metre", 1.0), "")):
+        c = o.Crs(epsg=code, source="crs key")
+        assert says in cu.unit_problem(c), (code, cu.unit_problem(c))
+        assert cu.height_unit(c) == height and cu._datum(c) == datum, code
+    # a compound code in metres (KKJ / Finland Uniform Coordinate System + N60 height) runs
+    assert cu.unit_problem(o.Crs(epsg=3901)) == "" and cu.height_unit(o.Crs(epsg=3901)) is None
+    # metres across and heights in feet: none in the registry yet, so a made-up code
+    cu.COMPOUND[99999] = (26914, ("US survey foot", 0.3048006096012192), "NAVD88")
+    try:
+        p = cu.unit_problem(o.Crs(epsg=99999))
+        assert p.startswith("the vertical part of the coordinate system (EPSG:99999) measures "
+                            "heights in US survey foot"), p
+    finally:
+        del cu.COMPOUND[99999]
+    # the key keeps the compound's datum: no 2D target, and the reprojection converts the heights
+    c = o.Crs(epsg=8707, source="crs key")
+    m = cu.stop_message(cu.unit_problem(c), "crs key", crs=c, key=True, declared=("z", "xy"))
+    assert "gdalwarp -s_srs EPSG:8707 -t_srs EPSG:26914+5703" in m, m
+    assert "This code has no vertical datum" not in m and "multiply them once" not in m, m
+    assert ("heights in a unit of 0.3048 m (foot) too: the reprojection above, keeping NAVD88 in "
+            "metres, converts them, so do not multiply them as well") in m, m
+    assert "is not in metres either" in m and "set the key to the system gdalwarp wrote" in m, m
+    # against GDAL's registry, for each code it has (PROJ before 9.8 has fewer); checked with
+    # GDAL 3.8 (PROJ 9.4, EPSG v11.004)
+    try:
+        from osgeo import gdal, osr
+    except ImportError:
+        return
+    if int(gdal.VersionInfo()) < 3080000:
+        return
+
+    def kind(problem):
+        return [k for k in ("degrees", "does not measure in metres", "Mercator", "Plate Carree")
+                if k in problem]
+
+    checked = 0
+    was = gdal.GetConfigOption("OSR_USE_NON_DEPRECATED")
+    gdal.SetConfigOption("OSR_USE_NON_DEPRECATED", "NO")    # the code itself, not its successor
+    gdal.PushErrorHandler("CPLQuietErrorHandler")             # codes GDAL's registry lacks
+    try:
+        found = []
+        for code in sorted(cu.COMPOUND):
+            s = osr.SpatialReference()
+            try:
+                if s.ImportFromEPSG(code) == 0:
+                    found.append((code, s))
+            except RuntimeError:
+                pass
+    finally:
+        gdal.PopErrorHandler()
+        gdal.SetConfigOption("OSR_USE_NON_DEPRECATED", was)
+    for code, s in found:
+        h, (name, factor), datum = cu.COMPOUND[code]
+        assert s.IsCompound(), code
+        # an older registry can define the horizontal part with another code of the same kind
+        # (EPSG:5942 on ETRS89, 4258, before EPSG v12 gave it 10875)
+        hk = int(s.GetAuthorityCode("COMPD_CS|PROJCS") or s.GetAuthorityCode("COMPD_CS|GEOGCS"))
+        assert kind(cu.unit_problem(cu._Code(hk))) == kind(cu.unit_problem(cu._Code(h))), code
+        assert abs(s.GetTargetLinearUnits("COMPD_CS|VERT_CS") - factor) < 1e-9, code
+        checked += 1
+    assert checked > 200, checked
+
+
+@test
 def boann_crs_stop_routes_convert_declared_feet_heights_once():
     """Boann 13.4.0 review, with GDAL: a deck declaring feet whose heights are in feet, on a .prj
     in degrees or feet across with heights in metres (EPSG:4269+5703, 2265+5703), or in metres
@@ -565,5 +653,48 @@ def boann_crs_stop_routes_convert_declared_feet_heights_once():
         assert ok.sum() > 100, ("the grid is not where the truth is", gt, ok.sum())
         ratio = float(np.median(a[ok] / t[ok]))
         assert abs(ratio - 1.0) < 0.002, ("arcinfo key", ratio, first)
+        # a crs key of EPSG:8707 (ND North ft + NAVD88 ft), no .prj: the gdalwarp command the stop
+        # gives is run as it is written
+        import re
+        d = os.path.join(tmp, "compound_key")
+        par = valley_deck(d, sim_s=600.0, extra=["z_units feet", "xy_units feet", "crs EPSG:8707"],
+                          hole=False, pond=False, nfile=False, gauge=False, free="")
+        dem = os.path.join(d, "run.dem.asc")
+        truth = os.path.join(d, "truth.asc")
+        shutil.copy(dem, truth)
+        src = gdal.Warp("", truth, format="MEM", srcSRS="EPSG:26914", dstSRS="EPSG:2265",
+                        xRes=60.0, yRes=60.0, dstNodata=-9999, outputType=gdal.GDT_Float32)
+        b = src.GetRasterBand(1)
+        a = b.ReadAsArray()
+        b.WriteArray(np.where(a == -9999, a, a / 0.3048).astype(np.float32))
+        gdal.Translate(dem, src, **opts())
+        src = None
+        if os.path.exists(os.path.join(d, "run.dem.prj")):
+            os.remove(os.path.join(d, "run.dem.prj"))
+        first = stop(par)
+        cmd = re.search(r"gdalwarp -s_srs (\S+) -t_srs (\S+) -ot Float32 -tr 10 10", first)
+        assert cmd and cmd.groups() == ("EPSG:8707", "EPSG:26914+5703"), first
+        assert "do not multiply them as well" in first and "multiply them once" not in first
+        out = os.path.join(d, "w.asc")
+        gdal.Warp(out, dem, srcSRS=cmd.group(1), dstSRS=cmd.group(2), xRes=10, yRes=10,
+                  dstNodata=-9999, **opts())
+        shutil.copy(out, dem)
+        shutil.copy(os.path.join(d, "w.prj"), os.path.join(d, "run.dem.prj"))
+        setpar(par, "crs", "EPSG:26914")               # the system gdalwarp wrote
+        assert stop(par).startswith("the deck's "), "the declaration is left"
+        setpar(par, "z_units", "metres")
+        setpar(par, "xy_units", "metres")
+        c = o.case_crs(deckio.read_par(par), d)
+        assert cu.unit_problem(c) == "" and c.epsg == 26914, c.as_dict()
+        assert deckio.resolve_units(deckio.read_par(par)) == ("metres (declared)",) * 2
+        a, gt, nx, ny = read(dem)
+        t = gdal.Warp("", truth, format="MEM", srcSRS="EPSG:26914", dstSRS="EPSG:26914",
+                      outputBounds=(gt[0], gt[3] + ny * gt[5], gt[0] + nx * gt[1], gt[3]),
+                      width=nx, height=ny, resampleAlg="bilinear",
+                      dstNodata=-9999).ReadAsArray().astype(float)
+        ok = (a != -9999) & (t != -9999) & (t > 0)
+        assert ok.sum() > 100, ("the grid is not where the truth is", gt, ok.sum())
+        ratio = float(np.median(a[ok] / t[ok]))
+        assert abs(ratio - 1.0) < 0.002, ("EPSG:8707 key", ratio, first)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -9,6 +9,8 @@ Standard library only. NOT_METRE is the list of projected EPSG codes whose axes 
 metre (US survey foot, foot, yards, chains, links, the kilometre), read
 from the EPSG registry (PROJ 9.8.1, EPSG v12.029) - codes are facts, no text of the registry is
 kept. A code newer than the list passes; give such a system as a .prj and its WKT is read.
+COMPOUND (Boann 13.4.0) lists the registry's compound codes whose horizontal part these lists
+stop, with their heights' unit and vertical datum.
 """
 import re
 
@@ -132,6 +134,54 @@ _NOT_GROUND_CODES = dict(
                                54004, 53004)]
     + [(c, "Plate Carree") for c in (4087, 4088, 3786, 32662, 32663, 54001, 54002, 53001, 53002)
        + tuple(c for c in range(102421, 102438) if c != 102429)])
+# Compound EPSG codes (a horizontal and a vertical system) whose horizontal part the lists above
+# stop, from the same registry (Boann 13.4.0; none there has its horizontal part in metres and its
+# heights in feet): code:horizontal code:height unit (m metre, f foot, u US survey foot) and
+# vertical datum (N NAVD88, G NGVD29, - another). A compound code in metres passes, as does one
+# newer than the list.
+_COMPOUND_TEXT = """
+5498:4269:mN 5499:4152:mN 5500:4759:mN 5628:4619:m- 5942:10875:m- 6144:10875:m- 6349:6318:mN
+6649:4617:m- 6696:4612:m- 6697:6668:m- 6700:4301:m- 6871:3857:m- 6893:3395:m- 6917:4757:m-
+7400:4807:m- 7404:4124:m- 7406:4267:uG 7407:32037:uG 7408:4289:m- 7409:4258:m- 7410:4134:m-
+7414:4301:m- 7423:4258:m- 8349:4747:m- 8350:4747:m- 8360:4258:m- 8700:2222:fN 8701:2223:fN
+8702:2224:fN 8703:2251:fN 8704:2252:fN 8705:2253:fN 8706:2256:fN 8707:2265:fN 8708:2266:fN
+8709:2269:fN 8710:2270:fN 8711:2273:fN 8712:3433:uN 8713:3434:uN 8714:2225:uN 8715:2226:uN
+8716:2227:uN 8717:2228:uN 8718:2229:uN 8719:2230:uN 8720:2231:uN 8721:2232:uN 8722:2233:uN
+8723:2234:uN 8724:2235:uN 8725:2238:uN 8726:2236:uN 8727:2237:uN 8728:2239:uN 8729:2240:uN
+8730:2241:uN 8731:2242:uN 8732:2243:uN 8733:3435:uN 8734:3436:uN 8735:2965:uN 8736:2966:uN
+8737:3417:uN 8738:3418:uN 8739:3419:uN 8740:3420:uN 8741:2246:uN 8742:2247:uN 8743:3451:uN
+8744:3452:uN 8745:26847:uN 8746:26848:uN 8747:2248:uN 8748:2249:uN 8749:2250:uN 8750:26849:uN
+8751:26850:uN 8752:26851:uN 8753:2254:uN 8754:2255:uN 8755:26852:uN 8756:3421:uN 8757:3422:uN
+8758:3423:uN 8759:3437:uN 8760:3424:uN 8761:2257:uN 8762:2258:uN 8763:2259:uN 8764:2260:uN
+8765:2261:uN 8766:2262:uN 8767:2263:uN 8768:2264:uN 8769:3734:uN 8770:3735:uN 8771:2267:uN
+8772:2268:uN 8773:2271:uN 8774:2272:uN 8775:3438:uN 8776:4457:uN 8777:3455:uN 8778:2274:uN
+8779:2275:uN 8780:2276:uN 8781:2277:uN 8782:2278:uN 8783:2279:uN 8784:3560:uN 8785:3566:uN
+8786:3567:uN 8787:5646:uN 8788:2283:uN 8789:2284:uN 8790:2285:uN 8791:2286:uN 8792:26853:uN
+8793:26854:uN 8794:2287:uN 8795:2288:uN 8796:2289:uN 8797:3736:uN 8798:3737:uN 8799:3738:uN
+8800:3739:uN 9286:4258:m- 9289:4258:m- 9290:4258:m- 9422:4258:m- 9423:4258:m- 9424:4258:m-
+9425:4258:m- 9426:4258:m- 9427:4258:m- 9428:4258:m- 9429:4258:m- 9430:4258:m- 9449:4258:m-
+9450:4258:m- 9452:4258:m- 9462:7844:m- 9463:7844:m- 9464:4283:m- 9500:4258:m- 9501:4312:m-
+9502:6135:f- 9503:6135:f- 9504:6135:f- 9505:4258:m- 9506:4258:m- 9507:4258:m- 9508:4258:m-
+9509:4258:m- 9510:4081:m- 9511:4081:m- 9512:4081:m- 9513:4081:m- 9514:4081:m- 9515:4081:m-
+9516:4081:m- 9517:7886:m- 9518:4326:m- 9519:5593:m- 9520:9333:m- 9521:5340:m- 9522:6318:m-
+9523:6318:m- 9524:6325:m- 9525:6325:m- 9526:6322:m- 9527:4167:m- 9528:4167:m- 9529:9470:m-
+9530:4624:m- 9531:5489:m- 9532:5489:m- 9533:5489:m- 9534:5489:m- 9535:5489:m- 9536:5489:m-
+9537:5489:m- 9538:9777:m- 9539:9777:m- 9540:4749:m- 9541:4463:m- 9542:4558:m- 9543:8998:m-
+9544:8252:m- 9656:9702:m- 9657:9702:m- 9705:4326:m- 9707:4326:m- 9723:4258:m- 9724:4258:m-
+9725:4258:m- 9785:9782:m- 9883:10875:m- 9907:4258:m- 9924:4258:m- 9948:4659:m- 9949:5324:m-
+9950:8086:m- 10156:4258:m- 10157:4258:m- 10245:4765:m- 10293:10284:m- 10318:10312:m-
+10355:4258:m- 10356:4258:m- 10357:4258:m- 10365:4737:m- 10486:4258:m- 10487:4258:m-
+10488:4258:m- 10507:9782:m- 10545:4258:m- 10553:4258:m- 10554:4258:m- 10555:4258:m-
+10556:4258:m- 10643:10636:m- 10644:10639:m- 10651:4747:m- 10652:4747:m- 10659:9067:m-
+10679:4258:m- 10686:4765:m- 10691:10690:m- 10692:10690:m- 10741:10736:m- 10742:10739:m-
+10765:10762:m- 10826:4661:m- 10839:10305:m- 10865:6311:m- 10904:10898:m- 10920:10910:m-
+11000:10875:m- 11158:10671:m- 20001:10875:m- 20037:8246:m- 20038:8240:m- 20043:9470:m-
+"""
+_HEIGHT_UNITS = {"m": ("metre", 1.0), "f": ("foot", 0.3048),
+                 "u": ("US survey foot", 0.3048006096012192)}
+_DATUM_TAGS = {"N": "NAVD88", "G": "NGVD29", "-": ""}
+COMPOUND = dict((int(c), (int(h), _HEIGHT_UNITS[v[0]], _DATUM_TAGS[v[1]]))
+                for c, h, v in (e.split(":") for e in _COMPOUND_TEXT.split()))
 # the old ArcInfo .prj written beside ASCII grids: keyword lines, no WKT. A number for Units or
 # Zunits is units per metre (3.2808 is the foot), as GDAL reads it.
 _ARC_PROJECTION_RE = re.compile(r"^\s*Projection\s+(\S+)", re.I | re.M)
@@ -331,6 +381,26 @@ def arcinfo_heights(text):
     return (z.group(1), f) if f is not None and abs(f - 1.0) > 1e-4 else None
 
 
+class _Code(object):
+    """An EPSG code alone, as unit_problem reads an outputs.Crs."""
+    wkt = None
+
+    def __init__(self, code):
+        self.epsg = code
+
+    def __bool__(self):
+        return True
+
+    __nonzero__ = __bool__
+
+    @property
+    def geographic(self):
+        return epsg_geographic(self.epsg)
+
+    def label(self):
+        return "EPSG:{}".format(self.epsg)
+
+
 def unit_problem(crs):
     """'' when the Crs is in metres (or is empty / cannot be judged), else one sentence that
     says what it is in. `crs` is an outputs.Crs (epsg, wkt, geographic, label())."""
@@ -344,6 +414,16 @@ def unit_problem(crs):
         if z:
             return ("the ArcInfo .prj gives the heights in a unit of {:.6g} m (Zunits {})"
                     .format(z[1], z[0]))
+        return ""
+    if not crs.wkt and crs.epsg in COMPOUND:        # judged by its parts
+        h, (name, factor), _datum = COMPOUND[crs.epsg]
+        p = unit_problem(_Code(h))
+        if p:
+            return p.replace("(EPSG:{})".format(h), "(EPSG:{}, whose horizontal part is EPSG:{})"
+                             .format(crs.epsg, h), 1)
+        if abs(factor - 1.0) > 1e-4:
+            return ("the vertical part of the coordinate system (EPSG:{}) measures heights in {} "
+                    "({:.10g} m)".format(crs.epsg, name, factor))
         return ""
     if crs.geographic:
         return ("the coordinate system ({}) is in degrees of longitude and latitude"
@@ -379,18 +459,18 @@ def unit_problem(crs):
 
 
 def height_unit(crs):
-    """(name, metres per unit) of the heights as a Crs gives them, from its vertical part or an
-    ArcInfo .prj's Zunits, or None when it gives none Boann reads (no vertical part, Zunits NO,
-    an EPSG code alone). Boann 13.4.0."""
+    """(name, metres per unit) of the heights as a Crs gives them, from its vertical part, an
+    ArcInfo .prj's Zunits or a compound EPSG code of COMPOUND, or None when it gives none Boann
+    reads (no vertical part, Zunits NO, any other EPSG code alone). Boann 13.4.0."""
     w = crs.wkt if crs else None
     if not w:
-        return None
+        return COMPOUND[crs.epsg][1] if crs and crs.epsg in COMPOUND else None
     if is_arcinfo(w):
         z = _ARC_ZUNITS_RE.search(w)
         f = _arc_factor(z.group(1)) if z else None
         if f is None:
             return None
-        return "a unit of {:.6g} m (Zunits {})".format(f, z.group(1)), f
+        return "Zunits {}".format(z.group(1)), f
     return wkt_vertical_unit(w)
 
 
@@ -400,8 +480,19 @@ def _code(code):
     return ("ESRI:{}" if 37000 <= int(code) < 900000 else "EPSG:{}").format(code)
 
 
+def _datum(crs):
+    """'NAVD88', 'NGVD29' or '' for the Crs's vertical system (vertical_datum, or COMPOUND)."""
+    if crs is None:
+        return ""
+    if crs.wkt:
+        return vertical_datum(crs.wkt)
+    return COMPOUND[crs.epsg][2] if crs.epsg in COMPOUND else ""
+
+
 def _key_source(crs, source):
     """What to name with gdalwarp -s_srs for a system the deck's crs key gives."""
+    if crs is not None and crs.epsg and not crs.wkt:
+        return _code(crs.epsg)
     if source and source != "crs key":
         return source                                   # the file the crs key names
     return "<the crs key's WKT, saved to a file>"
@@ -417,10 +508,10 @@ def _deck_notes(problem, route, crs, declared):
                 "point")
         if h is not None and abs(h[1] - 1.0) > 1e-4:
             say = ("The deck also declares z_units feet, and the coordinate system gives the "
-                   "heights in {} too: ".format(h[0] or "a unit that is not the metre"))
-            if route == "general" and vertical_datum(crs.wkt):
+                   "heights in a unit of {:.6g} m ({}) too: ".format(h[1], h[0] or "unnamed"))
+            if route == "general" and _datum(crs):
                 say += ("the reprojection above, keeping {} in metres, converts them, so do "
-                        "not multiply them as well.".format(vertical_datum(crs.wkt)))
+                        "not multiply them as well.".format(_datum(crs)))
             elif route == "general":
                 say += ("the reprojection above, with -novshift, does not convert them, so "
                         "{}, as above.".format(once))
@@ -495,10 +586,11 @@ def stop_message(problem, source=None, crs=None, key=False, declared=()):
                 "Zunits to METERS or remove the .prj's Zunits line. ".format(multiply))
     else:
         route = "general"
-        if key and crs is not None and crs.epsg and not crs.wkt:
+        if key and crs is not None and crs.epsg and not crs.wkt and crs.epsg not in COMPOUND:
             # a code that stops has no vertical datum to keep (a projected system of the
-            # registry's lists, or a geographic one): a compound target would make GDAL shift
-            # the heights, from the ellipsoid
+            # registry's lists, or a geographic one): with a geoid model installed, a compound
+            # target would make GDAL shift the heights from the ellipsoid. A compound code keeps
+            # its datum, below
             name = None
             body = ("Reproject the DEM to a metre system first, naming the crs key's system "
                     "with -s_srs (gdalwarp does not read the deck). This code has no vertical "
