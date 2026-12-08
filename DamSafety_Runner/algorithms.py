@@ -684,8 +684,10 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                       minimum=0.05, advanced=True)
             self._bool("VTG_ERODIBLE", "Von Thun & Gillette: erodible embankment (else "
                        "resistant)", True, advanced=True)
-            self._bool("VTG_COHESIVE", "Von Thun & Gillette: cohesive soils (0.5H:1V sides, "
-                       "else 1H:1V; HEC TD-39)", False, advanced=True)      # 3.143.0
+            self._bool("VTG_COHESIVE", "Von Thun & Gillette: cohesive soils", False,
+                       advanced=True,
+                       help="Breach side slopes 0.5H:1V for cohesive embankments, else 1H:1V "
+                            "(HEC TD-39).")                                 # 3.143.0
             p = QgsProcessingParameterEnum(
                 "BREACH_WEIR_C", "Breach weir coefficient (3.143.0)",
                 [t for _k, t in BREACH_WEIR_C_CHOICES], defaultValue=0)
