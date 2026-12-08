@@ -476,9 +476,23 @@ DEM cells.
   upstream face's old discharge into each inner face's update, theta = 1 - (dt/dx) min(|q|/h,
   sqrt(g h)) held at or above T (Segais uses 0.7); `nitslopegate LO HI` weights the slope rule's
   drop by the two cells' mean-bed slope, 0 at or below LO and 1 at or above HI (Segais uses
-  0.002 0.005), so gentle faces fall back toward `subedge`. Off is bit-identical to 10.3.0. In
-  Segais the pair improved 8 of 9 Soukup / Absaraka CSI cells against FV1; whether Boann turns
-  them on by default waits on the Lake Delhi gate.
+  0.002 0.005), so gentle faces fall back toward `subedge`. Off is bit-identical to 10.3.0. They
+  stay off (2026-12-08 check against FV1): the gate alone is neutral at Lake Delhi (+0.56 vs
+  +0.57 ft) and on the Soukup ravine, but worse on the Absaraka valley at every cell size (CSI
+  30 m 0.747 -> 0.738, 60 m 0.684 -> 0.664, 90 m 0.683 -> 0.642, front earlier); theta 0.7 helps
+  against FV1 (Soukup 16 m 0.543 -> 0.569, Absaraka 30 m 0.747 -> 0.773) but misses the surveyed
+  Lake Delhi marks by much more (+1.46 ft vs +0.57 ft), and the marks are field data. A 0.05 m crest cutoff instead of
+  0.15 m raises CSI against FV1 a little (Soukup 16 m +0.004, Absaraka 30 / 60 / 90 m +0.005 /
+  +0.028 / +0.004) but moves the Lake Delhi marks 0.02 ft the wrong way, so the default stays.
+- **Known bias: thin sheet flow on sloping ground.** A coarse cell holds one flat level, so water
+  that FV1 spreads as a 3-15 cm sheet across sloping fields fills the cell's lowest sub-cells
+  (ditches, furrows) and runs down them. The flood edge is narrower and the front early: Soukup
+  ravine, 16 m cells on 4 m DEM, against FV1 4 m: 85 % of the wet area, CSI 0.54, about 10 min
+  early; most missed pixels are under 0.15 m deep in FV1, and FV1's peak surface varies by a median
+  0.11 m inside one 16 m cell. Smaller cells are the lever (8 m >> 16 m); a finer DEM under the
+  same cells is not (12-07 1 m test), and interpolating the coarse peak level between cell centres
+  gains only 0.02-0.03 CSI. On the flat Absaraka valley the bias goes the other way (30 m wets
+  1.17x FV1 10 m's area, 23 min early).
 - **Conveyance ladders** (off; Boann 11.7.0, after Segais's conveyance tables): `nitconvtable L`
   (bare `nitconvtable` = 32) gives every face an L-level depth ladder built once at the start
   (after the crests): node k at `z0 + span (k / (L - 1))^2` from the face's lowest sill, span = its
