@@ -375,7 +375,7 @@ def main(argv=None):
                   .format(e), file=sys.stderr)
             return 1
         return prep.main(rest[1:])
-    if rest and rest[0] == "losses":                # 11.1.0: its own parser (losses_prep.py)
+    if rest and rest[0] == "losses":                # 11.2.0: its own parser (losses_prep.py)
         from . import losses_prep
         return losses_prep.main(rest[1:])
     args = _parser().parse_args(rest)

@@ -29,6 +29,8 @@ writes that .par so it can be read or kept.
     gauges = "run.gauge"         # gaugefile
     culverts = "run.culvert"     # culvertfile (ACC, NIT, FV1; culvert_* tuning words go in [solver])
     bridges = "run.bridge"       # bridgefile (ACC, NIT, FV1; bridge_rules goes in [solver])
+    breaklines = "fills.geojson" # breaklinefile: crest elevations on cell edges (ACC, FV1)
+    breakline_dem = "lidar1m.asc"  # breaklinedem: where crests come from when the lines carry no z
     physicalinflow = true
 
     [output]
@@ -51,7 +53,7 @@ writes that .par so it can be read or kept.
     limitslopes = true           # any other key is a .par word: true writes the bare word,
     facerule = "slope"           # false leaves it out, a value writes "word value"
 
-    [losses]                     # rainfall losses (losses.py, Boann 11.1.0); off when absent
+    [losses]                     # rainfall losses (losses.py, Boann 11.2.0); off when absent
     method = "scs"               # losses: scs (curve number) or greenampt
     interval = 60.0              # lossint, s
     cn = 75                      # cn (one value) ...
@@ -81,6 +83,7 @@ PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfil
          ("sources", "bdy"): "bdyfile", ("sources", "rain"): "rainfall",
          ("sources", "breach"): "breachfile", ("sources", "gauges"): "gaugefile",
          ("sources", "culverts"): "culvertfile", ("sources", "bridges"): "bridgefile",
+         ("sources", "breaklines"): "breaklinefile", ("sources", "breakline_dem"): "breaklinedem",
          ("output", "pointfile"): "pointfile", ("output", "flowlines"): "flowlines",
          ("output", "restartfile"): "restartfile", ("losses", "cn_file"): "cnfile",
          ("losses", "ks_file"): "ga_ksfile", ("losses", "psi_file"): "ga_psifile",

@@ -1,4 +1,4 @@
-"""Boann 11.1.0 rainfall losses (losses.py): the SCS curve number and Green-Ampt methods on the
+"""Boann 11.2.0 rainfall losses (losses.py): the SCS curve number and Green-Ampt methods on the
 rain, per cell, on ACC, FV1 and NIT. Off unless the deck names a method.
 
 Checked on the CPU builds: the curve-number formula against NEH 630 Ch. 10's worked numbers, the

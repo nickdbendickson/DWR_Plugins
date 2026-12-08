@@ -1,4 +1,4 @@
-"""Rainfall losses for rain on the grid (Boann 11.1.0): the SCS curve number and Green-Ampt
+"""Rainfall losses for rain on the grid (Boann 11.2.0): the SCS curve number and Green-Ampt
 methods, applied to the rainfall before it reaches the grid (rainfall excess), per cell.
 
 Off unless the deck names a method, so a deck without the `losses` word runs exactly as before.
