@@ -1,6 +1,6 @@
 """Boann's command line: run a .par deck with any Boann solver, no QGIS needed.
 
-    boann run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu|opencl]
+    boann run DECK.par [--solver acc|fv|fv2|fvq|dg2|subfv|nit] [--backend auto|metal|cpu|opencl]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
                        [--outputs tif,csv,geojson,nc|all|none] [--restart FILE]
     boann ensemble CASE.par --vary nscale=0.8,1,1.2 [--vary qscale=...] [--members CSV]
@@ -28,6 +28,9 @@ SOLVERS = (
      ("gpu-fv", "shock", "fv1")),
     ("fv2", "engine_fv2", "shock-capturing HLLC finite volume, 2nd order (MUSCL + SSP-RK2)",
      ("gpu-fv2", "fv2")),
+    ("fvq", "engine_fvq", "shock-capturing HLLC finite volume, 1st order, on a block quadtree "
+     "(fine cells where the ground needs them; 'qt_tol' / 'qt_maxlevel' / 'qt_levels' in the "
+     ".par)", ("quadtree", "fv1q", "fv-quadtree")),
     ("dg2", "engine_dg2", "discontinuous Galerkin, 2nd order (RKDG2; slope limiter on by default)",
      ("gpu-dg2", "dg2")),
     ("subfv", "engine_subfv", "sub-grid finite volume (coarse HLLC with fine sub-cells; "
@@ -283,7 +286,7 @@ def _parser():
     r.add_argument("par", help="the .par deck (paths in it are relative to its folder) or a .toml "
                                "case (tomldeck.py)")
     r.add_argument("--solver", "-s", default=None,
-                   help="acc (default, or the TOML's [solver] name), fv, fv2, dg2, subfv or nit; "
+                   help="acc (default, or the TOML's [solver] name), fv, fv2, fvq (quadtree), dg2, subfv or nit; "
                         "the Runner's words "
                         "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-subfv, gpu-subli) work too; "
                         "subli is a deprecated alias of nit")

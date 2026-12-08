@@ -454,6 +454,34 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   `n_bface` / `bbase` were the never-read `src_cfl` / `advect` words.
 - **Not yet.** FV2, DG2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
 
+## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 12.1.0)
+
+The FV1 shock-capturing scheme on a static block quadtree: fine cells where the ground or the
+deck needs them, cells of 2, 4 or 8 fine cells a side elsewhere. The deck is the uniform FV1's;
+the mesh comes from the `.par`:
+
+| key | meaning | default |
+|---|---|---|
+| `qt_tol M` | a tile takes the coarsest level whose leaf mean beds stand within M metres of every fine bed under them | 0.10 |
+| `qt_maxlevel K` | coarsest level, 0..3 (leaves of 1, 2, 4 or 8 fine cells) | 3 |
+| `qt_tile T` | tile side in fine cells (a power of two) | 16 |
+| `qt_levels FILE` | the tile levels themselves, one integer per tile (rows north to south), in place of `qt_tol` | - |
+
+Tiles holding NoData, reaching past the grid's edge, carrying a breakline face or a gauge line,
+or part wet and part dry at the start stay fine, then neighbouring tiles are held within one
+level of each other (2:1). A coarse cell's bed is the mean of its fine beds. Each face's flux
+leaves one cell and enters the other, so the volume balances to rounding; at a level jump the face
+is the Audusse hydrostatic reconstruction, between cells of one size the uniform FV1's surface
+reconstruction. One global step, from each cell's own CFL (a coarse cell allows a longer step).
+
+Results are written on the fine grid: a fine cell's own values; a wet coarse cell holds one water
+level over the fine beds under it that keeps its volume (its own level where that clears every
+fine bed; on a shallow cell over rough ground a lower level, its water poured into the low fine
+cells, so the map holds what the mass balance holds). A mesh of fine cells only gives the uniform FV1's answer bit
+for bit (test_boann_fvq.py, gate G0). Not on the quadtree yet (refused with a message):
+culverts, bridges, rainfall losses, water-level edges, an in-terrain breach, restart files. It runs on Metal,
+OpenCL or the CPU build, like FV1.
+
 ## Breaklines (`breaklinefile`; ACC and FV1, Boann 11.1.0)
 
 A model cell holds the mean ground under it, so a road, rail, levee or dam crest narrower than a
