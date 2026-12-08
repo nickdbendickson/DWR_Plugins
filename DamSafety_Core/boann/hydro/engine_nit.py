@@ -27,7 +27,12 @@ SINUOSITY_DEFAULT), nitcoarse, nittheta <T> (10.5.0, default 0 = off), nitslopeg
 (10.5.0, default off), nitconvtable <L> (13.1.0, default 0 = off: L-level conveyance ladder per
 face instead of summing the r sub-edges, worth it at r >= 8), nitconvpad <m> (13.1.0, default 10:
 how far above a face's highest sill its ladder reaches before it extrapolates),
-nitfloor 0|1 (13.2.0, default 0: the slope rule's depth floor for thin rain sheets).
+nitfloor 0|1 (13.2.0, default 0: the slope rule's depth floor for thin rain sheets),
+nitsubn 0|1 (13.5.0, default 0: each sub-edge conveys at its own fine Manning n, the face's
+representative roughness; turns the ladders on), nitdownscale bilinear|costgrow|nearest|off
+(13.5.0, default off; bare = bilinear: also write the peak surface laid over the fine terrain as
+<resroot>.ds.max / .ds.mxe, downscale.py) and nitdsgrow <cells> (13.5.0, default 1: how far
+costgrow reaches past the wet cells).
 Refused: breachfile (the tables are built from the bed at the start; spec "Breach file").
 Ignored with a note: upwind (spec decision 5: no flux weighting in NIT), sourcecfl (NIT always
 counts the step's inflow as available water), theta, advection.
@@ -51,6 +56,7 @@ from . import nit_tables as ntab
 from . import nit_ref as nref
 from . import nit_terrain as nterr
 from . import nit_backend as nb
+from . import downscale as dsc
 from . import backends as be
 from . import bc9
 from . import culvert as cv
@@ -60,7 +66,7 @@ from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "3.3.0"   # 3.3.0 (Boann 13.3.0): run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 3.2.0 (Boann 13.2.0): nitfloor; 3.1.0 (Boann 13.1.0): opt-in conveyance ladders (nitconvtable); 3.0.0 (Boann 13.0.0): friction on the new discharge, clamp after the rain; 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
+VERSION = "3.4.0"   # 3.4.0 (Boann 13.5.0): opt-in per-sub-edge roughness (nitsubn) and fine-terrain downscaled peak outputs (nitdownscale); 3.3.0 (Boann 13.3.0): run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 3.2.0 (Boann 13.2.0): nitfloor; 3.1.0 (Boann 13.1.0): opt-in conveyance ladders (nitconvtable); 3.0.0 (Boann 13.0.0): friction on the new discharge, clamp after the rain; 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
 DEFAULT_R = 4
 MAX_R = 16
 DEFAULT_CONV_LEVELS = 32   # "nitconvtable" with no number
@@ -183,6 +189,29 @@ class Deck:
         self.conv_pad = float(par.get("nitconvpad", 10.0))
         if not self.conv_pad > 0:
             raise EngineError("nitconvpad must be positive (got {})".format(self.conv_pad))
+        # 13.5.0 representative roughness: each sub-edge conveys at its own fine n (nit_tables
+        # roughness_weights, after van Ormondt et al. 2025); it lives in the ladders
+        self.sub_n = _flag(par, "nitsubn", False)
+        if self.sub_n and not self.conv_levels:
+            self.conv_levels = DEFAULT_CONV_LEVELS
+            notes.append("'nitsubn' turns the conveyance ladders on ({} levels): the per-sub-edge "
+                         "roughness is carried in them.".format(DEFAULT_CONV_LEVELS))
+        # 13.5.0 fine-terrain downscaling of the peak surface (downscale.py, Bryant et al. 2024):
+        # extra outputs <resroot>.ds.max / .ds.mxe; the .max is unchanged
+        ds = par.get("nitdownscale")
+        if ds is True:
+            ds = "bilinear"
+        ds = None if ds is None else str(ds).strip().lower()
+        if ds in ("0", "off", "no", "false", "none"):
+            ds = None
+        if ds is not None and ds not in dsc.METHODS:
+            raise EngineError("nitdownscale must be one of {} or off (got {!r})".format(
+                ", ".join(dsc.METHODS), ds))
+        self.downscale = ds
+        self.ds_grow = float(par.get("nitdsgrow", dsc.DEFAULT_GROW))
+        if not self.ds_grow >= 0:
+            raise EngineError("nitdsgrow must be 0 or more coarse cells (got {})".format(
+                self.ds_grow))
         for k, why in (("upwind", "NIT has no flux weighting (spec decision 5)"),
                        ("sourcecfl", "NIT always counts the step's inflow as available water"),
                        ("advection", "NIT has no advection term"),
@@ -306,6 +335,14 @@ class Model:
         cnt = vpad.reshape(nyc, r, nxc, r).sum(axis=(1, 3))
         nsum = npad.reshape(nyc, r, nxc, r).sum(axis=(1, 3))
         ncell = np.where(cnt > 0, nsum / np.maximum(cnt, 1), 0.05)
+        if d.sub_n and r > 1:
+            nsx, nsy = ntab.subedge_n(npad, r, vpad)
+            wx, wy = ntab.roughness_weights(nsx, nsy, ncell)
+            t.weight_ladders(wx, wy)
+            self.records["sub_n"] = {"faces_weighted": int((np.abs(wx - 1).max(-1) > 1e-12).sum()
+                                                          + (np.abs(wy - 1).max(-1) > 1e-12).sum()),
+                                     "weight_min": float(min(wx.min(), wy.min())),
+                                     "weight_max": float(max(wx.max(), wy.max()))}
         if r > 1 and d.sinuosity:
             t0 = time.perf_counter()
             sres = nterr.cell_sinuosity(dem, d.dxf, r)
@@ -934,6 +971,21 @@ def _run(d, bk, progress, cancel, say):
     dio._write_asc(root + ".maxtm", np.where(d.valid & wetf & (tm_f >= 0.0), tm_f / 3600.0, NODATA),
                    xll, yll, dxf, fmt="%.4f")
     dio._write_asc(root + ".mxe", np.where(d.valid & wetf, up(eta_max), NODATA), xll, yll, dxf)
+    ds_info = None
+    if d.downscale:
+        # 13.5.0: the peak surface laid over the fine terrain (downscale.py); the coarse model's
+        # own wet pixels (wetf) seed the connectivity filter
+        ytop = yll + nyf * dxf
+        dsd, dsw, ds_info = dsc.downscale(
+            np.where(wet_c, eta_max, np.nan), np.where(d.valid, zf, np.nan), xll_c=xll,
+            ytop_c=ytop, dxc=t_.dx, xll_f=xll, ytop_f=ytop, dxf=dxf, method=d.downscale,
+            grow_cells=d.ds_grow, native_wet=d.valid & wetf, h_dry=H_DRY, valid=d.valid)
+        dio._write_asc(root + ".ds.max", np.where(d.valid, dsd, NODATA), xll, yll, dxf)
+        dio._write_asc(root + ".ds.mxe", np.where(d.valid & np.isfinite(dsw), dsw, NODATA),
+                       xll, yll, dxf)
+        say("NIT downscale ({}): {:.1f} wet ha on the fine terrain against {:.1f} ha in .max "
+            "({:.1f} s).".format(d.downscale, ds_info["wet_area_m2"] / 1e4,
+                                 ds_info["native_wet_area_m2"] / 1e4, ds_info["seconds"]))
     hmax_c = mx[..., nb.M_H]
     if d.coarse_out:
         dio._write_asc(root + ".coarse.max", np.where(ok, hmax_c, NODATA), xll,
@@ -957,7 +1009,9 @@ def _run(d, bk, progress, cancel, say):
              "max_depth_coarse_m": float(hmax_c.max()) if hmax_c.size else 0.0,
              "max_velocity_mps": float(mx[..., nb.M_VMAX].max()) if hmax_c.size else 0.0,
              "auto_crests": m.records.get("auto_crests", "off"),
-             "sinuosity": m.records.get("sinuosity", "off"), "notes": d.notes}
+             "sinuosity": m.records.get("sinuosity", "off"),
+             "sub_n": m.records.get("sub_n", "off"), "downscale": ds_info or "off",
+             "notes": d.notes}
     if lo is not None:
         dio._write_asc(root + ".infil", np.where(d.valid, lo.lost, NODATA), xll, yll, dxf,
                        fmt="%.4f")

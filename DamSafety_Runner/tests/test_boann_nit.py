@@ -625,6 +625,165 @@ def nit_sinuosity_is_opt_in_and_the_barrier_scan_on():
 
 
 @test
+def nit_subedge_roughness_weights_are_one_for_a_uniform_n():
+    """13.5.0: with one n everywhere the per-sub-edge weights are exactly 1 and the weighted
+    ladders are the plain ladders bit for bit; a rough sub-edge (n doubled) carries half the
+    conveyance term of a smooth one at the same depth."""
+    _en, _nb, _nr, nt = _mods()
+    rng = np.random.default_rng(11)
+    z = rng.uniform(0.0, 2.0, (16, 24))
+    n = np.full(z.shape, 0.05)
+    nx_, ny_ = nt.subedge_n(n, 4)
+    assert nx_.shape == (4, 7, 4) and ny_.shape == (5, 6, 4)
+    wx, wy = nt.roughness_weights(nx_, ny_, np.full((4, 6), 0.05))
+    assert (wx == 1.0).all() and (wy == 1.0).all()
+    t = nt.Tables(z, 4, 1.0, conv_levels=16)
+    cx, cy = t.cx.copy(), t.cy.copy()
+    t.weight_ladders(wx, wy)
+    assert np.array_equal(cx, t.cx) and np.array_equal(cy, t.cy)
+    # one face, two sub-edges at the same sill: n 0.05 and 0.10 against a face n of 0.05
+    lad = nt.conv_ladders(np.zeros((1, 2)), 8, 2.0, weights=np.array([[1.0, 0.5]]))
+    _sd, sk = nt.conv_lookup(lad, np.array([1.0]))
+    assert abs(sk[0] - 1.5) < 1e-9, sk
+    t0 = nt.Tables(z, 4, 1.0)
+    try:
+        t0.weight_ladders(wx, wy)
+        raise AssertionError("weights without ladders should be refused")
+    except ValueError:
+        pass
+
+
+@test
+def nit_subedge_roughness_kernel_equals_the_float64_reference():
+    """13.5.0: "nitsubn 1" (each sub-edge at its own fine n) turns the ladders on, and the compiled
+    kernel gives the float64 reference's answer step for step."""
+    _need_cpu_build()
+    en, nb, nr, _nt = _mods()
+    d = tempfile.mkdtemp(prefix="nit_subn_")
+    try:
+        par = _mixed_deck(d, extra=("subgrid 4", "nitsubn 1"))
+        n = np.where(np.arange(64)[None, :] % 7 < 3, 0.03, 0.12) + np.zeros((48, 1))
+        n[20:24, :] = 0.025
+        _asc(os.path.join(d, "run.n.asc"), n, 2.0)
+        open(par, "a").write("manningfile run.n.asc\n")
+        deck = en.Deck(par)
+        assert deck.sub_n and deck.conv_levels == en.DEFAULT_CONV_LEVELS
+        assert any("nitsubn" in x for x in deck.notes)
+        m = en.Model(deck, nb.make_backend("cpu"))
+        rec = m.records["sub_n"]
+        assert rec["faces_weighted"] > 0 and rec["weight_min"] < 1.0 < rec["weight_max"], rec
+        ser = [(np.asarray(ts), np.asarray(vs) * (deck.dxf / m.t.dx if k == 0 else 1.0))
+               for k, (ts, vs) in enumerate(deck.series)]
+        ref = nr.Model(m.t, m.ok, m.ncell, series=ser, points=m.points, ekind=m.ekind,
+                       elev=m.elev, eser=np.where(m.ekind == 3, m.eser, -1),
+                       face_rule=deck.rule, cfl=deck.cfl, dt_max=deck.dt_max)
+        ref.V, ref.eta = m.ref.V.copy(), m.ref.eta.copy()
+        ref.V0 = ref.volume()
+        t = 0.0
+        for _ in range(300):
+            out = m.batch(t, 600.0, 1)
+            ref.step(float(m.a["cst"][nb.C["DT"]]))
+            t = out["t"]
+        eta = m.a["eta"].reshape(m.nyc, m.nxc)
+        assert np.abs(eta - ref.eta).max() < 1e-10, np.abs(eta - ref.eta).max()
+        assert abs(ref.mass_error()) < 1e-8 * max(ref.vol_in, 1.0), ref.mass_error()
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def nit_subedge_roughness_is_off_by_default_and_moves_the_answer_on_mixed_n():
+    """13.5.0: no "nitsubn" is the old answer; on the valley's smooth channel and rough banks it
+    moves the depths, keeps the volume, and with a uniform n it is the ladder run bit for bit."""
+    _need_cpu_build()
+    from nd_breach_runner.core.metalflood.cases import valley_deck
+    d = tempfile.mkdtemp(prefix="nit_subnrun_")
+    try:
+        def run(tag, *extra, nfile=True):
+            f = os.path.join(d, tag)
+            s = _run(valley_deck(f, sim_s=1200.0, nfile=nfile, extra=("subgrid 8",) + extra))
+            return s, _read_asc(os.path.join(f, "results", "run.max"))
+        s0, h0 = run("lad", "nitconvtable 32")
+        assert s0["sub_n"] == "off"
+        s1, h1 = run("subn", "nitsubn 1")
+        assert s1["conv_levels"] == 32 and s1["sub_n"]["faces_weighted"] > 0
+        assert not np.array_equal(h0, h1, equal_nan=True)
+        assert abs(s1["mass_error_m3"]) < 1e-9 * max(s1["injected_m3"], 1.0), s1
+        _s, u0 = run("ulad", "nitconvtable 32", nfile=False)
+        _s, u1 = run("usubn", "nitsubn 1", nfile=False)
+        assert np.array_equal(u0, u1, equal_nan=True)
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def nit_downscale_grows_into_low_ground_beside_the_flood_but_not_past_a_ridge():
+    """13.5.0 downscale.py: the nearest method is NIT's own .max; bilinear reaches half a cell
+    into the dry cell next door (dry centres take no weight); costgrow wets low ground in the dry cell next door, stops at a ridge and after
+    `grow` coarse cells, and never adds a pixel the wet set cannot reach."""
+    from nd_breach_runner.core.metalflood import downscale as ds
+    dxf = 1.0
+    z = np.full((4, 16), 5.0)             # one row of four 4 x 4 cells
+    z[:, 0:4] = 1.0                       # cell 0: wet, level 2
+    z[:, 4:8] = 1.5                       # cell 1: dry in the model, ground below the level
+    z[:, 8:12] = 1.5                      # cell 2: low too, two cells away
+    z[1:3, 12:16] = 1.0                   # cell 3: a pit behind a ridge (rows 0 and 3 high)
+    wse = np.array([[2.0, np.nan, np.nan, np.nan]])
+    geo = dict(xll_c=0.0, ytop_c=4.0, dxc=4.0, xll_f=0.0, ytop_f=4.0, dxf=dxf)
+    h_n, _w, _i = ds.downscale(wse, z, method="nearest", **geo)
+    assert np.allclose(h_n[:, 0:4], 1.0) and not h_n[:, 4:].any()
+    h_b, _w, _i = ds.downscale(wse, z, method="bilinear", **geo)
+    assert np.allclose(h_b[:, 0:4], 1.0) and np.allclose(h_b[:, 4:6], 0.5), h_b
+    assert not h_b[:, 6:].any()            # the bilinear level reaches half a cell past the wet one
+    h_c, _w, info = ds.downscale(wse, z, method="costgrow", grow_cells=1, **geo)
+    assert np.allclose(h_c[:, 4:8], 0.5) and not h_c[:, 8:].any(), h_c
+    assert info["wet_px"] == 32 and info["native_wet_px"] == 16
+    h_g, _w, _i = ds.downscale(wse, z, method="costgrow", grow_cells=3, **geo)
+    assert np.allclose(h_g[:, 8:12], 0.5)
+    # the pit in cell 3 is below the grown level but walled off from the flood: stays dry
+    z2 = z.copy()
+    z2[:, 11] = 9.0                        # a ridge closing cell 2 from cell 3
+    h_r, _w, _i = ds.downscale(wse, z2, method="costgrow", grow_cells=4, **geo)
+    assert not h_r[:, 11:].any() and h_r[:, 8:11].all()
+    # a sloping surface between two wet cells: bilinear, no stair step
+    zz = np.zeros((4, 8))
+    hb, _w, _i = ds.downscale(np.array([[2.0, 4.0]]), zz, xll_c=0.0, ytop_c=4.0, dxc=4.0,
+                              xll_f=0.0, ytop_f=4.0, dxf=1.0, method="bilinear")
+    assert np.allclose(hb[0], [2.0, 2.0, 2.25, 2.75, 3.25, 3.75, 4.0, 4.0]), hb[0]
+
+
+@test
+def nit_downscale_writes_extra_outputs_and_leaves_max_alone():
+    """13.5.0: "nitdownscale" writes .ds.max / .ds.mxe and changes no other result; off by
+    default; a bad method is refused."""
+    _need_cpu_build()
+    en = _mods()[0]
+    from nd_breach_runner.core.metalflood.cases import valley_deck
+    d = tempfile.mkdtemp(prefix="nit_ds_")
+    try:
+        def run(tag, *extra):
+            f = os.path.join(d, tag)
+            s = _run(valley_deck(f, sim_s=1200.0, extra=("subgrid 4",) + extra))
+            return s, os.path.join(f, "results")
+        s0, r0 = run("off")
+        assert s0["downscale"] == "off" and not os.path.exists(os.path.join(r0, "run.ds.max"))
+        s1, r1 = run("on", "nitdownscale")
+        assert s1["downscale"]["method"] == "bilinear"
+        for k in ("run.max", "run.mxe", "run.inittm", "run.maxVc"):
+            assert open(os.path.join(r0, k)).read() == open(os.path.join(r1, k)).read(), k
+        h, g = _read_asc(os.path.join(r1, "run.max")), _read_asc(os.path.join(r1, "run.ds.max"))
+        wet_h, wet_g = np.nan_to_num(h) > 1e-3, np.nan_to_num(g) > 1e-3
+        assert wet_g.sum() >= wet_h.sum() * 0.98 and s1["downscale"]["wet_px"] == wet_g.sum()
+        try:
+            en.Deck(valley_deck(os.path.join(d, "bad"), extra=("subgrid 4", "nitdownscale cubic")))
+            raise AssertionError("a bad method should be refused")
+        except en.EngineError:
+            pass
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
 def nit_replaces_the_old_subgrid_words():
     from nd_breach_runner.core import lisflood as lf
     from nd_breach_runner.core.metalflood import cli
