@@ -33,7 +33,7 @@ dt_max_s            NDBREACH_HECRAS_DT_MAX_S           24       (= dt_s)
                     (or 0) for the old ceiling.
 max_doubling        NDBREACH_HECRAS_MAX_DOUBLING       3        3 (limited to dt_s in 'cap')
 dt_min_s            NDBREACH_HECRAS_DT_MIN_S           1        (none: step / 8)
-                    3.143.0: the shortest step the adaptive step may HALVE down to (Max
+                    3.146.0: the shortest step the adaptive step may HALVE down to (Max
                     Halving is limited so the step stays at or above it). HEC TD-39 (2014):
                     dam-break steps are typically 1-60 s, and steps under one second invite
                     round-off error that grows and can make a run unstable; the 3 s base used
@@ -42,7 +42,7 @@ d1d2_maxiter        NDBREACH_HECRAS_D1D2_MAXITER       10       0
                     'UNET D1D2 MaxIter': iterations between the reservoir storage area and the
                     2D area at the dam connection each step (HEC-RAS: 0-20, default 0; HEC
                     suggests 3-4 for submerged or reversing 1D/2D connections - the dam
-                    connection is submerged by the breach tailwater). 0 = old. 3.143.0: 10
+                    connection is submerged by the breach tailwater). 0 = old. 3.146.0: 10
                     (was 3): a 2026-12 Absaraka HEC-RAS model at 3 left a 1D/2D flow error of
                     ~34,000 cfs at its dam connection on almost every step.
 conn_spacing        NDBREACH_HECRAS_CONN_SPACING       auto     auto (0.5)
@@ -296,7 +296,7 @@ def time_step(courant_dt_s, s, comp_interval, courant=None):
         elif asked:
             how += "; adaptive step may double up to {} time(s) (to {:g} s) once the Courant " \
                    "number allows".format(asked, sec * 2 ** asked)
-        # 3.143.0 (HEC TD-39): never halve below dt_min_s
+        # 3.146.0 (HEC TD-39): never halve below dt_min_s
         lo = s.get("dt_min_s")
         if lo:
             kh = 0

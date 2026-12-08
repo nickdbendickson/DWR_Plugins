@@ -73,7 +73,7 @@ def hecras_solver_settings_defaults_env_option_and_bad_values():
     # 3.116.0: HEC's default 20 iterations (40 from 3.10.85 to 3.115.0)
     assert s["max_iter"] == 20 and s["dt_mode"] == "cap" and s["dt_s"] == 3.0
     assert s["d1d2_maxiter"] == 10 and s["conn_spacing"] is None and s["outflow"] == "auto"
-    assert s["dt_min_s"] == 1.0                                        # 3.143.0 (HEC TD-39)
+    assert s["dt_min_s"] == 1.0                                        # 3.146.0 (HEC TD-39)
     assert set(s["_source"].values()) == {"default"}
     assert sorted(hs.ENV.values()) == sorted("NDBREACH_HECRAS_" + k.upper() for k in hs.DEFAULTS)
     env = {"NDBREACH_HECRAS_MAX_ITER": "25", "NDBREACH_HECRAS_DT_MODE": "Fixed",
@@ -138,7 +138,7 @@ def hecras_solver_time_step_cap_fixed_and_courant():
     t = hs.settings({}, environ={"NDBREACH_HECRAS_DT_MAX_S": "12"})
     sec, lab, c2, how = hs.time_step(4.0, t, hm.comp_interval, c)
     assert (sec, c2["max_doubling"]) == (3, 2), how
-    # 3.143.0 (HEC TD-39): halving stops at dt_min_s (1 s): a 3 s step halves once (1.5 s),
+    # 3.146.0 (HEC TD-39): halving stops at dt_min_s (1 s): a 3 s step halves once (1.5 s),
     # a 1 s step not at all; dt_min_s 0 keeps the 3 asked
     sec, lab, c2, how = hs.time_step(4.0, s, hm.comp_interval, c)
     assert c2["max_halving"] == 1 and "at or above 1 s" in how, how

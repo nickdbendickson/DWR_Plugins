@@ -128,7 +128,7 @@ STRUCT_EDGE_CELLS = 2.0        # 3.10.56: both ends of a connection line at leas
 CULVERT_CLEAR_FRAC = 1.25
 CULVERT_CLEAR_ENV = "NDBREACH_HECRAS_CULVERT_CLEAR"
 STRUCT_ADVERSE_FT = 0.5        # a culvert whose outlet invert is this much above its inlet is noted
-# 3.144.0 (Absaraka hec_3137_g14, HEC-RAS 7.0.2, 12-08: 1,919 lines at the 20-iteration limit in
+# 3.147.0 (Absaraka hec_3137_g14, HEC-RAS 7.0.2, 12-08: 1,919 lines at the 20-iteration limit in
 # 2 simulated hours, all in the band cells beside four culvert connections; the water there
 # went over and back under a 1,500-2,000 ft weir crest 0.1-1.4 ft above the cell beds on 57-72%
 # of steps, and the step halved and doubled 512 times):
@@ -166,22 +166,22 @@ def _env_flag(name, default=True, environ=None):
 
 
 def struct_overflow_2d(environ=None):
-    """3.144.0: True (default) = the flow over a structure connection takes the 2D equations."""
+    """3.147.0: True (default) = the flow over a structure connection takes the 2D equations."""
     return _env_flag(STRUCT_OVERFLOW_2D_ENV, True, environ)
 
 
 def drop_guess_no_fill(environ=None):
-    """3.144.0: True (default) = leave out a guessed culvert with no road over its barrel."""
+    """3.147.0: True (default) = leave out a guessed culvert with no road over its barrel."""
     return _env_flag(DROP_GUESS_NO_FILL_ENV, True, environ)
 
 
 def seat_inverts(environ=None):
-    """3.144.0: True (default) = terrain / guessed culvert inverts sit on their cells' beds."""
+    """3.147.0: True (default) = terrain / guessed culvert inverts sit on their cells' beds."""
     return _env_flag(SEAT_INVERTS_ENV, True, environ)
 
 
 def struct_clip_ft(environ=None):
-    """3.144.0: STRUCT_CLIP_FT, or NDBREACH_HECRAS_STRUCT_CLIP_FT (0 = off)."""
+    """3.147.0: STRUCT_CLIP_FT, or NDBREACH_HECRAS_STRUCT_CLIP_FT (0 = off)."""
     env = os.environ if environ is None else environ
     v = str(env.get(STRUCT_CLIP_ENV, "")).strip()
     if v == "":
@@ -196,7 +196,7 @@ def struct_clip_ft(environ=None):
 
 
 def is_guess(s):
-    """3.144.0: a structure whose size was not surveyed (a culvert guess, an OSM crossing)."""
+    """3.147.0: a structure whose size was not surveyed (a culvert guess, an OSM crossing)."""
     return (str(getattr(s, "source", "") or "") == "guess"
             or getattr(s, "surveyed", True) is False)
 
@@ -624,7 +624,7 @@ def structure_block(c, now):
           # 1 = weir, gates and culverts, inside a 2D area (BaldEagleDamBrk.g03 'Lower Levee');
           # NOT 3 (a family of rating curves there: HEC-RAS stops, "check the To:")
           "Conn Routing Type= {} ".format(ROUTING_WEIR_CULVERTS),
-          # 3.144.0: the 2D equations over the road by default (STRUCT_OVERFLOW_2D_ENV)
+          # 3.147.0: the 2D equations over the road by default (STRUCT_OVERFLOW_2D_ENV)
           "Conn Use RC Family=False",
           "Conn OverFlow Method 2D={}".format("True" if c.get("overflow_2d") else "False"),
           "Conn Weir WD={}".format(num(c["weir_width"], 2)),
@@ -1201,7 +1201,7 @@ def breach_values(dam, params, units, crest_length_u):
          "left_slope": float(z), "right_slope": float(z), "formation_hr": float(tf),
          "piping": piping, "piping_coef": float(p.get("pipe_cd") or hecras.PIPING_COEF),
          "piping_elev": None,
-         # 3.143.0: the run's own breach weir coefficient (BreachOverrides.weir_c / HEC TD-39),
+         # 3.146.0: the run's own breach weir coefficient (BreachOverrides.weir_c / HEC TD-39),
          # else the plugin's 3.1
          "weir_coef": units.weir_coef(float(p.get("breach_weir_c") or hecras.BREACH_WEIR_COEF)),
          "trigger_wse": None}
@@ -1309,10 +1309,10 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
       the 2D area
       and half way (less half a cell) from the crest of any other structure, so that two
       structures on one road get two connections that do not touch.
-    * The weir is the terrain along that line (the road crest). 3.144.0: the 2D equations
+    * The weir is the terrain along that line (the road crest). 3.147.0: the 2D equations
       take the flow over it (struct_overflow_2d), or else HEC-RAS's weir equation; the line
       ends where the road stands less than STRUCT_CLIP_FT above the ground on both sides.
-    * 3.144.0: a guessed culvert (is_guess) with the road in the terrain lower than the top of
+    * 3.147.0: a guessed culvert (is_guess) with the road in the terrain lower than the top of
       its barrel is left out (drop_guess_no_fill).
     * A culvert is one culvert group of the Runner's size, in project units: a box (shape 2,
       chart 8 scale 1) or a concrete pipe (shape 1, chart 1 scale 1), its line's length,
@@ -1385,7 +1385,7 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
         high = np.nonzero(z[:end] >= zc + rise)[0]
         half = float(ts[high[0]]) if len(high) else float(ts[end - 1])
         if clip_h > 0:
-            # 3.144.0: end where the road stands less than clip_h above the ground on both
+            # 3.147.0: end where the road stands less than clip_h above the ground on both
             # sides for a cell's length (no embankment), past the culvert and two cells
             zu, zd = ground(pts + off * d[None, :]), ground(pts - off * d[None, :])
             low = (z - np.fmax(zu, zd)) < clip_h
@@ -1449,7 +1449,7 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
                           "n": float(s.manning or 0.013), "inv_up": round(inv[0], 2),
                           "inv_dn": round(inv[1], 2), "barrels": nb, "stations": stations,
                           "inverts_from": " / ".join("run" if g else "terrain" for g in given),
-                          # 3.144.0: inverts not surveyed (terrain, or a guessed culvert's)
+                          # 3.147.0: inverts not surveyed (terrain, or a guessed culvert's)
                           "seat": [bool(out["guess"] or not g) for g in given]}
         road = el[np.abs(st - sc) <= 0.5 * group + step]
         no_fill = len(road) and float(road.min()) < max(inv) + rise_u - tol
@@ -3348,11 +3348,11 @@ class _Res2DFallback(Exception):
     layout instead, with the reason as a warning."""
 
 
-BC_RECEPTOR_WARN_FT = 2640.0      # 3.143.0: half a mile
+BC_RECEPTOR_WARN_FT = 2640.0      # 3.146.0: half a mile
 
 
 def _bc_receptor_distance(model_dir, to_model, m, units):
-    """3.143.0 (HEC TD-39, "Downstream Boundary Conditions"): the normal-depth boundary should
+    """3.146.0 (HEC TD-39, "Downstream Boundary Conditions"): the normal-depth boundary should
     sit downstream of every place whose stage is counted, so its error cannot reach them. The
     distance (ft) from the run's flooded receptors (receptors_flooded.csv) to the nearest
     normal-depth outflow line; a warning under BC_RECEPTOR_WARN_FT. None without receptors or
@@ -3391,7 +3391,7 @@ def _bc_receptor_distance(model_dir, to_model, m, units):
 
 
 def _level_pool_error(dam, params, bvals, reservoir, A, B, units, res2d):
-    """3.143.0: Fread's level-pool routing error (HEC TD-39 Figure 1, core/td39.py) for this
+    """3.146.0: Fread's level-pool routing error (HEC TD-39 Figure 1, core/td39.py) for this
     reservoir: Dr = half the dam height, Lr = the farthest point of the reservoir outline from
     the middle of the dam (else the top-of-dam surface area over the crest length), Tr = the
     breach formation time (TD-39's chart is for an inflow's time of rise; the breach's rise is
@@ -4936,7 +4936,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     if structs:
         progress(84, "culverts and bridges")
     drop_dry = str(o.get("drop_dry_structures") or os.environ.get(hstr.DROP_DRY_ENV) or
-                   "").strip().lower() in ("1", "on", "true", "yes")         # 3.143.0
+                   "").strip().lower() in ("1", "on", "true", "yes")         # 3.146.0
     sinfo = dict(hstr.connections(structs, s_to_model, perim, cell, terrain_tif, srs, units, log,
                                   wet_mask=band_wet, drop_dry=drop_dry),
                  source=ssrc)
@@ -5239,8 +5239,8 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
         log(notes[-1])
     record_run_report(run_rep, "hecras_dam_line",
                       dict(crest_rec, folder=out), log)
-    lp_err = _level_pool_error(dam, params, bvals, reservoir, A, B, units, res2d)   # 3.143.0
-    bc_dist = _bc_receptor_distance(model_dir, to_model, m, units)                   # 3.143.0
+    lp_err = _level_pool_error(dam, params, bvals, reservoir, A, B, units, res2d)   # 3.146.0
+    bc_dist = _bc_receptor_distance(model_dir, to_model, m, units)                   # 3.146.0
     if bc_dist and bc_dist.get("warn"):
         notes.append("WARNING: " + bc_dist["warn"])
         log(notes[-1])
@@ -5256,8 +5256,8 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             "equation": EQUATIONS[m.equation][1], "scenario": report.get("scenario"),
             "edits": settings.get("edits"), "dem": dem_path, "mesh_check": mc,
             "structures": sinfo,                # v3.12.0
-            "level_pool_error": lp_err,         # 3.143.0 (HEC TD-39 Figure 1, Fread 2006)
-            "bc_receptor_distance": bc_dist,    # 3.143.0 (HEC TD-39 downstream boundary)
+            "level_pool_error": lp_err,         # 3.146.0 (HEC TD-39 Figure 1, Fread 2006)
+            "bc_receptor_distance": bc_dist,    # 3.146.0 (HEC TD-39 downstream boundary)
             # HEC-RAS 2D engine (hecras_engine): the inflow point and the CRSs, for the
             # hydrograph-inflow mode and for putting the results back on the run's grid
             "inflow_xy_model": (None if inflow_m is None else [float(v) for v in inflow_m]),
@@ -6126,7 +6126,7 @@ def clear_culverts(pts, prot, footprints, frac, keep=None):
 
 
 def _overflow_text(sinfo, u):
-    """3.144.0: how the flow over the roads at the structures is computed."""
+    """3.147.0: how the flow over the roads at the structures is computed."""
     ex = sinfo.get("exported") or []
     n2d = sum(1 for c in ex if c.get("overflow_2d"))
     if ex and n2d == len(ex):
@@ -6190,7 +6190,7 @@ def structures_readme(m, sinfo):
         out.append("")
         gs = [c["name"] for c in ex if c.get("guess")]
         if gs:
-            # 3.144.0: the guesses need field data (HEC's culvert notes assume surveyed data)
+            # 3.147.0: the guesses need field data (HEC's culvert notes assume surveyed data)
             out += ["**Guessed, size not surveyed - needs field data (shape, size, inverts, "
                     "road profile) before the results near it are relied on: {} of {}: {}.**"
                     .format(len(gs), len(ex), ", ".join(gs)), ""]
@@ -6220,7 +6220,7 @@ def structures_readme(m, sinfo):
     fit = sinfo.get("fit") or []
     if fit:
         out += ["Fitted to the cells they connect (3.10.56; HEC-RAS refuses a weir or a culvert "
-                "invert below the lowest ground of a connected cell; 3.144.0: an invert that was "
+                "invert below the lowest ground of a connected cell; 3.147.0: an invert that was "
                 "not surveyed also sits on its cell's bed, with no adverse barrel, {}=0 turns "
                 "that off; the terrain is unchanged):".format(SEAT_INVERTS_ENV),
                 ""]

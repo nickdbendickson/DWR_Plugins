@@ -76,12 +76,12 @@ Settings (environment variables, or the `env` dict of each function):
     NDBREACH_HECRAS_INFLOW_MODE  'auto' (default), 'hydrograph' or 'breach' (see write_project)
     NDBREACH_HECRAS_BASE_FLOW_CFS  base flow of the inflow hydrograph (default 0, see below)
     NDBREACH_HECRAS_TAIL         'recession' (default) or 'hold' (see inflow_series)
-    NDBREACH_HECRAS_BASE_FLOW_CFS also takes a share of the breach peak, e.g. '1%' (3.143.0,
+    NDBREACH_HECRAS_BASE_FLOW_CFS also takes a share of the breach peak, e.g. '1%' (3.146.0,
                                  HEC TD-39: about 1 % of the peak, never over 10 %)
     NDBREACH_HECRAS_BREACH_CHECK  on: a hydrograph-mode build also writes the breach model
                                  (HEC-RAS computes the breach itself from the full pool) in
                                  <model folder>/breach_check, to compare HEC-RAS's breach peak
-                                 with the plugin's (3.143.0, HEC TD-39; default off)
+                                 with the plugin's (3.146.0, HEC TD-39; default off)
 
 Inflow modes (write_project):
   auto        (the default) 'hydrograph' when the run has a usable inflow point (the run's,
@@ -887,7 +887,7 @@ def _on(v):
 
 
 def base_flow_value(v, hy):
-    """3.143.0: (cfs, how) of a base-flow setting: a number of cfs, or a share of the breach
+    """3.146.0: (cfs, how) of a base-flow setting: a number of cfs, or a share of the breach
     hydrograph's peak ('1%', '0.01' is cfs). HEC TD-39 (2014): start with about 1 % of the peak
     and never go above 10 %, which would raise the computed peak and stage."""
     t = str(v if v is not None else "").strip()
@@ -919,7 +919,7 @@ def base_flow_value(v, hy):
 
 
 def _readme_hydrograph_note(readme, peak_cfs, dry_wse, base_how):
-    """3.143.0: README_HECRAS.md says, at the top, that this plan is the hydrograph model (no
+    """3.146.0: README_HECRAS.md says, at the top, that this plan is the hydrograph model (no
     breach in HEC-RAS, dry reservoir), so its breach rows read as the breach that made the
     hydrograph."""
     if not readme or not os.path.exists(readme):
@@ -941,7 +941,7 @@ def _readme_hydrograph_note(readme, peak_cfs, dry_wse, base_how):
 
 
 def _breach_check(dam_folder, res, options, build, load, log, env):
-    """3.143.0 (HEC TD-39 'Recommended Approach'): the breach model (HEC-RAS breaches the dam
+    """3.146.0 (HEC TD-39 'Recommended Approach'): the breach model (HEC-RAS breaches the dam
     from the full pool) in <model folder>/breach_check, beside the hydrograph model, so HEC-RAS's
     own breach peak and its flow through the breach can be compared with the plugin's routed
     breach. A failure is logged and recorded, never raised: the hydrograph model stands."""
