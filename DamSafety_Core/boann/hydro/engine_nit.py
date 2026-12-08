@@ -24,7 +24,9 @@ Deck words read: DEMfile, fpfric, manningfile, startfile, bcifile, bdyfile, rain
 sim_time, initial_tstep, cfl, massint, saveint, inittm_depth, dirroot, resroot, subgrid,
 facerule slope|subedge, nitcrests 0|1, nitcrestheight <m>, nitsinuosity 0|1 (default 0, see
 SINUOSITY_DEFAULT), nitcoarse, nittheta <T> (10.5.0, default 0 = off), nitslopegate <lo> <hi>
-(10.5.0, default off).
+(10.5.0, default off), nitconvtable <L> (13.1.0, default 0 = off: L-level conveyance ladder per
+face instead of summing the r sub-edges, worth it at r >= 8), nitconvpad <m> (13.1.0, default 10:
+how far above a face's highest sill its ladder reaches before it extrapolates).
 Refused: breachfile (the tables are built from the bed at the start; spec "Breach file").
 Ignored with a note: upwind (spec decision 5: no flux weighting in NIT), sourcecfl (NIT always
 counts the step's inflow as available water), theta, advection.
@@ -57,9 +59,11 @@ from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "2.1.0"   # 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
+VERSION = "3.1.0"   # 3.1.0 (Boann 13.1.0): opt-in conveyance ladders (nitconvtable); 3.0.0 (Boann 13.0.0): friction on the new discharge, clamp after the rain; 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
 DEFAULT_R = 4
 MAX_R = 16
+DEFAULT_CONV_LEVELS = 32   # "nitconvtable" with no number
+MAX_CONV_LEVELS = 256
 BATCH_STEPS = 256
 # Channel sinuosity friction (n x sinuosity^1.5) is OFF unless the deck says "nitsinuosity 1".
 # Spec gap, chose off because on Lake Delhi 2010 (30 m deck, r = 4, n 0.06, the SGC-retirement
@@ -162,6 +166,15 @@ class Deck:
             notes.append("'nitslopegate' is ignored: it weights the slope rule's drop and the "
                          "face rule is {}.".format(self.rule))
             self.slope_gate = None
+        # 13.1.0 conveyance ladders (after Segais's conveyance tables): 0 = off, the sub-edge sums
+        self.conv_levels = int(float(par.get("nitconvtable", 0) or 0)) \
+            if par.get("nitconvtable") is not True else DEFAULT_CONV_LEVELS
+        if self.conv_levels != 0 and not 2 <= self.conv_levels <= MAX_CONV_LEVELS:
+            raise EngineError("nitconvtable must be 0 (off) or 2 to {} levels (got {})"
+                              .format(MAX_CONV_LEVELS, self.conv_levels))
+        self.conv_pad = float(par.get("nitconvpad", 10.0))
+        if not self.conv_pad > 0:
+            raise EngineError("nitconvpad must be positive (got {})".format(self.conv_pad))
         for k, why in (("upwind", "NIT has no flux weighting (spec decision 5)"),
                        ("sourcecfl", "NIT always counts the step's inflow as available water"),
                        ("advection", "NIT has no advection term"),
@@ -260,7 +273,8 @@ class Model:
             cx, cy, rec = nterr.barrier_crests(dem, r, d.crest_height)
             rec["scan_s"] = round(time.perf_counter() - t0, 3)
             self.records["auto_crests"] = rec
-        t = self.t = ntab.Tables(dem, r, d.dxf, edge_dem=edge, crest_x=cx, crest_y=cy)
+        t = self.t = ntab.Tables(dem, r, d.dxf, edge_dem=edge, crest_x=cx, crest_y=cy,
+                                 conv_levels=d.conv_levels, conv_pad=d.conv_pad)
         npad = np.zeros((nyp, nxp))
         npad[:nyf, :nxf] = np.where(d.valid, d.n, 0.0)
         cnt = vpad.reshape(nyc, r, nxc, r).sum(axis=(1, 3))
@@ -376,10 +390,14 @@ class Model:
         self.loss = d.losses is not None
         a = self.a = bk.allocate(nb.layout(nyc, nxc, r, len(points) + n_cp, len(d.series),
                                            n_values + cblock.size + bblock.size, real=real,
-                                           loss=self.loss))
+                                           loss=self.loss, nlev=d.conv_levels))
         a["s"][:] = t.s.reshape(-1)
-        a["sx"][:] = t.sx.reshape(-1)
-        a["sy"][:] = t.sy.reshape(-1)
+        if d.conv_levels:          # each face: its r sills, then its ladder (kernels_nit.metal)
+            a["sx"][:] = np.concatenate([t.sx, t.cx], axis=-1).reshape(-1)
+            a["sy"][:] = np.concatenate([t.sy, t.cy], axis=-1).reshape(-1)
+        else:
+            a["sx"][:] = t.sx.reshape(-1)
+            a["sy"][:] = t.sy.reshape(-1)
         a["zb"][:] = np.stack([t.zbed, t.zmean], axis=-1).reshape(-1)
         a["nf"][:nyc * nxc] = np.where(ok, ncell, 0.0).reshape(-1)
         if self.loss:
@@ -431,6 +449,7 @@ class Model:
                 okb[c] |= np.uint8(bit)
             p.n_bface, p.bbase = bblock.size // br.BLOCK, b0
         p.nx, p.ny, p.r, p.m = nxc, nyc, r, r * r
+        p.nlev, p.sw = d.conv_levels, nb.face_words(r, d.conv_levels)
         p.n_p, p.n_series = len(points) + n_cp, len(d.series)
         p.rain1 = 0 if d.rain_index is None else d.rain_index + 1
         p.loss = 1 if self.loss else 0
@@ -484,8 +503,7 @@ class Model:
                                     ref.ok[:-1, :] & ref.ok[1:, :])):
             if okp.size == 0:
                 continue
-            _ef, dd, top = inner(ref.eta)
-            _A, hf, _K = ref._hk(dd)
+            (_A, hf, _K), top = inner(ref.eta)
             aL = np.sum(sl < top[..., None], axis=-1) * t.asub
             aR = np.sum(sr < top[..., None], axis=-1) * t.asub
             ar = np.maximum(np.minimum(aL, aR), t.asub)
@@ -836,7 +854,8 @@ def _run(d, bk, progress, cancel, say):
     stats = {"engine": NAME, "version": VERSION, "backend": bk.kind, "device": bk.device,
              "precision": "float64" if m.real == np.float64 else "float32",
              "scheme": "nit", "subgrid_r": r, "face_rule": d.rule, "theta_min": d.theta_min,
-             "slope_gate": list(d.slope_gate) if d.slope_gate else None, "coarse_cells": nyc * nxc,
+             "slope_gate": list(d.slope_gate) if d.slope_gate else None,
+             "conv_levels": d.conv_levels, "coarse_cells": nyc * nxc,
              "fine_cells": nyf * nxf, "steps": st["steps"], "batches": st["batches"],
              "sim_time_s": t, "wall_s": round(wall, 2), "injected_m3": tot["vin"],
              "outflow_m3": tot["vout"], "rain_m3": tot["vrain"], "clipped_m3": tot["clip"],
