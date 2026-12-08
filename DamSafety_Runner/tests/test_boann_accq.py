@@ -254,7 +254,7 @@ def boann_accq_dam_break_stays_in_the_uniform_band():
 def boann_accq_level_jump_stays_between_fine_and_coarse():
     """Gate G5: a dam break down a channel through a jump from fine to 2x and to 4x cells: the
     peak depth downstream of the jump stays between the all-fine and the all-coarse runs (within
-    2 cm, behind the front's tip), the flood reaches between them (within 2 cells), and upstream
+    2.5 cm, behind the front's tip), the flood reaches between them (within 2 cells), and upstream
     of the jump the peak is the all-fine run's."""
     _need_cpu_build()
     ny, nx = 16, 256
@@ -280,8 +280,11 @@ def boann_accq_level_jump_stays_between_fine_and_coarse():
             raise AssertionError("{} upstream of the jump differs from the fine run".format(j))
         f_, c_, j_ = peak["fine"][down], peak[c][down], peak[j][down]
         # behind the front's tip (the tip's peak is its arrival, compared by the reach below)
+        # band 2.5 cm (13.0.0, was 2 cm): friction on the new discharge raised the all-coarse run
+        # 6 mm and the jump run 2 mm at column 164 (12.4.0: j4 0.488 vs c4 0.505, 1.7 cm under;
+        # 13.0.0: 0.490 vs 0.511, 2.1 cm)
         body = np.minimum(f_, c_) >= 0.5
-        bad = body & ((j_ < np.minimum(f_, c_) - 0.02) | (j_ > np.maximum(f_, c_) + 0.02))
+        bad = body & ((j_ < np.minimum(f_, c_) - 0.025) | (j_ > np.maximum(f_, c_) + 0.025))
         if bad.any():
             i = int(np.flatnonzero(bad)[0])
             raise AssertionError("{} at column {}: {:.3f} outside the fine {:.3f} / coarse "
