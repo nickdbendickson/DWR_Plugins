@@ -22,12 +22,12 @@ grid.
 Bridges (0.2.0, Boann 12.4.0): the uniform ACC's bridge face update, word for word, on bridge
 faces whose two cells are kept fine (the face's slope over dx, as on the uniform grid).
 
-In-terrain breach (1.1.0, Boann 13.4.0): the uniform ACC's notch (bc9.Breach), word for word, on
+In-terrain breach (1.1.0, Boann 13.5.0): the uniform ACC's notch (bc9.Breach), word for word, on
 the same bed-update times. Every breach cell is kept fine, so the notch lowers that cell's own bed
 as on the uniform grid. The .pool file reads the pool from the leaves whose fine cells are mostly
 under the pool mask: the water they hold, and the net discharge across the faces round them.
 
-Rainfall losses (1.3.0, Boann 13.6.0): losses.py on the fine grid; a leaf's share of the rain is
+Rainfall losses (1.3.0, Boann 13.7.0): losses.py on the fine grid; a leaf's share of the rain is
 the mean of its fine cells', return flow lands on the leaf over its fine cells. Run-on is refused.
 
 No dry-tile skip, no restart files, no particle tracker (the deck's tracker words are ignored with
@@ -52,7 +52,7 @@ from . import qtmesh
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC on a quadtree (local inertial, block quadtree)"
-VERSION = "1.3.0"     # 1.3.0 (Boann 13.6.0): rainfall losses. 1.2.0 (Boann 13.5.0): dry-tile skip. 1.1.0 (Boann 13.4.0): in-terrain breach. 1.0.0 (Boann 13.0.0): friction on the new discharge (as ACC). 0.2.0 (Boann 12.4.0): culvert links and bridges. 0.1.0 (Boann 12.3.0): first quadtree ACC (CPU, Metal, OpenCL)
+VERSION = "1.3.0"     # 1.3.0 (Boann 13.7.0): rainfall losses. 1.2.0 (Boann 13.6.0): dry-tile skip. 1.1.0 (Boann 13.5.0): in-terrain breach. 1.0.0 (Boann 13.0.0): friction on the new discharge (as ACC). 0.2.0 (Boann 12.4.0): culvert links and bridges. 0.1.0 (Boann 12.3.0): first quadtree ACC (CPU, Metal, OpenCL)
 
 G, H_DRY, H_VEL, H_MAX = e9.G, e9.H_DRY, e9.H_VEL, e9.H_MAX
 NODATA = e9.NODATA
@@ -379,7 +379,7 @@ class Engine:
                     fs.append(f)
                 self.gauge_faces.append((g.sign, fs))
 
-    # -- dry-tile skip (Boann 13.5.0) ---------------------------------------------------------
+    # -- dry-tile skip (Boann 13.6.0) ---------------------------------------------------------
     # As engine_fvq.Engine: a step wets at most one more cell across a face (two dry cells carry
     # no flow), so water from a wet tile reaches a tile SKIP_D tiles away only after SKIP_D x 16 /
     # s steps, s the largest cell's side in fine cells. The host marks the tiles that held water
@@ -482,7 +482,7 @@ class Engine:
         sdh = self.bk.arrays["sdh"]
         return [tuple(float(v) for v in sdh[s0:s0 + cv.N_STATE]) for s0 in self.c_state]
 
-    # -- rainfall losses (Boann 13.5.0): losses.py works on the fine grid; a leaf takes the mean
+    # -- rainfall losses (Boann 13.6.0): losses.py works on the fine grid; a leaf takes the mean
     # of its fine cells' factors, and water given back lands on the leaf over its fine cells
     def set_rain_factor(self, f):
         """Each leaf's share of the rain from now on: the mean of its fine cells' (losses.py).

@@ -8,7 +8,7 @@ Each tile takes the finest level any rule asks for, then the 2:1 rule refines it
     qt_coarsest M       the coarsest cell in metres (default 8x the DEM cell; at most the tile)
     qt_tol M            relief: the coarsest level whose leaf mean beds stand within M metres
                         of every fine bed under them (default 0.10)
-    qt_relief plane     (Boann 13.5.0) measure the relief from each leaf's least-squares plane
+    qt_relief plane     (Boann 13.6.0) measure the relief from each leaf's least-squares plane
                         instead of its mean: an even slope coarsens, its ditches and roads do
                         not (default mean)
     qt_channels         refine the main channels: D4 flow accumulation on the filled DEM above

@@ -1,4 +1,4 @@
-"""Boann 13.6.0: rainfall losses on the quadtree (engine_fvq.py, engine_accq.py). losses.py runs on
+"""Boann 13.7.0: rainfall losses on the quadtree (engine_fvq.py, engine_accq.py). losses.py runs on
 the fine grid as on the uniform engines; each leaf's share of the rain is the mean of its fine
 cells' shares, and return flow lands on a leaf as its fine cells' volume over its area. Run-on
 (`runon`) is refused: a coarse cell holds one level over fine cells that each soak in their own
