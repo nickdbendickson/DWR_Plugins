@@ -53,7 +53,7 @@ writes that .par so it can be read or kept.
     limitslopes = true           # any other key is a .par word: true writes the bare word,
     facerule = "slope"           # false leaves it out, a value writes "word value"
 
-    [losses]                     # losses (losses.py, Boann 11.2.0 / 13.1.0); off when absent
+    [losses]                     # losses (losses.py, Boann 11.2.0 / 13.2.0); off when absent
     method = "scs"               # losses: scs (curve number) or greenampt
     interval = 60.0              # lossint, s
     cn = 75                      # cn (one value) ...
@@ -63,7 +63,7 @@ writes that .par so it can be read or kept.
     psi = 110.1                  # ga_psi, mm (or psi_file -> ga_psifile)
     dtheta = 0.3                 # ga_dtheta (or dtheta_file -> ga_dthetafile)
     f0 = 0.0                     # ga_f0, mm infiltrated at the start
-    runon = true                 # runon: standing water soaks in too (greenampt; 13.1.0)
+    runon = true                 # runon: standing water soaks in too (greenampt; 13.2.0)
     dry_hours = 6                # scs_dry_h: a cell dry this long starts a new storm
     recovery_hours = 24          # ga_recover_h: e-folding hours of the soil's recovery
     frozen = "limited"           # frozen: restricted, limited or unlimited
@@ -74,7 +74,7 @@ writes that .par so it can be read or kept.
     ddf = 3.0                    # snow_ddf, mm per deg C per day, and tbase -> snow_tbase
     swe = 40                     # swe, mm on the ground (or swe_file -> swefile)
     return_frac = 0.3            # return_frac: share of the soaked-in water that comes back
-                                 # (or return_frac_file -> return_fracfile; 13.1.0)
+                                 # (or return_frac_file -> return_fracfile; 13.2.0)
     return_hours = 12            # return_k_h: the store's time constant, hours
 
     [mesh]                       # Boann 12.2.0: the quadtree (qtbuild.py); kind = "uniform" is the default

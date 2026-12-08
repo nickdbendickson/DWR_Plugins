@@ -123,6 +123,8 @@ struct Params {
     uint n_bface;         // bridge faces (0: none, 10.11.0); their block is ser_v[bbase ..)
     uint bbase;
     uint loss;      // 1: rainfall losses (losses.py): nf[nx*ny + c] is coarse cell c's share of the rain
+    uint nlev;            // conveyance-ladder levels per face (0: off, sums over the sills; 13.1.0)
+    uint sw;              // words per face in sx / sy: r sills, then 2 nlev + 2 ladder words
 };
 
 #define MF_ARGS_NIT \
@@ -236,6 +238,44 @@ inline NitFace nit_face(device const nreal* sill, uint r, nreal ef, nreal dxf, n
         sk += pow(d, (nreal)(5.0 / 3.0));
     }
     NitFace f;
+    f.A = sd * dxf;
+    f.h = f.A / dx;
+    f.K = sk * dxf / dx;
+    if (f.K < (nreal)NIT_K_MIN) f.K = (nreal)NIT_K_MIN;
+    return f;
+}
+
+// the face under the run's options (13.1.0): the sums from the face's conveyance ladder when the
+// run has them (nit_tables.conv_ladders / conv_lookup; after Segais's clean-room conveyance tables),
+// else nit_face over the sills, bit for bit. The ladder follows the r sills: [z0, span, Sh_0..L-1,
+// T_0..L-1], node k at z0 + span (k / (L - 1))^2; Sh and T = (sum d^(5/3))^(3/5) are interpolated
+// linearly in level between the two nodes around ef, then T is raised back to 5/3.
+inline NitFace nit_face_p(constant Params& p, device const nreal* sill, nreal ef, nreal dxf,
+                          nreal dx) {
+    if (p.nlev == 0u) return nit_face(sill, p.r, ef, dxf, dx);
+    device const nreal* lad = sill + p.r;
+    uint L = p.nlev;
+    NitFace f;
+    nreal z0 = lad[0];
+    if (ef <= z0) {
+        f.A = 0;
+        f.h = 0;
+        f.K = (nreal)NIT_K_MIN;
+        return f;
+    }
+    nreal m2 = (nreal)(L - 1u) * (nreal)(L - 1u);
+    nreal tt = (ef - z0) / lad[1];
+    nreal x = (nreal)(L - 1u) * sqrt(tt);
+    uint k = (x >= (nreal)(L - 2u)) ? L - 2u : (uint)x;
+    nreal kf = (nreal)k;
+    nreal a = kf * kf / m2;
+    nreal b = (kf + (nreal)1.0) * (kf + (nreal)1.0) / m2;
+    nreal w = (tt - a) / (b - a);
+    device const nreal* sh = lad + 2u + k;
+    device const nreal* tk = lad + 2u + L + k;
+    nreal sd = sh[0] + w * (sh[1] - sh[0]);
+    nreal tv = tk[0] + w * (tk[1] - tk[0]);
+    nreal sk = (tv > 0) ? pow(tv, (nreal)(5.0 / 3.0)) : (nreal)0;
     f.A = sd * dxf;
     f.h = f.A / dx;
     f.K = sk * dxf / dx;
@@ -596,7 +636,8 @@ kernel void k_begin_nit(MF_ARGS_NIT) {
 // the edge face of edge position e (cell c, inner neighbour c2 / none, sills, outward sign)
 inline nreal nit_edge(device const uint* ekind, device const nreal* elev, device const uint* eser,
                       device const nreal* ssamp, device const uchar* ok, device const nreal* zb,
-                      device const nreal* eta, device const nreal* nf, uint r, nreal dx, nreal dxf,
+                      device const nreal* eta, device const nreal* nf, constant Params& p, nreal dx,
+                      nreal dxf,
                       uint e, uint c, bool inner_ok, uint c2, device const nreal* sill, nreal sgn,
                       nreal qprev, nreal dt) {
     uint kind = ekind[e];
@@ -607,7 +648,7 @@ inline nreal nit_edge(device const uint* ekind, device const nreal* elev, device
     nreal lev = (kind == E_HVAR) ? ssamp[eser[e]] : elev[e];
     nreal eg = (kind == E_FREE) ? ec - fabs(ec - ein) : lev;
     nreal ef = (ec > eg) ? ec : eg;
-    NitFace f = nit_face(sill, r, ef, dxf, dx);
+    NitFace f = nit_face_p(p, sill, ef, dxf, dx);
     nreal qo_prev = sgn * qprev;
     nreal q0 = (kind == E_FREE) ? fabs(qo_prev) : qo_prev;
     nreal S = (eg - ec) / dx;
@@ -627,7 +668,7 @@ kernel void k_faces_nit(MF_ARGS_NIT) {
     nreal dx = cst[C_DX], dxf = cst[C_DXF];
     if (j < ny) {                           // x face (j, i): west of cell (j, i)
         uint fi = j * (nx + 1u) + i;
-        device const nreal* sill = sx + (size_t)fi * r;
+        device const nreal* sill = sx + (size_t)fi * p.sw;
         nreal q = 0;
         if (i > 0u && i < nx) {
             uint L = j * nx + i - 1u, R = L + 1u;
@@ -635,7 +676,7 @@ kernel void k_faces_nit(MF_ARGS_NIT) {
                 nreal eL = eta[L], eR = eta[R];
                 nreal top = (eL > eR) ? eL : eR;
                 nreal ef = top - nit_drop_p(p, cst, eL, eR, zb[2u * L + 1u], zb[2u * R + 1u]);
-                NitFace f = nit_face(sill, r, ef, dxf, dx);
+                NitFace f = nit_face_p(p, sill, ef, dxf, dx);
                 nreal S = (eR - eL) / dx;
                 nreal n = (nreal)0.5 * (nf[L] + nf[R]);
                 uint be = ((ok[L] & NIT_OK_BX) != 0u) ? nit_bface(ser_v, fi, 0u, p) : NIT_NOFACE;
@@ -655,12 +696,12 @@ kernel void k_faces_nit(MF_ARGS_NIT) {
             }
         } else if (i == 0u) {
             uint c = j * nx;
-            q = nit_edge(ekind, elev, eser, ssamp, ok, zb, eta, nf, r, dx, dxf,
+            q = nit_edge(ekind, elev, eser, ssamp, ok, zb, eta, nf, p, dx, dxf,
                          2u * nx + j, c, nx > 1u && ok[c + 1u] != 0, c + 1u, sill,
                          (nreal)-1.0, qx[fi], dt);
         } else {
             uint c = j * nx + nx - 1u;
-            q = nit_edge(ekind, elev, eser, ssamp, ok, zb, eta, nf, r, dx, dxf,
+            q = nit_edge(ekind, elev, eser, ssamp, ok, zb, eta, nf, p, dx, dxf,
                          2u * nx + ny + j, c, nx > 1u && ok[c - 1u] != 0, c - 1u,
                          sill, (nreal)1.0, qx[fi], dt);
         }
@@ -668,7 +709,7 @@ kernel void k_faces_nit(MF_ARGS_NIT) {
     }
     if (i < nx) {                           // y face (j, i): north of cell (j, i)
         uint fi = j * nx + i;
-        device const nreal* sill = sy + (size_t)fi * r;
+        device const nreal* sill = sy + (size_t)fi * p.sw;
         nreal q = 0;
         if (j > 0u && j < ny) {
             uint L = (j - 1u) * nx + i, R = L + nx;
@@ -676,7 +717,7 @@ kernel void k_faces_nit(MF_ARGS_NIT) {
                 nreal eL = eta[L], eR = eta[R];
                 nreal top = (eL > eR) ? eL : eR;
                 nreal ef = top - nit_drop_p(p, cst, eL, eR, zb[2u * L + 1u], zb[2u * R + 1u]);
-                NitFace f = nit_face(sill, r, ef, dxf, dx);
+                NitFace f = nit_face_p(p, sill, ef, dxf, dx);
                 nreal S = (eR - eL) / dx;
                 nreal n = (nreal)0.5 * (nf[L] + nf[R]);
                 uint be = ((ok[L] & NIT_OK_BY) != 0u) ? nit_bface(ser_v, fi, 1u, p) : NIT_NOFACE;
@@ -698,12 +739,12 @@ kernel void k_faces_nit(MF_ARGS_NIT) {
             }
         } else if (j == 0u) {
             uint c = i;
-            q = nit_edge(ekind, elev, eser, ssamp, ok, zb, eta, nf, r, dx, dxf,
+            q = nit_edge(ekind, elev, eser, ssamp, ok, zb, eta, nf, p, dx, dxf,
                          i, c, ny > 1u && ok[c + nx] != 0, c + nx, sill,
                          (nreal)-1.0, qy[fi], dt);
         } else {
             uint c = (ny - 1u) * nx + i;
-            q = nit_edge(ekind, elev, eser, ssamp, ok, zb, eta, nf, r, dx, dxf,
+            q = nit_edge(ekind, elev, eser, ssamp, ok, zb, eta, nf, p, dx, dxf,
                          nx + i, c, ny > 1u && ok[c - nx] != 0, c - nx, sill,
                          (nreal)1.0, qy[fi], dt);
         }
@@ -890,12 +931,12 @@ kernel void k_track_nit(MF_ARGS_NIT) {
         bool xa = side < 2u;
         bool hi = (side & 1u) != 0u;        // east / south
         uint fi = xa ? fx + (hi ? 1u : 0u) : c + (hi ? nx : 0u);
-        device const nreal* sill = (xa ? sx : sy) + (size_t)fi * r;
+        device const nreal* sill = (xa ? sx : sy) + (size_t)fi * p.sw;
         nreal q = xa ? qx[fi] : qy[fi];
         bool edge = xa ? (hi ? i + 1u == nx : i == 0u) : (hi ? j + 1u == ny : j == 0u);
         nreal v = 0;
         if (edge) {
-            v = nit_speed(q, nit_face(sill, r, ec, dxf, dx));
+            v = nit_speed(q, nit_face_p(p, sill, ec, dxf, dx));
         } else {
             uint o = xa ? (hi ? c + 1u : c - 1u) : (hi ? c + nx : c - nx);
             if (ok[o] != 0) {
@@ -903,7 +944,7 @@ kernel void k_track_nit(MF_ARGS_NIT) {
                 nreal eL = eta[L], eR = eta[R];
                 nreal top = (eL > eR) ? eL : eR;
                 nreal ef = top - nit_drop_p(p, cst, eL, eR, zb[2u * L + 1u], zb[2u * R + 1u]);
-                v = nit_speed(q, nit_face(sill, r, ef, dxf, dx));
+                v = nit_speed(q, nit_face_p(p, sill, ef, dxf, dx));
             }
         }
         if (xa) { if (v > ux) ux = v; } else { if (v > uy) uy = v; }
@@ -918,11 +959,11 @@ kernel void k_track_nit(MF_ARGS_NIT) {
         uint o = xa ? c + 1u : c + nx;
         if (ok[o] == 0) continue;
         uint fi = xa ? fx + 1u : c + nx;
-        device const nreal* sill = (xa ? sx : sy) + (size_t)fi * r;
+        device const nreal* sill = (xa ? sx : sy) + (size_t)fi * p.sw;
         nreal eL = ec, eR = eta[o];
         nreal top = (eL > eR) ? eL : eR;
         nreal ef = top - nit_drop_p(p, cst, eL, eR, zb[2u * c + 1u], zb[2u * o + 1u]);
-        NitFace f = nit_face(sill, r, ef, dxf, dx);
+        NitFace f = nit_face_p(p, sill, ef, dxf, dx);
         if (f.h > (nreal)NIT_H_DRY) {
             nreal aL = nit_area(sc, p.m, asub, top);
             nreal aR = nit_area(s + (size_t)o * p.m, p.m, asub, top);

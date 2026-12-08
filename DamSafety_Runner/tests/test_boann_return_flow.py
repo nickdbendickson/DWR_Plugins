@@ -1,4 +1,4 @@
-"""Boann 13.1.0 return flow (losses.py: return_frac, return_k_h): the share of the soaked-in water
+"""Boann 13.2.0 return flow (losses.py: return_frac, return_k_h): the share of the soaked-in water
 that comes back onto the grid through a linear store, on ACC, FV1 and NIT. Off unless the deck
 asks; with it off a run writes the same files as before.
 
