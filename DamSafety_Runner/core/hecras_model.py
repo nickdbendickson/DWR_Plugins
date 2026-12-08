@@ -151,6 +151,41 @@ STRUCT_CLIP_ENV = "NDBREACH_HECRAS_STRUCT_CLIP_FT"
 STRUCT_CLIP_SIDE_FT = 25.0     # the ground each side is read this far beyond the road's top
 DROP_GUESS_NO_FILL_ENV = "NDBREACH_HECRAS_DROP_GUESS_NO_FILL"
 SEAT_INVERTS_ENV = "NDBREACH_HECRAS_SEAT_INVERTS"
+# 3.148.0 (HEC-RAS "Barrel GIS Data", 6.6 culvert editor; keywords read from a geometry HEC-RAS
+# 6.6 saved, 12-08: 'Conn Culvert Barrel=<n>,<name>,<points>' + the X Y points after the barrel
+# station line; 'Conn Culv Depth Blocked=' after 'Conn Culv Bottom n=' / 'Conn Culv Bottom
+# Depth='; HEC-RAS stored Default Centerline 0 and the depth in the geometry HDF): each barrel
+# gets its own line, its ends at the lowest ground within BARREL_REACH_CELLS cells beyond the
+# barrel's own half length on each side (the channel, not the road shoulder), so it drains the
+# cell that holds the water (Absaraka NBI 9116181: the default barrel ended 1.25 ft above its
+# cell bed and went wet and dry every step). NDBREACH_HECRAS_BARREL_GIS=0 leaves HEC-RAS's
+# default barrels. Depth Blocked (sediment) is an option only: NDBREACH_HECRAS_CULVERT_DEPTH_
+# BLOCKED in ft (0 = none, the default), at most BLOCKED_MAX_FRAC of the rise.
+BARREL_GIS_ENV = "NDBREACH_HECRAS_BARREL_GIS"
+BARREL_REACH_CELLS = 1.0
+DEPTH_BLOCKED_ENV = "NDBREACH_HECRAS_CULVERT_DEPTH_BLOCKED"
+BLOCKED_MAX_FRAC = 0.9
+
+
+def barrel_gis(environ=None):
+    """3.148.0: True (default) = each culvert barrel gets its own GIS line."""
+    return _env_flag(BARREL_GIS_ENV, True, environ)
+
+
+def depth_blocked_ft(environ=None):
+    """3.148.0: NDBREACH_HECRAS_CULVERT_DEPTH_BLOCKED in ft (default 0 = none)."""
+    env = os.environ if environ is None else environ
+    v = str(env.get(DEPTH_BLOCKED_ENV, "")).strip()
+    if v == "":
+        return 0.0
+    try:
+        f = float(v)
+    except ValueError:
+        raise HecRasModelError("{} must be a number of feet (got {!r})".format(
+            DEPTH_BLOCKED_ENV, v))
+    if not 0.0 <= f <= 50.0:
+        raise HecRasModelError("{} must be 0 to 50 ft (got {!r})".format(DEPTH_BLOCKED_ENV, v))
+    return f
 
 
 def _env_flag(name, default=True, environ=None):
@@ -592,6 +627,8 @@ def barrel_ends(c):
     connection line, across it, the barrel length long. The line is drawn left to right looking
     downstream, so the headwater side is on its right."""
     cv = c.get("culvert") or {}
+    if cv.get("gis"):                    # 3.148.0: the barrels' own lines
+        return [(tuple(u), tuple(d)) for u, d in cv["gis"]]
     A = np.asarray(c["line"][0], float)
     B = np.asarray(c["line"][-1], float)
     L = float(np.hypot(*(B - A))) or 1.0
@@ -647,7 +684,13 @@ def structure_block(c, now):
         for s in culv["stations"]:
             st += [s, s]                         # upstream and downstream station of a barrel
         L += lines8(st)
+        for i, (u, d) in enumerate(culv.get("gis") or [], 1):
+            # 3.148.0: Barrel GIS Data, as HEC-RAS 6.6 saves it
+            L.append("Conn Culvert Barrel={},Barrel #{},2".format(i, i))
+            L += lines_xy([u, d], 2)
         L.append("Conn Culv Bottom n={}".format(num(culv["n"], 4)))
+        if culv.get("depth_blocked"):
+            L.append("Conn Culv Depth Blocked={}".format(num(culv["depth_blocked"], 3)))
     L.append("Conn Outlet Rating Curve= 0 ,False,,")
     return L
 
@@ -1292,8 +1335,32 @@ def structure_crest(line, ground, step, flat=0.0):
     return dense[k], k, along, zl, dense, notes
 
 
+def _barrel_lines(A, B, stations, length, ground, step, cell):
+    """3.148.0: one line per barrel, across the connection line A-B at the barrel's station
+    (headwater end on the right of the line looking from A to B, as barrel_ends), each end at the
+    lowest ground from half the barrel length out to BARREL_REACH_CELLS cells beyond it (the
+    nearest of equal lows). Returns [(headwater end, tailwater end)]."""
+    A, B = np.asarray(A, float), np.asarray(B, float)
+    t = (B - A) / (float(np.hypot(*(B - A))) or 1.0)
+    down = np.array([-t[1], t[0]])
+    h = 0.5 * float(length or 0.0)
+    ss = np.arange(h, h + BARREL_REACH_CELLS * float(cell) + 0.5 * step, max(step, 1e-6))
+    out = []
+    for sb in stations:
+        P = A + t * float(sb)
+        ends = []
+        for sign in (-1.0, 1.0):
+            pts = P[None, :] + sign * ss[:, None] * down[None, :]
+            z = ground(pts)
+            k = int(np.nanargmin(z)) if np.isfinite(z).any() else 0
+            ends.append(tuple(round(float(v), 3) for v in pts[k]))
+        out.append((ends[0], ends[1]))
+    return out
+
+
 def structure_connection(s, line, ground, perimeter, cell, step, units, name, avoid=(),
-                         neighbours=(), clip_ft=None, overflow_2d=None, drop_guess=None):
+                         neighbours=(), clip_ft=None, overflow_2d=None, drop_guess=None,
+                         gis=None, blocked_ft=None):
     """One Runner structure (structures.Structure) as a connection inside the 2D area.
 
     `line` is the structure's line in the model CRS (upstream end first), `ground(xy)` the
@@ -1451,6 +1518,15 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
                           "inverts_from": " / ".join("run" if g else "terrain" for g in given),
                           # 3.148.0: inverts not surveyed (terrain, or a guessed culvert's)
                           "seat": [bool(out["guess"] or not g) for g in given]}
+        cv_ = out["culvert"]
+        if (barrel_gis() if gis is None else gis):
+            cv_["gis"] = _barrel_lines(A, B, stations, cv_["length"], ground, step, cell)
+        blk = units.from_ft(depth_blocked_ft() if blocked_ft is None else blocked_ft)
+        if blk > 0:
+            cv_["depth_blocked"] = round(min(blk, BLOCKED_MAX_FRAC * rise_u), 3)
+            if blk > BLOCKED_MAX_FRAC * rise_u:
+                notes.append("depth blocked capped at {:g} x the rise ({:.2f} {u})".format(
+                    BLOCKED_MAX_FRAC, cv_["depth_blocked"], u=units.len_name))
         road = el[np.abs(st - sc) <= 0.5 * group + step]
         no_fill = len(road) and float(road.min()) < max(inv) + rise_u - tol
         if no_fill and out["guess"] and (drop_guess_no_fill() if drop_guess is None
@@ -6201,7 +6277,18 @@ def structures_readme(m, sinfo):
                 "(a gap).", "- The barrels sit side by side about the crossing of the two "
                 "lines, {:g} x the span apart, on HEC-RAS's default barrel centrelines (across "
                 "the connection line). The Runner's own lines are in the layout GeoPackage "
-                "(layer 'Structures from the run').".format(1.1), ""]
+                "(layer 'Structures from the run').".format(1.1)]
+        if any((c.get("culvert") or {}).get("gis") for c in ex):
+            out += ["- Barrel GIS Data (3.148.0): each barrel has its own line across the "
+                    "connection, its ends at the lowest ground within {:g} cell beyond the "
+                    "barrel's half length on each side, so it drains the channel cell rather "
+                    "than the road shoulder ({}=0 for HEC-RAS's default barrels).".format(
+                        BARREL_REACH_CELLS, BARREL_GIS_ENV)]
+        nb_ = [c["name"] for c in ex if (c.get("culvert") or {}).get("depth_blocked")]
+        if nb_:
+            out += ["- Depth Blocked (option {}): {} culvert(s) blocked from the invert up to "
+                    "the depth given (sediment).".format(DEPTH_BLOCKED_ENV, len(nb_))]
+        out += [""]
     ren = sinfo.get("renamed") or []
     if ren:
         out += ["Renamed for HEC-RAS (3.10.75; HEC-RAS refuses \"/\", \",\" and \"=\" in a "

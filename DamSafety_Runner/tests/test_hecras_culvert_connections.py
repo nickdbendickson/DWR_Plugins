@@ -207,3 +207,65 @@ def hecras_culvert_connection_switches_read_the_environment():
             continue
         raise AssertionError(bad)
     assert hm.is_guess(_culvert(guess=True)) and not hm.is_guess(_culvert())
+
+
+@test
+def hecras_culvert_barrels_get_their_own_lines_to_the_channel():
+    """3.148.0: 'Conn Culvert Barrel=' lines (Barrel GIS Data, as HEC-RAS 6.6 saves them), each
+    end at the lowest ground beyond the barrel's half length; the cell checks use those ends."""
+    tmp = tempfile.mkdtemp()
+    try:
+        s, _ = _connect(tmp, [_culvert()])
+        c = s["exported"][0]
+        cv = c["culvert"]
+        assert cv["gis"] and len(cv["gis"]) == cv["barrels"], cv
+        assert hm.barrel_ends(c) == [(tuple(u), tuple(d)) for u, d in cv["gis"]]
+        blk = "\n".join(hm.structure_block(c, datetime.datetime(2026, 12, 8)))
+        assert "Conn Culvert Barrel=1,Barrel #1,2" in blk, blk
+        i = blk.index("Conn Culvert Barrel=1")
+        assert i < blk.index("Conn Culv Bottom n="), blk
+        assert "Depth Blocked" not in blk, blk                     # off unless asked for
+        # the ends reach the channel (CHANNEL, below the floor) beyond the road toe
+        ground_z = []
+        from osgeo import gdal
+        ds = gdal.Open(os.path.join(tmp, "t.tif"))
+        gt, z = ds.GetGeoTransform(), ds.ReadAsArray()
+        for u, d in cv["gis"]:
+            for x, y in (u, d):
+                ground_z.append(z[int((y - gt[3]) / gt[5]), int((x - gt[0]) / gt[1])])
+        assert max(ground_z) <= CHANNEL + 0.01, ground_z
+        u, d = cv["gis"][0]
+        assert (u[1] - Y0) * (d[1] - Y0) < 0, cv["gis"]          # one end each side of the road
+        # the switch leaves HEC-RAS's default barrels
+        s, _ = _connect(tmp, [_culvert()], env={hm.BARREL_GIS_ENV: "0"})
+        c = s["exported"][0]
+        assert not c["culvert"].get("gis")
+        assert "Conn Culvert Barrel" not in "\n".join(hm.structure_block(
+            c, datetime.datetime(2026, 12, 8)))
+    finally:
+        shutil.rmtree(tmp)
+
+
+@test
+def hecras_culvert_depth_blocked_is_an_option_only():
+    tmp = tempfile.mkdtemp()
+    try:
+        s, _ = _connect(tmp, [_culvert()], env={hm.DEPTH_BLOCKED_ENV: "1.0"})
+        c = s["exported"][0]
+        assert abs(c["culvert"]["depth_blocked"] - 1.0) < 1e-9, c["culvert"]
+        blk = "\n".join(hm.structure_block(c, datetime.datetime(2026, 12, 8)))
+        assert "Conn Culv Depth Blocked=1" in blk, blk
+        assert blk.index("Conn Culv Bottom n=") < blk.index("Conn Culv Depth Blocked="), blk
+        # capped below the rise (4 ft box)
+        s, _ = _connect(tmp, [_culvert()], env={hm.DEPTH_BLOCKED_ENV: "10"})
+        cv = s["exported"][0]["culvert"]
+        assert abs(cv["depth_blocked"] - hm.BLOCKED_MAX_FRAC * cv["rise"]) < 0.01, cv
+        assert hm.depth_blocked_ft({}) == 0.0
+        for bad in ("x", "-1"):
+            try:
+                hm.depth_blocked_ft({hm.DEPTH_BLOCKED_ENV: bad})
+            except hm.HecRasModelError:
+                continue
+            raise AssertionError(bad)
+    finally:
+        shutil.rmtree(tmp)
