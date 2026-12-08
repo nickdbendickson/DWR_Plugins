@@ -198,7 +198,8 @@ def resolve_units(par):
                        "point")
             raise EngineError(
                 "the deck's {0}_units '{1}' is feet: Boann solves in metres and does not "
-                "convert units. {2}, then set {3}.".format(axis, decl, fix, _declare(axis)))
+                "convert units. {2}, then set {3}. If the grid is already in metres, only "
+                "change the declaration.".format(axis, decl, fix, _declare(axis)))
         raise EngineError(
             "the deck's {0}_units '{1}' is not a known unit; supply a metre grid and "
             "set {2} (Boann solves in SI).".format(axis, decl, _declare(axis)))

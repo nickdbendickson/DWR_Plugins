@@ -83,6 +83,7 @@ def test_feet_messages_name_the_right_fix_for_each_axis():
         assert "Reproject the grid" in m and '[domain] xy_units = "metres"' in m, m
         assert "-s_srs" in m and "EPSG:26914+5703" in m and "ellipsoidal" in m, m
         assert "-novshift" in m and "its CRS code if it has none" in m, m
+        assert "already in metres, only change the declaration" in m, m
 
 
 def _toml_case(d, units):
