@@ -24,8 +24,8 @@ Deck words read: DEMfile, fpfric, manningfile, startfile, bcifile, bdyfile, rain
 sim_time, initial_tstep, cfl, massint, saveint, inittm_depth, dirroot, resroot, subgrid,
 facerule slope|subedge, nitcrests 0|1, nitcrestheight <m>, nitsinuosity 0|1 (default 0, see
 SINUOSITY_DEFAULT), nitcoarse, nittheta <T> (10.5.0, default 0 = off), nitslopegate <lo> <hi>
-(10.5.0, default off), nitconvtable <L> (12.1.0, default 0 = off: L-level conveyance ladder per
-face instead of summing the r sub-edges, worth it at r >= 8), nitconvpad <m> (12.1.0, default 10:
+(10.5.0, default off), nitconvtable <L> (12.5.0, default 0 = off: L-level conveyance ladder per
+face instead of summing the r sub-edges, worth it at r >= 8), nitconvpad <m> (12.5.0, default 10:
 how far above a face's highest sill its ladder reaches before it extrapolates).
 Refused: breachfile (the tables are built from the bed at the start; spec "Breach file").
 Ignored with a note: upwind (spec decision 5: no flux weighting in NIT), sourcecfl (NIT always
@@ -59,7 +59,7 @@ from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "2.2.0"   # 2.2.0 (Boann 12.1.0): opt-in conveyance ladders (nitconvtable); 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
+VERSION = "2.2.0"   # 2.2.0 (Boann 12.5.0): opt-in conveyance ladders (nitconvtable); 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
 DEFAULT_R = 4
 MAX_R = 16
 DEFAULT_CONV_LEVELS = 32   # "nitconvtable" with no number
@@ -166,7 +166,7 @@ class Deck:
             notes.append("'nitslopegate' is ignored: it weights the slope rule's drop and the "
                          "face rule is {}.".format(self.rule))
             self.slope_gate = None
-        # 12.1.0 conveyance ladders (after Segais's conveyance tables): 0 = off, the sub-edge sums
+        # 12.5.0 conveyance ladders (after Segais's conveyance tables): 0 = off, the sub-edge sums
         self.conv_levels = int(float(par.get("nitconvtable", 0) or 0)) \
             if par.get("nitconvtable") is not True else DEFAULT_CONV_LEVELS
         if self.conv_levels != 0 and not 2 <= self.conv_levels <= MAX_CONV_LEVELS:
