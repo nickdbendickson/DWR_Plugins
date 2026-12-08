@@ -51,12 +51,13 @@ from . import nit_backend as nb
 from . import backends as be
 from . import bc9
 from . import culvert as cv
+from . import losses
 from . import bridge as br
 from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "2.0.0"   # 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
+VERSION = "2.1.0"   # 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
 DEFAULT_R = 4
 MAX_R = 16
 BATCH_STEPS = 256
@@ -219,6 +220,13 @@ class Deck:
         gf = path("gaugefile")
         if gf:
             self.gauges = dio._load("gauge file", dio.read_gauges, gf)
+        # rainfall losses (losses.py, Boann 11.2.0) on the fine grid; the coarse cell takes the
+        # mean of its fine cells' factors
+        self.losses = losses.from_par(par, wd, z.shape, self.valid)
+        if self.losses is not None and self.rain_index is None:
+            notes.append("'losses' does nothing without a rainfall file: the losses take only the "
+                         "rain (losses.py); this deck runs without them.")
+            self.losses = None
         # culverts (culvert.py): placed on the coarse grid by Model
         self.culvert_path = path("culvertfile")
         # bridges (bridge.py): rules on the coarse faces under a bridge deck, placed by Model
@@ -365,13 +373,17 @@ class Model:
         # kernel buffers
         n_values = sum(len(s[0]) for s in d.series)
         real = self.real = nb.real_dtype(bk)
+        self.loss = d.losses is not None
         a = self.a = bk.allocate(nb.layout(nyc, nxc, r, len(points) + n_cp, len(d.series),
-                                           n_values + cblock.size + bblock.size, real=real))
+                                           n_values + cblock.size + bblock.size, real=real,
+                                           loss=self.loss))
         a["s"][:] = t.s.reshape(-1)
         a["sx"][:] = t.sx.reshape(-1)
         a["sy"][:] = t.sy.reshape(-1)
         a["zb"][:] = np.stack([t.zbed, t.zmean], axis=-1).reshape(-1)
-        a["nf"][:] = np.where(ok, ncell, 0.0).reshape(-1)
+        a["nf"][:nyc * nxc] = np.where(ok, ncell, 0.0).reshape(-1)
+        if self.loss:
+            a["nf"][nyc * nxc:] = 1.0
         a["V"][:] = V0.reshape(-1)
         a["eta"][:] = eta0.reshape(-1)
         a["ok"][:] = ok.reshape(-1).astype(np.uint8)
@@ -421,6 +433,7 @@ class Model:
         p.nx, p.ny, p.r, p.m = nxc, nyc, r, r * r
         p.n_p, p.n_series = len(points) + n_cp, len(d.series)
         p.rain1 = 0 if d.rain_index is None else d.rain_index + 1
+        p.loss = 1 if self.loss else 0
         p.rule = nref.RULE_CODE[d.rule]
         p.gate = 1 if d.slope_gate is not None else 0
         p.theta = 1 if d.theta_min > 0.0 else 0
@@ -503,13 +516,21 @@ class Model:
         z = self.dem[:self.d.nyf, :self.d.nxf]
         return np.where(self.d.valid, np.maximum(up - z, 0.0), 0.0)
 
+    def set_rain_factor(self, f_fine):
+        """The coarse cells' shares of the rain (losses.py) from the fine cells' factors: the mean
+        over each block's valid fine cells. Returns the coarse factors."""
+        fc = losses.block_mean(f_fine, self.d.valid, self.r, (self.nyc, self.nxc))
+        n = self.nyc * self.nxc
+        self.a["nf"][n:2 * n] = fc.reshape(-1)
+        return fc
+
     def batch(self, t, t_end, nsteps):
         a = self.a
         cst = a["cst"]
         C = nb.C
         cst[C["T"]] = t
         cst[C["TEND"]] = t_end
-        for k in ("VIN", "VOUT", "VRAIN", "VCLIP", "STEPS"):
+        for k in ("VIN", "VOUT", "VRAIN", "VCLIP", "STEPS", "RAIND"):
             cst[C[k]] = 0.0
         cst[C["MINDT"]] = 1e30
         self.b.run_batch(self.p, nsteps)
@@ -519,7 +540,8 @@ class Model:
         cst = a["cst"]
         g = lambda k: float(cst[C[k]])        # noqa: E731
         return {"t": g("T"), "steps": int(round(g("STEPS"))), "vin": g("VIN"), "vout": g("VOUT"),
-                "vrain": g("VRAIN"), "clip": g("VCLIP"), "min_dt": g("MINDT"),
+                "vrain": g("VRAIN"), "raind": g("RAIND"), "clip": g("VCLIP"),
+                "min_dt": g("MINDT"),
                 "last_dt": g("LASTDT"), "qin": g("QIN"), "hmax": g("HMAX"), "vmax": g("VMAX")}
 
 
@@ -604,6 +626,12 @@ def _run(d, bk, progress, cancel, say):
         dis_f.write(gauge_row(0.0))
     vol0 = m.volume()
     tot = {"vin": 0.0, "vout": 0.0, "vrain": 0.0, "clip": 0.0}
+    lo = d.losses
+    loss_plan = {"t_next": 0.0, "fc": None, "ncoarse": float(m.ok.sum())}
+    if lo is not None:
+        tot.update(rain_gross=0.0, loss=0.0)
+        rain_ts, rain_rate = d.series[d.rain_index]
+        say("rainfall losses: {} (factors every {:g} s)".format(lo.method, lo.lossint))
     st = {"steps": 0, "min_dt": None, "last_dt": d.dt_max, "batches": 0, "hmax": 0.0,
           "vmax": 0.0}
     last = {"t": 0.0, "vin": 0.0, "vout": 0.0, "vrain": 0.0, "err": 0.0}
@@ -623,7 +651,7 @@ def _run(d, bk, progress, cancel, say):
                      "{:<10.4f} {:<13.4f} {:<14.6f} {:<12.4f} {:<12.4f}\n".format(
                          tt, st["last_dt"], st["min_dt"] if st["min_dt"] else st["last_dt"],
                          st["steps"], area, vol, qin, 0.0, qout, 0.0, err - last["err"],
-                         (tot["vrain"] - last["vrain"]) / span))
+                         tot["vrain"]))      # rain so far, a running total as ACC and FV write it
         mass_f.flush()
         last.update(t=tt, vin=tot["vin"], vout=tot["vout"], vrain=tot["vrain"], err=err)
 
@@ -660,6 +688,11 @@ def _run(d, bk, progress, cancel, say):
             "snap_k", "next_snap", "next_mass", "mean_dt", "vol0"))
         tot.update(rs["tot"])
         st.update(rs["st"])
+        if lo is not None and rs.get("losses"):
+            # the interval's factors as they were, so the resumed run is the uninterrupted one
+            lo.restore(rs["losses"]["state"])
+            loss_plan["t_next"] = rs["losses"]["t_next"]
+            loss_plan["fc"] = m.set_rain_factor(lo.factor)
         last.update(rs["last"])
         mass_f.seek(0)
         mass_f.truncate()
@@ -679,7 +712,9 @@ def _run(d, bk, progress, cancel, say):
             dis_f.flush()
             logs["discharge"] = open(root + ".discharge", encoding="utf-8").read()
         ck.save(tt, a, {"snap_k": snap_k, "next_snap": next_snap, "next_mass": next_mass,
-                        "mean_dt": mean_dt, "vol0": vol0, "tot": tot, "st": st, "last": last},
+                        "mean_dt": mean_dt, "vol0": vol0, "tot": tot, "st": st, "last": last,
+                        "losses": {"state": lo.state(), "t_next": loss_plan["t_next"]}
+                        if lo is not None else None},
                 logs=logs, tracker=trk)
 
     try:
@@ -695,6 +730,13 @@ def _run(d, bk, progress, cancel, say):
             # series knots): spec "Time step". The .mass / .discharge rows are written at the
             # first step end at or after each massint, so they do not shorten a step.
             t_event = min(sim, next_snap if next_snap is not None else sim)
+            if lo is not None:
+                if t >= loss_plan["t_next"] - 1e-9 * max(1.0, t):
+                    # a new loss interval: each cell's share of its rain
+                    t_next = min(lo.next_time(t), sim)
+                    fc = m.set_rain_factor(lo.plan(t, t_next, rain_ts, rain_rate))
+                    loss_plan.update(t_next=t_next, fc=fc)
+                t_event = min(t_event, loss_plan["t_next"])
             # aim short (80 % of the way at the larger of the last and the mean step) and top
             # up, so the row lands on the first step end past massint
             want = int(0.8 * (min(t_event, next_mass) - t) / max(mean_dt, st["last_dt"], 1e-6))
@@ -704,6 +746,12 @@ def _run(d, bk, progress, cancel, say):
             if out["steps"]:
                 for k in ("vin", "vout", "vrain", "clip"):
                     tot[k] += out[k]
+                if lo is not None:
+                    # the kernels added raind (m) x each coarse cell's factor x its area
+                    lo.commit(out["raind"])
+                    gross = out["raind"] * dxc * dxc * loss_plan["ncoarse"]
+                    tot["rain_gross"] += gross
+                    tot["loss"] += gross - out["vrain"]
                 st["steps"] += out["steps"]
                 st["min_dt"] = out["min_dt"] if st["min_dt"] is None else min(st["min_dt"],
                                                                               out["min_dt"])
@@ -799,6 +847,12 @@ def _run(d, bk, progress, cancel, say):
              "max_velocity_mps": float(mx[..., nb.M_VMAX].max()) if hmax_c.size else 0.0,
              "auto_crests": m.records.get("auto_crests", "off"),
              "sinuosity": m.records.get("sinuosity", "off"), "notes": d.notes}
+    if lo is not None:
+        dio._write_asc(root + ".infil", np.where(d.valid, lo.lost, NODATA), xll, yll, dxf,
+                       fmt="%.4f")
+        stats["rain_gross_m3"] = tot["rain_gross"]
+        stats["loss_m3"] = tot["loss"]
+        stats["losses"] = lo.summary()
     if m.culverts:
         cv.write_series(root, m.culverts, culvert_rows)
         stats["culverts"] = cv.summary(m.culverts, m.culvert_state(), say)
