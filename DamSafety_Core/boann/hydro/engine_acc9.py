@@ -38,7 +38,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "13.6.0"   # 13.6.0: face structures (weirs, roads, gates; pumps on the culvert link; structure.py); 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
+VERSION = "13.4.0"   # 13.4.0: face structures (weirs, roads, gates; pumps on the culvert link; structure.py); 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3

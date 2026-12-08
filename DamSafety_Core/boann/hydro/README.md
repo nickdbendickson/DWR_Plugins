@@ -649,7 +649,7 @@ breakline_width 6               # m: the transect across the line searched for t
   half a metre too low.
 - TOML: `[sources] breaklines` and `breakline_dem`; `breakline_width` goes in `[solver]`.
 
-## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 13.6.0)
+## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 13.4.0)
 
 One GeoJSON file, one feature per structure, the `type` property saying what it is. Weir, road and
 gate lines are snapped to cell edges like breaklines and their law sets the flow on those faces;
