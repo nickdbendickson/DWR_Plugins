@@ -119,7 +119,8 @@ struct Params {
     float t0;
     float t_end;
     float theta;          // unused
-    uint rain;            // 1: series n_series is a rainfall rate (m/s), added to every valid cell
+    uint rain;            // 1: series n_series is a rainfall rate (m/s), added to every valid cell;
+                          // 2: the same, times each cell's share n2[nx*ny + i] (rainfall losses)
                           // each step (FV1 only; matches the ACC engine). Was pad4.
     uint n_wl;            // water-level (HFIX / HVAR) edge faces, s_cell / s_series [n_src ..)
     uint n_bface;         // bridge faces (FV1, 10.11.0; 0: none), see mf_bface. Was src_cfl,
@@ -1207,7 +1208,13 @@ kernel void k_cont_fv(MF_ARGS_FV) {
     float dhu = -invdx * ((fxhu[fx + 1u] - fxs[fx]) + (fyhu[i + nx] - fyhu[i]));
     float dhv = -invdx * ((fxhv[fx + 1u] - fxhv[fx]) + (fyhv[i + nx] - fys[i]));
 
-    hn = h0 + dh + src[i] * dt / (dx * dx) + sf[S_RAIN] * dt;
+    if (p.rain == 2u) {
+        // rainfall losses (losses.py): n2[nx*ny + i] is the cell's share of the rain; the plain
+        // expression below is kept as it was so a run without losses is computed exactly as before
+        hn = h0 + dh + src[i] * dt / (dx * dx) + sf[S_RAIN] * dt * n2[p.nx * p.ny + i];
+    } else {
+        hn = h0 + dh + src[i] * dt / (dx * dx) + sf[S_RAIN] * dt;
+    }
     float hun = hu[i] + dhu;
     float hvn = hv[i] + dhv;
     if (p.n_culv != 0u && src[i] < 0.0f && hn > 0.0f) {
