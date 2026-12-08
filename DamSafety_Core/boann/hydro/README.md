@@ -339,7 +339,7 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
   HDS-5 headwater within 3 cm at 1 m cells (float32 within 5 mm of float64).
 
-## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 13.2.0)
+## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 13.3.0)
 
 Rain on the grid is 100 % runoff unless the deck names a loss method. Off by default: a deck
 without `losses` writes the same files as before. Written from the published methods only
@@ -361,7 +361,7 @@ follows the method exactly and the lost volume is gross minus net from the kerne
 (the mass check stays exact). NIT runs the losses on the fine cells and gives each coarse cell the
 mean of its fine cells' shares. By default the losses take only the rain (water that runs onto a
 cell from upstream does not soak in), the soil does not recover between bursts and water that
-soaks in never comes back; 13.2.0 adds these, each off unless asked:
+soaks in never comes back; 13.3.0 adds these, each off unless asked:
 
 - `runon` (with `losses greenampt`): at the end of every `lossint` the water standing on a cell
   soaks in up to what Green-Ampt lets it over the interval (ponded from the interval's start),
@@ -405,7 +405,7 @@ soaks in never comes back; 13.2.0 adds these, each off unless asked:
 Outputs: `<resroot>.infil` (the lost depth per cell, m); run stats `rain_gross_m3`, `loss_m3`
 and `losses` (`rain_m3` and the `.mass` rain column are the rain that reached the grid).
 Restart files carry the losses' state. TOML: a `[losses]` table (`method`, `interval`, `cn`,
-`cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`; 13.2.0:
+`cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`; 13.3.0:
 `runon`, `dry_hours`, `recovery_hours`, `frozen`, `frozen_cap`, `frozen_cap_file`,
 `frozen_until`, `snowmelt_file`, `snow_temp_file`, `ddf`, `tbase`, `swe`, `swe_file`,
 `return_frac`, `return_frac_file`, `return_hours`).
@@ -673,7 +673,14 @@ DEM cells.
   mean-bed fall, but the sills sit at the higher pixel across the face, so on a smooth slope the
   face loses about `dx_f S / 2` of depth: a sheet thinner than that does not move (rain on a 1 %
   plane at r 1: 5 % of the rain leaves; r 4: 48 %; `subedge` at r 1 matches the kinematic plane,
-  at r 4 drains too fast). Not changed in 13.0.0; for rain-on-grid use ACC or FV1.
+  at r 4 drains too fast). **`nitfloor 1` (13.2.0, off by default)** holds the drop so the face
+  is at least as deep, over its mean sill, as the upstream cell's mean depth V / dx^2: at r 1 the
+  slope rule becomes `subedge` exactly, and the plane drains like the kinematic plane at r 1 and
+  r 4 (1 % plane: 93.3 / 93.8 % vs 94.2 %). Off by default because it moves dam-break maps
+  (DWR-2801 30 m 24 h: CSI 0.70 against the slope rule, 27 % more wet cells). It does not undo the
+  shallow water a coarse cell holds behind face sills higher than its own low ground (David &
+  Schmalz 2021: sub-grid cells of 10 m or more delay rain runoff); for rain-on-grid ACC or FV1 at
+  5 m or finer stay the first choice.
 - **Hidden barriers** (on; `nitcrests 0` turns it off): a road or levee crest a sub-cell path
   climbs over between two coarse cells is raised into the face sills when it stands 0.15 m or more
   above the lowest path (`nitcrestheight`).

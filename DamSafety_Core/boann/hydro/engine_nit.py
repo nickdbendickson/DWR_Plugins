@@ -26,7 +26,8 @@ facerule slope|subedge, nitcrests 0|1, nitcrestheight <m>, nitsinuosity 0|1 (def
 SINUOSITY_DEFAULT), nitcoarse, nittheta <T> (10.5.0, default 0 = off), nitslopegate <lo> <hi>
 (10.5.0, default off), nitconvtable <L> (13.1.0, default 0 = off: L-level conveyance ladder per
 face instead of summing the r sub-edges, worth it at r >= 8), nitconvpad <m> (13.1.0, default 10:
-how far above a face's highest sill its ladder reaches before it extrapolates).
+how far above a face's highest sill its ladder reaches before it extrapolates),
+nitfloor 0|1 (13.2.0, default 0: the slope rule's depth floor for thin rain sheets).
 Refused: breachfile (the tables are built from the bed at the start; spec "Breach file").
 Ignored with a note: upwind (spec decision 5: no flux weighting in NIT), sourcecfl (NIT always
 counts the step's inflow as available water), theta, advection.
@@ -59,7 +60,7 @@ from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "3.2.0"   # 3.2.0 (Boann 13.2.0): run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 3.1.0 (Boann 13.1.0): opt-in conveyance ladders (nitconvtable); 3.0.0 (Boann 13.0.0): friction on the new discharge, clamp after the rain; 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
+VERSION = "3.3.0"   # 3.3.0 (Boann 13.3.0): run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 3.2.0 (Boann 13.2.0): nitfloor; 3.1.0 (Boann 13.1.0): opt-in conveyance ladders (nitconvtable); 3.0.0 (Boann 13.0.0): friction on the new discharge, clamp after the rain; 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
 DEFAULT_R = 4
 MAX_R = 16
 DEFAULT_CONV_LEVELS = 32   # "nitconvtable" with no number
@@ -162,6 +163,13 @@ class Deck:
             self.slope_gate = (lo, hi)
         elif sg is True:
             raise EngineError("nitslopegate needs two bed slopes, LO HI (or 0 for off)")
+        # 13.2.0: nitfloor 1 holds the slope rule's drop so a face is at least as deep as the
+        # upstream cell's mean depth (thin rain sheets move); off by default
+        self.depth_floor = _flag(par, "nitfloor", False)
+        if self.depth_floor and self.rule != "slope":
+            notes.append("'nitfloor' is ignored: it holds the slope rule's drop and the face rule "
+                         "is {}.".format(self.rule))
+            self.depth_floor = False
         if self.slope_gate is not None and self.rule != "slope":
             notes.append("'nitslopegate' is ignored: it weights the slope rule's drop and the "
                          "face rule is {}.".format(self.rule))
@@ -364,7 +372,8 @@ class Model:
                               eser=np.where(ekind == nref.HVAR, eser, -1),
                               rain=None if d.rain_index is None else d.series[d.rain_index],
                               face_rule=d.rule, cfl=d.cfl, dt_max=d.dt_max, eta0=eta0,
-                              theta_min=d.theta_min, slope_gate=d.slope_gate)
+                              theta_min=d.theta_min, slope_gate=d.slope_gate,
+                              depth_floor=d.depth_floor)
         self.ref.V = V0.copy()
         self.ref.eta = eta0.copy()
         self.ref.V0 = self.ref.volume()
@@ -486,6 +495,7 @@ class Model:
         cst[C["THMIN"]] = d.theta_min
         if d.slope_gate is not None:
             cst[C["GLO"]], cst[C["GHI"]] = d.slope_gate
+        cst[C["FLOOR"]] = 1.0 if d.depth_floor else 0.0
         cst[C["MINDT"]] = 1e30
         # the start state: speeds for the first step, maxima and arrival at t = 0
         self._start_track()
@@ -937,7 +947,7 @@ def _run(d, bk, progress, cancel, say):
              "precision": "float64" if m.real == np.float64 else "float32",
              "scheme": "nit", "subgrid_r": r, "face_rule": d.rule, "theta_min": d.theta_min,
              "slope_gate": list(d.slope_gate) if d.slope_gate else None,
-             "conv_levels": d.conv_levels, "coarse_cells": nyc * nxc,
+             "conv_levels": d.conv_levels, "depth_floor": bool(d.depth_floor), "coarse_cells": nyc * nxc,
              "fine_cells": nyf * nxf, "steps": st["steps"], "batches": st["batches"],
              "sim_time_s": t, "wall_s": round(wall, 2), "injected_m3": tot["vin"],
              "outflow_m3": tot["vout"], "rain_m3": tot["vrain"], "clipped_m3": tot["clip"],

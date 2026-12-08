@@ -37,7 +37,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "13.2.0"   # 13.2.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
+VERSION = "13.3.0"   # 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -149,7 +149,7 @@ class Deck:
             a = np.asarray(a, np.float64)
             a = np.where(np.isfinite(a) & (a != nods), a, 0.0)
             self.h0 = np.where(self.valid & (a > 0.0), a, 0.0)
-        # losses (losses.py, Boann 11.2.0 / 13.2.0): None unless the deck asks for them
+        # losses (losses.py, Boann 11.2.0 / 13.3.0): None unless the deck asks for them
         self.losses = losses.from_par(par, self.wd, self.z.shape, self.valid)
         # boundaries, rain, gauges, breach (bc9)
         self.grid = bc9.Grid(self.nx, self.ny, self.dx, self.xll, self.yll, self.valid)
