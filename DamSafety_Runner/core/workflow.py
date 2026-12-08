@@ -49,6 +49,7 @@ from . import conditioning as cond
 from . import flood as floodmod
 from . import impacts as impmod
 from . import structures as structmod
+from . import storm_grid as stormmod         # 3.147.0
 from . import terrain
 from . import grid_default as griddef
 from . import crestburn
@@ -315,6 +316,11 @@ class RunSettings:
         self.steep_fv1_cell_m = lfmod.STEEP_FV1_CELL_M
         # 3.136.0: set by apply_final_run (the "Final run (EAP)" preset); not in as_dict when off
         self.final_run = False
+        # 3.147.0: a storm on the model grid (core/storm_grid.py): a CSV of hour, mm/h (or a
+        # .rain file), with Boann's losses ({} = all of it runs off). Boann engines only; off
+        # (empty) by default, so nothing is written and no result moves.
+        self.storm_rain = ""
+        self.storm_losses = {}
         self.seed_plan = None
         self.rail_lines = []             # rail polylines in the work CRS (gmsh embankment lines)
         self.culvert_candidates = []     # listed in culvert_candidates.csv
@@ -622,6 +628,8 @@ class RunSettings:
                 continue                 # 3.112.0: off - the report stays as before
             elif k == "final_run" and not v:
                 continue                 # 3.136.0: off - the report stays as before
+            elif k in ("storm_rain", "storm_losses") and not v:
+                continue                 # 3.147.0: no storm - the report stays as before
             elif k == "steep_fv1_cell_m" and (not getattr(self, "steep_fv1", False)
                                               or v == lfmod.STEEP_FV1_CELL_M):
                 continue                 # 3.112.0: off or the default cell - as before
@@ -3783,6 +3791,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 sgc=chans,
                 terrain_breach=tb_spec,
                 culverts=cv_links,
+                storm=stormmod.settings_storm(st),
                 **stable_kw())
         lst = settings()
         wd = os.path.join(model_dir, "lisflood" + tag)
@@ -3986,6 +3995,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                      sgc=sgc_for(dem, tag),
                                      terrain_breach=tb_spec,
                                      culverts=cv_links,
+                                     storm=stormmod.settings_storm(st),
                                      **stable_kw())
         wd = os.path.join(model_dir, "lisflood" + tag)
         env = lfmod.read_results(wd, dem, lst, hyd)

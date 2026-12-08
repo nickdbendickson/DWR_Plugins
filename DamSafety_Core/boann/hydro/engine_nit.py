@@ -60,7 +60,7 @@ from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "3.2.0"   # 3.2.0 (Boann 13.2.0): nitfloor; 3.1.0 (Boann 13.1.0): opt-in conveyance ladders (nitconvtable); 3.0.0 (Boann 13.0.0): friction on the new discharge, clamp after the rain; 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
+VERSION = "3.3.0"   # 3.3.0 (Boann 13.3.0): run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 3.2.0 (Boann 13.2.0): nitfloor; 3.1.0 (Boann 13.1.0): opt-in conveyance ladders (nitconvtable); 3.0.0 (Boann 13.0.0): friction on the new discharge, clamp after the rain; 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
 DEFAULT_R = 4
 MAX_R = 16
 DEFAULT_CONV_LEVELS = 32   # "nitconvtable" with no number
@@ -243,11 +243,29 @@ class Deck:
             self.gauges = dio._load("gauge file", dio.read_gauges, gf)
         # rainfall losses (losses.py, Boann 11.2.0) on the fine grid; the coarse cell takes the
         # mean of its fine cells' factors
-        self.losses = losses.from_par(par, wd, z.shape, self.valid)
-        if self.losses is not None and self.rain_index is None:
-            notes.append("'losses' does nothing without a rainfall file: the losses take only the "
-                         "rain (losses.py); this deck runs without them.")
-            self.losses = None
+        lo = self.losses = losses.from_par(par, wd, z.shape, self.valid)
+        if lo is not None:
+            rain = None if self.rain_index is None else self.series[self.rain_index]
+            if lo.melt is not None:
+                # the kernels add rain + potential melt; each cell's factor says what it gets
+                g = lo.grid_series(rain)
+                if self.rain_index is None:
+                    self.rain_index = len(self.series)
+                    self.series.append(g)
+                else:
+                    self.series[self.rain_index] = g
+            elif rain is not None:
+                lo.grid_series(rain)
+            elif not lo.runon:
+                notes.append("'losses' does nothing without a rainfall file or snowmelt: the "
+                             "losses take only the rain (losses.py); this deck runs without them.")
+                self.losses = lo = None
+            if lo is not None and lo.runon:
+                lo.set_runon_cells(self.h0 if self.h0 is not None else np.zeros(z.shape))
+            if lo is not None and lo.returns and self.rain_index is None:
+                raise EngineError("return flow (return_frac) needs a rainfall file or snowmelt: "
+                                  "the grid then runs every cell, so the water that comes back "
+                                  "moves on")
         # culverts (culvert.py): placed on the coarse grid by Model
         self.culvert_path = path("culvertfile")
         # bridges (bridge.py): rules on the coarse faces under a bridge deck, placed by Model
@@ -396,7 +414,7 @@ class Model:
         # kernel buffers
         n_values = sum(len(s[0]) for s in d.series)
         real = self.real = nb.real_dtype(bk)
-        self.loss = d.losses is not None
+        self.loss = d.losses is not None and d.rain_index is not None
         a = self.a = bk.allocate(nb.layout(nyc, nxc, r, len(points) + n_cp, len(d.series),
                                            n_values + cblock.size + bblock.size, real=real,
                                            loss=self.loss, nlev=d.conv_levels))
@@ -552,6 +570,43 @@ class Model:
         self.a["nf"][n:2 * n] = fc.reshape(-1)
         return fc
 
+    def take_water(self, depth_f):
+        """Take depth_f (m per fine cell, at most its water) off the grid: each coarse cell's
+        volume drops by its fine cells' sum and its level follows from the table. Returns what
+        each fine cell gave (the coarse cell's float32 volume change, shared in proportion)."""
+        r, nyc, nxc = self.r, self.nyc, self.nxc
+        af = self.d.dxf * self.d.dxf
+        want_c = losses.block_sum(np.asarray(depth_f, np.float64) * af, r, (nyc, nxc))
+        V = self.a["V"]
+        old = np.array(V, np.float64).reshape(nyc, nxc)
+        new = np.where(self.ok, np.maximum(old - want_c, 0.0), old).astype(V.dtype)
+        self.a["V"][:] = new.reshape(-1)
+        self.a["eta"][:] = self.t.invert(new.astype(np.float64)).reshape(-1).astype(
+            self.a["eta"].dtype)
+        took_c = old - new.astype(np.float64)
+        ratio = np.where(want_c > 0.0, took_c / np.where(want_c > 0.0, want_c, 1.0), 0.0)
+        up = np.repeat(np.repeat(ratio, r, axis=0), r, axis=1)[:self.d.nyf, :self.d.nxf]
+        return np.asarray(depth_f, np.float64) * up
+
+    def add_water(self, depth_f):
+        """Put depth_f (m per fine cell) on the grid (return flow): each coarse cell's volume
+        grows by its fine cells' sum and its level follows from the table. Returns what each
+        fine cell gave (the coarse cell's float32 volume change, shared in proportion)."""
+        r, nyc, nxc = self.r, self.nyc, self.nxc
+        af = self.d.dxf * self.d.dxf
+        dep = np.where(self.d.valid, np.maximum(np.asarray(depth_f, np.float64), 0.0), 0.0)
+        want_c = losses.block_sum(dep * af, r, (nyc, nxc))
+        V = self.a["V"]
+        old = np.array(V, np.float64).reshape(nyc, nxc)
+        new = np.where(self.ok, old + want_c, old).astype(V.dtype)
+        self.a["V"][:] = new.reshape(-1)
+        self.a["eta"][:] = self.t.invert(new.astype(np.float64)).reshape(-1).astype(
+            self.a["eta"].dtype)
+        got_c = new.astype(np.float64) - old
+        ratio = np.where(want_c > 0.0, got_c / np.where(want_c > 0.0, want_c, 1.0), 0.0)
+        up = np.repeat(np.repeat(ratio, r, axis=0), r, axis=1)[:self.d.nyf, :self.d.nxf]
+        return dep * up
+
     def batch(self, t, t_end, nsteps):
         a = self.a
         cst = a["cst"]
@@ -655,11 +710,28 @@ def _run(d, bk, progress, cancel, say):
     vol0 = m.volume()
     tot = {"vin": 0.0, "vout": 0.0, "vrain": 0.0, "clip": 0.0}
     lo = d.losses
-    loss_plan = {"t_next": 0.0, "fc": None, "ncoarse": float(m.ok.sum())}
+    loss_plan = {"t_next": 0.0, "fc": None, "ncoarse": float(m.ok.sum()), "wc": None}
     if lo is not None:
-        tot.update(rain_gross=0.0, loss=0.0)
-        rain_ts, rain_rate = d.series[d.rain_index]
-        say("rainfall losses: {} (factors every {:g} s)".format(lo.method, lo.lossint))
+        tot.update(rain_gross=0.0, loss=0.0, melt=0.0, runon=0.0, ret=0.0)
+        say("losses: {} (factors every {:g} s{}{}{})".format(
+            lo.method, lo.lossint, "; run-on" if lo.runon else "",
+            "; frozen " + lo.frozen if lo.frozen else "", "; snowmelt" if lo.melt is not None
+            else "") + ("; return flow" if lo.returns else ""))
+
+    def loss_end():
+        """The loss interval just ended: run-on soaks in, the dry soil recovers."""
+        if not lo.t1 > lo.t0:
+            return
+        if lo.runon:
+            cap = lo.runon_capacity(m.fine_depth(m.eta()))
+            if cap is not None:
+                took = lo.book_runon(m.take_water(cap)) * dxf * dxf
+                tot["runon"] += took
+                tot["loss"] += took
+        back = lo.release()
+        if back is not None:
+            tot["ret"] += lo.book_return(m.add_water(back)) * dxf * dxf
+        lo.end_interval(m.fine_depth(m.eta()) if lo.wants_depth() else None)
     st = {"steps": 0, "min_dt": None, "last_dt": d.dt_max, "batches": 0, "hmax": 0.0,
           "vmax": 0.0}
     last = {"t": 0.0, "vin": 0.0, "vout": 0.0, "vrain": 0.0, "err": 0.0}
@@ -669,7 +741,7 @@ def _run(d, bk, progress, cancel, say):
         if m.culverts:
             culvert_rows.append([tt] + [v for c in m.culvert_state() for v in c[:3]])
         vol = m.volume()
-        err = vol - (vol0 + tot["vin"] - tot["vout"])
+        err = vol - (vol0 + tot["vin"] - tot["vout"] - tot.get("runon", 0.0) + tot.get("ret", 0.0))
         span = max(tt - last["t"], 1e-9)
         qin = ((tot["vin"] - tot["vrain"]) - (last["vin"] - last["vrain"])) / span
         qout = (tot["vout"] - last["vout"]) / span
@@ -760,9 +832,11 @@ def _run(d, bk, progress, cancel, say):
             t_event = min(sim, next_snap if next_snap is not None else sim)
             if lo is not None:
                 if t >= loss_plan["t_next"] - 1e-9 * max(1.0, t):
+                    loss_end()
                     # a new loss interval: each cell's share of its rain
                     t_next = min(lo.next_time(t), sim)
-                    fc = m.set_rain_factor(lo.plan(t, t_next, rain_ts, rain_rate))
+                    f = lo.plan(t, t_next)
+                    fc = m.set_rain_factor(f) if m.loss else None
                     loss_plan.update(t_next=t_next, fc=fc)
                 t_event = min(t_event, loss_plan["t_next"])
             # aim short (80 % of the way at the larger of the last and the mean step) and top
@@ -774,12 +848,18 @@ def _run(d, bk, progress, cancel, say):
             if out["steps"]:
                 for k in ("vin", "vout", "vrain", "clip"):
                     tot[k] += out[k]
-                if lo is not None:
-                    # the kernels added raind (m) x each coarse cell's factor x its area
-                    lo.commit(out["raind"])
-                    gross = out["raind"] * dxc * dxc * loss_plan["ncoarse"]
+                if lo is not None and m.loss:
+                    # the kernels added raind (m) x each coarse cell's factor x its area; the
+                    # water on the ground is the same with each coarse cell's mean of w
+                    _g, _n, mel = lo.commit(out["raind"])
+                    if lo.melt is None:
+                        gross = out["raind"] * dxc * dxc * loss_plan["ncoarse"]
+                    else:
+                        wc = losses.block_mean(lo.w, d.valid, r, (nyc, nxc))
+                        gross = out["raind"] * dxc * dxc * float(wc[m.ok].sum())
                     tot["rain_gross"] += gross
                     tot["loss"] += gross - out["vrain"]
+                    tot["melt"] += mel * dxf * dxf
                 st["steps"] += out["steps"]
                 st["min_dt"] = out["min_dt"] if st["min_dt"] is None else min(st["min_dt"],
                                                                               out["min_dt"])
@@ -808,6 +888,8 @@ def _run(d, bk, progress, cancel, say):
             if progress and now - last_prog > 2.0:
                 progress(t, sim)
                 last_prog = now
+        if lo is not None:
+            loss_end()
         if last["t"] < t - 1e-6:
             write_mass(t)
             if dis_f:
@@ -870,7 +952,7 @@ def _run(d, bk, progress, cancel, say):
              "sim_time_s": t, "wall_s": round(wall, 2), "injected_m3": tot["vin"],
              "outflow_m3": tot["vout"], "rain_m3": tot["vrain"], "clipped_m3": tot["clip"],
              "final_volume_m3": vol, "start_volume_m3": vol0,
-             "mass_error_m3": vol - (vol0 + tot["vin"] - tot["vout"]),
+             "mass_error_m3": vol - (vol0 + tot["vin"] - tot["vout"] - tot.get("runon", 0.0) + tot.get("ret", 0.0)),
              "min_dt_s": st["min_dt"], "last_dt_s": st["last_dt"],
              "max_depth_coarse_m": float(hmax_c.max()) if hmax_c.size else 0.0,
              "max_velocity_mps": float(mx[..., nb.M_VMAX].max()) if hmax_c.size else 0.0,
@@ -881,6 +963,16 @@ def _run(d, bk, progress, cancel, say):
                        fmt="%.4f")
         stats["rain_gross_m3"] = tot["rain_gross"]
         stats["loss_m3"] = tot["loss"]
+        if lo.runon:
+            stats["runon_m3"] = tot["runon"]
+        if lo.returns:
+            stats["return_m3"] = tot["ret"]
+            stats["soil_store_m3"] = float(lo.store[d.valid].sum()) * dxf * dxf
+        if lo.melt is not None:
+            stats["melt_m3"] = tot["melt"]
+            if lo.has_swe():
+                dio._write_asc(root + ".swe", np.where(d.valid, lo.swe, NODATA), xll, yll, dxf,
+                               fmt="%.4f")
         stats["losses"] = lo.summary()
     if m.culverts:
         cv.write_series(root, m.culverts, culvert_rows)
