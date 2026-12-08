@@ -35,7 +35,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "11.0.0"   # 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
+VERSION = "12.0.0"   # 12.0.0: friction on the new discharge (thin-sheet pulses); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3

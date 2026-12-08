@@ -241,13 +241,19 @@ inline NitFace nit_face(device const nreal* sill, uint r, nreal ef, nreal dxf, n
     return f;
 }
 
-// q_new = (q - g h dt S) / (1 + g dt n^2 |q| h / K^2)  [B10 with the NIT conveyance]
+// q from q (1 + c |q|) = num, solved exactly on the NEW discharge (12.0.0): 2 num / (1 + sqrt(1 +
+// 4 c |num|)). The old form put the OLD |q| in the denominator, which on a thin sheet (c |q| >> 1)
+// maps q_new = Q^2 / q_old, a 2-cycle that never decays (outflow pulses on a rain plane).
+inline nreal nit_imp(nreal num, nreal c) {
+    return (nreal)2.0 * num / ((nreal)1.0 + sqrt((nreal)1.0 + (nreal)4.0 * c * fabs(num)));
+}
+
+// q_new = (q - g h dt S) / (1 + g dt n^2 |q_new| h / K^2)  [B10 with the NIT conveyance]
 inline nreal nit_q(NitFace f, nreal q, nreal S, nreal n, nreal dt) {
     if (f.A <= (nreal)NIT_A_DRY) return 0;
     nreal g = (nreal)NIT_G;
     nreal num = q - g * f.h * dt * S;
-    nreal den = (nreal)1.0 + g * dt * n * n * fabs(q) * f.h / (f.K * f.K);
-    return num / den;
+    return nit_imp(num, g * dt * n * n * f.h / (f.K * f.K));
 }
 
 // nit_q with the adaptive theta blend (10.5.0; de Almeida et al. 2012 weighting, theta after
@@ -266,8 +272,7 @@ inline nreal nit_q_theta(NitFace f, nreal q, nreal qnb, nreal S, nreal n, nreal 
     if (th < thmin) th = thmin;
     nreal qb = th * q + ((nreal)1.0 - th) * qnb;
     nreal num = qb - g * f.h * dt * S;
-    nreal den = (nreal)1.0 + g * dt * n * n * fabs(q) * f.h / (f.K * f.K);
-    return num / den;
+    return nit_imp(num, g * dt * n * n * f.h / (f.K * f.K));
 }
 
 // -- bridges (Boann culvert and bridge design, 2026-12-05; bridge.py; 10.11.0, the ACC rules of
@@ -339,9 +344,8 @@ inline nreal nit_bridge(device const nreal* e, device const nreal* sill, uint r,
     nreal below = ab * dxf / f.A;
     if (below > (nreal)1.0) below = 1.0;
     nreal num = qb - g * f.h * dt * S;
-    nreal den = (nreal)1.0 + g * dt * n * n * fabs(q) * f.h / (f.K * f.K)
-                + dt * e[5] * beta * below * fabs(q) / ((nreal)2.0 * f.h * dx);
-    nreal qn = num / den;
+    nreal qn = nit_imp(num, g * dt * n * n * f.h / (f.K * f.K)
+                            + dt * e[5] * beta * below / ((nreal)2.0 * f.h * dx));
     if (e[10] > (nreal)1.5 && eL != eR) {
         nreal eu = (eL > eR) ? eL : eR, ed = (eL > eR) ? eR : eL;
         nreal sg = (eL > eR) ? (nreal)1.0 : (nreal)-1.0;
@@ -763,15 +767,14 @@ kernel void k_cont_nit(MF_ARGS_NIT) {
     nreal Vo = V[c];
     nreal Vn = (ok[c] != 0) ? Vo + dV : (nreal)0;
     if ((ok[c] & 2u) != 0u) Vn = Vn + red[(size_t)c * NIT_NR + R_LVL];   // culvert plan
-    nreal clip = (Vn < 0) ? -Vn : (nreal)0;
-    if (Vn < 0) Vn = 0;
+    // no clamp here (12.0.0): the limiter counts this step's rain and point inflow as available, so
+    // the volume may dip below 0 until k_point / k_eta add them; k_eta clamps after the rain
     nreal ein = 0, eout = 0;
     if (i == 0u) { ein += (qw > 0) ? qw : (nreal)0; eout += (qw < 0) ? -qw : (nreal)0; }
     if (i + 1u == nx) { ein += (qe < 0) ? -qe : (nreal)0; eout += (qe > 0) ? qe : (nreal)0; }
     if (j == 0u) { ein += (qn > 0) ? qn : (nreal)0; eout += (qn < 0) ? -qn : (nreal)0; }
     if (j + 1u == ny) { ein += (qs < 0) ? -qs : (nreal)0; eout += (qs > 0) ? qs : (nreal)0; }
     device nreal* rc = red + (size_t)c * NIT_NR;
-    rc[R_CLIP] = clip;
     rc[R_EIN] = ein;
     rc[R_EOUT] = eout;
     lim[c] = Vo;
@@ -790,7 +793,7 @@ kernel void k_point_nit(MF_ARGS_NIT) {
         if (pkind[i] == P_QVAR) add = ssamp[pser[i]] * dx * dt;
         else continue;
         uint c = pcell[i];
-        if (V[c] + add < 0) add = -V[c];
+        if (add < 0 && V[c] + add < 0) add = (V[c] > 0) ? -V[c] : (nreal)0;
         V[c] = V[c] + add;
         vin += add;
     }
@@ -810,13 +813,16 @@ kernel void k_eta_nit(MF_ARGS_NIT) {
     device const nreal* sc = s + (size_t)c * p.m;
     nreal asub = cst[C_ASUB];
     if (ok[c] == 0) {
-        V[c] = 0; eta[c] = sc[0]; rc[R_RAIN] = 0; rc[R_LVL] = 0;
+        V[c] = 0; eta[c] = sc[0]; rc[R_RAIN] = 0; rc[R_LVL] = 0; rc[R_CLIP] = 0;
         return;
     }
     nreal dx = cst[C_DX];
     nreal Vn = V[c];
     nreal rain = 0;
     if (cst[C_RAIN] > 0) { rain = cst[C_RAIN] * dt * dx * dx; Vn = Vn + rain; }
+    nreal clip = (Vn < 0) ? -Vn : (nreal)0;      // clamp at 0 after the step's inflow and rain
+    if (Vn < 0) Vn = 0;
+    rc[R_CLIP] = clip;
     nreal dl = 0;
     if (lvl[c] != 0u) {
         uint k = lvl[c] - 1u;
