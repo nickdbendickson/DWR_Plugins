@@ -28,7 +28,7 @@ Options (10.5.0, ported from Segais's clean-room NIT, segais #24 / #25; both off
   * slope_gate (lo, hi): the slope rule's drop d is multiplied by gate(|zmean_L - zmean_R| / dx),
     0 at or below bed slope lo, 1 at or above hi, linear between, so gentle faces fall back toward
     the subedge rule.
-Conveyance ladders (12.5.0, off unless the tables carry them, nit_tables.conv_ladders): every
+Conveyance ladders (12.6.0, off unless the tables carry them, nit_tables.conv_ladders): every
 face's sum(d_k) and sum(d_k^(5/3)) come from its ladder (nit_tables.conv_lookup) instead of the
 r sub-edges; the rest of the step is unchanged.
 

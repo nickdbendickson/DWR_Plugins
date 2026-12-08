@@ -931,6 +931,23 @@ Things to know:
 
 **Reports.** `Nested_Report.md`, `Cascade_Report.md` and `Probabilistic_Report.md` / `.html` are now in SI when SI is chosen, like `run_report.md`. Each says so in a "Units: SI" line at the top. The sensitivity, benchmark and verification HTML reports are not converted yet. `Hazard_Classification_Summary.txt` stays US because other tools read it.
 
+## Coordinate systems and units of the files (Runner 3.146.0, Boann 12.5.0)
+
+The suite computes in metres and SI units and writes its results in US customary units.
+
+| File | Coordinate system | Units |
+|---|---|---|
+| Runner result rasters (`Depth (Max).tif`, `WSE (Max).tif`, `Velocity (Max).tif`, `D x V (Max).tif`, `Arrival Time.tif`, the `Baseline` and `Incremental` rasters) | the model's: the DEM's when that is a projected system in metres, else the NAD83 UTM zone of the dam | ft, ft, ft/s, ft2/s, hours |
+| Download DEM terrain, Screening and Hazard layers, Finder | EPSG:5070 (NAD83 Conus Albers) | terrain in metres; tables in feet, acre-feet, cfs |
+| HEC-RAS package | ND State Plane North or South, international feet (EPSG:2265 / 2266) | feet |
+| Boann's own GeoTIFFs (`boann run`) | the case's `crs` | m, m/s, m2/s, hours |
+
+**The unit is in the file.** From Runner 3.146.0 each result raster carries its unit (`ft`, `ft/s`, `ft2/s` or `h`) as the band's unit type. QGIS shows it in the layer's properties and `gdalinfo` prints `Unit Type: ft`. A raster from an earlier run has no unit in the file; its unit is the same and is given by its name. Boann's GeoTIFFs of the same flood are in metres and say `m`, so read the unit before comparing a Runner raster with a Boann one.
+
+**Distances in EPSG:5070.** EPSG:5070 is an equal-area system for the whole lower 48 states: areas measured in it are true, but distances are not. In North Dakota a length measured in it is off by about 0.8 % at 48 N and 1.3 % at the northern border (a north-south length reads short and an east-west one long by that much), which is 40 to 70 ft in a mile. This is small beside the other uncertainties of a screening result, and flooded areas are not affected. For a distance that matters (a reach length for an arrival time in an EAP, a crest length), measure in the UTM zone instead (EPSG:26914 for most of the state, 26913 west of 102 W), where the error is at most 0.14 %. The Runner's own model grid is not in EPSG:5070 unless the DEM is; a 2D run on a Download DEM terrain does use it, and its cell is that much off in each direction.
+
+**Boann stops on a grid in feet or degrees.** `boann run` reads a case's cell size and heights as metres. From Boann 12.5.0 it stops with a message when the case's coordinate system is in feet or in degrees, instead of running and giving a wrong flood. The Runner always hands Boann a metre grid, so this matters only for cases you build yourself.
+
 ## Files from somewhere else: checkpoints, zips and downloads (Runner 3.20.3, Core 1.5.0, Screening 0.20.1, Hazard 2.25.2)
 
 Three kinds of file can reach the suite from outside your computer: an ANUGA checkpoint in a dam folder someone gave you, a zip (a LiDAR tile, an updater data set, a submittal or DSS-WISE package), and the NSI structures the updater downloads. Each is now checked before it is used. Nothing here changes a result.

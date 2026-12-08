@@ -12,7 +12,7 @@ clean-room NIT (segais/kernel/nit_tables.py), after Nithila Devi & Kuiry (2024) 
       fine pixels across the shared edge, raised to an optional crest level (BoannGrid's barrier
       scan or a breakline). Edge faces use the cell's own outer pixels.
 
-Conveyance ladders (12.5.0, opt-in; after Segais's clean-room conveyance tables, segais #18-#20):
+Conveyance ladders (12.6.0, opt-in; after Segais's clean-room conveyance tables, segais #18-#20):
   instead of summing the r sub-edges at every face evaluation, each face keeps its two sums on a
   depth ladder built once at the start, after the crests are applied. Node k of L sits at
       z0 + span (k / (L - 1))^2,  z0 = the face's lowest sill, span = its sill spread + pad,
