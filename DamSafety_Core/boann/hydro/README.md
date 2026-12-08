@@ -410,6 +410,47 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   `n_bface` / `bbase` were the never-read `src_cfl` / `advect` words.
 - **Not yet.** FV2, DG2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
 
+## Breaklines (`breaklinefile`; ACC and FV1, Boann 11.1.0)
+
+A model cell holds the mean ground under it, so a road, rail, levee or dam crest narrower than a
+cell is averaged away and a flood sheets across a fill the real ground holds it behind (the
+Absaraka / Casselton gap). A breakline puts the crest on the cell EDGES: each face the line runs
+along gets a crest elevation, and water crosses it only above the crest. The cells keep their own
+ground, so storage does not change. This is phase Q1 of the quadtree design; it needs no quadtree.
+
+```
+breaklinefile fills.geojson     # LineString / MultiLineString features, or text lines name x1 y1 x2 y2 ...
+breaklinedem lidar1m.asc        # optional: where crests come from when the lines carry no z
+breakline_width 6               # m: the transect across the line searched for the top (default 6)
+```
+
+- **Snapping.** The line becomes a staircase of cell edges from corner to corner (the walk the
+  flow lines use), so it is watertight at any angle.
+- **Crest of a face**, in this order: z on the line's vertices (GeoJSON `[x, y, z]`), a `crest_z`
+  property, or the `breaklinedem`: points every quarter cell along the line each take the highest
+  ground across a `breakline_width` transect (a line drawn a few metres off the crest still finds
+  the top), and a face takes the LOWEST of its points, so a gap in the fill wider than the point
+  spacing (a bridge opening, a low spot) stays open. Where two lines share a face the higher crest
+  wins. A face whose crest is not above both cells changes nothing and is dropped.
+- **ACC.** The face's flow depth is measured from the crest (`a9_zface`), and a crest face passes
+  at most critical flow over a broad crest, q = 1.705 H^1.5 with H the upstream level over the
+  crest, drowned past a downstream head of 0.67 H (the bridge deck's weir form; `a9_crest_cap`).
+- **FV1.** The face is reconstructed on the crest (Audusse et al. 2004 with z_face = crest), with
+  the Audusse bed terms on each side; the surface reconstruction is not used on a crest face.
+  The ACC's broad-crest cap acts on the HLLC flux (`mf_crest_cap`): where the mass flux runs
+  downhill faster than 1.705 H^1.5 (drowned past 0.67 H), the mass and both momentum fluxes are
+  scaled by one ratio. A lake under the crest meets a wall; a lake over it stays at rest (no mass
+  flux, no cap). Steady 1 m2/s over a 1 m crest: upstream energy level 1.667 m against the weir's
+  1.701 m (1.602 m without the cap; ACC 1.742 m).
+- **Other engines.** FV2, DG2, sub-grid FV and NIT stop with a message on a breakline deck.
+- **Tests** (tests/test_boann_breakline.py): watertight diagonal; still water held, lake at rest
+  above a crest, levelling over it (ACC, float32 ACC, FV1); a crest below ground is bit for bit no
+  file; crest from a fine DEM with a gap; gate G5: a 1 m road fill (4 m top, 1:3 sides) in a
+  1000 m channel on a 10 m grid holds the pool within 5 cm of the 1 m grid (ACC 0-5 cm, flood at
+  x = 700 m on time; FV1 3-4 cm, 21 % early, which the cap does not change), where the 10 m grid without the line drains it
+  half a metre too low.
+- TOML: `[sources] breaklines` and `breakline_dem`; `breakline_width` goes in `[solver]`.
+
 ## NIT, the sub-grid local-inertial scheme (`--solver nit`, Boann 8.6.0)
 
 The local-inertial scheme run on **coarse cells that keep the DEM's detail**, after Nithila Devi
