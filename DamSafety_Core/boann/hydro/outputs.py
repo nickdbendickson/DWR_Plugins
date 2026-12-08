@@ -777,7 +777,7 @@ def manifest_warnings(stats, mass_pct, crs):
         w.append("no coordinate system: set crs in the case (e.g. crs EPSG:26914) or put a .prj "
                  "beside the DEM; outputs carry map coordinates only")
     bl = stats.get("breaklines")
-    if isinstance(bl, dict):                  # breakline.load's unit warnings (Boann 13.3.0)
+    if isinstance(bl, dict):                  # breakline.load's unit warnings (Boann 13.4.0)
         w.extend(str(m) for m in bl.get("warnings") or ())
     return w
 

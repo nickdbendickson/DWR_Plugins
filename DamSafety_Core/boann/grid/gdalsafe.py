@@ -35,7 +35,7 @@ def call(what, fn, *args, **kw):
     """fn(*args, **kw): a GDAL / OSR call that returns a dataset, an array or an error code
     (Warp, Create, ReadAsArray, WriteArray, SetGeoTransform, ImportFromWkt, ...). The same in
     both modes: RuntimeError "<what> failed: <GDAL message>" when the call raises (exception
-    mode) or returns None or a non-zero error code (CE_None and OGRERR_NONE are 0). Boann 13.3.0."""
+    mode) or returns None or a non-zero error code (CE_None and OGRERR_NONE are 0). Boann 13.4.0."""
     from osgeo import gdal
     gdal.ErrorReset()
     try:
