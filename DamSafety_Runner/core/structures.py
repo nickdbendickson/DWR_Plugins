@@ -107,9 +107,13 @@ MODEL_BOANN_LINKS = "boann"    # 3.133.0: Boann's ACC engine with culvert links
 
 def structure_edits(structures, cell, models):
     """Notches to cut for `models` ("lisflood", "anuga" or MODEL_BOANN_LINKS). ANUGA and
-    Boann with culvert links leave culverts uncut (they model them as culverts)."""
+    Boann with culvert links leave culverts uncut (they model them as culverts). 3.138.0: a
+    culvert with no_cut set (culvert_cut off) is never cut: an engine that can only cut leaves
+    it out."""
     out = []
     for s in structures:
+        if s.kind == KIND_CULVERT and getattr(s, "no_cut", False):
+            continue                    # 3.138.0: a culvert guess the engineer keeps uncut
         if s.kind in (KIND_BRIDGE, KIND_NOTCH) or models == "lisflood":
             out.append(s.notch(cell))
     return out
