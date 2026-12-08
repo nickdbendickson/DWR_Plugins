@@ -354,9 +354,12 @@ def _spec_acc_dam_break(h0, dx, n, sim, dt_max, cfl=0.7):
 
         def face(q, hf, S, qp):
             hc = np.minimum(hf, h_max)
-            Q = np.sqrt(q * q + qp * qp)
-            qn = (q - g * hc * dt * S) / (1.0 + g * dt * n * n * Q
-                                          / np.maximum(hc, h_dry) ** (7.0 / 3.0))
+            # 13.0.0: friction on the new discharge, q (1 + c |q|) = num solved exactly, then one
+            # pass with the transverse mean qp held (2-D friction)
+            num = q - g * hc * dt * S
+            c = g * dt * n * n / np.maximum(hc, h_dry) ** (7.0 / 3.0)
+            q1 = 2.0 * num / (1.0 + np.sqrt(1.0 + 4.0 * c * np.abs(num)))
+            qn = np.where(qp == 0.0, q1, num / (1.0 + c * np.sqrt(q1 * q1 + qp * qp)))
             return np.where(hf > h_dry, qn, 0.0)
         qpx = 0.25 * (qy[:-1, :-1] + qy[1:, :-1] + qy[:-1, 1:] + qy[1:, 1:])
         qpy = 0.25 * (qx[:-1, :-1] + qx[:-1, 1:] + qx[1:, :-1] + qx[1:, 1:])

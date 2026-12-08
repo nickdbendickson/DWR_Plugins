@@ -212,10 +212,20 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
   any number of cores. On a GPU the totals use fixed-point atomics.
 - **Step** (spec order): dt from the last state, alpha dx / max(sqrt(g h) + |u|), cut to land
   on the next knot, snapshot, bed update or sim_time; every series at mid-step; every face from the
-  old state ([A12] weighting, semi-implicit Manning friction, no flow up the surface gradient,
+  old state ([A12] weighting, Manning friction on the new discharge, no flow up the surface gradient,
   FREE / HFIX / HVAR edges); the positivity limiter with the step's point inflow and rain counted
   as the cell's water; continuity; point inflows in deck order; rain; the clamp at 0 (reported);
   point levels; maxima and arrival.
+- **Friction on the new discharge (Boann 13.0.0; ACC and NIT).** The face update
+  `q (1 + c |q|) = q_old - g h dt S`, `c = g dt n^2 h^(-7/3)` (NIT: `g dt n^2 h / K^2`), is solved
+  exactly, `q = 2 num / (1 + sqrt(1 + 4 c |num|))`; with 2-D friction a second pass takes the
+  transverse mean `q_p` in, `q = num / (1 + c sqrt(q1^2 + q_p^2))`. Before 13.0.0 the denominator
+  took the OLD `|q|`. On a thin sheet friction dominates (`c |q| >> 1`), so that form maps
+  `q_new = Q^2 / q_old` (Q the steady Manning flow): a two-step cycle that never decays. Rain on a
+  1 % plane (200 m, 10 m cells, 36 mm/h) drained in pulses up to 8-11 times the steady flow; it now
+  matches an exact 1-D kinematic plane at 2 %, 1 % and 0.2 % (the repository's thin-sheet test).
+  Steady flow is the same in both forms; a dam break barely moves (DWR-2801 30 m 24 h: CSI 0.995
+  at 3 cm, P99 depth 8 mm).
 - **Deck keywords** as the Runner writes them. A deck without `theta` runs theta 1 (the Runner
   writes the line only for theta < 1); cfl defaults to 0.7 and is capped there. `advection` and
   `sourcecfl` are not part of this engine (noted in the log).
@@ -329,7 +339,7 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
   HDS-5 headwater within 3 cm at 1 m cells (float32 within 5 mm of float64).
 
-## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 12.6.0)
+## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 13.1.0)
 
 Rain on the grid is 100 % runoff unless the deck names a loss method. Off by default: a deck
 without `losses` writes the same files as before. Written from the published methods only
@@ -351,7 +361,7 @@ follows the method exactly and the lost volume is gross minus net from the kerne
 (the mass check stays exact). NIT runs the losses on the fine cells and gives each coarse cell the
 mean of its fine cells' shares. By default the losses take only the rain (water that runs onto a
 cell from upstream does not soak in), the soil does not recover between bursts and water that
-soaks in never comes back; 12.6.0 adds these, each off unless asked:
+soaks in never comes back; 13.1.0 adds these, each off unless asked:
 
 - `runon` (with `losses greenampt`): at the end of every `lossint` the water standing on a cell
   soaks in up to what Green-Ampt lets it over the interval (ponded from the interval's start),
@@ -395,7 +405,7 @@ soaks in never comes back; 12.6.0 adds these, each off unless asked:
 Outputs: `<resroot>.infil` (the lost depth per cell, m); run stats `rain_gross_m3`, `loss_m3`
 and `losses` (`rain_m3` and the `.mass` rain column are the rain that reached the grid).
 Restart files carry the losses' state. TOML: a `[losses]` table (`method`, `interval`, `cn`,
-`cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`; 12.6.0:
+`cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`; 13.1.0:
 `runon`, `dry_hours`, `recovery_hours`, `frozen`, `frozen_cap`, `frozen_cap_file`,
 `frozen_until`, `snowmelt_file`, `snow_temp_file`, `ddf`, `tbase`, `swe`, `swe_file`,
 `return_frac`, `return_frac_file`, `return_hours`).
@@ -653,7 +663,17 @@ DEM cells.
 - **Faces.** Each of a face's r sub-edges has a sill, the higher of the two pixels across it. The
   face level is the higher cell level, lowered on a slope by half the upstream cell's mean-bed fall
   (`facerule slope`, default; `facerule subedge` = no drop). Conveyance is the sum over the
-  sub-edges, `K = sum d^(5/3) w / dx`, with the semi-implicit Manning friction.
+  sub-edges, `K = sum d^(5/3) w / dx`, with Manning friction on the new discharge (below).
+- **Clamp after the rain (Boann 13.0.0).** The positivity limiter counts the step's point inflow
+  and rain as the cell's water, so the clamp at 0 comes after they are added (continuity, point
+  inflows, rain, clamp). Before 13.0.0 NIT clamped before the rain and then added it, so a cell
+  that drained its own rain got it twice: on a 2 % rain plane with `facerule subedge`, 90 m3 of
+  clipped water on 216 m3 of rain and 142 % of the rain leaving.
+- **Thin sheets and `facerule slope`.** The slope rule lowers the face level by half the
+  mean-bed fall, but the sills sit at the higher pixel across the face, so on a smooth slope the
+  face loses about `dx_f S / 2` of depth: a sheet thinner than that does not move (rain on a 1 %
+  plane at r 1: 5 % of the rain leaves; r 4: 48 %; `subedge` at r 1 matches the kinematic plane,
+  at r 4 drains too fast). Not changed in 13.0.0; for rain-on-grid use ACC or FV1.
 - **Hidden barriers** (on; `nitcrests 0` turns it off): a road or levee crest a sub-cell path
   climbs over between two coarse cells is raised into the face sills when it stands 0.15 m or more
   above the lowest path (`nitcrestheight`).
