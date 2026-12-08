@@ -9,7 +9,10 @@ draining over a FREE east edge, three cells wide with closed sides. The referenc
     10 % of the steady kinematic flow (before 13.0.0 the friction's old |q| made a two-step cycle:
     pulses up to 8-11 times the steady flow);
   - NIT clips no water (before 13.0.0 it clamped before the rain and added it after: 142 % of
-    the rain left the 2 % plane).
+    the rain left the 2 % plane);
+  - NIT on its default slope face rule with the depth floor (`nitfloor 1`, 13.2.0) drains the
+    plane like the kinematic plane at r = 1 and r = 4 (without it, 5 % and 48 % of the rain left
+    the 1 % plane).
 
 Run standalone:  python3 -m nd_breach_runner.tests.run_tests (registered through tests.registry)
 """
@@ -37,19 +40,19 @@ def _hydro():
     return os.path.dirname(os.path.abspath(metalflood.__file__))
 
 
-def _plane(folder, S, extra=()):
+def _plane(folder, S, extra=(), dx=DX, ny=NY):
     os.makedirs(folder, exist_ok=True)
-    nx = int(round(L / DX))
-    z = np.tile(100.0 + S * (L - (np.arange(nx) + 0.5) * DX), (NY, 1))
+    nx = int(round(L / dx))
+    z = np.tile(100.0 + S * (L - (np.arange(nx) + 0.5) * dx), (ny, 1))
     with open(os.path.join(folder, "dem.asc"), "w") as f:
         f.write("ncols {}\nnrows {}\nxllcorner 0\nyllcorner 0\ncellsize {}\nNODATA_value -9999\n"
-                .format(nx, NY, DX))
+                .format(nx, ny, dx))
         np.savetxt(f, z, fmt="%.6f")
     with open(os.path.join(folder, "run.rain"), "w") as f:
         f.write("plane\n4 seconds\n{0:g} 0\n{0:g} {1:g}\n0 {2:g}\n0 {3:g}\n".format(
             MMH, RAIN_S, RAIN_S + 1.0, SIM_S + 3600.0))
     with open(os.path.join(folder, "run.bci"), "w") as f:
-        f.write("E 0 {:g} FREE\n".format(NY * DX))
+        f.write("E 0 {:g} FREE\n".format(ny * dx))
     lines = ["DEMfile dem.asc", "resroot run", "dirroot results", "sim_time {:g}".format(SIM_S),
              "initial_tstep 10", "massint 30", "saveint {:g}".format(SIM_S + 10),
              "fpfric {:g}".format(N), "bcifile run.bci", "rainfall run.rain"] + list(extra)
@@ -110,3 +113,24 @@ def boann_thin_rain_sheet_drains_like_the_kinematic_plane_on_acc_and_nit():
                 assert s.get("clipped_m3", 0.0) <= 1e-6 * s["rain_m3"], (solver, S, s["clipped_m3"])
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_thin_rain_sheet_moves_on_nit_slope_rule_with_the_depth_floor():
+    """NIT's default slope rule with `nitfloor 1` on the 1 % plane, at r = 1 (10 m cells) and r = 4
+    (2.5 m DEM, 10 m cells): drained share within 2 % of the kinematic plane; without the floor
+    at r = 1 almost nothing leaves."""
+    _need_cpu_build()
+    d = tempfile.mkdtemp(prefix="boann_floor_")
+    try:
+        S = 0.01
+        share, _q = _kinematic(S)
+        for tag, dx, ny, r in (("r1", DX, NY, 1), ("r4", DX / 4.0, NY * 4, 4)):
+            par = _plane(os.path.join(d, tag), S, ("subgrid {}".format(r), "nitfloor 1"), dx, ny)
+            s, _t, _q = _run(par, "nit")
+            got = s["outflow_m3"] / s["rain_m3"]
+            assert abs(got - share) <= 0.02, (tag, got, share)
+        s, _t, _q = _run(_plane(os.path.join(d, "off"), S, ("subgrid 1",)), "nit")
+        assert s["outflow_m3"] / s["rain_m3"] < 0.2, s["outflow_m3"] / s["rain_m3"]
+    finally:
+        shutil.rmtree(d, True)
