@@ -45,7 +45,7 @@ class NitParams(ctypes.Structure):
 
 
 def face_words(r, nlev=0):
-    """Words per face in sx / sy: the r sills, then (12.6.0) the 2 nlev + 2 ladder words when the
+    """Words per face in sx / sy: the r sills, then (13.1.0) the 2 nlev + 2 ladder words when the
     run has conveyance ladders (nit_tables.conv_ladders)."""
     return int(r) + (2 * int(nlev) + 2 if nlev else 0)
 
@@ -54,7 +54,7 @@ def layout(ny, nx, r, n_p, n_series, n_values, real=np.float64, loss=False, nlev
     """[(name, dtype, count)] in the order of kernels_nit.metal's buffer indices 0..29 (Params at
     30). qo (10.5.0) holds each face's discharge at the end of the last step, x faces then y faces,
     for the theta blend. real is the kernels' nreal: float64 for the CPU build, float32 for Metal.
-    nlev > 0 (12.6.0) widens each face in sx / sy by its conveyance ladder (face_words)."""
+    nlev > 0 (13.1.0) widens each face in sx / sy by its conveyance ladder (face_words)."""
     cells = ny * nx
     m = r * r
     xf, yf = ny * (nx + 1), (ny + 1) * nx

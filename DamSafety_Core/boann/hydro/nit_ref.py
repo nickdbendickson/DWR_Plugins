@@ -28,7 +28,7 @@ Options (10.5.0, ported from Segais's clean-room NIT, segais #24 / #25; both off
   * slope_gate (lo, hi): the slope rule's drop d is multiplied by gate(|zmean_L - zmean_R| / dx),
     0 at or below bed slope lo, 1 at or above hi, linear between, so gentle faces fall back toward
     the subedge rule.
-Conveyance ladders (12.6.0, off unless the tables carry them, nit_tables.conv_ladders): every
+Conveyance ladders (13.1.0, off unless the tables carry them, nit_tables.conv_ladders): every
 face's sum(d_k) and sum(d_k^(5/3)) come from its ladder (nit_tables.conv_lookup) instead of the
 r sub-edges; the rest of the step is unchanged.
 
@@ -191,7 +191,10 @@ class Model:
             c = np.minimum(np.abs(q) / hs, np.sqrt(G * hs))
             th = np.maximum(1.0 - dt / self.t.dx * c, self.theta_min)
             qb = th * q + (1.0 - th) * np.where(q >= 0.0, q_up, q_dn)
-        qn = (qb - G * h * dt * S) / (1.0 + G * dt * nf * nf * np.abs(q) * h / (K * K))
+        # friction on the NEW discharge, q (1 + c |q|) = num solved exactly (13.0.0)
+        num = qb - G * h * dt * S
+        c = G * dt * nf * nf * h / (K * K)
+        qn = 2.0 * num / (1.0 + np.sqrt(1.0 + 4.0 * c * np.abs(num)))
         return np.where(A > A_DRY, qn, 0.0)
 
     # -- edges -----------------------------------------------------------------------------
@@ -379,19 +382,17 @@ class Model:
                 + np.maximum(qy[0, :], 0.0).sum() + np.maximum(-qy[ny, :], 0.0).sum())
         self.vol_out += float(e_out) * dt * dx
         self.vol_in += float(e_in) * dt * dx
-        # 6. continuity on volume, then clamp at 0
+        # 6. continuity on volume (no clamp yet: the limiter counted this step's point inflow and
+        # rain as available, so the volume may dip below 0 until they are added; 13.0.0)
         dV = dt * dx * ((qx[:, :-1] - qx[:, 1:]) + (qy[:-1, :] - qy[1:, :]))
         V = np.where(ok, self.V + dV, 0.0)
-        clip = np.where(V < 0.0, -V, 0.0)
-        self.vol_clipped += float(clip.sum())
-        V = np.maximum(V, 0.0)
         # 7. point inflows, in deck order
         for (j, i, kind, si, _v) in self.points:
             if kind != "QVAR":
                 continue
             add = samp[si] * dx * dt
-            if V[j, i] + add < 0.0:
-                add = -V[j, i]
+            if add < 0.0 and V[j, i] + add < 0.0:
+                add = -V[j, i] if V[j, i] > 0.0 else 0.0
             V[j, i] += add
             self.vol_in += add
         # 8. rainfall
@@ -400,6 +401,10 @@ class Model:
             V = V + r
             self.vol_rain += float(r.sum())
             self.vol_in += float(r.sum())
+        # clamp at 0 after the step's inflow and rain
+        clip = np.where(V < 0.0, -V, 0.0)
+        self.vol_clipped += float(clip.sum())
+        V = np.maximum(V, 0.0)
         # 9. point levels
         for (j, i, kind, si, v) in self.points:
             if kind == "QVAR":
