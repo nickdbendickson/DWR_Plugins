@@ -1,4 +1,4 @@
-"""A static ice cover (Boann 13.6.0): the user draws where the ice is, how thick it is and how rough
+"""A static ice cover (Boann 13.5.0): the user draws where the ice is, how thick it is and how rough
 its underside is; Boann does not predict where ice forms or where a jam lodges, it shows the effect
 of the cover the user places (a sheet over a reach, or a thick rough jam).
 

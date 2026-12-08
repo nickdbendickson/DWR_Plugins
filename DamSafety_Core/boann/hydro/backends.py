@@ -63,7 +63,7 @@ def tiles_wanted():
 def tile_count(ny, nx):
     """Tiles of the largest window (the whole grid): the length of the tseed / ton buffers."""
     return (-(-int(ny) // TILE)) * (-(-int(nx) // TILE))
-# Kernels a step dispatches only when the deck asks for them (Boann 13.6.0: depth-varying n and
+# Kernels a step dispatches only when the deck asks for them (Boann 13.5.0: depth-varying n and
 # DG2's eddy viscosity); a run without the words never calls them (the profiler lists none).
 OPTIONAL_KERNELS = frozenset(("k_ndep", "k_ndep_fv", "k_ndep_dg2", "k_viscn_dg2", "k_viscf_dg2",
                               "k_visca_dg2"))
@@ -101,8 +101,8 @@ class Params(ctypes.Structure):
     # block in ser_q (bridge.kernel_pack); FV2 / DG2 declare them to keep the layout, 0.
     # "n_zface" / "zbase" (Boann 11.1.0): FV1's breakline crest faces and their block's
     # offset in ser_q (breakline.kernel_pack); 0 in FV2 / DG2 and in a deck without one.
-    # "visc3d" / "visc2d" (Boann 13.6.0): DG2's Wu eddy viscosity coefficients C3D / C2D (deck word
-    # "visc wu"); 0 = off, and 0 always on FV1 / FV2. "ndep" (Boann 13.6.0): where the depth-varying
+    # "visc3d" / "visc2d" (Boann 13.5.0): DG2's Wu eddy viscosity coefficients C3D / C2D (deck word
+    # "visc wu"); 0 = off, and 0 always on FV1 / FV2. "ndep" (Boann 13.5.0): where the depth-varying
     # n grids start in n2 (roughness.kernel_grids; FV1 and DG2), 0 = off.
 
 
@@ -126,7 +126,7 @@ def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_
     water-level faces in s_cell (plus one header word), one float each at the end of src, and the
     culvert block (n_cblock floats) after the series values in ser_q. loss (FV1 rainfall losses,
     Params.rain = 2): n2 carries a second grid, each cell's share of the rain (losses.py). ndep
-    (Boann 13.6.0): five more grids, the depth-varying n curves (roughness.kernel_grids)."""
+    (Boann 13.5.0): five more grids, the depth-varying n curves (roughness.kernel_grids)."""
     cells = ny * nx
     ndep_cells = 5 * cells if ndep else 0
     nsrcb, n_src = _wl_counts(ny, nx, n_src, n_wl)
@@ -166,7 +166,7 @@ def dg2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, ndep=False):
     x-slope, [3 i + 2] y-slope. The bed z is piecewise constant (one float per cell). fs holds each
     face's surface-reconstruction bed terms (Boann 12: four runs over the x faces, then four over the
     y faces), written by k_faces_dg2 and read by k_cont_dg2. tseed and ton are the dry-tile skip.
-    30 buffers plus Params at 30 fill Metal's 31-slot cap. ndep (Boann 13.6.0): n2 carries five
+    30 buffers plus Params at 30 fill Metal's 31-slot cap. ndep (Boann 13.5.0): n2 carries five
     more grids, the depth-varying n curves (roughness.kernel_grids)."""
     cells = ny * nx
     nsrcb, n_src = _wl_counts(ny, nx, n_src, n_wl)
@@ -219,7 +219,7 @@ def _fv_plan(p):
     one = (1, 1, 1)
     faces = (p.wc + 1, p.wr + 1, 1)
     cells = (p.wc, p.wr, 1)
-    # Boann 13.6.0: k_ndep_fv (depth-varying n) only when the deck asks for it
+    # Boann 13.5.0: k_ndep_fv (depth-varying n) only when the deck asks for it
     return [("k_begin_fv", one)] + ([("k_ndep_fv", cells)] if p.ndep else []) + [
         ("k_faces_fv", faces), ("k_cont_fv", cells), ("k_end_fv", one)]
 
@@ -266,7 +266,7 @@ def _dg2_plan(p):
             ("k_limit_dg2", cells), ("k_faces_dg2", faces), ("k_cont_dg2", cells),
             ("k_stage_c_dg2", one), ("k_begin_dg2", one), ("k_save_dg2", cells),
             ("k_limit_dg2", cells), ("k_faces_dg2", faces), ("k_cont_dg2", cells)] + (
-            # Boann 13.6.0: the Wu eddy viscosity after the corrector (only when asked)
+            # Boann 13.5.0: the Wu eddy viscosity after the corrector (only when asked)
             [("k_viscn_dg2", cells), ("k_viscf_dg2", faces), ("k_visca_dg2", cells)]
             if (p.visc3d > 0.0 or p.visc2d > 0.0) else []) + [("k_end_dg2", one)]
 

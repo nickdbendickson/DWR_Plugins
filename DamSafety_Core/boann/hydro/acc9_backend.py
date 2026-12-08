@@ -61,7 +61,7 @@ Params32 = _params_cls(ctypes.c_float)
 def layout(ny, nx, n_src, n_series, real, n_cblock=0, loss=False, ndep=False):
     """[(name, dtype, count)] in the order of kernels_acc9.metal's buffer indices 0..26.
     n_cblock: reals of the culvert block that follows the series in ser_ab. loss: nm carries a
-    second grid, each cell's rainfall factor (losses.py; Params.loss). ndep (Boann 13.6.0): five
+    second grid, each cell's rainfall factor (losses.py; Params.loss). ndep (Boann 13.5.0): five
     more grids after those, the depth-varying n curves (roughness.kernel_grids; Params.ndep)."""
     cells = ny * nx
     xf, yf = ny * (nx + 1), (ny + 1) * nx
