@@ -216,19 +216,6 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
     mod = solver_module(key)
     if not os.path.isfile(par_path):
         raise CliError("no such .par file: {}".format(par_path))
-    from . import deckio
-    try:                      # the DEM unit contract: refuse a feet deck before the run
-        z_units, xy_units = deckio.resolve_units(deckio_par(par_path))
-    except deckio.EngineError as e:
-        raise CliError(str(e))
-    # Boann 13.4.0: a level-pool reservoir with a breach (reservoirfile) is routed here and its
-    # outflow put on the grid as point inflows in a derived deck (reservoir.py); the deck's
-    # units are checked first, so a refused deck writes nothing
-    from . import reservoir
-    try:
-        par_path, res_summary = reservoir.prepare(par_path, log=None if quiet else out)
-    except reservoir.ReservoirError as e:
-        raise CliError(str(e))
     kw = {"backend": backend, "log": None if quiet else out}
     if progress:
         kw["progress"] = lambda t, s: out("t = {:.2f} h of {:.2f} h".format(t / 3600.0,
@@ -251,6 +238,23 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
     trouble = crs_units.unit_problem(case_crs)
     if trouble:
         raise CliError(crs_units.stop_message(trouble, case_crs.source))
+    # Boann 13.4.0, the DEM unit contract: refuse a feet deck before the run. After the
+    # coordinate-system check, so a case whose .prj or crs is in feet gets the route for its
+    # own system (a local or ArcInfo one cannot take deckio's gdalwarp -s_srs route), and the
+    # heights are converted once
+    from . import deckio
+    try:
+        z_units, xy_units = deckio.resolve_units(deckio_par(par_path))
+    except deckio.EngineError as e:
+        raise CliError(str(e))
+    # Boann 13.4.0 (#687): a level-pool reservoir with a breach (reservoirfile) is routed here and
+    # its outflow put on the grid as point inflows in a derived deck (reservoir.py). After the
+    # coordinate-system and unit checks, so a case they stop writes nothing
+    from . import reservoir
+    try:
+        par_path, res_summary = reservoir.prepare(par_path, log=None if quiet else out)
+    except reservoir.ReservoirError as e:
+        raise CliError(str(e))
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     from . import backends
     was = os.environ.get(backends.PROFILE_ENV)

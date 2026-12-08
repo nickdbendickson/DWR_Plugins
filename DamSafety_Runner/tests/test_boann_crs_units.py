@@ -15,7 +15,10 @@ or in degrees used to run and give a wrong flood whose GeoTIFFs said metres.
   reprojection keeps, the routes the stop message gives, and a .prj with a byte-order mark.
 - boann_run_stops_on_feet_or_degrees: `boann run` stops with a message that names the system and
   the remedy, before any result file is written, for a crs key and for a .prj beside the DEM;
-  a metre system and a case with no crs run as before."""
+  a metre system and a case with no crs run as before.
+- boann_run_checks_the_coordinate_system_before_the_declaration (13.4.0): the coordinate system
+  is checked before the deck's z_units / xy_units, so a .prj in feet gets its own route and the
+  heights are converted once."""
 import os
 import shutil
 import tempfile
@@ -251,5 +254,54 @@ def boann_run_stops_on_feet_or_degrees():
         none = valley_deck(os.path.join(tmp, "none"), sim_s=600.0)
         cli.run(none, solver="fv", backend="cpu", quiet=True)
         assert os.path.isfile(os.path.join(tmp, "none", "results", "run.max"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_run_checks_the_coordinate_system_before_the_declaration():
+    """Boann 13.4.0 on 13.3.1: a deck that declares feet, on a case whose .prj is in feet, stops
+    on the coordinate system's message with the route for that system (a local or ArcInfo system
+    cannot take a gdalwarp -s_srs route), and with no "units not declared" warning before it.
+    Once that route has converted the heights, the declaration's stop says only the declaration
+    is left to change, and offers no second conversion. A deck that declares feet on a .prj in
+    metres is told to reproject from the CRS the grid is really in, not from that .prj."""
+    import warnings
+    tmp = tempfile.mkdtemp(prefix="boann_crs_units_")
+
+    def deck(name, prj, *words):
+        par = valley_deck(os.path.join(tmp, name), sim_s=600.0, extra=list(words))
+        with open(os.path.join(tmp, name, "run.dem.prj"), "w") as f:
+            f.write(prj)
+        return par
+
+    def stop(par):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            try:
+                cli.run(par, solver="fv", backend="cpu", quiet=True)
+            except cli.CliError as e:
+                return str(e), [str(x.message) for x in w]
+        raise AssertionError("ran: {}".format(par))
+
+    try:
+        for name, prj, words, says in (
+                ("local", LOCAL_FTUS, ["xy_units feet"], "Rescale the grid instead"),
+                ("arcinfo", ARC_SP_FT, ["xy_units feet"], "(no -s_srs)"),
+                ("heights", COMPOUND, ["z_units feet"], "the vertical part"),
+                ("local_vft", LOCAL_M_VFT, ["z_units feet"], "convert only the heights"),
+                ("both", COMPOUND, ["z_units feet", "xy_units feet"], "the vertical part"),
+                ("undeclared", COMPOUND, [], "the vertical part")):
+            m, warned = stop(deck(name, prj, *words))
+            assert says in m and "the deck's" not in m, (name, m)
+            assert not any("not declared" in x for x in warned), (name, warned)
+        # the coordinate-system route done: heights in metres under a .prj saying so
+        m, _w = stop(deck("converted", COMPOUND_M, "z_units feet"))
+        assert m.startswith("the deck's z_units 'feet' is feet"), m
+        assert m.index("already in metres") < m.index("0.3048"), m
+        assert "-s_srs" not in m and "26914+5703" not in m, m
+        m, _w = stop(deck("metre_prj", UTM_M, "xy_units feet"))
+        assert m.startswith("the deck's xy_units 'feet' is feet"), m
+        assert "-s_srs EPSG:2265" in m and "<the grid's .prj" not in m, m
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -70,20 +70,27 @@ def test_feet_messages_name_the_right_fix_for_each_axis():
         assert False, "z feet should be refused"
     except deckio.EngineError as e:
         m = str(e)
-        assert "0.3048" in m and "one way only" in m and "EPSG:26914+5703" in m, m
-        assert "-s_srs" in m and "-ot Float32" in m, m
-        assert "--type=Float32" in m and "EPSG:26914+7968" in m, m
-        assert "does not rescale" not in m, m      # GDAL 3.4+ does, when the .prj says feet
+        # `boann run` checks the coordinate system first, so a .prj with heights in feet has
+        # stopped it before this, with its own route (gdalwarp to a vertical CRS in metres).
+        # After that the heights are in metres: only the declaration changes, and nothing
+        # here offers a second conversion
+        assert m.index("already in metres") < m.index("0.3048"), m
+        assert "only change the declaration" in m and "convert them once" in m, m
+        assert "0.3048006" in m and "--type=Float32" in m, m
+        assert "-s_srs" not in m and "26914+5703" not in m, m
         assert "'z_units metres'" in m and '[domain] z_units = "metres"' in m, m
     try:
         deckio.resolve_units({"xy_units": "us-ft"})
         assert False, "xy feet should be refused"
     except deckio.EngineError as e:
         m = str(e)
-        assert "Reproject the grid" in m and '[domain] xy_units = "metres"' in m, m
-        assert "-s_srs" in m and "EPSG:26914+5703" in m and "ellipsoidal" in m, m
-        assert "-novshift" in m and "its CRS code if it has none" in m, m
-        assert "already in metres, only change the declaration" in m, m
+        # the case's crs or .prj is not in feet here (one in feet stopped `boann run` first),
+        # so the route names the CRS the grid is really in, never the .prj beside it
+        assert "reproject the grid from the CRS it is really in" in m, m
+        assert '[domain] xy_units = "metres"' in m and "-s_srs EPSG:2265" in m, m
+        assert "<the grid's .prj" not in m, m
+        assert "EPSG:26914+5703" in m and "ellipsoidal" in m and "-novshift" in m, m
+        assert "If the grid is in metres, only change the declaration" in m, m
 
 
 def _toml_case(d, units):
