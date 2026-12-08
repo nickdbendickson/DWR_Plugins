@@ -58,7 +58,9 @@ OUTPUTS = ((".max", "maximum depth (Depth)"), (".maxVc", "maximum velocity (Velo
            (".discharge", "gauge discharge"),
            (".bed", "final bed after an in-terrain breach, m (only when a breach file is set)"),
            (".pool", "reservoir volume and outflow through an in-terrain breach "
-            "(only when a breach file gives a pool mask)"))
+            "(only when a breach file gives a pool mask)"),
+           (".reservoir.csv", "level-pool reservoir routing: level, volume, inflow, breach and "
+            "spillway flow, breach invert and width (only with a reservoirfile)"))
 
 
 class CliError(RuntimeError):
@@ -219,6 +221,14 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
         z_units, xy_units = deckio.resolve_units(deckio_par(par_path))
     except deckio.EngineError as e:
         raise CliError(str(e))
+    # Boann 13.4.0: a level-pool reservoir with a breach (reservoirfile) is routed here and its
+    # outflow put on the grid as point inflows in a derived deck (reservoir.py); the deck's
+    # units are checked first, so a refused deck writes nothing
+    from . import reservoir
+    try:
+        par_path, res_summary = reservoir.prepare(par_path, log=None if quiet else out)
+    except reservoir.ReservoirError as e:
+        raise CliError(str(e))
     kw = {"backend": backend, "log": None if quiet else out}
     if progress:
         kw["progress"] = lambda t, s: out("t = {:.2f} h of {:.2f} h".format(t / 3600.0,
@@ -265,6 +275,10 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
             else:
                 os.environ[backends.PROFILE_ENV] = was
     stats = dict(stats or {})
+    if res_summary:
+        stats.update(res_summary)
+        stats["outputs_written"] = list(stats.get("outputs_written") or ()) + \
+            [res_summary["reservoir_csv"]]
     stats["boann_version"] = BOANN_VERSION
     stats["solver"] = key
     stats["z_units"] = z_units
@@ -343,6 +357,13 @@ def _parser():
                    choices=("auto", "metal", "cpu", "opencl"))
     e.add_argument("--out", metavar="DIR", help="where the members and maps go "
                    "(default: ensemble/ beside the case)")
+    e.add_argument("--sample", type=int, default=0, metavar="N",
+                   help="add N members drawn by Latin hypercube from the --dist entries")
+    e.add_argument("--dist", action="append", metavar="KEY=KIND:VALUES",
+                   help="a drawn key: tri:min,mode,max | uniform:min,max | lognormal:median,"
+                        "sigma | choice:a,b | fixed:v (keys as --vary, plus res_width, "
+                        "res_hours, res_kd ... for a reservoirfile case)")
+    e.add_argument("--seed", type=int, default=1, help="seed of the --sample draw (default 1)")
     e.add_argument("--depths", metavar="D1,D2,...",
                    help="depths for the probability maps in m (default 0.001,0.3,0.6)")
     e.add_argument("--quiet", "-q", action="store_true", help="print nothing but errors")
@@ -478,7 +499,8 @@ def main(argv=None):
                 depths = [float(x) for x in re.split(r"[,;\s]+", args.depths.strip()) if x]
             ensemble.run(args.par, vary=args.vary or (), members_csv=args.members,
                          solver=args.solver, backend=args.backend, out_dir=args.out,
-                         depths=depths, quiet=args.quiet)
+                         depths=depths, quiet=args.quiet, dists=args.dist or (),
+                         sample=args.sample, seed=args.seed)
         except (ensemble.EnsembleError, CliError, EngineError, BackendError, OSError,
                 ValueError) as e:
             print("ERROR: {}".format(e), file=sys.stderr)

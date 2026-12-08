@@ -58,7 +58,8 @@ DEFAULT_ARRIVAL_BANDS = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 12.0, 24.0, 48.0)     # 
 
 # the input-file keys of a case whose files are hashed into run.json
 INPUT_KEYS = ("demfile", "startfile", "manningfile", "bcifile", "bdyfile", "gaugefile",
-              "rainfall", "breachfile", "pointfile", "flowlines", "restartfile", "crs")
+              "rainfall", "breachfile", "pointfile", "flowlines", "restartfile", "crs",
+              "reservoirfile")
 
 
 # -- coordinate system -----------------------------------------------------------------------
@@ -78,10 +79,9 @@ class Crs(object):
 
     @property
     def geographic(self):
+        from .crs_units import epsg_geographic, wkt_geographic
         if self.wkt:
-            w = self.wkt.lstrip().upper()
-            return w.startswith(("GEOGCS", "GEOGCRS", "GEODCRS"))
-        from .crs_units import epsg_geographic      # 12.5.0: the registry's list, not 4000-4999
+            return wkt_geographic(self.wkt)         # searched: a compound or bound system wraps it
         return epsg_geographic(self.epsg)
 
     def label(self):
@@ -94,13 +94,12 @@ class Crs(object):
 
 
 _EPSG_RE = re.compile(r"^\s*(?:EPSG\s*:\s*)?(\d{4,6})\s*$", re.I)
-_WKT_EPSG_RE = re.compile(r'(?:AUTHORITY\["EPSG",\s*"?|ID\["EPSG",\s*)(\d{4,6})', re.I)
 
 
 def _wkt_epsg(wkt):
-    """The EPSG code of the whole CRS in a WKT (its last authority), or None."""
-    found = _WKT_EPSG_RE.findall(wkt or "")
-    return int(found[-1]) if found else None
+    """The EPSG code of the CRS in a WKT (its horizontal system's own authority), or None."""
+    from .crs_units import wkt_epsg
+    return wkt_epsg(wkt)
 
 
 _DATUMS = {   # geographic EPSG: (name, datum, spheroid, a, 1/f, datum EPSG, spheroid EPSG)
@@ -153,7 +152,7 @@ def parse_crs(value, base_dir="."):
         return Crs(epsg=int(m.group(1)), source="crs key")
     path = s if os.path.isabs(s) else os.path.join(base_dir, s)
     if os.path.isfile(path):
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:    # no BOM in the WKT
             wkt = f.read().strip()
         return Crs(epsg=_wkt_epsg(wkt), wkt=wkt, source=path)
     if "[" in s:
@@ -856,6 +855,17 @@ def post_run(par_path, stats, solver=None, products=None, command=None, started=
                 out = "{}_{}.tif".format(root, name)
                 write_geotiff(out, a, xll, yll, dx, crs, units=units, description=desc)
                 written.append(out)
+    if "tif" in want and ".max" in grids and ".maxVc" in grids:
+        # Boann 13.4.0: ARR 2019 hazard class H1-H6 (hazard.py) from the peak grids
+        from .hazard import arr_classes
+        a, xll, yll, dx = grids[".max"]
+        dv = grids[".maxDV"][0] if ".maxDV" in grids else None
+        if grids[".maxVc"][0].shape == a.shape and (dv is None or dv.shape == a.shape):
+            cls = arr_classes(a, grids[".maxVc"][0], dv).astype(np.float64)
+            out = "{}_hazard_arr.tif".format(root)
+            write_geotiff(out, np.where(np.isfinite(a), cls, np.nan), xll, yll, dx, crs,
+                          units="1", description="ARR 2019 hazard class (0 dry, 1-6 = H1-H6)")
+            written.append(out)
     if "nc" in want and grids and not stats.get("netcdf_path"):
         # the peak grids in one NetCDF (an engine that streams time frames writes its own)
         first = next(iter(grids.values()))
@@ -939,6 +949,9 @@ def post_run(par_path, stats, solver=None, products=None, command=None, started=
         for k in ("rain_gross_m3", "loss_m3", "runon_m3", "melt_m3"):
             if stats.get(k) is not None:
                 run["losses"][k] = stats[k]
+    if stats.get("reservoir_mode"):
+        run["reservoir"] = {k[len("reservoir_"):]: v for k, v in stats.items()
+                            if k.startswith("reservoir_")}
     if stats.get("samples"):
         run["sampling"] = {"sampleint_s": stats.get("sample_interval_s"),
                            "samples": stats.get("samples"),
