@@ -64,7 +64,7 @@ struct Params {
     uint clip_end;
     uint rain;            // 1: series n_series is a rainfall rate (m/s)
     uint n_culv;          // culverts (Boann 12.4.0; 0: none), see mf_culverts
-    uint skip;            // 1: dry-tile skip (Boann 13.6.0): only faces and cells of tiles with
+    uint skip;            // 1: dry-tile skip (Boann 13.7.0): only faces and cells of tiles with
                           // tsk[tile] != 0 run; k_cont marks tsk[nt + tile] where a cell holds
                           // water; tsk[2 nt + cell] is the cell's tile
     uint nt;              // tiles (the quadtree's 16 x 16-fine-cell blocks)
@@ -638,7 +638,7 @@ inline float qt_side(device const float* a, device const uint* cface, device con
     return acc;
 }
 
-// the dry-tile skip (Boann 13.6.0): whether a cell's tile runs this chunk. A tile off holds no
+// the dry-tile skip (Boann 13.7.0): whether a cell's tile runs this chunk. A tile off holds no
 // water and none can reach it before the host redraws the tiles (engine_fvq.Engine.redraw), so
 // its cells and the faces between two of them would change nothing.
 inline bool qt_on(device const uint* tsk, uint c, constant Params& p) {

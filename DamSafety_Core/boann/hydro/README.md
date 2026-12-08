@@ -617,8 +617,8 @@ qtbuild.py). Each tile takes the finest level any rule asks for:
 | `qt_finest M` | `finest` | must equal the DEM's cell (checked) | the DEM's cell |
 | `qt_coarsest M` | `coarsest` | coarsest cell, m (or `qt_maxlevel K`, 0..3) | 8x finest |
 | `qt_tol M` | `tol` | relief: the coarsest level whose leaf mean beds stand within M m of every fine bed | 0.10 |
-| `qt_relief plane` | `relief = "plane"` | relief measured from each leaf's least-squares plane, not its mean (an even slope coarsens; Boann 13.6.0) | mean |
-| `qt_dryskip 0` | `dry_skip = false` | switch off the dry-tile skip (Boann 13.6.0) | on |
+| `qt_relief plane` | `relief = "plane"` | relief measured from each leaf's least-squares plane, not its mean (an even slope coarsens; Boann 13.7.0) | mean |
+| `qt_dryskip 0` | `dry_skip = false` | switch off the dry-tile skip (Boann 13.7.0) | on |
 | `qt_channels` | `refine_channels` | main channels (D4 flow accumulation on the filled DEM over `qt_channel_km2`, plus `qt_channel_buffer` m each side) finest | off; 1.0 km2, 20 m |
 | `qt_line_buffer M` | `line_buffer` | breakline faces and M m each side finest | 20 |
 | `qt_point_radius M` | `point_radius` | inflow points (dam, breach hydrograph) and M m around finest | 300 |
@@ -644,7 +644,7 @@ level over the fine beds under it that keeps its volume (its own level where tha
 fine bed; on a shallow cell over rough ground a lower level, its water poured into the low fine
 cells, so the map holds what the mass balance holds). A mesh of fine cells only gives the uniform
 FV1's answer bit for bit (test_boann_fvq.py, gate G0). Culverts run (Boann 12.4.0, below). An in-terrain
-breach runs (Boann 13.5.0, below). Not on the quadtree yet (refused with a message): bridges,
+breach runs (Boann 13.6.0, below). Not on the quadtree yet (refused with a message): bridges,
 rainfall losses, water-level edges, restart files. It runs on Metal, OpenCL or the CPU build, like FV1.
 
 ## Quadtree ACC (`--solver accq`, alias `acc-quadtree`; Boann 12.3.0)
@@ -664,11 +664,11 @@ point levels run on the quadtree ACC. Use it for subcritical floodplain and stor
 fast dam-break fronts the local-inertial scheme itself rings (no advection term), and the
 quadtree's level jumps damp that ringing, so peaks come out lower than the uniform ACC's there:
 use `fvq` or FV1 for those. Culverts and bridges run (Boann 12.4.0, below). An in-terrain breach
-runs (Boann 13.5.0, below). Not on the quadtree ACC yet (refused with a message): rainfall losses;
+runs (Boann 13.6.0, below). Not on the quadtree ACC yet (refused with a message): rainfall losses;
 no restart files or tracker products.
 CPU (float64, the reference), Metal and OpenCL (float32).
 
-## In-terrain breach on the quadtree (`breachfile`: `fvq` and `accq`; Boann 13.5.0)
+## In-terrain breach on the quadtree (`breachfile`: `fvq` and `accq`; Boann 13.6.0)
 
 The same breach file and notch as the uniform engines: FV1's (fvdeck.TerrainBreach) on `fvq`,
 ACC's (bc9.Breach, on the same bed-update times) on `accq`, word for word. Every breach cell is
@@ -684,7 +684,7 @@ the uniform engine's within CSI 0.96 and the peak pool outflow within 7 %. Keep 
 shoreline fine (the default mesh does: tiles part wet at the start stay fine), or a leaf that
 straddles it holds wall and water in one level.
 
-## Quadtree speed: the dry-tile skip and plane relief (Boann 13.6.0)
+## Quadtree speed: the dry-tile skip and plane relief (Boann 13.7.0)
 
 **Dry-tile skip (on by default, `fvq` and `accq`).** A step wets at most one more cell across a
 face (two dry cells carry no flow), so water in a tile reaches a tile two tiles away only after
