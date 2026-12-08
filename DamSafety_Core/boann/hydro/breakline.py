@@ -60,7 +60,8 @@ coordinates are in the DEM's CRS. load() stops:
     the model DEM over nine tenths of it (another unit);
   - when a coordinate, a vertex height or a crest_z is not a finite number, or a feature's
     geometry is missing or is not a LineString or MultiLineString of [x, y], [x, y, z] or
-    [x, y, z, m] numbers (m is ignored; the file may begin with a byte-order mark);
+    [x, y, z, m] numbers (m is ignored), or the file is not UTF-8 text (a byte-order mark is
+    read);
   - when the deck's breakline_heights is anything but metres (Boann does not convert).
 
 A wall meant never to overtop takes a crest above (ground + 300) / 0.3048, such as crest_z 9999
@@ -81,12 +82,15 @@ warnings in the run's stats (breaklines.warnings), and outputs.post_run in run.j
 
 Not caught: vertex z or crest_z in decimetres, centimetres or millimetres (a breaklinedem in them
 stops); a file in UTM zone 13N that happens to land on a zone 14N grid (the zones' coordinates
-repeat); a file in North Dakota's other State Plane zone, 148 km off, beside a grid over about
-50 km tall (it can only warn) or over 148 km (it lands on the grid); a patch of breaklinedem on
-another datum under part of a long line (the line's median hides it); a vertex in feet off the
-grid in a valley deeper below the line than 50 m or a quarter of the line's height, whichever is
-more, when it stands less than 100 m above its neighbour or the crest on the grid stays within
-50 m of the ground.
+repeat); a file in North Dakota's other State Plane zone (shifted 148 km in y) whose lines all lie
+more than about 48 km (148 less the 100 km reach) from the grid edge it is shifted toward, the
+north edge for a South-zone file on a North-zone grid: that needs a grid over about 50 km tall, and
+it only warns (any line nearer that edge stops the file). On a grid over 148 km tall, lines within
+(its height - 148) km of the other edge land on it, and the file runs with at most a warning; a
+patch of breaklinedem on another datum under part of a long line (the line's median hides it); a
+vertex in feet off the grid in a valley deeper below the line than 50 m or a quarter of the line's
+height, whichever is more, when it stands less than 100 m above its neighbour or the crest on the
+grid stays within 50 m of the ground.
 
 Written from the design doc and Audusse et al. (2004). No other model's code was read.
 """
@@ -140,8 +144,12 @@ class Line:
 def read_lines(path):
     """[Line] from GeoJSON (LineString / MultiLineString; z from a third coordinate when every
     vertex has one; `name`, `crest_z` properties) or text lines `name x1 y1 x2 y2 ...`."""
-    with open(path, encoding="utf-8-sig") as f:      # -sig: a byte-order mark, as some writers add
-        text = f.read()
+    try:
+        with open(path, encoding="utf-8-sig") as f:  # -sig: a byte-order mark, as some writers add
+            text = f.read()
+    except UnicodeDecodeError:
+        raise BreaklineError("{}: not UTF-8 text (UTF-16, as PowerShell 5 writes, or another "
+                             "encoding); save it as UTF-8".format(path))
     out = []
     if text.lstrip().startswith("{"):
         try:
@@ -692,9 +700,11 @@ def _vertex_feet_stop(ln, grid, z):
         "to 1 / 0.3048 = 3.28".format(by[i][1], ln.xy[by[i][0], 0], ln.xy[by[i][0], 1],
                                       ln.z[by[i][0]]))
     if i in climb:
+        up, down = climb[i]
         nb += ("; toward it the crest on the grid climbs to {:.0f} m above the model ground, and "
-               "with it in feet would stand at most {:.0f} m above it (if it is in metres, the "
-               "line needs vertices that follow the ground there)".format(*climb[i]))
+               "with it in feet would {} (if it is in metres, the line needs vertices that "
+               "follow the ground there)".format(up, "stand at most {:.0f} m above it".format(
+                   down) if down >= 0.0 else "stay at least {:.0f} m below it".format(-down)))
     raise BreaklineError(
         "breakline {}: {} of its {} vertices (vertex z) read as feet: the first, at x {:.0f}, "
         "y {:.0f}, has z {:.1f}, {:.0f} m {} the model ground ({:.1f} m{}), and the same "

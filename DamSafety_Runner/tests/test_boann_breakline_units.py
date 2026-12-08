@@ -1,27 +1,28 @@
 """Boann breaklines under the DEM unit contract (Boann 12.5.0, breakline.load's unit checks):
 
 breakline heights (vertex z, crest_z, the breaklinedem) are metres on the DEM's datum and the
-coordinates are in the DEM's CRS. A crest face that reads as feet stops: as metres it stands more
-than 100 m above the ground under it, and the same heights in feet would put it between 50 m below
-and 300 m above that ground. Each line's own faces are tested, so a high fill, one vertex in feet
-or a breaklinedem only partly in feet stops too. Each vertex height that shapes the crest on the
-grid is tested as well, however far off it lies: on a valid cell against the ground there, off the
-grid or on NoData against the median ground under the line, a neighbouring vertex, and the walls
-it raises on the grid, both ends off the grid on a slope included; a vertex in metres climbing
-gently, a level crest high above a valley, a bridge over a coulee at the grid's edge and a vertex
-on a high cell run. `breakline_heights metres` keeps a wall that reads as feet, and a crest
-far higher (9999) runs. A file with no line on the grid and some far off it (50 km, or twice the
-grid's size up to 100 km) stops, with a hint when the lines fit the grid as feet or look like
-longitude and latitude; lines within that reach warn when none meets the grid, and lines far off
-beside lines on it are named in a warning. A breaklinedem whose extent misses the grid stops; one
-clipped to a strip runs, and so does a line inside the grid that gives no face. A coordinate or
-height that is not a finite number, and a geometry that cannot be read or is missing, stop naming
-the feature; a crest_z written as text, and a file with a byte-order mark, are read. A
-breaklinedem more than 15 m from the model DEM over nine tenths of their overlap warns (another
-datum), past 350 m it stops (another unit); one clipped to a dam's footprint does not warn. A line
-whose crest lies more than 15 m below the ground in the median warns, whatever its source and
-whether or not it gives faces; through the engines (ACC, FV1, quadtree FV1) the warnings are in
-the run's stats and run.json. Through cli.run a feet breakline stops with the message."""
+coordinates are in the DEM's CRS. A crest face that reads as feet stops: as metres it stands
+more than 100 m above the ground under it, and the same heights in feet would put it between 50
+m below and 300 m above that ground. Each line's own faces are tested, so a high fill, one
+vertex in feet or a breaklinedem only partly in feet stops too. Each vertex height that shapes
+the crest on the grid is tested as well, however far off it lies: on a valid cell against the
+ground there, off the grid or on NoData against the median ground under the line, a neighbouring
+vertex, and the walls it raises on the grid, both ends off the grid on a slope included; a
+vertex in metres climbing gently, a level crest high above a valley, a bridge over a coulee at
+the grid's edge and a vertex on a high cell run. `breakline_heights metres` keeps a wall that
+reads as feet, and a crest far higher (9999) runs. A file with no line on the grid and some far
+off it (50 km, or twice the grid's size up to 100 km) stops, with a hint when the lines fit the
+grid as feet or look like longitude and latitude; lines within that reach warn when none meets
+the grid, and lines far off beside lines on it are named in a warning. A breaklinedem whose
+extent misses the grid stops; one clipped to a strip runs, and so does a line inside the grid
+that gives no face. A coordinate or height that is not a finite number, and a geometry that
+cannot be read or is missing, stop naming the feature; a crest_z written as text, and a file
+with a byte-order mark, are read, and a file that is not UTF-8 stops. A breaklinedem more than
+15 m from the model DEM over nine tenths of their overlap warns (another datum), past 350 m it
+stops (another unit); one clipped to a dam's footprint does not warn. A line whose crest lies
+more than 15 m below the ground in the median warns, whatever its source and whether or not it
+gives faces; through the engines (ACC, FV1, quadtree FV1) the warnings are in the run's stats
+and run.json. Through cli.run a feet breakline stops with the message."""
 import json
 import os
 import shutil
@@ -553,6 +554,10 @@ def boann_breakline_coordinates_must_be_finite_numbers():
         _stops(lambda: bl.load(path, _grid(), _terrain(), {}, d), ["levee", "cannot be read"])
         _stops(lambda: _load(d, [(_line(), {"crest_z": "high"})]),
                ["feature 1 (line1)", "crest_z that cannot be read"])
+        # [x, y, z, m] positions (a measure, numeric or null): m is ignored
+        zl = _line(z=[308.0, 309.0])
+        assert _load(d, [([c + [m] for c, m in zip(zl, (5.0, None))], {})]) == \
+            _load(d, [(zl, {})]) != {}
         # crest_z as text (ogr2ogr writes a text field so) is read; true and false are not numbers
         assert _load(d, [(_line(), {"crest_z": "308.0"})]) == \
             _load(d, [(_line(), {"crest_z": 308.0})]) != {}
@@ -566,6 +571,10 @@ def boann_breakline_coordinates_must_be_finite_numbers():
         with open(path, "w", encoding="utf-8-sig") as f:
             f.write(text)
         assert len(bl.load(path, _grid(), _terrain(), {}, d)) == 36
+        # UTF-16 (PowerShell 5's default): stops, naming the file
+        with open(path, "w", encoding="utf-16") as f:
+            f.write(text)
+        _stops(lambda: bl.load(path, _grid(), _terrain(), {}, d), ["bl.geojson", "not UTF-8 text"])
         # a row with no geometry (QGIS writes geometry null): named, not 'a None'
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"type": "FeatureCollection", "features": [
@@ -643,7 +652,8 @@ def boann_breakline_feet_vertex_raising_walls_on_the_grid_stops():
                           [X_LINE, bottom - 5.0, 380.0]], {})])
         _stops(lambda: bl.load(path, _grid(), z, {}, d),
                ["has z 380.0, 20 m below the model ground", "would be 284.2 m below it",
-                "toward it the crest on the grid climbs to"])
+                "toward it the crest on the grid climbs to 79 m",
+                "with it in feet would stand at most 2 m above it"])
         # a road whose middle vertex is on NoData and whose last, 5 km off, is 150 m higher: the
         # segment between them meets the grid only on NoData, so it raises no wall there: runs
         valid = np.ones((NY, NX), bool)
@@ -667,6 +677,29 @@ def boann_breakline_feet_vertex_raising_walls_on_the_grid_stops():
                        ["1 of its 2 vertices (vertex z) read as feet", "toward it the crest"])
             else:
                 assert len(bl.load(path, esc, slope, {}, d)) > 250
+        # a road in metres across a 2 km bench at 420 m, from an upland vertex 1 km west (560 m)
+        # to a valley vertex 1 km east (300 m): it stands a 65 m wall on the bench, so it stops,
+        # and the message gives the feet reading as a depth below the ground, unsigned
+        bx, by_, bn, bm = 600000.0, 5250000.0, 200, 50
+        bxs = bx + (np.arange(bn) + 0.5) * DX
+        bench = np.tile(np.where(bxs < bx + 150.0, 420.0 + (bx + 150.0 - bxs) * 0.6, 420.0),
+                        (bm, 1))
+        _geojson(path, [([[bx - 1000.0, by_ + 255.0, 560.0], [bx + 3000.0, by_ + 255.0, 300.0]],
+                         {})])
+        msg = _stops(lambda: bl.load(path, bc9.Grid(bn, bm, DX, bx, by_, np.ones((bm, bn), bool)),
+                                     bench, {}, d),
+                     ["toward it the crest on the grid climbs to 65 m", "m below it (if it is in "
+                      "metres, the line needs vertices that follow the ground there)"])
+        assert "with it in feet would stay at least 152 m below it" in msg, msg
+        assert "-1" not in msg.split("would stay", 1)[1][:30], msg
+        # a road draped from a lidar with 0 where it has no data: its west end 0 (no height), 500 m
+        # off the grid, its east end 421 m, 150 m past the grid. It climbs 61 m above the 300 m
+        # ground from that 0, which is no vertex in metres to climb from: runs (with the low-crest
+        # warning)
+        z = np.full((NY, NX), 300.0)
+        _geojson(path, [([[XLL - 500.0, YLL + 205.0, 0.0], [XLL + NX * DX + 150.0, YLL + 205.0,
+                                                           421.0]], {})])
+        assert len(_quiet(lambda: bl.load(path, _grid(), z, {}, d))[0]) > 0
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

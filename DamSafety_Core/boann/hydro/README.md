@@ -539,13 +539,13 @@ breakline_heights metres        # optional: keep heights that are metres but rea
     - no line of the file meets the grid and some line lies far off it: more than 50 km away,
       or twice the grid's size if that is more, but never more than 100 km. That happens with
       another CRS (State Plane feet beside a UTM grid, the next UTM zone, longitude and
-      latitude, the DEM's own CRS in feet), or a file for another part of the
-      state; the message says when the lines fit the grid as feet or look like longitude and
-      latitude;
+      latitude, the DEM's own CRS in feet), or a file for another part of the state; the
+      message says when the lines fit the grid as feet or look like longitude and latitude;
     - the `breaklinedem`'s extent misses the grid;
     - a coordinate, a vertex height or a `crest_z` is not a finite number, or a feature's
       geometry is missing or is not a LineString or MultiLineString of `[x, y]`, `[x, y, z]` or
-      `[x, y, z, m]` numbers (m is ignored; the file may begin with a byte-order mark);
+      `[x, y, z, m]` numbers (m is ignored), or the file is not UTF-8 text (a byte-order mark
+      is read);
     - `breakline_heights` is anything but metres (Boann does not convert).
   - **Runs:** lines that miss the grid but lie within that reach of it (a roads file may cover
     several models; it warns when none meets the grid); a line on the grid that gives no face
@@ -571,12 +571,16 @@ breakline_heights metres        # optional: keep heights that are metres but rea
     and in `run.json`'s `warnings`.
   - **Not caught:** vertex z or `crest_z` in decimetres, centimetres or millimetres (a
     `breaklinedem` in them stops); a file in UTM zone 13N that happens to land on a zone 14N
-    grid (the zones' coordinates repeat); a file in North Dakota's other State Plane zone,
-    148 km off, beside a grid over about 50 km tall (it can only warn) or over 148 km (it lands
-    on the grid); a patch of `breaklinedem` on another datum under part of a long line (the
-    line's median hides it); a vertex in feet off the grid in a valley deeper below the line
-    than 50 m or a quarter of the line's height, whichever is more, when it stands less than
-    100 m above its neighbour or the crest on the grid stays within 50 m of the ground.
+    grid (the zones' coordinates repeat); a file in North Dakota's other State Plane zone
+    (shifted 148 km in y) whose lines all lie more than about 48 km (148 less the 100 km reach)
+    from the grid edge it is shifted toward, the north edge for a South-zone file on a
+    North-zone grid: that needs a grid over about 50 km tall, and it only warns (any line nearer
+    that edge stops the file). On a grid over 148 km tall, lines within (its height - 148) km of
+    the other edge land on it, and the file runs with at most a warning; a patch of
+    `breaklinedem` on another datum under part of a long line (the line's median hides it); a
+    vertex in feet off the grid in a valley deeper below the line than 50 m or a quarter of the
+    line's height, whichever is more, when it stands less than 100 m above its neighbour or the
+    crest on the grid stays within 50 m of the ground.
   - **Tests:** tests/test_boann_breakline_units.py.
 - **Tests** (tests/test_boann_breakline.py): watertight diagonal; still water held, lake at rest
   above a crest, levelling over it (ACC, float32 ACC, FV1); a crest below ground is bit for bit no
