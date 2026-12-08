@@ -4,17 +4,24 @@ breakline heights (vertex z, crest_z, the breaklinedem) are metres on the DEM's 
 coordinates are in the DEM's CRS. A crest face that reads as feet stops: as metres it stands more
 than 100 m above the ground under it, and the same heights in feet would put it between 50 m below
 and 300 m above that ground. Each line's own faces are tested, so a high fill, one vertex in feet
-or a breaklinedem only partly in feet stops too, and each vertex height is tested as well (a
-vertex in feet off the grid or on NoData stops); `breakline_heights metres` keeps a wall that
-reads as feet, and a crest far higher (9999) runs. A breakline file all of whose lines lie far off
-the grid stops (another CRS), and so does a breaklinedem whose extent misses it; lines that only
-miss the grid run and warn, as do lines far off beside lines on it; a line inside the grid that
-gives no face, and a breaklinedem clipped to a strip, run. A breaklinedem more than 15 m from the
-model DEM over nine tenths of their overlap warns (another datum), past 350 m it stops (another
-unit); one clipped to a dam's footprint does not warn. A line whose crest lies more than 15 m
-below the ground in the median warns, whatever its source and whether or not it gives faces;
-through the engines (ACC, FV1) the warnings are in the run's stats and run.json. Through cli.run
-a feet breakline stops with the message."""
+or a breaklinedem only partly in feet stops too. Each vertex height that shapes the crest on the
+grid is tested as well, however far off it lies: on a valid cell against the ground there, off the
+grid or on NoData against the median ground under the line, a neighbouring vertex, and the walls
+it raises on the grid, both ends off the grid on a slope included; a vertex in metres climbing
+gently, a level crest high above a valley, a bridge over a coulee at the grid's edge and a vertex
+on a high cell run. `breakline_heights metres` keeps a wall that reads as feet, and a crest
+far higher (9999) runs. A file with no line on the grid and some far off it (50 km, or twice the
+grid's size up to 100 km) stops, with a hint when the lines fit the grid as feet or look like
+longitude and latitude; lines within that reach warn when none meets the grid, and lines far off
+beside lines on it are named in a warning. A breaklinedem whose extent misses the grid stops; one
+clipped to a strip runs, and so does a line inside the grid that gives no face. A coordinate or
+height that is not a finite number, and a geometry that cannot be read or is missing, stop naming
+the feature; a crest_z written as text, and a file with a byte-order mark, are read. A
+breaklinedem more than 15 m from the model DEM over nine tenths of their overlap warns (another
+datum), past 350 m it stops (another unit); one clipped to a dam's footprint does not warn. A line
+whose crest lies more than 15 m below the ground in the median warns, whatever its source and
+whether or not it gives faces; through the engines (ACC, FV1) the warnings are in the run's stats
+and run.json. Through cli.run a feet breakline stops with the message."""
 import json
 import os
 import shutil
@@ -117,7 +124,8 @@ def boann_breakline_crest_in_feet_stops_and_in_metres_runs():
         crest = _load(d, [(_line(), {"crest_z": g + 2.0})])
         assert len(crest) > 30, len(crest)                       # metres: a crest on every face
         _stops(lambda: _load(d, [(_line(), {"crest_z": (g + 2.0) / FT})]),
-               ["line1", "crest_z", "read as feet", "0.3048"])
+               ["line1", "crest_z", "read as feet", "0.3048", "704 m above the model ground",
+                "would be 2.0 m above it"])
         zf = [(g + 2.0) / FT, (g + 2.5) / FT]
         _stops(lambda: _load(d, [(_line(z=zf), {})]), ["line1", "vertex z", "read as feet"])
         # a synthetic crest about 3.28 times a ground near 1 m is no unit error (rise 2.3 m)
@@ -170,7 +178,12 @@ def boann_breaklinedem_in_feet_off_the_grid_or_on_another_datum():
             assert bool(got) == warn, got
             return crest
         assert len(with_dem(fine)) > 30                         # metres: crests on the fill
-        _stops(lambda: with_dem(fine / FT), ["lidar.asc", "read as feet", "--type=Float32"])
+        _stops(lambda: with_dem(fine / FT), ["lidar.asc", "read as feet", "--type=Float32",
+                                             "m above it"])
+        # in feet on the ellipsoid (27 m low): the message gives the distance unsigned, below
+        msg = _stops(lambda: with_dem((fine - 27.0) / FT), ["lidar.asc", "read as feet",
+                                                             "m below it"])
+        assert "-2" not in msg.split("would be", 1)[1][:8], msg
         _stops(lambda: with_dem(fine, xll=1900000.0), ["lidar.asc", "covers none of the model "
                                                        "grid", "Reproject"])
         # 25 m low (ellipsoidal heights in North Dakota): warns; its crests fall below the ground
@@ -384,6 +397,13 @@ def boann_breakline_file_near_the_grid_warns_and_far_off_stops():
                                                     {"crest_z": g + 2.0})]))
             assert crest == {} and len(said) == 1, said
             assert "no line of the breakline file" in said[0] and words in said[0], said
+            assert "more than 50 km" not in said[0], said
+        # the farther line first in the file: the warning still names the nearest
+        e = XLL + NX * DX
+        two = [([[x, YLL + 20.0], [x, YLL + 380.0]], {"crest_z": g + 2.0})
+               for x in (e + 2000.0, e + 5.0)]
+        crest, said = _quiet(lambda: _load(d, two))
+        assert crest == {} and "the nearest, line2, lies 5 m" in said[0], said
         line = _line()
         # the same line in the DEM's CRS but in feet, or in longitude and latitude: stops
         feet = [[c[0] / FT, c[1] / FT] for c in line]
@@ -409,8 +429,9 @@ def boann_breakline_one_vertex_in_feet_off_the_grid_or_on_nodata_stops():
         cs = [[X_LINE, bottom - 150.0, (g + 2.0) / FT], [X_LINE, top - 20.0, g + 2.0]]
         msg = _stops(lambda: _load(d, [(cs, {})]),
                      ["line1", "vertices (vertex z) read as feet", "off the grid or on NoData",
-                      "0.3048", "breakline_heights metres"])
-        assert "1 of its 2 vertices" in msg, msg
+                      "0.3048", "breakline_heights metres",
+                      "704 m above the model ground (306.1 m", "would be 1.9 m above it"])
+        assert "1 of its 2 vertices" in msg and "nan" not in msg, msg
         assert len(_load(d, [(cs, {})], {"breakline_heights": "metres"})) > 0
         # vertices every 20 m, one in feet: every vertex is tested, wherever the faces fall
         ys = np.arange(bottom + 20.0, top - 10.0, 20.0)
@@ -426,10 +447,11 @@ def boann_breakline_one_vertex_in_feet_off_the_grid_or_on_nodata_stops():
                          {})])
         _stops(lambda: bl.load(path, bc9.Grid(NX, NY, DX, XLL, YLL, valid), _terrain(), {}, d),
                ["vertices (vertex z) read as feet", "on NoData"])
-        # a vertex in metres far from the grid (5 km) on higher ground runs
+        # a vertex in metres 5 km off on a hill 300 m higher runs: as feet it would be 120 m
+        # below the ground and it is 2 times its neighbour, outside the ratio's 2.5 to 4.5
         cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, top - 380.0, g + 2.0],
-              [X_LINE, bottom - 5000.0, g + 60.0]]
-        assert len(_load(d, [(cs, {})])) > 0
+              [X_LINE, bottom - 5000.0, g + 300.0]]
+        assert len(_load(d, [(cs, {})])) > 30
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -444,13 +466,22 @@ def boann_breakline_feet_vertex_far_off_or_in_a_valley_stops():
         # faces on the grid fall between the face test's bands, the vertex test still stops
         for off in (2100.0, 5000.0):
             cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, bottom - off, (g + 2.0) / FT]]
-            _stops(lambda: _load(d, [(cs, {})]), ["1 of its 2 vertices (vertex z) read as feet",
-                                                   "the median under the line"])
+            msg = _stops(lambda: _load(d, [(cs, {})]), [
+                "1 of its 2 vertices (vertex z) read as feet", "the median under the line"])
+            assert "nan" not in msg and "times the height of its neighbour" not in msg, msg
+        # both ends more than 2 km off, the line crossing the grid, the south end in feet
+        cs = [[X_LINE, bottom - 2100.0, (g + 2.0) / FT], [X_LINE, top + 2100.0, g + 2.0]]
+        _stops(lambda: _load(d, [(cs, {})]), ["1 of its 2 vertices (vertex z) read as feet"])
+        # a vertex in feet on a segment that misses the grid shapes no crest on it: runs
+        cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, bottom + 20.0, g + 2.0],
+              [X_LINE, bottom - 1000.0, g + 2.0], [X_LINE, bottom - 3000.0, (g + 2.0) / FT]]
+        assert len(_quiet(lambda: _load(d, [(cs, {})]))[0]) > 30
         # in a valley 58 m below the line's ground, south of the grid: against the median it
         # would be 58 m below, so it is its neighbour (in metres, on the ground) that tells
         cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, bottom - 150.0, (g - 56.0) / FT]]
         msg = _stops(lambda: _load(d, [(cs, {})]), ["vertices (vertex z) read as feet",
-                                                     "times the height of its neighbour", "3.28"])
+                                                     "times the height of its neighbour", "3.28",
+                                                     "would be 56.1 m below it; it is"])
         # the same valley in metres runs, and so does the line above in metres
         cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, bottom - 150.0, g - 56.0]]
         _quiet(lambda: _load(d, [(cs, {})]))
@@ -509,11 +540,191 @@ def boann_breakline_coordinates_must_be_finite_numbers():
                     '{"type": "LineString", "coordinates": [[500200, NaN], [500200, 5200380]]}}')
         _stops(lambda: bl.load(path, _grid(), _terrain(), {}, d),
                ["levee", "not a finite number"])
-        _stops(lambda: _load(d, [(_line(), {"crest_z": "high"})]), ["crest_z that is not"])
+        # a vertex height or crest_z that is NaN or Infinity (as Python's json writes them)
+        for z, cz in (([308.0, float("nan")], None), ([308.0, float("inf")], None),
+                      (None, float("nan")), (None, float("-inf"))):
+            _stops(lambda: _load(d, [(_line(z=z), {} if cz is None else {"crest_z": cz})]),
+                   ["line1", "not a finite number"])
+        # a number too large for a float
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('{"type": "Feature", "properties": {"name": "levee", "crest_z": 1' + "0" * 400
+                    + '}, "geometry": {"type": "LineString", "coordinates": '
+                    '[[500200, 5200020], [500200, 5200380]]}}')
+        _stops(lambda: bl.load(path, _grid(), _terrain(), {}, d), ["levee", "cannot be read"])
+        _stops(lambda: _load(d, [(_line(), {"crest_z": "high"})]),
+               ["feature 1 (line1)", "crest_z that cannot be read"])
+        # crest_z as text (ogr2ogr writes a text field so) is read; true and false are not numbers
+        assert _load(d, [(_line(), {"crest_z": "308.0"})]) == \
+            _load(d, [(_line(), {"crest_z": 308.0})]) != {}
+        for z, cz in ((None, True), ([True, True], None), ([308.0, 308.0], False)):
+            _stops(lambda: _load(d, [(_line(z=z), {} if cz is None else {"crest_z": cz})]),
+                   ["feature 1 (line1)", "cannot be read"])
+        # a byte-order mark before the GeoJSON (as some Windows writers add): read as GeoJSON
+        _geojson(path, [(_line(), {"crest_z": 308.0})])
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        with open(path, "w", encoding="utf-8-sig") as f:
+            f.write(text)
+        assert len(bl.load(path, _grid(), _terrain(), {}, d)) == 36
+        # a row with no geometry (QGIS writes geometry null): named, not 'a None'
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"type": "FeatureCollection", "features": [
+                {"type": "Feature", "properties": {"name": "note"}, "geometry": None}]}, f)
+        _stops(lambda: bl.load(path, _grid(), _terrain(), {}, d),
+               ["feature 1 (note) has no geometry"])
+        # over-nested, null or object coordinates, numbers as strings: stop, naming the feature
+        good = [[500200, 5200020], [500200, 5200380]]
+        for geom in ({"type": "MultiLineString", "coordinates": [[good]]},
+                     {"type": "LineString", "coordinates": [good]},
+                     {"type": "MultiLineString", "coordinates": [None, good]},
+                     {"type": "LineString", "coordinates": None},
+                     {"type": "MultiLineString", "coordinates": 5},
+                     {"type": "LineString", "coordinates": [{"x": 500200, "y": 5200020}, good[1]]},
+                     {"type": "LineString", "coordinates": [["500200", "5200020"], good[1]]},
+                     {"type": "LineString", "coordinates": [[500200, 5200020, None], good[1]]}):
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"type": "FeatureCollection", "features": [
+                    {"type": "Feature", "properties": {"name": "road"},
+                     "geometry": {"type": "LineString", "coordinates": good}},
+                    {"type": "Feature", "properties": {"name": "levee", "crest_z": 310.0},
+                     "geometry": geom}]}, f)
+            _stops(lambda: bl.load(path, _grid(), _terrain(), {}, d),
+                   ["feature 2 (levee)", "cannot be read"])
         txt = os.path.join(d, "bl.txt")
         with open(txt, "w", encoding="utf-8") as f:
             f.write("road 500200 5200020 500200 inf\n")
         _stops(lambda: bl.load(txt, _grid(), _terrain(), {}, d), ["road", "not a finite number"])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breakline_feet_vertex_raising_walls_on_the_grid_stops():
+    d = tempfile.mkdtemp(prefix="boann_bl_climb_")
+    try:
+        g = _ground_on_line()
+        top, bottom = YLL + NY * DX, YLL
+        # a valley 90 m below the line, 2.1 km south, written in feet: against the median it would
+        # be 90 m below and against its neighbour 2.3 times, but toward it the crest on the grid
+        # climbs about 60 m above the ground, and with it in feet would not
+        cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, bottom - 2100.0, (g - 90.0) / FT]]
+        _stops(lambda: _load(d, [(cs, {})]), ["1 of its 2 vertices (vertex z) read as feet",
+                                               "toward it the crest on the grid climbs to",
+                                               "vertices that follow the ground"])
+        # the same valley in metres runs, and so does a vertex in metres 200 m above its
+        # neighbour 3 km off (a road climbing out of the valley: 22 m above the ground at most)
+        cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, bottom - 2100.0, g - 90.0]]
+        assert len(_quiet(lambda: _load(d, [(cs, {})]))[0]) > 0
+        cs = [[X_LINE, top - 20.0, g + 2.0], [X_LINE, bottom - 3000.0, g + 202.0]]
+        assert len(_load(d, [(cs, {})])) > 30
+        # a level crest standing 60 m above a valley (a dam crest on a breached DEM) runs
+        z = np.full((NY, NX), 300.0)
+        path = os.path.join(d, "dam.geojson")
+        _geojson(path, [([[X_LINE, top - 20.0, 360.0], [X_LINE, bottom - 2100.0, 360.0]], {})])
+        assert len(bl.load(path, _grid(), z, {}, d)) > 30
+        # a vertex on a valid cell is tested against the ground there, not the line's median: a
+        # vertex of 832 on an 830 m ridge across a 300 m grid runs
+        z[20, :] = 830.0
+        _geojson(path, [([[X_LINE, top - 20.0, 302.0], [X_LINE, top - 205.0, 832.0],
+                          [X_LINE, bottom + 20.0, 302.0]], {})])
+        assert len(bl.load(path, _grid(), z, {}, d)) > 30
+        # a road on a bridge over a 60 m coulee at the grid's south edge, its far end 20 m
+        # higher, 30 m off: the crest stands 80 m above the coulee, but the far end is less than
+        # 100 m above its neighbour, so it is no climb to a vertex in feet: runs
+        z = np.full((NY, NX), 300.0)
+        z[30:, :] = 240.0
+        _geojson(path, [([[X_LINE, top - 20.0, 302.0], [X_LINE, bottom - 30.0, 322.0]], {})])
+        assert len(bl.load(path, _grid(), z, {}, d)) > 30
+        # a vertex 20 m below the line's median ground, in feet past a 150 m valley: the message
+        # says below, unsigned
+        z = np.full((NY, NX), 400.0)
+        z[30:, :] = 250.0
+        _geojson(path, [([[X_LINE, top - 20.0, 402.0], [X_LINE, bottom + 20.0, 252.0],
+                          [X_LINE, bottom - 5.0, 380.0]], {})])
+        _stops(lambda: bl.load(path, _grid(), z, {}, d),
+               ["has z 380.0, 20 m below the model ground", "would be 284.2 m below it",
+                "toward it the crest on the grid climbs to"])
+        # a road whose middle vertex is on NoData and whose last, 5 km off, is 150 m higher: the
+        # segment between them meets the grid only on NoData, so it raises no wall there: runs
+        valid = np.ones((NY, NX), bool)
+        valid[NY - 15:, :] = False
+        _geojson(path, [([[X_LINE, top - 20.0, 308.0], [X_LINE, bottom + 50.0, 308.0],
+                          [X_LINE, bottom - 5000.0, 458.0]], {})])
+        assert len(bl.load(path, bc9.Grid(NX, NY, DX, XLL, YLL, valid), _terrain(), {}, d)) > 0
+        # both ends off a 3 km grid on an escarpment face (430 m falling to 325 m eastward): the
+        # upland end 2 km west in metres (ground 500 m), the valley end 1 km east in feet (ground
+        # 290 m). The upland end does not fit the median ground, but the crest on the grid climbs
+        # 554 m above it toward the valley end, and would not with it in feet: stops
+        ex, ey, en, em = 640000.0, 5420000.0, 300, 100
+        xs = ex + (np.arange(en) + 0.5) * DX
+        slope = np.tile(430.0 - 105.0 * (xs - ex) / (en * DX), (em, 1))
+        esc = bc9.Grid(en, em, DX, ex, ey, np.ones((em, en), bool))
+        for zv, stops in ((291.0 / FT, True), (291.0, False)):
+            _geojson(path, [([[ex - 2000.0, ey + 505.0, 501.0], [ex + 4000.0, ey + 505.0, zv]],
+                             {})])
+            if stops:
+                _stops(lambda: bl.load(path, esc, slope, {}, d),
+                       ["1 of its 2 vertices (vertex z) read as feet", "toward it the crest"])
+            else:
+                assert len(bl.load(path, esc, slope, {}, d)) > 250
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breakline_reach_grows_with_the_grid_up_to_100_km():
+    d = tempfile.mkdtemp(prefix="boann_bl_reach_")
+    try:
+        path = os.path.join(d, "bl.geojson")
+
+        def load(grid, xs):
+            _geojson(path, [([[x, grid.ytop - 100.0], [x, grid.ytop - 300.0]], {"crest_z": 302.0})
+                            for x in xs])
+            return _quiet(lambda: bl.load(path, grid, np.full((grid.ny, grid.nx), 300.0), {}, d))
+
+        def grid(n, dx, xll=XLL, yll=YLL):
+            return bc9.Grid(n, n, dx, xll, yll, np.ones((n, n), bool))
+        # a 30 km grid: near within twice its size (60 km), far beyond
+        g30 = grid(300, 100.0)
+        east = XLL + 30000.0
+        crest, said = load(g30, [east + 55000.0])
+        assert crest == {} and len(said) == 1 and "lies 55000 m" in said[0], said
+        assert "more than 50 km off" in said[0], said
+        _stops(lambda: load(g30, [east + 65000.0]), ["1 of its 1 lines lie far off", "65 km"])
+        # a 190 km grid: twice its size is capped at 100 km, so a file in the next zone stops
+        g190 = grid(190, 1000.0)
+        east = XLL + 190000.0
+        crest, said = load(g190, [east + 90000.0])
+        assert crest == {} and len(said) == 1 and "lies 90000 m" in said[0], said
+        _stops(lambda: load(g190, [east + 120000.0]), ["1 of its 1 lines lie far off",
+                                                        "the next UTM zone"])
+        # with none on the grid, a near line 50 m off beside a far one: the distance in metres
+        _stops(lambda: load(grid(40, 10.0), [XLL + 450.0, 1900000.0]),
+               ["1 of its 2 lines lie far off", "the nearest 50 m from the grid"])
+        _stops(lambda: load(grid(40, 10.0), [XLL + 2400.0, 1900000.0]),
+               ["the nearest 2000 m from the grid"])
+        # far lines 80 km and 60 km off, the farther first: the nearest is 60 km
+        _stops(lambda: load(grid(40, 10.0), [XLL + 80400.0, XLL + 60400.0]),
+               ["2 of its 2 lines lie far off", "the nearest 60 km"])
+        # a 40 km grid in ND South State Plane metres by the southern border (its corner 30 km
+        # from the system's origin in y), the file in feet: not a local frame, so the feet hint
+        spm = grid(400, 100.0, 577000.0, 30000.0)
+        _geojson(path, [([[x / FT, y / FT] for x, y in ((597000.0, 50000.0), (597000.0, 52000.0))],
+                         {"crest_z": 302.0})])
+        _stops(lambda: bl.load(path, spm, np.full((400, 400), 300.0), {}, d),
+               ["1 of its 1 lines lie far off", "read as feet"])
+        # a lon/lat file beside a State Plane grid in south-west North Dakota (about 340 km)
+        sp = grid(40, 10.0, 336600.0, 76130.0)
+        _geojson(path, [([[-103.92, 46.30], [-103.92, 46.31]], {"crest_z": 302.0})])
+        _stops(lambda: bl.load(path, sp, np.full((40, 40), 300.0), {}, d),
+               ["look like longitude and latitude"])
+        # a local grid frame at the origin, 40 x 10 km: a line 85 km off is far, but gets no
+        # feet hint (any line within 3.28 times the grid's size would fit it as feet)
+        loc = bc9.Grid(2000, 500, 20.0, 0.0, 0.0, np.ones((500, 2000), bool))
+        _geojson(path, [([[125000.0, 5000.0], [127000.0, 5000.0]], {"crest_z": 302.0})])
+        msg = _stops(lambda: bl.load(path, loc, np.full((500, 2000), 300.0), {}, d),
+                     ["1 of its 1 lines lie far off"])
+        assert "read as feet" not in msg, msg
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

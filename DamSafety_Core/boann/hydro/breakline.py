@@ -38,10 +38,10 @@ too. Crest heights (vertex z, crest_z, the breaklinedem) are metres on the DEM's
 coordinates are in the DEM's CRS. load() stops:
 
   - when no line of the file meets the model grid and some line lies far off it: more than
-    NEAR_OFF (50 km), or twice the grid's size if that is more, from it. That is a file in
-    another CRS (State Plane feet beside a UTM grid, the next UTM zone, longitude and latitude,
-    the DEM's own CRS in feet), or one for another part of the state. It stops too when the
-    breaklinedem's extent misses the grid;
+    NEAR_OFF (50 km), or twice the grid's size if that is more, but never more than REACH_MAX
+    (100 km), from it. That is a file in another CRS (State Plane feet beside a UTM grid, the
+    next UTM zone, longitude and latitude, the DEM's own CRS in feet), or one for another part
+    of the state. It stops too when the breaklinedem's extent misses the grid;
   - when a crest face reads as feet: as metres it stands more than 100 m above the ground under
     it, and the same heights in feet would put it between 50 m below and 300 m above that ground.
     Each line's own faces are tested, whatever their source, so a breaklinedem only partly in
@@ -49,32 +49,44 @@ coordinates are in the DEM's CRS. load() stops:
   - when a vertex height reads as feet the same way. Each vertex that shapes the crest on the
     grid is tested: one on a valid cell against the ground there; one off the grid or on NoData
     (at the end of a segment that meets the grid, however far off) against the median ground
-    under the line, and against a neighbouring vertex whose height fits the ground (at 2.5 to 4.5
-    times its height and more than 100 m above it, it reads as feet). Between a vertex in feet and
-    one in metres the crest climbs hundreds of metres, and the faces there can miss the face test;
+    under the line, against a neighbouring vertex whose height fits the ground (at 2.5 to 4.5
+    times its height and more than 100 m above it, it reads as feet), and by the walls it raises
+    (more than 100 m above a neighbouring vertex, whether or not that one fits the ground, as an
+    upland vertex off a sloping grid may not, with the crest of its segment climbing more than
+    CLIMB_WALL, 50 m, above the ground on the grid toward it, where with the vertex in feet it
+    would not). Between a vertex in feet and one in metres the crest climbs hundreds of metres,
+    and the faces there can miss the face test;
   - when the breaklinedem reads as feet over its overlap with the grid, or is more than 350 m from
     the model DEM over nine tenths of it (another unit);
-  - when a coordinate, a vertex height or a crest_z is not a finite number.
+  - when a coordinate, a vertex height or a crest_z is not a finite number, or a feature's
+    geometry is missing or is not a LineString or MultiLineString of [x, y], [x, y, z] or
+    [x, y, z, m] numbers (m is ignored; the file may begin with a byte-order mark);
+  - when the deck's breakline_heights is anything but metres (Boann does not convert).
 
 A wall meant never to overtop takes a crest above (ground + 300) / 0.3048, such as crest_z 9999
 (crest_z 1000 on 265 m ground reads as feet), and `breakline_heights metres` keeps heights that
 are metres but read as feet: it skips the feet tests.
 
-It warns when lines miss the grid: lines far off beside lines on it (it names them), or no line
-on the grid and all of them near it (within 50 km: the file changes nothing in this model; a
-roads file may cover several models). It warns when the breaklinedem is more than 15 m from the
-model DEM over nine tenths of their overlap: another vertical datum, or ellipsoidal heights. A
-breaklinedem clipped to a fill's footprint does not warn, as its toes meet the ground, but one
-clipped to a strip along a fill over about 15 m tall that the model DEM leaves out can. And it
-warns when a line's crest lies more than 15 m below the ground under it in the median, whatever
-the crest's source (its own heights or the breaklinedem) and whether or not the line gives faces;
-the warning names the source, and vertex z that are all 0 (placeholders, which come before
-crest_z). The ACC and FV1 engines put the warnings in the run's stats (breaklines.warnings), and
-outputs.post_run in run.json's warnings.
+It warns when lines miss the grid: lines far off beside lines on it (it names them), or no line on
+the grid and all of them near it (within the reach above: the file changes nothing in this model; a
+roads file may cover several models; past 50 km the warning asks to check the CRS). It warns when
+the breaklinedem is more than 15 m from the model DEM over nine tenths of their overlap: another
+vertical datum, or ellipsoidal heights. A breaklinedem clipped to a fill's footprint does not warn,
+as its toes meet the ground, but one clipped to a strip along a fill over about 15 m tall that the
+model DEM leaves out can. And it warns when a line's crest lies more than 15 m below the ground
+under it in the median, whatever the crest's source (its own heights or the breaklinedem) and
+whether or not the line gives faces; the warning names the source, and vertex z that are all 0
+(placeholders, which come before crest_z). The ACC and FV1 engines put the warnings in the run's
+stats (breaklines.warnings), and outputs.post_run in run.json's warnings.
 
-Not caught: heights in decimetres, centimetres or millimetres; a file in UTM zone 13N that happens
-to land on a zone 14N grid (the zones' coordinates repeat); a patch of breaklinedem on another
-datum under part of a long line (the line's median hides it).
+Not caught: vertex z or crest_z in decimetres, centimetres or millimetres (a breaklinedem in them
+stops); a file in UTM zone 13N that happens to land on a zone 14N grid (the zones' coordinates
+repeat); a file in North Dakota's other State Plane zone, 148 km off, beside a grid over about
+50 km tall (it can only warn) or over 148 km (it lands on the grid); a patch of breaklinedem on
+another datum under part of a long line (the line's median hides it); a vertex in feet off the
+grid in a valley deeper below the line than 50 m or a quarter of the line's height, whichever is
+more, when it stands less than 100 m above its neighbour or the crest on the grid stays within
+50 m of the ground.
 
 Written from the design doc and Audusse et al. (2004). No other model's code was read.
 """
@@ -103,8 +115,12 @@ DATUM_STOP = 350.0         # m: the same, more than any vertical datum or embank
 SAMPLE_CAP = 1000000       # breaklinedem cells compared with the model DEM at most
 MIN_PAIRS = 100            # fewer breaklinedem cells on the model grid: no datum comparison
 NEAR_OFF = 50000.0         # m: a line that misses the grid by more (or by twice the grid's
-                           # size) is in another CRS; a nearer one is another model's area
-VERTEX_RATIO = (2.5, 4.5)  # a vertex's z over its neighbour's that reads as feet (1 / 0.3048 = 3.28)
+                           # size, up to REACH_MAX) is in another CRS; a nearer one is another area
+REACH_MAX = 100000.0       # m: never farther, so the next UTM zone (about 450 km) is far off
+VERTEX_RATIO = (2.5, 4.5)  # a vertex's z over its neighbour's that reads as feet (1 / 0.3048)
+CLIMB_WALL = 50.0          # m: a crest on the grid this far above the ground, climbing toward a
+                           # vertex off it more than FEET_MIN_RISE above its neighbour: that vertex
+                           # reads as feet if, in feet, it would bring the crest under this
 
 
 class BreaklineError(ValueError):
@@ -124,7 +140,7 @@ class Line:
 def read_lines(path):
     """[Line] from GeoJSON (LineString / MultiLineString; z from a third coordinate when every
     vertex has one; `name`, `crest_z` properties) or text lines `name x1 y1 x2 y2 ...`."""
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:      # -sig: a byte-order mark, as some writers add
         text = f.read()
     out = []
     if text.lstrip().startswith("{"):
@@ -132,28 +148,44 @@ def read_lines(path):
             gj = json.loads(text)
         except ValueError as e:
             raise BreaklineError("{}: not valid GeoJSON ({})".format(path, e))
+        if not isinstance(gj, dict):
+            raise BreaklineError("{}: not a GeoJSON object".format(path))
         feats = gj.get("features", [gj]) if gj.get("type") == "FeatureCollection" else [gj]
+        if not isinstance(feats, list):
+            raise BreaklineError("{}: its features are not a list".format(path))
         for i, ft in enumerate(feats):
-            g = ft.get("geometry", ft) or {}
-            props = ft.get("properties") or {}
-            name = str(props.get("name") or "line{}".format(i + 1))
-            cz = props.get("crest_z")
-            gt = g.get("type")
-            parts = [g["coordinates"]] if gt == "LineString" else (
-                g["coordinates"] if gt == "MultiLineString" else None)
-            if parts is None:
-                raise BreaklineError("{}: feature {} is a {}, not a line".format(path, i + 1, gt))
-            for j, part in enumerate(parts):
-                if len(part) < 2:
-                    continue
-                try:
-                    xy = [(float(c[0]), float(c[1])) for c in part]
-                    z = [float(c[2]) for c in part] if all(len(c) >= 3 for c in part) else None
+            name = "line{}".format(i + 1)
+            try:
+                g = ft.get("geometry", ft) or {}
+                props = ft.get("properties") or {}
+                name = str(props.get("name") or name)
+                gt = g.get("type")
+                if gt is None:
+                    raise BreaklineError("{}: feature {} ({}) has no geometry: draw its line or "
+                                         "delete it".format(path, i + 1, name))
+                if gt not in ("LineString", "MultiLineString"):
+                    raise BreaklineError("{}: feature {} ({}) is a {}, not a line".format(
+                        path, i + 1, name, gt))
+                parts = [g["coordinates"]] if gt == "LineString" else list(g["coordinates"])
+                cz = props.get("crest_z")
+                cz = None if cz is None else _number(cz, True)
+                for j, part in enumerate(parts):
+                    pts = [_position(c) for c in part]
+                    if len(pts) < 2:
+                        continue
+                    xy = [(c[0], c[1]) for c in pts]
+                    z = [c[2] for c in pts] if all(len(c) >= 3 for c in pts) else None
                     out.append(Line(name if len(parts) == 1 else "{}_{}".format(name, j + 1), xy,
                                     z, cz))
-                except (TypeError, ValueError, IndexError):
-                    raise BreaklineError("{}: feature {} has a coordinate or crest_z that is not "
-                                         "a number".format(path, i + 1))
+            except (TypeError, ValueError, IndexError, KeyError, AttributeError,
+                    OverflowError) as e:
+                if isinstance(e, BreaklineError):
+                    raise
+                raise BreaklineError(
+                    "{}: feature {} ({}) has a geometry or crest_z that cannot be read: each "
+                    "position must be [x, y], [x, y, z] or [x, y, z, m] in numbers, a "
+                    "LineString's coordinates a list of positions and a MultiLineString's a list "
+                    "of those, and crest_z a number".format(path, i + 1, name))
         _finite(out, path)
         return out
     for k, line in enumerate(text.splitlines()):
@@ -171,6 +203,20 @@ def read_lines(path):
         out.append(Line(p[0], xy))
     _finite(out, path)
     return out
+
+
+def _number(v, text=False):
+    """v as a float when it is a JSON number (or, with text, a numeric string); else ValueError."""
+    if isinstance(v, bool) or not isinstance(v, (int, float) + ((str,) if text else ())):
+        raise ValueError(v)
+    return float(v)
+
+
+def _position(c):
+    """A GeoJSON position [x, y], [x, y, z] or [x, y, z, m] as floats (m, measure, is ignored)."""
+    if not isinstance(c, (list, tuple)) or not 2 <= len(c) <= 4:
+        raise ValueError(c)
+    return [_number(v) for v in c[:3]]
 
 
 def _finite(lines, path):
@@ -425,11 +471,19 @@ def _names(lines, k=5):
     return ", ".join(ln.name for ln in lines[:k]) + (", ..." if len(lines) > k else "")
 
 
+def _km(d):
+    """A distance in metres for the messages: '450 m' below 10 km, else '45 km'."""
+    return "{:.0f} m".format(d) if d < 10000.0 else "{:.0f} km".format(d / 1000.0)
+
+
 def _crs_hint(lines, ext):
     """What far-off lines look like, for the messages: ' (they fit the grid when read as feet)',
-    ' (they look like longitude and latitude)' or ''."""
+    ' (they look like longitude and latitude)' or ''. A grid at the origin (a local frame) gets
+    no feet hint: any line within 3.28 times its size would fit it as feet."""
     xy = np.vstack([ln.xy for ln in lines])
-    if any(_touches(ln.xy * FOOT, ext) for ln in lines):
+    size = max(ext[2] - ext[0], ext[3] - ext[1])
+    local = abs(ext[0]) <= size and abs(ext[1]) <= size
+    if not local and any(_touches(ln.xy * FOOT, ext) for ln in lines):
         return " (they fit the grid when their coordinates are read as feet)"
     if np.all(np.abs(xy[:, 0]) <= 180.0) and np.all(np.abs(xy[:, 1]) <= 90.0):
         return " (they look like longitude and latitude)"
@@ -439,18 +493,19 @@ def _crs_hint(lines, ext):
 def check_on_grid(lines, grid, path):
     """The warnings (a list) for lines that miss the model grid's extent, after the stop. A line
     that misses the grid is near when it lies within NEAR_OFF (50 km) of it, or twice the grid's
-    size if that is more: another model's area in the DEM's CRS, as a roads file may cover
-    several models. A line farther off is far: in another CRS (State Plane feet beside a UTM grid,
-    the next UTM zone, longitude and latitude, the DEM's CRS in feet), or a file for another part
-    of the state. Stops when no line meets the grid and some line is far; warns, naming them, when
-    lines are far off beside lines on the grid, and when no line meets the grid but all are near
-    (the file then changes nothing in this model). A line inside the grid that gives no face (its
-    ends snap to the same cell corner, or it runs along the grid's border) runs, as before."""
+    size if that is more, up to REACH_MAX (100 km): another model's area in the DEM's CRS, as a
+    roads file may cover several models. A line farther off is far: in another CRS (State Plane
+    feet beside a UTM grid, the next UTM zone, longitude and latitude, the DEM's CRS in feet),
+    or a file for another part of the state. Stops when no line meets the grid and some line is
+    far; warns, naming them, when lines are far off beside lines on the grid, and when no line
+    meets the grid but all are near (the file then changes nothing in this model). A line inside
+    the grid that gives no face (its ends snap to the same cell corner, or it runs along the
+    grid's border) runs, as before."""
     lines = [ln for ln in lines if len(ln.xy) >= 2]
     if not lines:
         return []
     ext = _extent(grid)
-    reach = max(NEAR_OFF, 2.0 * max(ext[2] - ext[0], ext[3] - ext[1]))
+    reach = min(max(NEAR_OFF, 2.0 * max(ext[2] - ext[0], ext[3] - ext[1])), REACH_MAX)
     on, near, far = [], [], []
     for ln in lines:
         if _touches(ln.xy, ext):
@@ -465,14 +520,14 @@ def check_on_grid(lines, grid, path):
         allxy = np.vstack([ln.xy for ln in lines])
         raise BreaklineError(
             "no line in the breakline file {} reaches the model grid, and {} of its {} lines lie "
-            "far off it{}: the lines lie at {}, the nearest {:.0f} km from the grid, and the grid at "
+            "far off it{}: the lines lie at {}, the nearest {} from the grid, and the grid at "
             "{}. Boann reads the breaklines in the DEM's coordinate system, in metres; a file in "
             "another one (State Plane feet beside a UTM grid, the next UTM zone, longitude and "
             "latitude, or the DEM's own CRS in feet) falls off the grid. Reproject the breakline "
             "file to the DEM's coordinate system; if it is in that system and covers other areas, "
             "keep only the lines that cross this model.".format(
                 path, len(far), len(lines), _crs_hint(farl, ext), _span(*_box(allxy)),
-                (near or far)[0][0] / 1000.0, _span(*ext)))
+                _km((near or far)[0][0]), _span(*ext)))
     said = []
     if far:
         said.append(
@@ -483,10 +538,15 @@ def check_on_grid(lines, grid, path):
                 len(far), path, _span(*_box(np.vstack([ln.xy for ln in farl]))), _span(*ext),
                 _crs_hint(farl, ext), _names(farl)))
     if not on:
+        gap = near[0][0]
         said.append(
             "no line of the breakline file {} reaches the model grid ({}); the nearest, {}, lies "
             "{:.0f} m from it. The breaklines change nothing in this model: check the file if its "
-            "lines should cross it.".format(path, _span(*ext), near[0][1].name, near[0][0]))
+            "lines should cross it{}.".format(
+                path, _span(*ext), near[0][1].name, gap,
+                "" if gap <= NEAR_OFF else (
+                    ", and that it is in the DEM's coordinate system, as it lies more than 50 km "
+                    "off")))
     return said
 
 
@@ -554,12 +614,20 @@ def _vertex_feet_stop(ln, grid, z):
     two bands of the face test, or the feet vertex can lie off the grid or on NoData. So each
     vertex that shapes the crest on the grid (on it, or at the end of a segment that meets it) is
     tested: on a valid cell against the ground there; off the grid or on NoData, wherever it
-    lies, against the median ground under the line on the grid, and against a neighbouring vertex
+    lies, against the median ground under the line on the grid, against a neighbouring vertex
     whose height fits the ground (VERTEX_RATIO: as feet, the vertex's height is that
-    neighbour's, give or take a third, so a feet vertex in a valley below the line stops too).
-    On North Dakota ground (230 m or more) a vertex in metres reads as feet only above 590 m
-    against a median of 230 m, or at 2.5 times a neighbour that fits the ground (575 m and up):
-    no single segment of a line climbs that far there."""
+    neighbour's, give or take a third), and by the walls it raises: when it stands more than
+    FEET_MIN_RISE above a neighbour (fitting the ground or not), and the crest of its segment
+    climbs more than CLIMB_WALL (50 m) above the ground on the grid toward it but with the vertex
+    in feet would not, it reads as feet (a valley deeper than the other tests allow, or low or
+    sloping ground). A level line, such as a dam crest standing high above a breached valley,
+    never climbs that way. A vertex in feet far off in a deep valley whose crest on the grid
+    stays within 50 m of the ground still runs.
+    On North Dakota ground (230 m or more) a vertex in metres reads as feet by the median or the
+    ratio only above 590 m against a median of 230 m, or at 2.5 times a neighbour that fits the
+    ground (575 m and up): no single segment of a line climbs that far there. By the walls it
+    reads as feet only when its segment already stands more than 50 m above the ground on the
+    grid, and the message then says such a line needs vertices that follow the ground."""
     if ln.z is None or len(ln.xy) < 2:
         return
     ext = _extent(grid)
@@ -589,6 +657,32 @@ def _vertex_feet_stop(ln, grid, z):
                 if ln.z[v] - ln.z[n] > FEET_MIN_RISE and VERTEX_RATIO[0] < r < VERTEX_RATIO[1]:
                     bad[v] = True
                     by[v] = (n, r)
+    # the same vertex, 100 m or more above its neighbour (wherever that lies: with the vertex in
+    # feet the crest must then fit the ground on the grid, which a neighbour in feet would not),
+    # where the crest of its segment climbs more than CLIMB_WALL above the ground on the grid
+    # toward it and would not with that vertex in feet: a valley deeper than the tests above
+    # allow, or low or sloping ground
+    climb = {}
+    for k in np.flatnonzero(seg):
+        for v, n in ((k, k + 1), (k + 1, k)):
+            if not off[v] or bad[v] or not ln.z[n] > 0.0 or ln.z[v] - ln.z[n] <= FEET_MIN_RISE:
+                continue
+            p, q = ln.xy[n], ln.xy[v]
+            length = float(np.hypot(*(q - p)))
+            parts = _clip(np.array([p, q]), ext)
+            if not parts or length == 0.0:
+                continue
+            pts = densify(parts[0], grid.dx / 2.0)[0]
+            t = np.hypot(pts[:, 0] - p[0], pts[:, 1] - p[1]) / length
+            gp = _ground_at(grid, z, pts[:, 0], pts[:, 1])
+            ok = np.isfinite(gp)
+            if not ok.any():
+                continue
+            up = float((ln.z[n] + (ln.z[v] - ln.z[n]) * t - gp)[ok].max())
+            down = float((ln.z[n] + (ln.z[v] * FOOT - ln.z[n]) * t - gp)[ok].max())
+            if up > CLIMB_WALL and down <= CLIMB_WALL:
+                bad[v] = True
+                climb[v] = (up, down)
     if not bad.any():
         return
     i = int(np.flatnonzero(bad)[0])
@@ -597,18 +691,22 @@ def _vertex_feet_stop(ln, grid, z):
         "; it is {:.2f} times the height of its neighbour at x {:.0f}, y {:.0f} ({:.1f}), close "
         "to 1 / 0.3048 = 3.28".format(by[i][1], ln.xy[by[i][0], 0], ln.xy[by[i][0], 1],
                                       ln.z[by[i][0]]))
+    if i in climb:
+        nb += ("; toward it the crest on the grid climbs to {:.0f} m above the model ground, and "
+               "with it in feet would stand at most {:.0f} m above it (if it is in metres, the "
+               "line needs vertices that follow the ground there)".format(*climb[i]))
     raise BreaklineError(
         "breakline {}: {} of its {} vertices (vertex z) read as feet: the first, at x {:.0f}, "
-        "y {:.0f}, has z {:.1f}, {:.0f} m above the model ground ({:.1f} m{}), and the same "
-        "height in feet would be {:.1f} m {} it{}. Boann reads breakline heights as metres on the DEM's datum "
-        "(the deck's z_units covers them): multiply them by 0.3048 (US survey feet: 0.3048006). "
-        "Between a vertex in feet and one in metres the crest climbs hundreds of metres. A wall "
-        "meant never to overtop can take a crest far above the ground (9999); if these heights "
-        "really are metres, add breakline_heights metres to the deck ([solver] "
+        "y {:.0f}, has z {:.1f}, {:.0f} m {} the model ground ({:.1f} m{}), and the same "
+        "height in feet would be {:.1f} m {} it{}. Boann reads breakline heights as metres on the "
+        "DEM's datum (the deck's z_units covers them): multiply them by 0.3048 (US survey feet: "
+        "0.3048006). Between a vertex in feet and one in metres the crest climbs hundreds of "
+        "metres. A wall meant never to overtop can take a crest far above the ground (9999); if "
+        "these heights really are metres, add breakline_heights metres to the deck ([solver] "
         "breakline_heights = \"metres\" in a TOML case).".format(
             ln.name, int(bad.sum()), len(ln.xy), ln.xy[i, 0], ln.xy[i, 1], ln.z[i],
-            ln.z[i] - g[i], g[i], "" if np.isfinite(_ground_at(grid, z, ln.xy[i:i + 1, 0],
-                                                                ln.xy[i:i + 1, 1])[0])
+            abs(ln.z[i] - g[i]), "above" if ln.z[i] >= g[i] else "below", g[i],
+            "" if np.isfinite(_ground_at(grid, z, ln.xy[i:i + 1, 0], ln.xy[i:i + 1, 1])[0])
             else ", the median under the line, as the vertex is off the grid or on NoData",
             abs(fill), "above" if fill >= 0 else "below", nb))
 

@@ -499,28 +499,38 @@ breakline_heights metres        # optional: keep heights that are metres but rea
     - a vertex height reads as feet the same way. Each vertex that shapes the crest on the grid
       is tested: on a valid cell against the ground there; off the grid or on NoData (at the end
       of a segment that meets the grid, however far off) against the median ground under the
-      line, and against a neighbouring vertex whose height fits the ground (2.5 to 4.5 times its
-      height and more than 100 m above it reads as feet). So one vertex in feet among vertices in
-      metres stops wherever it lies, in a valley below the line too;
+      line, against a neighbouring vertex whose height fits the ground (2.5 to 4.5 times its
+      height and more than 100 m above it reads as feet), and by the walls it raises: more than
+      100 m above a neighbouring vertex, whether or not that one fits the ground (an upland
+      vertex off a sloping grid may not), with the crest of its segment climbing more than 50 m
+      above the ground on the grid toward it, where with the vertex in feet it would not. So one
+      vertex in feet among vertices in metres stops however far off it lies, and in a valley
+      below the line unless the valley is very deep (Not caught, below);
     - the `breaklinedem` reads as feet over its overlap with the grid, or is more than 350 m from
       the model DEM over nine tenths of it (another unit, such as centimetres);
     - no line of the file meets the grid and some line lies far off it: more than 50 km away,
-      or twice the grid's size if that is more. That happens with another CRS (State Plane feet
-      beside a UTM grid, the next UTM zone, longitude and latitude, the DEM's own CRS in feet),
-      or a file for another part of the state; the message says when the lines fit the grid as
-      feet or look like longitude and latitude;
+      or twice the grid's size if that is more, but never more than 100 km. That happens with
+      another CRS (State Plane feet beside a UTM grid, the next UTM zone, longitude and
+      latitude, the DEM's own CRS in feet), or a file for another part of the
+      state; the message says when the lines fit the grid as feet or look like longitude and
+      latitude;
     - the `breaklinedem`'s extent misses the grid;
-    - a coordinate, a vertex height or a `crest_z` is not a finite number.
-  - **Runs:** lines that miss the grid within 50 km of it (a roads file may cover several
-    models; it warns when none meets the grid); a line on the grid that gives no face (its ends snap to the same
-    cell corner, or it runs along the border); a `breaklinedem` clipped to strips along the lines.
+    - a coordinate, a vertex height or a `crest_z` is not a finite number, or a feature's
+      geometry is missing or is not a LineString or MultiLineString of `[x, y]`, `[x, y, z]` or
+      `[x, y, z, m]` numbers (m is ignored; the file may begin with a byte-order mark);
+    - `breakline_heights` is anything but metres (Boann does not convert).
+  - **Runs:** lines that miss the grid but lie within that reach of it (a roads file may cover
+    several models; it warns when none meets the grid); a line on the grid that gives no face
+    (its ends snap to the same cell corner, or it runs along the border); a `breaklinedem`
+    clipped to strips along the lines; a level crest standing high above the ground, such as a
+    dam crest on a DEM with the dam taken out.
   - **Heights that are metres but read as feet:** a wall meant never to overtop takes a crest
     above (ground + 300) / 0.3048, such as `crest_z 9999` (`crest_z 1000` on 265 m ground reads
     as feet); otherwise add `breakline_heights metres` to the deck (`[solver] breakline_heights =
     "metres"` in a TOML case), which skips the feet tests.
   - **Warns:**
     - lines far off the grid beside lines on it (named), or no line on the grid and all of them
-      near it;
+      near it (past 50 km the warning asks to check the coordinate system);
     - the `breaklinedem` is more than 15 m from the model DEM over nine tenths of their overlap
       (another vertical datum, or ellipsoidal heights). One clipped to a fill's footprint does
       not warn, as its toes meet the ground; one clipped to a strip along a fill over about 15 m
@@ -530,9 +540,14 @@ breakline_heights metres        # optional: keep heights that are metres but rea
       warning names the source, and vertex z that are all 0 (placeholders from a 3-D export,
       which come before `crest_z`).
   - The warnings are in the run's stats (`breaklines.warnings`) and in `run.json`'s `warnings`.
-  - **Not caught:** heights in decimetres, centimetres or millimetres; a file in UTM zone 13N
-    that happens to land on a zone 14N grid (the zones' coordinates repeat); a patch of
-    `breaklinedem` on another datum under part of a long line (the line's median hides it).
+  - **Not caught:** vertex z or `crest_z` in decimetres, centimetres or millimetres (a
+    `breaklinedem` in them stops); a file in UTM zone 13N that happens to land on a zone 14N
+    grid (the zones' coordinates repeat); a file in North Dakota's other State Plane zone,
+    148 km off, beside a grid over about 50 km tall (it can only warn) or over 148 km (it lands
+    on the grid); a patch of `breaklinedem` on another datum under part of a long line (the
+    line's median hides it); a vertex in feet off the grid in a valley deeper below the line
+    than 50 m or a quarter of the line's height, whichever is more, when it stands less than
+    100 m above its neighbour or the crest on the grid stays within 50 m of the ground.
   - **Tests:** tests/test_boann_breakline_units.py.
 - **Tests** (tests/test_boann_breakline.py): watertight diagonal; still water held, lake at rest
   above a crest, levelling over it (ACC, float32 ACC, FV1); a crest below ground is bit for bit no
