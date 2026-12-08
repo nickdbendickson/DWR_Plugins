@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Boann 13.5.0: an in-terrain breach on the quadtree (no other result moves).** `breachfile` now runs on `fvq` (engine 0.3.0) and `accq` (engine 1.1.0) with the uniform engines' notch word for word (fvdeck.TerrainBreach on FV1, bc9.Breach on ACC). Every breach cell is kept a fine cell, so the notch lowers that cell's own bed as on the uniform grid; `.bed`, `.mxe` and the run record's breach entry as there. The `.pool` file counts the leaves with half or more of their fine cells under the pool mask. Gates (test_boann_qt_breach.py): a mesh of fine cells only is the uniform FV1 / ACC bit for bit; with 20 m leaves away from the breach the flooded area is within CSI 0.96 and the peak pool outflow within 7 % of the uniform run.
+- **Boann 13.5.0 (first numbered 13.4.0): an in-terrain breach on the quadtree (no other result moves).** `breachfile` now runs on `fvq` (engine 0.3.0) and `accq` (engine 1.1.0) with the uniform engines' notch word for word (fvdeck.TerrainBreach on FV1, bc9.Breach on ACC). Every breach cell is kept a fine cell, so the notch lowers that cell's own bed as on the uniform grid; `.bed`, `.mxe` and the run record's breach entry as there. The `.pool` file counts the leaves with half or more of their fine cells under the pool mask. Gates (test_boann_qt_breach.py): a mesh of fine cells only is the uniform FV1 / ACC bit for bit; with 20 m leaves away from the breach the flooded area is within CSI 0.96 and the peak pool outflow within 7 % of the uniform run.
 
 - **Runner 3.150.0: breach inside the terrain also on Boann FV1 and ACC on the quadtree (gpu-fvq, gpu-accq; needs DamSafety Core with Boann 13.5.0).** The run-tool help and the refusal message name them; nothing else changes.
 
