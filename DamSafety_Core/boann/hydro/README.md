@@ -617,8 +617,8 @@ qtbuild.py). Each tile takes the finest level any rule asks for:
 | `qt_finest M` | `finest` | must equal the DEM's cell (checked) | the DEM's cell |
 | `qt_coarsest M` | `coarsest` | coarsest cell, m (or `qt_maxlevel K`, 0..3) | 8x finest |
 | `qt_tol M` | `tol` | relief: the coarsest level whose leaf mean beds stand within M m of every fine bed | 0.10 |
-| `qt_relief plane` | `relief = "plane"` | relief measured from each leaf's least-squares plane, not its mean (an even slope coarsens; Boann 13.6.0) | mean |
-| `qt_dryskip 0` | `dry_skip = false` | switch off the dry-tile skip (Boann 13.6.0) | on |
+| `qt_relief plane` | `relief = "plane"` | relief measured from each leaf's least-squares plane, not its mean (an even slope coarsens; Boann 13.7.0) | mean |
+| `qt_dryskip 0` | `dry_skip = false` | switch off the dry-tile skip (Boann 13.7.0) | on |
 | `qt_channels` | `refine_channels` | main channels (D4 flow accumulation on the filled DEM over `qt_channel_km2`, plus `qt_channel_buffer` m each side) finest | off; 1.0 km2, 20 m |
 | `qt_line_buffer M` | `line_buffer` | breakline faces and M m each side finest | 20 |
 | `qt_point_radius M` | `point_radius` | inflow points (dam, breach hydrograph) and M m around finest | 300 |
@@ -644,7 +644,7 @@ level over the fine beds under it that keeps its volume (its own level where tha
 fine bed; on a shallow cell over rough ground a lower level, its water poured into the low fine
 cells, so the map holds what the mass balance holds). A mesh of fine cells only gives the uniform
 FV1's answer bit for bit (test_boann_fvq.py, gate G0). Culverts run (Boann 12.4.0, below). An in-terrain
-breach runs (Boann 13.5.0, below). Rainfall losses run (Boann 13.7.0) and bridges (Boann 13.8.0,
+breach runs (Boann 13.6.0, below). Rainfall losses run (Boann 13.8.0) and bridges (Boann 13.9.0,
 below). Not on the quadtree yet (refused with a message): run-on infiltration, water-level edges,
 restart files. It runs on Metal, OpenCL or the CPU build, like FV1.
 
@@ -665,11 +665,11 @@ point levels run on the quadtree ACC. Use it for subcritical floodplain and stor
 fast dam-break fronts the local-inertial scheme itself rings (no advection term), and the
 quadtree's level jumps damp that ringing, so peaks come out lower than the uniform ACC's there:
 use `fvq` or FV1 for those. Culverts and bridges run (Boann 12.4.0, below). An in-terrain breach
-runs (Boann 13.5.0, below). Rainfall losses run (Boann 13.7.0). Not on the quadtree ACC yet
+runs (Boann 13.6.0, below). Rainfall losses run (Boann 13.8.0). Not on the quadtree ACC yet
 (refused with a message): run-on infiltration; no restart files or tracker products.
 CPU (float64, the reference), Metal and OpenCL (float32).
 
-## In-terrain breach on the quadtree (`breachfile`: `fvq` and `accq`; Boann 13.5.0)
+## In-terrain breach on the quadtree (`breachfile`: `fvq` and `accq`; Boann 13.6.0)
 
 The same breach file and notch as the uniform engines: FV1's (fvdeck.TerrainBreach) on `fvq`,
 ACC's (bc9.Breach, on the same bed-update times) on `accq`, word for word. Every breach cell is
@@ -685,7 +685,7 @@ the uniform engine's within CSI 0.96 and the peak pool outflow within 7 %. Keep 
 shoreline fine (the default mesh does: tiles part wet at the start stay fine), or a leaf that
 straddles it holds wall and water in one level.
 
-## Quadtree speed: the dry-tile skip and plane relief (Boann 13.6.0)
+## Quadtree speed: the dry-tile skip and plane relief (Boann 13.7.0)
 
 **Dry-tile skip (on by default, `fvq` and `accq`).** A step wets at most one more cell across a
 face (two dry cells carry no flow), so water in a tile reaches a tile two tiles away only after
@@ -713,7 +713,7 @@ It drops the coarse leaf's tilt, so keep the flow paths fine with it: Soukup 16 
 uniform FV1, CSI at 0.5 ft: plane 0.25 m alone 0.69 (2.2x fewer cells, the ravine's floor lost);
 plane 0.25 m with `qt_channels` 0.90 (1.7x fewer); mean 0.25 m with `qt_channels` 0.997 (1.02x).
 
-## Rainfall losses on the quadtree (`fvq` and `accq`; Boann 13.7.0)
+## Rainfall losses on the quadtree (`fvq` and `accq`; Boann 13.8.0)
 
 The same losses words as the uniform ACC and FV1 (`losses scs|greenampt`, frozen ground, snowmelt,
 soil recovery, return flow; losses.py). The losses run on the fine grid, cell by cell, exactly as
@@ -726,7 +726,7 @@ valley with coarse cells (1.8x fewer) the net rain, loss and returned volume are
 engine's within 0.1 % and peak depths within 2 cm (test_boann_qt_losses.py). Rain on the grid
 switches the dry-tile skip off.
 
-## Culverts and bridges on the quadtree (`culvertfile`: `fvq` and `accq`; `bridgefile`: `accq` 12.4.0, `fvq` 13.8.0)
+## Culverts and bridges on the quadtree (`culvertfile`: `fvq` and `accq`; `bridgefile`: `accq` 12.4.0, `fvq` 13.9.0)
 
 The same culvert file and links as the uniform ACC and FV1 (culvert.py; HDS-5 tables, patch
 coupling, relaxation, equalisation and draw limits, blockage). Every culvert inlet and outlet patch
@@ -745,7 +745,7 @@ channel the pools up- and downstream of the bridge match the uniform ACC within 
 flow and overtopping with 2 m leaves away from the bridge (theta 0.7; at theta 1 the uniform ACC
 itself rings on that 14 m2/s inflow).
 
-Bridges run on the quadtree FV1 (`fvq`, Boann 13.8.0) the same way: both cells of every bridge face
+Bridges run on the quadtree FV1 (`fvq`, Boann 13.9.0) the same way: both cells of every bridge face
 kept fine, the uniform FV1's bridge functions (the face list, the energy-level cap on the HLLC
 flux, the implicit pier drag) copied word for word and keyed on the quadtree face index. A mesh of
 fine cells only runs the B1 channel (free outfall) to the uniform FV1's bits; on a sloped B1

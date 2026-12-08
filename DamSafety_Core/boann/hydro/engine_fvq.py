@@ -19,15 +19,15 @@ Culverts (0.2.0, Boann 12.4.0): the uniform FV1's culvert links, word for word. 
 outlet patch cell and level cell is kept fine (also on a block map read back), so the link reads
 and feeds them as on the uniform grid.
 
-In-terrain breach (0.3.0, Boann 13.5.0): the uniform FV1's notch (fvdeck.TerrainBreach), word for
+In-terrain breach (0.3.0, Boann 13.6.0): the uniform FV1's notch (fvdeck.TerrainBreach), word for
 word. Every breach cell is kept fine, so the notch lowers that cell's own bed between batches as on
 the uniform grid; the pool volume is read from the leaves under the pool mask, the peak water level
 (.mxe) and the final bed (.bed) as the uniform FV1 writes them.
 
-Rainfall losses (0.5.0, Boann 13.7.0): losses.py on the fine grid; a leaf's share of the rain is
+Rainfall losses (0.5.0, Boann 13.8.0): losses.py on the fine grid; a leaf's share of the rain is
 the mean of its fine cells', return flow lands on the leaf over its fine cells.
 
-Bridges (0.6.0, Boann 13.8.0): both cells of every bridge face kept fine, so the uniform FV1's
+Bridges (0.6.0, Boann 13.9.0): both cells of every bridge face kept fine, so the uniform FV1's
 bridge cap and pier drag run word for word, the face found by its quadtree face index.
 
 Not on the quadtree yet (refused, never dropped): water-level edges (HFIX / HVAR), run-on
@@ -52,7 +52,7 @@ from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing on a quadtree (HLLC finite volume, block quadtree)"
-VERSION = "0.6.0"     # 0.6.0 (Boann 13.8.0): bridges. 0.5.0 (Boann 13.7.0): rainfall losses. 0.4.0 (Boann 13.6.0): dry-tile skip. 0.3.0 (Boann 13.5.0): in-terrain breach. 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
+VERSION = "0.6.0"     # 0.6.0 (Boann 13.9.0): bridges. 0.5.0 (Boann 13.8.0): rainfall losses. 0.4.0 (Boann 13.7.0): dry-tile skip. 0.3.0 (Boann 13.6.0): in-terrain breach. 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
 G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA
@@ -81,7 +81,7 @@ def refuse(d):
 
 
 def culvert_cells(d):
-    """(row, col) of every culvert patch and level cell and (Boann 13.8.0) of the two cells of
+    """(row, col) of every culvert patch and level cell and (Boann 13.9.0) of the two cells of
     every bridge face: kept fine on the quadtree"""
     out = []
     for lk in getattr(d, "culverts", None) or []:
@@ -199,7 +199,7 @@ class Engine:
             # entries after the point sources and one header word, on the zref datum
             cpack = cv.kernel_pack(self.culverts, d.grid, d.culvert_settings,
                                    len(d.src_cells) + 1, zshift=self.zref)
-        # bridges (Boann 13.8.0): the uniform FV1's block, keyed on the quadtree face between
+        # bridges (Boann 13.9.0): the uniform FV1's block, keyed on the quadtree face between
         # each bridge face's two fine cells, after the culverts' in ser_q, on the zref datum
         self.bridges = list(getattr(d, "bridges", None) or [])
         bblock = np.zeros(0)
@@ -296,7 +296,7 @@ class Engine:
             p.rain = 2                    # rain x each leaf's share (kernels_fvq.metal)
         self.scheme = "fvq"
 
-    # -- dry-tile skip (Boann 13.6.0) -------------------------------------------------------------
+    # -- dry-tile skip (Boann 13.7.0) -------------------------------------------------------------
     # A step wets at most one more cell across a face, so in k steps water moves at most k cells
     # out from where it is. A tile of 16 fine cells holds at least 16 / s cells a side when its
     # largest cell is s fine cells, so water from a wet tile reaches a tile D tiles away
@@ -363,7 +363,7 @@ class Engine:
     def volume(self):
         return float((self.h_leaf() * self.area).sum())
 
-    # -- rainfall losses (Boann 13.6.0): losses.py works on the fine grid; a leaf takes the mean
+    # -- rainfall losses (Boann 13.7.0): losses.py works on the fine grid; a leaf takes the mean
     # of its fine cells' factors, and water given back lands on the leaf over its fine cells
     def set_rain_factor(self, f):
         """Each leaf's share of the rain from now on: the mean of its fine cells' (losses.py).
