@@ -124,3 +124,13 @@ What was written:
 
 Without the friction change the reconstruction alone left planes 35-90 % too shallow in a two-cell
 checkerboard: the frictionless predictor's velocities, not the faces, set the corrector's fluxes.
+
+Shoreline blend made continuous (also FV1). CI's fused-multiply-add proxy test
+(`metalflood_dg2_is_insensitive_to_fma_rounding`) moved DG2's valley maxima by 3 mm. Reproduced
+with clang: switching off the depth-ratio blend removed it. The 10.0.0 blend stepped where a
+surface crosses the face bed (lift = 0: unblended above, `aud + w (wet - aud)` just below, a jump
+of `(1 - w)(wet - aud)`). It now eases in, `w = 1 - (1 - min(1, ho / h)) lift / ho` while
+`lift < ho`, so the term is continuous; a surface farther below, and any surface against a dry
+side (`ho = 0`), keep the full blend, so a lake at rest and the beach and pond checks are
+unchanged. The FMA-vs-no-FMA gap on the valley deck fell from 2.2e-4 m (clang) to 9e-6 m (main
+11.0.0: 5e-7 m).

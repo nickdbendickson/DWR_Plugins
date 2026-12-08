@@ -1382,7 +1382,12 @@ def metalflood_dg2_is_insensitive_to_fma_rounding():
     primitive with the cell-mean depth as the denominator. As a cloud proxy for the GPU-vs-CPU gap
     (Metal fuses multiply-adds, the CPU build does not), build the DG2 kernels twice - once with the
     default -ffp-contract=off, once with FMA contraction on - and run the valley deck with each: the
-    maximum depth must not move. On 3.66.0 it moved ~1 mm; it is now bit-identical."""
+    maximum depth must not move. On 3.66.0 it moved ~1 mm; it is now bit-identical.
+    Boann 12.0.0: the maxima are written at 7 decimals for this check and must agree to 0.1 mm.
+    At the default 3 decimals (1 mm steps) any real difference, however small, fails when it
+    happens to straddle a rounding step. With the surface reconstruction the two builds differ by
+    about 1e-5 m (main 11.0.0: 5e-7 m); the reconstruction's earlier step in its shoreline blend
+    grew that to 0.2 mm (clang) and 3 mm (the CI compiler)."""
     if not mfb.find_compiler():
         raise Skip("no C++ compiler for the engine's CPU build")
     # Repo audit 2026-11-23: an x86-64 proxy only. On the macOS arm64 runner (where this file first
@@ -1393,6 +1398,9 @@ def metalflood_dg2_is_insensitive_to_fma_rounding():
         raise Skip("the FMA proxy is for x86-64; on {} see the DG2 GPU-vs-CPU test".format(mfb.platform_tag()))
     d = _tmp()
     saved = mfb.CPU_FLAGS
+    wa = fve.bl._write_asc
+    old_fmt = wa.__defaults__
+    wa.__defaults__ = ("%.7f",)
     try:
         runs = {}
         fma = ("-O3", "-std=c++14", "-fno-strict-aliasing", "-ffp-contract=fast", "-mfma")
@@ -1406,6 +1414,7 @@ def metalflood_dg2_is_insensitive_to_fma_rounding():
         assert np.abs(a - b)[m].max() <= 1e-4, np.abs(a - b)[m].max()
     finally:
         mfb.CPU_FLAGS = saved
+        wa.__defaults__ = old_fmt
         shutil.rmtree(d, True)
 
 

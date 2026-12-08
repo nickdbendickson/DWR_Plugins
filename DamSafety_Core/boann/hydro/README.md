@@ -518,7 +518,8 @@ forward Euler in time:
   Project rules on top: the lift fades out in still deep water (shallower side 3-6 face bed steps
   deep and Froude 0.1-0.05), so float32 rounding cannot random-walk a still pond over pits; below a
   bank the bed term blends from the paper's wet-neighbour form to the wall form by the depth ratio
-  (a lake against a thin beach film meets a wall, sheet flow keeps the slope force); a flat face, a
+  (a lake against a thin beach film meets a wall, sheet flow keeps the slope force), easing in over
+  the other side's depth below the face bed so the term has no step there (Boann 12); a flat face, a
   lake at rest and any side the reconstruction leaves alone take the Audusse float form bit for
   bit; a film at or below `MF_HVEL` takes no slope force. A sheet down a 2 % or 30 % plane sits at
   Manning normal depth to 0.1 % (plain Audusse: −43 % to +159 %); a pond whose surface is below a

@@ -208,7 +208,11 @@ inline float mf_froude(float uL, float vL, float hL, float uR, float vR, float h
 // the wall (Audusse) form by w = min(1, ho / h), so a lake under a thin beach film meets a wall
 // and a sheet keeps the slope force, instead of switching at a tiny neighbour depth. A surface at
 // or above the face bed takes the paper's form unblended (Db = 0), so moving deep water keeps the
-// whole drive of the lifted surface.
+// whole drive of the lifted surface. Within the other side's depth of the face bed (lift < ho)
+// the blend eases in, w = 1 - (1 - min(1, ho / h)) lift / ho (Boann 12), so the bed term is
+// continuous where a surface crosses the face bed; a surface lower than that, and any surface
+// against a dry side, keep the full blend. The step there (Boann 10-11) let a last-bit rounding
+// difference (fused multiply-adds) flip a side across it and grow to millimetres.
 inline float mf_srm_bed(float h, float s, float e, float db, float ho, bool raised, float hg) {
     float aud = hg * (h * h - s * s);            // Audusse float form, also the wall form
     if (h <= MF_HVEL) {                          // a film with no velocity: no slope force
@@ -224,6 +228,9 @@ inline float mf_srm_bed(float h, float s, float e, float db, float ho, bool rais
     }
     float wet = hg * (h + s) * (e - dbw);
     float w = fmin(1.0f, ho / h);
+    if (lift < ho) {
+        w = 1.0f - (1.0f - w) * (lift / ho);     // eases in from the face bed (continuous)
+    }
     return aud + w * (wet - aud);
 }
 
