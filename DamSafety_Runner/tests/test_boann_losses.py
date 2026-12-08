@@ -220,7 +220,7 @@ def boann_losses_off_writes_the_same_files():
 def boann_losses_refuses_a_bad_deck():
     _need_cpu_build()
     z = np.full((6, 6), 50.0)
-    for extra, msg in ((("losses",), "needs a method"), (("losses horton",), "scs or greenampt"),
+    for extra, msg in ((("losses",), "needs a method"), (("losses horton",), "scs, greenampt or none"),
                        (("losses scs",), "cn or cnfile"),
                        (("losses greenampt", "ga_ks 1"), "ga_psi")):
         d = tempfile.mkdtemp()
