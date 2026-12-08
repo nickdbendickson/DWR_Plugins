@@ -5097,6 +5097,18 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     dt = cour * cell_ft / max(vmax_fps, 5.0)
     dt_courant = dt                              # 3.10.85: capped below (hecras_solver)
     # v3.10.22: when the breach starts. Sunny day: at a set time after a short warm-up with the
+    # 3.150.0: boannmesh, the FINAL points checked as HEC-RAS will mesh them (the structure
+    # breaklines move points after the Voronoi pre-check above), a hard gate, plus the
+    # quality figures and GIS/mesh_cells.geojson; and the README's pre-check rows read it
+    # (hec_3137_g14's README said "not run (no scipy)" because mesh_check was rebuilt above)
+    bmesh = _boannmesh_final(pts, perim, nominal_cell, ptol, srs, units, out, notes, log)
+    if bmesh is not None:
+        mc = dict(mc or {}, voronoi_precheck=bmesh["check"],
+                  nudged=(vfix or {}).get("nudged", 0), removed=(vfix or {}).get("removed", 0),
+                  perimeter_found=(vfix or {}).get("perimeter_found"),
+                  perimeter_nudged=(vfix or {}).get("perimeter_nudged", 0),
+                  perimeter_removed=(vfix or {}).get("perimeter_removed", 0),
+                  boannmesh=bmesh)
     # pool at its starting level (the plugin's breach starts at its t = 0 with the pool there,
     # so the HEC-RAS times are the plugin's plus the warm-up); flood: the run's trigger level
     scen = report.get("scenario")
@@ -5602,6 +5614,58 @@ def weir_cells_precheck(pts, perim, conn_line, weir, top_u, terrain_tif, srs, ce
     return r
 
 
+def _boannmesh_final(pts, perim, cell, ptol, srs, units, out, notes, log):
+    """3.150.0: core/boannmesh.gate on the final computation points (the hard gate HEC-RAS
+    would otherwise stop on) + its quality figures; the flagged cells (or all, or none:
+    NDBREACH_HECRAS_MESH_CELLS) in GIS/mesh_cells.geojson. None without scipy / osgeo."""
+    from . import boannmesh as bmesh
+    try:
+        g = bmesh.gate(pts, perim, cell, clip=perimeter_clip(perim), perimeter_tol=ptol)
+    except ImportError:                                 # pragma: no cover - no scipy / osgeo
+        notes.append("boannmesh: final mesh check not run (no scipy or GDAL in this Python).")
+        log(notes[-1])
+        return None
+    if not g["ok"]:
+        raise HecRasModelError(
+            "boannmesh: the final computation points make a mesh HEC-RAS would refuse: {}. "
+            "Build with structure_breaklines=False, breaklines=False or mesh_seeds='grid', or "
+            "a larger cell size.".format("; ".join(g["why"])))
+    res = {"ok": True, "check": g["check"], "quality": g["quality"], "cells_file": None}
+    mode = bmesh.cells_mode()
+    if mode != "off":
+        path = os.path.join(out, "GIS", bmesh.CELLS_FILE)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            n = bmesh.write_geojson(path, pts, g, crs=_epsg_text(srs), mode=mode, cell=cell)
+            res["cells_file"] = {"path": os.path.join("GIS", bmesh.CELLS_FILE), "cells": n,
+                                 "mode": mode}
+        except OSError as e:
+            log("boannmesh: {} not written ({})".format(bmesh.CELLS_FILE, e))
+    notes.append("boannmesh (final points, as HEC-RAS will mesh them): passes HEC-RAS's limits "
+                 "(most sides {}, face points most {} cells, perimeter clean); {}.{}".format(
+                     g["check"]["max_sides"], g["check"]["max_cells_per_facepoint"],
+                     bmesh.summary_text(g, units.len_name),
+                     " Cells in GIS/{} ({}).".format(bmesh.CELLS_FILE, mode)
+                     if res["cells_file"] else ""))
+    log(notes[-1])
+    return res
+
+
+def _boannmesh_row(mc, L):
+    b = (mc or {}).get("boannmesh")
+    if not b:
+        return "not run"
+    q = b["quality"]
+    return ("{c:,} cells; smallest {s} of a full cell ({sc} under 5 %); largest size jump "
+            "across a face {r}x ({rj} over 4x); {pp} points within 2 % of a cell of the "
+            "perimeter; {fl:,} cells flagged{f}").format(
+        c=q["cells"], s=q["smallest_cell_fraction"], sc=q["small_cells"],
+        r=q["max_neighbour_ratio"], rj=q["size_jumps"], pp=q["points_on_perimeter"],
+        fl=q["flagged_cells"],
+        f=" (GIS/{})".format(os.path.basename(b["cells_file"]["path"]))
+        if b.get("cells_file") else "")
+
+
 def mesh_check(perimeter, points, cell):
     """A stand-in for HEC-RAS's mesh checks on the cells along the perimeter: the Voronoi
     cell of each point clipped to the perimeter. Returns {'cells_checked', 'max_faces',
@@ -6049,6 +6113,10 @@ def write_readme(path, m, info, notes, dam, params):
                 c=info["mesh_check"]["voronoi_precheck"],
                 n=info["mesh_check"].get("perimeter_nudged", 0),
                 r=info["mesh_check"].get("perimeter_removed", 0))),
+        "| Mesh quality (boannmesh, final points) | {} | the cells as HEC-RAS will build them "
+        "after every point edit: tiny cells and big jumps in cell size across a face make "
+        "HEC-RAS cut its time step; flagged cells in the GeoJSON |".format(
+            _boannmesh_row(info.get("mesh_check"), L)),
         "| Breach-cell pre-check | {} | every cell fronting the final breach bottom on the "
         "dam connection reaches the invert (HEC-RAS: 'weir breach lower than the cells they "
         "are connected to'; Absaraka v2c: 38.7 % volume error) |".format(
