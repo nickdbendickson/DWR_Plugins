@@ -128,9 +128,9 @@ struct Params {
     uint bbase;           // their block's offset in ser_q. Was advect, never read here
     uint n_zface;         // breakline crest faces (FV1, 11.1.0; 0: none), see mf_zface
     uint zbase;           // their block's offset in ser_q
-    float visc3d;         // DG2's eddy viscosity (Boann 13.5.0); 0 here, keeps the layout
+    float visc3d;         // DG2's eddy viscosity (Boann 13.6.0); 0 here, keeps the layout
     float visc2d;
-    uint ndep;            // Boann 13.5.0: where the depth-varying n grids start in n2 (0 = off; FV1, DG2)
+    uint ndep;            // Boann 13.6.0: where the depth-varying n grids start in n2 (0 = off; FV1, DG2)
 };
 
 // Buffer layout for the FV scheme (its own order, 0..27; Params at 28). fxs / fys hold each face's
@@ -1011,7 +1011,7 @@ inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zi, f
     return fl;
 }
 
-// -- depth-varying Manning n (Boann 13.5.0, roughness.py; Params.ndep > 0) ----------------------
+// -- depth-varying Manning n (Boann 13.6.0, roughness.py; Params.ndep > 0) ----------------------
 // Five grids follow in n2 from n2[ndep]: y1, n1, y2, n2 (the curve: n1 at depth y1 or less, n2 at y2 or
 // more, straight between) and the ice underside n (0: no cover); y1 < 0: the cell has no curve and
 // keeps the n the host wrote. k_ndep_* writes each curve cell's n^2 at its depth at the step's start,

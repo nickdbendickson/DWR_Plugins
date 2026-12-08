@@ -38,7 +38,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "13.5.0"   # 13.5.0: ice cover (ice.py) and depth-varying n (roughness.py, k_ndep), off by default; 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
+VERSION = "13.6.0"   # 13.6.0: ice cover (ice.py) and depth-varying n (roughness.py, k_ndep), off by default; 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -141,7 +141,7 @@ class Deck:
             a = np.asarray(a, np.float64)
             n = np.where(np.isfinite(a) & (a != nodn) & (a >= 0.0), a, n_def)
         self.n = np.where(self.valid, n, 0.0)
-        # ice cover (ice.py) and depth-varying n (roughness.py), Boann 13.5.0: None unless asked
+        # ice cover (ice.py) and depth-varying n (roughness.py), Boann 13.6.0: None unless asked
         self.z, self.n, self.ice, self.depth_n = roughness.deck_extras(
             par, self.wd, self.z, self.n, self.valid, self.dx, self.xll, self.yll)
         roughness.refuse_visc(par, "Boann ACC")
@@ -318,7 +318,7 @@ class Engine:
         if self.loss:
             a["nm"][cells:2 * cells] = 1.0
         self.ndep = 0
-        if d.depth_n is not None:                  # Boann 13.5.0: the curves after those (k_ndep)
+        if d.depth_n is not None:                  # Boann 13.6.0: the curves after those (k_ndep)
             self.ndep = cells * (2 if self.loss else 1)
             a["nm"][self.ndep:self.ndep + 5 * cells] = roughness.kernel_grids(d.depth_n, cells)
         ok = d.valid.ravel().astype(np.uint8) * np.uint8(ab.OK_VALID)
