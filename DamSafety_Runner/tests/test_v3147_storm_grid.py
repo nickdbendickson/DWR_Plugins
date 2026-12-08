@@ -167,7 +167,7 @@ def runner_storm_return_flow_and_engines():
     d = tempfile.mkdtemp()
     try:
         storm = {"rain": _csv(d, ((0, 30), (1, 30))), "losses": {"method": "scs", "cn": 80}}
-        # Runner 3.152.0: the quadtree FV1 / ACC take losses too (Boann 13.7.0), not run-on
+        # Runner 3.152.0: the quadtree FV1 / ACC take losses too (Boann 13.8.0), not run-on
         for k, exe in enumerate((lfmod.GPU_FV_EXE, lfmod.GPU_SUBLI_EXE, lfmod.GPU_FVQ_EXE,
                                  lfmod.GPU_ACCQ_EXE)):
             par = lfmod.write_inputs(os.path.join(d, str(k)), dem, (X0 + 5, Y0 + 100), hy,
