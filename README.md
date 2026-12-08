@@ -46,9 +46,9 @@ with the Runner's patch, and the plugin zips (`tools/mac/README_MAC.md`).
 
 **The install path is the suite installer, not the Plugin Manager list.** On a Mac that is
 `tools/mac/install_dwr_suite_mac.sh` (route 2). On any computer, *Install from ZIP* (routes 1 and 4)
-installs and enables each plugin directly. Core, Runner, Screening and Hazard are marked stable and
-show in the Plugin Manager browse list. Setup, Data, PMP, Hazard Lite and Finder are still
-experimental and show only when *Show also experimental plugins* is ticked.
+installs and enables each plugin directly. Core, Setup, Data, Runner, Screening, Hazard and Hazard
+Lite are marked stable and show in the Plugin Manager browse list. PMP (an internal prototype) and
+Finder are still experimental and show only when *Show also experimental plugins* is ticked.
 
 **3. QGIS plugin repository (optional; the Plugin Manager installs the latest `v*` release, not main).**
 In QGIS: *Plugins → Manage and Install Plugins… → Settings → Add…*, name it `DamSafety` and give
@@ -56,8 +56,8 @@ the URL
 
     https://nickdbendickson.github.io/DWR_Plugins/plugins.xml
 
-Core, Runner, Screening and Hazard are stable and show straight away. Tick *Show also experimental
-plugins* to also see Setup, Data, PMP, Hazard Lite and Finder. Then install from the *All* /
+Core, Setup, Data, Runner, Screening, Hazard and Hazard Lite are stable and show straight away.
+Tick *Show also experimental plugins* to also see PMP and Finder. Then install from the *All* /
 *Not installed* list in the order above.
 The index is written by the release workflow (`.github/workflows/release.yml`) at every `v*` tag
 and points at the zips of that GitHub Release (GitHub Pages serves it from `gh-pages` / root;
