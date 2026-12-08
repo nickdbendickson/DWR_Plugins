@@ -27,8 +27,11 @@ the uniform grid; the pool volume is read from the leaves under the pool mask, t
 Rainfall losses (0.5.0, Boann 13.6.0): losses.py on the fine grid; a leaf's share of the rain is
 the mean of its fine cells', return flow lands on the leaf over its fine cells.
 
-Not on the quadtree yet (refused, never dropped): bridges, water-level edges (HFIX / HVAR),
-run-on infiltration, restart files. Runs on Metal, OpenCL or the CPU build (phase Q3:
+Bridges (0.6.0, Boann 13.7.0): both cells of every bridge face kept fine, so the uniform FV1's
+bridge cap and pier drag run word for word, the face found by its quadtree face index.
+
+Not on the quadtree yet (refused, never dropped): water-level edges (HFIX / HVAR), run-on
+infiltration, restart files. Runs on Metal, OpenCL or the CPU build (phase Q3:
 float32 everywhere, the GPUs within the uniform FV1's GPU tolerances of the CPU build).
 
 Run it alone:  python -m boann.engine_fvq run.par [-backend cpu] [-v]"""
@@ -41,6 +44,7 @@ import numpy as np
 from . import deckio as bl
 from . import backends as be
 from . import breakline as brk
+from . import bridge as brg
 from . import culvert as cv
 from . import fvdeck as mfe
 from . import qtbuild
@@ -48,7 +52,7 @@ from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing on a quadtree (HLLC finite volume, block quadtree)"
-VERSION = "0.5.0"     # 0.5.0 (Boann 13.6.0): rainfall losses. 0.4.0 (Boann 13.5.0): dry-tile skip. 0.3.0 (Boann 13.4.0): in-terrain breach. 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
+VERSION = "0.6.0"     # 0.6.0 (Boann 13.7.0): bridges. 0.5.0 (Boann 13.6.0): rainfall losses. 0.4.0 (Boann 13.5.0): dry-tile skip. 0.3.0 (Boann 13.4.0): in-terrain breach. 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
 G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA
@@ -71,20 +75,21 @@ def refuse(d):
                           "quadtree FV1 does not run yet (a coarse cell holds one level over "
                           "fine cells that each soak in their own way). Use the FV1 engine "
                           "(--solver fv) for run-on, or drop `runon`.")
-    if getattr(d, "bridges", None):
-        raise EngineError("the .par file has a bridgefile, which Boann's quadtree FV1 does not "
-                          "run yet. Use the FV1 engine (--solver fv) for bridges.")
     if mfe.wl_faces(d):
         raise EngineError("the .bci file holds a water-level boundary (HFIX or HVAR), which "
                           "Boann's quadtree FV1 does not support yet. Use the FV1 engine.")
 
 
 def culvert_cells(d):
-    """(row, col) of every culvert patch and level cell: kept fine on the quadtree"""
+    """(row, col) of every culvert patch and level cell and (Boann 13.7.0) of the two cells of
+    every bridge face: kept fine on the quadtree"""
     out = []
     for lk in getattr(d, "culverts", None) or []:
         for patch in (lk.pin, lk.pout, lk.sin, lk.sout):
             out += [(int(j), int(i)) for j, i in patch]
+    for pb in getattr(d, "bridges", None) or []:
+        for _ax, _f, L, R in pb.faces:
+            out += [divmod(int(L), d.nx), divmod(int(R), d.nx)]
     return out
 
 
@@ -194,13 +199,23 @@ class Engine:
             # entries after the point sources and one header word, on the zref datum
             cpack = cv.kernel_pack(self.culverts, d.grid, d.culvert_settings,
                                    len(d.src_cells) + 1, zshift=self.zref)
+        # bridges (Boann 13.7.0): the uniform FV1's block, keyed on the quadtree face between
+        # each bridge face's two fine cells, after the culverts' in ser_q, on the zref datum
+        self.bridges = list(getattr(d, "bridges", None) or [])
+        bblock = np.zeros(0)
+        if self.bridges:
+            from .engine_accq import _bridge_block
+            bblock, _bits = _bridge_block(d, m, zshift=self.zref)
+        csize = cpack[3].size if cpack else 0
         nty, ntx = qtmesh.tiles_of(d.ny, d.nx, tile)
         self.nt = nty * ntx
         self.loss = d.rain is not None and getattr(d, "losses", None) is not None
         a = self.a = backend.allocate(be.fvq_buffer_layout(
             nc, nf, m.cface.size, len(d.src_cells), len(self.series), n_values,
             n_culv_src=len(cpack[0]) if cpack else 0,
-            n_cblock=cpack[3].size if cpack else 0, nt=self.nt, loss=self.loss))
+            n_cblock=csize + bblock.size, nt=self.nt, loss=self.loss))
+        if bblock.size:
+            a["ser_q"][n_values + csize:n_values + csize + bblock.size] = bblock
         a["z"][:] = m.z - self.zref
         a["n2"][:nc] = m.n ** 2
         if self.loss:
@@ -271,6 +286,8 @@ class Engine:
         p.dry, p.arr_depth = DRY_M, d.arr_depth
         p.rain = int(d.rain is not None)
         p.n_culv = len(self.culverts)
+        if bblock.size:
+            p.n_bface, p.bbase = bblock.size // brg.BLOCK, n_values + csize
         self._skip_setup(d, m, tile, nty, ntx)
         self.area = (m.size.astype(np.float64) * d.dx) ** 2
         self.rain_area = float(self.area.sum())
@@ -654,6 +671,8 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
     if eng.culverts:
         cv.write_series(root, eng.culverts, culvert_rows)
         stats["culverts"] = cv.summary(eng.culverts, eng.culvert_state(), say)
+    if eng.bridges:
+        stats["bridges"] = brg.summary(eng.bridges, d.bridge_settings, say)
     if getattr(d, "crest", None):
         stats["breaklines"] = brk.summary(d.crest, d.z, d.nx, d.dx)
     say("Boann, quadtree FV1 ({}, {}): {} steps, {:.2f} h simulated in {:.1f} min on {:,} cells "

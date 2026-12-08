@@ -163,12 +163,12 @@ class QtPoolLog:
     write = bc9.PoolLog.write
 
 
-def _bridge_block(d, m):
+def _bridge_block(d, m, zshift=0.0):
     """(block, [(leaf, bit)]) of bridge.kernel_pack with each face's key on the quadtree face
-    between its two (fine) cells"""
+    between its two (fine) cells (also the quadtree FV1's, Boann 13.7.0, levels less zshift)"""
     if not getattr(d, "bridges", None):
         return np.zeros(0), []
-    block, _bits = br.kernel_pack(d.bridges, d.bridge_settings)
+    block, _bits = br.kernel_pack(d.bridges, d.bridge_settings, zshift=zshift)
     rows = block.reshape(-1, br.BLOCK).copy()
     own = m.own.ravel()
     faces = {}

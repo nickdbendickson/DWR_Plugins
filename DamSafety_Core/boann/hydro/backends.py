@@ -271,7 +271,7 @@ class FvqParams(ctypes.Structure):
     """struct Params of kernels_fvq.metal, field for field."""
     _fields_ = [(n, ctypes.c_uint32) for n in (
         "nc", "nf", "gw", "free_mask", "n_src", "n_series", "clip_end", "rain", "n_culv",
-        "skip", "nt", "pad")] + [
+        "skip", "nt", "n_bface", "bbase")] + [
         (n, ctypes.c_float) for n in ("dx", "dt0", "alpha", "g", "dry", "arr_depth", "t0",
                                       "t_end")]
 
