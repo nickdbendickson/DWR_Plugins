@@ -147,11 +147,13 @@ def fv2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
 
 
 def dg2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
-    """[(name, dtype, count)] in the order of kernels_dg2.metal's buffer indices 0..28. The three
+    """[(name, dtype, count)] in the order of kernels_dg2.metal's buffer indices 0..29. The three
     conserved variables (Uh, Uhu, Uhv) and their previous-step RK2 copy (Uh0, Uhu0, Uhv0) are stored
     packed, three modal coefficients per cell (3*cells floats): [3 i + 0] element average, [3 i + 1]
-    x-slope, [3 i + 2] y-slope. The bed z is piecewise constant (one float per cell). tseed and ton
-    are the dry-tile skip. 29 buffers plus Params at 29 stay inside Metal's 31-slot cap."""
+    x-slope, [3 i + 2] y-slope. The bed z is piecewise constant (one float per cell). fs holds each
+    face's surface-reconstruction bed terms (Boann 12: four runs over the x faces, then four over the
+    y faces), written by k_faces_dg2 and read by k_cont_dg2. tseed and ton are the dry-tile skip.
+    30 buffers plus Params at 30 fill Metal's 31-slot cap."""
     cells = ny * nx
     nsrcb, n_src = _wl_counts(ny, nx, n_src, n_wl)
     xf, yf = ny * (nx + 1), (ny + 1) * nx
@@ -164,6 +166,7 @@ def dg2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
             ("st", u, S_WORDS), ("fxh", f, xf), ("fxhu", f, xf), ("fxhv", f, xf),
             ("fyh", f, yf), ("fyhu", f, yf), ("fyhv", f, yf),
             ("Uh0", f, 3 * cells), ("Uhu0", f, 3 * cells), ("Uhv0", f, 3 * cells),
+            ("fs", f, 4 * (xf + yf)),
             ("tseed", u, tile_count(ny, nx)), ("ton", u, tile_count(ny, nx))]
 
 
