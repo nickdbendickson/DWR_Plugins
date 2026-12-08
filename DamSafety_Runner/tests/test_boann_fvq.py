@@ -474,16 +474,17 @@ def boann_fvq_plane_relief_coarsens_an_even_slope_not_its_ditch():
 
 @test
 def boann_fvq_refuses_what_it_does_not_run_yet():
-    """Bridges, rainfall losses and water-level edges are refused with a message, never run
+    """Bridges, run-on infiltration and water-level edges are refused with a message, never run
     without them (culverts run since Boann 12.4.0: test_boann_qt_structures.py; an in-terrain
-    breach since Boann 13.4.0: test_boann_qt_breach.py)."""
+    breach since Boann 13.4.0: test_boann_qt_breach.py; the other losses since 13.6.0:
+    test_boann_qt_losses.py)."""
     z = np.zeros((20, 20))
     h = np.zeros((20, 20))
-    for word in ("bridge", "losses"):   # culverts run since Boann 12.4.0, breach since 13.4.0
-        deck = types.SimpleNamespace(culverts=["x"] if word == "culvert" else [],
-                                     bridges=["x"] if word == "bridge" else [],
-                                     breach=object() if word == "breach" else None, bounds=None,
-                                     losses=object() if word == "losses" else None)
+    for word in ("bridge", "runon"):
+        deck = types.SimpleNamespace(culverts=[], bridges=["x"] if word == "bridge" else [],
+                                     breach=None, bounds=None,
+                                     losses=types.SimpleNamespace(runon=True)
+                                     if word == "runon" else None)
         try:
             eq.refuse(deck)
             raise AssertionError("the quadtree ran a deck with a {}".format(word))

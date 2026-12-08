@@ -26,7 +26,8 @@ model.storm_losses; run tool STORM_RAIN, STORM_LOSSES, STORM_CN, STORM_TEXTURE):
                     "return_hours": null,          ... through a store of this time constant
                     "words": []}                   any further Boann .par words, as written
 
-Losses run on ACC, FV1 and NIT; a storm with losses on another Boann engine is refused. On NIT
+Losses run on ACC, FV1, NIT and (Runner 3.151.0, Boann 13.6.0) the quadtree FV1 / ACC, there
+without runon; a storm with losses on another Boann engine is refused. On NIT
 the deck also gets `nitfloor 1` (the thin-sheet work after Boann 12.4.0: NIT's depth floor for thin rain sheets on the slope
 face rule; an earlier Boann ignores the word).
 """
@@ -178,10 +179,14 @@ def write(workdir, name, storm, exe):
     if not lf.is_gpu_any(exe):
         raise ModelError("a storm on the grid (storm_rain) runs on Boann engines only; this run's "
                          "engine is {}".format(lf.engine_label(exe)))
-    if storm.get("losses") and not (lf.is_gpu(exe) or lf.is_gpu_fv(exe)
-                                    or lf.is_gpu_subli(exe)):
-        raise ModelError("storm losses run on Boann ACC, FV1 and NIT; this run's engine is "
-                         "{}".format(lf.engine_label(exe)))
+    lo = storm.get("losses")
+    if lo and not (lf.is_gpu(exe) or lf.is_gpu_fv(exe) or lf.is_gpu_subli(exe)
+                   or lf.is_gpu_quadtree(exe)):
+        raise ModelError("storm losses run on Boann ACC, FV1, NIT and the quadtree FV1 / ACC; "
+                         "this run's engine is {}".format(lf.engine_label(exe)))
+    if lo and lo.get("runon") and lf.is_gpu_quadtree(exe):
+        raise ModelError("storm losses: ponded water soaking in (runon) does not run on the "
+                         "quadtree yet (Boann 13.6.0); use Boann ACC or FV1, or turn runon off")
     lines = []
     if storm.get("rain"):
         t, v = read_series(storm["rain"])

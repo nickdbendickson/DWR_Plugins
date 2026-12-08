@@ -62,7 +62,8 @@ struct Params {
     uint n_src;
     uint n_series;
     uint clip_end;
-    uint rain;            // 1: series n_series is a rainfall rate (m/s)
+    uint rain;            // 1: series n_series is a rainfall rate (m/s); 2: and rainfall losses
+                          // (losses.py; Boann 13.5.0): n2[nc + i] is leaf i's share of the rain
     uint n_culv;          // culverts (Boann 12.4.0; 0: none), see mf_culverts
     uint skip;            // 1: dry-tile skip (Boann 13.5.0): only faces and cells of tiles with
                           // tsk[tile] != 0 run; k_cont marks tsk[nt + tile] where a cell holds
@@ -806,7 +807,14 @@ kernel void k_cont_fvq(MF_ARGS_FVQ) {
                               + (qt_side(fml, cface, flen, s0, n0, len)
                                  - qt_side(fmr, cface, flen, n0, n1, len)));
         float h0 = h[i];
-        float hn = h0 + dh + src[i] * dt / (len * len) + sf[S_RAIN] * dt;
+        float hn;
+        if (p.rain == 2u) {
+            // rainfall losses: the leaf's share of the rain; the plain expression below is kept
+            // as it was so a run without losses is computed exactly as before
+            hn = h0 + dh + src[i] * dt / (len * len) + sf[S_RAIN] * dt * n2[p.nc + i];
+        } else {
+            hn = h0 + dh + src[i] * dt / (len * len) + sf[S_RAIN] * dt;
+        }
         float hun = hu[i] + dhu;
         float hvn = hv[i] + dhv;
         if (p.n_culv != 0u && src[i] < 0.0f && hn > 0.0f) {

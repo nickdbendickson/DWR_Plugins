@@ -167,12 +167,23 @@ def runner_storm_return_flow_and_engines():
     d = tempfile.mkdtemp()
     try:
         storm = {"rain": _csv(d, ((0, 30), (1, 30))), "losses": {"method": "scs", "cn": 80}}
-        for k, exe in enumerate((lfmod.GPU_FV_EXE, lfmod.GPU_SUBLI_EXE)):
+        # Runner 3.151.0: the quadtree FV1 / ACC take losses too (Boann 13.6.0), not run-on
+        for k, exe in enumerate((lfmod.GPU_FV_EXE, lfmod.GPU_SUBLI_EXE, lfmod.GPU_FVQ_EXE,
+                                 lfmod.GPU_ACCQ_EXE)):
             par = lfmod.write_inputs(os.path.join(d, str(k)), dem, (X0 + 5, Y0 + 100), hy,
                                      lfmod.LisfloodSettings(exe, sim_time_s=600.0, storm=storm))
             text = open(par).read()
             assert "losses scs" in text, (exe, text)
             assert ("nitfloor 1" in text) == (exe == lfmod.GPU_SUBLI_EXE), (exe, text)
+        runon = dict(storm, losses={"method": "greenampt", "texture": "loam", "runon": True})
+        try:
+            lfmod.write_inputs(os.path.join(d, "qtr"), dem, (X0 + 5, Y0 + 100), hy,
+                               lfmod.LisfloodSettings(lfmod.GPU_FVQ_EXE, sim_time_s=600.0,
+                                                      storm=runon))
+        except ModelError as e:
+            assert "runon" in str(e) and "quadtree" in str(e), e
+        else:
+            raise AssertionError("the quadtree took run-on")
         par = lfmod.write_inputs(os.path.join(d, "fv2"), dem, (X0 + 5, Y0 + 100), hy,
                                  lfmod.LisfloodSettings(lfmod.GPU_FV2_EXE, sim_time_s=600.0,
                                                         storm={"rain": storm["rain"]}))
@@ -182,7 +193,7 @@ def runner_storm_return_flow_and_engines():
                                lfmod.LisfloodSettings(lfmod.GPU_FV2_EXE, sim_time_s=600.0,
                                                       storm=storm))
         except ModelError as e:
-            assert "ACC, FV1 and NIT" in str(e), e
+            assert "ACC, FV1, NIT and the quadtree" in str(e), e
         else:
             raise AssertionError("FV2 took storm losses")
     finally:
