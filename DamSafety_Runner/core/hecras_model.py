@@ -1127,7 +1127,10 @@ def breach_values(dam, params, units, crest_length_u):
     b = {"bottom_elev": units.from_ft(bottom_ft), "bottom_width": units.from_ft(width_ft),
          "left_slope": float(z), "right_slope": float(z), "formation_hr": float(tf),
          "piping": piping, "piping_coef": float(p.get("pipe_cd") or hecras.PIPING_COEF),
-         "piping_elev": None, "weir_coef": units.weir_coef(hecras.BREACH_WEIR_COEF),
+         "piping_elev": None,
+         # 3.148.0: the run's own breach weir coefficient (BreachOverrides.weir_c / HEC TD-39),
+         # else the plugin's 3.1
+         "weir_coef": units.weir_coef(float(p.get("breach_weir_c") or hecras.BREACH_WEIR_COEF)),
          "trigger_wse": None}
     if piping:
         pe = rows.get("Initial piping elevation", {}).get("value")
@@ -1439,7 +1442,8 @@ DEFAULTS = {"side_buffer_ft": 1000.0, "end_buffer_ft": 2640.0, "cell_ft": 0.0,
             # 3.10.56: the culverts and bridges of another run (its dam folder or
             # run_report.json, e.g. the ANUGA run), faces on the connection lines, and the
             # weirs / culvert inverts no lower than their cells
-            "structures_from": None, "structure_breaklines": True, "structure_cell_fit": True,
+            "structures_from": None, "structure_breaklines": True,
+            "drop_dry_structures": False, "structure_cell_fit": True,
             # 3.10.75: a connection line with (almost) no cell faces along it stops the build
             # ('fail'), or is only reported ('warn'); under 90 % is always reported
             "structure_align_check": "fail",
@@ -2070,7 +2074,10 @@ HYDRO_END_FRAC = 0.02              # the hydrograph 'ends' when it falls below 2
 BREACH_SHAPE_NOTE = (
     "Breach shape: the plugin's routed breach opens as a trapezoid that deepens from the crest "
     "and widens linearly over the formation time (an orifice phase first only for the "
-    "'piping with a pipe phase' method). HEC-RAS's 'Piping' failure mode in this plan starts "
+    "'piping with a pipe phase' method). The HEC-RAS plan's own breach grows along its "
+    "'Breach progression' curve (solver setting breach_progression, sine by default: slow "
+    "start, fastest half way, slow finish), so 'linear' describes the plugin's routing and "
+    "'sine' the HEC-RAS plan. HEC-RAS's 'Piping' failure mode in this plan starts "
     "as a pipe at the piping elevation that grows until the top collapses, then becomes the "
     "trapezoid; 'Overtopping' deepens from the top like the plugin. Expect the HEC-RAS peak and "
     "its timing to differ from the plugin's. Since Runner 3.16.1 the plan defaults to Piping "
@@ -3223,6 +3230,78 @@ class _Res2DFallback(Exception):
     """3.120.0: the reservoir cannot go in the 2D area (the pool would spill round the dam
     connection, no pool on the DEM, the pieces do not join); build_model builds the storage-area
     layout instead, with the reason as a warning."""
+
+
+BC_RECEPTOR_WARN_FT = 2640.0      # 3.148.0: half a mile
+
+
+def _bc_receptor_distance(model_dir, to_model, m, units):
+    """3.148.0 (HEC TD-39, "Downstream Boundary Conditions"): the normal-depth boundary should
+    sit downstream of every place whose stage is counted, so its error cannot reach them. The
+    distance (ft) from the run's flooded receptors (receptors_flooded.csv) to the nearest
+    normal-depth outflow line; a warning under BC_RECEPTOR_WARN_FT. None without receptors or
+    lines; never raises."""
+    import csv
+    try:
+        path = os.path.join(model_dir, "receptors_flooded.csv")
+        lines = [list(m.bc_line)] + [list(o_["line"]) for o_ in
+                                     (getattr(m, "outflow_lines", None) or [])]
+        lines = [np.asarray(ln, float)[:, :2] for ln in lines if ln and len(ln) >= 2]
+        if not lines or to_model is None or not os.path.exists(path):
+            return None
+        with open(path, newline="", encoding="utf-8") as f:
+            rows = [r for r in csv.DictReader(f) if r.get("x") and r.get("y")]
+        if not rows:
+            return None
+        pts = np.asarray(to_model([(float(r["x"]), float(r["y"])) for r in rows]), float)
+        best, who = None, None
+        for ln in lines:
+            d = point_segment_distance(pts[:, 0], pts[:, 1], ln)
+            i = int(np.argmin(d))
+            if best is None or d[i] < best:
+                best, who = float(d[i]), rows[i]
+        ft = best * units.L / FT
+        out = {"nearest_ft": round(ft, 0), "receptor": "{} {}".format(
+            who.get("kind", ""), who.get("id", "")).strip(), "receptors": len(rows)}
+        if ft < BC_RECEPTOR_WARN_FT:
+            out["warn"] = ("a flooded {} is {:,.0f} ft from a normal-depth boundary of the 2D "
+                           "area; HEC TD-39 puts the downstream boundary below every place whose "
+                           "stage is counted, so its assumed slope cannot change them. Extend "
+                           "the area downstream or check the stage there.".format(
+                               out["receptor"] or "receptor", ft))
+        return out
+    except Exception:
+        return None
+
+
+def _level_pool_error(dam, params, bvals, reservoir, A, B, units, res2d):
+    """3.148.0: Fread's level-pool routing error (HEC TD-39 Figure 1, core/td39.py) for this
+    reservoir: Dr = half the dam height, Lr = the farthest point of the reservoir outline from
+    the middle of the dam (else the top-of-dam surface area over the crest length), Tr = the
+    breach formation time (TD-39's chart is for an inflow's time of rise; the breach's rise is
+    used here), sigma_v = the released volume over the storage. None when an input is missing;
+    never raises (a report line only)."""
+    from . import td39
+    try:
+        dr = 0.5 * float(dam.dam_height_ft)
+        lr = None
+        if reservoir is not None and len(reservoir) >= 3 and A is not None and B is not None:
+            mid = (np.asarray(A, float) + np.asarray(B, float)) / 2.0
+            r = np.asarray(reservoir, float)[:, :2]
+            lr = float(np.max(np.hypot(r[:, 0] - mid[0], r[:, 1] - mid[1]))) * units.L / FT
+        if not lr and dam.surface_area_top_ac and dam.crest_length_ft:
+            lr = dam.surface_area_top_ac * 43560.0 / dam.crest_length_ft
+        tr = float((bvals or {}).get("formation_hr") or params.get("formation_time_hr") or 0.0)
+        rel = params.get("released_acft")
+        sv = (float(rel) / float(dam.storage_top_acft)) if rel and dam.storage_top_acft else 1.0
+        out = td39.level_pool_error(dr, lr, tr, sv)
+        if out is not None:
+            out["reservoir_in_2d"] = bool(res2d)
+            out["lr_how"] = ("reservoir outline" if reservoir is not None and len(reservoir) >= 3
+                             else "surface area / crest length")
+        return out
+    except Exception:
+        return None
 
 
 def build_model(dam_folder, out_folder=None, dem_path=None, crs=None, options=None,
@@ -4740,7 +4819,10 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     structs, ssrc, s_to_model = _model_structures(o, report, to_model, srs, log)
     if structs:
         progress(84, "culverts and bridges")
-    sinfo = dict(hstr.connections(structs, s_to_model, perim, cell, terrain_tif, srs, units, log),
+    drop_dry = str(o.get("drop_dry_structures") or os.environ.get(hstr.DROP_DRY_ENV) or
+                   "").strip().lower() in ("1", "on", "true", "yes")         # 3.148.0
+    sinfo = dict(hstr.connections(structs, s_to_model, perim, cell, terrain_tif, srs, units, log,
+                                  wet_mask=band_wet, drop_dry=drop_dry),
                  source=ssrc)
     # 3.10.56: faces on every connection line (breaklines built into the points), then the
     # weir and culvert inverts no lower than the cells they connect (HEC-RAS refuses them)
@@ -5041,6 +5123,11 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
         log(notes[-1])
     record_run_report(run_rep, "hecras_dam_line",
                       dict(crest_rec, folder=out), log)
+    lp_err = _level_pool_error(dam, params, bvals, reservoir, A, B, units, res2d)   # 3.148.0
+    bc_dist = _bc_receptor_distance(model_dir, to_model, m, units)                   # 3.148.0
+    if bc_dist and bc_dist.get("warn"):
+        notes.append("WARNING: " + bc_dist["warn"])
+        log(notes[-1])
     info = {"crs": _epsg_text(srs), "crs_why": why, "units": units.label,
             "len_name": units.len_name, "cell": cell, "cell_chosen": bool(o["cell_ft"]),
             "cells": int(len(pts)), "area": abs(ring_area(perim)),
@@ -5053,6 +5140,8 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             "equation": EQUATIONS[m.equation][1], "scenario": report.get("scenario"),
             "edits": settings.get("edits"), "dem": dem_path, "mesh_check": mc,
             "structures": sinfo,                # v3.12.0
+            "level_pool_error": lp_err,         # 3.148.0 (HEC TD-39 Figure 1, Fread 2006)
+            "bc_receptor_distance": bc_dist,    # 3.148.0 (HEC TD-39 downstream boundary)
             # HEC-RAS 2D engine (hecras_engine): the inflow point and the CRSs, for the
             # hydrograph-inflow mode and for putting the results back on the run's grid
             "inflow_xy_model": (None if inflow_m is None else [float(v) for v in inflow_m]),
@@ -5533,6 +5622,11 @@ def outflow_row(info, L):
         if clip.get("used") else "not clipped: " + str(clip.get("why") or "off"))
 
 
+def _td39_text(r):
+    from . import td39
+    return td39.level_pool_text(r)
+
+
 def _time_step_text(m):
     c = m.courant or {}
     base = "base step: Courant number (V dt / dx) about {:g} at the run's peak velocity".format(
@@ -5694,6 +5788,16 @@ def write_readme(path, m, info, notes, dam, params):
                 if info["spillway"].get("warmup_inflow") else "")),
         "| Downstream boundary | normal depth, slope {:.5f} | {} |".format(
             info["bc_slope"], info["bc_slope_how"]),
+        "| Boundary vs flooded receptors (HEC TD-39) | {} | the normal-depth boundary should be "
+        "below every place whose stage is counted |".format(
+            "nearest flooded {receptor}: {nearest_ft:,.0f} ft".format(
+                **info["bc_receptor_distance"]) if info.get("bc_receptor_distance") else
+            "no receptors in the run"),
+        "| Level-pool routing error (Fread, HEC TD-39 Fig. 1) | {} | {} |".format(
+            _td39_text(info.get("level_pool_error")),
+            ("the reservoir is in the 2D area (full dynamic routing)"
+             if (info.get("level_pool_error") or {}).get("reservoir_in_2d") else
+             "the reservoir is a storage area (level pool); Tr = breach formation time")),
         "| Time step | {} | {} |".format(info["comp_interval"], _time_step_text(m) + (
             "; " + (info.get("solver") or {}).get("time_step_how")
             if (info.get("solver") or {}).get("time_step_how") else "")),

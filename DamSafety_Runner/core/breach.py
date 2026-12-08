@@ -63,6 +63,27 @@ TR60_METHODS = (METHOD_TR60, METHOD_TR60_CURVE)
 # Q = 3.1 b h^1.5 + 2.45 z h^2.5 in US units; the SI equivalents are below.
 WEIR_C_BOTTOM_SI = 3.1 * FT ** 0.5          # ~1.711
 WEIR_C_SIDE_SI = 2.45 * FT ** 0.5           # ~1.353
+# 3.148.0 (HEC TD-39, 2014, Table 2 and its breach-process text): the breach weir coefficient
+# for an earthen dam is 2.6 (broad-crested, long crest) when the peak comes in the widening
+# phase - medium to large storage that cuts the breach down to the stream bed - and 3.2
+# (sharp-crested) when the peak comes while the breach is still cutting down (little water
+# for the dam's height). BreachOverrides.weir_c "td39" picks one of the two from the routed
+# hydrograph itself: routed with 2.6, a peak before TD39_PEAK_FRAC of the formation time
+# means the breach was still cutting down, so it is routed again with 3.2. The side term
+# keeps Fread's 2.45 / 3.1 ratio. None (the default) keeps Fread's 3.1 / 2.45.
+WEIR_C_FREAD = 3.1
+WEIR_C_SIDE_RATIO = 2.45 / 3.1
+WEIR_C_BROAD, WEIR_C_SHARP = 2.6, 3.2
+WEIR_C_TD39 = "td39"
+TD39_PEAK_FRAC = 0.9
+WEIR_C_MIN, WEIR_C_MAX = 2.0, 3.5
+# 3.148.0 (TD-39 "Recommended Approach"): the breach outflow when the breach is fully formed.
+# With the breach growing steadily to its full size the peak normally comes at that moment, so
+# "still at the peak" (>= HIGH of it) is flagged only when the breach has also let out less
+# than RELEASED_LOW of the flood volume by then (it reached full size before it could drain
+# much: possibly too small or formed too fast); <= LOW of the peak = possibly too big or
+# formed too slowly.
+FORMATION_END_HIGH, FORMATION_END_LOW, FORMATION_RELEASED_LOW = 0.98, 0.10, 0.10
 
 VW_CURVE_TOL = 0.05     # 3.16.2: curve vs maximum storage, note above 5 %
 # 3.16.4: where Vw (breach equations) comes from: sunny day = maximum storage, PMF = the pool
@@ -171,6 +192,11 @@ class BreachOverrides:
     pipe_collapse_frac: float = 0.15       # pipe diameter at roof collapse / breach height
     pipe_cd: float = 0.6
     vtg_erodible: bool = True              # Von Thun & Gillette formation time
+    # 3.148.0 (TD-39): Von Thun & Gillette side slopes are 1H:1V, or 0.5H:1V for cohesive soils
+    vtg_cohesive: bool = False
+    # 3.148.0: breach weir coefficient (US units): None = Fread's 3.1 (bottom) / 2.45 (sides),
+    # "td39" = 2.6 or 3.2 by breach phase at the peak (TD-39), or a number (sides scaled)
+    weir_c: object = None
     xz_dam_type: str = "homogeneous"       # Xu & Zhang (2009): homogeneous, core_wall, concrete_faced
     xz_erodibility: str = "medium"         # Xu & Zhang (2009): high, medium, low
     depth_fraction: Optional[float] = None  # partial breach: breach depth / dam height (0.1-1)
@@ -405,22 +431,34 @@ def froehlich_1995_peak(vw_m3, hw_m):
     return 0.607 * vw_m3 ** 0.295 * hw_m ** 1.24
 
 
-def mlm_1984(vw_m3, hw_m, embankment_area_m2):
+MLM_SIDE_SLOPE = 0.5      # 3.148.0: MacDonald & Langridge-Monopolis' trapezoid (HEC TD-39)
+
+
+def mlm_1984(vw_m3, hw_m, embankment_area_m2, hb_m=None, crest_m=None, z3=None):
     """MacDonald & Langridge-Monopolis (1984), earthfill: eroded volume
     Ver = 0.0261 (Vw hw)^0.769 (m3), formation time tf = 0.0179·Ver^0.364 (hr).
-    The average width is the eroded volume divided by the embankment
-    cross-section area at the breach; side slopes taken as 1H:1V."""
+    3.148.0 (HEC TD-39, 2014): the breach is a trapezoid with 0.5H:1V sides; its bottom width
+    is the one that erodes Ver out of the embankment (State of Washington 1992):
+    Wb = (Ver - hb^2 (C Zb + hb Zb Z3 / 3)) / (hb (C + hb Z3 / 2)), C the crest width, Z3 the
+    upstream plus downstream face slopes; average width Wb + Zb hb. Without hb / C / Z3 the
+    average width is Ver over the embankment cross-section (the earlier rule)."""
     vw_m3, hw_m = _positive("reservoir volume Vw", vw_m3), _positive("water height hw", hw_m)
     embankment_area_m2 = _positive("embankment cross-section area", embankment_area_m2)
     ver = 0.0261 * (vw_m3 * hw_m) ** 0.769
     tf = 0.0179 * ver ** 0.364 * 3600.0
-    return ver / embankment_area_m2, tf, 1.0
+    zb = MLM_SIDE_SLOPE
+    if hb_m and crest_m is not None and z3 is not None:
+        wb = (ver - hb_m ** 2 * (crest_m * zb + hb_m * zb * z3 / 3.0)) / (
+            hb_m * (crest_m + hb_m * z3 / 2.0))
+        return max(wb, 0.0) + zb * hb_m, tf, zb
+    return ver / embankment_area_m2, tf, zb
 
 
-def vtg_1990(vw_m3, hw_m, erodible=True):
+def vtg_1990(vw_m3, hw_m, erodible=True, cohesive=False):
     """Von Thun & Gillette (1990): Bave = 2.5 hw + Cb (m), Cb from the reservoir
     size; tf = 0.015 hw (easily erodible) or 0.02 hw + 0.25 (erosion resistant)
-    in hours; side slopes taken as 0.5H:1V.
+    in hours; side slopes 1H:1V, or 0.5H:1V for cohesive soils (3.148.0, HEC TD-39; before,
+    0.5 always).
     Von Thun, J.L. & Gillette, D.R. (1990) Guidance on breach parameters.
     Internal memorandum, U.S. Bureau of Reclamation, Denver, CO."""
     vw_m3, hw_m = _positive("reservoir volume Vw", vw_m3), _positive("water height hw", hw_m)
@@ -435,7 +473,7 @@ def vtg_1990(vw_m3, hw_m, erodible=True):
         cb = 54.9
     b = 2.5 * hw_m + cb
     tf_h = 0.015 * hw_m if erodible else 0.02 * hw_m + 0.25
-    return b, tf_h * 3600.0, 0.5
+    return b, tf_h * 3600.0, (0.5 if cohesive else 1.0)
 
 
 def _xz(what, vw_m3, hw_m, hd_m, dam_type, mode, erodibility):
@@ -706,12 +744,17 @@ def breach_parameters(method, c, dam, ov):
             notes.append("MacDonald & Langridge-Monopolis needs the embankment cross-section "
                          "(crest width and slopes); none given, so a 12 ft crest with 3H:1V "
                          "slopes was assumed. Enter the real geometry.")
-        b, tf, z = mlm_1984(c.vw, hw, a_ft2 * FT * FT)
+        crest_ft, us_h, ds_h = dam.crest_width_ft, dam.us_slope_h, dam.ds_slope_h
+        if not (crest_ft and us_h and ds_h):
+            crest_ft, us_h, ds_h = 12.0, 3.0, 3.0
+        b, tf, z = mlm_1984(c.vw, hw, a_ft2 * FT * FT, hb_m=h_bf * FT, crest_m=crest_ft * FT,
+                            z3=us_h + ds_h)
         src = "MacDonald & Langridge-Monopolis (1984), earthfill"
         # M2 (v3.22.0): the units the MLM regressions are locked to, appended verbatim; the
         # failure time is tf = 0.0179 Ver^0.364. Text only - no coefficient or value changes.
-        notes.append("MacDonald & Langridge-Monopolis side slope taken as 1H:1V; override it "
-                     "if the embankment differs. Failure time tf = 0.0179·Ver^0.364. "
+        notes.append("MacDonald & Langridge-Monopolis: 0.5H:1V sides, the bottom width that "
+                     "erodes Ver out of the embankment (crest width and face slopes; HEC TD-39). "
+                     "Failure time tf = 0.0179·Ver^0.364. "
                      "SI only: Vout in m3, hw in m, Ver in m3.")
         if hb < dam.dam_height_ft * FT - 0.03:
             notes.append("Partial breach ({:.1f} ft deep vs the {:.0f} ft dam): the MLM "
@@ -750,10 +793,13 @@ def breach_parameters(method, c, dam, ov):
                          "zoned fill, medium erodibility); set them from the embankment "
                          "materials if known.")
     elif method == METHOD_VTG:
-        b, tf, z = vtg_1990(c.vw, hw, ov.vtg_erodible)
+        coh = bool(getattr(ov, "vtg_cohesive", False))
+        b, tf, z = vtg_1990(c.vw, hw, ov.vtg_erodible, coh)
         src = "Von Thun & Gillette (1990), {}".format("easily erodible" if ov.vtg_erodible
                                                        else "erosion resistant")
-        notes.append("Von Thun & Gillette side slope taken as 0.5H:1V; override it if needed.")
+        notes.append("Von Thun & Gillette side slope {}H:1V ({}; HEC TD-39); override it if "
+                     "needed.".format(z, "cohesive soils" if coh else
+                                      "0.5H:1V for cohesive soils"))
     else:
         raise BreachInputError("not a routed breach method: {}".format(method))
     if ov.avg_width_ft:
@@ -768,10 +814,32 @@ def breach_parameters(method, c, dam, ov):
     return b, tf, z, src, mode, notes
 
 
-def _weir(b, z, h):
+def _weir(b, z, h, cb=WEIR_C_BOTTOM_SI, cs=WEIR_C_SIDE_SI):
     if h <= 0:
         return 0.0
-    return WEIR_C_BOTTOM_SI * b * h ** 1.5 + WEIR_C_SIDE_SI * z * h ** 2.5
+    return cb * b * h ** 1.5 + cs * z * h ** 2.5
+
+
+def weir_c_value(weir_c):
+    """The bottom weir coefficient (US units) of a BreachOverrides.weir_c: None = Fread's 3.1,
+    a number as given ("td39" is resolved by the router, its first try is 2.6)."""
+    if weir_c is None or weir_c == "":
+        return WEIR_C_FREAD
+    if isinstance(weir_c, str) and weir_c.strip().lower() == WEIR_C_TD39:
+        return WEIR_C_BROAD
+    try:
+        c = float(weir_c)
+    except (TypeError, ValueError):
+        raise BreachInputError("breach weir coefficient must be a number or 'td39', not {!r}"
+                               .format(weir_c))
+    if not WEIR_C_MIN <= c <= WEIR_C_MAX:
+        raise BreachInputError("breach weir coefficient {:g} is outside {:g}-{:g} (US units)"
+                               .format(c, WEIR_C_MIN, WEIR_C_MAX))
+    return c
+
+
+def is_td39(weir_c):
+    return isinstance(weir_c, str) and weir_c.strip().lower() == WEIR_C_TD39
 
 
 class BreachOpening:
@@ -787,17 +855,30 @@ class BreachOpening:
     the breach bottom whose width grows from dc to b_bottom and whose side
     slopes grow from 0 to z by tf."""
 
-    def __init__(self, top_m, bottom_m, wse_start_m, b_bottom, z, tf, pipe=None):
+    def __init__(self, top_m, bottom_m, wse_start_m, b_bottom, z, tf, pipe=None, weir_c_us=None):
         self.top, self.bottom = float(top_m), float(bottom_m)
         self.zc0 = min(float(wse_start_m), self.top)
         self.b_bottom, self.z, self.tf = float(b_bottom), float(z), float(tf)
         self.pipe = pipe            # None or (d0_m, dc_m, tc_s, cd)
+        self.set_weir_c(weir_c_us)
+
+    def set_weir_c(self, weir_c_us=None):
+        """3.148.0: the bottom weir coefficient in US units (None = Fread's 3.1 / 2.45)."""
+        if weir_c_us is None:
+            self.weir_c_us, self.cb, self.cs = WEIR_C_FREAD, WEIR_C_BOTTOM_SI, WEIR_C_SIDE_SI
+        else:
+            self.weir_c_us = float(weir_c_us)
+            self.cb = self.weir_c_us * FT ** 0.5
+            self.cs = self.cb * WEIR_C_SIDE_RATIO
+
+    def _w(self, b, z, h):
+        return _weir(b, z, h, self.cb, self.cs)
 
     def q(self, t, wse):
         if self.pipe is None:
             frac = min(1.0, t / self.tf)
             zb = self.zc0 - frac * (self.zc0 - self.bottom)
-            return _weir(self.b_bottom * frac, self.z, wse - zb)
+            return self._w(self.b_bottom * frac, self.z, wse - zb)
         d0, dc, tc, cd = self.pipe
         if t < tc:
             d = d0 + (dc - d0) * t / tc
@@ -806,10 +887,10 @@ class BreachOpening:
                 return 0.0
             if wse >= self.bottom + d:
                 return cd * (math.pi * d * d / 4.0) * math.sqrt(2.0 * G * (h - d / 2.0))
-            return _weir(d, 0.0, h)
+            return self._w(d, 0.0, h)
         s = 1.0 if self.tf <= tc else min(1.0, (t - tc) / (self.tf - tc))
         b = dc + max(0.0, self.b_bottom - dc) * s
-        return _weir(b, self.z * s, wse - self.bottom)
+        return self._w(b, self.z * s, wse - self.bottom)
 
     def top_width(self, t, wse):
         """Approximate width of the water surface across the opening (m)."""
@@ -865,7 +946,9 @@ def make_opening(method, c, dam, ov, wse_start_m):
                      "collapse diameter, then the roof falls in and the opening widens as a "
                      "weir channel. The pipe size, the collapse diameter and the share of the "
                      "formation time are assumptions; adjust them to the geotechnical review.")
-    opening = BreachOpening(c.top_m, c.bottom_m, wse_start_m, b_bottom, z, tf, pipe)
+    wc = getattr(ov, "weir_c", None)
+    opening = BreachOpening(c.top_m, c.bottom_m, wse_start_m, b_bottom, z, tf, pipe,
+                            None if wc in (None, "") else weir_c_value(wc))
     p.update({"breach_parameters": src, "failure_mode": mode,
               "avg_breach_width_ft": round(b_avg / FT, 1),
               "bottom_width_ft": round(b_bottom / FT, 1), "side_slope_h": z,
@@ -905,6 +988,74 @@ def routed_hydrograph(dam, method=METHOD_PIPING, overrides=None, dt_s=None, max_
     opening, p, bnotes = make_opening(method, c, dam, ov, wse0_m)
     tf = opening.tf
     notes = list(c.notes) + bnotes
+    dt0 = dt_s
+    ts, qs, t, v, dt_s = _route_sunny(opening, res, vs, c, max_hours, dt0)
+    wc = getattr(ov, "weir_c", None)
+    if is_td39(wc):
+        # TD-39: routed with the broad-crested 2.6; a peak before the breach is (nearly) fully
+        # formed means the peak came while it was still cutting down -> sharp-crested 3.2
+        t_pk = ts[int(np.argmax(qs))]
+        phase = "widening phase (peak at {:.2f} h of the {:.2f} h formation)".format(
+            t_pk / 3600.0, tf / 3600.0)
+        if t_pk < TD39_PEAK_FRAC * tf:
+            opening.set_weir_c(WEIR_C_SHARP)
+            ts, qs, t, v, dt_s = _route_sunny(opening, res, vs, c, max_hours, dt0)
+            phase = "cutting-down phase (with 2.6 the peak came at {:.2f} h of the {:.2f} h " \
+                    "formation)".format(t_pk / 3600.0, tf / 3600.0)
+        notes.append("Breach weir coefficient {:g} (HEC TD-39 Table 2 and breach process: "
+                     "2.6 broad-crested when the peak comes in the widening phase, 3.2 "
+                     "sharp-crested while the breach is still cutting down); peak in the {}."
+                     .format(opening.weir_c_us, phase))
+    p["breach_weir_c"] = round(opening.weir_c_us, 2)
+    p["breach_weir_c_basis"] = ("TD-39 by breach phase" if is_td39(wc) else
+                                "Fread broad-crested 3.1 / 2.45" if wc in (None, "") else "user")
+    _formation_end_check(ts, qs, tf, p, notes)
+    left = v - c.v_dead
+    if left > 0.01 * c.v_release:
+        notes.append("The breach outflow was stopped after {:.0f} h with {:.0f} ac-ft ({:.1f}%) "
+                     "of the releasable storage still in the reservoir (low head over a large "
+                     "reservoir). The flood volume is that much smaller than the storage; "
+                     "raise the breach width or check the dam height and storage."
+                     .format(t / 3600.0, left / ACFT, 100.0 * left / c.v_release))
+    params.update(p)
+    params.update({
+        "released_acft": round((c.vs - v) / ACFT, 2),
+        "froehlich_1995_peak_cfs": round(froehlich_1995_peak(c.vw, wse0_m - c.bottom_m) / CFS, 0),
+    })
+    hy = Hydrograph(np.asarray(ts), np.asarray(qs), method, params, notes)
+    _add_tr60_check(dam, hy)
+    _add_peak_range(dam, hy, ov)
+    return hy
+
+
+def _formation_end_check(ts, qs, tf, p, notes):
+    """3.148.0, HEC TD-39 "Recommended Approach": the breach outflow when the breach reaches
+    its full size. Records formation_end_q_frac (outflow then / peak) and
+    formation_end_released_frac (share of the breach volume out by then); a note when the
+    breach may be too small or fast, or too big or slow (FORMATION_END_*). Nothing changes."""
+    ts, qs = np.asarray(ts, float), np.asarray(qs, float)
+    if not len(qs) or qs.max() <= 0 or not tf or ts[-1] < tf:
+        return
+    q_end = float(np.interp(tf, ts, qs))
+    frac = q_end / float(qs.max())
+    vol = np.concatenate([[0.0], np.cumsum(0.5 * (qs[1:] + qs[:-1]) * np.diff(ts))])
+    rel = float(np.interp(tf, ts, vol)) / vol[-1] if vol[-1] > 0 else 0.0
+    p["formation_end_q_frac"] = round(frac, 3)
+    p["formation_end_released_frac"] = round(rel, 3)
+    if frac >= FORMATION_END_HIGH and rel < FORMATION_RELEASED_LOW:
+        notes.append("Breach check (HEC TD-39): the breach reached full size with the outflow "
+                     "still at its peak and only {:.0%} of the flood out, so it may be too small "
+                     "or form too fast for this reservoir; review the width and formation time "
+                     "unless the site limits the breach.".format(rel))
+    elif frac <= FORMATION_END_LOW:
+        notes.append("Breach check (HEC TD-39): the outflow has fallen to {:.0%} of its peak "
+                     "before the breach is fully formed, so the breach may be too large or form "
+                     "too slowly; review the width and formation time.".format(frac))
+
+
+def _route_sunny(opening, res, vs, c, max_hours, dt_s):
+    """Level-pool routing of the releasable storage through `opening` (no inflow)."""
+    tf = opening.tf
     if dt_s is None:
         dt_s = min(10.0, tf / 300.0)
 
@@ -935,22 +1086,7 @@ def routed_hydrograph(dam, method=METHOD_PIPING, overrides=None, dt_s=None, max_
     if qs[-1] > 0:
         ts.append(ts[-1] + dt_s)
         qs.append(0.0)
-    left = v - c.v_dead
-    if left > 0.01 * c.v_release:
-        notes.append("The breach outflow was stopped after {:.0f} h with {:.0f} ac-ft ({:.1f}%) "
-                     "of the releasable storage still in the reservoir (low head over a large "
-                     "reservoir). The flood volume is that much smaller than the storage; "
-                     "raise the breach width or check the dam height and storage."
-                     .format(t / 3600.0, left / ACFT, 100.0 * left / c.v_release))
-    params.update(p)
-    params.update({
-        "released_acft": round((c.vs - v) / ACFT, 2),
-        "froehlich_1995_peak_cfs": round(froehlich_1995_peak(c.vw, wse0_m - c.bottom_m) / CFS, 0),
-    })
-    hy = Hydrograph(np.asarray(ts), np.asarray(qs), method, params, notes)
-    _add_tr60_check(dam, hy)
-    _add_peak_range(dam, hy, ov)
-    return hy
+    return ts, qs, t, v, dt_s
 
 
 def piping_hydrograph(dam, overrides=None, dt_s=None, max_hours=240.0):
