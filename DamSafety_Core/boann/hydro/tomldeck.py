@@ -31,6 +31,8 @@ writes that .par so it can be read or kept.
     gauges = "run.gauge"         # gaugefile
     culverts = "run.culvert"     # culvertfile (ACC, NIT, FV1; culvert_* tuning words go in [solver])
     bridges = "run.bridge"       # bridgefile (ACC, NIT, FV1; bridge_rules goes in [solver])
+    breaklines = "fills.geojson" # breaklinefile: crest elevations on cell edges (ACC, FV1)
+    breakline_dem = "lidar1m.asc"  # breaklinedem: where crests come from when the lines carry no z
     physicalinflow = true
 
     [output]
@@ -72,6 +74,7 @@ PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfil
          ("sources", "bdy"): "bdyfile", ("sources", "rain"): "rainfall",
          ("sources", "breach"): "breachfile", ("sources", "gauges"): "gaugefile",
          ("sources", "culverts"): "culvertfile", ("sources", "bridges"): "bridgefile",
+         ("sources", "breaklines"): "breaklinefile", ("sources", "breakline_dem"): "breaklinedem",
          ("output", "pointfile"): "pointfile", ("output", "flowlines"): "flowlines",
          ("output", "restartfile"): "restartfile"}
 NUMBERS = {("domain", "roughness"): "fpfric", ("domain", "arrival_depth"): "inittm_depth",
