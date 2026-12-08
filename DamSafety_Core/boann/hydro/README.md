@@ -34,6 +34,8 @@ On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
 | `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT and FV1 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
 | `losses.py`, `losses_prep.py` | Rainfall losses for rain on the grid (SCS curve number, Green-Ampt) on ACC, NIT and FV1, and `boann losses`, which writes their grids from land cover and soils. See the rainfall losses section below. |
+| `reservoir.py` | A level-pool reservoir with a breach as a boundary (`reservoirfile`): routes the pool through an overtopping, piping or erosion breach and puts the outflow on the grid as point inflows. See the reservoir section below. |
+| `hazard.py` | ARR 2019 hazard classes H1-H6 from a run's peak depth, speed and depth x speed (`<resroot>_hazard_arr.tif`, and the ensemble's hazard maps). |
 | `case_template.py` | `boann init`: a commented starting TOML case with the recommended settings (everyday = ACC on 4 m cells, final = FV1 on 4 m cells for a result you sign, screen = ACC on 10 m cells). |
 | `tomldeck.py` | The TOML case file: tables `[domain]`, `[time]`, `[sources]`, `[output]`, `[solver]` (see its docstring), translated to a `.par` deck and run as one. |
 | `bc9.py` | The boundary loader (edges, points, series, gauges, breach notch), written fresh from the Boann 9 spec. |
@@ -162,6 +164,80 @@ same:
 | `ensemble_peak_depth_p10 / p50 / p90 / max.tif` | Percentiles and envelope of peak depth (dry = 0). |
 | `ensemble_arrival_p10 / p50 / p90.tif` | Percentiles of arrival time in hours; a member that never wets the cell counts as never (NODATA). |
 | `ensemble.json` | The members, their settings, wall time, mass error and wet area, and every map with its SHA-256. |
+
+### Breach ensembles and hazard maps (Boann 13.4.0)
+
+With a `reservoirfile` case (next section) the members can also change the breach: `res_width`,
+`res_hours`, `res_bottom`, `res_side_slope`, `res_start_level`, `res_trigger`, `res_weir_c`,
+`res_kd`, `res_tau_c`, `res_mode` and `res_progression` replace those entries of the reservoir
+file in a copy beside the member. `--sample N --dist KEY=SPEC` adds N members drawn by Latin
+hypercube (`--seed`, default 1), one independent draw per key, with SPEC one of
+`tri:min,mode,max`, `uniform:min,max`, `lognormal:median,sigma` (sigma of ln x),
+`choice:a,b,c` or `fixed:v`:
+
+    boann ensemble dam.toml --sample 50 --dist res_width=tri:20,35,60 \
+        --dist res_hours=lognormal:1.0,0.5 --dist res_mode=choice:overtopping,piping
+
+Every ensemble now also writes `ensemble_hazard_ge_H3 / H4 / H5 / H6.tif`, the share of members
+whose ARR 2019 hazard class reaches that class, and `ensemble_hazard_max.tif`, the highest class
+of any member; `ensemble.json` lists each member's breach peak and its time. A single run writes
+`<resroot>_hazard_arr.tif` with its tif products. Breach width and time are the most uncertain
+inputs of a dam-break study (FEMA P-946 asks for a sensitivity analysis); 30 to 100 members are a
+practical start, and the maps are only as good as the ranges given.
+
+## Level-pool reservoir with a breach (`reservoirfile`, Boann 13.4.0)
+
+For a dam whose reservoir is not in the DEM (lidar shows the water surface, not the bed), put a
+`reservoirfile dam.reservoir.json` in the deck (TOML: `[sources] reservoir = ...`). `boann run`
+routes the pool through the breach before the solver starts and writes `<deck>.reservoir.par /
+.bci / .bdy` beside the deck: the deck's own boundaries plus one QVAR point per valid cell along
+the `inject` line, sharing the outflow equally. Every solver that takes point inflows runs it
+(acc, fv, fv2, dg2, nit, fvq, accq). The routing is level pool (no wave inside the reservoir),
+which USACE guidance finds close to dynamic routing by the time the wave is downstream for most
+small reservoirs; the downstream water level only acts through the optional `tailwater` rating
+(the grid's own level does not feed back).
+
+```json
+{"version": 1,
+ "inject": [[512300.0, 5201450.0], [512300.0, 5201610.0]],
+ "area": [[300.0, 0.0], [305.0, 200000.0], [312.0, 600000.0]],
+ "start_level": 310.5, "crest": 311.0, "inflow_cms": 5.0,
+ "spillway": [[310.0, 0.0], [311.0, 20.0]],
+ "tailwater": [[0.0, 300.0], [500.0, 303.5], [2000.0, 305.5]],
+ "breach": {"mode": "overtopping", "bottom": 302.0, "width": "froehlich2008",
+            "hours": "froehlich2008", "start_h": 0.25, "progression": "linear"}}
+```
+
+| Key | Meaning |
+|---|---|
+| `inject` | One `[x, y]` point, or a polyline of points: the cells it passes through take the outflow. |
+| `storage` / `area` / `area_m2` + `floor` | Stage-storage `[[level, m3], ...]`, stage-area `[[level, m2], ...]` (volume by the trapezoid rule), or a prism. A string is a CSV path (`level,value` rows). |
+| `start_level`, `crest` | Pool level at t = 0 and the top of the dam, m. |
+| `inflow` / `inflow_cms` | Inflow to the pool `[[t_h, m3/s], ...]` (or CSV), or a constant. |
+| `spillway` | Optional rating `[[level, m3/s], ...]`; its flow is put on the grid with the breach flow. |
+| `tailwater` | Optional downstream rating `[[m3/s, level], ...]` that drowns the breach (Villemonte). |
+| `breach.mode` | `overtopping`, `piping` or `erosion`. |
+| `breach.bottom`, `width`, `hours`, `side_slope` | Final invert, final bottom width, formation time and side slope (H:V). `froehlich2008` (the default for width and hours) fills them from Froehlich (2008). |
+| `breach.start_h` / `trigger_level` | Start at a time, or when the pool first reaches a level (default: the crest; piping starts at t = 0). |
+| `breach.progression` | `linear` or `sine` growth over the formation time. |
+| `breach.weir_c` | Multiplier (0.3-1.5) on the ideal critical-flow weir: 1.705 b H^1.5 + 1.268 z H^2.5 (SI). |
+| `breach.pipe_level`, `pipe_cd` | Piping: pipe invert (default the bottom) and orifice coefficient (0.6). |
+| `breach.kd_cm3_per_Ns`, `tau_c_Pa`, `n`, `b0` | Erosion: erodibility, critical shear, Manning n of the opening, starting notch width. |
+| `dt_s` | Routing step (RK4, default 2 s). |
+
+The breach is a trapezoid whose invert falls and whose bottom widens over the formation time
+(overtopping); a square pipe that flows as an orifice until the pool drops below its top or the
+formation ends, then a trapezoid at the pipe invert (piping); or a notch grown by the excess-shear
+law eps = kd (tau - tau_c), tau from the opening's flow at critical depth (erosion). The erosion
+mode has no headcut or slope failure, so its timing rests on kd, which varies by orders of
+magnitude between soils: sweep it with `boann ensemble --dist res_kd=...`. The full equations
+are in `reservoir.py`'s notes.
+
+`<resroot>.reservoir.csv` holds the routed pool every step (time, level, volume, inflow, breach
+and spillway flow, tailwater, breach invert and bottom width); the run's stats and `run.json`
+carry the peak, its time, the volume released and the parameters used (and where Froehlich's
+filled them in). The flow series on the grid is thinned to stay within 0.2 % of the peak and
+scaled to keep the routed volume.
 
 ## Where the time goes (Runner 3.80.0, Boann 5.2.0)
 
