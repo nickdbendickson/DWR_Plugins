@@ -378,9 +378,81 @@ def unit_problem(crs):
     return ""
 
 
-def stop_message(problem, source=None):
+def height_unit(crs):
+    """(name, metres per unit) of the heights as a Crs gives them, from its vertical part or an
+    ArcInfo .prj's Zunits, or None when it gives none Boann reads (no vertical part, Zunits NO,
+    an EPSG code alone). Boann 13.4.0."""
+    w = crs.wkt if crs else None
+    if not w:
+        return None
+    if is_arcinfo(w):
+        z = _ARC_ZUNITS_RE.search(w)
+        f = _arc_factor(z.group(1)) if z else None
+        return (z.group(1), f) if f is not None else None
+    return wkt_vertical_unit(w)
+
+
+def _key_source(crs, source):
+    """What to name with gdalwarp -s_srs for a system the deck's crs key gives."""
+    if source and source != "crs key":
+        return source                                   # the file the crs key names
+    return "<the crs key's WKT, saved to a file>"
+
+
+def _deck_notes(problem, route, crs, declared):
+    """What the route does to what the deck declares in feet (`declared`: "z", "xy")."""
+    notes = ""
+    then = " Then set {0}_units metres in the deck ([domain] {0}_units in a TOML case). "
+    if "z" in declared:
+        h = height_unit(crs)
+        once = ("multiply them once by 0.3048 (US survey feet: 0.3048006), keeping floating "
+                "point")
+        if h is not None and abs(h[1] - 1.0) > 1e-4:
+            say = ("The deck also declares z_units feet, and the coordinate system gives the "
+                   "heights in {} too: ".format(h[0] or "a unit that is not the metre"))
+            if route == "general" and vertical_datum(crs.wkt):
+                say += ("the reprojection above, keeping {} in metres, converts them, so do "
+                        "not multiply them as well.".format(vertical_datum(crs.wkt)))
+            elif route == "general":
+                say += ("the reprojection above, with -novshift, does not convert them, so "
+                        "{}, as above.".format(once))
+            else:
+                say += "no reprojection converts them here, so {}, as above.".format(once)
+        elif h is not None:
+            say = ("The deck also declares z_units feet, but the coordinate system gives the "
+                   "heights in metres, and a reprojection leaves heights on a vertical system "
+                   "in metres as they are: the route above does not convert them. If they are "
+                   "in feet, {} (before or after reprojecting), and the coordinate system's "
+                   "vertical part was wrong; if they are in metres, the declaration was."
+                   .format(once))
+        else:                       # no vertical part, Zunits NO, or an EPSG code alone
+            say = ("The deck also declares z_units feet, and the coordinate system gives no "
+                   "unit for the heights, so no reprojection converts them: {}.".format(once))
+        notes += say + then.format("z")
+    if "xy" in declared:
+        if ("measures in " in problem or "does not measure in metres" in problem
+                or "local (site) system in" in problem):
+            notes += ("The deck also declares xy_units feet, and the coordinate system is not "
+                      "in metres either: once the grid is reprojected or rescaled as above, its "
+                      "cells are in metres." + then.format("xy"))
+        else:
+            notes += ("The deck also declares xy_units feet, but the coordinate system's "
+                      "horizontal axes are not in feet. If the grid's cells really are in feet, "
+                      "that coordinate system is wrong: reproject the grid from the system it "
+                      "is really in instead (gdalwarp -s_srs that system, for example "
+                      "EPSG:2265); if they are not, the declaration was wrong."
+                      + then.format("xy"))
+    return notes
+
+
+def stop_message(problem, source=None, crs=None, key=False, declared=()):
     """The whole message of the stop, for the command line. Each route was followed with GDAL
-    3.8 / PROJ 9.4, with and without an NGVD29-to-NAVD88 grid or a geoid model installed."""
+    3.8 / PROJ 9.4, with and without an NGVD29-to-NAVD88 grid or a geoid model installed.
+    Boann 13.4.0: `crs` is the case's outputs.Crs; `key` says it came from the deck's crs key,
+    which `boann run` reads before any .prj beside the DEM (so gdalwarp is told the key's system
+    and the key is changed after); `declared` holds the axes, "z" and "xy", the deck's z_units /
+    xy_units declare in feet, and a note says what the route does to them, so following the
+    stops converts heights in feet once."""
     where = " (from {})".format(source) if source else ""
     head = ("{}{}. Boann computes in metres: the DEM's cell size and heights, depths, the "
             "Manning grid and every length in the case are read as metres, so this grid would "
@@ -390,31 +462,58 @@ def stop_message(problem, source=None):
     multiply = ("multiply heights in feet by 0.3048 (US survey feet: 0.3048006), keeping "
                 "floating point (for example gdal_calc.py --type=Float32)")
     if "local (site) coordinate system" in problem:     # a local system in metres, heights in feet
-        return head + ("A local (site) system cannot be reprojected: no transformation links it "
-                       "to a map projection. Its grid is in metres, so convert only the heights: "
-                       "{}; then give the grid a .prj whose heights are in metres, or none. "
-                       .format(multiply) + tail)
-    if "local (site) system" in problem:
-        return head + ("A local (site) system cannot be reprojected: no transformation links it "
-                       "to a map projection. Rescale the grid instead: multiply xllcorner, "
-                       "yllcorner and cellsize in its header by the metres per unit, and {}; then "
-                       "give it a .prj with the site system in metres, or none. ".format(multiply)
-                       + tail)
-    if "ArcInfo .prj" in problem:
-        return head + ("GDAL reads an ArcInfo .prj only as dem.prj beside dem.asc, and not "
-                       "at all when it is saved with a byte-order mark (save it without one: "
-                       "with the mark, the gdalwarp below only relabels the grid). It takes "
-                       "only FEET, METERS or a number as its Units (change FT or FOOT to FEET) "
-                       "and never reads Zunits. Reproject the DEM to a metre system with gdalwarp "
-                       "-t_srs EPSG:26914 -ot Float32 -tr 10 10 (no -s_srs), and {}; then set "
-                       "Zunits to METERS or remove the .prj's Zunits line. ".format(multiply) + tail)
-    return head + ("Reproject the DEM to a metre system first, naming its .prj with -s_srs: "
-                   "GDAL's ASCII-grid driver reads only dem.prj in WKT1/ESRI form, and neither "
-                   "reads a .prj saved with a byte-order mark (save it without one). Keep the "
-                   ".prj's vertical datum in the target, in metres, and GDAL 3.4 or later "
-                   "converts heights in feet as it reprojects (do not convert them again): for "
-                   "example gdalwarp -s_srs <the .prj> -t_srs EPSG:26914+5703 -ot Float32 -tr 10 "
-                   "10 for NAVD88, or EPSG:26914+7968 for NGVD29. For any other vertical CRS use "
-                   "-t_srs EPSG:26914 -novshift, and with no vertical CRS -t_srs EPSG:26914; then "
-                   "{}. If only the heights are in feet, multiplying them and giving the grid a "
-                   ".prj with a metre vertical CRS is enough. ".format(multiply) + tail)
+        route = "local"
+        body = ("A local (site) system cannot be reprojected: no transformation links it "
+                "to a map projection. Its grid is in metres, so convert only the heights: "
+                "{}; then give the grid a .prj whose heights are in metres, or none. "
+                .format(multiply))
+    elif "local (site) system" in problem:
+        route = "local"
+        body = ("A local (site) system cannot be reprojected: no transformation links it "
+                "to a map projection. Rescale the grid instead: multiply xllcorner, "
+                "yllcorner and cellsize in its header by the metres per unit, and {}; then "
+                "give it a .prj with the site system in metres, or none. ".format(multiply))
+    elif "ArcInfo .prj" in problem:
+        route = "arcinfo"
+        body = ("GDAL reads an ArcInfo .prj only as dem.prj beside dem.asc, and not at all "
+                "when it is saved with a byte-order mark (save it without one: with the mark, "
+                "the gdalwarp below only relabels the grid). It takes only FEET, METERS or a "
+                "number as its Units (change FT or FOOT to FEET) and never reads Zunits. Reproject the DEM to a metre system with gdalwarp "
+                "-t_srs EPSG:26914 -ot Float32 -tr 10 10 (no -s_srs), and {}; then set "
+                "Zunits to METERS or remove the .prj's Zunits line. ".format(multiply))
+    else:
+        route = "general"
+        if key and crs is not None and crs.epsg and not crs.wkt:
+            # a code that stops has no vertical datum to keep (a projected system of the
+            # registry's lists, or a geographic one): a compound target would make GDAL shift
+            # the heights, from the ellipsoid
+            name = None
+            body = ("Reproject the DEM to a metre system first, naming the crs key's system "
+                    "with -s_srs (gdalwarp does not read the deck). This code has no vertical "
+                    "datum to keep, so give the target none, and GDAL leaves the heights as "
+                    "they are: for example gdalwarp -s_srs EPSG:{} -t_srs EPSG:26914 -ot Float32 "
+                    "-tr 10 10; then {}. ".format(crs.epsg, multiply))
+        elif key:
+            name = ("Reproject the DEM to a metre system first, naming the crs key's system "
+                    "with -s_srs (gdalwarp does not read the deck). Keep its vertical datum")
+            src = _key_source(crs, source)
+        else:
+            name = ("Reproject the DEM to a metre system first, naming its .prj with -s_srs: "
+                    "GDAL's ASCII-grid driver reads only dem.prj in WKT1/ESRI form, and neither "
+                    "reads a .prj saved with a byte-order mark (save it without one). Keep the "
+                    ".prj's vertical datum")
+            src = "<the .prj>"
+        if name is not None:
+            body = (name + " in the target, in metres, and GDAL 3.4 or later converts "
+                    "heights in feet as it reprojects (do not convert them again): for example "
+                    "gdalwarp -s_srs {} -t_srs EPSG:26914+5703 -ot Float32 -tr 10 10 for NAVD88, "
+                    "or EPSG:26914+7968 for NGVD29. For any other vertical CRS use -t_srs "
+                    "EPSG:26914 -novshift, and with no vertical CRS -t_srs EPSG:26914; then {}. "
+                    "If only the heights are in feet, multiplying them and giving the grid a "
+                    ".prj with a metre vertical CRS is enough. ".format(src, multiply))
+    if key:
+        body += ("The deck's crs key gives this system ([domain] crs in a TOML case), and "
+                 "`boann run` reads it before any .prj beside the DEM: once the grid is "
+                 "converted, set the key to the system it is then in (for example crs "
+                 "EPSG:26914) or remove it. ")
+    return head + body + _deck_notes(problem, route, crs, declared) + tail

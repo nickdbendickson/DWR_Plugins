@@ -155,6 +155,18 @@ def _norm_unit(v):
     return str(v).strip().lower().replace(" ", "").replace("_", "").replace("-", "")
 
 
+def _feet(norm):
+    return norm is not None and norm not in _METRE_UNITS and (
+        norm in _FOOT_UNITS or "foot" in norm or "feet" in norm)
+
+
+def declared_feet(par):
+    """The axes, of "z" and "xy", whose declaration in the deck (z_units / xy_units) is feet, as
+    resolve_units refuses them; nothing raised or warned. `boann run` adds to a coordinate-system
+    stop what its route does to them (crs_units.stop_message). Boann 13.4.0."""
+    return tuple(a for a in ("z", "xy") if _feet(_norm_unit(par.get(a + "_units"))))
+
+
 def _declare(axis):
     return ("'{0}_units metres' in the .par deck ([domain] {0}_units = \"metres\" in a TOML "
             "case)".format(axis))
@@ -178,18 +190,21 @@ def resolve_units(par):
             return "metres (assumed; unverified)", True
         if norm in _METRE_UNITS:
             return "metres (declared)", False
-        if norm in _FOOT_UNITS or "foot" in norm or "feet" in norm:
+        if _feet(norm):
             # `boann run` checks the case's coordinate system first (crs_units.py), so here its
             # crs key or .prj is not in feet, or there is none
             if axis == "z":
-                fix = ("If the grid's heights are already in metres (converted, or reprojected "
-                       "to a vertical CRS in metres as a coordinate-system stop advised), only "
-                       "change the declaration: set {0}. Otherwise convert them once: multiply "
-                       "them by 0.3048 (US survey feet: 0.3048006), keeping them as floating "
-                       "point (for example gdal_calc.py --type=Float32), then set {0}. A .prj "
-                       "beside the grid must then give the heights in metres, or nothing of "
-                       "them. Convert a breaklinedem and breakline heights (vertex z, crest_z) "
-                       "the same way.".format(_declare(axis)))
+                fix = ("If the grid's heights are in metres, only change the declaration: set "
+                       "{0}. If they are in feet, convert them once: multiply them by 0.3048 "
+                       "(US survey feet: 0.3048006), keeping them as floating point (for "
+                       "example gdal_calc.py --type=Float32), then set {0}; a .prj beside the "
+                       "grid must then give the heights in metres, or nothing of them. `boann "
+                       "run` found the case's coordinate system (its crs key or the .prj beside "
+                       "the DEM) giving the heights in metres, or nothing of them: a reprojection "
+                       "from such a system leaves the heights as they are (only one from a "
+                       "vertical CRS in feet converts them), so do not count one as their "
+                       "conversion. Convert a breaklinedem and breakline heights (vertex z, "
+                       "crest_z) the same way.".format(_declare(axis)))
             else:
                 fix = ("`boann run` found the case's coordinate system (its crs key or the "
                        ".prj beside the DEM) not in feet, or none. If the grid is in metres, "

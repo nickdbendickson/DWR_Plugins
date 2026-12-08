@@ -17,8 +17,15 @@ or in degrees used to run and give a wrong flood whose GeoTIFFs said metres.
   the remedy, before any result file is written, for a crs key and for a .prj beside the DEM;
   a metre system and a case with no crs run as before.
 - boann_run_checks_the_coordinate_system_before_the_declaration (13.4.0): the coordinate system
-  is checked before the deck's z_units / xy_units, so a .prj in feet gets its own route and the
-  heights are converted once."""
+  is checked before the deck's z_units / xy_units, so a .prj in feet gets its own route.
+- boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet (13.4.0): when the deck
+  also declares feet, the stop says whether its route converts the heights (a vertical system in
+  feet kept on NAVD88 / NGVD29) or they are to be multiplied once (a vertical system in metres,
+  none, -novshift, a local or ArcInfo system), and a crs key's system is named for gdalwarp
+  (a code with no vertical datum gets a target with none) and the key changed after.
+- boann_crs_stop_routes_convert_declared_feet_heights_once (13.4.0, GDAL 3.8 or later):
+  following the stops for a deck in feet on EPSG:4269+5703, EPSG:2265+5703 and
+  EPSG:26914+6360 ends with the heights in metres, converted once."""
 import os
 import shutil
 import tempfile
@@ -293,15 +300,195 @@ def boann_run_checks_the_coordinate_system_before_the_declaration():
                 ("both", COMPOUND, ["z_units feet", "xy_units feet"], "the vertical part"),
                 ("undeclared", COMPOUND, [], "the vertical part")):
             m, warned = stop(deck(name, prj, *words))
-            assert says in m and "the deck's" not in m, (name, m)
+            assert says in m and not m.startswith("the deck's"), (name, m)
             assert not any("not declared" in x for x in warned), (name, warned)
-        # the coordinate-system route done: heights in metres under a .prj saying so
+            for axis in ("z", "xy"):
+                note = "The deck also declares {}_units feet".format(axis)
+                assert (note in m) == ("{}_units feet".format(axis) in words), (name, m)
+        # past the coordinate system: it gives the heights in metres, so a reprojection from
+        # it converted nothing, and the message does not count one as the conversion
         m, _w = stop(deck("converted", COMPOUND_M, "z_units feet"))
         assert m.startswith("the deck's z_units 'feet' is feet"), m
-        assert m.index("already in metres") < m.index("0.3048"), m
+        assert m.index("are in metres, only change the declaration") < m.index("0.3048"), m
+        assert "do not count one as their conversion" in m and "already in" not in m, m
         assert "-s_srs" not in m and "26914+5703" not in m, m
         m, _w = stop(deck("metre_prj", UTM_M, "xy_units feet"))
         assert m.startswith("the deck's xy_units 'feet' is feet"), m
         assert "-s_srs EPSG:2265" in m and "<the grid's .prj" not in m, m
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+ND_FT_HEIGHT_M = ('COMPD_CS["NAD83 / North Dakota North (ft) + NAVD88 height",' + ND_FT
+                  + ',VERT_CS["NAVD88 height",VERT_DATUM["North American Vertical Datum 1988",'
+                  '2005],UNIT["metre",1],AXIS["Up",UP]]]')
+
+
+@test
+def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
+    """Boann 13.4.0 review: a deck in feet on a .prj in degrees or feet whose heights are in
+    metres (EPSG:4269+5703, 2265+5703) took the stop's reprojection for the conversion, and ran
+    with heights 3.28 times too high. The stop now says what its route does to the heights."""
+    from nd_breach_runner.core.metalflood import deckio
+    assert deckio.declared_feet({"z_units": "US survey feet", "xy_units": "m"}) == ("z",)
+    assert deckio.declared_feet({"z_units": "metres", "xy_units": "ft"}) == ("xy",)
+    assert deckio.declared_feet({"z_units": "dm"}) == () and deckio.declared_feet({}) == ()
+    one = "multiply them once by 0.3048"
+    for name, crs, declared, says, never in (
+            ("4269+5703", o.Crs(wkt=GEOG_HEIGHT), ("z",), "the route above does not convert", "converts them, so"),
+            ("2265+5703", o.Crs(wkt=ND_FT_HEIGHT_M), ("z",), "the route above does not convert", "converts them, so"),
+            ("navd88 ftUS", o.Crs(wkt=COMPOUND), ("z",), "keeping NAVD88 in metres, converts them, so do not multiply", one),
+            ("ellipsoidal ftUS", o.Crs(wkt=ELLIPS_FTUS), ("z",), "with -novshift, does not convert them", "converts them, so"),
+            ("local, heights ftUS", o.Crs(wkt=LOCAL_M_VFT), ("z",), "no reprojection converts them here", "converts them, so"),
+            ("arcinfo, Zunits NO", o.Crs(wkt=ARC_SP_FT), ("z",), "gives no unit for the heights", "converts them, so"),
+            ("degrees, no heights", o.Crs(wkt=GEOG), ("z",), "gives no unit for the heights", "converts them, so"),
+            ("feet across", o.Crs(wkt=ND_FT), ("xy",), "is not in metres either", "not in feet"),
+            ("degrees across", o.Crs(wkt=GEOG), ("xy",), "horizontal axes are not in feet", "not in metres either")):
+        problem = cu.unit_problem(crs)
+        assert problem, name
+        m = cu.stop_message(problem, "run.dem.prj", crs=crs, declared=declared)
+        assert says in m and never not in m, (name, m)
+        if says != "keeping NAVD88 in metres, converts them, so do not multiply" and declared == ("z",):
+            assert one in m, (name, m)
+        axis = declared[0]
+        assert "Then set {0}_units metres in the deck ([domain] {0}_units".format(axis) in m, m
+        assert m.endswith("correct the crs key or the .prj beside the DEM."), m
+    # a crs key: gdalwarp is told its system (it does not read the deck), and the key changed
+    key = o.Crs(epsg=2265, source="crs key")
+    m = cu.stop_message(cu.unit_problem(key), "crs key", crs=key, key=True, declared=("z",))
+    assert "-s_srs EPSG:2265 -t_srs EPSG:26914 -ot Float32" in m and "26914+5703" not in m, m
+    assert "naming its .prj" not in m and "set the key to the system it is then in" in m, m
+    assert "gives no unit for the heights" in m and one in m, m
+    path = os.path.join("cases", "ft.prj")
+    filed = o.Crs(wkt=ND_FT, source=path)
+    m = cu.stop_message(cu.unit_problem(filed), path, crs=filed, key=True)
+    assert "-s_srs {} -t_srs EPSG:26914+5703".format(path) in m and "set the key" in m, m
+    inline = o.Crs(wkt=ND_FT, source="crs key")
+    m = cu.stop_message(cu.unit_problem(inline), "crs key", crs=inline, key=True)
+    assert "-s_srs <the crs key's WKT, saved to a file>" in m, m
+    # through `boann run`: a crs key in feet, and a .prj in degrees with heights in metres
+    tmp = tempfile.mkdtemp(prefix="boann_crs_units_")
+    try:
+        par = valley_deck(os.path.join(tmp, "key"), sim_s=600.0,
+                          extra=["crs EPSG:2265", "z_units feet", "xy_units feet"])
+        try:
+            cli.run(par, solver="fv", backend="cpu", quiet=True)
+            raise AssertionError("ran")
+        except cli.CliError as e:
+            m = str(e)
+        assert m.startswith("the coordinate system (EPSG:2265)"), m
+        assert "-s_srs EPSG:2265 -t_srs EPSG:26914 -ot" in m and "set the key" in m, m
+        assert "Then set z_units metres" in m and "Then set xy_units metres" in m, m
+        par = valley_deck(os.path.join(tmp, "geog"), sim_s=600.0, extra=["z_units feet"])
+        with open(os.path.join(tmp, "geog", "run.dem.prj"), "w") as f:
+            f.write(GEOG_HEIGHT)
+        try:
+            cli.run(par, solver="fv", backend="cpu", quiet=True)
+            raise AssertionError("ran")
+        except cli.CliError as e:
+            m = str(e)
+        assert "degrees" in m and "the route above does not convert them" in m, m
+        assert "set the key" not in m and "naming its .prj with -s_srs" in m, m
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_crs_stop_routes_convert_declared_feet_heights_once():
+    """Boann 13.4.0 review, with GDAL: a deck declaring feet whose heights are in feet, on a .prj
+    in degrees or feet across with heights in metres (EPSG:4269+5703, 2265+5703), or in metres
+    across with heights in US survey feet (26914+6360). Doing what the stops say (the route's
+    gdalwarp, multiplying when the note says so, then the declaration) ends with the heights in
+    metres: once converted, not twice, not left in feet."""
+    try:
+        from osgeo import gdal, osr
+    except ImportError:
+        raise Skip("needs GDAL")
+    if int(gdal.VersionInfo()) < 3080000:
+        raise Skip("the routes were followed with GDAL 3.8 or later")
+    import numpy as np
+    from nd_breach_runner.core.metalflood import deckio
+    tmp = tempfile.mkdtemp(prefix="boann_crs_units_")
+
+    def opts(**kw):
+        return dict(kw, format="AAIGrid", outputType=gdal.GDT_Float32)
+
+    def read(path):
+        ds = gdal.Open(path)
+        a = ds.GetRasterBand(1).ReadAsArray().astype(float)
+        return a, ds.GetGeoTransform(), ds.RasterXSize, ds.RasterYSize
+
+    def setpar(par, key, value):
+        with open(par) as f:
+            lines = [ln for ln in f.read().splitlines() if not ln.lower().startswith(key + " ")]
+        with open(par, "w") as f:
+            f.write("\n".join(lines + ["{} {}".format(key, value)]) + "\n")
+
+    def stop(par):
+        try:
+            cli.run(par, solver="fv", backend="cpu", quiet=True)
+        except cli.CliError as e:
+            return str(e)
+        raise AssertionError("ran: {}".format(par))
+
+    try:
+        for code, tr in (("EPSG:4269+5703", 0.0002), ("EPSG:2265+5703", 60.0),
+                         ("EPSG:26914+6360", 20.0)):
+            d = os.path.join(tmp, code.replace(":", "").replace("+", "_"))
+            par = valley_deck(d, sim_s=600.0, extra=["z_units feet"], hole=False, pond=False,
+                              nfile=False, gauge=False, free="")
+            dem = os.path.join(d, "run.dem.asc")
+            truth = os.path.join(d, "truth.asc")
+            shutil.copy(dem, truth)
+            # the case as it came: in the .prj's horizontal system, heights in feet
+            src = gdal.Warp("", truth, format="MEM", srcSRS="EPSG:26914",
+                            dstSRS=code.split("+")[0], xRes=tr, yRes=tr, dstNodata=-9999,
+                            outputType=gdal.GDT_Float32)
+            b = src.GetRasterBand(1)
+            a = b.ReadAsArray()
+            ft = 0.3048006096012192 if code.endswith("6360") else 0.3048
+            b.WriteArray(np.where(a == -9999, a, a / ft).astype(np.float32))
+            gdal.Translate(dem, src, **opts())
+            src = None
+            s = osr.SpatialReference()
+            s.SetFromUserInput(code)
+            with open(os.path.join(d, "run.dem.prj"), "w") as f:
+                f.write(s.ExportToWkt(["FORMAT=WKT1_ESRI"]))
+            first = stop(par)
+            assert "The deck also declares z_units feet" in first, (code, first)
+            # the route's gdalwarp, keeping NAVD88 in metres
+            out = os.path.join(d, "w.asc")
+            gdal.Warp(out, dem, srcSRS=os.path.join(d, "run.dem.prj"),
+                      dstSRS="EPSG:26914+5703", xRes=10, yRes=10, dstNodata=-9999, **opts())
+            shutil.copy(out, dem)
+            shutil.copy(os.path.join(d, "w.prj"), os.path.join(d, "run.dem.prj"))
+            if "multiply them once" in first:
+                ds = gdal.Open(dem)
+                a = ds.GetRasterBand(1).ReadAsArray()
+                mem = gdal.Translate("", ds, format="MEM")
+                ds = None
+                mem.GetRasterBand(1).WriteArray(np.where(a == -9999, a, a * 0.3048))
+                gdal.Translate(dem, mem, **opts())
+                mem = None
+                shutil.copy(os.path.join(d, "w.prj"), os.path.join(d, "run.dem.prj"))
+            second = stop(par)
+            assert second.startswith("the deck's z_units 'feet' is feet"), (code, second)
+            setpar(par, "z_units", "metres")
+            c = o.case_crs(deckio.read_par(par), d)
+            assert cu.unit_problem(c) == "", (code, c.wkt)
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")         # xy_units is not declared
+                assert deckio.resolve_units(deckio.read_par(par))[0] == "metres (declared)"
+            # the heights against the truth, on the final grid
+            a, gt, nx, ny = read(dem)
+            t = gdal.Warp("", truth, format="MEM", srcSRS="EPSG:26914", dstSRS="EPSG:26914",
+                          outputBounds=(gt[0], gt[3] + ny * gt[5], gt[0] + nx * gt[1], gt[3]),
+                          width=nx, height=ny, resampleAlg="bilinear",
+                          dstNodata=-9999).ReadAsArray().astype(float)
+            ok = (a != -9999) & (t != -9999) & (t > 0)
+            assert ok.sum() > 100, (code, ok.sum())
+            ratio = float(np.median(a[ok] / t[ok]))
+            assert abs(ratio - 1.0) < 0.002, (code, ratio, first)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

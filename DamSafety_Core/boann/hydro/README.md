@@ -139,8 +139,16 @@ are in. `metres` runs. A feet unit (`feet`, `ft`, `US survey feet` and the like)
 before the solver starts, with how to convert; any other unit stops too. Left unset, the run warns
 and assumes metres. The run's stats record the basis (`metres (declared)` or `metres (assumed;
 unverified)`). The coordinate-system check above runs first, so a case whose coordinate system
-is in feet gets the route for that system and its heights are converted once; the declaration's
-message then says to change only the declaration when the grid is already in metres. A deck that
+is in feet or degrees gets the route for that system. When the deck declares feet too, that stop
+says what its route does to the heights, so they are converted once: a reprojection that keeps a
+NAVD88 or NGVD29 vertical system in feet, in metres, converts them; one from a vertical system in
+metres (EPSG:4269+5703, 2265+5703), from none or with `-novshift`, and a local or ArcInfo system,
+convert nothing, and they are multiplied by 0.3048 once. A system from the `crs` key is named for
+`gdalwarp -s_srs` (gdalwarp does not read the deck; a bare EPSG code, which has no vertical datum,
+gets a target with none), and the key is changed after, as `boann run` reads it before any
+`.prj`. Past that check, the declaration's message says to change only the declaration when the
+heights or the grid are in metres, and to convert them once otherwise; it never counts a
+reprojection from a vertical system in metres as their conversion. A deck that
 says its heights are in feet is stopped even when its coordinate system says nothing of heights,
 or there is none, which the check above cannot see. The declaration covers breaklines too
 (below).
