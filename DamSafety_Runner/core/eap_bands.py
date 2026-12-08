@@ -106,7 +106,7 @@ def arrival_basis(st):
         return {"scheme": s, "confirmed": True,
                 "note": "the study ran {}, a shock-capturing scheme".format(s)}
     if lfmod.is_gpu_fvq(exe):
-        # 3.139.0: FV1 on a quadtree: fine cells only where the ground needs them, so its arrival
+        # 3.144.0: FV1 on a quadtree: fine cells only where the ground needs them, so its arrival
         # stands for FV1's only once the Soukup quadtree gate (G6) has passed
         return {"scheme": "Boann FV1 on a quadtree", "confirmed": False,
                 "note": "Boann FV1 on a quadtree runs coarser cells away from the channels and "

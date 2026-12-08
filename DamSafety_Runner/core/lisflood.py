@@ -576,7 +576,7 @@ GPU_SUBLI_OLD_EXE = os.path.join(BOANN_DIR, "engine_subli.py")
 GPU_SUBLI_WORDS = ("gpu-nit", "nit", "metal-nit", "gpu-subli", "metal-subli", "subli", "subgrid-li",
                    "sub-grid li", "gpu subli", "subgrid local inertial", "sub-grid local inertial")
 
-# 3.139.0: Boann on a block quadtree (Boann quadtree design phase Q6): fine cells where the ground
+# 3.144.0: Boann on a block quadtree (Boann quadtree design phase Q6): fine cells where the ground
 # or the deck needs them (relief, gauges, inflow points, breaklines), cells of 2, 4 or 8 DEM cells
 # a side elsewhere, results written at the DEM cell. FV1 on the quadtree is the shock-capturing
 # family; ACC on the quadtree is for subcritical floodplain flow (on steep fast fronts its peaks
@@ -728,12 +728,12 @@ def is_gpu_subli(exe):
 
 
 def is_gpu_fvq(exe):
-    """3.139.0: Boann FV1 on a block quadtree"""
+    """3.144.0: Boann FV1 on a block quadtree"""
     return bool(exe) and os.path.abspath(str(exe)) == GPU_FVQ_EXE
 
 
 def is_gpu_accq(exe):
-    """3.139.0: Boann ACC on a block quadtree"""
+    """3.144.0: Boann ACC on a block quadtree"""
     return bool(exe) and os.path.abspath(str(exe)) == GPU_ACCQ_EXE
 
 
@@ -1538,7 +1538,7 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
     lines = []
     exe = st.exe
     if is_gpu_fvq(exe):
-        # 3.139.0: the quadtree engines are imported direct, as sub-grid FV is (below)
+        # 3.144.0: the quadtree engines are imported direct, as sub-grid FV is (below)
         from .metalflood import engine_fvq as _fvq
         runner, name, version = _fvq.run_par, _fvq.NAME, _fvq.VERSION
         tag = "Boann (shock-capturing, quadtree)"

@@ -91,7 +91,7 @@ FLOOD_ENGINES_TEXT = [
     "Recommended (auto): picks for this computer",
     # 3.79.0, appended (indices 0-7 unchanged)
     "Advanced: Boann, sub-grid local inertial (coarse cells that keep the DEM's detail; new)",
-    # 3.139.0, appended (indices 0-8 unchanged): Boann on a block quadtree
+    # 3.144.0, appended (indices 0-8 unchanged): Boann on a block quadtree
     "Advanced: Boann, shock-capturing on a quadtree (fine cells where the ground needs them; new)",
     "Advanced: Boann, fast on a quadtree (ACC; floodplains, not steep fast fronts; new)"]
 DEFAULT_MAX_EXTENT_MI = 20.0     # the run tools' and Setup's default largest domain side
