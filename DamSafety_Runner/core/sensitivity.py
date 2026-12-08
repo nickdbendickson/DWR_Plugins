@@ -177,8 +177,8 @@ def default_cases(base_method, width=(0.7, 1.4), time=(0.5, 2.0), manning=(0.75,
     for f in manning:
         cs.append(Case("Manning x{:g}".format(f), GROUP_N, n_factor=f))
     # 3.143.0 HEC TD-39 Table 2: the breach weir coefficient's range for earthen dams (routed
-    # methods only: TR-60 has no weir)
-    if base_method in brmod.ROUTED_METHODS:
+    # methods only: TR-60 has no weir), with the other breach-method cases
+    if methods and base_method in brmod.ROUTED_METHODS:
         for w in weirs or ():
             cs.append(Case("Breach weir C {:g}".format(w), GROUP_WEIR, weir_c=w))
     if methods:

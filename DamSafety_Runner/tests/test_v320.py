@@ -133,8 +133,13 @@ def stoprule_defaults_are_nd_dam_hazards_termination_defaults():
         # 3.49.0: the sub-grid FV coarsening factor stays out of the key until it is set
         "user_subgrid_r",
         # 3.79.0: the sub-grid local-inertial flux weighting stays out of the key while it is off
-        "user_subgrid_upwind") and not k.startswith("class_stop")
+        "user_subgrid_upwind",
+        # 3.143.0: the near-dam roughness stays out of the key while it is off
+        "near_dam_n_factor", "near_dam_n_full_ft", "near_dam_n_end_ft") and not k.startswith("class_stop")
         and k not in workflow._REFINE_KEYS}          # refine_lines (ANUGA, 3.0) stays
+    # 3.143.0: the breach weir and VTG cohesive overrides stay out while unset
+    old["overrides"] = {k: v for k, v in old["overrides"].items()
+                        if k not in ("weir_c", "vtg_cohesive")}
     assert workflow.key_settings(st) == old
     assert "refine_near" in workflow.key_settings(workflow.RunSettings(refine_near=True))
     assert "lisflood_solver" in workflow.key_settings(workflow.RunSettings(lisflood_solver="fv1"))

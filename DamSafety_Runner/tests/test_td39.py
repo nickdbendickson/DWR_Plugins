@@ -163,8 +163,10 @@ def td39_dry_structure_test():
 
 @test
 def td39_sensitivity_adds_breach_weir_cases():
-    cs = sens.default_cases(br.METHOD_PIPING, methods=False)
+    cs = sens.default_cases(br.METHOD_PIPING)
     w = [c for c in cs if c.group == sens.GROUP_WEIR]
     assert [c.weir_c for c in w] == [2.6, 3.2]
-    assert not [c for c in sens.default_cases(br.METHOD_TR60, methods=False)
+    assert not [c for c in sens.default_cases(br.METHOD_TR60) if c.group == sens.GROUP_WEIR]
+    # with the method cases off (the tool's SENS_METHODS) there are none
+    assert not [c for c in sens.default_cases(br.METHOD_PIPING, methods=False)
                 if c.group == sens.GROUP_WEIR]

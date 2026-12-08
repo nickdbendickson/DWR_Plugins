@@ -753,6 +753,16 @@ def key_settings(st):
         for k in _REFINE_KEYS:
             d.pop(k, None)
     d.pop("lisflood_solver_error", None)
+    # 3.143.0: the breach weir coefficient and the VTG cohesive switch are in the key only when
+    # set (an earlier checkpoint still resumes)
+    ov = d.get("overrides")
+    if isinstance(ov, dict):
+        ov = dict(ov)
+        if ov.get("weir_c") in (None, ""):
+            ov.pop("weir_c", None)
+        if not ov.get("vtg_cohesive"):
+            ov.pop("vtg_cohesive", None)
+        d["overrides"] = ov
     # 3.143.0: the near-dam roughness is in the key only when it is on
     if float(getattr(st, "near_dam_n_factor", 1.0) or 1.0) == 1.0:
         for k in ("near_dam_n_factor", "near_dam_n_full_ft", "near_dam_n_end_ft"):
