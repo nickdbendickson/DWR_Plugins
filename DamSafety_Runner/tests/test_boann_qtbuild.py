@@ -197,16 +197,17 @@ def boann_qtbuild_toml_mesh_table():
         if name != "fvq" or kw.get("qt_coarsest") != "20.0" or "qt_channels" in kw \
                 or not kw.get("qt_blockmap", "").endswith("blocks"):
             raise AssertionError("{} {}".format(name, kw))
-        for mesh, solver, word in (([], "acc", None),
-                                   (['kind = "quadtree"'], "acc", "FV1"),
-                                   (['tol = 0.2'], None, "quadtree"),
-                                   (['kind = "octree"'], None, "kind")):
+        for mesh, solver, word, want in (([], "acc", None, "acc"),
+                                         (['kind = "quadtree"'], "acc", None, "accq"),
+                                         (['kind = "quadtree"'], "nit", "FV1 or the ACC", None),
+                                         (['tol = 0.2'], None, "quadtree", None),
+                                         (['kind = "octree"'], None, "kind", None)):
             p = _toml_case(d, mesh, solver)
             try:
                 lines, name, _b, _n = tomldeck.read_case(p)
                 if word is not None:
                     raise AssertionError("accepted {}".format(mesh))
-                if name != "acc":
+                if name != want:
                     raise AssertionError(name)
             except tomldeck.TomlError as e:
                 if word is None or word not in str(e):

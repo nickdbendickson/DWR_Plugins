@@ -64,7 +64,8 @@ writes that .par so it can be read or kept.
     dtheta = 0.3                 # ga_dtheta (or dtheta_file -> ga_dthetafile)
     f0 = 0.0                     # ga_f0, mm infiltrated at the start
     [mesh]                       # Boann 12.2.0: the quadtree (qtbuild.py); kind = "uniform" is the default
-    kind = "quadtree"            # runs FV1 on the quadtree (solver fvq; name "fv" or none)
+    kind = "quadtree"            # runs FV1 on the quadtree (solver fvq; name "fv" or none), or
+                                 # ACC with name "acc" (solver accq, Boann 12.3.0)
     finest = 2.0                 # m: must be the DEM's cell (qt_finest, checked)
     coarsest = 16.0              # m (qt_coarsest; default 8x finest)
     tol = 0.10                   # m: relief rule (qt_tol)
@@ -373,11 +374,15 @@ def read_case(path):
         if v is not None and not isinstance(v, str):
             raise TomlError("[solver] {} must be a string".format(what))
     if kind == "quadtree":
-        # the quadtree runs FV1 (ACC is a later phase); a named FV1 becomes its quadtree form
-        if name not in (None, "fv", "fv1", "shock", "gpu-fv", "fvq", "quadtree", "fv1q"):
-            raise TomlError("[mesh] kind = \"quadtree\" runs the FV1 solver; [solver] name is "
-                            "{!r}".format(name))
-        name = "fvq"
+        # the quadtree runs FV1 (the default) or ACC (Boann 12.3.0); a named solver becomes its
+        # quadtree form
+        if name in (None, "fv", "fv1", "shock", "gpu-fv", "fvq", "quadtree", "fv1q"):
+            name = "fvq"
+        elif name in ("acc", "acc9", "gpu", "metal", "gpu-acc9", "accq", "acc-quadtree"):
+            name = "accq"
+        else:
+            raise TomlError("[mesh] kind = \"quadtree\" runs the FV1 or the ACC solver; "
+                            "[solver] name is {!r}".format(name))
     return lines, name, backend, notes
 
 

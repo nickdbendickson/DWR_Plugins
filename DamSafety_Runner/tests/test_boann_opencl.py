@@ -29,7 +29,7 @@ from DamSafety_Core.boann.hydro import opencl_backend as ob
 # every engine's kernel file translates to OpenCL C (kernels_subfv.metal's one reference out-param
 # became a pointer, valid in Metal and OpenCL alike, so sub-grid FV translates now too)
 TRANSLATED = ("kernels_fv.metal", "kernels_fv2.metal", "kernels_dg2.metal",
-              "kernels_subfv.metal", "kernels_fvq.metal")
+              "kernels_subfv.metal", "kernels_fvq.metal", "kernels_accq.metal")
 TOL = (("max", 0.01), ("maxVc", 0.1), ("inittm", 0.01))
 
 
@@ -143,6 +143,16 @@ def boann_opencl_fvq_matches_cpu_build():
     _need_opencl()
     from nd_breach_runner.tests import test_boann_fvq as tq
     print("  fvq OpenCL vs CPU: {}".format(tq.fvq_gpu_vs_cpu("opencl")))
+
+
+@test
+def boann_opencl_accq_matches_cpu_build():
+    """The quadtree ACC (test_boann_accq.accq_gpu_vs_cpu) on OpenCL within the uniform ACC's GPU
+    tolerances of the float64 CPU build."""
+    _need_opencl_device()
+    from nd_breach_runner.tests import test_boann_accq as ta
+    ta._need_cpu_build()
+    print("  accq OpenCL vs CPU: {}".format(ta.accq_gpu_vs_cpu("opencl")))
 
 
 @test
@@ -364,6 +374,7 @@ if __name__ == "__main__":
     for fn in (boann_opencl_translates_every_kernel_file,
                boann_opencl_solvers_match_cpu_build,
                boann_opencl_fvq_matches_cpu_build,
+               boann_opencl_accq_matches_cpu_build,
                boann_opencl_subfv_matches_cpu_build,
                boann_opencl_repeats_bit_for_bit,
                boann_opencl_tile_skip_is_inert,
