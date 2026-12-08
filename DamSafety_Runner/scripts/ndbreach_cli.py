@@ -42,7 +42,8 @@ relative to the file. Keys that start with an underscore are ignored, null means
              start_pool (top|normal|stated) + start_wse_ft for a sunny day that does not start
              at the top of dam; aux_crest_ft, aux_length_ft, aux_c: auxiliary spillway weir
   layers     GeoJSON files: receptor_points/roads/rail, structures (culverts, bridges, notches),
-             channels, ponds, refine_lines, gauges, and their options; vector_crs
+             channels, ponds, refine_lines, gauges, breaklines (Boann), and their options;
+             vector_crs
   manning    n, raster, nlcd, nlcd_n
   model      tier, cell_size_m, threads, lisflood_exe, anuga_python and the other run settings
   output     folder, keep_model_files, products, resume
@@ -265,6 +266,11 @@ MODEL_KEYS = {
     # hour, mm/h or a .rain file, and Boann's losses as a table (method, cn, texture, saturation,
     # runon, recovery_hours, frozen, frozen_cap_mm, frozen_until_hr, snowmelt, swe_mm, words)
     "storm_rain": ("storm_rain", ("path",)),
+    # 3.152.0: Boann breaklines (layers.breaklines): the crest raster (a finer terrain such as
+    # 1 m lidar; null = the run's DEM), its elevation unit, and the transect width (m, default 8)
+    "breakline_dem": ("breakline_dem", ("path",)),
+    "breakline_dem_z": ("breakline_dem_z", ("enum", gdal_io.Z_CHOICES)),
+    "breakline_width_m": ("breakline_width_m", ("num", 0.0, 100.0)),
     "storm_losses": ("storm_losses", ("dict",)),
     "steep_fv1_cell_m": ("steep_fv1_cell_m", ("num", 0.5, None)),
     # 3.26.0: LISFLOOD-FP sub-grid river channels (core/sgc.py; ACC only, off by default)
@@ -309,7 +315,7 @@ SECTIONS = {
                "channel_width_ft": ("num", 1.0, None), "channel_depth_ft": ("num", 0.0, None),
                "ponds": ("path",), "pond_depth_ft": ("num", 0.1, None),
                "refine_lines": ("path",), "gauges": ("path",), "gauge_name_field": ("str",),
-               "vector_crs": ("str",), "dam_lines": ("path",)},
+               "vector_crs": ("str",), "dam_lines": ("path",), "breaklines": ("path",)},
     "manning": {"n": ("num", 0.005, 1.0), "raster": ("path",), "nlcd": ("path",),
                 "nlcd_n": ("any",),
                 # 3.148.0 (HEC TD-39): rougher ground just below the dam (1 = off)
@@ -545,13 +551,15 @@ TEMPLATE = {
         "_help": "GeoJSON files (points, lines or polygons) in the DEM's CRS, or with a crs "
                  "member / vector_crs 'EPSG:xxxx' (needs GDAL). structure_fields maps S_KIND, "
                  "S_WIDTH, S_HEIGHT, S_BARRELS, S_SHAPE, S_INV_UP, S_INV_DN, S_NAME to "
-                 "property names; structure_defaults: kind, width_ft, height_ft.",
+                 "property names; structure_defaults: kind, width_ft, height_ft. breaklines: "
+                 "road / rail / levee lines whose crest Boann holds on the cell edges (crest "
+                 "from model.breakline_dem).",
         "receptor_points": None, "receptor_roads": None, "receptor_rail": None,
         "lookahead_mi": 5.0, "structures": None, "structure_fields": {},
         "structure_defaults": {"kind": "culvert", "width_ft": 4.0, "height_ft": 4.0},
         "channels": None, "channel_width_ft": 15.0, "channel_depth_ft": 1.0, "ponds": None,
         "pond_depth_ft": 5.0, "refine_lines": None, "gauges": None, "gauge_name_field": None,
-        "vector_crs": None, "dam_lines": None},
+        "vector_crs": None, "dam_lines": None, "breaklines": None},
     "manning": {
         "_help": "n where there is no raster; raster of n values, or an NLCD class raster "
                  "(nlcd, with nlcd_n overrides like {\"82\": 0.05}). near_dam_factor (1 = "
@@ -585,7 +593,11 @@ TEMPLATE = {
                  "initial_length_mi: first domain downstream length (mi); the dialog starts at "
                  "4, and so does a config that leaves this out. sim_max_hr: longest simulated "
                  "time (hr) while the flood is still spreading; the dialog starts at 96, and so "
-                 "does a config that leaves this out. 0 or null keeps the built-in 336 h cap.",
+                 "does a config that leaves this out. 0 or null keeps the built-in 336 h cap. "
+                 "breakline_dem / breakline_dem_z / breakline_width_m: the crest raster of "
+                 "layers.breaklines (null = the DEM; a 1 m lidar raster is better), its "
+                 "elevation unit, and the transect across each line (m, default 8); Boann ACC, "
+                 "FV1 and quadtree engines only.",
         "tier": "lisflood", "cell_size_m": workflow.DEFAULT_CELL_M, "arrival_depth_ft": 0.1,
         "edge_tolerance_ft": 1.0, "outflow_extend_pct": workflow.OUTFLOW_WARN_PCT,
         "initial_length_mi": 4.0, "half_width_mi": 1.0,
@@ -599,6 +611,7 @@ TEMPLATE = {
         "anuga_near_field_mi": 1.0, "anuga_buffer_m": 500.0,
         "arrival_contours_hr": [0.25, 0.5, 1.0, 2.0, 4.0, 8.0],
         "crest_burn": True, "crest_burn_dem": None, "grid_refine": True,
+        "breakline_dem": None, "breakline_dem_z": "auto", "breakline_width_m": None,
         "grid_check_cell_m": workflow.GRID_CHECK_CELL_M, "dam_point_check": workflow.dpc.DEFAULT_MODE,
         "max_wall_s": 0.0, "max_total_wall_s": 0.0, "lisflood_rate": None},
     "output": {
@@ -1255,6 +1268,8 @@ def build_settings(cfg, opts, need_models=True):
                 v = [float(x) for x in v]
             if key == "crest_burn_dem":
                 v = v or ""
+            if key == "breakline_dem":                     # 3.152.0: relative to the file
+                v = cfg.path_of(v) if v and not str(v).startswith("/vsi") else (v or None)
             if key == "lisflood_rate" and not v:           # audit P2: 0 / null = unknown
                 v = None
             if key == "lisflood_solver":                   # 3.16.0
@@ -1518,6 +1533,19 @@ def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
         kept = near(feats, "line")
         dropped("refine_lines", feats, kept)
         st.refine_lines = [p for parts, _pr in kept for p in parts if len(p) >= 2]
+    # 3.152.0: Boann breaklines (road / rail / levee lines; crests from model.breakline_dem)
+    feats = layer("breaklines")
+    st.boann_breaklines = []
+    if feats is not None:
+        kept = near(feats, "line")
+        dropped("breaklines", feats, kept)
+        for parts, pr in kept:
+            nm = str((pr or {}).get("name") or (pr or {}).get("NAME") or "")
+            for p in parts:
+                if len(p) >= 2:
+                    st.boann_breaklines.append(
+                        (nm or "line {}".format(len(st.boann_breaklines) + 1),
+                         np.asarray(p, dtype=float)))
     feats = layer("gauges")
     st.gauges = []
     if feats is not None:

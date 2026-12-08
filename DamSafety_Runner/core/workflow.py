@@ -50,6 +50,7 @@ from . import flood as floodmod
 from . import impacts as impmod
 from . import structures as structmod
 from . import storm_grid as stormmod         # 3.147.0
+from . import boann_breaklines as blmod      # 3.152.0
 from . import terrain
 from . import grid_default as griddef
 from . import crestburn
@@ -355,6 +356,15 @@ class RunSettings:
         # control, Boann 10.6.0) instead of open cuts; NDBREACH_BOANN_CULVERT_LINKS=0 cuts them
         # as before. Bridges and notches are cut either way; other engines are unaffected.
         self.boann_culvert_links = structmod.boann_links_setting(True)
+        # 3.152.0: opt-in culvert links for Boann FV1 / FV1 on the quadtree too
+        self.boann_culvert_links_fv = structmod.boann_links_fv_setting()
+        # 3.152.0: road / rail / levee breaklines for Boann ([(name, (n, 2) xy)] in the model CRS;
+        # core/boann_breaklines.py): each line's crest from breakline_dem (a finer terrain, e.g.
+        # 1 m lidar; None = the terrain source) across breakline_width_m; empty = none, as before
+        self.boann_breaklines = []
+        self.breakline_dem = None
+        self.breakline_dem_z = "auto"
+        self.breakline_width_m = None
         self.invert_tol_m = 3.0 * 0.3048  # 3.5: inventory inverts within this of the LiDAR bed are used
         self.edits = None                # conditioning.Edits (channels, ponds, notches)
         self.refine_lines = []           # polylines used as ANUGA mesh edges
@@ -615,6 +625,17 @@ class RunSettings:
                 continue                 # off: the report stays as before (the raster is optional)
             elif k == "boann_culvert_links" and v:
                 continue                 # 3.133.0 default: engine_key / boann_culvert_links say it
+            elif k == "boann_culvert_links_fv" and not v:
+                continue                 # 3.152.0: off (the default) - as before
+            elif k == "boann_breaklines":
+                if not v:
+                    continue             # 3.152.0: none - the report and key stay as before
+                d[k] = {"lines": len(v), "xy_sum": round(float(sum(
+                    float(np.sum(np.asarray(xy, float))) for _n, xy in v)), 0)}
+            elif k in ("breakline_dem", "breakline_width_m") and not v:
+                continue                 # 3.152.0: not set
+            elif k == "breakline_dem_z" and v in ("auto", None, ""):
+                continue                 # 3.152.0: the default
             elif k == "breach_in_terrain" and not v:
                 continue                 # off: the report stays as before (the flood is unchanged)
             elif k == "hecras_mesh_seeds" and v in ("grid", None, ""):
@@ -855,7 +876,8 @@ def boann_links_on(st):
     Boann ACC engine (3.145.0: or ACC on a quadtree), boann_culvert_links on, and at least one
     culvert among the structures."""
     return (bool(getattr(st, "boann_culvert_links", True))
-            and lfmod.takes_culvert_links(getattr(st, "lisflood_exe", None))
+            and lfmod.takes_culvert_links(getattr(st, "lisflood_exe", None),
+                                          fv=getattr(st, "boann_culvert_links_fv", False))
             and getattr(st, "lisflood_solver", lfmod.SOLVER_ACC) == lfmod.SOLVER_ACC
             and any(s.kind == structmod.KIND_CULVERT for s in (getattr(st, "structures", None)
                                                                 or [])))
@@ -2971,6 +2993,48 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             "invert_source": {sp["name"]: sp["invert_source"] for sp in specs}}
         return g, specs
 
+    _bl_cache = {}
+
+    def breaklines_for(dem):
+        """3.152.0: the Boann breaklines of this run ([(name, (m, 3) x y crest_m)] in the model
+        CRS), crest taken once from st.breakline_dem (else the terrain source); None without
+        lines or on an engine that does not take them (said once in the warnings)."""
+        lines = getattr(st, "boann_breaklines", None) or []
+        if not lines:
+            return None
+        if "lines" in _bl_cache:
+            return _bl_cache["lines"]
+        _bl_cache["lines"] = None
+        if not blmod.takes(st.lisflood_exe):
+            n = ("Breaklines given ({} line(s)) but the flood engine is not Boann ACC, FV1 or a "
+                 "Boann quadtree engine: it ran without them.".format(len(lines)))
+            warnings.append(n)
+            log(n)
+            return None
+        path = getattr(st, "breakline_dem", None)
+        try:
+            from . import gdal_io
+            if path:
+                zf, _how = gdal_io.z_to_m_factor(path, getattr(st, "breakline_dem_z",
+                                                               gdal_io.Z_AUTO))
+            else:
+                base = getattr(terrain_src, "base", terrain_src)
+                path = getattr(terrain_src, "dem_path", None) or getattr(base, "dem_path", None)
+                zf = getattr(terrain_src, "z_to_m", None) or getattr(base, "z_to_m", 1.0)
+                if not path:
+                    raise ValueError("the terrain source has no raster to take crests from; "
+                                     "give breakline_dem")
+            src = blmod.CrestSource(path, getattr(dem, "crs_wkt", None), zf)
+            out = blmod.build(lines, src, getattr(st, "breakline_width_m", None)
+                              or blmod.WIDTH_DEFAULT_M, log=log)
+        except (ValueError, RuntimeError, ImportError) as e:
+            raise lfmod.ModelError("Boann breaklines: {}".format(e))
+        _bl_cache["lines"] = out or None
+        report["boann_breaklines"] = dict(blmod.key(out) or {}, crest_raster=str(path),
+                                          width_m=float(getattr(st, "breakline_width_m", None)
+                                                        or blmod.WIDTH_DEFAULT_M))
+        return _bl_cache["lines"]
+
     # --- 3.10.90: inventory bridges checked against the road they carry (DWR-3034) -----
     # moved to the road's opening only on evidence (core/bridge_snap); every move is a warning
     if st.structures and any(s.kind == structmod.KIND_BRIDGE for s in st.structures):
@@ -3826,6 +3890,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 terrain_breach=tb_spec,
                 culverts=cv_links,
                 storm=stormmod.settings_storm(st),
+                breaklines=breaklines_for(dem),
                 **stable_kw())
         lst = settings()
         wd = os.path.join(model_dir, "lisflood" + tag)
@@ -4030,6 +4095,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                      terrain_breach=tb_spec,
                                      culverts=cv_links,
                                      storm=stormmod.settings_storm(st),
+                                     breaklines=breaklines_for(dem),
                                      **stable_kw())
         wd = os.path.join(model_dir, "lisflood" + tag)
         env = lfmod.read_results(wd, dem, lst, hyd)
@@ -6723,13 +6789,21 @@ def render_report(r):
     if r.get("boann_culvert_links"):                  # 3.133.0
         bl = r["boann_culvert_links"]
         lines += ["## Culverts as Boann culvert links", "",
-                  "Boann's ACC engine modelled these culverts as culvert links (HDS-5 inlet and "
+                  "Boann modelled these culverts as culvert links (HDS-5 inlet and "
                   "outlet control between the two ends) and left the embankment uncut there: "
                   "{}.".format(", ".join(bl.get("links") or []) or "none")]
         if bl.get("cut_instead"):
             lines += ["", "Cut into the DEM instead (no link could be placed): {}.".format(
                 ", ".join(bl["cut_instead"]))]
         lines += [""]
+    if r.get("boann_breaklines"):                     # 3.152.0
+        bk = r["boann_breaklines"]
+        lines += ["## Breaklines (Boann)", "",
+                  "{} line(s), {} crest points: each line's crest is the highest ground across a "
+                  "{:g} m transect on {}; Boann holds the water at that crest on the cell edges "
+                  "the line runs along.".format(bk.get("lines"), bk.get("points"),
+                                                bk.get("width_m", 8.0), bk.get("crest_raster")),
+                  ""]
     if r.get("culvert_matches"):
         lines += ["## Culvert matches", "",
                   "Road-crossing guesses sized from an inventory record within the match "
