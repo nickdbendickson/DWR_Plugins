@@ -297,7 +297,7 @@ def boann_accq_level_jump_stays_between_fine_and_coarse():
 
 @test
 def boann_accq_dry_tile_skip_changes_no_bit():
-    """Boann 13.6.0: the quadtree ACC's dry-tile skip (on by default) writes the same bits as the
+    """Boann 13.7.0: the quadtree ACC's dry-tile skip (on by default) writes the same bits as the
     skip off on the same batches (the kernels' skip switched off): peak depth, speed, arrival,
     snapshots, mass and gauge rows, steps; on a valley with coarse cells, a wet front crossing dry
     tiles, an inflow point far from the start water and a water-level edge (tiles that always
@@ -361,8 +361,8 @@ def boann_accq_dry_tile_skip_changes_no_bit():
 @test
 def boann_accq_refuses_what_it_does_not_run_yet():
     """Run-on infiltration is refused with a message, never run without it (culverts and bridges
-    run since Boann 12.4.0: test_boann_qt_structures.py; an in-terrain breach since Boann 13.5.0:
-    test_boann_qt_breach.py; the other losses since 13.7.0: test_boann_qt_losses.py)."""
+    run since Boann 12.4.0: test_boann_qt_structures.py; an in-terrain breach since Boann 13.6.0:
+    test_boann_qt_breach.py; the other losses since 13.8.0: test_boann_qt_losses.py)."""
     for word in ("runon",):
         deck = types.SimpleNamespace(culverts=[], bridges=[], breach=None,
                                      losses=types.SimpleNamespace(runon=True))

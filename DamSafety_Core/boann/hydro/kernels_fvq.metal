@@ -63,13 +63,13 @@ struct Params {
     uint n_series;
     uint clip_end;
     uint rain;            // 1: series n_series is a rainfall rate (m/s); 2: and rainfall losses
-                          // (losses.py; Boann 13.6.0): n2[nc + i] is leaf i's share of the rain
+                          // (losses.py; Boann 13.7.0): n2[nc + i] is leaf i's share of the rain
     uint n_culv;          // culverts (Boann 12.4.0; 0: none), see mf_culverts
-    uint skip;            // 1: dry-tile skip (Boann 13.6.0): only faces and cells of tiles with
+    uint skip;            // 1: dry-tile skip (Boann 13.7.0): only faces and cells of tiles with
                           // tsk[tile] != 0 run; k_cont marks tsk[nt + tile] where a cell holds
                           // water; tsk[2 nt + cell] is the cell's tile
     uint nt;              // tiles (the quadtree's 16 x 16-fine-cell blocks)
-    uint n_bface;         // bridge faces (Boann 13.8.0; 0: none), see mf_bface; keys on the
+    uint n_bface;         // bridge faces (Boann 13.9.0; 0: none), see mf_bface; keys on the
                           // quadtree face index, both cells of a bridge face fine
     uint bbase;           // where the bridge block starts in ser_q
     float dx;             // fine cell size (m)
@@ -766,7 +766,7 @@ inline float mf_bdrag(device const float* ser_q, uint f, uint axis, float zL, fl
     return ser_q[o + 5u] * ser_q[o + 4u] * below / (4.0f * p.dx);
 }
 
-// the dry-tile skip (Boann 13.6.0): whether a cell's tile runs this chunk. A tile off holds no
+// the dry-tile skip (Boann 13.7.0): whether a cell's tile runs this chunk. A tile off holds no
 // water and none can reach it before the host redraws the tiles (engine_fvq.Engine.redraw), so
 // its cells and the faces between two of them would change nothing.
 inline bool qt_on(device const uint* tsk, uint c, constant Params& p) {
@@ -865,7 +865,7 @@ kernel void k_faces_fvq(MF_ARGS_FVQ) {
             bL = s.bL;
             bR = s.bR;
             if (p.n_bface != 0u) {
-                // a bridge face (Boann 13.8.0): both cells are fine leaves, so this is the uniform
+                // a bridge face (Boann 13.9.0): both cells are fine leaves, so this is the uniform
                 // FV1's bridge cap word for word, the face found by its quadtree face index
                 uint bo = mf_bface(ser_q, k, xa ? 0u : 1u, p);
                 if (bo != MF_NOFACE) {
