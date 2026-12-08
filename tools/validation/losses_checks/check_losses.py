@@ -18,7 +18,7 @@ Runs the CPU builds of ACC, FV1 and NIT and prints a table (also DIR/report.md):
    mm/h, psi 88.9 mm, dtheta 0.3) with `runon`: the paving's runoff soaks into the loam as it
    flows down. Against the 1-D kinematic code with Green-Ampt taking min(capacity, rain + water
    standing) every step on each cell.
-5. Return flow (11.3.0): the CN 85 plane with return_frac 0.5 and return_k_h 1: half of what soaks
+5. Return flow (12.5.0): the CN 85 plane with return_frac 0.5 and return_k_h 1: half of what soaks
    in comes back through a linear store. The 1-D code keeps its own store per 1 m cell and lets
    S (1 - exp(-dt / K)) back every 0.2 s step (Boann: every 60 s loss interval).
 

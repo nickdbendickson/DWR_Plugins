@@ -307,7 +307,7 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
   HDS-5 headwater within 3 cm at 1 m cells (float32 within 5 mm of float64).
 
-## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 11.3.0)
+## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 12.5.0)
 
 Rain on the grid is 100 % runoff unless the deck names a loss method. Off by default: a deck
 without `losses` writes the same files as before. Written from the published methods only
@@ -329,7 +329,7 @@ follows the method exactly and the lost volume is gross minus net from the kerne
 (the mass check stays exact). NIT runs the losses on the fine cells and gives each coarse cell the
 mean of its fine cells' shares. By default the losses take only the rain (water that runs onto a
 cell from upstream does not soak in), the soil does not recover between bursts and water that
-soaks in never comes back; 11.3.0 adds these, each off unless asked:
+soaks in never comes back; 12.5.0 adds these, each off unless asked:
 
 - `runon` (with `losses greenampt`): at the end of every `lossint` the water standing on a cell
   soaks in up to what Green-Ampt lets it over the interval (ponded from the interval's start),
@@ -373,7 +373,7 @@ soaks in never comes back; 11.3.0 adds these, each off unless asked:
 Outputs: `<resroot>.infil` (the lost depth per cell, m); run stats `rain_gross_m3`, `loss_m3`
 and `losses` (`rain_m3` and the `.mass` rain column are the rain that reached the grid).
 Restart files carry the losses' state. TOML: a `[losses]` table (`method`, `interval`, `cn`,
-`cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`; 11.3.0:
+`cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`; 12.5.0:
 `runon`, `dry_hours`, `recovery_hours`, `frozen`, `frozen_cap`, `frozen_cap_file`,
 `frozen_until`, `snowmelt_file`, `snow_temp_file`, `ddf`, `tbase`, `swe`, `swe_file`,
 `return_frac`, `return_frac_file`, `return_hours`).
@@ -495,6 +495,86 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   surface drops that over 1 - Fr^2, as a momentum loss does in full shallow water). Params
   `n_bface` / `bbase` were the never-read `src_cfl` / `advect` words.
 - **Not yet.** FV2, DG2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
+
+## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 12.1.0, mesh builder 12.2.0)
+
+The FV1 shock-capturing scheme on a static block quadtree: fine cells where the ground or the
+deck needs them, cells of 2, 4 or 8 fine cells a side elsewhere. The deck is the uniform FV1's;
+the mesh comes from the `.par`'s `qt_*` words, or a TOML case's `[mesh]` table (Boann 12.2.0,
+qtbuild.py). Each tile takes the finest level any rule asks for:
+
+| `.par` word | `[mesh]` key | rule | default |
+|---|---|---|---|
+| - | `kind = "quadtree"` | run FV1 on the quadtree (solver `fvq`), or ACC with `[solver] name = "acc"` (solver `accq`) | `"uniform"` |
+| `qt_finest M` | `finest` | must equal the DEM's cell (checked) | the DEM's cell |
+| `qt_coarsest M` | `coarsest` | coarsest cell, m (or `qt_maxlevel K`, 0..3) | 8x finest |
+| `qt_tol M` | `tol` | relief: the coarsest level whose leaf mean beds stand within M m of every fine bed | 0.10 |
+| `qt_channels` | `refine_channels` | main channels (D4 flow accumulation on the filled DEM over `qt_channel_km2`, plus `qt_channel_buffer` m each side) finest | off; 1.0 km2, 20 m |
+| `qt_line_buffer M` | `line_buffer` | breakline faces and M m each side finest | 20 |
+| `qt_point_radius M` | `point_radius` | inflow points (dam, breach hydrograph) and M m around finest | 300 |
+| `qt_areas FILE` | `refine_areas` | GeoJSON polygons, each at its `cell_m` (default finest) | - |
+| `qt_blockmap STEM` | `block_map` | where the block map goes | `<resroot>_blocks` |
+| `qt_levels FILE` | `levels` | run on a block map (the `.asc` written here, edited) instead of the rules | - |
+| `qt_tile T` | `tile` | tile side in fine cells (a power of two) | 16 |
+
+`boann mesh CASE.toml` (or a `.par`) builds the quadtree and writes the block map without running:
+`STEM.asc` (cell size in metres per tile; edit it in QGIS and give it back as `levels`), `STEM.tif`
+and `STEM.geojson` (one polygon per cell size). Every quadtree run writes it too.
+
+Tiles holding NoData, reaching past the grid's edge, carrying a breakline face, a gauge line or
+an inflow cell, or part wet and part dry at the start stay fine (an inflow cell stays fine even
+on a given `levels` map), then neighbouring tiles are held within one
+level of each other (2:1). A coarse cell's bed is the mean of its fine beds. Each face's flux
+leaves one cell and enters the other, so the volume balances to rounding; at a level jump the face
+is the Audusse hydrostatic reconstruction, between cells of one size the uniform FV1's surface
+reconstruction. One global step, from each cell's own CFL (a coarse cell allows a longer step).
+
+Results are written on the fine grid: a fine cell's own values; a wet coarse cell holds one water
+level over the fine beds under it that keeps its volume (its own level where that clears every
+fine bed; on a shallow cell over rough ground a lower level, its water poured into the low fine
+cells, so the map holds what the mass balance holds). A mesh of fine cells only gives the uniform
+FV1's answer bit for bit (test_boann_fvq.py, gate G0). Culverts run (Boann 12.4.0, below). Not on
+the quadtree yet (refused with a message): bridges, rainfall losses, water-level edges, an
+in-terrain breach, restart files. It runs on Metal, OpenCL or the CPU build, like FV1.
+
+## Quadtree ACC (`--solver accq`, alias `acc-quadtree`; Boann 12.3.0)
+
+The local-inertial ACC solver on the same quadtree and mesh words as `fvq` (quadtree design phase
+Q5; engine_accq.py, kernels_accq.metal). The uniform ACC's face, edge and step functions are
+copied word for word (a test keeps them so); what the quadtree changes: a face's slope is taken
+over its centre-to-centre distance (half the two cells' sides), the discharges the face update
+reads around it (behind, ahead, and the transverse ones for the friction speed) are each side's
+length-weighted mean, continuity and the positivity limiter use the cell's own side and area, and
+the wave speed that sets the global step is divided by the cell's side in fine cells. Gauge
+sections and places where an edge boundary changes kind (free / water level / wall) stay fine.
+
+A mesh of fine cells only gives the uniform ACC's answer bit for bit (test_boann_accq.py, gate
+G0, including water-level edges, point levels, theta < 1 and 1-D friction); water-level edges and
+point levels run on the quadtree ACC. Use it for subcritical floodplain and storm flow; on steep
+fast dam-break fronts the local-inertial scheme itself rings (no advection term), and the
+quadtree's level jumps damp that ringing, so peaks come out lower than the uniform ACC's there:
+use `fvq` or FV1 for those. Culverts and bridges run (Boann 12.4.0, below). Not on the quadtree
+ACC yet (refused with a message): rainfall losses, an in-terrain breach; no restart files or tracker products.
+CPU (float64, the reference), Metal and OpenCL (float32).
+
+## Culverts and bridges on the quadtree (`culvertfile`: `fvq` and `accq`; `bridgefile`: `accq`; Boann 12.4.0)
+
+The same culvert file and links as the uniform ACC and FV1 (culvert.py; HDS-5 tables, patch
+coupling, relaxation, equalisation and draw limits, blockage). Every culvert inlet and outlet patch
+cell and every level cell is kept a fine cell (the tiles holding them go to level 0, then the 2:1
+rule; also on a block map given back with `qt_levels`), so the link's functions are the uniform
+engines' word for word (a test keeps them so) and read and feed exactly the cells they do there.
+A mesh of fine cells only runs a culvert deck to the uniform engine's bits; on the X1 valley (a
+road fill with a box culvert, 4 m cells, coarse cells away from the fill) the culvert's flow is
+the uniform engine's and the flooded area within CSI 0.99 (test_boann_qt_structures.py). The run
+writes `<resroot>.culvert` and the stats' `culverts` list as the uniform engines do.
+
+Bridges run on the quadtree ACC: both cells of every bridge face are kept fine, so the face's
+update is the uniform ACC's bridge update word for word (slope over dx, pier drag, the energy-level
+sluice / orifice / deck weir cap of 11.0.0), the face found by its quadtree face index. On the B1
+channel the pools up- and downstream of the bridge match the uniform ACC within 1 cm in pressure
+flow and overtopping with 2 m leaves away from the bridge (theta 0.7; at theta 1 the uniform ACC
+itself rings on that 14 m2/s inflow). FV1 bridges stay on the uniform FV1 for now.
 
 ## Breaklines (`breaklinefile`; ACC and FV1, Boann 11.1.0)
 
@@ -645,7 +725,8 @@ forward Euler in time:
   Project rules on top: the lift fades out in still deep water (shallower side 3-6 face bed steps
   deep and Froude 0.1-0.05), so float32 rounding cannot random-walk a still pond over pits; below a
   bank the bed term blends from the paper's wet-neighbour form to the wall form by the depth ratio
-  (a lake against a thin beach film meets a wall, sheet flow keeps the slope force); a flat face, a
+  (a lake against a thin beach film meets a wall, sheet flow keeps the slope force), easing in over
+  the other side's depth below the face bed so the term has no step there (Boann 12); a flat face, a
   lake at rest and any side the reconstruction leaves alone take the Audusse float form bit for
   bit; a film at or below `MF_HVEL` takes no slope force. A sheet down a 2 % or 30 % plane sits at
   Manning normal depth to 0.1 % (plain Audusse: −43 % to +159 %); a pond whose surface is below a
@@ -662,6 +743,18 @@ forward Euler in time:
   predictor drove a thin sheet on a slope 10–20× past its steady speed and the corrector's fluxes
   broke the CFL limit: an inflow-fed sheet of 1–50 mm sat 50–85 % too shallow and never settled.
   Now within 0.1 % of Manning normal depth on 2 % and 30 % planes (1, 5 and 10 m cells).
+- **DG2 surface reconstruction and friction per stage (Boann 12.0.0)**: DG2 calls the same
+  `mf_srm` at each interior face (a byte-identical copy in `kernels_dg2.metal`; a test checks the
+  two copies match), fed with each side's modal edge depth instead of a cell average. Its face
+  depths go to HLLC; its bed terms enter only the element-average momentum equation; the slope
+  (first-moment) equations take the Audusse form `½ g (h_edge² − s²)` with the reconstructed face
+  depth `s`, so the reconstruction never forces a uniform sheet's discharge slope. `k_faces_dg2`
+  stores each face's four bed terms in the face buffer `fs` (the last free Metal slot), so
+  `k_cont_dg2` never reads a neighbour's state while the neighbours are being updated. Manning
+  friction acts inside each SSP-RK2 stage, piecewise planar (as FV2). An inflow-fed sheet on 2 %
+  and 30 % planes sits within 0.45 % of normal depth with the default limiter (was −45 % to
+  +266 %); without the limiter the 5 and 10 m cases hold too, while 1 m cells and 50 mm sheets hit
+  unlimited DG2's float32 slope noise, as before.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
   explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
   edges are reflective walls.

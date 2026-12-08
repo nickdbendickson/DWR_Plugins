@@ -53,7 +53,7 @@ writes that .par so it can be read or kept.
     limitslopes = true           # any other key is a .par word: true writes the bare word,
     facerule = "slope"           # false leaves it out, a value writes "word value"
 
-    [losses]                     # losses (losses.py, Boann 11.2.0 / 11.3.0); off when absent
+    [losses]                     # losses (losses.py, Boann 11.2.0 / 12.5.0); off when absent
     method = "scs"               # losses: scs (curve number) or greenampt
     interval = 60.0              # lossint, s
     cn = 75                      # cn (one value) ...
@@ -63,7 +63,7 @@ writes that .par so it can be read or kept.
     psi = 110.1                  # ga_psi, mm (or psi_file -> ga_psifile)
     dtheta = 0.3                 # ga_dtheta (or dtheta_file -> ga_dthetafile)
     f0 = 0.0                     # ga_f0, mm infiltrated at the start
-    runon = true                 # runon: standing water soaks in too (greenampt; 11.3.0)
+    runon = true                 # runon: standing water soaks in too (greenampt; 12.5.0)
     dry_hours = 6                # scs_dry_h: a cell dry this long starts a new storm
     recovery_hours = 24          # ga_recover_h: e-folding hours of the soil's recovery
     frozen = "limited"           # frozen: restricted, limited or unlimited
@@ -74,8 +74,21 @@ writes that .par so it can be read or kept.
     ddf = 3.0                    # snow_ddf, mm per deg C per day, and tbase -> snow_tbase
     swe = 40                     # swe, mm on the ground (or swe_file -> swefile)
     return_frac = 0.3            # return_frac: share of the soaked-in water that comes back
-                                 # (or return_frac_file -> return_fracfile; 11.3.0)
+                                 # (or return_frac_file -> return_fracfile; 12.5.0)
     return_hours = 12            # return_k_h: the store's time constant, hours
+
+    [mesh]                       # Boann 12.2.0: the quadtree (qtbuild.py); kind = "uniform" is the default
+    kind = "quadtree"            # runs FV1 on the quadtree (solver fvq; name "fv" or none), or
+                                 # ACC with name "acc" (solver accq, Boann 12.3.0)
+    finest = 2.0                 # m: must be the DEM's cell (qt_finest, checked)
+    coarsest = 16.0              # m (qt_coarsest; default 8x finest)
+    tol = 0.10                   # m: relief rule (qt_tol)
+    refine_channels = true       # qt_channels; channel_km2 / channel_buffer (m)
+    line_buffer = 20.0           # m each side of breaklines (qt_line_buffer)
+    point_radius = 300.0         # m around inflow points (qt_point_radius)
+    refine_areas = "towns.geojson"   # polygons, optional cell_m property (qt_areas)
+    block_map = "results/blocks"     # where the block map goes (qt_blockmap: .asc/.tif/.geojson)
+    levels = "results/blocks.asc"    # run on an edited block map (qt_levels)
 
     [terrain]                    # conditioning: not run by `boann run` yet (refused, not ignored)
 
@@ -88,7 +101,7 @@ import math
 import os
 import re
 
-TABLES = ("domain", "time", "sources", "output", "solver", "losses", "terrain")
+TABLES = ("domain", "time", "sources", "output", "solver", "losses", "mesh", "terrain")
 
 # (table, key) -> .par keyword; a path is written relative to the .par (or absolute).
 PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfile",
@@ -102,7 +115,9 @@ PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfil
          ("losses", "ks_file"): "ga_ksfile", ("losses", "psi_file"): "ga_psifile",
          ("losses", "dtheta_file"): "ga_dthetafile", ("losses", "frozen_cap_file"): "frozen_capfile",
          ("losses", "snowmelt_file"): "snowmelt", ("losses", "snow_temp_file"): "snow_tempfile",
-         ("losses", "swe_file"): "swefile", ("losses", "return_frac_file"): "return_fracfile"}
+         ("losses", "swe_file"): "swefile", ("losses", "return_frac_file"): "return_fracfile",
+         ("mesh", "refine_areas"): "qt_areas",
+         ("mesh", "block_map"): "qt_blockmap", ("mesh", "levels"): "qt_levels"}
 NUMBERS = {("domain", "roughness"): "fpfric", ("domain", "arrival_depth"): "inittm_depth",
            ("time", "sim_time"): "sim_time", ("time", "initial_tstep"): "initial_tstep",
            ("time", "cfl"): "cfl", ("time", "theta"): "theta", ("time", "massint"): "massint",
@@ -115,13 +130,19 @@ NUMBERS = {("domain", "roughness"): "fpfric", ("domain", "arrival_depth"): "init
            ("losses", "recovery_hours"): "ga_recover_h", ("losses", "frozen_cap"): "frozen_cap",
            ("losses", "frozen_until"): "frozen_until", ("losses", "ddf"): "snow_ddf",
            ("losses", "tbase"): "snow_tbase", ("losses", "swe"): "swe",
-           ("losses", "return_frac"): "return_frac", ("losses", "return_hours"): "return_k_h"}
+           ("losses", "return_frac"): "return_frac", ("losses", "return_hours"): "return_k_h",
+           ("mesh", "finest"): "qt_finest", ("mesh", "coarsest"): "qt_coarsest",
+           ("mesh", "tol"): "qt_tol", ("mesh", "tile"): "qt_tile",
+           ("mesh", "channel_km2"): "qt_channel_km2", ("mesh", "channel_buffer"): "qt_channel_buffer",
+           ("mesh", "line_buffer"): "qt_line_buffer", ("mesh", "point_radius"): "qt_point_radius"}
 WORDS = {("output", "dirroot"): "dirroot", ("output", "resroot"): "resroot",
          ("losses", "method"): "losses", ("losses", "frozen"): "frozen"}
-FLAGS = {("sources", "physicalinflow"): "physicalinflow", ("losses", "runon"): "runon"}
+FLAGS = {("sources", "physicalinflow"): "physicalinflow", ("losses", "runon"): "runon",
+         ("mesh", "refine_channels"): "qt_channels"}
 KEPT = {("domain", "crs"), ("domain", "dx_fine"), ("output", "arrival_depths"),
         ("output", "outputs"), ("output", "extent_depths"), ("output", "arrival_bands")}
-SPECIAL = {("domain", "dem_fine"), ("domain", "r"), ("solver", "name"), ("solver", "backend")}
+SPECIAL = {("domain", "dem_fine"), ("domain", "r"), ("solver", "name"), ("solver", "backend"),
+           ("mesh", "kind")}
 
 
 class TomlError(ValueError):
@@ -313,6 +334,13 @@ def read_case(path):
         if "dem" in dom:
             notes.append("[domain] dem is not read when dem_fine is given (Boann runs the fine "
                          "DEM with subgrid r)")
+    mesh = cfg.get("mesh", {})
+    kind = mesh.get("kind", "uniform")
+    if kind not in ("uniform", "quadtree"):
+        raise TomlError("[mesh] kind must be \"uniform\" or \"quadtree\" (got {!r})".format(kind))
+    if kind == "uniform" and any(k != "kind" for k in mesh):
+        raise TomlError("[mesh] {} need kind = \"quadtree\" (the uniform grid has no mesh "
+                        "words)".format(", ".join(sorted(k for k in mesh if k != "kind"))))
     for t, table in cfg.items():
         if t in ("terrain",):
             continue
@@ -367,6 +395,16 @@ def read_case(path):
     for what, v in (("name", name), ("backend", backend)):
         if v is not None and not isinstance(v, str):
             raise TomlError("[solver] {} must be a string".format(what))
+    if kind == "quadtree":
+        # the quadtree runs FV1 (the default) or ACC (Boann 12.3.0); a named solver becomes its
+        # quadtree form
+        if name in (None, "fv", "fv1", "shock", "gpu-fv", "fvq", "quadtree", "fv1q"):
+            name = "fvq"
+        elif name in ("acc", "acc9", "gpu", "metal", "gpu-acc9", "accq", "acc-quadtree"):
+            name = "accq"
+        else:
+            raise TomlError("[mesh] kind = \"quadtree\" runs the FV1 or the ACC solver; "
+                            "[solver] name is {!r}".format(name))
     return lines, name, backend, notes
 
 

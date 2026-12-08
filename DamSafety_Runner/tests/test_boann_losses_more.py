@@ -1,4 +1,4 @@
-"""Boann 11.3.0 losses (losses.py): run-on infiltration, frozen ground, snowmelt input and soil
+"""Boann 12.5.0 losses (losses.py): run-on infiltration, frozen ground, snowmelt input and soil
 recovery, on ACC, FV1 and NIT. All off unless the deck asks.
 
 Checked on the CPU builds: run-on against a fine explicit integration of Green-Ampt with the water

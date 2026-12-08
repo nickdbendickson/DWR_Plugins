@@ -29,7 +29,7 @@ from .core import (workflow, breach as brmod, flood as floodmod, impacts as impm
 from .core.lisflood import Cancelled, ModelError, check_lisflood
 from .core.lisflood import MAIN_SOLVERS as lfmod_order, SOLVER_LABELS as lfmod_labels  # 3.16.0
 from .core import lisflood as lfmod_wall        # audit P2: the wall-clock limit defaults
-from .core.storm_grid import TEXTURES as STORM_TEXTURES     # 3.143.0
+from .core.storm_grid import TEXTURES as STORM_TEXTURES     # 3.146.0
 from .core import sgc as sgc_defaults                # 3.26.0: sub-grid channel defaults
 from .damsuite import structure_flags as sflags
 from .core.anuga_model import check_anuga
@@ -75,7 +75,7 @@ TIERS = [(workflow.TIER_LISFLOOD, "LISFLOOD-FP only"),
 # 3.22.0: the run tools' flood engine choice. 3.121.0: Boann, fast (index 1, "gpu") is the
 # default. LISFLOOD-FP stays index 0. The index order is unchanged: a saved model keeps its engine.
 FLOOD_ENGINES = ("lisflood", "gpu", "gpu-fv", "gpu-fv2", "gpu-dg2", "gpu-sgc", "gpu-subfv",
-                 "auto", "gpu-subli")
+                 "auto", "gpu-subli", "gpu-fvq", "gpu-accq")
 # 3.44.0: plain labels (the engine runs on a Mac's GPU or any computer's CPU, so no label says
 # "Apple GPU"), research solvers marked Advanced, and "Recommended (auto)" APPENDED so saved
 # models and scripts keep their indices. 3.121.0: the default index is 1, Boann fast, not 0.
@@ -91,7 +91,10 @@ FLOOD_ENGINES_TEXT = [
     "Advanced: Boann, sub-grid finite volume (coarse grid; research, can over-pond narrow channels)",
     "Recommended (auto): picks for this computer",
     # 3.79.0, appended (indices 0-7 unchanged)
-    "Advanced: Boann, sub-grid local inertial (coarse cells that keep the DEM's detail; new)"]
+    "Advanced: Boann, sub-grid local inertial (coarse cells that keep the DEM's detail; new)",
+    # 3.144.0, appended (indices 0-8 unchanged): Boann on a block quadtree
+    "Advanced: Boann, shock-capturing on a quadtree (fine cells where the ground needs them; new)",
+    "Advanced: Boann, fast on a quadtree (ACC; floodplains, not steep fast fronts; new)"]
 DEFAULT_MAX_EXTENT_MI = 20.0     # the run tools' and Setup's default largest domain side
 ZUNITS = [("auto", "Detect from the raster"), ("feet", "Feet"),
           ("us_feet", "US survey feet"), ("meters", "Meters"),
@@ -1188,7 +1191,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                        "finite-volume solver (FV1), the engine every outside check of Boann "
                        "measured, on 4 m cells or the model cell when that is finer. Slower "
                        "than Boann, fast; its velocities feed the depth x velocity hazard."))
-        # 3.143.0: a storm on the model grid with Boann's losses (core/storm_grid.py). Appended,
+        # 3.146.0: a storm on the model grid with Boann's losses (core/storm_grid.py). Appended,
         # advanced and empty by default, so a saved model or a script runs as before.
         self._file("STORM_RAIN", "Storm on the model grid: CSV of hour, mm/h (or a .rain file; "
                    "Boann engines only)", advanced=True)
@@ -1433,7 +1436,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             if feedback is not None:
                 feedback.pushInfo("Final run (EAP): Boann FV1 on {:g} m cells".format(
                     st.cell_size_m))
-        if self.parameterDefinition("STORM_RAIN") is not None:          # 3.143.0
+        if self.parameterDefinition("STORM_RAIN") is not None:          # 3.146.0
             st.storm_rain = self._fileparam(parameters, "STORM_RAIN", context)
             k = self.parameterAsEnum(parameters, "STORM_LOSSES", context)
             if st.storm_rain and k:

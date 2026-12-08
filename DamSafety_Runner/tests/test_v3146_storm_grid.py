@@ -1,7 +1,7 @@
-"""Runner 3.143.0: a storm on the model grid with Boann's losses (core/storm_grid.py).
+"""Runner 3.146.0: a storm on the model grid with Boann's losses (core/storm_grid.py).
 
 Off unless a storm file is named; Boann engines only; the deck gets the rain file and the losses
-words Boann reads (Boann 11.2.0 / 11.3.0); a breach run with a storm and curve-number losses on
+words Boann reads (Boann 11.2.0 / 12.5.0); a breach run with a storm and curve-number losses on
 Boann ACC keeps less of the storm on the ground than the same storm with no losses, and its
 volume check closes."""
 import os

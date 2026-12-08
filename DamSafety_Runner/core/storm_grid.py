@@ -1,4 +1,4 @@
-"""A storm on the model grid, with Boann's losses (Runner 3.143.0).
+"""A storm on the model grid, with Boann's losses (Runner 3.146.0).
 
 The Runner's flood is a breach hydrograph at the dam. This adds, when asked, rain on every cell
 of the model domain during the same run (a concurrent storm downstream of the dam, as in a PMF
@@ -27,7 +27,7 @@ model.storm_losses; run tool STORM_RAIN, STORM_LOSSES, STORM_CN, STORM_TEXTURE):
                     "words": []}                   any further Boann .par words, as written
 
 Losses run on ACC, FV1 and NIT; a storm with losses on another Boann engine is refused. On NIT
-the deck also gets `nitfloor 1` (Boann 12.1.0: NIT's depth floor for thin rain sheets on the slope
+the deck also gets `nitfloor 1` (the thin-sheet work after Boann 12.4.0: NIT's depth floor for thin rain sheets on the slope
 face rule; an earlier Boann ignores the word).
 """
 import csv
@@ -190,7 +190,7 @@ def write(workdir, name, storm, exe):
         lines.append("rainfall {}.rain".format(name))
     lines += losses_words(workdir, name, storm.get("losses"))
     if lf.is_gpu_subli(exe) and lines:
-        lines.append("nitfloor 1")     # NIT's thin-sheet depth floor (Boann 12.1.0; else ignored)
+        lines.append("nitfloor 1")     # NIT's thin-sheet depth floor (after Boann 12.4.0; else ignored)
     return lines
 
 

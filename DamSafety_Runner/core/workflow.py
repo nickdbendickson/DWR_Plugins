@@ -49,7 +49,7 @@ from . import conditioning as cond
 from . import flood as floodmod
 from . import impacts as impmod
 from . import structures as structmod
-from . import storm_grid as stormmod         # 3.143.0
+from . import storm_grid as stormmod         # 3.146.0
 from . import terrain
 from . import grid_default as griddef
 from . import crestburn
@@ -316,7 +316,7 @@ class RunSettings:
         self.steep_fv1_cell_m = lfmod.STEEP_FV1_CELL_M
         # 3.136.0: set by apply_final_run (the "Final run (EAP)" preset); not in as_dict when off
         self.final_run = False
-        # 3.143.0: a storm on the model grid (core/storm_grid.py): a CSV of hour, mm/h (or a
+        # 3.146.0: a storm on the model grid (core/storm_grid.py): a CSV of hour, mm/h (or a
         # .rain file), with Boann's losses ({} = all of it runs off). Boann engines only; off
         # (empty) by default, so nothing is written and no result moves.
         self.storm_rain = ""
@@ -629,7 +629,7 @@ class RunSettings:
             elif k == "final_run" and not v:
                 continue                 # 3.136.0: off - the report stays as before
             elif k in ("storm_rain", "storm_losses") and not v:
-                continue                 # 3.143.0: no storm - the report stays as before
+                continue                 # 3.146.0: no storm - the report stays as before
             elif k == "steep_fv1_cell_m" and (not getattr(self, "steep_fv1", False)
                                               or v == lfmod.STEEP_FV1_CELL_M):
                 continue                 # 3.112.0: off or the default cell - as before
@@ -833,9 +833,10 @@ def engine_key(st):
 
 def boann_links_on(st):
     """3.133.0: whether this run's flood engine models its culverts as Boann culvert links: the
-    Boann ACC engine, boann_culvert_links on, and at least one culvert among the structures."""
+    Boann ACC engine (3.145.0: or ACC on a quadtree), boann_culvert_links on, and at least one
+    culvert among the structures."""
     return (bool(getattr(st, "boann_culvert_links", True))
-            and lfmod.is_gpu(getattr(st, "lisflood_exe", None))
+            and lfmod.takes_culvert_links(getattr(st, "lisflood_exe", None))
             and getattr(st, "lisflood_solver", lfmod.SOLVER_ACC) == lfmod.SOLVER_ACC
             and any(s.kind == structmod.KIND_CULVERT for s in (getattr(st, "structures", None)
                                                                 or [])))
@@ -4053,6 +4054,9 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         elif lfmod.is_gpu_subfv(st.lisflood_exe):
             _scheme = ("sub-grid finite volume (a coarse HLLC solver, each cell keeping its LiDAR "
                        "sub-cells as stage tables, of")
+        elif lfmod.is_gpu_fvq(st.lisflood_exe):
+            _scheme = ("shock-capturing on a block quadtree (an HLLC finite-volume solver, fine "
+                       "cells where the ground needs them, of")
         else:
             _scheme = "shock-capturing (an HLLC finite-volume solver of"
         fmsg = ("This run uses Boann, {} the 2-D shallow-water equations, on {}), not LISFLOOD-FP "
@@ -4962,6 +4966,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     _builtin_run = lfmod.is_builtin(st.lisflood_exe)
     report["flood_engine"] = ("Built-in engine (local inertial, numpy; NOT LISFLOOD-FP)"
                               if _builtin_run else
+                              lfmod.engine_label(st.lisflood_exe)
+                              if lfmod.is_gpu_quadtree(st.lisflood_exe) else
                               "Boann (ACC scheme on the GPU; NOT LISFLOOD-FP)"
                               if lfmod.is_gpu(st.lisflood_exe) else
                               "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells; "
