@@ -22,7 +22,13 @@ model.storm_losses; run tool STORM_RAIN, STORM_LOSSES, STORM_CN, STORM_TEXTURE):
                     "frozen": "",                  restricted | limited | unlimited
                     "frozen_cap_mm": null, "frozen_until_hr": null,
                     "snowmelt": "", "swe_mm": null,  melt-rate CSV (hour, mm/h) and snow water
+                    "return_frac": null,           share of the soaked-in water that comes back
+                    "return_hours": null,          ... through a store of this time constant
                     "words": []}                   any further Boann .par words, as written
+
+Losses run on ACC, FV1 and NIT; a storm with losses on another Boann engine is refused. On NIT
+the deck also gets `nitfloor 1` (Boann 12.1.0: NIT's depth floor for thin rain sheets on the slope
+face rule; an earlier Boann ignores the word).
 """
 import csv
 import os
@@ -96,6 +102,14 @@ def check_losses(spec):
     s["frozen"] = fz
     if s.get("runon") and m != "greenampt":
         raise ModelError("storm losses: ponded water soaking in (runon) needs greenampt")
+    if s.get("return_frac") not in (None, "", 0, 0.0):
+        b = float(s["return_frac"])
+        if not 0.0 <= b <= 1.0:
+            raise ModelError("storm losses: return_frac is 0 to 1")
+        if s.get("return_hours") in (None, "") or not float(s["return_hours"]) > 0.0:
+            raise ModelError("storm losses: return_frac needs return_hours (positive)")
+        if m == "none" and not fz:
+            raise ModelError("storm losses: return flow needs a losses method or frozen ground")
     if fz == "limited" and s.get("frozen_cap_mm") in (None, ""):
         raise ModelError("storm losses: frozen limited needs frozen_cap_mm")
     if m == "scs":
@@ -150,6 +164,9 @@ def losses_words(workdir, name, spec):
         out.append("snowmelt {}.melt".format(name))
         if s.get("swe_mm") not in (None, ""):
             out.append("swe {:g}".format(float(s["swe_mm"])))
+    if s.get("return_frac") not in (None, "", 0, 0.0):
+        out += ["return_frac {:g}".format(float(s["return_frac"])),
+                "return_k_h {:g}".format(float(s["return_hours"]))]
     out += [str(w) for w in (s.get("words") or [])]
     return out
 
@@ -158,9 +175,13 @@ def write(workdir, name, storm, exe):
     """Write <name>.rain and return the .par lines for the storm and its losses. storm:
     {"rain": path, "losses": spec} (RunSettings.storm_rain / storm_losses)."""
     from . import lisflood as lf
-    if not lf.is_gpu(exe):
+    if not lf.is_gpu_any(exe):
         raise ModelError("a storm on the grid (storm_rain) runs on Boann engines only; this run's "
                          "engine is {}".format(lf.engine_label(exe)))
+    if storm.get("losses") and not (lf.is_gpu(exe) or lf.is_gpu_fv(exe)
+                                    or lf.is_gpu_subli(exe)):
+        raise ModelError("storm losses run on Boann ACC, FV1 and NIT; this run's engine is "
+                         "{}".format(lf.engine_label(exe)))
     lines = []
     if storm.get("rain"):
         t, v = read_series(storm["rain"])
@@ -168,6 +189,8 @@ def write(workdir, name, storm, exe):
                       "storm on the grid (mm/h) written by the Runner")
         lines.append("rainfall {}.rain".format(name))
     lines += losses_words(workdir, name, storm.get("losses"))
+    if lf.is_gpu_subli(exe) and lines:
+        lines.append("nitfloor 1")     # NIT's thin-sheet depth floor (Boann 12.1.0; else ignored)
     return lines
 
 

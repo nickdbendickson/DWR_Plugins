@@ -1205,6 +1205,10 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   maximum=100.0, advanced=True)
         self._bool("STORM_RUNON", "Storm losses (Green-Ampt): ponded water soaks in too", False,
                    advanced=True)
+        self._num("STORM_RETURN", "Storm losses: share of the soaked-in water that comes back "
+                  "(return flow, 0 = none)", 0.0, minimum=0.0, maximum=1.0, advanced=True)
+        self._num("STORM_RETURN_HOURS", "Storm losses: return flow time constant (hours)", 12.0,
+                  minimum=0.01, advanced=True)
         # 3.39.0: the solver's Courant number and theta, exposed (were .par / env only). Empty =
         # each engine's stable default. Both reach LISFLOOD-FP and Boann through the .par; every
         # Boann solver caps the Courant number at its own stability ceiling, and a run that loses
@@ -1439,6 +1443,12 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                     "texture": STORM_TEXTURES[self.parameterAsEnum(parameters, "STORM_TEXTURE",
                                                                    context)],
                     "runon": self.parameterAsBool(parameters, "STORM_RUNON", context)}
+                if self.parameterDefinition("STORM_RETURN") is not None:
+                    b = self.parameterAsDouble(parameters, "STORM_RETURN", context)
+                    if b > 0.0:
+                        st.storm_losses["return_frac"] = b
+                        st.storm_losses["return_hours"] = self.parameterAsDouble(
+                            parameters, "STORM_RETURN_HOURS", context)
         st.allow_unpatched = str(_setting(SET_ALLOW_UNPATCHED, False)).lower() in (
             "true", "1", "yes", "on")
         # 3.39.0: user Courant / theta from the run tool (None = each engine's stable default).

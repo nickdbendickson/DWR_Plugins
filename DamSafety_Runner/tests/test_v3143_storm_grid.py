@@ -146,8 +146,52 @@ def runner_storm_with_losses_runs_on_boann():
         shutil.rmtree(d, True)
 
 
+@test
+def runner_storm_return_flow_and_engines():
+    """Return flow words; FV1 and NIT take a storm with losses (NIT with nitfloor 1), FV2 takes
+    rain alone but refuses losses."""
+    w = sg.losses_words("/tmp", "run", {"method": "scs", "cn": 80, "return_frac": 0.4,
+                                        "return_hours": 6})
+    assert w == ["losses scs", "cn 80", "return_frac 0.4", "return_k_h 6"], w
+    for bad in ({"method": "scs", "return_frac": 1.5, "return_hours": 6},
+                {"method": "scs", "return_frac": 0.4},
+                {"method": "none", "return_frac": 0.4, "return_hours": 6}):
+        try:
+            sg.check_losses(bad)
+        except ModelError:
+            pass
+        else:
+            raise AssertionError(bad)
+    dem = _valley()
+    hy = Hydrograph(np.array([0.0, 3600.0]), np.array([5.0, 5.0]), "t")
+    d = tempfile.mkdtemp()
+    try:
+        storm = {"rain": _csv(d, ((0, 30), (1, 30))), "losses": {"method": "scs", "cn": 80}}
+        for k, exe in enumerate((lfmod.GPU_FV_EXE, lfmod.GPU_SUBLI_EXE)):
+            par = lfmod.write_inputs(os.path.join(d, str(k)), dem, (X0 + 5, Y0 + 100), hy,
+                                     lfmod.LisfloodSettings(exe, sim_time_s=600.0, storm=storm))
+            text = open(par).read()
+            assert "losses scs" in text, (exe, text)
+            assert ("nitfloor 1" in text) == (exe == lfmod.GPU_SUBLI_EXE), (exe, text)
+        par = lfmod.write_inputs(os.path.join(d, "fv2"), dem, (X0 + 5, Y0 + 100), hy,
+                                 lfmod.LisfloodSettings(lfmod.GPU_FV2_EXE, sim_time_s=600.0,
+                                                        storm={"rain": storm["rain"]}))
+        assert "rainfall run.rain" in open(par).read()
+        try:
+            lfmod.write_inputs(os.path.join(d, "fv2b"), dem, (X0 + 5, Y0 + 100), hy,
+                               lfmod.LisfloodSettings(lfmod.GPU_FV2_EXE, sim_time_s=600.0,
+                                                      storm=storm))
+        except ModelError as e:
+            assert "ACC, FV1 and NIT" in str(e), e
+        else:
+            raise AssertionError("FV2 took storm losses")
+    finally:
+        shutil.rmtree(d, True)
+
+
 if __name__ == "__main__":
     for fn in (runner_storm_reads_csv_and_rain_files, runner_storm_losses_words,
-               runner_storm_off_and_boann_only, runner_storm_with_losses_runs_on_boann):
+               runner_storm_off_and_boann_only, runner_storm_with_losses_runs_on_boann,
+               runner_storm_return_flow_and_engines):
         fn()
         print("ok  ", fn.__name__)
