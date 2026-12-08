@@ -1,4 +1,4 @@
-"""Boann 12.0.0: thin rain sheets on a plane, ACC and NIT against an exact 1-D kinematic plane.
+"""Boann 13.0.0: thin rain sheets on a plane, ACC and NIT against an exact 1-D kinematic plane.
 
 Rain (36 mm/h for 1 h, then 30 min dry) on a smooth 200 m plane, 10 m cells, Manning n 0.05,
 draining over a FREE east edge, three cells wide with closed sides. The reference is the
@@ -6,9 +6,9 @@ draining over a FREE east edge, three cells wide with closed sides. The referenc
 
   - ACC and NIT (r = 1, `facerule subedge`) drain the plane's rain within 2 % of the kinematic
     plane at 2 % and 1 % slope, and over the last 20 minutes of rain their edge outflow stays within
-    10 % of the steady kinematic flow (before 12.0.0 the friction's old |q| made a two-step cycle:
+    10 % of the steady kinematic flow (before 13.0.0 the friction's old |q| made a two-step cycle:
     pulses up to 8-11 times the steady flow);
-  - NIT clips no water (before 12.0.0 it clamped before the rain and added it after: 142 % of
+  - NIT clips no water (before 13.0.0 it clamped before the rain and added it after: 142 % of
     the rain left the 2 % plane).
 
 Run standalone:  python3 -m nd_breach_runner.tests.run_tests (registered through tests.registry)

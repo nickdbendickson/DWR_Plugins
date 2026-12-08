@@ -243,7 +243,7 @@ inline NitFace nit_face(device const nreal* sill, uint r, nreal ef, nreal dxf, n
     return f;
 }
 
-// q from q (1 + c |q|) = num, solved exactly on the NEW discharge (12.0.0): 2 num / (1 + sqrt(1 +
+// q from q (1 + c |q|) = num, solved exactly on the NEW discharge (13.0.0): 2 num / (1 + sqrt(1 +
 // 4 c |num|)). The old form put the OLD |q| in the denominator, which on a thin sheet (c |q| >> 1)
 // maps q_new = Q^2 / q_old, a 2-cycle that never decays (outflow pulses on a rain plane).
 inline nreal nit_imp(nreal num, nreal c) {
@@ -777,7 +777,7 @@ kernel void k_cont_nit(MF_ARGS_NIT) {
     nreal Vo = V[c];
     nreal Vn = (ok[c] != 0) ? Vo + dV : (nreal)0;
     if ((ok[c] & 2u) != 0u) Vn = Vn + red[(size_t)c * NIT_NR + R_LVL];   // culvert plan
-    // no clamp here (12.0.0): the limiter counts this step's rain and point inflow as available, so
+    // no clamp here (13.0.0): the limiter counts this step's rain and point inflow as available, so
     // the volume may dip below 0 until k_point / k_eta add them; k_eta clamps after the rain
     nreal ein = 0, eout = 0;
     if (i == 0u) { ein += (qw > 0) ? qw : (nreal)0; eout += (qw < 0) ? -qw : (nreal)0; }

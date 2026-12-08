@@ -178,7 +178,7 @@ class Model:
             c = np.minimum(np.abs(q) / hs, np.sqrt(G * hs))
             th = np.maximum(1.0 - dt / self.t.dx * c, self.theta_min)
             qb = th * q + (1.0 - th) * np.where(q >= 0.0, q_up, q_dn)
-        # friction on the NEW discharge, q (1 + c |q|) = num solved exactly (12.0.0)
+        # friction on the NEW discharge, q (1 + c |q|) = num solved exactly (13.0.0)
         num = qb - G * h * dt * S
         c = G * dt * nf * nf * h / (K * K)
         qn = 2.0 * num / (1.0 + np.sqrt(1.0 + 4.0 * c * np.abs(num)))
@@ -365,7 +365,7 @@ class Model:
         self.vol_out += float(e_out) * dt * dx
         self.vol_in += float(e_in) * dt * dx
         # 6. continuity on volume (no clamp yet: the limiter counted this step's point inflow and
-        # rain as available, so the volume may dip below 0 until they are added; 12.0.0)
+        # rain as available, so the volume may dip below 0 until they are added; 13.0.0)
         dV = dt * dx * ((qx[:, :-1] - qx[:, 1:]) + (qy[:-1, :] - qy[1:, :]))
         V = np.where(ok, self.V + dV, 0.0)
         # 7. point inflows, in deck order

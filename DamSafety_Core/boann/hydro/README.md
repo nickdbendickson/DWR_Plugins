@@ -194,10 +194,10 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
   FREE / HFIX / HVAR edges); the positivity limiter with the step's point inflow and rain counted
   as the cell's water; continuity; point inflows in deck order; rain; the clamp at 0 (reported);
   point levels; maxima and arrival.
-- **Friction on the new discharge (Boann 12.0.0; ACC and NIT).** The face update
+- **Friction on the new discharge (Boann 13.0.0; ACC and NIT).** The face update
   `q (1 + c |q|) = q_old - g h dt S`, `c = g dt n^2 h^(-7/3)` (NIT: `g dt n^2 h / K^2`), is solved
   exactly, `q = 2 num / (1 + sqrt(1 + 4 c |num|))`; with 2-D friction a second pass takes the
-  transverse mean `q_p` in, `q = num / (1 + c sqrt(q1^2 + q_p^2))`. Before 12.0.0 the denominator
+  transverse mean `q_p` in, `q = num / (1 + c sqrt(q1^2 + q_p^2))`. Before 13.0.0 the denominator
   took the OLD `|q|`. On a thin sheet friction dominates (`c |q| >> 1`), so that form maps
   `q_new = Q^2 / q_old` (Q the steady Manning flow): a two-step cycle that never decays. Rain on a
   1 % plane (200 m, 10 m cells, 36 mm/h) drained in pulses up to 8-11 times the steady flow; it now
@@ -520,16 +520,16 @@ DEM cells.
   face level is the higher cell level, lowered on a slope by half the upstream cell's mean-bed fall
   (`facerule slope`, default; `facerule subedge` = no drop). Conveyance is the sum over the
   sub-edges, `K = sum d^(5/3) w / dx`, with Manning friction on the new discharge (below).
-- **Clamp after the rain (Boann 12.0.0).** The positivity limiter counts the step's point inflow
+- **Clamp after the rain (Boann 13.0.0).** The positivity limiter counts the step's point inflow
   and rain as the cell's water, so the clamp at 0 comes after they are added (continuity, point
-  inflows, rain, clamp). Before 12.0.0 NIT clamped before the rain and then added it, so a cell
+  inflows, rain, clamp). Before 13.0.0 NIT clamped before the rain and then added it, so a cell
   that drained its own rain got it twice: on a 2 % rain plane with `facerule subedge`, 90 m3 of
   clipped water on 216 m3 of rain and 142 % of the rain leaving.
 - **Thin sheets and `facerule slope`.** The slope rule lowers the face level by half the
   mean-bed fall, but the sills sit at the higher pixel across the face, so on a smooth slope the
   face loses about `dx_f S / 2` of depth: a sheet thinner than that does not move (rain on a 1 %
   plane at r 1: 5 % of the rain leaves; r 4: 48 %; `subedge` at r 1 matches the kinematic plane,
-  at r 4 drains too fast). Not changed in 12.0.0; for rain-on-grid use ACC or FV1.
+  at r 4 drains too fast). Not changed in 13.0.0; for rain-on-grid use ACC or FV1.
 - **Hidden barriers** (on; `nitcrests 0` turns it off): a road or levee crest a sub-cell path
   climbs over between two coarse cells is raised into the face sills when it stands 0.15 m or more
   above the lowest path (`nitcrestheight`).
@@ -623,7 +623,8 @@ forward Euler in time:
   Project rules on top: the lift fades out in still deep water (shallower side 3-6 face bed steps
   deep and Froude 0.1-0.05), so float32 rounding cannot random-walk a still pond over pits; below a
   bank the bed term blends from the paper's wet-neighbour form to the wall form by the depth ratio
-  (a lake against a thin beach film meets a wall, sheet flow keeps the slope force); a flat face, a
+  (a lake against a thin beach film meets a wall, sheet flow keeps the slope force), easing in over
+  the other side's depth below the face bed so the term has no step there (Boann 12); a flat face, a
   lake at rest and any side the reconstruction leaves alone take the Audusse float form bit for
   bit; a film at or below `MF_HVEL` takes no slope force. A sheet down a 2 % or 30 % plane sits at
   Manning normal depth to 0.1 % (plain Audusse: −43 % to +159 %); a pond whose surface is below a
@@ -640,6 +641,18 @@ forward Euler in time:
   predictor drove a thin sheet on a slope 10–20× past its steady speed and the corrector's fluxes
   broke the CFL limit: an inflow-fed sheet of 1–50 mm sat 50–85 % too shallow and never settled.
   Now within 0.1 % of Manning normal depth on 2 % and 30 % planes (1, 5 and 10 m cells).
+- **DG2 surface reconstruction and friction per stage (Boann 12.0.0)**: DG2 calls the same
+  `mf_srm` at each interior face (a byte-identical copy in `kernels_dg2.metal`; a test checks the
+  two copies match), fed with each side's modal edge depth instead of a cell average. Its face
+  depths go to HLLC; its bed terms enter only the element-average momentum equation; the slope
+  (first-moment) equations take the Audusse form `½ g (h_edge² − s²)` with the reconstructed face
+  depth `s`, so the reconstruction never forces a uniform sheet's discharge slope. `k_faces_dg2`
+  stores each face's four bed terms in the face buffer `fs` (the last free Metal slot), so
+  `k_cont_dg2` never reads a neighbour's state while the neighbours are being updated. Manning
+  friction acts inside each SSP-RK2 stage, piecewise planar (as FV2). An inflow-fed sheet on 2 %
+  and 30 % planes sits within 0.45 % of normal depth with the default limiter (was −45 % to
+  +266 %); without the limiter the 5 and 10 m cases hold too, while 1 m cells and 50 mm sheets hit
+  unlimited DG2's float32 slope noise, as before.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
   explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
   edges are reflective walls.

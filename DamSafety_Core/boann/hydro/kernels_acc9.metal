@@ -223,7 +223,7 @@ inline uint a9_epos_s(uint c, uint nx) { return nx + c; }
 inline uint a9_epos_w(uint r, uint nx) { return 2u * nx + r; }
 inline uint a9_epos_e(uint r, uint nx, uint ny) { return 2u * nx + ny + r; }
 
-// Friction on the NEW discharge (12.0.0): solve q (1 + cf |q|) = num exactly,
+// Friction on the NEW discharge (13.0.0): solve q (1 + cf |q|) = num exactly,
 // q = 2 num / (1 + sqrt(1 + 4 cf |num|)), then (2-D friction) one pass with the transverse mean qp
 // held: q = num / (1 + cf sqrt(q1^2 + qp^2)). The old form put the OLD |q| in the denominator, which
 // on a thin sheet (cf |q| >> 1) maps q_new = Q^2 / q_old: a 2-cycle that never decays.
@@ -376,7 +376,7 @@ inline real a9_bridge(device const real* ser_ab, uint eo, real etaL, real etaR, 
     real hc = a9_min(hf, p.h_max);
     real S = (etaR - etaL) / p.dx;
     real below = a9_min(a9_max((zlow - zf) / hf, RL(0.0)), RL(1.0));
-    // friction and pier drag on the new discharge (12.0.0, a9_fric)
+    // friction and pier drag on the new discharge (13.0.0, a9_fric)
     real cf = p.g * dt * nf2 * a9_inv73(hc) + dt * e[5] * beta * below / (RL(2.0) * hc * p.dx);
     real press = p.g * hc * dt * S;
     real th = p.theta;
