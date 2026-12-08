@@ -58,7 +58,8 @@ DEFAULT_ARRIVAL_BANDS = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 12.0, 24.0, 48.0)     # 
 
 # the input-file keys of a case whose files are hashed into run.json
 INPUT_KEYS = ("demfile", "startfile", "manningfile", "bcifile", "bdyfile", "gaugefile",
-              "rainfall", "breachfile", "pointfile", "flowlines", "restartfile", "crs")
+              "rainfall", "breachfile", "pointfile", "flowlines", "restartfile", "crs",
+              "reservoirfile")
 
 
 # -- coordinate system -----------------------------------------------------------------------
@@ -853,6 +854,17 @@ def post_run(par_path, stats, solver=None, products=None, command=None, started=
                 out = "{}_{}.tif".format(root, name)
                 write_geotiff(out, a, xll, yll, dx, crs, units=units, description=desc)
                 written.append(out)
+    if "tif" in want and ".max" in grids and ".maxVc" in grids:
+        # Boann 13.4.0: ARR 2019 hazard class H1-H6 (hazard.py) from the peak grids
+        from .hazard import arr_classes
+        a, xll, yll, dx = grids[".max"]
+        dv = grids[".maxDV"][0] if ".maxDV" in grids else None
+        if grids[".maxVc"][0].shape == a.shape and (dv is None or dv.shape == a.shape):
+            cls = arr_classes(a, grids[".maxVc"][0], dv).astype(np.float64)
+            out = "{}_hazard_arr.tif".format(root)
+            write_geotiff(out, np.where(np.isfinite(a), cls, np.nan), xll, yll, dx, crs,
+                          units="1", description="ARR 2019 hazard class (0 dry, 1-6 = H1-H6)")
+            written.append(out)
     if "nc" in want and grids and not stats.get("netcdf_path"):
         # the peak grids in one NetCDF (an engine that streams time frames writes its own)
         first = next(iter(grids.values()))
@@ -936,6 +948,9 @@ def post_run(par_path, stats, solver=None, products=None, command=None, started=
         for k in ("rain_gross_m3", "loss_m3", "runon_m3", "melt_m3"):
             if stats.get(k) is not None:
                 run["losses"][k] = stats[k]
+    if stats.get("reservoir_mode"):
+        run["reservoir"] = {k[len("reservoir_"):]: v for k, v in stats.items()
+                            if k.startswith("reservoir_")}
     if stats.get("samples"):
         run["sampling"] = {"sampleint_s": stats.get("sample_interval_s"),
                            "samples": stats.get("samples"),
