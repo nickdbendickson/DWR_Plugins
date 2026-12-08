@@ -121,7 +121,7 @@ PROJ 9.4 registers for them on the Earth), on a local (site) system in feet, and
 ArcInfo keyword `.prj` in feet or degrees; a `.prj` saved with a byte-order mark is read. The
 message names the route for the case's system, each followed with GDAL 3.8: rescale a local
 system's header (for a local system in metres with heights in feet, convert only the heights);
-reproject an ArcInfo grid and then convert its heights; or reproject with
+reproject an ArcInfo grid (its `.prj` saved without a byte-order mark, which GDAL does not read) and then convert its heights; or reproject with
 `gdalwarp -s_srs <the .prj>` to a metre system that keeps the `.prj`'s vertical datum in metres
 (`EPSG:26914+5703` for NAVD88, `+7968` for NGVD29), which converts heights in feet as it goes
 (do not convert them again). For any other vertical system use `-t_srs EPSG:26914 -novshift`,

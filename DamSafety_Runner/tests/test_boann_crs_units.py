@@ -185,6 +185,9 @@ def boann_crs_unit_mercator_local_arcinfo_and_datums():
     assert cu.unit_problem(o.Crs(wkt=ARC_UTM_M)) == ""
     msg = cu.stop_message(cu.unit_problem(o.Crs(wkt=ARC_SP_FT)))
     assert "no -s_srs" in msg and "change FT or FOOT to FEET" in msg and "Zunits" in msg
+    # GDAL ignores an ArcInfo dem.prj saved with a byte-order mark (gdalwarp then only
+    # relabels the grid), and Boann reads one, so the route says to save it without
+    assert "saved with a byte-order mark (save it without one" in msg, msg
     # the vertical datum: a target keeps NAVD88 or NGVD29; anything else gets -novshift
     assert cu.vertical_datum(COMPOUND) == "NAVD88" and cu.vertical_datum(NGVD29_FTUS) == "NGVD29"
     assert cu.vertical_datum(ESRI_UTM_M + ',' + ESRI_VERT_FTUS) == "NAVD88"

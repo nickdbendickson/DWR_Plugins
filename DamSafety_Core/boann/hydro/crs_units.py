@@ -401,9 +401,11 @@ def stop_message(problem, source=None):
                        "give it a .prj with the site system in metres, or none. ".format(multiply)
                        + tail)
     if "ArcInfo .prj" in problem:
-        return head + ("GDAL reads an ArcInfo .prj only as dem.prj beside dem.asc, takes only "
-                       "FEET, METERS or a number as its Units (change FT or FOOT to FEET) and "
-                       "never reads Zunits. Reproject the DEM to a metre system with gdalwarp "
+        return head + ("GDAL reads an ArcInfo .prj only as dem.prj beside dem.asc, and not "
+                       "at all when it is saved with a byte-order mark (save it without one: "
+                       "with the mark, the gdalwarp below only relabels the grid). It takes "
+                       "only FEET, METERS or a number as its Units (change FT or FOOT to FEET) "
+                       "and never reads Zunits. Reproject the DEM to a metre system with gdalwarp "
                        "-t_srs EPSG:26914 -ot Float32 -tr 10 10 (no -s_srs), and {}; then set "
                        "Zunits to METERS or remove the .prj's Zunits line. ".format(multiply) + tail)
     return head + ("Reproject the DEM to a metre system first, naming its .prj with -s_srs: "
