@@ -85,14 +85,15 @@ VTG_ACFT_M3 = 1233.48183754752
 VTG_CB = [(1000.0, 6.1), (5000.0, 18.3), (10000.0, 42.7), (float("inf"), 54.9)]   # (below ac-ft, Cb m)
 
 
-def von_thun_gillette(vw_m3, hw_m, erodible=True, z=0.5):
+def von_thun_gillette(vw_m3, hw_m, erodible=True, z=None, cohesive=False):
     """Von Thun & Gillette (1990): Bavg = 2.5 hw + Cb (m).
 
     tf = 0.015 hw (h) easily erodible, 0.020 hw + 0.25 (h) erosion resistant.
-    Side slope: the method gives 1H:1V for non-cohesive and 0.33-0.5H:1V for
-    cohesive embankments; 0.5 is used because ND embankments are mostly
-    compacted clay/till (change `z` if yours are not).
+    Side slope: 1H:1V, or 0.5H:1V with `cohesive` (0.79.0, as the Runner's vtg_1990 since
+    3.143.0 and HEC TD-39; before, 0.5 always); `z` sets it outright.
     """
+    if z is None:
+        z = 0.5 if cohesive else 1.0
     vw_m3, hw_m = _positive("reservoir volume Vw", vw_m3), _positive("water height hw", hw_m)
     acft = vw_m3 / VTG_ACFT_M3
     cb = next(c for lim, c in VTG_CB if acft < lim)
@@ -109,17 +110,27 @@ def von_thun_gillette(vw_m3, hw_m, erodible=True, z=0.5):
 MLM_CREST_FT, MLM_SLOPE_H = 12.0, 3.0
 
 
-def mlm_1984(vw_m3, hw_m, embankment_area_m2):
+MLM_SIDE_SLOPE = 0.5
+
+
+def mlm_1984(vw_m3, hw_m, embankment_area_m2, hb_m=None, crest_m=None, z3=None):
     """MacDonald & Langridge-Monopolis (1984), earthfill: eroded volume
     Ver = 0.0261 (Vw hw)^0.769 (m3), formation time tf = 0.0179 Ver^0.364 (hr).
-    The average width is the eroded volume divided by the embankment
-    cross-section area at the breach; side slopes taken as 1H:1V.
+    0.79.0 (as the Runner since 3.143.0, HEC TD-39): 0.5H:1V sides; with hb / crest / Z3 (the
+    two face slopes added) the bottom width erodes Ver out of the embankment (State of
+    Washington 1992): Wb = (Ver - hb^2 (C Zb + hb Zb Z3 / 3)) / (hb (C + hb Z3 / 2)), average
+    width Wb + Zb hb; without them Ver over the embankment cross-section.
     Returns (bavg_m, tf_s, z) exactly as the Runner's function."""
     vw_m3, hw_m = _positive("reservoir volume Vw", vw_m3), _positive("water height hw", hw_m)
     embankment_area_m2 = _positive("embankment cross-section area", embankment_area_m2)
     ver = 0.0261 * (vw_m3 * hw_m) ** 0.769
     tf = 0.0179 * ver ** 0.364 * 3600.0
-    return ver / embankment_area_m2, tf, 1.0
+    zb = MLM_SIDE_SLOPE
+    if hb_m and crest_m is not None and z3 is not None:
+        wb = (ver - hb_m ** 2 * (crest_m * zb + hb_m * zb * z3 / 3.0)) / (
+            hb_m * (crest_m + hb_m * z3 / 2.0))
+        return max(wb, 0.0) + zb * hb_m, tf, zb
+    return ver / embankment_area_m2, tf, zb
 
 
 def embankment_area_ft2(height_ft, crest_ft, us_h, ds_h):
@@ -131,11 +142,12 @@ def macdonald(vw_m3, hb_m, mode="piping"):
     """MLM 1984 in the BREACH_METHODS form, with the assumed embankment section."""
     vw_m3, hb_m = _positive("reservoir volume Vw", vw_m3), _positive("breach height hb", hb_m)
     a_ft2 = embankment_area_ft2(hb_m * M_FT, MLM_CREST_FT, MLM_SLOPE_H, MLM_SLOPE_H)
-    b, tf, z = mlm_1984(vw_m3, hb_m, a_ft2 / (M_FT * M_FT))
+    b, tf, z = mlm_1984(vw_m3, hb_m, a_ft2 / (M_FT * M_FT), hb_m, MLM_CREST_FT / M_FT,
+                        2.0 * MLM_SLOPE_H)
     return {"bavg_m": float(b), "tf_s": float(tf), "z": z, "ko": None,
             "note": f"MacDonald & Langridge-Monopolis: embankment section assumed "
                     f"{MLM_CREST_FT:g} ft crest, {MLM_SLOPE_H:g}H:1V faces (the inventory has "
-                    f"neither); side slope 1H:1V"}
+                    f"neither); side slope {MLM_SIDE_SLOPE:g}H:1V, State of Washington width"}
 
 
 def tr60_peak_cfs(vs_acft, hw_ft, a_ft2=None, valley_width_ft=None):
