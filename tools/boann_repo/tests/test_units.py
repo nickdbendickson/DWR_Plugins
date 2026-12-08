@@ -83,6 +83,13 @@ def test_feet_messages_name_the_right_fix_for_each_axis():
         assert "nor from an EPSG code newer than its lists" in m and "converts them again" in m, m
         assert "0.3048006" in m and "--type=Float32" in m, m
         assert "-s_srs" not in m and "26914+5703" not in m, m
+        # from a vertical system in metres, or from none, a reprojection converts nothing but
+        # can move the heights to another vertical datum (about 24 m for EGM96) or to ellipsoidal
+        # heights; the message said it left them as they are (13.5.0 review)
+        assert ("from one in metres, or from none, it does not convert them (it can shift them "
+                "to another vertical datum or to ellipsoidal heights, unless given -novshift)"
+                in m), m
+        assert "leaves them as they are" not in m, m
         assert "'z_units metres'" in m and '[domain] z_units = "metres"' in m, m
     try:
         deckio.resolve_units({"xy_units": "us-ft"})

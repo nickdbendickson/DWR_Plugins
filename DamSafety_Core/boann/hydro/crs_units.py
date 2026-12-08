@@ -9,7 +9,9 @@ Standard library only. NOT_METRE is the list of projected EPSG codes whose axes 
 metre (US survey foot, foot, yards, chains, links, the kilometre), read
 from the EPSG registry (PROJ 9.8.1, EPSG v12.029) - codes are facts, no text of the registry is
 kept - and, since Boann 13.5.0, of the ESRI codes PROJ 9.8.1 has (ArcGIS Pro 3.6) from 37000 up
-(State Plane feet, ESRI:102720, among them); GEOGRAPHIC holds both registries' geographic codes.
+(State Plane feet, ESRI:102720, among them) and the few below it EPSG has no system for (NAD27
+Michigan, Hawaii, Puerto Rico and St Croix in feet; ESRI_BELOW); GEOGRAPHIC holds the geographic
+codes of both registries (ESRI's from 37000 up, and ESRI:4305).
 A code newer than the lists passes; give such a system as a .prj and its WKT is read.
 COMPOUND (Boann 13.5.0) lists the registry's compound codes whose horizontal part these lists
 stop, with their heights' unit and vertical datum.
@@ -56,10 +58,29 @@ def _ranges(text):
     return tuple(out)
 
 
-# ESRI's projected codes not in metres and geographic codes, from 37000 up (Boann 13.5.0): a bare
-# 102720 (ND North ft, as ArcGIS shows it) passed before, ran in feet and stopped writing its
-# GeoTIFFs. ESRI's codes below 37000 are not here: Boann reads a bare code as EPSG, as GDAL does.
+# ESRI's codes (Boann 13.5.0): a bare 102720 (ND North ft, as ArcGIS shows it) passed before, ran
+# in feet and stopped writing its GeoTIFFs. Below 37000 an ArcGIS WKID is the EPSG code of the same
+# system, so Boann reads a bare code there as EPSG's, except the 34 codes PROJ has only as ESRI's,
+# with no EPSG system of that number (ESRI_BELOW: EPSG:26788 is "crs not found"). ESRI:4812 is
+# not one: EPSG:4812 is another system, and Boann reads a bare 4812 as that.
+ESRI_BELOW = _ranges("""
+2181-2187 4305 20062-20063 24721 26761-26765 26788-26790 30591-30592 31491-31495 31917-31922
+32059-32060
+""")
+
+
+def esri_code(code):
+    """True for a code Boann reads as ESRI's: from 37000 up (not 900913, which PROJ has as
+    EPSG:900913), or one of ESRI_BELOW."""
+    if not code:
+        return False
+    c = int(code)
+    return 37000 <= c < 900000 or any(a <= c <= b for a, b in ESRI_BELOW)
+
+
+# ESRI's projected codes not in metres and geographic codes: from 37000 up, and ESRI_BELOW's
 _ESRI_NOT_METRE_TEXT = """
+26761-26765 26788-26790 32059-32060
 65061-65062 102041 102064 102068-102069 102118-102121 102217 102219-102220 102378-102379 102381
 102389-102398 102445-102447 102459-102468 102500-102519 102525-102529 102589 102599-102600
 102604 102629-102646 102648-102700 102704-102705 102707-102730 102733-102761 102763 102766
@@ -80,7 +101,7 @@ _ESRI_NOT_METRE_TEXT = """
 103891-103897 103900-103971 103978 103980 103982 103986-103987 103989
 """
 _ESRI_GEOGRAPHIC_TEXT = """
-37000-37008 37201-37208 37211-37235 37237-37243 37245-37247 37249-37255 37257 37259-37260 104000
+4305 37000-37008 37201-37208 37211-37235 37237-37243 37245-37247 37249-37255 37257 37259-37260 104000
 104009-104028 104030-104033 104047-104050 104100-104145 104179-104186 104199 104220-104221
 104223 104248 104256-104261 104286-104287 104304-104305 104602 104613 104644-104648 104653
 104664 104693 104696-104697 104700-104786 104800-104879 104896-104999
@@ -508,9 +529,9 @@ def height_unit(crs):
 
 
 def _code(code):
-    """A code as gdalwarp takes it: the ESRI codes Boann stops on (37000 and up; not 900913,
-    which PROJ has as EPSG:900913) as ESRI:<code>, the rest as EPSG:<code>."""
-    return ("ESRI:{}" if 37000 <= int(code) < 900000 else "EPSG:{}").format(code)
+    """A code as gdalwarp takes it: an ESRI code (esri_code) as ESRI:<code>, the rest as
+    EPSG:<code>."""
+    return ("ESRI:{}" if esri_code(code) else "EPSG:{}").format(code)
 
 
 def _datum(crs):
@@ -677,8 +698,9 @@ def stop_message(problem, source=None, crs=None, key=False, declared=()):
             body = (name + " in the target, in metres, and GDAL 3.4 or later converts "
                     "heights in feet as it reprojects (do not convert them again): for example "
                     "gdalwarp {} -t_srs EPSG:26914+5703 -ot Float32 -tr 10 10 for NAVD88, "
-                    "or EPSG:26914+7968 for NGVD29{}. For any other vertical CRS use -t_srs "
-                    "EPSG:26914 -novshift, and with no vertical CRS -t_srs EPSG:26914; then {}. "
+                    "or EPSG:26914+7968 for NGVD29{}. For any other vertical CRS, or none, use "
+                    "-t_srs EPSG:26914 -novshift (a 3D geographic system has none, and GDAL "
+                    "moves its heights to the target's datum without -novshift); then {}. "
                     "If only the heights are in feet, multiplying them and giving the grid a "
                     ".prj with a metre vertical CRS is enough. ".format(src, why, multiply))
     if key:

@@ -254,12 +254,17 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
         raise CliError(str(e))
     # Boann 13.4.0 (#687): a level-pool reservoir with a breach (reservoirfile) is routed here and
     # its outflow put on the grid as point inflows in a derived deck (reservoir.py). After the
-    # coordinate-system and unit checks, so a case they stop writes nothing
+    # coordinate-system check and the declaration, so a case they stop writes nothing. The
+    # breakline unit checks run in the engine, after the derived deck is written beside the case,
+    # so the routed table goes into the results folder only once the run has finished
+    # (Boann 13.5.0): a case they stop leaves that folder as it was
     from . import reservoir
     try:
-        par_path, res_summary = reservoir.prepare(par_path, log=None if quiet else out)
+        par_path, res_summary = reservoir.prepare(par_path, log=None if quiet else out,
+                                                  table_now=False)
     except reservoir.ReservoirError as e:
         raise CliError(str(e))
+    res_table = res_summary.pop("reservoir_table", None) if res_summary else None
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     from . import backends
     was = os.environ.get(backends.PROFILE_ENV)
@@ -285,6 +290,7 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
                 os.environ[backends.PROFILE_ENV] = was
     stats = dict(stats or {})
     if res_summary:
+        reservoir.write_table(res_summary["reservoir_csv"], res_table)
         stats.update(res_summary)
         stats["outputs_written"] = list(stats.get("outputs_written") or ()) + \
             [res_summary["reservoir_csv"]]

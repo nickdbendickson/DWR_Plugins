@@ -95,7 +95,7 @@ library only). The engine's own files do not change.
 | `<resroot>_results.nc` | Only when asked for (`nc`): the peak grids in one CF-1.8 NetCDF (classic, 64-bit offsets). |
 | `<resroot>_run.json` | Always: Boann and solver versions, device, command, the case's settings, every input file with its SHA-256, every output with its SHA-256, the CRS, the mass balance, the smallest time step and when, and warnings (volume error over 1 %, clipped water over 0.1 %, no coordinate system). |
 
-Case keys: `crs` (`EPSG:26914`, `26914`, WKT, or a path to a .prj; without it a `.prj` beside the
+Case keys: `crs` (`EPSG:26914`, `26914`, `ESRI:102003`, WKT, or a path to a .prj; without it a `.prj` beside the
 DEM is used), `outputs` (`tif`, `csv`, `geojson`, `nc`, `all` or `none`; default
 `tif csv geojson`), `extent_depths`, `arrival_bands`. `--outputs` on the command line overrides
 `outputs`. The GeoJSON polygons are traced cell by cell (cells that touch only at a corner are
@@ -124,17 +124,23 @@ system's header (for a local system in metres with heights in feet, convert only
 reproject an ArcInfo grid (its `.prj` saved without a byte-order mark, which GDAL does not read) and then convert its heights; or reproject with
 `gdalwarp -s_srs <the .prj>` to a metre system that keeps the `.prj`'s vertical datum in metres
 (`EPSG:26914+5703` for NAVD88, `+7968` for NGVD29), which converts heights in feet as it goes
-(do not convert them again). For any other vertical system use `-t_srs EPSG:26914 -novshift`,
-and with no vertical system `-t_srs EPSG:26914`; then multiply heights in feet by 0.3048 (US
-survey feet 0.3048006), keeping floating point (`-ot Float32`). The unit is read from the WKT (the `crs` key or the `.prj` beside the DEM;
+(do not convert them again). For any other vertical system, or none, use `-t_srs EPSG:26914
+-novshift` (without it GDAL moves a 3D geographic system's heights to the target's datum); then
+multiply heights in feet by 0.3048 (US survey feet 0.3048006), keeping floating point (`-ot Float32`). The unit is read from the WKT (the `crs` key or the `.prj` beside the DEM;
 the EPSG code is the horizontal system's own, else a compound system's own), or, for a bare EPSG
 code, from the EPSG registry's lists of projected codes that are not in metres, of geographic
 codes, of Mercator and Plate Carree codes and (Boann 13.5.0) of compound codes whose horizontal
 part those lists stop, with their heights' unit and vertical datum (`crs_units.py`; such as
 EPSG:8707, ND North ft + NAVD88 ft, and EPSG:5498, NAD83 + NAVD88), and, since 13.5.0, of ESRI's
-projected codes not in metres and geographic codes from 37000 up (a bare `102720`, ND North ft as
-ArcGIS shows it, ran in feet before and failed writing its first GeoTIFF; an ESRI code in metres,
-such as `102003`, now writes its GeoTIFFs too, as `ESRI:102003`). A case with no `crs` and no `.prj` cannot be judged and runs with the "no
+projected codes not in metres and geographic codes, from 37000 up and the few below it that EPSG
+has no system for (NAD27 Michigan, Hawaii, Puerto Rico and St Croix in feet; a bare `102720`, ND
+North ft as ArcGIS shows it, ran in feet before and failed writing its first GeoTIFF). Below
+37000 Boann reads a code as EPSG's; `crs ESRI:102003` names an ESRI code outright. An ESRI code in
+metres, such as `102003`, now runs, but a GeoKey holds only an EPSG code below 32767: its GeoTIFFs
+name `ESRI:102003` in a user-defined GeoKey with none of its parameters, and GDAL reads them as a
+local system with no georeference (as it does a WKT with no EPSG code), so `run.json` warns,
+and the system is assigned to them before use (`gdal_edit.py -a_srs ESRI:102003 <the .tif>`).
+The GeoJSON files name it (`urn:ogc:def:crs:ESRI::102003`). A case with no `crs` and no `.prj` cannot be judged and runs with the "no
 coordinate system" warning; a height in feet under a `.prj` that says nothing of heights is not
 detected either, so check the DEM's vertical unit yourself.
 
@@ -282,7 +288,8 @@ magnitude between soils: sweep it with `boann ensemble --dist res_kd=...`. The f
 are in `reservoir.py`'s notes.
 
 `<resroot>.reservoir.csv` holds the routed pool every step (time, level, volume, inflow, breach
-and spillway flow, tailwater, breach invert and bottom width); the run's stats and `run.json`
+and spillway flow, tailwater, breach invert and bottom width), written once the run has finished
+(Boann 13.5.0: a case the engine stops leaves the results folder as it was); the run's stats and `run.json`
 carry the peak, its time, the volume released and the parameters used (and where Froehlich's
 filled them in). The flow series on the grid is thinned to stay within 0.2 % of the peak and
 scaled to keep the routed volume.

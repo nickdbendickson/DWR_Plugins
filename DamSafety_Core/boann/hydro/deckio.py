@@ -142,7 +142,7 @@ def _write_asc_fast(path, a, header, fmt):
 
 # -- DEM unit contract ---------------------------------------------------------------------
 # An ESRI ASCII grid carries no unit field, so the DEM's vertical/horizontal unit can only
-# come from the deck. Boann solves in SI (G = 9.80665 m/s^2); a grid in US survey feet read
+# come from the deck. Boann solves in SI and converts no unit; a grid in US survey feet read
 # as metres inflates every elevation and depth ~3.28x and flips the ACER TM-11 hazard class.
 _METRE_UNITS = {"m", "metre", "metres", "meter", "meters"}
 _FOOT_UNITS = {"ft", "foot", "feet", "usft", "usfeet", "ussurveyfoot", "surveyfoot",

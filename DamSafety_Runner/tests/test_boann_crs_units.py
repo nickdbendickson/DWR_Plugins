@@ -32,12 +32,21 @@ or in degrees used to run and give a wrong flood whose GeoTIFFs said metres.
   code is named with --config OSR_USE_NON_DEPRECATED NO (GDAL reads EPSG:6871 as World
   Mercator, 21 km off, without it) and a horizontal one with -novshift (EPSG:4957's heights).
 - boann_crs_esri_codes (13.5.0): a bare ESRI code in feet (102720) or degrees stops, named
-  ESRI:, and one in metres (102003) writes its GeoTIFFs; with GDAL, the ESRI lists agree with it.
+  ESRI:, and one in metres (102003) writes its GeoTIFFs (which GDAL reads as a local system, so
+  run.json warns and says how to assign it), and its GeoJSON and NetCDF files name ESRI:102003;
+  with GDAL, the ESRI lists agree with it.
+- boann_crs_esri_codes_below_37000_and_the_esri_key (13.5.0): the 34 codes below 37000 PROJ has
+  only as ESRI's (26788, NAD27 Michigan North ft, among them) are read as ESRI's and stop when in
+  feet or degrees; the key takes ESRI:102003 and refuses ESRI: on a code EPSG has.
+- boann_crs_wkt_route_keeps_a_3d_geographic_systems_heights (13.5.0, GDAL): a 3D geographic
+  system given as a key file or .prj gets -novshift for its target with no vertical CRS, which
+  keeps its heights.
 - boann_crs_stop_routes_convert_declared_feet_heights_once (13.5.0, GDAL 3.8 or later):
   following the stops for a deck in feet on EPSG:4269+5703, EPSG:2265+5703 and
   EPSG:26914+6360, with a crs key naming an ArcInfo .prj in State Plane feet, and with a crs key
   of EPSG:8707 (running the gdalwarp command the stop gives), ends with the grid where it
   belongs and the heights in metres, converted once."""
+import json
 import os
 import shutil
 import tempfile
@@ -884,13 +893,50 @@ def boann_crs_esri_codes():
     try:
         tif = os.path.join(tmp, "a.tif")
         o.write_geotiff(tif, np.ones((3, 3)), 0.0, 0.0, 10.0, crs=metre)     # struct.error before
+        # the GeoJSON and NetCDF files name the code's own authority: OGR read a GeoJSON naming
+        # EPSG:102003, which PROJ does not have, as WGS 84 with no error
+        gj = os.path.join(tmp, "a.geojson")
+        o.write_geojson(gj, [({"band": 1}, [[[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0),
+                                               (0.0, 0.0)]]])], crs=metre)
+        with open(gj) as f:
+            assert json.load(f)["crs"]["properties"]["name"] == "urn:ogc:def:crs:ESRI::102003"
+        nc_path = os.path.join(tmp, "a.nc")
+        nc = o.NetcdfFrames(nc_path, 3, 3, 0.0, 0.0, 10.0, metre,
+                            frame_vars=[("depth", "m", "water depth", None)])
+        nc.add(0.0, {"depth": np.ones((3, 3))})
+        nc.close()
+        with open(nc_path, "rb") as f:
+            raw = f.read()
+        assert b"ESRI:102003" in raw and b"EPSG:102003" not in raw
+        # a GeoKey holds only an EPSG code below 32767, so run.json warns that GDAL reads the
+        # GeoTIFFs as a local system and says how to assign the system (an ESRI code, a WKT
+        # with no EPSG code); not when no GeoTIFF is written, nor for an EPSG code
+        w = o.manifest_warnings({}, 0.0, metre, tif=True)
+        assert len(w) == 1 and "the GeoTIFFs name ESRI:102003 in a user-defined GeoKey" in w[0] \
+            and "gdal_edit.py -a_srs ESRI:102003 <the .tif>" in w[0], w
+        wkt_only = o.parse_crs(UTM_M)                  # a WKT with no authority
+        assert wkt_only.epsg is None, wkt_only.epsg
+        w = o.manifest_warnings({}, 0.0, wkt_only, tif=True)
+        assert len(w) == 1 and "a WKT with no EPSG code a GeoKey holds" in w[0] \
+            and "gdal_edit.py -a_srs <the .prj> <the .tif>" in w[0], w
+        assert o.manifest_warnings({}, 0.0, metre, tif=False) == []
+        assert o.manifest_warnings({}, 0.0, o.parse_crs("EPSG:26914"), tif=True) == []
         _stops(valley_deck(os.path.join(tmp, "esri"), sim_s=600.0, extra=["crs 102720"]),
                "(ESRI:102720) does not measure in metres", "-s_srs ESRI:102720")
         try:
             from osgeo import gdal, osr
         except ImportError:
             return
-        assert gdal.Open(tif).GetSpatialRef().GetName() == "ESRI:102003"
+        sr = gdal.Open(tif).GetSpatialRef()
+        # GDAL reads the user-defined key as a local system with that name, no georeference
+        assert sr.GetName() == "ESRI:102003" and sr.IsLocal() and not sr.IsProjected()
+        ds = gdal.Open(tif, gdal.GA_Update)             # the warning's gdal_edit.py -a_srs
+        a_srs = osr.SpatialReference()
+        a_srs.SetFromUserInput("ESRI:102003")
+        ds.SetSpatialRef(a_srs)
+        ds = None
+        sr = gdal.Open(tif).GetSpatialRef()
+        assert sr.IsProjected() and "Albers" in sr.GetName(), sr.ExportToWkt()
         nm = gg = 0
         gdal.PushErrorHandler("CPLQuietErrorHandler")
         try:
@@ -913,5 +959,127 @@ def boann_crs_esri_codes():
         finally:
             gdal.PopErrorHandler()
         assert nm > 600 and gg > 300, (nm, gg)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_crs_esri_codes_below_37000_and_the_esri_key():
+    """Boann 13.5.0 review round 4: below 37000 an ArcGIS WKID is the EPSG code of the same
+    system, but 34 codes there PROJ has only as ESRI's (ESRI_BELOW), among them NAD27 Michigan,
+    Hawaii, Puerto Rico and St Croix in feet: `crs 26788` ran in feet, its GeoTIFFs naming an
+    EPSG code PROJ does not have. They stop now and are named ESRI:, and a metre one is written
+    with a user-defined GeoKey; ESRI:4305 is geographic; 4812 stays EPSG's (EPSG:4812 is another
+    system than ESRI:4812). The key takes `ESRI:102003`, the form Boann names a code in, and
+    refuses `ESRI:` on a code below 37000 that EPSG has. With GDAL, each of ESRI_BELOW is a
+    system as ESRI's and none as EPSG's."""
+    for code in (26761, 26765, 26788, 26789, 26790, 32059, 32060):
+        c = o.parse_crs(str(code))
+        assert c.authority == "ESRI" and c.label() == "ESRI:{}".format(code), c.label()
+        p = cu.unit_problem(c)
+        assert p.startswith("the coordinate system (ESRI:{}) does not measure in metres".format(
+            code)), p
+        m = cu.stop_message(p, "crs key", crs=c, key=True)
+        assert "-s_srs ESRI:{} -t_srs EPSG:26914 -novshift".format(code) in m, m
+    p = cu.unit_problem(o.parse_crs("4305"))
+    assert p == "the coordinate system (ESRI:4305) is in degrees of longitude and latitude", p
+    for code in (31491, 2181, 24721):                # ESRI's only, in metres
+        c = o.Crs(epsg=code)
+        assert c.authority == "ESRI" and cu.unit_problem(c) == "", code
+        keys, cit = o._geokeys(c)
+        assert 32767 in keys and code not in keys and cit == "ESRI:{}|".format(code), keys
+    c = o.parse_crs("4812")
+    assert c.label() == "EPSG:4812" and cu.unit_problem(c) == "" and c.in_geokey
+    for value in ("ESRI:102003", "esri: 102003", " ESRI:102003 "):
+        c = o.parse_crs(value)
+        assert c.epsg == 102003 and c.label() == "ESRI:102003" and c.source == "crs key", value
+    assert cu.unit_problem(o.parse_crs("ESRI:102720")).startswith(
+        "the coordinate system (ESRI:102720) does not measure in metres")
+    assert o.parse_crs("ESRI:26788").label() == "ESRI:26788"
+    for value, code in (("ESRI:26914", 26914), ("ESRI:4812", 4812)):
+        try:
+            o.parse_crs(value)
+        except ValueError as e:
+            assert "below 37000 Boann reads a code as EPSG's" in str(e) \
+                and "give crs EPSG:{} if that is the system".format(code) in str(e), str(e)
+        else:
+            raise AssertionError("read: " + value)
+    tmp = tempfile.mkdtemp(prefix="boann_crs_units_")
+    try:
+        _stops(valley_deck(os.path.join(tmp, "michigan"), sim_s=600.0, extra=["crs 26788"]),
+               "(ESRI:26788) does not measure in metres", "-s_srs ESRI:26788")
+        _stops(valley_deck(os.path.join(tmp, "esri_key"), sim_s=600.0,
+                           extra=["crs ESRI:102720"]),
+               "(ESRI:102720) does not measure in metres", "-s_srs ESRI:102720")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        from osgeo import gdal, osr
+    except ImportError:
+        return
+    gdal.PushErrorHandler("CPLQuietErrorHandler")
+    try:
+        for lo, hi in cu.ESRI_BELOW:
+            for code in range(lo, hi + 1):
+                s = osr.SpatialReference()
+                try:
+                    ok = s.SetFromUserInput("EPSG:{}".format(code)) == 0
+                except RuntimeError:
+                    ok = False
+                assert not ok, ("EPSG has", code)
+                s = osr.SpatialReference()
+                assert s.SetFromUserInput("ESRI:{}".format(code)) == 0, ("ESRI lacks", code)
+                if cu.epsg_geographic(code):
+                    assert s.IsGeographic(), code
+                elif cu.epsg_not_metre(code):
+                    assert s.IsProjected() and abs(s.GetLinearUnits() - 1.0) > 1e-4, code
+                else:
+                    assert s.IsProjected() and abs(s.GetLinearUnits() - 1.0) < 1e-9, code
+    finally:
+        gdal.PopErrorHandler()
+
+
+@test
+def boann_crs_wkt_route_keeps_a_3d_geographic_systems_heights():
+    """Boann 13.5.0 review round 4, with GDAL: a 3D geographic system (EPSG:4957, NAD83(HARN) 3D)
+    given as a crs key file, in the ESRI form ArcGIS writes or as WKT2, stops for degrees, and
+    its route said "with no vertical CRS -t_srs EPSG:26914" with no -novshift: GDAL then moved
+    the heights to the target's datum while the note said the route does not convert them. The
+    .prj and key-file routes give -novshift for a system with no vertical CRS too, and following
+    it keeps the heights."""
+    try:
+        from osgeo import gdal, osr
+    except ImportError:
+        raise Skip("needs GDAL")
+    import numpy as np
+    g3d = osr.SpatialReference()
+    g3d.ImportFromEPSG(4957)
+    esri = g3d.Clone()
+    esri.MorphToESRI()
+    tmp = tempfile.mkdtemp(prefix="boann_crs_units_")
+    try:
+        for name, wkt in (("esri", esri.ExportToWkt()),
+                          ("wkt2", g3d.ExportToWkt(["FORMAT=WKT2_2019"]))):
+            key = os.path.join(tmp, name + ".prj")
+            with open(key, "w") as f:
+                f.write(wkt)
+            c = o.parse_crs(key)
+            p = cu.unit_problem(c)
+            assert "degrees of longitude and latitude" in p, (name, p)
+            for k in (True, False):                   # the key file, or a .prj beside the DEM
+                m = cu.stop_message(p, key, crs=c, key=k, declared=("z",))
+                assert "For any other vertical CRS, or none, use -t_srs EPSG:26914 -novshift" \
+                    in m, (name, m)
+                assert "with no vertical CRS -t_srs EPSG:26914;" not in m, (name, m)
+                assert "the route above does not convert them" in m, (name, m)
+            src = gdal.GetDriverByName("MEM").Create("", 20, 20, 1, gdal.GDT_Float32)
+            src.SetGeoTransform((-97.6, 0.01, 0.0, 32.6, 0.0, -0.01))
+            src.GetRasterBand(1).Fill(300.0)
+            out = gdal.Warp("", src, format="MEM", srcSRS=key, dstSRS="EPSG:26914",
+                            options=["-novshift"], outputType=gdal.GDT_Float32,
+                            dstNodata=-9999)
+            a = out.GetRasterBand(1).ReadAsArray()
+            a = a[a != -9999]
+            assert a.size and np.allclose(a, 300.0, atol=1e-3), (name, a.min(), a.max())
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
