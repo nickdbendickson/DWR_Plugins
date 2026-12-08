@@ -454,21 +454,34 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   `n_bface` / `bbase` were the never-read `src_cfl` / `advect` words.
 - **Not yet.** FV2, DG2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
 
-## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 12.1.0)
+## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 12.1.0, mesh builder 12.2.0)
 
 The FV1 shock-capturing scheme on a static block quadtree: fine cells where the ground or the
 deck needs them, cells of 2, 4 or 8 fine cells a side elsewhere. The deck is the uniform FV1's;
-the mesh comes from the `.par`:
+the mesh comes from the `.par`'s `qt_*` words, or a TOML case's `[mesh]` table (Boann 12.2.0,
+qtbuild.py). Each tile takes the finest level any rule asks for:
 
-| key | meaning | default |
-|---|---|---|
-| `qt_tol M` | a tile takes the coarsest level whose leaf mean beds stand within M metres of every fine bed under them | 0.10 |
-| `qt_maxlevel K` | coarsest level, 0..3 (leaves of 1, 2, 4 or 8 fine cells) | 3 |
-| `qt_tile T` | tile side in fine cells (a power of two) | 16 |
-| `qt_levels FILE` | the tile levels themselves, one integer per tile (rows north to south), in place of `qt_tol` | - |
+| `.par` word | `[mesh]` key | rule | default |
+|---|---|---|---|
+| - | `kind = "quadtree"` | run FV1 on the quadtree (solver `fvq`) | `"uniform"` |
+| `qt_finest M` | `finest` | must equal the DEM's cell (checked) | the DEM's cell |
+| `qt_coarsest M` | `coarsest` | coarsest cell, m (or `qt_maxlevel K`, 0..3) | 8x finest |
+| `qt_tol M` | `tol` | relief: the coarsest level whose leaf mean beds stand within M m of every fine bed | 0.10 |
+| `qt_channels` | `refine_channels` | main channels (D4 flow accumulation on the filled DEM over `qt_channel_km2`, plus `qt_channel_buffer` m each side) finest | off; 1.0 km2, 20 m |
+| `qt_line_buffer M` | `line_buffer` | breakline faces and M m each side finest | 20 |
+| `qt_point_radius M` | `point_radius` | inflow points (dam, breach hydrograph) and M m around finest | 300 |
+| `qt_areas FILE` | `refine_areas` | GeoJSON polygons, each at its `cell_m` (default finest) | - |
+| `qt_blockmap STEM` | `block_map` | where the block map goes | `<resroot>_blocks` |
+| `qt_levels FILE` | `levels` | run on a block map (the `.asc` written here, edited) instead of the rules | - |
+| `qt_tile T` | `tile` | tile side in fine cells (a power of two) | 16 |
 
-Tiles holding NoData, reaching past the grid's edge, carrying a breakline face or a gauge line,
-or part wet and part dry at the start stay fine, then neighbouring tiles are held within one
+`boann mesh CASE.toml` (or a `.par`) builds the quadtree and writes the block map without running:
+`STEM.asc` (cell size in metres per tile; edit it in QGIS and give it back as `levels`), `STEM.tif`
+and `STEM.geojson` (one polygon per cell size). Every quadtree run writes it too.
+
+Tiles holding NoData, reaching past the grid's edge, carrying a breakline face, a gauge line or
+an inflow cell, or part wet and part dry at the start stay fine (an inflow cell stays fine even
+on a given `levels` map), then neighbouring tiles are held within one
 level of each other (2:1). A coarse cell's bed is the mean of its fine beds. Each face's flux
 leaves one cell and enters the other, so the volume balances to rounding; at a level jump the face
 is the Audusse hydrostatic reconstruction, between cells of one size the uniform FV1's surface

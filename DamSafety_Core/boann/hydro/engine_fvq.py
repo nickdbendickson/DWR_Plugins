@@ -4,16 +4,11 @@ finite-volume scheme (kernels_fv.metal) on the leaf cells of a static block quad
 2, 4 or 8 fine cells a side elsewhere, one global time step. The same .par deck and the same
 result files as engine_fv.py, written on the deck's fine grid.
 
-The mesh, from the .par:
-    qt_levels FILE     the tile levels, one integer per tile of qt_tile x qt_tile fine cells
-                       (whitespace text, rows north to south); else built from the bed:
-    qt_maxlevel K      coarsest level (0..3: leaves of 1, 2, 4 or 8 fine cells; default 3)
-    qt_tol M           a tile takes the coarsest level whose leaf mean beds stand within M
-                       metres of every fine bed under them (default 0.10)
-    qt_tile T          tile side in fine cells (default 16)
-NoData, the grid's edge, breakline faces and gauge lines keep their tiles at level 0; a tile
-whose leaves would be part wet and part dry at the start is kept fine too (a lake stays at
-rest); then the 2:1 rule.
+The mesh comes from the .par's qt_* words (qtbuild.py: relief, channels, breaklines, inflow
+points, area polygons, or an edited block map; a TOML case's [mesh] table writes them). NoData,
+the grid's edge, breakline faces, gauge lines and tiles part wet at the start stay fine; then the
+2:1 rule. Each run writes its block map (<resroot>_blocks.asc / .tif / .geojson); `boann mesh`
+writes it without running.
 
 Results on the fine grid: a fine leaf's own values; a wet coarse leaf holds one water level over
 its fine beds (depth max(0, level - fine bed)) that keeps the leaf's volume (qtmesh.depth_fine: the
@@ -35,6 +30,7 @@ from . import deckio as bl
 from . import backends as be
 from . import breakline as brk
 from . import fvdeck as mfe
+from . import qtbuild
 from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
@@ -44,7 +40,6 @@ G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA
 BATCH_STEPS = 64
-TOL_DEFAULT = 0.10
 
 EngineError = bl.EngineError
 Cancelled = bl.Cancelled
@@ -74,63 +69,17 @@ def refuse(d):
                           "Boann's quadtree FV1 does not support yet. Use the FV1 engine.")
 
 
-def _num(par, key, default):
-    v = par.get(key, default)
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        raise EngineError("the .par file's '{}' is not a number ({!r})".format(key, v))
-
-
-def wetdry_tiles(h0, valid, tile, max_level):
-    """tiles where a leaf of some level 1..max_level would be part wet, part dry at the start"""
-    ny, nx = h0.shape
-    nty, ntx = qtmesh.tiles_of(ny, nx, tile)
-    wet = np.zeros((nty * tile, ntx * tile), bool)
-    wet[:ny, :nx] = (h0 > 0) & valid
-    w = wet.reshape(nty, tile, ntx, tile)
-    return w.any(axis=(1, 3)) & ~w.all(axis=(1, 3))
-
-
-def mesh_levels(d):
-    """the deck's tile levels (qt_levels file, else from the bed), 2:1 balanced"""
-    par = d.par
-    tile = int(_num(par, "qt_tile", qtmesh.TILE))
-    if tile < 1 or tile & (tile - 1):
-        raise EngineError("qt_tile must be a power of two (got {})".format(tile))
-    kmax = int(_num(par, "qt_maxlevel", qtmesh.MAX_LEVEL))
-    kmax = max(0, min(kmax, tile.bit_length() - 1))
-    nty, ntx = qtmesh.tiles_of(d.ny, d.nx, tile)
-    cells = qtmesh.crest_cells(getattr(d, "crest", {}) or {}, d.nx)
-    cells += qtmesh.gauge_cells(d.gauges, d.ny, d.nx, d.dx, d.xll, d.yll)
-    if "qt_levels" in par and par["qt_levels"] is not True:
-        path = getattr(d, "qt_levels_path", None) or str(par["qt_levels"])
-        try:
-            lv = np.loadtxt(path, dtype=np.int64, ndmin=2)
-        except (OSError, ValueError) as e:
-            raise EngineError("cannot read the qt_levels file: {}".format(e))
-        if lv.shape != (nty, ntx):
-            raise EngineError("the qt_levels file is {} x {} tiles; this grid needs {} x {} "
-                              "tiles of {} cells".format(lv.shape[0], lv.shape[1], nty, ntx,
-                                                         tile))
-        lv = np.clip(lv, 0, kmax)
-    else:
-        tol = _num(par, "qt_tol", TOL_DEFAULT)
-        lv = qtmesh.levels_by_relief(d.z, d.valid, tol, kmax, tile)
-    lv[qtmesh.forced_fine(d.valid, tile, cells)] = 0
-    lv[wetdry_tiles(d.h0, d.valid, tile, kmax)] = 0
-    return tile, qtmesh.balance(lv)
-
-
 class Engine:
     def __init__(self, deck, backend, levels=None, tile=None):
         self.d = d = deck
         self.b = backend
         refuse(d)
+        self.mesh_notes = {}
         if levels is None:
-            tile, levels = mesh_levels(d)
+            tile, levels, self.mesh_notes = qtbuild.levels_for_deck(d)
         else:
             tile = tile or qtmesh.TILE
+        self.levels, self.tile = np.asarray(levels), tile
         self.zref = float(d.z[d.valid].min()) if d.valid.any() else 0.0
         try:
             m = self.mesh = qtmesh.Mesh(d.z, d.valid, d.n, d.h0, d.dx, levels, tile,
@@ -247,6 +196,8 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
     root = d.root
     sim, massint, saveint = d.sim, d.massint, d.saveint
     gauges = qtmesh.gauge_faces(m, d.gauges, xll, yll)
+    blocks = qtbuild.write_block_map(qtbuild.blockmap_stem(d), eng.levels, d, eng.tile,
+                                     qtbuild.case_crs(d))
     say("Quadtree: {leaf_cells:,} cells for {fine_cells:,} fine cells ({reduction}x fewer), "
         "{faces:,} faces; cells by side (fine cells): {cells_by_size}".format(**m.stats()))
 
@@ -368,7 +319,7 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
              "wall_s": round(wall, 2), "cells": nx * ny, "leaf_cells": nc,
              "injected_m3": vin, "outflow_m3": vout, "final_volume_m3": vol,
              "mass_error_m3": vol - (vol0 + vin - vout), "clipped_m3": clip, "rain_m3": vrain,
-             "quadtree": m.stats()}
+             "quadtree": dict(m.stats(), block_map=blocks, **eng.mesh_notes)}
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     if getattr(d, "crest", None):
         stats["breaklines"] = brk.summary(d.crest, d.z, d.nx, d.dx)
