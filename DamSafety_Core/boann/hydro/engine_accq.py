@@ -22,7 +22,7 @@ grid.
 Bridges (0.2.0, Boann 12.4.0): the uniform ACC's bridge face update, word for word, on bridge
 faces whose two cells are kept fine (the face's slope over dx, as on the uniform grid).
 
-In-terrain breach (1.1.0, Boann 13.5.0): the uniform ACC's notch (bc9.Breach), word for word, on
+In-terrain breach (1.1.0, Boann 13.6.0): the uniform ACC's notch (bc9.Breach), word for word, on
 the same bed-update times. Every breach cell is kept fine, so the notch lowers that cell's own bed
 as on the uniform grid. The .pool file reads the pool from the leaves whose fine cells are mostly
 under the pool mask: the water they hold, and the net discharge across the faces round them.
@@ -49,7 +49,7 @@ from . import qtmesh
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC on a quadtree (local inertial, block quadtree)"
-VERSION = "1.1.0"     # 1.1.0 (Boann 13.5.0): in-terrain breach. 1.0.0 (Boann 13.0.0): friction on the new discharge (as ACC). 0.2.0 (Boann 12.4.0): culvert links and bridges. 0.1.0 (Boann 12.3.0): first quadtree ACC (CPU, Metal, OpenCL)
+VERSION = "1.1.0"     # 1.1.0 (Boann 13.6.0): in-terrain breach. 1.0.0 (Boann 13.0.0): friction on the new discharge (as ACC). 0.2.0 (Boann 12.4.0): culvert links and bridges. 0.1.0 (Boann 12.3.0): first quadtree ACC (CPU, Metal, OpenCL)
 
 G, H_DRY, H_VEL, H_MAX = e9.G, e9.H_DRY, e9.H_VEL, e9.H_MAX
 NODATA = e9.NODATA

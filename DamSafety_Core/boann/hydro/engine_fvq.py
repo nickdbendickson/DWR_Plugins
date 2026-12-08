@@ -19,7 +19,7 @@ Culverts (0.2.0, Boann 12.4.0): the uniform FV1's culvert links, word for word. 
 outlet patch cell and level cell is kept fine (also on a block map read back), so the link reads
 and feeds them as on the uniform grid.
 
-In-terrain breach (0.3.0, Boann 13.5.0): the uniform FV1's notch (fvdeck.TerrainBreach), word for
+In-terrain breach (0.3.0, Boann 13.6.0): the uniform FV1's notch (fvdeck.TerrainBreach), word for
 word. Every breach cell is kept fine, so the notch lowers that cell's own bed between batches as on
 the uniform grid; the pool volume is read from the leaves under the pool mask, the peak water level
 (.mxe) and the final bed (.bed) as the uniform FV1 writes them.
@@ -45,7 +45,7 @@ from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing on a quadtree (HLLC finite volume, block quadtree)"
-VERSION = "0.3.0"     # 0.3.0 (Boann 13.5.0): in-terrain breach. 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
+VERSION = "0.3.0"     # 0.3.0 (Boann 13.6.0): in-terrain breach. 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
 G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA

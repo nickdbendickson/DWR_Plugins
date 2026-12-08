@@ -642,7 +642,7 @@ level over the fine beds under it that keeps its volume (its own level where tha
 fine bed; on a shallow cell over rough ground a lower level, its water poured into the low fine
 cells, so the map holds what the mass balance holds). A mesh of fine cells only gives the uniform
 FV1's answer bit for bit (test_boann_fvq.py, gate G0). Culverts run (Boann 12.4.0, below). An in-terrain
-breach runs (Boann 13.5.0, below). Not on the quadtree yet (refused with a message): bridges,
+breach runs (Boann 13.6.0, below). Not on the quadtree yet (refused with a message): bridges,
 rainfall losses, water-level edges, restart files. It runs on Metal, OpenCL or the CPU build, like FV1.
 
 ## Quadtree ACC (`--solver accq`, alias `acc-quadtree`; Boann 12.3.0)
@@ -662,11 +662,11 @@ point levels run on the quadtree ACC. Use it for subcritical floodplain and stor
 fast dam-break fronts the local-inertial scheme itself rings (no advection term), and the
 quadtree's level jumps damp that ringing, so peaks come out lower than the uniform ACC's there:
 use `fvq` or FV1 for those. Culverts and bridges run (Boann 12.4.0, below). An in-terrain breach
-runs (Boann 13.5.0, below). Not on the quadtree ACC yet (refused with a message): rainfall losses;
+runs (Boann 13.6.0, below). Not on the quadtree ACC yet (refused with a message): rainfall losses;
 no restart files or tracker products.
 CPU (float64, the reference), Metal and OpenCL (float32).
 
-## In-terrain breach on the quadtree (`breachfile`: `fvq` and `accq`; Boann 13.5.0)
+## In-terrain breach on the quadtree (`breachfile`: `fvq` and `accq`; Boann 13.6.0)
 
 The same breach file and notch as the uniform engines: FV1's (fvdeck.TerrainBreach) on `fvq`,
 ACC's (bc9.Breach, on the same bed-update times) on `accq`, word for word. Every breach cell is
