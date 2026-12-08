@@ -217,6 +217,49 @@ def nit_face_options_kernel_equals_the_float64_reference():
 
 
 @test
+def nit_depth_floor_kernel_equals_the_float64_reference_and_is_off_by_default():
+    """13.1.0: `nitfloor 1` (the slope rule's depth floor) gives the same answer in the compiled
+    kernel as in the float64 reference, step for step; without it the run is the slope rule
+    unchanged, and it is ignored (with a note) under facerule subedge."""
+    _need_cpu_build()
+    en, nb, nr, _nt = _mods()
+    d = tempfile.mkdtemp(prefix="nit_floor_")
+    try:
+        deck = en.Deck(_mixed_deck(d, extra=("subgrid 4", "nitfloor 1")))
+        assert deck.depth_floor is True
+        m = en.Model(deck, nb.make_backend("cpu"))
+        assert float(m.a["cst"][nb.C["FLOOR"]]) == 1.0
+        ser = [(np.asarray(ts), np.asarray(vs) * (deck.dxf / m.t.dx if k == 0 else 1.0))
+               for k, (ts, vs) in enumerate(deck.series)]
+        ref = nr.Model(m.t, m.ok, m.ncell, series=ser, points=m.points, ekind=m.ekind,
+                       elev=m.elev, eser=np.where(m.ekind == 3, m.eser, -1),
+                       face_rule=deck.rule, cfl=deck.cfl, dt_max=deck.dt_max, depth_floor=True)
+        ref.V, ref.eta = m.ref.V.copy(), m.ref.eta.copy()
+        ref.V0 = ref.volume()
+        t = 0.0
+        for _ in range(300):
+            out = m.batch(t, 600.0, 1)
+            ref.step(float(m.a["cst"][nb.C["DT"]]))
+            t = out["t"]
+        eta = m.a["eta"].reshape(m.nyc, m.nxc)
+        assert np.abs(eta - ref.eta).max() < 1e-10, np.abs(eta - ref.eta).max()
+        assert abs(ref.mass_error()) < 1e-8 * max(ref.vol_in, 1.0), ref.mass_error()
+        assert en.Deck(_mixed_deck(os.path.join(d, "o"), extra=("subgrid 4",))).depth_floor is False
+        assert en.Deck(_mixed_deck(os.path.join(d, "s"), extra=(
+            "subgrid 4", "facerule subedge", "nitfloor 1"))).depth_floor is False
+
+        def run(tag, *extra):
+            s = _run(_mixed_deck(os.path.join(d, tag), sim=300.0, extra=("subgrid 4",) + extra))
+            return s, _read_asc(os.path.join(d, tag, "results", "run.max"))
+        s0, h0 = run("base")
+        assert s0["depth_floor"] is False
+        _s, h_off = run("off", "nitfloor 0")
+        assert np.array_equal(h0, h_off)
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
 def nit_face_options_are_off_by_default_and_change_the_answer_when_on():
     _need_cpu_build()
     d = tempfile.mkdtemp(prefix="nit_optoff_")
