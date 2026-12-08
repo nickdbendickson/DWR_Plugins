@@ -565,9 +565,9 @@ Results are written on the fine grid: a fine cell's own values; a wet coarse cel
 level over the fine beds under it that keeps its volume (its own level where that clears every
 fine bed; on a shallow cell over rough ground a lower level, its water poured into the low fine
 cells, so the map holds what the mass balance holds). A mesh of fine cells only gives the uniform
-FV1's answer bit for bit (test_boann_fvq.py, gate G0). Culverts run (Boann 12.4.0, below). Not on
-the quadtree yet (refused with a message): bridges, rainfall losses, water-level edges, an
-in-terrain breach, restart files. It runs on Metal, OpenCL or the CPU build, like FV1.
+FV1's answer bit for bit (test_boann_fvq.py, gate G0). Culverts run (Boann 12.4.0, below). An in-terrain
+breach runs (Boann 13.4.0, below). Not on the quadtree yet (refused with a message): bridges,
+rainfall losses, water-level edges, restart files. It runs on Metal, OpenCL or the CPU build, like FV1.
 
 ## Quadtree ACC (`--solver accq`, alias `acc-quadtree`; Boann 12.3.0)
 
@@ -585,9 +585,26 @@ G0, including water-level edges, point levels, theta < 1 and 1-D friction); wate
 point levels run on the quadtree ACC. Use it for subcritical floodplain and storm flow; on steep
 fast dam-break fronts the local-inertial scheme itself rings (no advection term), and the
 quadtree's level jumps damp that ringing, so peaks come out lower than the uniform ACC's there:
-use `fvq` or FV1 for those. Culverts and bridges run (Boann 12.4.0, below). Not on the quadtree
-ACC yet (refused with a message): rainfall losses, an in-terrain breach; no restart files or tracker products.
+use `fvq` or FV1 for those. Culverts and bridges run (Boann 12.4.0, below). An in-terrain breach
+runs (Boann 13.4.0, below). Not on the quadtree ACC yet (refused with a message): rainfall losses;
+no restart files or tracker products.
 CPU (float64, the reference), Metal and OpenCL (float32).
+
+## In-terrain breach on the quadtree (`breachfile`: `fvq` and `accq`; Boann 13.4.0)
+
+The same breach file and notch as the uniform engines: FV1's (fvdeck.TerrainBreach) on `fvq`,
+ACC's (bc9.Breach, on the same bed-update times) on `accq`, word for word. Every breach cell is
+kept a fine cell (its tile goes to level 0, then the 2:1 rule; also on a block map given back with
+`qt_levels`), so the notch lowers that cell's own bed between batches as on the uniform grid, and
+the `.bed`, `.mxe` and run-record breach entry are written as there. The `.pool` file counts a
+leaf as pool when half or more of its fine cells are under the pool mask (a fine leaf: its own
+cell): its water is the pool volume, and on `accq` the outflow is the net discharge across the
+faces round those leaves. A mesh of fine cells only runs a breach deck to the uniform engine's
+bits (pool file to 1e-9 on `accq`, which sums the same faces in another order); with 20 m leaves
+everywhere but the breach (a 10 m pool and basin, test_boann_qt_breach.py) the flooded area is
+the uniform engine's within CSI 0.96 and the peak pool outflow within 7 %. Keep the reservoir's
+shoreline fine (the default mesh does: tiles part wet at the start stay fine), or a leaf that
+straddles it holds wall and water in one level.
 
 ## Culverts and bridges on the quadtree (`culvertfile`: `fvq` and `accq`; `bridgefile`: `accq`; Boann 12.4.0)
 

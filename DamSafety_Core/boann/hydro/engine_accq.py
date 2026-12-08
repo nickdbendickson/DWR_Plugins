@@ -22,7 +22,11 @@ grid.
 Bridges (0.2.0, Boann 12.4.0): the uniform ACC's bridge face update, word for word, on bridge
 faces whose two cells are kept fine (the face's slope over dx, as on the uniform grid).
 
-Not on the quadtree yet (refused, never dropped): an in-terrain breach.
+In-terrain breach (1.1.0, Boann 13.4.0): the uniform ACC's notch (bc9.Breach), word for word, on
+the same bed-update times. Every breach cell is kept fine, so the notch lowers that cell's own bed
+as on the uniform grid. The .pool file reads the pool from the leaves whose fine cells are mostly
+under the pool mask: the water they hold, and the net discharge across the faces round them.
+
 No dry-tile skip, no restart files, no particle tracker (the deck's tracker words are ignored with
 a note). Runs on the CPU (float64, the reference; cpu32 the float32 build), Metal and OpenCL.
 
@@ -45,7 +49,7 @@ from . import qtmesh
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC on a quadtree (local inertial, block quadtree)"
-VERSION = "1.0.0"     # 1.0.0 (Boann 13.0.0): friction on the new discharge (as ACC). 0.2.0 (Boann 12.4.0): culvert links and bridges. 0.1.0 (Boann 12.3.0): first quadtree ACC (CPU, Metal, OpenCL)
+VERSION = "1.1.0"     # 1.1.0 (Boann 13.4.0): in-terrain breach. 1.0.0 (Boann 13.0.0): friction on the new discharge (as ACC). 0.2.0 (Boann 12.4.0): culvert links and bridges. 0.1.0 (Boann 12.3.0): first quadtree ACC (CPU, Metal, OpenCL)
 
 G, H_DRY, H_VEL, H_MAX = e9.G, e9.H_DRY, e9.H_VEL, e9.H_MAX
 NODATA = e9.NODATA
@@ -57,9 +61,6 @@ def refuse(d):
     if getattr(d, "losses", None) is not None:
         raise EngineError("the .par file asks for rainfall losses, which Boann's quadtree ACC "
                           "does not run yet. Use the ACC engine (--solver acc) for losses.")
-    if getattr(d, "breach", None) is not None:
-        raise EngineError("the .par file has a breachfile, which Boann's quadtree ACC does not "
-                          "lower into the bed yet. Use the ACC engine (--solver acc).")
 
 
 def _edge_codes(d, series_of):
@@ -117,7 +118,43 @@ def _culvert_cells(d):
     for pb in getattr(d, "bridges", None) or []:
         for _ax, _f, L, R in pb.faces:
             out += [divmod(int(L), d.nx), divmod(int(R), d.nx)]
+    b = getattr(d, "breach", None)
+    if b is not None:                     # 1.1.0: the notch lowers each breach cell's own bed
+        out += [(int(r), int(c)) for r, c in zip(b.rows, b.cols)]
     return out
+
+
+class QtPoolLog:
+    """bc9.PoolLog on the quadtree: the pool is the leaves whose fine cells are mostly under the
+    pool mask (a fine leaf: its own cell). volume = their water; outflow = the net discharge
+    leaving them across their faces (m3/s), from the face unit discharges qf times the face
+    length. Same .pool file."""
+
+    HEADER = bc9.PoolLog.HEADER
+
+    def __init__(self, pool_mask, mesh, dx):
+        m = mesh
+        own = m.own
+        ok = own >= 0
+        cnt = np.zeros(m.nc)
+        np.add.at(cnt, own[ok & np.asarray(pool_mask, bool)], 1.0)
+        self.inpool = cnt * 2.0 >= (m.size.astype(np.float64) ** 2)      # half or more
+        self.area = (m.size.astype(np.float64) * dx) ** 2
+        ins = np.concatenate([self.inpool.astype(np.int8), [0]])         # NONE: outside
+        L = np.where(m.fcell[:, 0] == qtmesh.NONE, m.nc, m.fcell[:, 0])
+        R = np.where(m.fcell[:, 1] == qtmesh.NONE, m.nc, m.fcell[:, 1])
+        # +1 where the face's west / north cell is in the pool and the other is not
+        self.sign = (ins[L] - ins[R]).astype(np.float64)
+        self.width = m.flen.astype(np.float64) * dx
+        self.rows = []
+
+    def record(self, t, h_leaf, qf):
+        v = float(np.sum(np.where(self.inpool, h_leaf, 0.0) * self.area))
+        q = float(np.sum(self.sign * np.asarray(qf, np.float64) * self.width))
+        self.rows.append((float(t), v, q))
+        return self.rows[-1]
+
+    write = bc9.PoolLog.write
 
 
 def _bridge_block(d, m):
@@ -199,6 +236,13 @@ class Engine:
                                         crest=d.crest or None)
         except qtmesh.MeshError as e:
             raise EngineError("quadtree mesh: {}".format(e))
+        self.zfine = np.array(d.z, np.float64)      # the fine bed the breach notch lowers
+        self.breach_leaf = None
+        if d.breach is not None:
+            lv = m.own[np.asarray(d.breach.rows, int), np.asarray(d.breach.cols, int)]
+            if (lv < 0).any() or (m.size[np.maximum(lv, 0)] != 1).any():
+                raise EngineError("a breach cell is not a fine quadtree cell (mesh bug)")
+            self.breach_leaf = lv.astype(np.int64)
         series, (s_cell, s_kind, s_ser), _ek, _es, rain, cblock = e9._kernel_tables(d)
         consts = {}
 
@@ -415,10 +459,24 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
     dx2 = d.dx * d.dx
     nvalid = int(d.valid.sum())
     snaps = d.snapshot_times()
-    ev = [bc9.event_times(d.bounds, d.rain, None, d.sim_time), snaps, [d.sim_time]]
+    ev = [bc9.event_times(d.bounds, d.rain, d.breach, d.sim_time), snaps, [d.sim_time]]
     events = np.unique(np.concatenate([np.asarray(e, np.float64) for e in ev]))
     events = events[(events > 0.0) & (events <= d.sim_time)]
     snap_k = {round(float(t), 9): int(round(t / d.saveint)) for t in snaps}
+    bed_times = set(np.round(d.breach.update_times(d.sim_time), 9)) if d.breach else set()
+    pool = QtPoolLog(d.breach.pool_mask, m, d.dx) if (d.breach is not None and
+                                                      d.breach.pool_mask.any()) else None
+
+    def apply_bed(t):
+        """the uniform ACC's apply_bed (engine_acc9) on the breach cells' fine leaves"""
+        if d.breach.apply(eng.zfine, t):
+            r, c = np.asarray(d.breach.rows, int), np.asarray(d.breach.cols, int)
+            eng.a["z"][eng.breach_leaf] = eng.zfine[r, c]
+        if pool is not None:
+            pool.record(t, eng.h_leaf(), np.asarray(bk.arrays["qf"][:m.nf], np.float64))
+
+    if d.breach is not None and 0.0 in bed_times:
+        apply_bed(0.0)
     eng.observe0()
     if snaps.size and not d.depthoff:
         dio._write_asc(e9._wd_name(root, 0), np.where(d.valid, eng.h_fine(), NODATA), d.xll,
@@ -477,6 +535,8 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
         t = t_new
         if landed:
             key = round(t, 9)
+            if d.breach is not None and key in bed_times:
+                apply_bed(t)
             if key in snap_k and not d.depthoff:
                 dio._write_asc(e9._wd_name(root, snap_k[key]),
                                np.where(d.valid, eng.h_fine(), NODATA), d.xll, d.yll, d.dx)
@@ -541,6 +601,10 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
                 f.write("{:.3f} ".format(r[0]) + " ".join("{:.4f}".format(v) for v in r[1:])
                         + "\n")
         culverts_out = cv.summary(d.culverts, eng.culvert_state(), say)
+    if d.breach is not None:
+        d.breach.write_bed(root + ".bed", eng.zfine)
+        if pool is not None:
+            pool.write(root + ".pool")
     v_end = eng.volume()
     stats = {
         "engine": NAME, "version": VERSION, "backend": bk.kind, "device": bk.device,
