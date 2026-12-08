@@ -55,6 +55,17 @@ writes that .par so it can be read or kept.
     limitslopes = true           # any other key is a .par word: true writes the bare word,
     facerule = "slope"           # false leaves it out, a value writes "word value"
 
+    [losses]                     # rainfall losses (losses.py, Boann 11.2.0); off when absent
+    method = "scs"               # losses: scs (curve number) or greenampt
+    interval = 60.0              # lossint, s
+    cn = 75                      # cn (one value) ...
+    cn_file = "cn.asc"           # ... and / or cnfile (a grid on the DEM's grid)
+    lambda = 0.2                 # scs_lambda (initial abstraction ratio)
+    ks = 10.9                    # ga_ks, mm/h (or ks_file -> ga_ksfile)
+    psi = 110.1                  # ga_psi, mm (or psi_file -> ga_psifile)
+    dtheta = 0.3                 # ga_dtheta (or dtheta_file -> ga_dthetafile)
+    f0 = 0.0                     # ga_f0, mm infiltrated at the start
+
     [terrain]                    # conditioning: not run by `boann run` yet (refused, not ignored)
 
 Relative paths are relative to the TOML file's folder. An unknown table or key is an error, so a
@@ -66,7 +77,7 @@ import math
 import os
 import re
 
-TABLES = ("domain", "time", "sources", "output", "solver", "terrain")
+TABLES = ("domain", "time", "sources", "output", "solver", "losses", "terrain")
 
 # (table, key) -> .par keyword; a path is written relative to the .par (or absolute).
 PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfile",
@@ -76,13 +87,20 @@ PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfil
          ("sources", "culverts"): "culvertfile", ("sources", "bridges"): "bridgefile",
          ("sources", "breaklines"): "breaklinefile", ("sources", "breakline_dem"): "breaklinedem",
          ("output", "pointfile"): "pointfile", ("output", "flowlines"): "flowlines",
-         ("output", "restartfile"): "restartfile"}
+         ("output", "restartfile"): "restartfile", ("losses", "cn_file"): "cnfile",
+         ("losses", "ks_file"): "ga_ksfile", ("losses", "psi_file"): "ga_psifile",
+         ("losses", "dtheta_file"): "ga_dthetafile"}
 NUMBERS = {("domain", "roughness"): "fpfric", ("domain", "arrival_depth"): "inittm_depth",
            ("time", "sim_time"): "sim_time", ("time", "initial_tstep"): "initial_tstep",
            ("time", "cfl"): "cfl", ("time", "theta"): "theta", ("time", "massint"): "massint",
            ("output", "saveint"): "saveint", ("output", "sampleint"): "sampleint",
-           ("output", "ncint"): "ncint", ("output", "restartint"): "restartint"}
-WORDS = {("output", "dirroot"): "dirroot", ("output", "resroot"): "resroot"}
+           ("output", "ncint"): "ncint", ("output", "restartint"): "restartint",
+           ("losses", "interval"): "lossint", ("losses", "cn"): "cn",
+           ("losses", "lambda"): "scs_lambda", ("losses", "ks"): "ga_ks",
+           ("losses", "psi"): "ga_psi", ("losses", "dtheta"): "ga_dtheta",
+           ("losses", "f0"): "ga_f0"}
+WORDS = {("output", "dirroot"): "dirroot", ("output", "resroot"): "resroot",
+         ("losses", "method"): "losses"}
 FLAGS = {("sources", "physicalinflow"): "physicalinflow"}
 # the DEM unit contract (deckio.resolve_units): written as the .par words of the same name
 UNITS = {("domain", "z_units"): "z_units", ("domain", "xy_units"): "xy_units"}
