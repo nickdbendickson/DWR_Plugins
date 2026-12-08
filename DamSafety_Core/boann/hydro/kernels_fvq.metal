@@ -14,7 +14,7 @@
 //     have one size; at a level jump the face is Audusse et al. (2004) alone;
 //   - one global step: dt = cfl * dx / max over cells of (wave speed / cell side in fine cells),
 //     so a coarse cell's CFL is its own (local time stepping comes later, phase Q7).
-// Culverts (Boann 11.5.0): kernels_fv.metal's culvert link, its patch and level cells kept fine.
+// Culverts (Boann 11.6.0): kernels_fv.metal's culvert link, its patch and level cells kept fine.
 // Not on the quadtree yet (engine_fvq.py refuses them): bridges, water-level edges, in-terrain
 // breach.
 //
@@ -63,7 +63,7 @@ struct Params {
     uint n_series;
     uint clip_end;
     uint rain;            // 1: series n_series is a rainfall rate (m/s)
-    uint n_culv;          // culverts (Boann 11.5.0; 0: none), see mf_culverts
+    uint n_culv;          // culverts (Boann 11.6.0; 0: none), see mf_culverts
     uint pad;
     float dx;             // fine cell size (m)
     float dt0;
@@ -460,7 +460,7 @@ inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zi, f
 // words: Q, eta_in, eta_out, |Q| max, eta_in max, eta_out max.
 #define MF_CBLK 24u
 //
-// On the quadtree (Boann 11.5.0) every culvert patch and level cell is a fine leaf
+// On the quadtree (Boann 11.6.0) every culvert patch and level cell is a fine leaf
 // (engine_fvq.py keeps them fine), so the culvert functions below are kernels_fv.metal's word for
 // word; only where the culvert entries start in s_cell and their floats in src differ: s_cell =
 // [point sources, the culvert block's offset in ser_q, culvert entries], src = [one rate per leaf,

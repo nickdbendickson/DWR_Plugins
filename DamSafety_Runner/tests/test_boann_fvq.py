@@ -33,7 +33,7 @@ HERE = os.path.dirname(os.path.abspath(mfb.__file__))
 COPIED = ("mf_vel", "mf_mm", "mf_froude", "mf_srm_bed", "mf_srm", "mf_crest", "mf_hllc",
           "mf_ghost_wall", "mf_free_un", "mf_ghost_level", "mf_series", "mf_free_und",
           "mf_edge_face", "mf_crest_cap",
-          # Boann 11.5.0: the culvert link
+          # Boann 11.6.0: the culvert link
           "mf_ctab", "mf_patch_eta", "mf_patch_depth", "mf_culvert_clear", "mf_culverts")
 COPIED_LINES = ("#define MF_NODATA", "#define MF_TEPS", "#define MF_HVEL", "#define MF_SLOPE_EPS",
                 "#define MF_N ", "#define MF_S ", "#define MF_E ", "#define MF_W ",
@@ -386,14 +386,15 @@ def boann_fvq_dam_break_stays_in_the_uniform_band():
 
 @test
 def boann_fvq_refuses_what_it_does_not_run_yet():
-    """Bridges, water-level edges and an in-terrain breach are refused with a message, never run
-    without them (culverts run since Boann 11.5.0: test_boann_qt_structures.py)."""
+    """Bridges, rainfall losses, water-level edges and an in-terrain breach are refused with a
+    message, never run without them (culverts run since Boann 11.6.0: test_boann_qt_structures.py)."""
     z = np.zeros((20, 20))
     h = np.zeros((20, 20))
-    for word in ("bridge", "breach"):          # culverts run since Boann 11.5.0
+    for word in ("bridge", "breach", "losses"):   # culverts run since Boann 11.6.0
         deck = types.SimpleNamespace(culverts=["x"] if word == "culvert" else [],
                                      bridges=["x"] if word == "bridge" else [],
-                                     breach=object() if word == "breach" else None, bounds=None)
+                                     breach=object() if word == "breach" else None, bounds=None,
+                                     losses=object() if word == "losses" else None)
         try:
             eq.refuse(deck)
             raise AssertionError("the quadtree ran a deck with a {}".format(word))

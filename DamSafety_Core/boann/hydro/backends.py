@@ -105,14 +105,16 @@ def _wl_counts(ny, nx, n_src, n_wl):
     return cells + 2 * (nx + ny), n_src + n_wl
 
 
-def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_cblock=0):
+def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_cblock=0,
+                     loss=False):
     """[(name, dtype, count)] in the order of kernels_fv.metal's buffer indices 0..27.
     fxs / fys are the normal momentum flux + bed term seen by the face's + side cell (Boann 8.9.0,
     Xia et al. 2017 surface reconstruction: fxhu / fyhv carry the - side's), one float per face;
     tseed and ton are the dry-tile skip (one uint per tile of the whole grid). Params is bound at 28.
     Culverts (FV1, kernels_fv.metal mf_culverts): n_culv_src entries after the sources and
     water-level faces in s_cell (plus one header word), one float each at the end of src, and the
-    culvert block (n_cblock floats) after the series values in ser_q."""
+    culvert block (n_cblock floats) after the series values in ser_q. loss (FV1 rainfall losses,
+    Params.rain = 2): n2 carries a second grid, each cell's share of the rain (losses.py)."""
     cells = ny * nx
     nsrcb, n_src = _wl_counts(ny, nx, n_src, n_wl)
     if n_culv_src:
@@ -120,8 +122,8 @@ def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_
         n_src += 1 + n_culv_src
     xf, yf = ny * (nx + 1), (ny + 1) * nx
     f, u = np.float32, np.uint32
-    return [("z", f, cells), ("n2", f, cells), ("h", f, cells), ("hu", f, cells),
-            ("hv", f, cells), ("src", f, nsrcb), ("hmax", f, cells), ("tmax", f, cells),
+    return [("z", f, cells), ("n2", f, cells * (2 if loss else 1)), ("h", f, cells),
+            ("hu", f, cells), ("hv", f, cells), ("src", f, nsrcb), ("hmax", f, cells), ("tmax", f, cells),
             ("arr", f, cells), ("vmax", f, 2 * cells), ("ok", np.uint8, cells),  # vmax: [0:cells) peak speed; [cells:) peak depth x speed
             ("s_cell", u, n_src), ("s_series", u, n_src), ("ser_off", u, n_series + 1),
             ("ser_t", f, n_values), ("ser_q", f, n_values + n_cblock), ("cursor", u, n_series),
@@ -273,7 +275,7 @@ class FvqParams(ctypes.Structure):
 
 def fvq_buffer_layout(nc, nf, nside, n_src, n_series, n_values, n_culv_src=0, n_cblock=0):
     """[(name, dtype, count)] in the order of kernels_fvq.metal's buffer indices 0..28 (Params
-    at 29). Cells nc, faces nf, cell-side list entries nside. Culverts (Boann 11.5.0): n_culv_src
+    at 29). Cells nc, faces nf, cell-side list entries nside. Culverts (Boann 11.6.0): n_culv_src
     entries after the point sources and one header word in s_cell, one float each after the
     cells in src; their block (n_cblock floats) after the series values in ser_q."""
     f, u = np.float32, np.uint32

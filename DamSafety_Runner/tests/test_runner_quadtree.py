@@ -91,7 +91,7 @@ if __name__ == "__main__":
 
 @test
 def runner_quadtree_acc_takes_culvert_links():
-    """3.145.0: the quadtree ACC gets the Runner's culverts as Boann culvert links (Boann 11.5.0),
+    """3.145.0: the quadtree ACC gets the Runner's culverts as Boann culvert links (Boann 11.6.0),
     like the uniform ACC; the FV1 engines, quadtree or not, still get them cut into the DEM."""
     from nd_breach_runner.core import structures as structmod
     from nd_breach_runner.core import workflow as wf

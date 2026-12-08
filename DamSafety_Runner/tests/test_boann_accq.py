@@ -29,7 +29,7 @@ from nd_breach_runner.tests.test_boann_fvq import _deck, _results, _valley
 HERE = os.path.dirname(os.path.abspath(mfb.__file__))
 COPIED = ("a9_max", "a9_min", "a9_inv73", "a9_series", "a9_crest_cap", "a9_stepping", "a9_begin",
           "a9_end", "a9_speed",
-          # Boann 11.5.0: culvert links and bridges
+          # Boann 11.6.0: culvert links and bridges
           "a9_ctab", "a9_patch_eta", "a9_patch_water", "a9_culverts", "a9_bface", "a9_bridge")
 COPIED_BLOCKS = (("#ifndef MF_CPU", "#define A9_ROWS 1"),
                  ("// edge kinds (spec: Edge kinds)", "#define A9_RW 8 "),
@@ -294,12 +294,13 @@ def boann_accq_level_jump_stays_between_fine_and_coarse():
 
 @test
 def boann_accq_refuses_what_it_does_not_run_yet():
-    """An in-terrain breach is refused with a message, never run without it (culverts and bridges
-    run since Boann 11.5.0: test_boann_qt_structures.py)."""
-    for word in ("breach",):                   # culverts and bridges run since Boann 11.5.0
+    """Rainfall losses and an in-terrain breach are refused with a message, never run without
+    them (culverts and bridges run since Boann 11.6.0: test_boann_qt_structures.py)."""
+    for word in ("breach", "losses"):          # culverts and bridges run since Boann 11.6.0
         deck = types.SimpleNamespace(culverts=["x"] if word == "culvert" else [],
                                      bridges=["x"] if word == "bridge" else [],
-                                     breach=object() if word == "breach" else None)
+                                     breach=object() if word == "breach" else None,
+                                     losses=object() if word == "losses" else None)
         try:
             eq.refuse(deck)
             raise AssertionError("the quadtree ACC ran a deck with a {}".format(word))
