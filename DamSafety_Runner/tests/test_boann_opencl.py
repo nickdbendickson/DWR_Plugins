@@ -169,7 +169,7 @@ def boann_opencl_qt_culverts_match_cpu_build():
 @test
 def boann_opencl_qt_breach_matches_cpu_build():
     """An in-terrain breach on both quadtree engines (test_boann_qt_breach.qt_breach_gpu_vs_cpu)
-    on OpenCL against the CPU build (Boann 13.4.0)."""
+    on OpenCL against the CPU build (Boann 13.5.0)."""
     _need_opencl_device()
     from nd_breach_runner.tests import test_boann_accq as ta
     from nd_breach_runner.tests import test_boann_qt_breach as tb

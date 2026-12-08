@@ -298,9 +298,9 @@ def boann_accq_level_jump_stays_between_fine_and_coarse():
 @test
 def boann_accq_refuses_what_it_does_not_run_yet():
     """Rainfall losses are refused with a message, never run without them (culverts and bridges
-    run since Boann 12.4.0: test_boann_qt_structures.py; an in-terrain breach since Boann 13.4.0:
+    run since Boann 12.4.0: test_boann_qt_structures.py; an in-terrain breach since Boann 13.5.0:
     test_boann_qt_breach.py)."""
-    for word in ("losses",):          # culverts, bridges (12.4.0) and breach (13.4.0) run
+    for word in ("losses",):          # culverts, bridges (12.4.0) and breach (13.5.0) run
         deck = types.SimpleNamespace(culverts=["x"] if word == "culvert" else [],
                                      bridges=["x"] if word == "bridge" else [],
                                      breach=object() if word == "breach" else None,
