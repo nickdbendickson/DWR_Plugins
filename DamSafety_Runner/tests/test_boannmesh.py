@@ -150,3 +150,42 @@ def boannmesh_runs_on_the_final_points_of_a_build_and_fills_the_readme():
         assert os.path.exists(os.path.join(out, "GIS", bm.CELLS_FILE))
     finally:
         shutil.rmtree(d)
+
+
+@test
+def boannmesh_fails_a_sharp_perimeter_corner_and_only_warns_on_perimeter_slivers():
+    """PC for_cloud sets (12-08): HEC-RAS 7.0.2 overflowed on an 11.3 deg perimeter spike, and
+    meshed a set with grid points on perimeter corners (slivers / corners on a cell edge)."""
+    _need()
+    spike = np.array([[0.0, 0.0], [1000.0, 0.0], [1000.0, 380.0], [1300.0, 400.0],
+                      [1000.0, 420.0], [1000.0, 800.0], [0.0, 800.0]])
+    g = bm.gate(_grid(), spike, 100.0, clip=bm.perimeter_clip(spike))
+    assert not g["ok"] and g["sharp_corners"][0][0] == 3, g["sharp_corners"]
+    assert any("perimeter corner 4 at (1300.0, 400.0)" in w for w in g["why"]), g["why"]
+    assert bm.sharp_corners(PER) == []
+    # a grid point exactly on a perimeter corner: warnings, not a fail
+    notch = np.array([[0.0, 0.0], [1000.0, 0.0], [1000.0, 800.0], [450.0, 800.0],
+                      [450.0, 750.0], [350.0, 750.0], [350.0, 800.0], [0.0, 800.0]])
+    pts = _grid()
+    pts = pts[~((pts[:, 1] > 740.0) & (np.abs(pts[:, 0] - 400.0) < 60.0))]
+    pts = np.vstack([pts, [[450.0, 750.0]]])
+    g2 = bm.gate(pts, notch, 100.0, clip=bm.perimeter_clip(notch))
+    assert g2["ok"], g2["why"]
+    assert g2["check"]["perimeter_corners_near_edge"] == 0 or g2["warn"], g2
+
+
+@test
+def boannmesh_band_cells_are_not_small_and_it_needs_only_numpy_scipy_osgeo():
+    """A band of half-size cells is not 'small' (PC banded set: 151,375 band cells flagged
+    against the nominal cell); the module imports nothing that needs DamSafety Core."""
+    _need()
+    fine = np.c_[np.arange(25.0, 1000.0, 50.0), np.full(20, 425.0)]
+    fine = np.vstack([fine, np.c_[np.arange(25.0, 1000.0, 50.0), np.full(20, 375.0)]])
+    pts = _grid()
+    pts = pts[np.abs(pts[:, 1] - 400.0) > 60.0]
+    pts = np.vstack([pts, fine])
+    q = bm.gate(pts, PER, 100.0, clip=bm.perimeter_clip(PER))["quality"]
+    assert q["small_cells"] == 0, q
+    src = open(bm.__file__).read()
+    assert "hecras_model" not in "".join(ln for ln in src.splitlines()
+                                         if ln.lstrip().startswith(("from ", "import ")))

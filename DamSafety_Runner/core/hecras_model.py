@@ -5630,7 +5630,13 @@ def _boannmesh_final(pts, perim, cell, ptol, srs, units, out, notes, log):
             "boannmesh: the final computation points make a mesh HEC-RAS would refuse: {}. "
             "Build with structure_breaklines=False, breaklines=False or mesh_seeds='grid', or "
             "a larger cell size.".format("; ".join(g["why"])))
-    res = {"ok": True, "check": g["check"], "quality": g["quality"], "cells_file": None}
+    res = {"ok": True, "check": g["check"], "quality": g["quality"], "warn": g["warn"],
+           "cells_file": None}
+    if g["warn"]:
+        notes.append("WARNING: boannmesh: {} (HEC-RAS usually meshes these; check them in "
+                     "GIS/{} if it stops on the perimeter).".format("; ".join(g["warn"]),
+                                                                   bmesh.CELLS_FILE))
+        log(notes[-1])
     mode = bmesh.cells_mode()
     if mode != "off":
         path = os.path.join(out, "GIS", bmesh.CELLS_FILE)
@@ -5656,8 +5662,8 @@ def _boannmesh_row(mc, L):
     if not b:
         return "not run"
     q = b["quality"]
-    return ("{c:,} cells; smallest {s} of a full cell ({sc} under 5 %); largest size jump "
-            "across a face {r}x ({rj} over 4x); {pp} points within 2 % of a cell of the "
+    return ("{c:,} cells; smallest {s} of a full cell ({sc} under 5 % of their neighbours); "
+            "largest size jump across a face {r}x ({rj} over 4x); {pp} points within 2 % of a cell of the "
             "perimeter; {fl:,} cells flagged{f}").format(
         c=q["cells"], s=q["smallest_cell_fraction"], sc=q["small_cells"],
         r=q["max_neighbour_ratio"], rj=q["size_jumps"], pp=q["points_on_perimeter"],
@@ -6427,60 +6433,10 @@ def _hstr_change_text(x, units):
 
 
 def perimeter_clip(perimeter):
-    """v3.10.22: clip(corners) for hecras_breaklines.voronoi_precheck: a Voronoi cell clipped
-    to the 2D area as HEC-RAS builds it -> {'sides', 'pieces' (polygons it falls into; HEC-RAS
-    refuses a cell split in two), 'perimeter_faces' [lengths of the pieces of the perimeter
-    inside it: HEC-RAS's perimeter faces]}."""
-    from osgeo import ogr
-    per = np.asarray(perimeter, float)
-    poly = _polygon(per)
-    ring = ogr.Geometry(ogr.wkbLineString)
-    for x, y in list(per) + [per[0]]:
-        ring.AddPoint_2D(float(x), float(y))
-
-    def _parts(g):
-        if g is None or g.IsEmpty():
-            return []
-        t = ogr.GT_Flatten(g.GetGeometryType())
-        if t == ogr.wkbLineString:
-            return [np.asarray(g.GetPoints(), float)[:, :2]]
-        if t in (ogr.wkbMultiLineString, ogr.wkbGeometryCollection):
-            out = []
-            for i in range(g.GetGeometryCount()):
-                out += _parts(g.GetGeometryRef(i))
-            return out
-        return []
-
-    def clip(corners):
-        cell = _polygon(corners)
-        cp = cell.Intersection(poly)
-        if cp is None or cp.IsEmpty():
-            return {"sides": 0, "pieces": 0, "perimeter_faces": []}
-        rr = _rings(cp)
-        parts = [p for p in _parts(ring.Intersection(cell)) if len(p) >= 2]
-        # the ring's start point cuts one piece in two: join pieces that share an end
-        merged = True
-        while merged and len(parts) > 1:
-            merged = False
-            for i in range(len(parts)):
-                for j in range(i + 1, len(parts)):
-                    a, b = parts[i], parts[j]
-                    if np.allclose(a[-1], b[0]):
-                        parts[i] = np.vstack([a, b[1:]])
-                    elif np.allclose(b[-1], a[0]):
-                        parts[i] = np.vstack([b, a[1:]])
-                    else:
-                        continue
-                    del parts[j]
-                    merged = True
-                    break
-                if merged:
-                    break
-        lens = [float(np.hypot(*np.diff(p, axis=0).T).sum()) for p in parts]
-        return {"sides": len(rr[0][1]) if rr else 0, "pieces": len(rr),
-                "perimeter_faces": lens}
-
-    return clip
+    """v3.10.22: clip(corners) for hecras_breaklines.voronoi_precheck (moved to
+    core/boannmesh.perimeter_clip in 3.150.0)."""
+    from . import boannmesh
+    return boannmesh.perimeter_clip(perimeter)
 
 
 def _dist_to_dam(line, dam_poly, cell):

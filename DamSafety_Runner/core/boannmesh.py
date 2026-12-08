@@ -34,7 +34,11 @@ MAX_CELLS_PER_FACEPOINT = 8
 RATIO_WARN = 4.0            # neighbour area ratio above which a face is flagged
 SHORT_FACE_FRAC = 0.05      # face shorter than 5 % of the smaller cell's width (sqrt area)
 CORNER_FACE_FRAC = 1e-3     # faces under 0.1 % of the cell size: split corners (qhull)
-SMALL_CELL_FRAC = 0.05      # cell under 5 % of the nominal cell area
+SMALL_CELL_FRAC = 0.05      # cell under 5 % of the mean area of its neighbours
+MIN_CORNER_DEG = 20.0       # perimeter corner sharper than this: HEC-RAS 7.0.2 overflowed
+                            # ("Arithmetic operation resulted in an overflow") on an 11.3 deg
+                            # spike (PC for_cloud sets, 12-08); the Runner's own exports drop
+                            # such corners (hecras_model.despike_ring, same 20 deg)
 NEAR_PERIM_FRAC = 0.02      # point within 2 % of the nominal cell of the perimeter
 WORST_N = 10
 CELLS_ENV = "NDBREACH_HECRAS_MESH_CELLS"     # flagged (default) | all | 0
@@ -118,6 +122,80 @@ def _voronoi(pts, per):
     frame = np.array([[lo[0] - pad, lo[1] - pad], [hi[0] + pad, lo[1] - pad],
                       [hi[0] + pad, hi[1] + pad], [lo[0] - pad, hi[1] + pad]])
     return hbl.centred_voronoi(np.vstack([pts, frame]))
+
+
+def perimeter_clip(perimeter):
+    """clip(corners) for hecras_breaklines.voronoi_precheck: a Voronoi cell clipped to the 2D
+    area as HEC-RAS builds it -> {'sides', 'pieces' (polygons it falls into; HEC-RAS refuses a
+    cell split in two), 'perimeter_faces' [lengths of the pieces of the perimeter inside it]}.
+    (hecras_model.perimeter_clip, moved here in 3.150.0 so this module needs only numpy, scipy
+    and osgeo.)"""
+    from osgeo import ogr
+    per = np.asarray(perimeter, float)
+    poly = _ogr_polygon(per)
+    ring = ogr.Geometry(ogr.wkbLineString)
+    for x, y in list(per) + [per[0]]:
+        ring.AddPoint_2D(float(x), float(y))
+
+    def _parts(g):
+        if g is None or g.IsEmpty():
+            return []
+        t = ogr.GT_Flatten(g.GetGeometryType())
+        if t == ogr.wkbLineString:
+            return [np.asarray(g.GetPoints(), float)[:, :2]]
+        if t in (ogr.wkbMultiLineString, ogr.wkbGeometryCollection):
+            out = []
+            for i in range(g.GetGeometryCount()):
+                out += _parts(g.GetGeometryRef(i))
+            return out
+        return []
+
+    def clip(corners):
+        cell = _ogr_polygon(corners)
+        cp = cell.Intersection(poly)
+        if cp is None or cp.IsEmpty():
+            return {"sides": 0, "pieces": 0, "perimeter_faces": []}
+        rr, _ = _ogr_rings(cp)
+        parts = [p for p in _parts(ring.Intersection(cell)) if len(p) >= 2]
+        # the ring's start point cuts one piece in two: join pieces that share an end
+        merged = True
+        while merged and len(parts) > 1:
+            merged = False
+            for i in range(len(parts)):
+                for j in range(i + 1, len(parts)):
+                    a, b = parts[i], parts[j]
+                    if np.allclose(a[-1], b[0]):
+                        parts[i] = np.vstack([a, b[1:]])
+                    elif np.allclose(b[-1], a[0]):
+                        parts[i] = np.vstack([b, a[1:]])
+                    else:
+                        continue
+                    del parts[j]
+                    merged = True
+                    break
+                if merged:
+                    break
+        lens = [float(np.hypot(*np.diff(p, axis=0).T).sum()) for p in parts]
+        return {"sides": len(rr[0]) if rr else 0, "pieces": len(rr), "perimeter_faces": lens}
+
+    return clip
+
+
+def sharp_corners(perimeter, min_deg=MIN_CORNER_DEG):
+    """Perimeter corners sharper than min_deg (the angle between the two edges at the corner;
+    a repeated vertex counts as 0): [(index, x, y, degrees)], sharpest first."""
+    r = np.asarray(perimeter, float)
+    if len(r) > 1 and np.allclose(r[0], r[-1]):
+        r = r[:-1]
+    a = np.roll(r, 1, 0) - r
+    b = np.roll(r, -1, 0) - r
+    la, lb = np.hypot(*a.T), np.hypot(*b.T)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        c = np.where((la > 0) & (lb > 0), (a * b).sum(1) / (la * lb), 1.0)
+    deg = np.degrees(np.arccos(np.clip(c, -1.0, 1.0)))
+    bad = np.nonzero(deg < min_deg)[0]
+    return [(int(k), float(r[k, 0]), float(r[k, 1]), round(float(deg[k]), 1))
+            for k in bad[np.argsort(deg[bad])]]
 
 
 # --- the cells and their faces ------------------------------------------------------------
@@ -221,7 +299,15 @@ def quality(points, perimeter, cell, cl=None, fc=None):
     np.maximum.at(cell_ratio, j, ratio)
     has = cl["ring"]
     frac = area / (cell * cell)
-    small = np.array([has[k] is not None for k in range(n)]) & (frac < SMALL_CELL_FRAC)
+    # small against its own neighbours (a 50 ft band cell among band cells is not small)
+    nsum, ncnt = np.zeros(n), np.zeros(n)
+    np.add.at(nsum, i, aj)
+    np.add.at(nsum, j, ai)
+    np.add.at(ncnt, i, 1.0)
+    np.add.at(ncnt, j, 1.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        nfrac = np.where(ncnt > 0, area / (nsum / np.maximum(ncnt, 1.0)), 1.0)
+    small = np.array([has[k] is not None for k in range(n)]) & (nfrac < SMALL_CELL_FRAC)
     inside = hbl.inside(pts[:, 0], pts[:, 1], per)
     dper = hbl.ring_dist(pts[:, 0], pts[:, 1], per)
     near = inside & (dper < NEAR_PERIM_FRAC * cell)
@@ -242,10 +328,10 @@ def quality(points, perimeter, cell, cl=None, fc=None):
         worst.append({"why": "size jump {:.1f}x".format(float(ratio[k])),
                       "cells": [int(i[k]) + 1, int(j[k]) + 1],
                       "xy": [round(float(v), 1) for v in fc["mid"][k]]})
-    for k in np.argsort(frac + np.where(small, 0.0, np.inf))[:WORST_N]:
+    for k in np.argsort(nfrac + np.where(small, 0.0, np.inf))[:WORST_N]:
         if not small[k]:
             break
-        worst.append({"why": "cell {:.1%} of a full cell".format(float(frac[k])),
+        worst.append({"why": "cell {:.1%} of its neighbours".format(float(nfrac[k])),
                       "cells": [int(k) + 1], "xy": [round(float(v), 1) for v in pts[k]]})
     ok_faces = ~corner
     fin_ratio = ratio[np.isfinite(ratio)]
@@ -288,21 +374,32 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None):
             chk["facepoints_over"], MAX_CELLS_PER_FACEPOINT))
     if chk["split_cells"]:
         why.append("{} perimeter cell(s) cut in two".format(chk["split_cells"]))
-    if chk["short_perimeter_faces"]:
-        why.append("{} sliver perimeter face(s)".format(chk["short_perimeter_faces"]))
-    if chk["perimeter_corners_near_edge"]:
-        why.append("{} perimeter corner(s) on a cell edge".format(
-            chk["perimeter_corners_near_edge"]))
     if q["points_outside"]:
         why.append("{} computation point(s) outside the perimeter".format(q["points_outside"]))
-    return {"ok": not why, "check": hbl.precheck_summary(chk), "why": why,
+    sharp = sharp_corners(per)
+    for k, x, y, deg in sharp[:WORST_N]:
+        why.append("perimeter corner {} at ({:.1f}, {:.1f}) is {:g} deg (under {:g}: HEC-RAS "
+                   "can overflow)".format(k + 1, x, y, deg, MIN_CORNER_DEG))
+    if len(sharp) > WORST_N:
+        why.append("{} more sharp perimeter corner(s)".format(len(sharp) - WORST_N))
+    # warnings only: HEC-RAS meshed sets with grid points on perimeter corners (PC
+    # hybrid_B4_00, 12-08); the Runner's own build still clears them (fix_faces)
+    warn = []
+    if chk["short_perimeter_faces"]:
+        warn.append("{} sliver perimeter face(s)".format(chk["short_perimeter_faces"]))
+    if chk["perimeter_corners_near_edge"]:
+        warn.append("{} perimeter corner(s) on a cell edge".format(
+            chk["perimeter_corners_near_edge"]))
+    return {"ok": not why, "check": hbl.precheck_summary(chk), "why": why, "warn": warn,
+            "sharp_corners": [list(t) for t in sharp],
             "quality": {k: v for k, v in q.items() if not k.startswith("_")},
             "_cells": cl, "_quality": q}
 
 
 def summary_text(g, len_name="ft"):
     q = g["quality"]
-    return ("{c:,} cells, {f:,} faces; smallest cell {s} of a full cell ({sc} under {sf:.0%}); "
+    return ("{c:,} cells, {f:,} faces; smallest cell {s} of a full cell ({sc} under {sf:.0%} of "
+            "their neighbours); "
             "largest jump in cell size across a face {r}x ({rj} faces over {rw:g}x); shortest "
             "face {sh} {u} ({sn} under {ff:.0%} of the cell width, normal between diagonal "
             "neighbours); {m} longer faces the centre line misses; nearest point to the "
@@ -421,7 +518,6 @@ def _nominal(pts):
 
 
 def check_area(a, perimeter_tol=None):
-    from .hecras_model import perimeter_clip
     per = np.asarray(a["perimeter"], float)
     cell = a["cell"] or _nominal(a["points"])
     return gate(a["points"], per, cell, clip=perimeter_clip(per),
@@ -464,6 +560,8 @@ def main(argv=None):
         print("{}: {} (nominal cell {:g} {u})".format(
             a["name"], "OK - HEC-RAS can mesh it" if g["ok"] else
             "FAIL - " + "; ".join(g["why"]), cell, u=args.units))
+        for w in g["warn"]:
+            print("  warning: " + w)
         print("  limits: most sides {}, face points most {} cells, perimeter: {} cut in two, "
               "{} sliver faces, {} corners on a cell edge".format(
                   c_["max_sides"], c_["max_cells_per_facepoint"], c_["split_cells"],
@@ -480,7 +578,7 @@ def main(argv=None):
                                mode="all" if args.all else "flagged", cell=cell)
             print("  {:,} cells written to {}".format(nw, path))
         report.append({"area": a["name"], "cell": cell, "ok": g["ok"], "why": g["why"],
-                       "check": g["check"], "quality": g["quality"]})
+                       "warn": g["warn"], "check": g["check"], "quality": g["quality"]})
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=1, default=float)
