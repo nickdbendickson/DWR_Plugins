@@ -29,7 +29,7 @@ from .core import (workflow, breach as brmod, flood as floodmod, impacts as impm
 from .core.lisflood import Cancelled, ModelError, check_lisflood
 from .core.lisflood import MAIN_SOLVERS as lfmod_order, SOLVER_LABELS as lfmod_labels  # 3.16.0
 from .core import lisflood as lfmod_wall        # audit P2: the wall-clock limit defaults
-from .core.storm_grid import TEXTURES as STORM_TEXTURES     # 3.146.0
+from .core.storm_grid import TEXTURES as STORM_TEXTURES     # 3.147.0
 from .core import sgc as sgc_defaults                # 3.26.0: sub-grid channel defaults
 from .damsuite import structure_flags as sflags
 from .core.anuga_model import check_anuga
@@ -1191,7 +1191,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                        "finite-volume solver (FV1), the engine every outside check of Boann "
                        "measured, on 4 m cells or the model cell when that is finer. Slower "
                        "than Boann, fast; its velocities feed the depth x velocity hazard."))
-        # 3.146.0: a storm on the model grid with Boann's losses (core/storm_grid.py). Appended,
+        # 3.147.0: a storm on the model grid with Boann's losses (core/storm_grid.py). Appended,
         # advanced and empty by default, so a saved model or a script runs as before.
         self._file("STORM_RAIN", "Storm on the model grid: CSV of hour, mm/h (or a .rain file; "
                    "Boann engines only)", advanced=True)
@@ -1436,7 +1436,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             if feedback is not None:
                 feedback.pushInfo("Final run (EAP): Boann FV1 on {:g} m cells".format(
                     st.cell_size_m))
-        if self.parameterDefinition("STORM_RAIN") is not None:          # 3.146.0
+        if self.parameterDefinition("STORM_RAIN") is not None:          # 3.147.0
             st.storm_rain = self._fileparam(parameters, "STORM_RAIN", context)
             k = self.parameterAsEnum(parameters, "STORM_LOSSES", context)
             if st.storm_rain and k:

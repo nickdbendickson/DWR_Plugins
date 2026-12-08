@@ -1,4 +1,4 @@
-"""Losses for Boann (11.2.0 rainfall losses; 12.5.0 run-on infiltration, frozen ground, snowmelt
+"""Losses for Boann (11.2.0 rainfall losses; 12.6.0 run-on infiltration, frozen ground, snowmelt
 input and soil recovery): the SCS curve number and Green-Ampt methods per cell.
 
 Off unless the deck asks for it (`losses`, `frozen` or a snowmelt word), so a deck without those

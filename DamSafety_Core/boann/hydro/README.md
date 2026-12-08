@@ -101,6 +101,28 @@ separate polygons; every ring is simple) in the case's own coordinates, named in
 member. The NetCDF names its CRS with WKT, built in for WGS 84 / NAD83 geographic and their UTM
 zones, or taken from the `crs` key's WKT or .prj.
 
+## Units and the coordinate system (Boann 12.5.0)
+
+Boann computes in SI and reads every number of a case as SI: the DEM's cell size and heights in
+metres, depths in metres, flows in m3/s (a `.bdy` series in m2/s, per metre of width), Manning's
+n in s/m^(1/3), times in seconds in the deck and hours in the arrival grids. Its GeoTIFFs name
+their unit (`m`, `m/s`, `m2/s`, `h`).
+
+`boann run` therefore stops before the solver starts when the case's coordinate system is in
+feet (a State Plane system in feet, for example EPSG:2265) or in degrees (EPSG:4326, EPSG:4269):
+such a grid would run and give a wrong flood, a 10 ft cell read as 10 m. Reproject the DEM to a
+metre system first (`gdalwarp -t_srs EPSG:26914 -tr 10 10 in.tif out.tif`) and convert heights in
+feet to metres. The unit is read from the WKT (the `crs` key or the `.prj` beside the DEM), or,
+for a bare EPSG code, from the EPSG registry's list of projected codes that are not in metres
+and of geographic codes (`crs_units.py`). A case with no `crs` and no `.prj` cannot be judged
+and runs with the "no coordinate system" warning; a height in feet in a metre system is not
+detected either, so check the DEM's vertical unit yourself.
+
+Gravity: ACC and NIT use g = 9.81 m/s2; FV1, FV2, DG2, the sub-grid FV scheme and the culvert
+and bridge rules use 9.80665. The two are 0.03 % apart, far below any other error in a flood
+run. They are left as they are because making them equal would move every ACC and NIT result
+for no gain in accuracy.
+
 ## Time-sampled products (Boann 10.3.0)
 
 While `boann run` writes products, the ACC, FV1 / FV2 / DG2 and NIT engines hand their state to
@@ -307,7 +329,7 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
   HDS-5 headwater within 3 cm at 1 m cells (float32 within 5 mm of float64).
 
-## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 12.5.0)
+## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 12.6.0)
 
 Rain on the grid is 100 % runoff unless the deck names a loss method. Off by default: a deck
 without `losses` writes the same files as before. Written from the published methods only
@@ -329,7 +351,7 @@ follows the method exactly and the lost volume is gross minus net from the kerne
 (the mass check stays exact). NIT runs the losses on the fine cells and gives each coarse cell the
 mean of its fine cells' shares. By default the losses take only the rain (water that runs onto a
 cell from upstream does not soak in), the soil does not recover between bursts and water that
-soaks in never comes back; 12.5.0 adds these, each off unless asked:
+soaks in never comes back; 12.6.0 adds these, each off unless asked:
 
 - `runon` (with `losses greenampt`): at the end of every `lossint` the water standing on a cell
   soaks in up to what Green-Ampt lets it over the interval (ponded from the interval's start),
@@ -373,7 +395,7 @@ soaks in never comes back; 12.5.0 adds these, each off unless asked:
 Outputs: `<resroot>.infil` (the lost depth per cell, m); run stats `rain_gross_m3`, `loss_m3`
 and `losses` (`rain_m3` and the `.mass` rain column are the rain that reached the grid).
 Restart files carry the losses' state. TOML: a `[losses]` table (`method`, `interval`, `cn`,
-`cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`; 12.5.0:
+`cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`; 12.6.0:
 `runon`, `dry_hours`, `recovery_hours`, `frozen`, `frozen_cap`, `frozen_cap_file`,
 `frozen_until`, `snowmelt_file`, `snow_temp_file`, `ddf`, `tbase`, `swe`, `swe_file`,
 `return_frac`, `return_frac_file`, `return_hours`).

@@ -103,7 +103,7 @@ class Deck:
             if "gaugefile" in par else []
         self.rain = bl._load("rainfall (.rain) file", bl.read_rain, path("rainfall")) \
             if "rainfall" in par else None
-        # losses (losses.py, Boann 11.2.0 / 12.5.0; FV1 only, as rain is)
+        # losses (losses.py, Boann 11.2.0 / 12.6.0; FV1 only, as rain is)
         lo = self.losses = losses.from_par(par, wd, z.shape, self.valid)
         if lo is not None:
             if lo.melt is not None:
