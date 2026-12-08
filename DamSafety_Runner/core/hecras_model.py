@@ -120,6 +120,13 @@ STRUCT_MAX_HALF_FT = 1000.0    # this far above the road at the structure, or th
 STRUCT_EDGE_CELLS = 2.0        # 3.10.56: both ends of a connection line at least this many cells
 #                                inside the 2D perimeter (KO-01 at Absaraka ended 114 ft = about
 #                                one cell from it and HEC-RAS stopped: "check that the To: is set")
+# 3.138.0: no computation point within this x a culvert's total opening (barrels x span, with
+# the barrel gaps) of the culvert's barrels on its connection line, so the cells the culvert
+# discharges into are about 2-3 x its opening (Absaraka 12-07, HEC-RAS 7.0.2: NBI 9122230, two
+# 9.8 ft boxes into 20 ft road-band cells on a ditch side, sat at the iteration limit with a
+# 1 ft water-surface error every step). NDBREACH_HECRAS_CULVERT_CLEAR (0 = off).
+CULVERT_CLEAR_FRAC = 1.25
+CULVERT_CLEAR_ENV = "NDBREACH_HECRAS_CULVERT_CLEAR"
 STRUCT_ADVERSE_FT = 0.5        # a culvert whose outlet invert is this much above its inlet is noted
 
 # computation intervals HEC-RAS offers (seconds), and their labels
@@ -4653,6 +4660,31 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
         if band_info.get("note"):
             notes.append(band_info["note"])
             log(notes[-1])
+    # 3.138.0: room around each culvert, so the cells it discharges into are not smaller than
+    # its opening (CULVERT_CLEAR_FRAC)
+    cclear = None
+    cfrac = culvert_clear_frac()
+    if cfrac > 0 and o.get("structures"):
+        feet = [c["culvert"] for c in _seed_structures(o, report, to_model, perim, cell,
+                                                        terrain_tif, srs, units, log)
+                if c.get("culvert")]
+        if feet:
+            from . import hecras_bands as hband_
+            near_dam = [np.asarray(dam_poly, float)] + [
+                np.asarray(b["line"], float) for b in ((bplan or {}).get("lines") or [])
+                if b.get("kind") == "breach"]
+            keep = ~hband_.far_from(near_dam, 2.0 * cell)(np.asarray(pts, float))
+            n_before = len(pts)
+            pts, prot_c, dropped, ncl = clear_culverts(pts, prot, feet, cfrac, keep)
+            prot = None if prot is None else prot_c
+            cclear = {"culverts": len(feet), "cleared": ncl, "points_removed": dropped,
+                      "frac": cfrac, "points_before": int(n_before)}
+            if dropped:
+                notes.append("Culvert room: {:,} computation point(s) within {:g} x the "
+                             "opening of {} culvert(s) removed, so the cells each culvert "
+                             "discharges into are not smaller than its opening ({}=0 turns this "
+                             "off).".format(dropped, cfrac, ncl, CULVERT_CLEAR_ENV))
+                log(notes[-1])
     # v3.10.22: no cell with more than 8 faces (HEC-RAS's limit; Absaraka v2_gmsh failed its
     # property tables with "48 cell(s) with more than 8 sides"): the Voronoi pre-check on
     # every cell (clipped to the perimeter where it reaches it) and every face point, with a
@@ -5134,6 +5166,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             "outflow": outflow_info,
             "breaklines": bl_info,
             "line_bands": band_info,            # 3.10.76
+            "culvert_room": cclear,             # 3.138.0
             "plugin_reference": (None if pref is None else
                                  {k: v for k, v in pref.items() if k not in ("t_hr", "q_cfs")}),
             "model_wkt": srs.ExportToWkt(),
@@ -5910,8 +5943,70 @@ def _seed_structures(o, report, to_model, perim, cell, terrain_tif, srs, units, 
     for c in sinfo["exported"]:
         ln = np.asarray(c["line"], float)
         out.append({"name": c["name"], "line": ln.tolist(), "size": hstr.structure_spacing(
-            float(np.hypot(*(ln[-1] - ln[0]))), cell, units)})
+            float(np.hypot(*(ln[-1] - ln[0]))), cell, units),
+            "culvert": culvert_footprint(ln, c.get("culvert"))})
     return out
+
+
+def _point_at_station(line, st):
+    """The point `st` along a polyline (clamped to its ends)."""
+    ln = np.asarray(line, float).reshape(-1, 2)
+    seg = np.hypot(*np.diff(ln, axis=0).T)
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    st = min(max(float(st), 0.0), float(cum[-1]))
+    k = min(int(np.searchsorted(cum, st, side="right")) - 1, len(seg) - 1)
+    t = 0.0 if seg[k] <= 0 else (st - cum[k]) / seg[k]
+    return ln[k] + t * (ln[k + 1] - ln[k])
+
+
+def culvert_footprint(line, culv):
+    """3.138.0: (x, y, total opening) of a connection's culvert group: the middle of its barrel
+    stations on the connection line and barrels x span plus the gaps between them; None
+    without a culvert."""
+    if not culv or not culv.get("stations"):
+        return None
+    st = [float(v) for v in culv["stations"]]
+    span = float(culv.get("span") or 0.0)
+    if span <= 0:
+        return None
+    xy = _point_at_station(line, 0.5 * (min(st) + max(st)))
+    return (float(xy[0]), float(xy[1]), float(max(st) - min(st) + span))
+
+
+def culvert_clear_frac(environ=None):
+    """CULVERT_CLEAR_FRAC, or NDBREACH_HECRAS_CULVERT_CLEAR (0 = off)."""
+    env = os.environ if environ is None else environ
+    v = str(env.get(CULVERT_CLEAR_ENV, "")).strip()
+    if v == "":
+        return CULVERT_CLEAR_FRAC
+    try:
+        f = float(v)
+    except ValueError:
+        raise HecRasModelError("{} must be a number (got {!r})".format(CULVERT_CLEAR_ENV, v))
+    if not 0.0 <= f <= 10.0:
+        raise HecRasModelError("{} must be 0 to 10 (got {!r})".format(CULVERT_CLEAR_ENV, v))
+    return f
+
+
+def clear_culverts(pts, prot, footprints, frac, keep=None):
+    """3.138.0: the computation points with none within frac x the total opening of each
+    culvert (footprints [(x, y, opening)]); `keep` (bool per point) are never dropped (the dam
+    row and breach cells). Returns (points, protected, dropped count, culverts cleared)."""
+    pts = np.asarray(pts, float).reshape(-1, 2)
+    prot = np.zeros(len(pts), bool) if prot is None else np.asarray(prot, bool)
+    keep = np.zeros(len(pts), bool) if keep is None else np.asarray(keep, bool)
+    drop = np.zeros(len(pts), bool)
+    n = 0
+    for f in footprints or []:
+        if not f or frac <= 0:
+            continue
+        x, y, w = f
+        r = frac * float(w)
+        hit = (np.hypot(pts[:, 0] - x, pts[:, 1] - y) < r) & ~keep
+        if hit.any():
+            n += 1
+            drop |= hit
+    return pts[~drop], prot[~drop], int(drop.sum()), n
 
 
 def structures_readme(m, sinfo):
