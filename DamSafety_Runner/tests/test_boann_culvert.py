@@ -348,6 +348,23 @@ def boann_culvert_dg2_channel_holds_hds5_headwater():
 
 
 @test
+def boann_culvert_dg2_rating_lookup_is_fv1s_byte_for_byte():
+    """kernels_dg2.metal carries copies of kernels_fv.metal's culvert table lookup (mf_ctab) and
+    patch clear (mf_culvert_clear): each kernel file is compiled alone, so they cannot share one.
+    The copies must stay byte-identical, so a change to one is a change to both."""
+    from nd_breach_runner.core import lisflood as lf
+
+    def block(name, fn):
+        with open(os.path.join(lf.BOANN_DIR, name), encoding="utf-8") as f:
+            s = f.read()
+        a = s.index("inline " + fn)
+        return s[a:s.index("\n}\n", a) + 3]
+    for fn in ("float mf_ctab(", "void mf_culvert_clear(", "uint mf_cbase(", "uint mf_ctail("):
+        fv, dg = block("kernels_fv.metal", fn), block("kernels_dg2.metal", fn)
+        assert len(fv) > 40 and fv == dg, fn
+
+
+@test
 def boann_culvert_other_fv_solvers_refuse_the_file():
     """FV2 and sub-grid FV do not run culverts yet: they stop with a message instead of running
     the fill as a wall (DG2 runs them since Boann 14.1.0)."""

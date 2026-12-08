@@ -414,6 +414,19 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
     has no theta), so its pool there is 8-14 cm above HDS-5: use the valley numbers for NIT.
     Every output of decks without culverts is byte-identical to the base on NIT (float64 and
     float32), FV1, FV2 and DG2.
+- **DG2 (Boann 14.1.0).** The same culvert file, keys, tables, limits and blockage as FV1.
+  `k_begin_dg2` plans each culvert's rate once a step, at the predictor, from the element
+  averages of U^n (`mf_culverts_dg2`), and holds it through both SSP-RK2 stages as it holds the
+  point sources, so the Heun blend moves exactly the planned volume. The slope coefficients: a
+  receiving cell gets the water in its element average only (a source constant over the cell
+  projects to nothing on the slope modes; no momentum, as FV1); a giving cell gives in proportion
+  to the depth at each point, so `k_cont_dg2` scales its two depth slopes and six discharge
+  coefficients by the share f its average keeps (planar shape kept, edge depths stay >= 0,
+  velocity unchanged, the drawn water takes its momentum). Checked: closed box levels both sides
+  (float32 rounding) and stays still at rest; flat channel within 1 mm of the HDS-5 headwater at
+  1 m and 3.3 m cells; blockage (area and energy) within 1 cm; road-fill valley 4 m: peak culvert
+  Q / pool 11.31 / 11.057 m (the independent 2-D model's 11.23 / 11.060). Decks without culverts
+  are byte-identical to 13.5.0 on FV1, FV2 and DG2.
 - **Checked** (`DamSafety_Runner/tests/test_boann_culvert.py`): table vs direct solve; reader
   errors; a closed box split by a wall levels both sides with exact mass and stays still at rest
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
