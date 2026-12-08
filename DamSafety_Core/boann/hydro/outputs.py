@@ -84,9 +84,14 @@ class Crs(object):
             return wkt_geographic(self.wkt)         # searched: a compound or bound system wraps it
         return epsg_geographic(self.epsg)
 
+    @property
+    def authority(self):
+        """'ESRI' for a code from 37000 up (not 900913, which PROJ has as EPSG), else 'EPSG'."""
+        return "ESRI" if self.epsg and 37000 <= self.epsg < 900000 else "EPSG"
+
     def label(self):
         if self.epsg:
-            return "EPSG:{}".format(self.epsg)
+            return "{}:{}".format(self.authority, self.epsg)
         return "WKT" if self.wkt else "none"
 
     def as_dict(self):
@@ -184,15 +189,17 @@ def _geokeys(crs):
     """GeoKeyDirectory (list of shorts) and GeoAsciiParams text for a Crs."""
     keys = [(1025, 0, 1, 1)]                                   # raster is pixel-is-area
     ascii_params = ""
-    if crs and crs.epsg:
+    # a GeoKey holds an EPSG code below 32767 (a SHORT); an ESRI code (ESRI:102003) or one above
+    # is user-defined, so a case on one no longer fails writing its first GeoTIFF (Boann 13.5.0)
+    if crs and crs.epsg and crs.epsg < 32767 and crs.authority == "EPSG":
         if crs.geographic:
             keys += [(1024, 0, 1, 2), (2048, 0, 1, crs.epsg)]
         else:
             keys += [(1024, 0, 1, 1), (3072, 0, 1, crs.epsg)]
-    elif crs and crs.wkt:
-        # a CRS with no EPSG code: user-defined, its WKT carried as the citation GIS readers
-        # take an ESRI-style WKT from
-        cit = "ESRI PE String = " + " ".join(crs.wkt.split()) + "|"
+    elif crs and (crs.wkt or crs.epsg):
+        # a CRS with no EPSG code a GeoKey holds: user-defined, its WKT carried as the citation
+        # GIS readers take an ESRI-style WKT from (with no WKT, the code's name)
+        cit = ("ESRI PE String = " + " ".join(crs.wkt.split()) if crs.wkt else crs.label()) + "|"
         if crs.geographic:
             keys += [(1024, 0, 1, 2), (2048, 0, 1, 32767), (2049, 34737, len(cit), 0)]
         else:
@@ -390,7 +397,7 @@ class NetcdfFrames(object):
         if wkt:
             gm += [("crs_wkt", wkt), ("spatial_ref", wkt)]
         if crs.epsg:
-            gm += [("epsg_code", "EPSG:{}".format(crs.epsg))]
+            gm += [("epsg_code", crs.label())]
         gm += [("GeoTransform", "{!r} {!r} 0 {!r} 0 {!r}".format(
             float(xll), float(dx), float(yll + ny * dx), -float(dx)))]
         grid_atts = [("_FillValue", (_NC_FLOAT, [NODATA])), ("grid_mapping", "crs")]
@@ -716,7 +723,8 @@ def write_geojson(path, features, crs=None, name=None, ndigits=3):
         fc["name"] = name
     if crs and crs.epsg:
         fc["crs"] = {"type": "name",
-                     "properties": {"name": "urn:ogc:def:crs:EPSG::{}".format(crs.epsg)}}
+                     "properties": {"name": "urn:ogc:def:crs:{}::{}".format(crs.authority,
+                                                                            crs.epsg)}}
     feats = []
     for props, polys in features:
         if not polys:

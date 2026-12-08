@@ -131,7 +131,10 @@ the EPSG code is the horizontal system's own, else a compound system's own), or,
 code, from the EPSG registry's lists of projected codes that are not in metres, of geographic
 codes, of Mercator and Plate Carree codes and (Boann 13.5.0) of compound codes whose horizontal
 part those lists stop, with their heights' unit and vertical datum (`crs_units.py`; such as
-EPSG:8707, ND North ft + NAVD88 ft, and EPSG:5498, NAD83 + NAVD88). A case with no `crs` and no `.prj` cannot be judged and runs with the "no
+EPSG:8707, ND North ft + NAVD88 ft, and EPSG:5498, NAD83 + NAVD88), and, since 13.5.0, of ESRI's
+projected codes not in metres and geographic codes from 37000 up (a bare `102720`, ND North ft as
+ArcGIS shows it, ran in feet before and failed writing its first GeoTIFF; an ESRI code in metres,
+such as `102003`, now writes its GeoTIFFs too, as `ESRI:102003`). A case with no `crs` and no `.prj` cannot be judged and runs with the "no
 coordinate system" warning; a height in feet under a `.prj` that says nothing of heights is not
 detected either, so check the DEM's vertical unit yourself.
 
@@ -146,10 +149,16 @@ says what its route does to the heights, so they are converted once: a reproject
 NAVD88 or NGVD29 vertical system in feet, in metres, converts them; one from a vertical system in
 metres (EPSG:4269+5703, 2265+5703), from none or with `-novshift`, and a local or ArcInfo system,
 convert nothing, and they are multiplied by 0.3048 once. A system from the `crs` key is named for
-`gdalwarp -s_srs`, which does not read the deck: a bare EPSG code, which has no vertical datum,
-with a target with none, and an ESRI code as `ESRI:` (PROJ has no `EPSG:102100`). An ArcInfo
-`.prj` the key names is copied beside the DEM first, the only place GDAL reads one (without it,
-gdalwarp only relabels the grid). The key is changed after, to the system gdalwarp wrote (a local
+`gdalwarp -s_srs`, which does not read the deck. A bare code comes with `--config
+OSR_USE_NON_DEPRECATED NO`, as GDAL otherwise reads a deprecated code as its replacement
+(EPSG:6871, Pseudo-Mercator + EGM2008, as World Mercator, 21 km off at 47.5 N; EPSG:7408,
+Amersfoort degrees + NAP, as RD New metres), and an ESRI code as `ESRI:` (PROJ has no
+`EPSG:102100`). A bare code of a horizontal system has no vertical datum to keep, so its target
+has none and `-novshift` (else GDAL moves a 3D geographic code's heights, EPSG:4957's by 0.8 m,
+to the target's datum); a compound code keeps its vertical datum in the target, as a `.prj`
+does. A file the key names is saved without a byte-order mark, which GDAL does not read (it
+refuses a WKT file with one). An ArcInfo `.prj` the key names is copied beside the DEM first,
+the only place GDAL reads one (without it, gdalwarp only relabels the grid). The key is changed after, to the system gdalwarp wrote (a local
 system's, in metres, as rescaled), as `boann run` reads it before any `.prj`. Past that check, the
 declaration's message says to change only the declaration when the heights or the grid are in
 metres, and to convert them once otherwise; it never counts a reprojection from a vertical system

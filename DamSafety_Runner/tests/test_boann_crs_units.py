@@ -22,10 +22,17 @@ or in degrees used to run and give a wrong flood whose GeoTIFFs said metres.
   also declares feet, the stop says whether its route converts the heights (a vertical system in
   feet kept on NAVD88 / NGVD29) or they are to be multiplied once (a vertical system in metres,
   none, -novshift, a local or ArcInfo system), and a crs key's system is named for gdalwarp
-  (a code with no vertical datum gets a target with none) and the key changed after.
+  (a code with no vertical datum gets a target with none; a key file, saved without a
+  byte-order mark) and the key changed after; the xy note follows the system's own unit.
 - boann_crs_compound_epsg_codes (13.5.0): a compound EPSG code is judged by its parts
   (crs_units.COMPOUND: EPSG:8707, ND North ft + NAVD88 ft, stops on its horizontal part; one in
-  metres runs), and the table agrees with GDAL's registry where GDAL has the code.
+  metres runs), and the table agrees with GDAL's registry where GDAL has the code (the
+  horizontal code, the heights' unit and the NAVD88 / NGVD29 datum).
+- boann_crs_key_codes_reach_gdal_as_the_stop_names_them (13.5.0, GDAL 3.8 or later): a bare
+  code is named with --config OSR_USE_NON_DEPRECATED NO (GDAL reads EPSG:6871 as World
+  Mercator, 21 km off, without it) and a horizontal one with -novshift (EPSG:4957's heights).
+- boann_crs_esri_codes (13.5.0): a bare ESRI code in feet (102720) or degrees stops, named
+  ESRI:, and one in metres (102003) writes its GeoTIFFs; with GDAL, the ESRI lists agree with it.
 - boann_crs_stop_routes_convert_declared_feet_heights_once (13.5.0, GDAL 3.8 or later):
   following the stops for a deck in feet on EPSG:4269+5703, EPSG:2265+5703 and
   EPSG:26914+6360, with a crs key naming an ArcInfo .prj in State Plane feet, and with a crs key
@@ -46,6 +53,15 @@ GEOG = ('GEOGCS["NAD83",DATUM["North_American_Datum_1983",SPHEROID["GRS 1980",63
 ND_FT = ('PROJCS["NAD83 / North Dakota North (ft)",' + GEOG + ',PROJECTION['
          '"Lambert_Conformal_Conic_2SP"],PARAMETER["false_easting",1968503.937],'
          'UNIT["foot",0.3048],AXIS["Easting",EAST],AXIS["Northing",NORTH]]')
+# a key file whose WKT names its own codes (GDAL's WKT 1): its EPSG code is the horizontal
+# system's, 2265, and it keeps its vertical datum, NAVD88 in US survey feet
+ND_FT_IDS = ('COMPD_CS["NAD83 / North Dakota North (ft) + NAVD88 height (ftUS)",' + ND_FT[:-1]
+             + ',AUTHORITY["EPSG","2265"]],VERT_CS["NAVD88 height (ftUS)",VERT_DATUM["North '
+             'American Vertical Datum 1988",2005],UNIT["US survey foot",0.304800609601219],'
+             'AXIS["Up",UP],AUTHORITY["EPSG","6360"]]]')
+MERC_FT = ('PROJCS["Mercator (ftUS)",' + GEOG + ',PROJECTION["Mercator_1SP"],PARAMETER['
+           '"central_meridian",-100],UNIT["US survey foot",0.3048006096012192]]')
+ARC_MERC_FT = "Projection    MERCATOR\nDatum         NAD83\nZunits        NO\nUnits         FEET\nParameters\n"
 UTM_M = ('PROJCS["NAD83 / UTM zone 14N",' + GEOG + ',PROJECTION["Transverse_Mercator"],'
          'PARAMETER["false_easting",500000],UNIT["metre",1],AXIS["Easting",EAST]]')
 # metres across, US survey feet up: the heights are in feet, so this one stops too
@@ -348,10 +364,21 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
             ("navd88 ftUS", o.Crs(wkt=COMPOUND), ("z",), "keeping NAVD88 in metres, converts them, so do not multiply", one),
             ("ellipsoidal ftUS", o.Crs(wkt=ELLIPS_FTUS), ("z",), "with -novshift, does not convert them", "converts them, so"),
             ("local, heights ftUS", o.Crs(wkt=LOCAL_M_VFT), ("z",), "no reprojection converts them here", "converts them, so"),
-            ("arcinfo, Zunits NO", o.Crs(wkt=ARC_SP_FT), ("z",), "gives no unit for the heights", "converts them, so"),
-            ("degrees, no heights", o.Crs(wkt=GEOG), ("z",), "gives no unit for the heights", "converts them, so"),
+            ("arcinfo, Zunits NO", o.Crs(wkt=ARC_SP_FT), ("z",), "Boann reads no unit for the heights", "converts them, so"),
+            ("degrees, no heights", o.Crs(wkt=GEOG), ("z",), "Boann reads no unit for the heights", "converts them, so"),
             ("feet across", o.Crs(wkt=ND_FT), ("xy",), "is not in metres either", "not in feet"),
-            ("degrees across", o.Crs(wkt=GEOG), ("xy",), "horizontal axes are not in feet", "not in metres either")):
+            ("degrees across", o.Crs(wkt=GEOG), ("xy",), "horizontal axes are not in feet", "not in metres either"),
+            # the xy note follows the system's unit, not the problem's words (13.5.0 review):
+            # Mercator in feet stops as Mercator, its axes in feet; a code or a local system
+            ("Mercator in feet", o.Crs(wkt=MERC_FT), ("xy",), "is not in metres either", "not in feet"),
+            ("ArcInfo Mercator in feet", o.Crs(wkt=ARC_MERC_FT), ("xy",), "is not in metres either", "not in feet"),
+            ("a code in feet", o.Crs(epsg=2265), ("xy",), "is not in metres either", "not in feet"),
+            ("a local system in feet", o.Crs(wkt=LOCAL_FTUS), ("xy",), "is not in metres either", "not in feet"),
+            ("Mercator in metres", o.Crs(epsg=3857), ("xy",), "horizontal axes are not in feet", "not in metres either"),
+            # a vertical system in metres: the route (same datum, or -novshift) leaves the heights
+            ("UTM + NAVD88 m", o.Crs(wkt=COMPOUND_M.replace("UNIT[\"metre\",1]", "UNIT[\"foot\",0.3048]", 1)),
+             ("z",), "(on the same vertical datum in metres, or with -novshift, it leaves them as they are)",
+             "converts them, so")):
         problem = cu.unit_problem(crs)
         assert problem, name
         m = cu.stop_message(problem, "run.dem.prj", crs=crs, declared=declared)
@@ -364,29 +391,53 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
     # a crs key: gdalwarp is told its system (it does not read the deck), and the key changed
     key = o.Crs(epsg=2265, source="crs key")
     m = cu.stop_message(cu.unit_problem(key), "crs key", crs=key, key=True, declared=("z",))
-    assert "-s_srs EPSG:2265 -t_srs EPSG:26914 -ot Float32" in m and "26914+5703" not in m, m
+    # a bare code: GDAL told to read a deprecated code as itself, and -novshift (a 3D
+    # geographic code's heights move to the target's datum without it)
+    assert ("gdalwarp --config OSR_USE_NON_DEPRECATED NO -s_srs EPSG:2265 -t_srs EPSG:26914 "
+            "-novshift -ot Float32") in m and "26914+5703" not in m, m
     assert "naming its .prj" not in m and "set the key to the system gdalwarp wrote" in m, m
-    assert "gives no unit for the heights" in m and one in m, m
+    assert "Boann reads no unit for the heights" in m and one in m, m
+    assert "byte-order mark" not in m, m
+    g3d = o.Crs(epsg=4957, source="crs key")                      # NAD83(HARN) 3D, degrees
+    m = cu.stop_message(cu.unit_problem(g3d), "crs key", crs=g3d, key=True, declared=("z",))
+    assert "-s_srs EPSG:4957 -t_srs EPSG:26914 -novshift" in m and one in m, m
     path = os.path.join("cases", "ft.prj")
     filed = o.Crs(wkt=ND_FT, source=path)
     m = cu.stop_message(cu.unit_problem(filed), path, crs=filed, key=True)
-    assert "-s_srs {} -t_srs EPSG:26914+5703".format(path) in m and "set the key" in m, m
+    assert "gdalwarp -s_srs {} -t_srs EPSG:26914+5703".format(path) in m and "set the key" in m, m
+    # GDAL refuses a WKT file saved with a byte-order mark, which Boann reads (13.5.0 review)
+    assert "saved with a byte-order mark: save it without one" in m, m
+    assert "OSR_USE_NON_DEPRECATED" not in m, m                    # a WKT is read as written
     inline = o.Crs(wkt=ND_FT, source="crs key")
     m = cu.stop_message(cu.unit_problem(inline), "crs key", crs=inline, key=True)
     assert "-s_srs <the crs key's WKT, saved to a file>" in m, m
+    assert "saved with a byte-order mark: save it without one" in m, m
+    # a key file whose WKT names its own EPSG code (2265) keeps its file and its vertical
+    # datum: it is not a bare code
+    ids = o.parse_crs(ND_FT_IDS)
+    assert ids.epsg == 2265 and ids.wkt, ids.as_dict()
+    keyed = o.Crs(epsg=ids.epsg, wkt=ids.wkt, source=path)
+    m = cu.stop_message(cu.unit_problem(keyed), path, crs=keyed, key=True, declared=("z",))
+    assert "gdalwarp -s_srs {} -t_srs EPSG:26914+5703".format(path) in m, m
+    assert "This code has no vertical datum" not in m and "-s_srs EPSG:2265" not in m, m
+    assert "keeping NAVD88 in metres, converts them, so do not multiply them" in m, m
     # ESRI codes the stop knows go to gdalwarp as ESRI: (PROJ has no EPSG:102100); 900913 is
     # PROJ's EPSG:900913
     for code, name in ((102100, "ESRI:102100"), (54004, "ESRI:54004"), (102421, "ESRI:102421"),
                        (900913, "EPSG:900913"), (3857, "EPSG:3857")):
         c = o.Crs(epsg=code, source="crs key")
         m = cu.stop_message(cu.unit_problem(c), "crs key", crs=c, key=True)
-        assert "-s_srs {} -t_srs EPSG:26914 -ot".format(name) in m, (code, m)
+        assert "-s_srs {} -t_srs EPSG:26914 -novshift -ot".format(name) in m, (code, m)
     # an ArcInfo file the key names: GDAL reads it only beside the DEM, so it is copied there
     arc = o.Crs(wkt=ARC_SP_FT, source=os.path.join("cases", "site.prj"))
     m = cu.stop_message(cu.unit_problem(arc), arc.source, crs=arc, key=True, declared=("z",))
-    assert "so copy the file the crs key names there first" in m and "(no -s_srs)" in m, m
+    assert "Copy the file the crs key names there first" in m and "(no -s_srs)" in m, m
     assert "set the key to the system gdalwarp wrote" in m, m
-    assert "copy the file" not in cu.stop_message(cu.unit_problem(arc), "run.dem.prj", crs=arc)
+    # GDAL ignores the copy if it has a byte-order mark, and gdalwarp only relabels the grid
+    # (13.5.0 review): the mark is named before the copy
+    bom = m.find("saved with a byte-order mark (save it without one")
+    assert 0 <= bom < m.find("Copy the file the crs key names"), m
+    assert "Copy the file" not in cu.stop_message(cu.unit_problem(arc), "run.dem.prj", crs=arc)
     # a local system cannot be reprojected: the key becomes the site system in metres
     site = o.Crs(wkt=LOCAL_FTUS, source=os.path.join("cases", "site.prj"))
     m = cu.stop_message(cu.unit_problem(site), site.source, crs=site, key=True)
@@ -407,7 +458,7 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
         except cli.CliError as e:
             m = str(e)
         assert m.startswith("the coordinate system (EPSG:2265)"), m
-        assert "-s_srs EPSG:2265 -t_srs EPSG:26914 -ot" in m and "set the key" in m, m
+        assert "-s_srs EPSG:2265 -t_srs EPSG:26914 -novshift -ot" in m and "set the key" in m, m
         assert "Then set z_units metres" in m and "Then set xy_units metres" in m, m
         par = valley_deck(os.path.join(tmp, "geog"), sim_s=600.0, extra=["z_units feet"])
         with open(os.path.join(tmp, "geog", "run.dem.prj"), "w") as f:
@@ -425,9 +476,10 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
 
 @test
 def boann_crs_compound_epsg_codes():
-    """Boann 13.5.0: 12.5.0's lists hold projected, geographic, Mercator and Plate Carree codes,
-    so a crs key with a compound code (EPSG:8707, ND North ft + NAVD88 ft; EPSG:5498, NAD83 +
-    NAVD88) passed and ran in feet or degrees. COMPOUND lists the registry's compound codes whose
+    """Boann 13.5.0: the lists (12.5.0's projected codes not in metres and geographic codes,
+    13.4.1's Mercator and Plate Carree codes) held no compound code, so a crs key with one
+    (EPSG:8707, ND North ft + NAVD88 ft; EPSG:5498, NAD83 + NAVD88) passed and ran in feet or
+    degrees. COMPOUND lists the registry's compound codes whose
     horizontal part the lists stop, with their heights' unit and vertical datum."""
     assert len(cu.COMPOUND) == 245
     for code, (h, (name, factor), datum) in cu.COMPOUND.items():
@@ -458,7 +510,8 @@ def boann_crs_compound_epsg_codes():
     # the key keeps the compound's datum: no 2D target, and the reprojection converts the heights
     c = o.Crs(epsg=8707, source="crs key")
     m = cu.stop_message(cu.unit_problem(c), "crs key", crs=c, key=True, declared=("z", "xy"))
-    assert "gdalwarp -s_srs EPSG:8707 -t_srs EPSG:26914+5703" in m, m
+    assert ("gdalwarp --config OSR_USE_NON_DEPRECATED NO -s_srs EPSG:8707 -t_srs "
+            "EPSG:26914+5703") in m, m
     assert "This code has no vertical datum" not in m and "multiply them once" not in m, m
     assert ("heights in a unit of 0.3048 m (foot) too: the reprojection above, keeping NAVD88 in "
             "metres, converts them, so do not multiply them as well") in m, m
@@ -495,13 +548,16 @@ def boann_crs_compound_epsg_codes():
     for code, s in found:
         h, (name, factor), datum = cu.COMPOUND[code]
         assert s.IsCompound(), code
-        # an older registry can define the horizontal part with another code of the same kind
-        # (EPSG:5942 on ETRS89, 4258, before EPSG v12 gave it 10875)
+        # the horizontal part's code: an older registry gives ETRS89's compounds the old
+        # ETRS89, 4258 (EPSG v12 gave them 10875: EPSG:5942, 6144, 9883, 20001), of one kind
         hk = int(s.GetAuthorityCode("COMPD_CS|PROJCS") or s.GetAuthorityCode("COMPD_CS|GEOGCS"))
+        assert hk == h or (h, hk) == (10875, 4258), (code, h, hk)
         assert kind(cu.unit_problem(cu._Code(hk))) == kind(cu.unit_problem(cu._Code(h))), code
         assert abs(s.GetTargetLinearUnits("COMPD_CS|VERT_CS") - factor) < 1e-9, code
+        assert cu.vertical_datum(s.ExportToWkt()) == datum, (code, datum)   # NAVD88, NGVD29
         checked += 1
-    assert checked > 200, checked
+    # PROJ 9.4 (EPSG v11.004) has 222 of them, PROJ 8.2 (v10.041) 199
+    assert checked > (200 if osr.GetPROJVersionMajor() >= 9 else 150), checked
 
 
 @test
@@ -622,7 +678,7 @@ def boann_crs_stop_routes_convert_declared_feet_heights_once():
         with open(os.path.join(d, "site.prj"), "w") as f:
             f.write(ARC_SP_FT)
         first = stop(par)
-        assert "copy the file the crs key names there first" in first, first
+        assert "Copy the file the crs key names there first" in first, first
         assert "multiply them once" in first and "gdalwarp wrote (for example crs EPSG:26914)" in first
         shutil.copy(os.path.join(d, "site.prj"), os.path.join(d, "run.dem.prj"))
         out = os.path.join(d, "w.asc")
@@ -672,12 +728,15 @@ def boann_crs_stop_routes_convert_declared_feet_heights_once():
         if os.path.exists(os.path.join(d, "run.dem.prj")):
             os.remove(os.path.join(d, "run.dem.prj"))
         first = stop(par)
-        cmd = re.search(r"gdalwarp -s_srs (\S+) -t_srs (\S+) -ot Float32 -tr 10 10", first)
-        assert cmd and cmd.groups() == ("EPSG:8707", "EPSG:26914+5703"), first
+        cmd = re.search(r"gdalwarp --config (\S+) (\S+) -s_srs (\S+) -t_srs (\S+) -ot Float32 "
+                        r"-tr 10 10", first)
+        assert cmd and cmd.groups() == ("OSR_USE_NON_DEPRECATED", "NO", "EPSG:8707",
+                                        "EPSG:26914+5703"), first
         assert "do not multiply them as well" in first and "multiply them once" not in first
         out = os.path.join(d, "w.asc")
-        gdal.Warp(out, dem, srcSRS=cmd.group(1), dstSRS=cmd.group(2), xRes=10, yRes=10,
-                  dstNodata=-9999, **opts())
+        with gdal.config_option(cmd.group(1), cmd.group(2)):
+            gdal.Warp(out, dem, srcSRS=cmd.group(3), dstSRS=cmd.group(4), xRes=10, yRes=10,
+                      dstNodata=-9999, **opts())
         shutil.copy(out, dem)
         shutil.copy(os.path.join(d, "w.prj"), os.path.join(d, "run.dem.prj"))
         setpar(par, "crs", "EPSG:26914")               # the system gdalwarp wrote
@@ -696,5 +755,163 @@ def boann_crs_stop_routes_convert_declared_feet_heights_once():
         assert ok.sum() > 100, ("the grid is not where the truth is", gt, ok.sum())
         ratio = float(np.median(a[ok] / t[ok]))
         assert abs(ratio - 1.0) < 0.002, ("EPSG:8707 key", ratio, first)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_crs_key_codes_reach_gdal_as_the_stop_names_them():
+    """Boann 13.5.0 review, with GDAL 3.8: a bare code in a crs key is named for gdalwarp with
+    --config OSR_USE_NON_DEPRECATED NO, as GDAL reads a deprecated code as its replacement by
+    default (EPSG:6871, Pseudo-Mercator + EGM2008, as World Mercator: the grid lands 21 km
+    north at 47.5 N; EPSG:7408, Amersfoort degrees + NAP, as RD New metres; 86 of the 2D codes
+    of the lists with PROJ 9.4), and a code of a horizontal system with -novshift (GDAL moves
+    the heights of EPSG:4957, NAD83(HARN) 3D, by 0.8 m without it)."""
+    try:
+        from osgeo import gdal, osr
+    except ImportError:
+        raise Skip("needs GDAL")
+    if int(gdal.VersionInfo()) < 3080000:
+        raise Skip("the routes were followed with GDAL 3.8 or later")
+    import re
+    import numpy as np
+    pat = re.compile(r"gdalwarp ((?:--config \S+ \S+ )*)-s_srs (\S+) -t_srs (\S+)( -novshift)? "
+                     r"-ot Float32 -tr 10 10")
+
+    def command(code):
+        c = o.Crs(epsg=code, source="crs key")
+        m = cu.stop_message(cu.unit_problem(c), "crs key", crs=c, key=True, declared=("z",))
+        g = pat.search(m)
+        assert g, (code, m)
+        w = g.group(1).split()
+        cfg = dict((w[i + 1], w[i + 2]) for i in range(0, len(w), 3))
+        return cfg, g.group(2), g.group(3), bool(g.group(4))
+
+    def code_of(srs, cfg=None):
+        with gdal.config_options(cfg or {}):
+            s = osr.SpatialReference()
+            if s.SetFromUserInput(srs) != 0:            # GDAL's exceptions are left off
+                raise RuntimeError(srs)
+        return s.GetAuthorityCode(None)
+
+    def grid(path, srs, x0, y0, dx):
+        s = osr.SpatialReference()
+        s.SetFromUserInput(srs)
+        d = gdal.GetDriverByName("GTiff").Create(path, 20, 20, 1, gdal.GDT_Float32)
+        d.SetGeoTransform((x0, dx, 0, y0, 0, -dx))
+        d.SetProjection(s.ExportToWkt())
+        d.GetRasterBand(1).WriteArray(np.full((20, 20), 1000.0, np.float32))
+        d = None
+
+    def warp(src, cfg, srs, dst, novshift):
+        with gdal.config_options(cfg):
+            ds = gdal.Warp("", src, format="MEM", srcSRS=srs, dstSRS=dst, xRes=10, yRes=10,
+                           outputType=gdal.GDT_Float32,
+                           options=["-novshift"] if novshift else [])
+        return ds.GetGeoTransform(), ds.GetRasterBand(1).ReadAsArray()
+
+    tmp = tempfile.mkdtemp(prefix="boann_crs_units_")
+    gdal.PushErrorHandler("CPLQuietErrorHandler")      # GDAL warns of each deprecated code
+    try:
+        for code, default in ((6871, "6893"), (7408, "7415")):
+            cfg, srs, dst, novshift = command(code)
+            assert cfg == {"OSR_USE_NON_DEPRECATED": "NO"} and srs == "EPSG:{}".format(code)
+            assert code_of(srs, cfg) == str(code) and code_of(srs) == default, code
+        # a Pseudo-Mercator grid (the horizontal part of EPSG:6871) lands where EPSG:3857 puts it
+        # (its other datum, EGM2008: -t_srs EPSG:26914 -novshift)
+        pm = os.path.join(tmp, "pm.tif")
+        grid(pm, "EPSG:3857", -10909310.0, 6024072.0, 10.0)
+        cfg, srs, _dst, _nv = command(6871)
+        got, _ = warp(pm, cfg, srs, "EPSG:26914", True)
+        want, _ = warp(pm, {}, "EPSG:3857", "EPSG:26914", True)
+        assert abs(got[0] - want[0]) < 1.0 and abs(got[3] - want[3]) < 1.0, (got, want)
+        shifted, _ = warp(pm, {}, srs, "EPSG:26914", True)         # GDAL's default
+        assert abs(shifted[3] - want[3]) > 10000.0, (shifted, want)
+        # a 3D geographic code: -novshift keeps the heights
+        cfg, srs, dst, novshift = command(4957)
+        assert (srs, dst, novshift) == ("EPSG:4957", "EPSG:26914", True), (srs, dst, novshift)
+        g3 = os.path.join(tmp, "g3.tif")
+        grid(g3, "EPSG:4957", -100.01, 47.01, 0.0005)
+        _, a = warp(g3, cfg, srs, dst, novshift)
+        assert abs(float(np.median(a[a > 0])) - 1000.0) < 1e-3, float(np.median(a[a > 0]))
+        _, a = warp(g3, cfg, srs, dst, False)
+        assert abs(float(np.median(a[a > 0])) - 1000.0) > 0.1, "GDAL left them without it"
+        # every 2D code of the lists GDAL swaps by default reaches it as itself with the stop's
+        # --config
+        swapped = 0
+        for lo, hi in cu.NOT_METRE + cu.GEOGRAPHIC:
+            for code in range(lo, min(hi, 36999) + 1):
+                try:
+                    if code_of("EPSG:{}".format(code)) == str(code):
+                        continue
+                except RuntimeError:
+                    continue                            # a code GDAL's registry lacks
+                cfg, srs, _dst, _nv = command(code)
+                assert code_of(srs, cfg) == str(code), (code, srs, cfg)
+                swapped += 1
+        assert swapped > (50 if osr.GetPROJVersionMajor() >= 9 else 0), swapped
+    finally:
+        gdal.PopErrorHandler()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_crs_esri_codes():
+    """Boann 13.5.0 review (a gap from 12.5.0): a bare ESRI code. ArcGIS shows ND North ft as
+    102720; `crs 102720` passed (the lists held EPSG codes only), ran in feet and failed writing
+    its first GeoTIFF (a GeoKey is a SHORT). The lists hold ESRI's projected codes not in metres
+    and its geographic codes from 37000 up, the stop names them ESRI:, and an ESRI code in metres
+    (102003) runs, its GeoTIFFs written with a user-defined GeoKey that names it. With GDAL, the
+    ESRI codes of the lists GDAL has are in feet (or another unit) or in degrees there."""
+    import numpy as np
+    for value in ("102720", "EPSG:102720"):
+        c = o.parse_crs(value)
+        assert c.label() == "ESRI:102720", c.label()
+        p = cu.unit_problem(c)
+        assert p.startswith("the coordinate system (ESRI:102720) does not measure in metres"), p
+        m = cu.stop_message(p, "crs key", crs=c, key=True)
+        assert "-s_srs ESRI:102720 -t_srs EPSG:26914 -novshift" in m, m
+    for code in (104145, 104199, 37001):          # NAD83(2011), WGS 84 auxiliary sphere, WGS 66
+        p = cu.unit_problem(o.Crs(epsg=code))
+        assert p == "the coordinate system (ESRI:{}) is in degrees of longitude and latitude".format(
+            code), p
+    metre = o.parse_crs("102003")                  # USA Contiguous Albers Equal Area, metres
+    assert cu.unit_problem(metre) == "" and metre.label() == "ESRI:102003"
+    keys, cit = o._geokeys(metre)
+    assert all(0 <= k <= 65535 for k in keys) and 32767 in keys and cit == "ESRI:102003|", keys
+    assert o._geokeys(o.Crs(epsg=26914))[0][-1] == 26914          # an EPSG code is kept
+    tmp = tempfile.mkdtemp(prefix="boann_crs_units_")
+    try:
+        tif = os.path.join(tmp, "a.tif")
+        o.write_geotiff(tif, np.ones((3, 3)), 0.0, 0.0, 10.0, crs=metre)     # struct.error before
+        _stops(valley_deck(os.path.join(tmp, "esri"), sim_s=600.0, extra=["crs 102720"]),
+               "(ESRI:102720) does not measure in metres", "-s_srs ESRI:102720")
+        try:
+            from osgeo import gdal, osr
+        except ImportError:
+            return
+        assert gdal.Open(tif).GetSpatialRef().GetName() == "ESRI:102003"
+        nm = gg = 0
+        gdal.PushErrorHandler("CPLQuietErrorHandler")
+        try:
+            for ranges, geographic in ((cu._ranges(cu._ESRI_NOT_METRE_TEXT), False),
+                                       (cu._ranges(cu._ESRI_GEOGRAPHIC_TEXT), True)):
+                for lo, hi in ranges:
+                    for code in range(lo, hi + 1):
+                        s = osr.SpatialReference()
+                        try:
+                            if s.SetFromUserInput("ESRI:{}".format(code)) != 0:
+                                continue                # newer than GDAL's registry
+                        except RuntimeError:
+                            continue
+                        if geographic:
+                            assert s.IsGeographic(), code
+                            gg += 1
+                        else:
+                            assert s.IsProjected() and abs(s.GetLinearUnits() - 1.0) > 1e-4, code
+                            nm += 1
+        finally:
+            gdal.PopErrorHandler()
+        assert nm > 600 and gg > 300, (nm, gg)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -11,6 +11,9 @@ hazard classes (ensemble.py, hazard.py).
 - boann_reservoir_run_puts_the_outflow_on_the_grid: `boann run` with a reservoirfile (ACC and
   FV1, CPU) writes the derived deck, the .reservoir.csv and the hazard GeoTIFF, and the grid
   takes in the routed volume; the TOML [sources] reservoir key runs the same deck.
+- boann_reservoir_case_stopped_by_its_units_writes_nothing (Boann 13.5.0): a reservoir case
+  whose coordinate system is in feet, or whose deck declares feet, stops before the routing
+  writes its derived deck and .reservoir.csv.
 - boann_reservoir_breach_ensemble: --sample with --dist draws Latin-hypercube members (one per
   stratum), res_* keys land in each member's reservoir copy (with absolute CSV paths), and the
   hazard probability maps fall as the class rises.
@@ -181,6 +184,34 @@ def boann_reservoir_run_puts_the_outflow_on_the_grid():
                     '[output]\noutputs = "none"\n[solver]\nname = "acc"\n')
         st2 = cli.run(os.path.join(base, "case.toml"), backend="cpu", quiet=True)
         assert st2["reservoir_mode"] == "overtopping"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_reservoir_case_stopped_by_its_units_writes_nothing():
+    tmp = tempfile.mkdtemp(prefix="boann_res_")
+    try:
+        for name, old, new, says in (
+                ("crs", "crs EPSG:26914", "crs EPSG:2265", "the coordinate system (EPSG:2265)"),
+                ("declared", "crs EPSG:26914", "crs EPSG:26914\nz_units feet",
+                 "the deck's z_units 'feet' is feet")):
+            case = _case(os.path.join(tmp, name))
+            base = os.path.dirname(case)
+            with open(case) as f:
+                deck = f.read()
+            assert deck.count(old) == 1, deck
+            with open(case, "w") as f:
+                f.write(deck.replace(old, new))
+            try:
+                cli.run(case, solver="acc", backend="cpu", quiet=True)
+                raise AssertionError("ran: " + name)
+            except cli.CliError as e:
+                assert str(e).startswith(says), (name, str(e))
+            left = [f for f in ("run.reservoir.par", "run.reservoir.bci", "run.reservoir.bdy",
+                                os.path.join("results", "run.reservoir.csv"))
+                    if os.path.exists(os.path.join(base, f))]
+            assert not left, (name, left)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
