@@ -17,7 +17,8 @@ still move after that check (the structure connection lines are built into them)
   read_g01() the 2D areas (perimeter, points, nominal cell) of a HEC-RAS .g01 file;
   main()     python -m <runner package>.core.boannmesh check model.g01 [--area NAME]
              [--geojson cells.geojson] [--all] [--json report.json]
-             exit code 0 = HEC-RAS can mesh it, 1 = it cannot, 2 = bad input.
+             exit code 0 = HEC-RAS can mesh it (sharp perimeter corners are listed as a
+             RISK: HEC-RAS can overflow on them), 1 = it cannot, 2 = bad input.
 
 Needs numpy, scipy (Voronoi) and GDAL's Python bindings (osgeo, for the clip to the perimeter).
 """
@@ -357,9 +358,14 @@ def quality(points, perimeter, cell, cl=None, fc=None):
     }
 
 
-def gate(points, perimeter, cell, clip=None, perimeter_tol=None):
+def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=False):
     """The final check: HEC-RAS's own limits (hecras_breaklines.voronoi_precheck) plus quality().
+    Perimeter corners under MIN_CORNER_DEG fail only with sharp_fail (the Runner's own build,
+    whose perimeter is despiked); otherwise they are a risk: HEC-RAS 7.0.2 overflowed on an
+    11.3 deg spike in two sets and meshed it in a third, and meshed Grok Run A with 14.9 and
+    19.8 deg corners (PC, 12-08), so the corner alone does not decide it.
     Returns {'ok', 'check' (precheck summary), 'quality' (without private keys), 'why' [text],
+    'risk' [text], 'warn' [text],
     '_cells', '_quality'}."""
     pts = np.asarray(points, float).reshape(-1, 2)
     per = np.asarray(perimeter, float)
@@ -377,11 +383,13 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None):
     if q["points_outside"]:
         why.append("{} computation point(s) outside the perimeter".format(q["points_outside"]))
     sharp = sharp_corners(per)
+    risk = []
     for k, x, y, deg in sharp[:WORST_N]:
-        why.append("perimeter corner {} at ({:.1f}, {:.1f}) is {:g} deg (under {:g}: HEC-RAS "
+        (why if sharp_fail else risk).append("perimeter corner {} at ({:.1f}, {:.1f}) is {:g} deg (under {:g}: HEC-RAS "
                    "can overflow)".format(k + 1, x, y, deg, MIN_CORNER_DEG))
     if len(sharp) > WORST_N:
-        why.append("{} more sharp perimeter corner(s)".format(len(sharp) - WORST_N))
+        (why if sharp_fail else risk).append("{} more sharp perimeter corner(s)".format(
+            len(sharp) - WORST_N))
     # warnings only: HEC-RAS meshed sets with grid points on perimeter corners (PC
     # hybrid_B4_00, 12-08); the Runner's own build still clears them (fix_faces)
     warn = []
@@ -390,7 +398,7 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None):
     if chk["perimeter_corners_near_edge"]:
         warn.append("{} perimeter corner(s) on a cell edge".format(
             chk["perimeter_corners_near_edge"]))
-    return {"ok": not why, "check": hbl.precheck_summary(chk), "why": why, "warn": warn,
+    return {"ok": not why, "check": hbl.precheck_summary(chk), "why": why, "risk": risk, "warn": warn,
             "sharp_corners": [list(t) for t in sharp],
             "quality": {k: v for k, v in q.items() if not k.startswith("_")},
             "_cells": cl, "_quality": q}
@@ -560,6 +568,8 @@ def main(argv=None):
         print("{}: {} (nominal cell {:g} {u})".format(
             a["name"], "OK - HEC-RAS can mesh it" if g["ok"] else
             "FAIL - " + "; ".join(g["why"]), cell, u=args.units))
+        for w in g["risk"]:
+            print("  RISK: {} - fix: remove the corner".format(w))
         for w in g["warn"]:
             print("  warning: " + w)
         print("  limits: most sides {}, face points most {} cells, perimeter: {} cut in two, "
@@ -578,7 +588,7 @@ def main(argv=None):
                                mode="all" if args.all else "flagged", cell=cell)
             print("  {:,} cells written to {}".format(nw, path))
         report.append({"area": a["name"], "cell": cell, "ok": g["ok"], "why": g["why"],
-                       "warn": g["warn"], "check": g["check"], "quality": g["quality"]})
+                       "risk": g["risk"], "warn": g["warn"], "check": g["check"], "quality": g["quality"]})
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=1, default=float)

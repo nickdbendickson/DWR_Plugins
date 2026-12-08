@@ -5620,7 +5620,8 @@ def _boannmesh_final(pts, perim, cell, ptol, srs, units, out, notes, log):
     NDBREACH_HECRAS_MESH_CELLS) in GIS/mesh_cells.geojson. None without scipy / osgeo."""
     from . import boannmesh as bmesh
     try:
-        g = bmesh.gate(pts, perim, cell, clip=perimeter_clip(perim), perimeter_tol=ptol)
+        g = bmesh.gate(pts, perim, cell, clip=perimeter_clip(perim), perimeter_tol=ptol,
+                       sharp_fail=True)
     except ImportError:                                 # pragma: no cover - no scipy / osgeo
         notes.append("boannmesh: final mesh check not run (no scipy or GDAL in this Python).")
         log(notes[-1])

@@ -159,9 +159,12 @@ def boannmesh_fails_a_sharp_perimeter_corner_and_only_warns_on_perimeter_slivers
     _need()
     spike = np.array([[0.0, 0.0], [1000.0, 0.0], [1000.0, 380.0], [1300.0, 400.0],
                       [1000.0, 420.0], [1000.0, 800.0], [0.0, 800.0]])
-    g = bm.gate(_grid(), spike, 100.0, clip=bm.perimeter_clip(spike))
+    g = bm.gate(_grid(), spike, 100.0, clip=bm.perimeter_clip(spike), sharp_fail=True)
     assert not g["ok"] and g["sharp_corners"][0][0] == 3, g["sharp_corners"]
     assert any("perimeter corner 4 at (1300.0, 400.0)" in w for w in g["why"]), g["why"]
+    # an existing geometry: a risk, not a fail (HEC-RAS meshed some sets with such corners)
+    g1 = bm.gate(_grid(), spike, 100.0, clip=bm.perimeter_clip(spike))
+    assert g1["ok"] and g1["risk"] and not g1["why"], g1
     assert bm.sharp_corners(PER) == []
     # a grid point exactly on a perimeter corner: warnings, not a fail
     notch = np.array([[0.0, 0.0], [1000.0, 0.0], [1000.0, 800.0], [450.0, 800.0],
