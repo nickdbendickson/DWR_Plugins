@@ -39,7 +39,7 @@ from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing on a quadtree (HLLC finite volume, block quadtree)"
-VERSION = "0.1.0"     # 0.1.0 (Boann 11.2.0): first quadtree FV1 (CPU, Metal, OpenCL)
+VERSION = "0.1.0"     # 0.1.0 (Boann 11.3.0): first quadtree FV1 (CPU, Metal, OpenCL)
 G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA
@@ -57,6 +57,9 @@ MF_FIX = 1.0e-4
 
 def refuse(d):
     """Stop on what the quadtree does not run yet, rather than run the deck without it."""
+    if getattr(d, "losses", None) is not None:
+        raise EngineError("the .par file asks for rainfall losses, which Boann's quadtree FV1 "
+                          "does not run yet. Use the FV1 engine (--solver fv) for losses.")
     if getattr(d, "culverts", None):
         raise EngineError("the .par file has a culvertfile, which Boann's quadtree FV1 does not "
                           "run yet. Use the FV1 engine (--solver fv) for culverts.")

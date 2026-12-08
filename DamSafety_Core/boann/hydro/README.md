@@ -33,6 +33,7 @@ On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
 | `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT and FV1 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
+| `losses.py`, `losses_prep.py` | Rainfall losses for rain on the grid (SCS curve number, Green-Ampt) on ACC, NIT and FV1, and `boann losses`, which writes their grids from land cover and soils. See the rainfall losses section below. |
 | `case_template.py` | `boann init`: a commented starting TOML case with the recommended settings (everyday = ACC on 4 m cells, final = FV1 on 4 m cells for a result you sign, screen = ACC on 10 m cells). |
 | `tomldeck.py` | The TOML case file: tables `[domain]`, `[time]`, `[sources]`, `[output]`, `[solver]` (see its docstring), translated to a `.par` deck and run as one. |
 | `bc9.py` | The boundary loader (edges, points, series, gauges, breach notch), written fresh from the Boann 9 spec. |
@@ -306,6 +307,49 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
   HDS-5 headwater within 3 cm at 1 m cells (float32 within 5 mm of float64).
 
+## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0)
+
+Rain on the grid is 100 % runoff unless the deck names a loss method. Off by default: a deck
+without `losses` writes the same files as before. Written from the published methods only
+(clean-room):
+
+- `losses scs`: SCS curve number, USDA NRCS NEH Part 630 Chapter 10: S = 1000 / CN - 10 (in),
+  Ia = `scs_lambda` x S (default 0.2), Q = (P - Ia)^2 / (P - Ia + S) for P > Ia. Words: `cn N`
+  and / or `cnfile GRID` (a grid's no-data cells take `cn`, else 100).
+- `losses greenampt`: Green-Ampt by the ponding-time method (Chow, Maidment and Mays 1988,
+  sections 4.3-4.4): before ponding all the rain soaks in; ponding starts at
+  Fp = Ks psi dtheta / (i - Ks); after it F follows the implicit Green-Ampt equation. Words:
+  `ga_ks` (mm/h), `ga_psi` (mm), `ga_dtheta` (0-1), each a value or a `...file` grid, and `ga_f0`
+  (mm infiltrated at the start, default 0).
+
+How it runs: every `lossint` seconds (default 60) the engine computes each cell's share of the
+coming interval's rain that reaches the grid (rainfall excess), and the kernels add rain x share.
+After each batch the losses book the rain the kernels actually added, so the cumulative excess
+follows the method exactly and the lost volume is gross minus net from the kernels' own totals
+(the mass check stays exact). NIT runs the losses on the fine cells and gives each coarse cell the
+mean of its fine cells' shares. What it leaves out: the losses take only the rain (water that runs
+onto a cell from upstream does not soak in), and the soil
+does not recover between bursts.
+
+Outputs: `<resroot>.infil` (the lost depth per cell, m); run stats `rain_gross_m3`, `loss_m3`
+and `losses` (`rain_m3` and the `.mass` rain column are the rain that reached the grid).
+Restart files carry the losses' state. TOML: a `[losses]` table (`method`, `interval`, `cn`,
+`cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`).
+
+Grids from land cover and soils (`boann losses`, inputs as ASCII grids on the DEM's grid):
+
+```
+boann losses cn --landcover nlcd.asc --hsg hsg.asc --out cn.asc [--table my.csv] [--drained]
+boann losses greenampt --texture texture.asc --out ga [--saturation 0.3]
+boann losses table
+```
+
+`cn` gives each NLCD class the TR-55 cover type nearest to it (USDA SCS 1986 TR-55 Tables
+2-2a-c; `boann losses table` prints the choices, which are assumptions to check at a site) and
+reads the soil group per cell (1-4 = A-D; 5-7 = A/D, B/D, C/D take D, or their drained group
+with `--drained`). `greenampt` maps USDA texture classes 1-11 (sand ... clay) through Rawls,
+Brakensiek and Miller (1983) Table 1 means, deficit = effective porosity x (1 - saturation).
+
 ## Before a run: `boann prep` (Boann 10.10.0)
 
 Optional steps that get a case's ground and culverts ready. None of them runs inside a flood:
@@ -410,7 +454,7 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   `n_bface` / `bbase` were the never-read `src_cfl` / `advect` words.
 - **Not yet.** FV2, DG2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
 
-## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 11.2.0)
+## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 11.3.0)
 
 The FV1 shock-capturing scheme on a static block quadtree: fine cells where the ground or the
 deck needs them, cells of 2, 4 or 8 fine cells a side elsewhere. The deck is the uniform FV1's;
@@ -435,7 +479,7 @@ level over the fine beds under it that keeps its volume (its own level where tha
 fine bed; on a shallow cell over rough ground a lower level, its water poured into the low fine
 cells, so the map holds what the mass balance holds). A mesh of fine cells only gives the uniform FV1's answer bit
 for bit (test_boann_fvq.py, gate G0). Not on the quadtree yet (refused with a message):
-culverts, bridges, water-level edges, an in-terrain breach, restart files. It runs on Metal,
+culverts, bridges, rainfall losses, water-level edges, an in-terrain breach, restart files. It runs on Metal,
 OpenCL or the CPU build, like FV1.
 
 ## Breaklines (`breaklinefile`; ACC and FV1, Boann 11.1.0)
