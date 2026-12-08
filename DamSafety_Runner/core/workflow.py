@@ -4026,11 +4026,13 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         lmsg = ("This run uses Boann NIT, sub-grid local inertial (on {}), not LISFLOOD-FP "
                 "itself: the local-inertial scheme on cells {} times the DEM cell, each keeping "
                 "its DEM sub-cells as exact stage tables (after Nithila Devi & Kuiry 2024), with "
-                "hidden road and levee crests raised into the faces and the friction of winding "
-                "channels raised by their sinuosity. Depth and water-surface rasters are written "
-                "at the DEM cell; arrival time is that of the DEM cell's own level in its coarse "
-                "cell and velocity that of the coarse cell. It arrives early in steep, narrow "
-                "ravines: confirm a final hazard classification with a LISFLOOD-FP or FV1 run."
+                "hidden road and levee crests raised into the faces. Depth and water-surface "
+                "rasters are written at the DEM cell; arrival time is that of the DEM cell's own "
+                "level in its coarse cell and velocity that of the coarse cell. Each coarse cell "
+                "holds one flat water level, so thin sheet flow over sloping fields runs down the "
+                "ditches instead of spreading: the flood edge is narrower and arrives early "
+                "(Soukup ravine, 16 m cells: 85% of the FV1 4 m wet area, about 10 min early). "
+                "Confirm a final hazard classification with a LISFLOOD-FP or FV1 run."
                 .format(
                     lfmod.gpu_backend_note(), getattr(st, "user_subgrid_r", None) or 4))
         if lmsg not in warnings:
