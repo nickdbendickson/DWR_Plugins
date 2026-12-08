@@ -7,10 +7,12 @@ expected GDAL's default mode. (The Runner's crest burn uses only crest.py's nump
 reads through its own gdal_io, so Runner runs were not switched.) damit, which vendors Boann,
 has a guard test against the switch. A static guard here keeps every UseExceptions /
 DontUseExceptions call and every direct gdal.Open / ogr.Open out of Boann's own files (opens go
-through grid/gdalsafe.py), and the crest burn, the prep readers and the edit-class export run in
-both modes: they leave the mode they started in, burn the same cells, and a missing, band-less or
-unwritable file, or a DEM with no coordinate system, raises RuntimeError naming it either way.
-`boann prep` in a fresh process sets no mode and shows no GDAL FutureWarning about it."""
+through grid/gdalsafe.py), and the crest burn, the prep readers, the edit-class export and the
+conditioner (its DEM reader and writer and its keep-out mask) run in both modes: they leave the
+mode they started in, give the same result, and a missing, band-less or unwritable file, a DEM with
+no coordinate system, or a keep-out layer that cannot be read to its end or moved onto the DEM's
+coordinate system raises RuntimeError naming it either way. `boann prep` in a fresh process sets no
+mode and shows no GDAL FutureWarning about it."""
 import ast
 import contextlib
 import io
@@ -260,6 +262,131 @@ def boann_gdal_mode_delta_log_raster_export_raises_in_both_modes():
         _set(before)
 
 
+def _shapefile(folder, polys, epsg=26914, prj=True, local=False):
+    """buildings.shp in `folder`: one polygon a (x0, y0, x1, y1) box, in EPSG `epsg`, or a local
+    (site) system, or with no .prj."""
+    from osgeo import ogr, osr
+    os.makedirs(folder)
+    s = None
+    if local:
+        s = osr.SpatialReference()
+        s.ImportFromWkt('LOCAL_CS["site",UNIT["metre",1],AXIS["X",EAST],AXIS["Y",NORTH]]')
+    elif prj:
+        s = osr.SpatialReference()
+        s.ImportFromEPSG(epsg)
+    p = os.path.join(folder, "buildings.shp")
+    ds = ogr.GetDriverByName("ESRI Shapefile").CreateDataSource(p)
+    lyr = ds.CreateLayer("buildings", s, ogr.wkbPolygon)
+    for a, b, c, e in polys:
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f.SetGeometry(ogr.CreateGeometryFromWkt(
+            "POLYGON(({0} {1},{2} {1},{2} {3},{0} {3},{0} {1}))".format(a, b, c, e)))
+        lyr.CreateFeature(f)
+    ds = None
+    if not prj and os.path.exists(p[:-4] + ".prj"):
+        os.remove(p[:-4] + ".prj")
+    return p
+
+
+@test
+def boann_gdal_mode_conditioner_raises_runtimeerror_in_both_modes():
+    """grid/condition.py: its DEM reader and writer, and its keep-out mask, keep the mode and
+    give the same mask in both. A missing, band-less or cut-short DEM, an unwritable output, and
+    a keep-out layer that is cut short (in the default mode GDAL 3.8 read 1 of a shapefile's 10
+    footprints, without a word), holds a point at 0, 0 (outside UTM 14N's area) or a footprint
+    whose ring is not closed (GEOS refuses it; the default mode left only an error state), is in a
+    local system, has a coordinate system when the DEM has none, or fails to burn: each raises
+    RuntimeError naming the file or layer. A layer with no coordinate system is taken to be in the
+    DEM's, as before."""
+    need_osgeo()
+    import pathlib
+    from osgeo import gdal
+    from DamSafety_Core.boann.grid import condition as C
+    before = _modes()
+    d = tempfile.mkdtemp(prefix="boann_gdal_mode_")
+    gdal.PushErrorHandler("CPLQuietErrorHandler")
+    real_burn = gdal.RasterizeLayer
+    try:
+        _set((1, 1, 1))
+        z = _ground(10.0)
+        dem, nocrs = os.path.join(d, "dem.tif"), os.path.join(d, "dem_nocrs.tif")
+        _tif(dem, z, 10.0)
+        _tif(nocrs, z, 10.0, epsg=None)
+        gpkg = _two_raster_gpkg(os.path.join(d, "two.gpkg"), dem)
+        missing = os.path.join(d, "missing.tif")
+        unwritable = os.path.join(d, "no_such_folder", "out.tif")
+        rough, cut_dem = os.path.join(d, "rough.tif"), os.path.join(d, "dem_cut.tif")
+        _tif(rough, np.random.default_rng(3).uniform(200.0, 300.0, (400, 400)), 10.0)
+        assert gdal.Translate(cut_dem, rough, creationOptions=["COMPRESS=DEFLATE",
+                                                                "TILED=YES"]) is not None
+        with open(cut_dem, "r+b") as f:                 # opens, and its tiles do not all read
+            f.truncate(os.path.getsize(cut_dem) * 6 // 10)
+        lot = (X0 + 50.0, Y0 - 60.0, X0 + 70.0, Y0 - 40.0)           # a 20 m footprint
+        ten = [(X0 + 15.0 * i, Y0 - 30.0, X0 + 15.0 * i + 10.0, Y0 - 20.0) for i in range(10)]
+        good = _shapefile(os.path.join(d, "good"), [lot])
+        noprj = _shapefile(os.path.join(d, "noprj"), [lot], prj=False)
+        local = _shapefile(os.path.join(d, "local"), [lot], local=True)
+        whole = _shapefile(os.path.join(d, "whole"), ten)
+        cut = os.path.join(d, "cut")
+        os.makedirs(cut)
+        for ext in (".shp", ".shx", ".dbf", ".prj"):
+            with open(whole[:-4] + ext, "rb") as f:
+                data = f.read()
+            with open(os.path.join(cut, "buildings" + ext), "wb") as f:
+                f.write(data[:300] if ext == ".shp" else data)     # 1 of 10 records whole
+        cut = os.path.join(cut, "buildings.shp")
+        null_island = os.path.join(d, "e911_points.geojson")
+        with open(null_island, "w") as f:
+            json.dump({"type": "FeatureCollection", "features": [
+                {"type": "Feature", "properties": {}, "geometry": {"type": "Point",
+                                                                   "coordinates": [0.0, 0.0]}}]}, f)
+        open_ring = os.path.join(d, "buildings_open.geojson")
+        ring = [[lot[0], lot[1]], [lot[2], lot[1]], [lot[2], lot[3]], [lot[0], lot[3]]]  # not closed
+        with open(open_ring, "w") as f:
+            json.dump({"type": "FeatureCollection", "crs": {"type": "name", "properties": {
+                "name": "urn:ogc:def:crs:EPSG::26914"}}, "features": [{
+                    "type": "Feature", "properties": {},
+                    "geometry": {"type": "Polygon", "coordinates": [ring]}}]}, f)
+        masks = {}
+        for mode in ((0, 0, 0), (1, 1, 1)):
+            _set(mode)
+            a, gt, wkt = C._read_raster(dem)
+            assert a.shape == (20, 20) and gt[0] == X0 and "UTM zone 14N" in wkt, (gt, wkt[:60])
+            out = pathlib.Path(d, "written_{}.tif".format(mode[0]))      # path-like
+            assert C._write_geotiff(out, a, gt, wkt) == out
+            assert np.array_equal(C._read_raster(str(out))[0], a)
+            m, n, per = C.keepout_mask(a.shape, gt, wkt, [good, whole])
+            assert n == 11 and per == {good: 1, whole: 10} and m[4:7, 4:8].all(), (n, per)
+            masks[mode] = m
+            _a, gt0, wkt0 = C._read_raster(nocrs)
+            assert wkt0 == ""
+            m0, n0, _p = C.keepout_mask(a.shape, gt0, wkt0, [noprj], buffer_m=0.0)
+            assert n0 == 1 and m0[4:6, 5:7].all() and m0.sum() <= 16, (n0, int(m0.sum()))
+            assert _modes() == mode, ("the conditioner", mode, _modes())
+
+            _expect_runtime_error(C._read_raster, (missing,), missing, mode)
+            _expect_runtime_error(C._read_raster, (cut_dem,), cut_dem, mode)
+            if gpkg:
+                _expect_runtime_error(C._read_raster, (gpkg,), gpkg, mode)
+            _expect_runtime_error(C._write_geotiff, (unwritable, a, gt, wkt), unwritable, mode)
+            for layer, dem_wkt in ((cut, wkt), (null_island, wkt), (open_ring, wkt), (local, wkt),
+                                   (good, wkt0)):
+                _expect_runtime_error(lambda p, w: C.keepout_mask(a.shape, gt, w, [p]),
+                                      (layer, dem_wkt), layer, mode)
+            gdal.RasterizeLayer = lambda ds, bands, lyr, **kw: real_burn(ds, [2], lyr, **kw)
+            try:                                # a band the mask has not: a GDAL failure
+                _expect_runtime_error(lambda p: C.keepout_mask(a.shape, gt, wkt, [p]), (good,),
+                                      good, mode)
+            finally:
+                gdal.RasterizeLayer = real_burn
+        assert np.array_equal(masks[(0, 0, 0)], masks[(1, 1, 1)])
+    finally:
+        gdal.RasterizeLayer = real_burn
+        shutil.rmtree(d, ignore_errors=True)
+        gdal.PopErrorHandler()
+        _set(before)
+
+
 class _Written(object):
     """Stands for a dataset that was written to: Close gives `result` (GDAL 3.8+), or raises it."""
     def __init__(self, result):
@@ -406,11 +533,13 @@ for m in (gdal, ogr, osr):
     (m.UseExceptions if mode else m.DontUseExceptions)()
 gdal.PushErrorHandler("CPLQuietErrorHandler")
 import numpy as np
-from DamSafety_Core.boann.grid import crest, delta_log
+from DamSafety_Core.boann.grid import condition, crest, delta_log
 a = (np.arange(400 * 400, dtype=np.int64).reshape(400, 400) * 7919 % 32000).astype(np.int16)
 log = delta_log.DeltaLog(run_id="FULL-DISK")
+z, gt, wkt = condition._read_raster(dem)
 writers = (("export", lambda p: log.export_edit_class_raster(a, p, (0, 1, 0, 0, 0, -1))),
-           ("burn", lambda p: crest.burn_file(dem, p, [], "unused")))
+           ("burn", lambda p: crest.burn_file(dem, p, [], "unused")),
+           ("condition", lambda p: condition._write_geotiff(p, z, gt, wkt)))
 soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
 for name, write in writers:
     full = os.path.join(d, name + "_full.tif")
@@ -435,10 +564,11 @@ print("alive")
 
 @test
 def boann_gdal_mode_a_full_disk_raises_and_the_process_lives_on():
-    """A disk that fills while BoannGrid writes a GeoTIFF (the edit-class export, the crest burn),
-    early, in the final flush, or in a last tile GDAL does not report (GDAL 3.8: the file is read
-    back): RuntimeError "writing <file> failed" in both modes, the mode unchanged, no second error
-    printed as Python drops the dataset, and no crash (GDAL 3.8 to 3.10 freed a dataset twice
+    """A disk that fills while BoannGrid writes a GeoTIFF (the edit-class export, the crest burn,
+    the conditioned DEM), early, in the final flush, or in a last tile GDAL does not report (GDAL
+    3.8: the file is read back): RuntimeError "writing <file> failed" in both modes, the mode
+    unchanged, no second error printed as Python drops the dataset, and no crash (GDAL 3.8 to
+    3.10 freed a dataset twice
     when its Close raised). Then, with room again, the same write over the file cut short works
     (GDAL 3.8's Create raised there in exception mode). A file-size limit stands for the full
     disk (POSIX). Without Dataset.Close (GDAL before 3.8) only the process's survival, the mode
@@ -468,11 +598,11 @@ def boann_gdal_mode_a_full_disk_raises_and_the_process_lives_on():
             assert r.stdout.rstrip().endswith("alive"), where
             lines = r.stdout.splitlines()
             modes = [ln.split(" mode ")[1] for ln in lines if " mode " in ln]
-            assert modes == [" ".join([str(mode)] * 3)] * 8, where
-            assert [ln.split()[-1] for ln in lines if " rewritten " in ln] == ["True"] * 8, where
+            assert modes == [" ".join([str(mode)] * 3)] * 12, where
+            assert [ln.split()[-1] for ln in lines if " rewritten " in ln] == ["True"] * 12, where
             if hasattr(gdal.Dataset, "Close"):
                 outcome = [ln.split()[:4] for ln in lines if " raised " in ln or " returned " in ln]
-                assert len(outcome) == 8 and all(o[2:] == ["raised", "True"] for o in outcome), where
+                assert len(outcome) == 12 and all(o[2:] == ["raised", "True"] for o in outcome), where
                 assert "Exception ignored" not in r.stderr, where
     finally:
         shutil.rmtree(d, ignore_errors=True)

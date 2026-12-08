@@ -213,6 +213,37 @@ def condition_file_keeps_carves_out_of_house_lots():
 
 
 @test
+def condition_file_leaves_no_earlier_record_when_its_write_fails():
+    """A conditioned DEM whose write fails (a full disk, Boann 13.4.0) raises, and the <out>.json
+    and <out>.deltalog.md of an earlier run are gone: they described the file being replaced."""
+    _need_cpu_build()
+    _need_gdal()
+    d = tempfile.mkdtemp()
+    real = C._write_geotiff
+    try:
+        z = cases.channel_with_barrier(ny=50, nx=120, chan_depth=3.0, sill=1.0)
+        src = os.path.join(d, "dem.tif")
+        _write_dem(src, z)
+        out = os.path.join(d, "out.tif")
+        C.condition_file(src, out, backend="cpu")
+        assert os.path.exists(out + ".json") and os.path.exists(out + ".deltalog.md")
+
+        def full(path, *_a, **_k):
+            raise RuntimeError("writing {} failed: No space left on device".format(path))
+        C._write_geotiff = full
+        try:
+            C.condition_file(src, out, backend="cpu")
+        except RuntimeError as e:
+            assert out in str(e), str(e)
+        else:
+            raise AssertionError("a failed write passed")
+        assert not os.path.exists(out + ".json") and not os.path.exists(out + ".deltalog.md")
+    finally:
+        C._write_geotiff = real
+        shutil.rmtree(d, True)
+
+
+@test
 def condition_file_respects_the_freeze_export_gate():
     """A carve through a frozen embankment is refused, and the conditioned DEM is not written
     while that refusal is unresolved - unless --acknowledge records why."""

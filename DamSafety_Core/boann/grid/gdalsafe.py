@@ -31,22 +31,46 @@ def checked(result, what, gdal=None):
     return result
 
 
+def _failed(what, gdal, msg=""):
+    msg = (msg or "").strip() or last_error(gdal)
+    return RuntimeError("{} failed{}".format(what, ": " + msg if msg else ""))
+
+
 def call(what, fn, *args, **kw):
-    """fn(*args, **kw): a GDAL / OSR call that returns a dataset, an array or an error code
-    (Warp, Create, ReadAsArray, WriteArray, SetGeoTransform, ImportFromWkt, ...). The same in
-    both modes: RuntimeError "<what> failed: <GDAL message>" when the call raises (exception
-    mode) or returns None or a non-zero error code (CE_None and OGRERR_NONE are 0). Boann 13.4.0."""
+    """fn(*args, **kw): a GDAL / OGR / OSR call that returns a dataset, a geometry, an array, a
+    flag or an error code (Warp, Create, ReadAsArray, WriteArray, SetGeoTransform, ImportFromWkt,
+    Transform, Intersects, ...). The same in both modes: RuntimeError "<what> failed: <GDAL
+    message>" when the call raises (exception mode), or returns None or a non-zero error code
+    (CE_None and OGRERR_NONE are 0), or leaves a failure in GDAL's error state, as exception mode
+    raises then. Boann 13.4.0."""
     from osgeo import gdal
     gdal.ErrorReset()
     try:
         r = fn(*args, **kw)
     except RuntimeError as e:
-        msg = str(e).strip() or last_error(gdal)
-        raise RuntimeError("{} failed{}".format(what, ": " + msg if msg else "")) from None
-    if r is None or (type(r) is int and r != 0):
-        msg = last_error(gdal)
-        raise RuntimeError("{} failed{}".format(what, ": " + msg if msg else ""))
+        raise _failed(what, gdal, str(e)) from None
+    if r is None or (type(r) is int and r != 0) or gdal.GetLastErrorType() >= gdal.CE_Failure:
+        raise _failed(what, gdal)
     return r
+
+
+def features(layer, what):
+    """The features of an OGR layer, from its first; RuntimeError "<what> failed: ..." when one
+    cannot be read, in both modes. In the default mode GDAL 3.8 gives the features of a cut-short
+    shapefile with no geometry, and leaves the read error only in its error state."""
+    from osgeo import gdal
+    layer.ResetReading()
+    while True:
+        gdal.ErrorReset()
+        try:
+            f = layer.GetNextFeature()
+        except RuntimeError as e:
+            raise _failed(what, gdal, str(e)) from None
+        if gdal.GetLastErrorType() >= gdal.CE_Failure:
+            raise _failed(what, gdal)
+        if f is None:
+            return
+        yield f
 
 
 def create(driver, path, *args, **kw):
