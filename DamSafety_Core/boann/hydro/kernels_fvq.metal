@@ -65,7 +65,8 @@ struct Params {
     uint rain;            // 1: series n_series is a rainfall rate (m/s)
     uint n_culv;          // culverts (Boann 12.4.0; 0: none), see mf_culverts
     uint skip;            // 1: dry-tile skip (Boann 13.5.0): only faces and cells of tiles with
-                          // tfl[tile] != 0 run; k_cont marks tfl[nt + tile] where a cell holds water
+                          // tsk[tile] != 0 run; k_cont marks tsk[nt + tile] where a cell holds
+                          // water; tsk[2 nt + cell] is the cell's tile
     uint nt;              // tiles (the quadtree's 16 x 16-fine-cell blocks)
     uint pad;
     float dx;             // fine cell size (m)
@@ -108,9 +109,8 @@ struct Params {
     device const float* fzc B(26), \
     device const uint* coff B(27), \
     device const uint* cface B(28), \
-    device const uint* ltile B(29), \
-    device uint* tfl B(30), \
-    constant Params& p B(31), \
+    device uint* tsk B(29), \
+    constant Params& p B(30), \
     uint2 gid GID
 
 // -- copied word for word from kernels_fv.metal (test_boann_fvq.py checks it) -----------------
@@ -641,8 +641,8 @@ inline float qt_side(device const float* a, device const uint* cface, device con
 // the dry-tile skip (Boann 13.5.0): whether a cell's tile runs this chunk. A tile off holds no
 // water and none can reach it before the host redraws the tiles (engine_fvq.Engine.redraw), so
 // its cells and the faces between two of them would change nothing.
-inline bool qt_on(device const uint* ltile, device const uint* tfl, uint c) {
-    return c != QT_NONE && tfl[ltile[c]] != 0u;
+inline bool qt_on(device const uint* tsk, uint c, constant Params& p) {
+    return c != QT_NONE && tsk[tsk[2u * p.nt + c]] != 0u;
 }
 
 kernel void k_begin_fvq(MF_ARGS_FVQ) {
@@ -704,8 +704,8 @@ kernel void k_faces_fvq(MF_ARGS_FVQ) {
     float g = p.g;
     float outflow = 0.0f;
     float wlin = 0.0f;
-    if (k < p.nf && (p.skip == 0u || qt_on(ltile, tfl, fcell[2u * k])
-                     || qt_on(ltile, tfl, fcell[2u * k + 1u]))) {
+    if (k < p.nf && (p.skip == 0u || qt_on(tsk, fcell[2u * k], p)
+                     || qt_on(tsk, fcell[2u * k + 1u], p))) {
         uint info = finfo[k];
         bool xa = (info & 1u) == 0u;          // x face: normal = x
         uint kind = info >> 1;
@@ -785,7 +785,7 @@ kernel void k_cont_fvq(MF_ARGS_FVQ) {
     uint i = gid.y * p.gw + gid.x;
     float clip = 0.0f;
     float wcell = 0.0f;
-    if (i < p.nc && (p.skip == 0u || tfl[ltile[i]] != 0u)) {
+    if (i < p.nc && (p.skip == 0u || qt_on(tsk, i, p))) {
         float len = cs[i];
         float g = p.g;
         uint o = 4u * i;
@@ -837,7 +837,7 @@ kernel void k_cont_fvq(MF_ARGS_FVQ) {
         hu[i] = hun;
         hv[i] = hvn;
         if (p.skip != 0u && hn > 0.0f) {
-            tfl[p.nt + ltile[i]] = 1u;      // the tile held water this chunk
+            tsk[p.nt + tsk[2u * p.nt + i]] = 1u;      // the tile held water this chunk
         }
         float th = (p.t0 + sf[S_T] + dt) / 3600.0f;
         float vmagn = 0.0f;

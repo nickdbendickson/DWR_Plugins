@@ -129,9 +129,10 @@ def accq_rows(nc, nf, gw=ACCQ_GW):
 
 
 def accq_layout(nc, nf, nside, n_src, n_series, real, n_cblock=0, nt=1):
-    """[(name, dtype, count)] in the order of kernels_accq.metal's buffer indices 0..30.
-    n_cblock: reals of the culvert block that follows the series in ser_ab; nt: the mesh's
-    tiles (the dry-tile skip's tile of each leaf and its run / held-water flags)."""
+    """[(name, dtype, count)] in the order of kernels_accq.metal's buffer indices 0..29 (Params
+    at 30, Metal's last buffer slot). n_cblock: reals of the culvert block that follows the
+    series in ser_ab; nt: the mesh's tiles (tsk, the dry-tile skip: the tiles' run and
+    held-water flags, then each leaf's tile)."""
     f, u = real, np.uint32
     return [("z", f, nc), ("nm", f, nc), ("ok", np.uint8, nc), ("h", f, nc), ("qf", f, nf),
             ("qfn", f, nf), ("fac", f, nc), ("inq", f, nc), ("hmax", f, nc), ("tmax", f, nc),
@@ -140,8 +141,8 @@ def accq_layout(nc, nf, nside, n_src, n_series, real, n_cblock=0, nt=1):
             ("ser_ab", f, 2 * n_series + n_cblock), ("st", f, S_WORDS), ("ust", u, U_WORDS),
             ("rows", f, (accq_rows(nc, nf) + 1) * RW), ("sdh", f, n_src), ("sz", f, nc),
             ("fcn", u, 4 * nf), ("finfo", u, nf), ("flen", f, nf), ("fzc", f, nf),
-            ("coff", u, 4 * nc + 1), ("cface", u, nside), ("ltile", u, nc),
-            ("tfl", u, 2 * max(nt, 1))]
+            ("coff", u, 4 * nc + 1), ("cface", u, nside),
+            ("tsk", u, 2 * max(nt, 1) + nc)]
 
 
 def _accq_plan(p):

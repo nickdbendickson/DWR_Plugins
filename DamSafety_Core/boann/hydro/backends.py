@@ -278,8 +278,10 @@ class FvqParams(ctypes.Structure):
 
 def fvq_buffer_layout(nc, nf, nside, n_src, n_series, n_values, n_culv_src=0, n_cblock=0,
                       nt=1):
-    """[(name, dtype, count)] in the order of kernels_fvq.metal's buffer indices 0..30 (Params
-    at 31). Dry-tile skip (Boann 13.5.0): ltile (each cell's tile), tfl (2 nt: on / held water). Cells nc, faces nf, cell-side list entries nside. Culverts (Boann 12.4.0): n_culv_src
+    """[(name, dtype, count)] in the order of kernels_fvq.metal's buffer indices 0..29 (Params
+    at 30, Metal's last buffer slot). Dry-tile skip (Boann 13.5.0): tsk = 2 nt + nc words, the
+    tiles' run and held-water flags, then each cell's tile (tsk_cells). Cells nc, faces nf,
+    cell-side list entries nside. Culverts (Boann 12.4.0): n_culv_src
     entries after the point sources and one header word in s_cell, one float each after the
     cells in src; their block (n_cblock floats) after the series values in ser_q."""
     f, u = np.float32, np.uint32
@@ -292,7 +294,7 @@ def fvq_buffer_layout(nc, nf, nside, n_src, n_series, n_values, n_culv_src=0, n_
             ("cursor", u, n_series), ("st", u, S_WORDS), ("fh", f, nf), ("fml", f, nf),
             ("fmr", f, nf), ("ft", f, nf), ("fcell", u, 2 * nf), ("fnb", u, 2 * nf),
             ("finfo", u, nf), ("flen", f, nf), ("fzc", f, nf), ("coff", u, 4 * nc + 1),
-            ("cface", u, nside), ("ltile", u, nc), ("tfl", u, 2 * max(int(nt), 1))]
+            ("cface", u, nside), ("tsk", u, 2 * max(int(nt), 1) + nc)]
 
 
 def _fvq_plan(p):

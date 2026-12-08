@@ -283,7 +283,8 @@ class Engine:
         a, p = self.a, self.p
         self.nty, self.ntx = nty, ntx
         ltile = (m.r0 // tile) * ntx + (m.c0 // tile)
-        a["ltile"][:] = ltile.astype(np.uint32)
+        a["tsk"][:] = 0
+        a["tsk"][2 * self.nt:] = ltile.astype(np.uint32)   # each cell's tile
         self.ltile = ltile
         word = str(d.par.get("qt_dryskip", "1")).strip().lower()
         on = (d.rain is None and be.tiles_wanted() and word not in ("0", "no", "false", "off"))
@@ -303,7 +304,7 @@ class Engine:
         """the tiles the next chunk runs: those that held water (the kernels' marks; at the start,
         the start depths) or always run, widened by SKIP_D tiles"""
         a, nt = self.a, self.nt
-        tfl = a["tfl"]
+        tfl = a["tsk"]                    # [run flags nt | held water nt | tiles]
         if self.redraws == 0:
             wet = np.bincount(self.ltile, weights=(a["h"] > 0.0), minlength=nt) > 0
         else:
