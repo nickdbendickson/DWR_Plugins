@@ -9,7 +9,6 @@ earliest in that cross-section, peak depth the deepest. Band area is the area we
 import csv
 import glob
 import json
-import math
 import os
 import sys
 
