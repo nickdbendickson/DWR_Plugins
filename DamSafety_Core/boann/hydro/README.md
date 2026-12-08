@@ -32,7 +32,7 @@ On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of
 | `backends.py` | `MetalBackend` / `CpuBackend`, parameterised by a `Spec`: one Metal/`ctypes` and one C++ build path. |
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
-| `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT and FV1 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
+| `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT, FV1 and DG2 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
 | `losses.py`, `losses_prep.py` | Rainfall losses for rain on the grid (SCS curve number, Green-Ampt) on ACC, NIT and FV1, and `boann losses`, which writes their grids from land cover and soils. See the rainfall losses section below. |
 | `reservoir.py` | A level-pool reservoir with a breach as a boundary (`reservoirfile`): routes the pool through an overtopping, piping or erosion breach and puts the outflow on the grid as point inflows. See the reservoir section below. |
 | `hazard.py` | ARR 2019 hazard classes H1-H6 from a run's peak depth, speed and depth x speed (`<resroot>_hazard_arr.tif`, and the ensemble's hazard maps). |
@@ -332,7 +332,7 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
   against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
   the same at cfl 0.5 and 0.7).
 
-## Culverts (`culvertfile`; ACC Boann 10.6.0, NIT and FV1 10.7.0)
+## Culverts (`culvertfile`; ACC Boann 10.6.0, NIT and FV1 10.7.0, DG2 14.1.0)
 
 A culvert is a link that moves water from one patch of cells to another; the embankment it runs
 under stays in the DEM, so water that tops the embankment flows over it in 2-D as before.
@@ -371,9 +371,9 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
 - **Outputs.** `<resroot>.culvert`: per mass row, each culvert's Q (m3/s, + downstream) and the
   two levels; the run log and stats carry each culvert's peak Q and levels.
 - **Not yet.** GPU runs (Metal/OpenCL compile the same source but are not yet run against the
-  CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), FV2, DG2 and
+  CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), FV2 and
   sub-grid FV (they stop with a message on a culvert deck), momentum at the outlet.
-- **Blockage scenario (Boann 10.12.0; ACC, NIT, FV1; off by default).** After De Vos et al.
+- **Blockage scenario (Boann 10.12.0; ACC, NIT, FV1, DG2 14.1.0; off by default).** After De Vos et al.
   (2026): a blockage ratio (blocked share of the area) per culvert (`br=` on its line) or for all
   (`culvert_blockage BR` in the .par), switched on the first time the inlet headwater reaches a
   trigger (`tr=` / `culvert_blockage_trigger TR`, headwater over rise; 0 = blocked from the

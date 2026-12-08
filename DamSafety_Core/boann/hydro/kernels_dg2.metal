@@ -132,7 +132,7 @@ struct Params {
     uint n_series;
     uint limiter;         // DG2: 0 = no slope limiter (default), 1 = local minmod ("limitslopes")
     uint clip_end;
-    uint pad2;
+    uint n_culv;          // culverts (Boann 14.1.0; 0: none), see mf_culverts_dg2. Was pad2
     float dx;
     float dt0;
     float alpha;          // CFL factor from the deck (capped at MF_DG2_CFL internally)
@@ -673,6 +673,187 @@ inline bool mf_face_y(device const uint* st, device const uint* ton, uint gx, ui
     return north || south;
 }
 
+// -- culverts (DG2, Boann 14.1.0; FV1's culvert link of 10.7.0 carried to the modal state) ------
+//
+// The same link as kernels_fv.metal's mf_culverts, on the same inputs (culvert.kernel_pack: the
+// block in ser_q at s_cell[n_src + n_wl], one s_cell entry per patch / level cell / state word,
+// one float per entry at the end of src, MF_CBLK floats per culvert). k_begin_dg2 plans each
+// culvert's rate once a step, at the predictor, from the element averages of U^n (a culvert end
+// reads the cells' mean depth and the cell bed; the planar part of a cell sums to nothing over
+// it) and holds that rate through both SSP-RK2 stages, as it holds the point sources: each stage
+// adds rate * dt to the element average and the Heun blend leaves exactly rate * dt, so the link
+// moves the planned volume and the two patches together keep their water to rounding.
+//
+// The slope coefficients. The rate is spread evenly over a receiving cell (the source is constant
+// over the cell), and the Galerkin projection of a constant onto the two slope modes is zero: an
+// outlet cell gets depth in its element average only, its depth slopes and all its discharge modes
+// unchanged (mass only, no momentum, FV1's design candidate C2). A giving cell gives its water in
+// proportion to the depth it holds at each point of the cell, so every point keeps the same share
+// f = (stage depth after the draw) / (before): k_cont_dg2 multiplies the cell's two depth slopes and
+// its six discharge coefficients by f. The cell's planar surface keeps its shape scaled toward the
+// bed, its edge depths stay >= 0 when they were, its velocities (q / h at every point) do not change
+// and the water drawn takes its momentum with it, as on FV1. At rest the plan is 0 and nothing moves.
+#define MF_CBLK 24u
+
+inline uint mf_cbase(constant Params& p) { return p.n_src + p.n_wl + 1u; }
+inline uint mf_ctail(constant Params& p) {
+    return mf_cells(p) + (p.n_wl != 0u ? 2u * (p.nx + p.ny) : 0u);
+}
+
+// a rating-table lookup (culvert.table_lookup): bilinear in Q^2 on sqrt-spaced axes
+inline float mf_ctab(device const float* tb, float hw, float dh, float hwmax, float dhmax,
+                     uint nh, uint nt) {
+    if (hw <= 0.0f || dh <= 0.0f) {
+        return 0.0f;
+    }
+    float scale = 1.0f;
+    if (hw > hwmax) {
+        scale = sqrt(hw / hwmax);       // above the table: flow grows as sqrt(head)
+        hw = hwmax;
+    }
+    dh = fmin(dh, dhmax);
+    float sh = sqrt(hw / hwmax) * (float)(nh - 1u);
+    uint i = (uint)sh;
+    i = i > nh - 2u ? nh - 2u : i;
+    float fh = sh - (float)i;
+    float sd = sqrt(dh / dhmax) * (float)(nt - 1u);
+    uint j = (uint)sd;
+    j = j > nt - 2u ? nt - 2u : j;
+    float fd = sd - (float)j;
+    float q00 = tb[i * nt + j], q01 = tb[i * nt + j + 1u];
+    float q10 = tb[(i + 1u) * nt + j], q11 = tb[(i + 1u) * nt + j + 1u];
+    float q2 = (1.0f - fh) * ((1.0f - fd) * q00 * q00 + fd * q01 * q01) +
+               fh * ((1.0f - fd) * q10 * q10 + fd * q11 * q11);
+    return scale * sqrt(fmax(q2, 0.0f));
+}
+
+// mean level over a patch's wet cells (element averages; its lowest bed when none is wet)
+inline float mf_patch_eta_dg2(device const float* z, device const float* Uh,
+                              device const uint* s_cell, uint s0, uint n, float dry) {
+    float es = 0.0f, ws = 0.0f, zmin = 0.0f;
+    for (uint s = s0; s < s0 + n; ++s) {
+        uint c = s_cell[s];
+        zmin = s == s0 ? z[c] : fmin(zmin, z[c]);
+        float hc = Uh[3u * c];
+        if (hc > dry) {
+            es += hc + z[c];
+            ws += 1.0f;
+        }
+    }
+    return ws > 0.0f ? es / ws : zmin;
+}
+
+// element-average depth summed over a patch (m; x dx^2 = its water)
+inline float mf_patch_depth_dg2(device const float* Uh, device const uint* s_cell, uint s0,
+                                uint n) {
+    float w = 0.0f;
+    for (uint s = s0; s < s0 + n; ++s) {
+        w += fmax(Uh[3u * s_cell[s]], 0.0f);
+    }
+    return w;
+}
+
+// every culvert patch cell's source back to 0
+inline void mf_culvert_clear(device float* src, device const uint* s_cell,
+                             device const float* ser_q, constant Params& p) {
+    device const float* blk = ser_q + s_cell[mf_cbase(p) - 1u];
+    for (uint k = 0u; k < p.n_culv; ++k) {
+        device const float* hd = blk + k * MF_CBLK;
+        uint s0 = (uint)(hd[9] + 0.5f), n = (uint)(hd[10] + 0.5f);
+        for (uint s = s0; s < s0 + n; ++s) {
+            src[s_cell[s]] = 0.0f;
+        }
+        s0 = (uint)(hd[11] + 0.5f);
+        n = (uint)(hd[12] + 0.5f);
+        for (uint s = s0; s < s0 + n; ++s) {
+            src[s_cell[s]] = 0.0f;
+        }
+    }
+}
+
+// the culverts' planned rates for this step (k_begin_dg2 at the predictor, after the point
+// sources), FV1's rules on the element averages: HDS-5 table, equalisation cap m, relaxation over
+// tau, at most kcap of the giving patch's water, blockage (10.12.0). Returns their sum (zero but for
+// rounding), which the step books as inflow.
+inline float mf_culverts_dg2(device const float* z, device const float* Uh, device float* src,
+                             device const uint* s_cell, device const float* ser_q, float dt,
+                             constant Params& p) {
+    uint cb = mf_cbase(p);
+    uint ct = mf_ctail(p);
+    device const float* blk = ser_q + s_cell[cb - 1u];
+    device float* cw = src + ct - cb;          // cw[s]: the float of culvert entry s
+    float a = p.dx * p.dx;
+    float net = 0.0f;
+    for (uint k = 0u; k < p.n_culv; ++k) {
+        device const float* hd = blk + k * MF_CBLK;
+        uint nh = (uint)(hd[5] + 0.5f), nt = (uint)(hd[6] + 0.5f);
+        uint s_in = (uint)(hd[9] + 0.5f), n_in = (uint)(hd[10] + 0.5f);
+        uint s_out = (uint)(hd[11] + 0.5f), n_out = (uint)(hd[12] + 0.5f);
+        uint s_st = (uint)(hd[13] + 0.5f);
+        uint l_in = (uint)(hd[17] + 0.5f), m_in = (uint)(hd[18] + 0.5f);
+        uint l_out = (uint)(hd[19] + 0.5f), m_out = (uint)(hd[20] + 0.5f);
+        float e_in = mf_patch_eta_dg2(z, Uh, s_cell, l_in, m_in, p.dry);
+        float e_out = mf_patch_eta_dg2(z, Uh, s_cell, l_out, m_out, p.dry);
+        float d_in = mf_patch_depth_dg2(Uh, s_cell, s_in, n_in);
+        float d_out = mf_patch_depth_dg2(Uh, s_cell, s_out, n_out);
+        float de = e_in - e_out;
+        // blockage scenario: sticky once the inlet headwater reaches the trigger
+        if (cw[s_st + 6u] == 0.0f && e_in - hd[0] >= hd[23]) {
+            cw[s_st + 6u] = 1.0f;
+        }
+        bool bl = cw[s_st + 6u] != 0.0f;
+        float q = 0.0f;
+        if (de > 0.0f) {
+            q = mf_ctab(blk + (uint)(hd[bl ? 21 : 7] + 0.5f), e_in - hd[0], de, hd[2], hd[3], nh,
+                        nt);
+        } else if (de < 0.0f) {
+            q = -mf_ctab(blk + (uint)(hd[bl ? 22 : 8] + 0.5f), e_out - hd[1], -de, hd[2], hd[4],
+                         nh, nt);
+        }
+        float ain = (float)n_in * a, aout = (float)n_out * a;
+        float m = hd[16];
+        float qeq = m > 0.0f ? m * fabs(de) * (ain * aout / (ain + aout)) / dt : 3.0e38f;
+        if (fabs(q) > qeq) {
+            q = q > 0.0f ? qeq : -qeq;
+        }
+        float tau = hd[14];
+        if (tau > 0.0f) {
+            float qp = cw[s_st];
+            q = qp + (q - qp) * fmin(1.0f, dt / tau);
+            if (fabs(q) > qeq) {
+                q = q > 0.0f ? qeq : -qeq;
+            }
+        }
+        float dsrc = q > 0.0f ? d_in : d_out;
+        if (fabs(q) * dt > hd[15] * dsrc * a) {
+            q = (q > 0.0f ? 1.0f : -1.0f) * hd[15] * dsrc * a / dt;
+        }
+        cw[s_st] = q;
+        cw[s_st + 1u] = e_in;
+        cw[s_st + 2u] = e_out;
+        cw[s_st + 3u] = fmax(cw[s_st + 3u], fabs(q));
+        cw[s_st + 4u] = fmax(cw[s_st + 4u], e_in);
+        cw[s_st + 5u] = fmax(cw[s_st + 5u], e_out);
+        float aq = fabs(q);
+        uint g0 = q > 0.0f ? s_in : s_out, gn = q > 0.0f ? n_in : n_out;
+        uint r0 = q > 0.0f ? s_out : s_in, rn = q > 0.0f ? n_out : n_in;
+        for (uint s = g0; s < g0 + gn; ++s) {
+            uint c = s_cell[s];
+            float r = (aq > 0.0f && dsrc > 0.0f) ? aq * (fmax(Uh[3u * c], 0.0f) / dsrc) : 0.0f;
+            cw[s] = -r;
+            src[c] -= r;
+            net -= r;
+        }
+        float give = aq / (float)rn;
+        for (uint s = r0; s < r0 + rn; ++s) {
+            cw[s] = give;
+            src[s_cell[s]] += give;
+            net += give;
+        }
+    }
+    return net;
+}
+
 // -- kernels --------------------------------------------------------------------------------
 
 // one thread each: set the RK2 stage for the dispatches that follow in the plan.
@@ -717,6 +898,9 @@ kernel void k_begin_dg2(MF_ARGS_DG2) {
         }
         sf[S_DT] = dt;
         float tm = p.t0 + t;
+        if (p.n_culv != 0u) {
+            mf_culvert_clear(src, s_cell, ser_q, p);   // before the point sources, which a cell may share
+        }
         for (uint i = 0; i < p.n_src; ++i) {
             src[s_cell[i]] = 0.0f;
         }
@@ -728,6 +912,10 @@ kernel void k_begin_dg2(MF_ARGS_DG2) {
         }
         sf[S_QIN] = qin;
         sf[S_VIN] += qin * dt;
+        if (p.n_culv != 0u) {
+            // planned once, from U^n, and held through both stages (see mf_culverts_dg2)
+            sf[S_VIN] += mf_culverts_dg2(z, Uh, src, s_cell, ser_q, dt, p) * dt;
+        }
     }
     st[S_WNEXT] = 0u;
     // the edge outflow is summed over BOTH stages: the Heun blend U^n+1 = (U^n + U* + dt L(U*)) / 2
@@ -1091,6 +1279,15 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
     float sh0 = h0 + dh0 + srcterm, shu0 = hu0 + dhu0, shv0 = hv0 + dhv0;
     float shx = hx + dhx, shux = ux + dhux, shvx = vx + dhvx;
     float shy = hy + dhy, shuy = uy + dhuy, shvy = vy + dhvy;
+    if (p.n_culv != 0u && src[i] < 0.0f && sh0 > 0.0f) {
+        // a culvert inlet cell: the draw is in proportion to the depth at each point of the cell,
+        // so the depth slopes and every discharge mode keep the share f the average keeps (the
+        // water drawn takes its momentum; see mf_culverts_dg2)
+        float f = sh0 / (sh0 - srcterm);
+        shx *= f; shy *= f;
+        shu0 *= f; shux *= f; shuy *= f;
+        shv0 *= f; shvx *= f; shvy *= f;
+    }
     if (sh0 > MF_HVEL) {
         mf_dg2_fric(sh0, shx, shy, &shu0, &shux, &shuy, &shv0, &shvx, &shvy, n2[i], dt, g);
     } else {                         // a stage state with no water carries no momentum
@@ -1253,6 +1450,25 @@ kernel void k_tseed_dg2(MF_ARGS_DG2) {
                 atomic_fetch_max_explicit((device atomic_uint*)(tseed + ((sr - p.r0) / MF_TILE)
                                                                 * ntx + (sc - p.c0) / MF_TILE),
                                           1u, memory_order_relaxed);
+            }
+        }
+        // a culvert's cells are seeds like a source: its outlet can get water at any step
+        if (p.n_culv != 0u) {
+            device const float* blk = ser_q + s_cell[mf_cbase(p) - 1u];
+            for (uint k = 0u; k < p.n_culv; ++k) {
+                device const float* hd = blk + k * MF_CBLK;
+                for (uint e = 0u; e < 2u; ++e) {
+                    uint s0 = (uint)(hd[9u + 2u * e] + 0.5f), n = (uint)(hd[10u + 2u * e] + 0.5f);
+                    for (uint s = s0; s < s0 + n; ++s) {
+                        uint sr = s_cell[s] / nx;
+                        uint sc = s_cell[s] % nx;
+                        if (sr >= p.r0 && sr < p.r0 + p.wr && sc >= p.c0 && sc < p.c0 + p.wc) {
+                            atomic_fetch_max_explicit((device atomic_uint*)(tseed + ((sr - p.r0) /
+                                                      MF_TILE) * ntx + (sc - p.c0) / MF_TILE),
+                                                      1u, memory_order_relaxed);
+                        }
+                    }
+                }
             }
         }
         // a water-level edge cell is a seed like a source: water can come in there at any step

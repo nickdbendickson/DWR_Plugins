@@ -76,13 +76,13 @@ class Engine:
         lay = (be.dg2_buffer_layout if self.is_dg2 else
                be.fv2_buffer_layout if is_fv2 else be.fv_buffer_layout)
         n_wl = len(mfe.wl_faces(d))
-        # culverts (FV1 only): entries after the sources, the water-level faces and one header word
+        # culverts (FV1, DG2): entries after the sources, the water-level faces, one header word
         self.culverts = list(getattr(d, "culverts", []) or [])
         self.c_state = []
         cpack = None
         if self.culverts:
-            if self.scheme != "fv":
-                mfe.refuse_culverts(d, "FV2 / DG2")
+            if self.scheme == "fv2":
+                mfe.refuse_culverts(d, "FV2")
             cpack = cv.kernel_pack(self.culverts, d.grid, d.culvert_settings,
                                    len(d.src_cells) + n_wl + 1, zshift=self.zref)
         # bridges (FV1 only): their block after the culverts' in ser_q, levels on the zref datum
@@ -326,7 +326,8 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", orde
     deck.boann_par_path = os.path.abspath(par_path)     # for tracker.py's case keys
     if int(order) >= 2:                    # FV1 adds rainfall (ACC-matched); FV2/DG2 do not yet
         mfe.refuse_rain(deck, "FV2 / DG2")
-        mfe.refuse_culverts(deck, "FV2 / DG2")
+        if int(order) == 2:                # DG2 runs culverts (Boann 14.1.0); FV2 not yet
+            mfe.refuse_culverts(deck, "FV2")
         mfe.refuse_bridges(deck, "FV2 / DG2")
         mfe.refuse_breaklines(deck, "FV2 / DG2")
     spec = (be.DG2_SPEC if int(order) >= 3 else
