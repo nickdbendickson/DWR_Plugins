@@ -53,7 +53,7 @@ SET_CREST_DEM = "NDBREACH_CREST_BURN_DEM"         # 3.15.0: the 1 m DEM (VRT) th
 METHODS = [(m, brmod.METHOD_LABELS[m]) for m in brmod.METHODS]
 
 
-# 3.146.0: the breach weir coefficient choices (BreachOverrides.weir_c, display text)
+# 3.147.0: the breach weir coefficient choices (BreachOverrides.weir_c, display text)
 BREACH_WEIR_C_CHOICES = (
     (None, "Fread broad-crested 3.1 (sides 2.45) - the standing default"),
     (brmod.WEIR_C_TD39, "HEC TD-39: 2.6 widening phase / 3.2 still cutting down, by the "
@@ -64,7 +64,7 @@ BREACH_WEIR_C_CHOICES = (
 
 def _xz_overrides(alg, parameters, context):
     """3.21.0: the Xu & Zhang (2009) dam type and erodibility, when the algorithm has them.
-    3.146.0: also the Von Thun & Gillette cohesive switch and the breach weir coefficient."""
+    3.147.0: also the Von Thun & Gillette cohesive switch and the breach weir coefficient."""
     out = {}
     if alg.parameterDefinition("VTG_COHESIVE") is not None:
         out["vtg_cohesive"] = alg.parameterAsBool(parameters, "VTG_COHESIVE", context)
@@ -690,9 +690,9 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             self._bool("VTG_COHESIVE", "Von Thun & Gillette: cohesive soils", False,
                        advanced=True,
                        help="Breach side slopes 0.5H:1V for cohesive embankments, else 1H:1V "
-                            "(HEC TD-39).")                                 # 3.146.0
+                            "(HEC TD-39).")                                 # 3.147.0
             p = QgsProcessingParameterEnum(
-                "BREACH_WEIR_C", "Breach weir coefficient (3.146.0)",
+                "BREACH_WEIR_C", "Breach weir coefficient (3.147.0)",
                 [t for _k, t in BREACH_WEIR_C_CHOICES], defaultValue=0)
             set_advanced(p)
             self.addParameter(p)
@@ -1009,7 +1009,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   maximum=1.0)
         self._num("NEAR_DAM_N", "Manning's n x this just below the dam, back to normal by a "
                   "mile (HEC TD-39 suggests 2; 1 = off)", 1.0, minimum=1.0, maximum=3.0,
-                  advanced=True)                                             # 3.146.0
+                  advanced=True)                                             # 3.147.0
         self.addParameter(QgsProcessingParameterRasterLayer(
             "MANNING_RASTER", "Manning's n raster (values of n)", optional=True))
         self.addParameter(QgsProcessingParameterRasterLayer(
@@ -1452,7 +1452,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         if self.parameterDefinition("SUBGRID_R") is not None:
             _sr = self._opt(parameters, "SUBGRID_R", context)
             st.user_subgrid_r = int(_sr) if _sr is not None else None
-        if self.parameterDefinition("NEAR_DAM_N") is not None:              # 3.146.0
+        if self.parameterDefinition("NEAR_DAM_N") is not None:              # 3.147.0
             st.near_dam_n_factor = float(g("NEAR_DAM_N") or 1.0)
         if self.parameterDefinition("PIPE_FRACTION") is not None:
             st.overrides = brmod.BreachOverrides(
