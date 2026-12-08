@@ -15,7 +15,7 @@ its fine beds (depth max(0, level - fine bed)) that keeps the leaf's volume (qtm
 leaf's level where it clears every fine bed, else lower, the water poured into the low fine cells),
 and its speed, arrival and time of peak spread over the fine cells it wets.
 
-Culverts (0.2.0, Boann 11.6.0): the uniform FV1's culvert links, word for word. Every inlet and
+Culverts (0.2.0, Boann 12.4.0): the uniform FV1's culvert links, word for word. Every inlet and
 outlet patch cell and level cell is kept fine (also on a block map read back), so the link reads
 and feeds them as on the uniform grid.
 
@@ -40,7 +40,7 @@ from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing on a quadtree (HLLC finite volume, block quadtree)"
-VERSION = "0.2.0"     # 0.2.0 (Boann 11.6.0): culvert links. 0.1.0 (Boann 11.3.0): first quadtree FV1 (CPU, Metal, OpenCL)
+VERSION = "0.2.0"     # 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
 G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA

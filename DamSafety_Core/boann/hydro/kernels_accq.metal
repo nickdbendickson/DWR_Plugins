@@ -756,7 +756,7 @@ kernel void k_faces(AQ_ARGS) {
         const real zb = a9_max(z[L], z[R]);
         const real zf = a9_max(zb, fzc[f]);
         const real dxf = RL(0.5) * (sz[L] + sz[R]) * p.dx;
-        // a bridge face (Boann 11.6.0): its two cells are fine leaves (dxf = p.dx), so it is the
+        // a bridge face (Boann 12.4.0): its two cells are fine leaves (dxf = p.dx), so it is the
         // uniform ACC's bridge update word for word; the face key is this face's index
         const uint be = (ok[L] & (axis == 0u ? A9_OK_BX : A9_OK_BY)) != 0
                             ? a9_bface(ser_ab, f, axis, p) : A9_NOFACE;
