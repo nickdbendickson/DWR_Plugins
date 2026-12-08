@@ -413,28 +413,47 @@ def route_flood(dam, method, overrides, fi, max_hours=240.0, dt_hydro_s=30.0, br
             qbr = opening.q(tr_, wse)
             return qbr + static_q(wse, opening.top_width(tr_, wse), tt)
 
-        qtot0 = out_wb(t_b, v_b)
-        qw.append(qtot0)
-        qb.append(opening.q(0.0, wse_b))
-        qpk_w = qtot0
-        t, v, dt = t_b, v_b, dtb
-        while t < t_max:
-            v = _step(qin, out_wb, t, v, dt)
-            t += dt
-            wse = float(res.wse(v))
-            qbr = opening.q(t - t_b, wse)
-            q = qbr + static_q(wse, opening.top_width(t - t_b, wse), t)
-            tw.append(t)
-            qw.append(q)
-            qb.append(qbr)
-            sw.append(wse)
-            vw.append(v)
-            qpk_w = max(qpk_w, q)
-            if t > t_b + tf and t > t_in and (v - c.v_dead < 0.002 * v_release0
-                                              or q < 0.002 * qpk_w):
-                break
-            if t > t_b + 2 * tf:
-                dt = min(60.0, dt * 1.02)
+        def _run():
+            tw, qw, qb, sw, vw = [t_b], [], [], [wse_b], [v_b]
+            qtot0 = out_wb(t_b, v_b)
+            qw.append(qtot0)
+            qb.append(opening.q(0.0, wse_b))
+            qpk_w = qtot0
+            t, v, dt = t_b, v_b, dtb
+            while t < t_max:
+                v = _step(qin, out_wb, t, v, dt)
+                t += dt
+                wse = float(res.wse(v))
+                qbr = opening.q(t - t_b, wse)
+                q = qbr + static_q(wse, opening.top_width(t - t_b, wse), t)
+                tw.append(t)
+                qw.append(q)
+                qb.append(qbr)
+                sw.append(wse)
+                vw.append(v)
+                qpk_w = max(qpk_w, q)
+                if t > t_b + tf and t > t_in and (v - c.v_dead < 0.002 * v_release0
+                                                  or q < 0.002 * qpk_w):
+                    break
+                if t > t_b + 2 * tf:
+                    dt = min(60.0, dt * 1.02)
+            return tw, qw, qb, sw, vw
+
+        tw, qw, qb, sw, vw = _run()
+        wc = getattr(ov, "weir_c", None)
+        if br.is_td39(wc):
+            # 3.148.0 TD-39: 2.6 first; a breach peak before the breach is (nearly) formed
+            # came while it was still cutting down -> 3.2
+            t_pk = tw[int(np.argmax(qb))] - t_b
+            if t_pk < br.TD39_PEAK_FRAC * tf:
+                opening.set_weir_c(br.WEIR_C_SHARP)
+                tw, qw, qb, sw, vw = _run()
+            notes.append("Breach weir coefficient {:g} by breach phase at the peak (HEC TD-39: "
+                         "2.6 widening, 3.2 still cutting down).".format(opening.weir_c_us))
+        p["breach_weir_c"] = round(opening.weir_c_us, 2)
+        p["breach_weir_c_basis"] = ("TD-39 by breach phase" if br.is_td39(wc) else
+                                    "Fread broad-crested 3.1 / 2.45" if wc in (None, "") else "user")
+        br._formation_end_check(np.asarray(tw) - t_b, qb, tf, p, notes)
         params.update(p)
         tw, qw, qb = np.asarray(tw), np.asarray(qw), np.asarray(qb)
     else:      # TR-60: peak and volume from TR-60, added to the no-breach flow

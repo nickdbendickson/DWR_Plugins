@@ -39,7 +39,8 @@ def check_fixed():
             assert abs(r["bavg_m"] - (2.5 * HW + cb)) < 1e-9, (acft, erodible, r["bavg_m"], cb)
             tf_h = 0.015 * HW if erodible else 0.020 * HW + 0.25
             assert abs(r["tf_s"] - tf_h * 3600.0) < 1e-9, (acft, erodible, r["tf_s"])
-            assert r["z"] == 0.5
+            assert r["z"] == 1.0                      # 0.79.0: 1H:1V (HEC TD-39)
+            assert bh.von_thun_gillette(acft * ACFT, HW, erodible, cohesive=True)["z"] == 0.5
     print("OK (Cb on both sides of 1,000 / 5,000 / 10,000 ac-ft, {} volumes)".format(len(EXPECT)))
 
 

@@ -72,7 +72,8 @@ def hecras_solver_settings_defaults_env_option_and_bad_values():
     assert {k: s[k] for k in hs.DEFAULTS} == hs.DEFAULTS
     # 3.116.0: HEC's default 20 iterations (40 from 3.10.85 to 3.115.0)
     assert s["max_iter"] == 20 and s["dt_mode"] == "cap" and s["dt_s"] == 3.0
-    assert s["d1d2_maxiter"] == 3 and s["conn_spacing"] is None and s["outflow"] == "auto"
+    assert s["d1d2_maxiter"] == 10 and s["conn_spacing"] is None and s["outflow"] == "auto"
+    assert s["dt_min_s"] == 1.0                                        # 3.148.0 (HEC TD-39)
     assert set(s["_source"].values()) == {"default"}
     assert sorted(hs.ENV.values()) == sorted("NDBREACH_HECRAS_" + k.upper() for k in hs.DEFAULTS)
     env = {"NDBREACH_HECRAS_MAX_ITER": "25", "NDBREACH_HECRAS_DT_MODE": "Fixed",
@@ -81,7 +82,7 @@ def hecras_solver_settings_defaults_env_option_and_bad_values():
     s = hs.settings({}, environ=env)
     assert (s["max_iter"], s["dt_mode"], s["dt_s"], s["outflow"], s["culvert_ke_box"]) == \
         (25, "fixed", 2.0, "single", 0.7)
-    assert s["d1d2_maxiter"] == 3 and s["_source"]["d1d2_maxiter"] == "default"
+    assert s["d1d2_maxiter"] == 10 and s["_source"]["d1d2_maxiter"] == "default"
     assert s["_source"]["max_iter"] == "env"
     # the build option wins over the environment
     s = hs.settings({"solver": {"max_iter": 30}}, environ=env)
@@ -90,7 +91,8 @@ def hecras_solver_settings_defaults_env_option_and_bad_values():
     s = hs.settings({"solver": {"max_iter": 20, "dt_mode": "courant", "d1d2_maxiter": 0,
                                 "outflow": "single", "cores": "all",
                                 "ic_time_hr": 0, "ic_ramp_frac": 0.1,
-                                "breach_progression": "linear", "dt_max_s": 0}}, environ={})
+                                "breach_progression": "linear", "dt_max_s": 0,
+                                "dt_min_s": 0}}, environ={})
     assert [k for k, _, _ in hs.changed(s)] == ["dt_s", "outflow_min_cells"]
     # bad values name the variable
     for env_, word in (({"NDBREACH_HECRAS_MAX_ITER": "50"}, "MAX_ITER"),
@@ -136,6 +138,15 @@ def hecras_solver_time_step_cap_fixed_and_courant():
     t = hs.settings({}, environ={"NDBREACH_HECRAS_DT_MAX_S": "12"})
     sec, lab, c2, how = hs.time_step(4.0, t, hm.comp_interval, c)
     assert (sec, c2["max_doubling"]) == (3, 2), how
+    # 3.148.0 (HEC TD-39): halving stops at dt_min_s (1 s): a 3 s step halves once (1.5 s),
+    # a 1 s step not at all; dt_min_s 0 keeps the 3 asked
+    sec, lab, c2, how = hs.time_step(4.0, s, hm.comp_interval, c)
+    assert c2["max_halving"] == 1 and "at or above 1 s" in how, how
+    sec, lab, c2, how = hs.time_step(1.0, s, hm.comp_interval, c)
+    assert c2["max_halving"] == 0, how
+    off = hs.settings({"solver": {"dt_min_s": 0}}, environ={})
+    sec, lab, c2, how = hs.time_step(4.0, off, hm.comp_interval, c)
+    assert c2["max_halving"] == 3, how
     # cap with no adaptive step: nothing to limit
     sec, lab, c2, how = hs.time_step(10.0, s, hm.comp_interval, {"adaptive": False})
     assert (sec, lab) == (3, "3SEC") and "max_doubling" not in c2
@@ -248,7 +259,7 @@ def hecras_solver_plan_lines_default_and_env():
         f = _files(out, r)
         assert _lines(f[".p01"], "UNET MxIter=") == ["UNET MxIter= 20 "]
         assert _lines(f[".p01"], "UNET D2 Max Iterations=") == ["UNET D2 Max Iterations= 20 "] * 2
-        assert _lines(f[".p01"], "UNET D1D2 MaxIter=") == ["UNET D1D2 MaxIter= 3 "]
+        assert _lines(f[".p01"], "UNET D1D2 MaxIter=") == ["UNET D1D2 MaxIter= 10 "]
         ci = _lines(f[".p01"], "Computation Interval=")
         assert ci == ["Computation Interval=3SEC"], ci          # synthetic Courant step 4 s
         assert _lines(f[".p01"], "Computation Time Step Max Doubling=") == \
@@ -259,7 +270,7 @@ def hecras_solver_plan_lines_default_and_env():
         assert "Computation Time Step Max Courant=1" in ct and \
             "Computation Time Step Min Courant=0.45" in ct, ct
         assert "Computation Time Step Count To Double=4" in ct and \
-            "Computation Time Step Max Halving=3" in ct, ct
+            "Computation Time Step Max Halving=1" in ct, ct        # 3 s -> 1.5 s (>= 1 s)
         # cores: a small mesh gets 4 (or the host's physical cores if fewer), a large one
         # the host's physical cores
         n_cells = r["info"]["cells"]
@@ -286,7 +297,7 @@ def hecras_solver_plan_lines_default_and_env():
         assert _lines(f[".p01"], "UNET MxIter=") == ["UNET MxIter= 25 "]
         # the new ones: Courant, cores, IC ramp-up, breach progression
         with _Env(courant_max=0.9, max_halving=4, cores=6, ic_time_hr=0, ic_ramp_frac=0.2,
-                  breach_progression="linear"):
+                  breach_progression="linear", dt_min_s=0):
             r2 = hm.build_model(d, out_folder=out, options={})
         ct = _lines(f[".p01"], "Computation Time Step")
         assert "Computation Time Step Max Courant=0.9" in ct and \
