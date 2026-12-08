@@ -10,7 +10,7 @@ draining over a FREE east edge, three cells wide with closed sides. The referenc
     pulses up to 8-11 times the steady flow);
   - NIT clips no water (before 13.0.0 it clamped before the rain and added it after: 142 % of
     the rain left the 2 % plane);
-  - NIT on its default slope face rule with the depth floor (`nitfloor 1`, 13.1.0) drains the
+  - NIT on its default slope face rule with the depth floor (`nitfloor 1`, 13.2.0) drains the
     plane like the kinematic plane at r = 1 and r = 4 (without it, 5 % and 48 % of the rain left
     the 1 % plane).
 
