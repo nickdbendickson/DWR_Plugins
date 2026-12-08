@@ -454,6 +454,34 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   `n_bface` / `bbase` were the never-read `src_cfl` / `advect` words.
 - **Not yet.** FV2, DG2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
 
+## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 12.1.0)
+
+The FV1 shock-capturing scheme on a static block quadtree: fine cells where the ground or the
+deck needs them, cells of 2, 4 or 8 fine cells a side elsewhere. The deck is the uniform FV1's;
+the mesh comes from the `.par`:
+
+| key | meaning | default |
+|---|---|---|
+| `qt_tol M` | a tile takes the coarsest level whose leaf mean beds stand within M metres of every fine bed under them | 0.10 |
+| `qt_maxlevel K` | coarsest level, 0..3 (leaves of 1, 2, 4 or 8 fine cells) | 3 |
+| `qt_tile T` | tile side in fine cells (a power of two) | 16 |
+| `qt_levels FILE` | the tile levels themselves, one integer per tile (rows north to south), in place of `qt_tol` | - |
+
+Tiles holding NoData, reaching past the grid's edge, carrying a breakline face or a gauge line,
+or part wet and part dry at the start stay fine, then neighbouring tiles are held within one
+level of each other (2:1). A coarse cell's bed is the mean of its fine beds. Each face's flux
+leaves one cell and enters the other, so the volume balances to rounding; at a level jump the face
+is the Audusse hydrostatic reconstruction, between cells of one size the uniform FV1's surface
+reconstruction. One global step, from each cell's own CFL (a coarse cell allows a longer step).
+
+Results are written on the fine grid: a fine cell's own values; a wet coarse cell holds one water
+level over the fine beds under it that keeps its volume (its own level where that clears every
+fine bed; on a shallow cell over rough ground a lower level, its water poured into the low fine
+cells, so the map holds what the mass balance holds). A mesh of fine cells only gives the uniform FV1's answer bit
+for bit (test_boann_fvq.py, gate G0). Not on the quadtree yet (refused with a message):
+culverts, bridges, rainfall losses, water-level edges, an in-terrain breach, restart files. It runs on Metal,
+OpenCL or the CPU build, like FV1.
+
 ## Breaklines (`breaklinefile`; ACC and FV1, Boann 11.1.0)
 
 A model cell holds the mean ground under it, so a road, rail, levee or dam crest narrower than a
@@ -488,7 +516,7 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   flux, no cap). Steady 1 m2/s over a 1 m crest: upstream energy level 1.667 m against the weir's
   1.701 m (1.602 m without the cap; ACC 1.742 m).
 - **Other engines.** FV2, DG2, sub-grid FV and NIT stop with a message on a breakline deck.
-- **Units** (Boann 11.7.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
+- **Units** (Boann 12.5.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
   breaklines. Crest heights (vertex z, `crest_z`, the `breaklinedem`) are metres on the DEM's
   datum, and the coordinates are in the DEM's CRS.
   - **Stops:**
@@ -539,7 +567,8 @@ breakline_heights metres        # optional: keep heights that are metres but rea
       source (its own heights or the `breaklinedem`) and whether or not it gives faces. The
       warning names the source, and vertex z that are all 0 (placeholders from a 3-D export,
       which come before `crest_z`).
-  - The warnings are in the run's stats (`breaklines.warnings`) and in `run.json`'s `warnings`.
+  - The warnings are in the run's stats (`breaklines.warnings`; ACC, FV1 and the quadtree FV1)
+    and in `run.json`'s `warnings`.
   - **Not caught:** vertex z or `crest_z` in decimetres, centimetres or millimetres (a
     `breaklinedem` in them stops); a file in UTM zone 13N that happens to land on a zone 14N
     grid (the zones' coordinates repeat); a file in North Dakota's other State Plane zone,
@@ -665,7 +694,8 @@ forward Euler in time:
   Project rules on top: the lift fades out in still deep water (shallower side 3-6 face bed steps
   deep and Froude 0.1-0.05), so float32 rounding cannot random-walk a still pond over pits; below a
   bank the bed term blends from the paper's wet-neighbour form to the wall form by the depth ratio
-  (a lake against a thin beach film meets a wall, sheet flow keeps the slope force); a flat face, a
+  (a lake against a thin beach film meets a wall, sheet flow keeps the slope force), easing in over
+  the other side's depth below the face bed so the term has no step there (Boann 12); a flat face, a
   lake at rest and any side the reconstruction leaves alone take the Audusse float form bit for
   bit; a film at or below `MF_HVEL` takes no slope force. A sheet down a 2 % or 30 % plane sits at
   Manning normal depth to 0.1 % (plain Audusse: −43 % to +159 %); a pond whose surface is below a
@@ -682,6 +712,18 @@ forward Euler in time:
   predictor drove a thin sheet on a slope 10–20× past its steady speed and the corrector's fluxes
   broke the CFL limit: an inflow-fed sheet of 1–50 mm sat 50–85 % too shallow and never settled.
   Now within 0.1 % of Manning normal depth on 2 % and 30 % planes (1, 5 and 10 m cells).
+- **DG2 surface reconstruction and friction per stage (Boann 12.0.0)**: DG2 calls the same
+  `mf_srm` at each interior face (a byte-identical copy in `kernels_dg2.metal`; a test checks the
+  two copies match), fed with each side's modal edge depth instead of a cell average. Its face
+  depths go to HLLC; its bed terms enter only the element-average momentum equation; the slope
+  (first-moment) equations take the Audusse form `½ g (h_edge² − s²)` with the reconstructed face
+  depth `s`, so the reconstruction never forces a uniform sheet's discharge slope. `k_faces_dg2`
+  stores each face's four bed terms in the face buffer `fs` (the last free Metal slot), so
+  `k_cont_dg2` never reads a neighbour's state while the neighbours are being updated. Manning
+  friction acts inside each SSP-RK2 stage, piecewise planar (as FV2). An inflow-fed sheet on 2 %
+  and 30 % planes sits within 0.45 % of normal depth with the default limiter (was −45 % to
+  +266 %); without the limiter the 5 and 10 m cases hold too, while 1 m cells and 50 mm sheets hit
+  unlimited DG2's float32 slope noise, as before.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
   explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
   edges are reflective walls.

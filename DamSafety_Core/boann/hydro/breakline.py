@@ -33,7 +33,7 @@ Deck words: `breaklinefile <path>` (GeoJSON LineString / MultiLineString feature
 `name x1 y1 x2 y2 ...`), `breaklinedem <path>` (optional crest source), `breakline_width <m>`,
 `breakline_heights metres` (Units, below).
 
-Units (Boann 11.7.0, the DEM unit contract): the deck's z_units / xy_units cover the breaklines
+Units (Boann 12.5.0, the DEM unit contract): the deck's z_units / xy_units cover the breaklines
 too. Crest heights (vertex z, crest_z, the breaklinedem) are metres on the DEM's datum and the
 coordinates are in the DEM's CRS. load() stops:
 
@@ -76,8 +76,8 @@ as its toes meet the ground, but one clipped to a strip along a fill over about 
 model DEM leaves out can. And it warns when a line's crest lies more than 15 m below the ground
 under it in the median, whatever the crest's source (its own heights or the breaklinedem) and
 whether or not the line gives faces; the warning names the source, and vertex z that are all 0
-(placeholders, which come before crest_z). The ACC and FV1 engines put the warnings in the run's
-stats (breaklines.warnings), and outputs.post_run in run.json's warnings.
+(placeholders, which come before crest_z). The ACC, FV1 and quadtree FV1 engines put the
+warnings in the run's stats (breaklines.warnings), and outputs.post_run in run.json's warnings.
 
 Not caught: vertex z or crest_z in decimetres, centimetres or millimetres (a breaklinedem in them
 stops); a file in UTM zone 13N that happens to land on a zone 14N grid (the zones' coordinates

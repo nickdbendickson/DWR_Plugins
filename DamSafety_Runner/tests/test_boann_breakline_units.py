@@ -1,4 +1,4 @@
-"""Boann breaklines under the DEM unit contract (Boann 11.7.0, breakline.load's unit checks):
+"""Boann breaklines under the DEM unit contract (Boann 12.5.0, breakline.load's unit checks):
 
 breakline heights (vertex z, crest_z, the breaklinedem) are metres on the DEM's datum and the
 coordinates are in the DEM's CRS. A crest face that reads as feet stops: as metres it stands more
@@ -20,8 +20,8 @@ the feature; a crest_z written as text, and a file with a byte-order mark, are r
 breaklinedem more than 15 m from the model DEM over nine tenths of their overlap warns (another
 datum), past 350 m it stops (another unit); one clipped to a dam's footprint does not warn. A line
 whose crest lies more than 15 m below the ground in the median warns, whatever its source and
-whether or not it gives faces; through the engines (ACC, FV1) the warnings are in the run's stats
-and run.json. Through cli.run a feet breakline stops with the message."""
+whether or not it gives faces; through the engines (ACC, FV1, quadtree FV1) the warnings are in
+the run's stats and run.json. Through cli.run a feet breakline stops with the message."""
 import json
 import os
 import shutil
@@ -328,7 +328,7 @@ def boann_breakline_inside_the_grid_without_a_face_runs():
 
 
 @test
-def boann_breakline_warnings_reach_the_run_record_on_acc_and_fv1():
+def boann_breakline_warnings_reach_the_run_record_on_acc_fv1_and_fvq():
     d = tempfile.mkdtemp(prefix="boann_bl_record_")
     try:
         # load() with a notes list keeps its warnings there instead of Python's warnings
@@ -338,8 +338,8 @@ def boann_breakline_warnings_reach_the_run_record_on_acc_and_fv1():
         crest, said = _quiet(lambda: bl.load(path, _grid(), _terrain(), {}, d, notes=notes))
         assert crest == {} and said == [] and len(notes) == 1 and "line1 (27" in notes[0], notes
         # a deck whose breaklinedem is 25 m high (another datum): the warning is in the run's
-        # stats and its run.json warnings, on ACC and FV1
-        for solver in ("acc", "fv"):
+        # stats and its run.json warnings, on ACC, FV1 and the quadtree FV1
+        for solver in ("acc", "fv", "fvq"):
             w = os.path.join(d, solver)
             par = cases.valley_deck(w, ny=30, nx=45, dx=20.0, sim_s=60.0, hole=False,
                                     extra=("z_units metres", "xy_units metres",
