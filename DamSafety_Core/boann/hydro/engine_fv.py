@@ -26,7 +26,7 @@ from . import fvdeck as mfe
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing (HLLC finite volume, on the GPU via Metal)"
-VERSION = "0.11.0"    # 0.11.0 (Boann 11.3.0): FV1 run-on infiltration, frozen ground, snowmelt, soil recovery (losses.py; off by default). 0.10.0 (Boann 11.2.0): FV1 rainfall losses (losses scs / greenampt; off by default, no result moves). 0.9.0 (Boann 11.1.0): FV1 breaklines (breaklinefile; new input, no existing result moves). 0.8.0 (Boann 11.0.0): FV1 bridge cap on the upstream energy level (bridge results move). 0.7.0 (Boann 10.11.0): FV1 bridges (bridgefile; new input, no existing result moves). 0.6.0 (Boann 10.7.0): FV1 culverts (culvertfile; new input, no existing result moves). 0.5.0 (Boann 8.5.0): edge ghost cells restated from the Boann 9 spec; only water-level edges move. 0.4.0 (Boann 6.8.0): water-level (HFIX / HVAR) edge faces (new input, no existing
+VERSION = "0.11.0"    # 0.11.0 (Boann 11.3.0): FV1 run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default). 0.10.0 (Boann 11.2.0): FV1 rainfall losses (losses scs / greenampt; off by default, no result moves). 0.9.0 (Boann 11.1.0): FV1 breaklines (breaklinefile; new input, no existing result moves). 0.8.0 (Boann 11.0.0): FV1 bridge cap on the upstream energy level (bridge results move). 0.7.0 (Boann 10.11.0): FV1 bridges (bridgefile; new input, no existing result moves). 0.6.0 (Boann 10.7.0): FV1 culverts (culvertfile; new input, no existing result moves). 0.5.0 (Boann 8.5.0): edge ghost cells restated from the Boann 9 spec; only water-level edges move. 0.4.0 (Boann 6.8.0): water-level (HFIX / HVAR) edge faces (new input, no existing
                       # result moves). 0.3.1: FV1's GPU dry-tile skip (no result moves). 0.3.0 (Runner 3.98.0): FV1 adds
                       # rain on the grid (new input; FV2/DG2 refuse it still). 0.2.0 (Runner 3.93.0):
                       # a face against NoData is a reflecting wall
@@ -231,6 +231,18 @@ class Engine:
         a["hv"][:] = (hv * keep).astype(a["hv"].dtype)
         return (old - new.astype(np.float64)).reshape(self.d.ny, self.d.nx)
 
+    def add_water(self, depth):
+        """Put depth (m per cell) on the grid (return flow), the discharges as they are; returns
+        what it added (the float32 grid's own difference)."""
+        a = self.a
+        h = a["h"]
+        old = np.array(h, np.float64)
+        add = np.where(self.d.valid.ravel(), np.maximum(np.asarray(depth, np.float64).ravel(),
+                                                        0.0), 0.0)
+        new = (old + add).astype(h.dtype)
+        a["h"][:] = new
+        return (new.astype(np.float64) - old).reshape(self.d.ny, self.d.nx)
+
     def h2(self):
         if self.is_dg2:
             return self.a["Uh"][0::3].reshape(self.d.ny, self.d.nx)
@@ -387,12 +399,13 @@ def _run(d, bk, progress, cancel, say, limiter=False):
     lo = getattr(d, "losses", None)
     if lo is not None and eng.scheme != "fv":
         raise EngineError("losses run on FV1 (and ACC, NIT), not on {}".format(eng.scheme.upper()))
-    loss_tot = {"rain_gross": 0.0, "loss": 0.0, "t_next": 0.0, "melt": 0.0, "runon": 0.0}
+    loss_tot = {"rain_gross": 0.0, "loss": 0.0, "t_next": 0.0, "melt": 0.0, "runon": 0.0,
+                "ret": 0.0}
     if lo is not None:
         say("losses: {} (factors every {:g} s{}{}{})".format(
             lo.method, lo.lossint, "; run-on" if lo.runon else "",
             "; frozen " + lo.frozen if lo.frozen else "", "; snowmelt" if lo.melt is not None
-            else ""))
+            else "") + ("; return flow" if lo.returns else ""))
 
     def loss_end():
         """The loss interval just ended: run-on soaks in, the dry soil recovers."""
@@ -404,6 +417,9 @@ def _run(d, bk, progress, cancel, say, limiter=False):
                 took = lo.book_runon(eng.take_water(cap)) * dx * dx
                 loss_tot["runon"] += took
                 loss_tot["loss"] += took
+        back = lo.release()
+        if back is not None:
+            loss_tot["ret"] += lo.book_return(eng.add_water(back)) * dx * dx
         lo.end_interval(h_out() if lo.wants_depth() else None)
     batches = 0
     t_start = time.time()
@@ -439,7 +455,7 @@ def _run(d, bk, progress, cancel, say, limiter=False):
         if eng.culverts:
             culvert_rows.append([tt] + [v for c in eng.culvert_state() for v in c[:3]])
         vol = volume()
-        verr = vol - (vol0 + vin - vout - loss_tot["runon"])   # vin includes rain (folded in below)
+        verr = vol - (vol0 + vin - vout - loss_tot["runon"] + loss_tot["ret"])   # vin includes rain (folded in below)
         area = float((eng.h2() > DRY_M).sum()) * dx * dx
         mass_f.write("{:<12.3f} {:<10.4f} {:<10.4f} {:<12d} {:<12.1f} {:<12.3f} {:<12.4f} "
                      "{:<10.4f} {:<13.4f} {:<14.6f} {:<12.4f} {:<12.4f}\n".format(
@@ -607,7 +623,7 @@ def _run(d, bk, progress, cancel, say, limiter=False):
              "steps": steps, "batches": batches, "sim_time_s": t,
              "wall_s": round(wall, 2), "cells": nx * ny, "injected_m3": vin, "outflow_m3": vout,
              "final_volume_m3": vol,
-             "mass_error_m3": vol - (vol0 + vin - vout - loss_tot["runon"]),
+             "mass_error_m3": vol - (vol0 + vin - vout - loss_tot["runon"] + loss_tot["ret"]),
              "clipped_m3": clip, "rain_m3": vrain,
              "cell_steps": getattr(bk, "cells_run", None)}
     # where the time went (backends.Profile); timing only, no result depends on it
@@ -620,6 +636,9 @@ def _run(d, bk, progress, cancel, say, limiter=False):
         stats["loss_m3"] = loss_tot["loss"]
         if lo.runon:
             stats["runon_m3"] = loss_tot["runon"]
+        if lo.returns:
+            stats["return_m3"] = loss_tot["ret"]
+            stats["soil_store_m3"] = float(lo.store[valid].sum()) * dx * dx
         if lo.melt is not None:
             stats["melt_m3"] = loss_tot["melt"]
             if lo.has_swe():

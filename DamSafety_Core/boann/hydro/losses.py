@@ -33,6 +33,17 @@ Clean-room: written from the published methods only, never from another model's 
                     curve number per storm); Green-Ampt: the infiltrated depth relaxes back toward
                     ga_f0 with an e-folding time ga_recover_h while the cell is dry. Boann carries no
                     default for either; the times are the modeller's.
+  Return flow       off by default: water that soaks in is gone for good, so a long storm or one
+                    with more than one burst runs low between the bursts and on the falling limb
+                    (Godara, Bruland and Alfredsen 2024, Frontiers in Water 6:1384205, found this
+                    in two rain-on-grid models and traced it to the missing return flow, not to
+                    the soil's recovery). With return_frac B and return_k_h K each cell puts the
+                    share B of what soaks in into a store S and lets it back onto its own surface
+                    as a linear reservoir: over an interval dt the store gives S (1 - exp(-dt / K))
+                    and keeps the rest; the share 1 - B goes deep and does not come back. This is
+                    the textbook linear reservoir (outflow = S / K), solved exactly per interval;
+                    it is a lumped stand-in for interflow, not a groundwater model. The store does
+                    not change the soil's infiltration state (Green-Ampt F, the SCS storm sums).
 
 How a run uses it. Every `lossint` seconds (default 60) the engine asks plan() for each cell's
 share of the coming interval's grid input that reaches the grid as water (the factor). The grid
@@ -67,12 +78,16 @@ Deck words (.par; [losses] in a TOML case):
   snow_ddf D                  degree-day factor, mm/(deg C day), and
   snow_tbase T                base temperature, deg C (default 0)
   swe W / swefile GRID        snow water equivalent on the ground, mm (default: no limit)
+  return_frac B / return_fracfile GRID   share of the soaked-in water that comes back, 0..1
+                              (default 0: none); needs a rain or snowmelt series
+  return_k_h K                the store's time constant, hours (needed with return_frac)
 A grid's no-data cells take the single value if one is given, else the no-loss value (CN 100,
 Ks 0, frozen_cap 0, swe 0). Grids derived from land cover and soils: losses_prep.py.
 
 Outputs: <resroot>.infil, the cumulative infiltrated depth per cell (m); with snow, <resroot>.swe,
 the snow water equivalent left (m). Run stats: rain_gross_m3 (the water that reached the ground:
 rain plus melt), melt_m3, loss_m3 (infiltrated, run-on included), runon_m3 (the run-on part);
+return_m3 (what came back onto the grid) and soil_store_m3 (still in the store at the end);
 rain_m3 stays the water the kernels added to the grid, which the mass check uses.
 """
 import math
@@ -229,6 +244,9 @@ def from_par(par, wd, shape, valid, has_rain=True):
     if m == "none" and fz is None and melt is None:
         if runon:
             raise EngineError("'runon' needs losses greenampt")
+        if any(_given(par, k) for k in ("return_frac", "return_fracfile", "return_k_h")):
+            raise EngineError("return flow needs a losses method (scs or greenampt) or frozen "
+                              "ground: only water that soaks in can come back")
         return None
     if runon and m != "greenampt":
         raise EngineError("'runon' (water standing on a cell soaks in) needs losses greenampt: the "
@@ -288,6 +306,19 @@ def from_par(par, wd, shape, valid, has_rain=True):
                 raise EngineError("swe must not be negative")
             swe = swe * MM
         lo.set_snow(melt, swe)
+    if _given(par, "return_frac") or _given(par, "return_fracfile"):
+        frac, _ = _grid(par, wd, "return_frac", shape, 0.0)
+        if np.any(frac < 0.0) or np.any(frac > 1.0):
+            raise EngineError("return_frac must be in [0, 1]")
+        k = _num(par, "return_k_h", None)
+        if k is None or not k > 0.0:
+            raise EngineError("return_frac needs return_k_h, the store's time constant in hours "
+                              "(positive)")
+        if np.any(frac[np.asarray(valid, bool)] > 0.0):
+            lo.set_return(frac, k * 3600.0)
+    elif _given(par, "return_k_h"):
+        raise EngineError("return_k_h needs return_frac (the share of the soaked-in water that "
+                          "comes back)")
     return lo
 
 
@@ -359,7 +390,7 @@ def ga_interval(F, i, dt, K, S):
 
 
 _STATE_GRIDS = ("lost", "factor", "w", "wm", "P", "E", "F", "Ffz", "dry", "swe", "runon_lost",
-                "F_start")
+                "F_start", "store", "ret_cum", "lost_seen")
 
 
 class Losses:
@@ -396,6 +427,11 @@ class Losses:
         self.t0 = 0.0
         self.t1 = 0.0
         self.melt_cum = np.zeros(shp)          # melt that reached the ground (m)
+        self.ret_frac = None                   # return flow: share that comes back (None: off)
+        self.ret_k = math.inf                  # its time constant (s)
+        self.store = np.zeros(shp)             # water waiting to come back (m)
+        self.ret_cum = np.zeros(shp)           # water that came back (m)
+        self.lost_seen = np.zeros(shp)         # lost when the store last took its share
         self.sumw = float(self.valid.sum())
         self.sumf = float(self.valid.sum())
 
@@ -424,6 +460,14 @@ class Losses:
         self.melt = melt
         if swe is not None:
             self.swe = np.where(self.valid, swe, 0.0)
+
+    def set_return(self, frac, k):
+        self.ret_frac = np.where(self.valid, np.clip(np.asarray(frac, np.float64), 0.0, 1.0), 0.0)
+        self.ret_k = float(k)
+
+    @property
+    def returns(self):
+        return self.ret_frac is not None
 
     def set_runon_cells(self, h0):
         """Run-on infiltration only on the cells dry at the start (h0 on the loss grid)."""
@@ -561,6 +605,30 @@ class Losses:
         self.runon_lost += took
         return float(took.sum())
 
+    def release(self):
+        """Return flow over the interval [t0, t1] just ended (call after any run-on, before
+        end_interval): the store takes its share of what soaked in since the last call and gives
+        back S (1 - exp(-dt / K)). Returns the depth (m per cell) to put on the grid, or None."""
+        if self.ret_frac is None:
+            return None
+        dt = self.t1 - self.t0
+        if dt <= 0.0:
+            return None
+        new = np.maximum(self.lost - self.lost_seen, 0.0)
+        self.lost_seen = self.lost.copy()
+        self.store = self.store + self.ret_frac * new
+        out = self.store * (1.0 - math.exp(-dt / self.ret_k))
+        if not np.any(out > 0.0):
+            return None
+        self.store = self.store - out
+        return out
+
+    def book_return(self, added):
+        """The engine put `added` (m per cell) on the grid: it came back."""
+        added = np.where(self.valid, np.maximum(np.asarray(added, np.float64), 0.0), 0.0)
+        self.ret_cum += added
+        return float(added.sum())
+
     def end_interval(self, h=None):
         """After the interval [t0, t1] and any run-on: the dry cells' soil recovers."""
         dt = self.t1 - self.t0
@@ -617,6 +685,12 @@ class Losses:
             out["scs_dry_s"] = self.scs_dry
         if self.ga_recover is not None:
             out["ga_recover_s"] = self.ga_recover
+        if self.ret_frac is not None:
+            v = self.valid
+            out["return_k_s"] = self.ret_k
+            out["mean_return_frac"] = float(self.ret_frac[v].mean()) if lost.size else 0.0
+            out["mean_return_depth_m"] = float(self.ret_cum[v].mean()) if lost.size else 0.0
+            out["mean_store_left_m"] = float(self.store[v].mean()) if lost.size else 0.0
         return out
 
     def wants_depth(self):

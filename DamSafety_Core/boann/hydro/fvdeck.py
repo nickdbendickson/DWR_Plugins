@@ -115,6 +115,10 @@ class Deck:
                 self.losses = lo = None
             if lo is not None and lo.runon:
                 lo.set_runon_cells(self.h0)
+            if lo is not None and lo.returns and self.rain is None:
+                raise EngineError("return flow (return_frac) needs a rainfall file or snowmelt: "
+                                  "the grid then runs every cell, so the water that comes back "
+                                  "moves on")
         self.cfl = num("cfl", CFL_DEFAULT)
         self.theta = num("theta", 1.0)
         if not (0.0 < self.cfl <= 1.0 and 0.0 < self.theta <= 1.0):

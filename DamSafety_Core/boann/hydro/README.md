@@ -328,8 +328,8 @@ After each batch the losses book the rain the kernels actually added, so the cum
 follows the method exactly and the lost volume is gross minus net from the kernels' own totals
 (the mass check stays exact). NIT runs the losses on the fine cells and gives each coarse cell the
 mean of its fine cells' shares. By default the losses take only the rain (water that runs onto a
-cell from upstream does not soak in) and the soil does not recover between bursts; 11.3.0 adds
-these, each off unless asked:
+cell from upstream does not soak in), the soil does not recover between bursts and water that
+soaks in never comes back; 11.3.0 adds these, each off unless asked:
 
 - `runon` (with `losses greenampt`): at the end of every `lossint` the water standing on a cell
   soaks in up to what Green-Ampt lets it over the interval (ponded from the interval's start),
@@ -355,13 +355,28 @@ these, each off unless asked:
   melt for H hours; `ga_recover_h T` (Green-Ampt) lets the infiltrated depth relax back toward
   `ga_f0` with an e-folding time of T hours while the cell gets no water (with `runon`, while no
   water stands on it either). No default: the times are the modeller's.
+- Return flow: `return_frac B` (or `return_fracfile GRID`, 0..1) with `return_k_h K` (hours).
+  Without it water that soaks in never comes back, so a long storm, or one with more than one
+  burst, runs low between the bursts and on the falling limb. Godara, Bruland and Alfredsen
+  (2024, Frontiers in Water 6:1384205) found this in two rain-on-grid models and traced it to the
+  missing return flow: the soil's recovery barely moved the second peak. With return flow each
+  cell puts the share B of what soaks in into a store S and lets it back onto its own surface as
+  a linear reservoir (outflow S / K, solved exactly per `lossint`: S (1 - exp(-dt / K)) comes back
+  each interval); 1 - B goes deep. A lumped stand-in for interflow, not a groundwater model: the
+  water comes back on the cell that took it, and the store does not change the soil's
+  infiltration state. Needs a rainfall file or snowmelt (the grid then runs every cell). Run
+  stats `return_m3` (came back) and `soil_store_m3` (still in the store at the end);
+  `loss_m3` stays what soaked in. On a 200 m plane (CN 85, B 0.5, K 1 h) FV1's outflow volume
+  matches an independent 1-D kinematic wave with its own store within 0.3 %
+  (`tools/validation/losses_checks`). B and K are site choices; Boann has no default for either.
 
 Outputs: `<resroot>.infil` (the lost depth per cell, m); run stats `rain_gross_m3`, `loss_m3`
 and `losses` (`rain_m3` and the `.mass` rain column are the rain that reached the grid).
 Restart files carry the losses' state. TOML: a `[losses]` table (`method`, `interval`, `cn`,
 `cn_file`, `lambda`, `ks`, `ks_file`, `psi`, `psi_file`, `dtheta`, `dtheta_file`, `f0`; 11.3.0:
 `runon`, `dry_hours`, `recovery_hours`, `frozen`, `frozen_cap`, `frozen_cap_file`,
-`frozen_until`, `snowmelt_file`, `snow_temp_file`, `ddf`, `tbase`, `swe`, `swe_file`).
+`frozen_until`, `snowmelt_file`, `snow_temp_file`, `ddf`, `tbase`, `swe`, `swe_file`,
+`return_frac`, `return_frac_file`, `return_hours`).
 
 Grids from land cover and soils (`boann losses`, inputs as ASCII grids on the DEM's grid):
 

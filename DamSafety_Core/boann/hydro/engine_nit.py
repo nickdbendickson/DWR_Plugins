@@ -57,7 +57,7 @@ from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "2.2.0"   # 2.2.0 (Boann 11.3.0): run-on infiltration, frozen ground, snowmelt, soil recovery (losses.py; off by default); 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
+VERSION = "2.2.0"   # 2.2.0 (Boann 11.3.0): run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
 DEFAULT_R = 4
 MAX_R = 16
 BATCH_STEPS = 256
@@ -241,6 +241,10 @@ class Deck:
                 self.losses = lo = None
             if lo is not None and lo.runon:
                 lo.set_runon_cells(self.h0 if self.h0 is not None else np.zeros(z.shape))
+            if lo is not None and lo.returns and self.rain_index is None:
+                raise EngineError("return flow (return_frac) needs a rainfall file or snowmelt: "
+                                  "the grid then runs every cell, so the water that comes back "
+                                  "moves on")
         # culverts (culvert.py): placed on the coarse grid by Model
         self.culvert_path = path("culvertfile")
         # bridges (bridge.py): rules on the coarse faces under a bridge deck, placed by Model
@@ -556,6 +560,25 @@ class Model:
         up = np.repeat(np.repeat(ratio, r, axis=0), r, axis=1)[:self.d.nyf, :self.d.nxf]
         return np.asarray(depth_f, np.float64) * up
 
+    def add_water(self, depth_f):
+        """Put depth_f (m per fine cell) on the grid (return flow): each coarse cell's volume
+        grows by its fine cells' sum and its level follows from the table. Returns what each
+        fine cell gave (the coarse cell's float32 volume change, shared in proportion)."""
+        r, nyc, nxc = self.r, self.nyc, self.nxc
+        af = self.d.dxf * self.d.dxf
+        dep = np.where(self.d.valid, np.maximum(np.asarray(depth_f, np.float64), 0.0), 0.0)
+        want_c = losses.block_sum(dep * af, r, (nyc, nxc))
+        V = self.a["V"]
+        old = np.array(V, np.float64).reshape(nyc, nxc)
+        new = np.where(self.ok, old + want_c, old).astype(V.dtype)
+        self.a["V"][:] = new.reshape(-1)
+        self.a["eta"][:] = self.t.invert(new.astype(np.float64)).reshape(-1).astype(
+            self.a["eta"].dtype)
+        got_c = new.astype(np.float64) - old
+        ratio = np.where(want_c > 0.0, got_c / np.where(want_c > 0.0, want_c, 1.0), 0.0)
+        up = np.repeat(np.repeat(ratio, r, axis=0), r, axis=1)[:self.d.nyf, :self.d.nxf]
+        return dep * up
+
     def batch(self, t, t_end, nsteps):
         a = self.a
         cst = a["cst"]
@@ -661,11 +684,11 @@ def _run(d, bk, progress, cancel, say):
     lo = d.losses
     loss_plan = {"t_next": 0.0, "fc": None, "ncoarse": float(m.ok.sum()), "wc": None}
     if lo is not None:
-        tot.update(rain_gross=0.0, loss=0.0, melt=0.0, runon=0.0)
+        tot.update(rain_gross=0.0, loss=0.0, melt=0.0, runon=0.0, ret=0.0)
         say("losses: {} (factors every {:g} s{}{}{})".format(
             lo.method, lo.lossint, "; run-on" if lo.runon else "",
             "; frozen " + lo.frozen if lo.frozen else "", "; snowmelt" if lo.melt is not None
-            else ""))
+            else "") + ("; return flow" if lo.returns else ""))
 
     def loss_end():
         """The loss interval just ended: run-on soaks in, the dry soil recovers."""
@@ -677,6 +700,9 @@ def _run(d, bk, progress, cancel, say):
                 took = lo.book_runon(m.take_water(cap)) * dxf * dxf
                 tot["runon"] += took
                 tot["loss"] += took
+        back = lo.release()
+        if back is not None:
+            tot["ret"] += lo.book_return(m.add_water(back)) * dxf * dxf
         lo.end_interval(m.fine_depth(m.eta()) if lo.wants_depth() else None)
     st = {"steps": 0, "min_dt": None, "last_dt": d.dt_max, "batches": 0, "hmax": 0.0,
           "vmax": 0.0}
@@ -687,7 +713,7 @@ def _run(d, bk, progress, cancel, say):
         if m.culverts:
             culvert_rows.append([tt] + [v for c in m.culvert_state() for v in c[:3]])
         vol = m.volume()
-        err = vol - (vol0 + tot["vin"] - tot["vout"] - tot.get("runon", 0.0))
+        err = vol - (vol0 + tot["vin"] - tot["vout"] - tot.get("runon", 0.0) + tot.get("ret", 0.0))
         span = max(tt - last["t"], 1e-9)
         qin = ((tot["vin"] - tot["vrain"]) - (last["vin"] - last["vrain"])) / span
         qout = (tot["vout"] - last["vout"]) / span
@@ -897,7 +923,7 @@ def _run(d, bk, progress, cancel, say):
              "sim_time_s": t, "wall_s": round(wall, 2), "injected_m3": tot["vin"],
              "outflow_m3": tot["vout"], "rain_m3": tot["vrain"], "clipped_m3": tot["clip"],
              "final_volume_m3": vol, "start_volume_m3": vol0,
-             "mass_error_m3": vol - (vol0 + tot["vin"] - tot["vout"] - tot.get("runon", 0.0)),
+             "mass_error_m3": vol - (vol0 + tot["vin"] - tot["vout"] - tot.get("runon", 0.0) + tot.get("ret", 0.0)),
              "min_dt_s": st["min_dt"], "last_dt_s": st["last_dt"],
              "max_depth_coarse_m": float(hmax_c.max()) if hmax_c.size else 0.0,
              "max_velocity_mps": float(mx[..., nb.M_VMAX].max()) if hmax_c.size else 0.0,
@@ -910,6 +936,9 @@ def _run(d, bk, progress, cancel, say):
         stats["loss_m3"] = tot["loss"]
         if lo.runon:
             stats["runon_m3"] = tot["runon"]
+        if lo.returns:
+            stats["return_m3"] = tot["ret"]
+            stats["soil_store_m3"] = float(lo.store[d.valid].sum()) * dxf * dxf
         if lo.melt is not None:
             stats["melt_m3"] = tot["melt"]
             if lo.has_swe():

@@ -73,6 +73,9 @@ writes that .par so it can be read or kept.
     snow_temp_file = "t.txt"     # ... or snow_tempfile: air temperature, deg C, with
     ddf = 3.0                    # snow_ddf, mm per deg C per day, and tbase -> snow_tbase
     swe = 40                     # swe, mm on the ground (or swe_file -> swefile)
+    return_frac = 0.3            # return_frac: share of the soaked-in water that comes back
+                                 # (or return_frac_file -> return_fracfile; 11.3.0)
+    return_hours = 12            # return_k_h: the store's time constant, hours
 
     [terrain]                    # conditioning: not run by `boann run` yet (refused, not ignored)
 
@@ -99,7 +102,7 @@ PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfil
          ("losses", "ks_file"): "ga_ksfile", ("losses", "psi_file"): "ga_psifile",
          ("losses", "dtheta_file"): "ga_dthetafile", ("losses", "frozen_cap_file"): "frozen_capfile",
          ("losses", "snowmelt_file"): "snowmelt", ("losses", "snow_temp_file"): "snow_tempfile",
-         ("losses", "swe_file"): "swefile"}
+         ("losses", "swe_file"): "swefile", ("losses", "return_frac_file"): "return_fracfile"}
 NUMBERS = {("domain", "roughness"): "fpfric", ("domain", "arrival_depth"): "inittm_depth",
            ("time", "sim_time"): "sim_time", ("time", "initial_tstep"): "initial_tstep",
            ("time", "cfl"): "cfl", ("time", "theta"): "theta", ("time", "massint"): "massint",
@@ -111,7 +114,8 @@ NUMBERS = {("domain", "roughness"): "fpfric", ("domain", "arrival_depth"): "init
            ("losses", "f0"): "ga_f0", ("losses", "dry_hours"): "scs_dry_h",
            ("losses", "recovery_hours"): "ga_recover_h", ("losses", "frozen_cap"): "frozen_cap",
            ("losses", "frozen_until"): "frozen_until", ("losses", "ddf"): "snow_ddf",
-           ("losses", "tbase"): "snow_tbase", ("losses", "swe"): "swe"}
+           ("losses", "tbase"): "snow_tbase", ("losses", "swe"): "swe",
+           ("losses", "return_frac"): "return_frac", ("losses", "return_hours"): "return_k_h"}
 WORDS = {("output", "dirroot"): "dirroot", ("output", "resroot"): "resroot",
          ("losses", "method"): "losses", ("losses", "frozen"): "frozen"}
 FLAGS = {("sources", "physicalinflow"): "physicalinflow", ("losses", "runon"): "runon"}

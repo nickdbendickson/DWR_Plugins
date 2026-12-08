@@ -18,6 +18,9 @@ Runs the CPU builds of ACC, FV1 and NIT and prints a table (also DIR/report.md):
    mm/h, psi 88.9 mm, dtheta 0.3) with `runon`: the paving's runoff soaks into the loam as it
    flows down. Against the 1-D kinematic code with Green-Ampt taking min(capacity, rain + water
    standing) every step on each cell.
+5. Return flow (11.3.0): the CN 85 plane with return_frac 0.5 and return_k_h 1: half of what soaks
+   in comes back through a linear store. The 1-D code keeps its own store per 1 m cell and lets
+   S (1 - exp(-dt / K)) back every 0.2 s step (Boann: every 60 s loss interval).
 
 The 1-D code is an independent check of the coupling (excess, run-on, routing), not of the loss
 formulas, which come from the same papers on both sides.
@@ -141,6 +144,20 @@ def scs_soil(cn):
     return soil
 
 
+def with_return(soil, B, K):
+    """soil plus a linear store: the share B of what soaks in comes back as S (1 - exp(-dt/K))."""
+    store = {"S": None}
+
+    def f(t, dt, h, r):
+        took = soil(t, dt, h, r)
+        S = np.zeros(h.shape) if store["S"] is None else store["S"]
+        S = S + B * took
+        back = S * (1.0 - math.exp(-dt / K))
+        store["S"] = S - back
+        return took - back
+    return f
+
+
 def ga_soil(K, Sd, mask):
     F = np.zeros(mask.shape)
 
@@ -211,6 +228,9 @@ def main():
                         "runon"),
                        lambda n: ga_soil(3.4 / 3.6e6, 0.0889 * 0.3,
                                          np.arange(n) >= n // 2), dz_mask=half)
+    rows += plane_case("Plane, CN 85, return flow 0.5 / 1 h",
+                       ("losses scs", "cn 85", "return_frac 0.5", "return_k_h 1"),
+                       lambda n: with_return(scs_soil(85.0), 0.5, 3600.0))
     lines = ["| Check | Engine | Reference | Boann | Within tolerance |", "|---|---|---|---|---|"]
     for what, eng, ref, got, ok in rows:
         lines.append("| {} | {} | {:.4g} | {:.4g} | {} |".format(what, eng, ref, got,
