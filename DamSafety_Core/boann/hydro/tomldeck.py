@@ -83,7 +83,7 @@ writes that .par so it can be read or kept.
     finest = 2.0                 # m: must be the DEM's cell (qt_finest, checked)
     coarsest = 16.0              # m (qt_coarsest; default 8x finest)
     tol = 0.10                   # m: relief rule (qt_tol)
-    relief = "plane"             # relief from each cell's plane, not its mean (qt_relief; 13.5.0)
+    relief = "plane"             # relief from each cell's plane, not its mean (qt_relief; 13.6.0)
     dry_skip = false             # quadtree FV1's dry-tile skip off (qt_dryskip 0; on by default)
     refine_channels = true       # qt_channels; channel_km2 / channel_buffer (m)
     line_buffer = 20.0           # m each side of breaklines (qt_line_buffer)

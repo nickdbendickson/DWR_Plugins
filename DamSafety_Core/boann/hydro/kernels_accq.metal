@@ -143,7 +143,7 @@ struct Params {
     uint nc;              // leaf cells
     uint nf;              // faces
     uint gw;              // threads a row of the list dispatches
-    uint skip;            // 1: dry-tile skip (Boann 13.5.0): only faces and cells of tiles with
+    uint skip;            // 1: dry-tile skip (Boann 13.6.0): only faces and cells of tiles with
                           // tsk[tile] != 0 run; k_cont marks tsk[nt + tile] where a cell holds
                           // water; tsk[2 nt + cell] is the cell's tile
     uint nt;              // tiles (the quadtree's 16 x 16-fine-cell blocks)
@@ -727,7 +727,7 @@ inline real aq_side_speed(device const real* z, device const real* h, device con
     return u;
 }
 
-// the dry-tile skip (Boann 13.5.0): whether a cell's tile runs this chunk. A tile off holds no
+// the dry-tile skip (Boann 13.6.0): whether a cell's tile runs this chunk. A tile off holds no
 // water and none can reach it before the host redraws the tiles (engine_accq.Engine.redraw), so
 // its cells and the faces between two of them would change nothing (two dry cells carry no flow).
 inline bool aq_on(device const uint* tsk, uint c, constant Params& p) {
