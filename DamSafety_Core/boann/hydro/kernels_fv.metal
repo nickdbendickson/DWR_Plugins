@@ -128,6 +128,9 @@ struct Params {
     uint bbase;           // their block's offset in ser_q. Was advect, never read here
     uint n_zface;         // breakline crest faces (FV1, 11.1.0; 0: none), see mf_zface
     uint zbase;           // their block's offset in ser_q
+    float visc3d;         // DG2's eddy viscosity (Boann 13.6.0); 0 here, keeps the layout
+    float visc2d;
+    uint ndep;            // Boann 13.6.0: where the depth-varying n grids start in n2 (0 = off; FV1, DG2)
 };
 
 // Buffer layout for the FV scheme (its own order, 0..27; Params at 28). fxs / fys hold each face's
@@ -1006,6 +1009,38 @@ inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zi, f
         }
     }
     return fl;
+}
+
+// -- depth-varying Manning n (Boann 13.6.0, roughness.py; Params.ndep > 0) ----------------------
+// Five grids follow in n2 from n2[ndep]: y1, n1, y2, n2 (the curve: n1 at depth y1 or less, n2 at y2 or
+// more, straight between) and the ice underside n (0: no cover); y1 < 0: the cell has no curve and
+// keeps the n the host wrote. k_ndep_* writes each curve cell's n^2 at its depth at the step's start,
+// under a cover the Belokon-Sabaneev composite of the curve's n and the ice's, times 2^(2/3) for the
+// hydraulic radius h / 2 (ice.py). One step's lag: friction inside the step uses the step-start depth.
+// The kernels declare n2 read-only; this kernel alone writes it (its own cell, before any reader).
+inline float mf_ndep_n(device const float* g, uint i, uint cells, float hh) {
+    float y1 = g[i], n1 = g[cells + i], y2 = g[2u * cells + i], nn = g[3u * cells + i];
+    float ni = g[4u * cells + i];
+    float f = fmin(fmax((hh - y1) / (y2 - y1), 0.0f), 1.0f);
+    float n = n1 + (nn - n1) * f;
+    if (ni > 0.0f) {
+        n = 1.5874011f * pow(0.5f * (pow(n, 1.5f) + pow(ni, 1.5f)), 2.0f / 3.0f);
+    }
+    return n;
+}
+
+kernel void k_ndep_fv(MF_ARGS_FV) {
+    device float* sf = (device float*)st;
+    if (p.ndep == 0u || sf[S_DT] <= 0.0f || gid.x >= p.wc || gid.y >= p.wr) {
+        return;
+    }
+    uint i = (p.r0 + gid.y) * p.nx + p.c0 + gid.x;
+    device const float* g = n2 + p.ndep;
+    if (g[i] < 0.0f) {
+        return;
+    }
+    float n = mf_ndep_n(g, i, p.nx * p.ny, h[i]);
+    ((device float*)n2)[i] = n * n;
 }
 
 // every face of the window: HLLC flux of the hydrostatically reconstructed states. Thread (x, y)

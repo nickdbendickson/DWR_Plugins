@@ -21,12 +21,13 @@ from . import breakline as brk
 from . import bridge as brg
 from . import culvert as cv
 from . import restart
+from . import roughness as rough
 from . import tracker
 from . import fvdeck as mfe
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing (HLLC finite volume, on the GPU via Metal)"
-VERSION = "0.11.0"    # 0.11.0 (Boann 13.3.0): FV1 run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default). 0.10.0 (Boann 11.2.0): FV1 rainfall losses (losses scs / greenampt; off by default, no result moves). 0.9.0 (Boann 11.1.0): FV1 breaklines (breaklinefile; new input, no existing result moves). 0.8.0 (Boann 11.0.0): FV1 bridge cap on the upstream energy level (bridge results move). 0.7.0 (Boann 10.11.0): FV1 bridges (bridgefile; new input, no existing result moves). 0.6.0 (Boann 10.7.0): FV1 culverts (culvertfile; new input, no existing result moves). 0.5.0 (Boann 8.5.0): edge ghost cells restated from the Boann 9 spec; only water-level edges move. 0.4.0 (Boann 6.8.0): water-level (HFIX / HVAR) edge faces (new input, no existing
+VERSION = "0.12.0"    # 0.12.0 (Boann 13.6.0): FV1 / DG2 ice cover and depth-varying n (k_ndep_fv / k_ndep_dg2), off by default. 0.11.0 (Boann 13.3.0): FV1 run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default). 0.10.0 (Boann 11.2.0): FV1 rainfall losses (losses scs / greenampt; off by default, no result moves). 0.9.0 (Boann 11.1.0): FV1 breaklines (breaklinefile; new input, no existing result moves). 0.8.0 (Boann 11.0.0): FV1 bridge cap on the upstream energy level (bridge results move). 0.7.0 (Boann 10.11.0): FV1 bridges (bridgefile; new input, no existing result moves). 0.6.0 (Boann 10.7.0): FV1 culverts (culvertfile; new input, no existing result moves). 0.5.0 (Boann 8.5.0): edge ghost cells restated from the Boann 9 spec; only water-level edges move. 0.4.0 (Boann 6.8.0): water-level (HFIX / HVAR) edge faces (new input, no existing
                       # result moves). 0.3.1: FV1's GPU dry-tile skip (no result moves). 0.3.0 (Runner 3.98.0): FV1 adds
                       # rain on the grid (new input; FV2/DG2 refuse it still). 0.2.0 (Runner 3.93.0):
                       # a face against NoData is a reflecting wall
@@ -105,6 +106,12 @@ class Engine:
         self.loss = (self.scheme == "fv" and d.rain is not None
                      and getattr(d, "losses", None) is not None)
         kw = {"loss": True} if self.loss else {}
+        # depth-varying n (roughness.py, Boann 13.6.0): five curve grids after n2's (k_ndep_*)
+        self.dn = getattr(d, "depth_n", None)
+        if self.dn is not None:
+            if self.scheme == "fv2":
+                rough.refuse(d, "Boann FV2")
+            kw["ndep"] = True
         if cpack is not None:
             layout = lay(ny, nx, len(d.src_cells), len(self.series), n_values, n_wl=n_wl,
                          n_culv_src=len(cpack[0]), n_cblock=n_cb + bblock.size, **kw)
@@ -117,7 +124,11 @@ class Engine:
         a["z"][:] = np.where(d.valid, d.z - self.zref, 0.0).ravel()
         a["n2"][:ny * nx] = (d.n ** 2).ravel()
         if self.loss:
-            a["n2"][ny * nx:] = 1.0
+            a["n2"][ny * nx:2 * ny * nx] = 1.0
+        ndep = 0
+        if self.dn is not None:
+            ndep = ny * nx * (2 if self.loss else 1)
+            a["n2"][ndep:ndep + 5 * ny * nx] = rough.kernel_grids(self.dn, ny * nx)
         if self.is_dg2:
             # DG2: the cell-average depth is modal coefficient 0; the slopes start at 0 (flat within
             # each cell), which is exact and well balanced for a lake at rest over a piecewise-
@@ -176,6 +187,7 @@ class Engine:
         p.n_src, p.n_series = len(d.src_cells), len(d.series)
         p.n_wl = len(mfe.wl_faces(d))
         p.n_culv = len(self.culverts)
+        p.ndep = ndep
         n_bf = len(bbits)
         if n_bf:
             p.n_bface, p.bbase = n_bf, b0
@@ -194,6 +206,8 @@ class Engine:
             lim = getattr(deck, "dg2_limiter", True) if limiter is None else bool(limiter)
             p.fric2d = 1 if lim else 0
             self.limiter = bool(lim)
+            if getattr(d, "visc", None) is not None:
+                p.visc3d, p.visc2d = d.visc          # Boann 13.6.0 Wu eddy viscosity
         self.win = self._window_from(hgrid > 0)
 
     def culvert_state(self):
@@ -329,6 +343,8 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", orde
         mfe.refuse_culverts(deck, "FV2 / DG2")
         mfe.refuse_bridges(deck, "FV2 / DG2")
         mfe.refuse_breaklines(deck, "FV2 / DG2")
+    if int(order) < 3:
+        rough.refuse_visc(deck.par, "FV1" if int(order) < 2 else "FV2")
     spec = (be.DG2_SPEC if int(order) >= 3 else
             be.FV2_SPEC if int(order) >= 2 else be.FV_SPEC)
     lim = getattr(deck, "dg2_limiter", True) if limiter is None else bool(limiter)
@@ -421,6 +437,9 @@ def _run(d, bk, progress, cancel, say, limiter=False):
         if back is not None:
             loss_tot["ret"] += lo.book_return(eng.add_water(back)) * dx * dx
         lo.end_interval(h_out() if lo.wants_depth() else None)
+    for line in rough.note_lines(d):
+        say(line)
+    dn = getattr(d, "depth_n", None)
     batches = 0
     t_start = time.time()
     last_prog = t_start
@@ -645,6 +664,10 @@ def _run(d, bk, progress, cancel, say, limiter=False):
                 bl._write_asc(root + ".swe", np.where(valid, lo.swe, NODATA), xll, yll, dx,
                               fmt="%.4f")
         stats["losses"] = lo.summary()
+    if getattr(d, "ice", None) is not None:
+        stats["ice"] = d.ice.summary(dx, valid)
+    if dn is not None:
+        stats["depth_n"] = dn.summary(dx)
     if eng.culverts:
         cv.write_series(root, eng.culverts, culvert_rows)
         stats["culverts"] = cv.summary(eng.culverts, eng.culvert_state(), say)

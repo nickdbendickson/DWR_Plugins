@@ -31,6 +31,7 @@ import time
 import numpy as np
 
 from . import deckio as bl
+from . import roughness as rough
 from . import backends as be
 from . import breakline as brk
 from . import culvert as cv
@@ -235,6 +236,8 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", leve
 
     deck = Deck(par_path)
     deck.boann_par_path = os.path.abspath(par_path)
+    rough.refuse(deck, "Boann quadtree FV1 (fvq)")
+    rough.refuse_visc(deck.par, "Boann quadtree FV1 (fvq)")
     if "qt_levels" in deck.par and deck.par["qt_levels"] is not True:
         deck.qt_levels_path = os.path.join(os.path.dirname(os.path.abspath(par_path)),
                                            str(deck.par["qt_levels"]))

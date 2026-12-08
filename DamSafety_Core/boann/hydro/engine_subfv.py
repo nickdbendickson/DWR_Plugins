@@ -177,6 +177,8 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto"):
     mfe.refuse_bridges(deck, "sub-grid FV")
     mfe.refuse_breaklines(deck, "sub-grid FV")
     mfe.refuse_levels(deck, "sub-grid FV")
+    mfe.rough.refuse(deck, "Boann sub-grid FV")
+    mfe.rough.refuse_visc(deck.par, "Boann sub-grid FV")
     try:
         bk = be.make_backend(backend, spec=sb.SUBFV_SPEC, log=say)
     except be.BackendError as e:

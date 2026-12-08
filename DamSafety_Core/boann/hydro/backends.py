@@ -63,12 +63,14 @@ def tiles_wanted():
 def tile_count(ny, nx):
     """Tiles of the largest window (the whole grid): the length of the tseed / ton buffers."""
     return (-(-int(ny) // TILE)) * (-(-int(nx) // TILE))
-FV_KERNELS = ("k_begin_fv", "k_faces_fv", "k_cont_fv", "k_end_fv",
+FV_KERNELS = ("k_begin_fv", "k_ndep_fv", "k_faces_fv", "k_cont_fv", "k_end_fv",
               "k_tclear_fv", "k_tseed_fv", "k_tgrow_fv")
 FV2_KERNELS = ("k_stage_p_fv2", "k_begin_fv2", "k_save_fv2", "k_faces_fv2", "k_cont_fv2",
                "k_stage_c_fv2", "k_end_fv2", "k_tclear_fv2", "k_tseed_fv2", "k_tgrow_fv2")
-DG2_KERNELS = ("k_stage_p_dg2", "k_begin_dg2", "k_save_dg2", "k_limit_dg2", "k_faces_dg2",
-               "k_cont_dg2", "k_stage_c_dg2", "k_end_dg2",
+DG2_KERNELS = ("k_stage_p_dg2", "k_begin_dg2", "k_ndep_dg2", "k_save_dg2", "k_limit_dg2",
+               "k_faces_dg2",
+               "k_cont_dg2", "k_stage_c_dg2", "k_end_dg2", "k_viscn_dg2", "k_viscf_dg2",
+               "k_visca_dg2",
                "k_tclear_dg2", "k_tseed_dg2", "k_tgrow_dg2")
 
 
@@ -84,7 +86,9 @@ class Params(ctypes.Structure):
             "dx", "dt0", "alpha", "g", "dry", "maxhflow", "velmin", "arr_depth", "t0", "t_end",
             "theta")] + [("rain", ctypes.c_uint32), ("n_wl", ctypes.c_uint32),
                          ("n_bface", ctypes.c_uint32), ("bbase", ctypes.c_uint32),
-                         ("n_zface", ctypes.c_uint32), ("zbase", ctypes.c_uint32)]
+                         ("n_zface", ctypes.c_uint32), ("zbase", ctypes.c_uint32),
+                         ("visc3d", ctypes.c_float), ("visc2d", ctypes.c_float),
+                         ("ndep", ctypes.c_uint32)]
     # "rain" is the rainfall switch (FV1; FV2 / DG2 declare that word
     # as an unused float pad4, left 0 = 0.0f). "n_wl" (Boann 6.8.0) counts the water-level (HFIX /
     # HVAR) boundary faces, listed in s_cell / s_series after the n_src point sources; 0 in every
@@ -93,6 +97,9 @@ class Params(ctypes.Structure):
     # block in ser_q (bridge.kernel_pack); FV2 / DG2 declare them to keep the layout, 0.
     # "n_zface" / "zbase" (Boann 11.1.0): FV1's breakline crest faces and their block's
     # offset in ser_q (breakline.kernel_pack); 0 in FV2 / DG2 and in a deck without one.
+    # "visc3d" / "visc2d" (Boann 13.6.0): DG2's Wu eddy viscosity coefficients C3D / C2D (deck word
+    # "visc wu"); 0 = off, and 0 always on FV1 / FV2. "ndep" (Boann 13.6.0): where the depth-varying
+    # n grids start in n2 (roughness.kernel_grids; FV1 and DG2), 0 = off.
 
 
 def _wl_counts(ny, nx, n_src, n_wl):
@@ -106,7 +113,7 @@ def _wl_counts(ny, nx, n_src, n_wl):
 
 
 def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_cblock=0,
-                     loss=False):
+                     loss=False, ndep=False):
     """[(name, dtype, count)] in the order of kernels_fv.metal's buffer indices 0..27.
     fxs / fys are the normal momentum flux + bed term seen by the face's + side cell (Boann 8.9.0,
     Xia et al. 2017 surface reconstruction: fxhu / fyhv carry the - side's), one float per face;
@@ -114,15 +121,17 @@ def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_
     Culverts (FV1, kernels_fv.metal mf_culverts): n_culv_src entries after the sources and
     water-level faces in s_cell (plus one header word), one float each at the end of src, and the
     culvert block (n_cblock floats) after the series values in ser_q. loss (FV1 rainfall losses,
-    Params.rain = 2): n2 carries a second grid, each cell's share of the rain (losses.py)."""
+    Params.rain = 2): n2 carries a second grid, each cell's share of the rain (losses.py). ndep
+    (Boann 13.6.0): five more grids, the depth-varying n curves (roughness.kernel_grids)."""
     cells = ny * nx
+    ndep_cells = 5 * cells if ndep else 0
     nsrcb, n_src = _wl_counts(ny, nx, n_src, n_wl)
     if n_culv_src:
         nsrcb += n_culv_src
         n_src += 1 + n_culv_src
     xf, yf = ny * (nx + 1), (ny + 1) * nx
     f, u = np.float32, np.uint32
-    return [("z", f, cells), ("n2", f, cells * (2 if loss else 1)), ("h", f, cells),
+    return [("z", f, cells), ("n2", f, cells * (2 if loss else 1) + ndep_cells), ("h", f, cells),
             ("hu", f, cells), ("hv", f, cells), ("src", f, nsrcb), ("hmax", f, cells), ("tmax", f, cells),
             ("arr", f, cells), ("vmax", f, 2 * cells), ("ok", np.uint8, cells),  # vmax: [0:cells) peak speed; [cells:) peak depth x speed
             ("s_cell", u, n_src), ("s_series", u, n_src), ("ser_off", u, n_series + 1),
@@ -146,19 +155,21 @@ def fv2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
                    ("tseed", u, tile_count(ny, nx)), ("ton", u, tile_count(ny, nx))]
 
 
-def dg2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
+def dg2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, ndep=False):
     """[(name, dtype, count)] in the order of kernels_dg2.metal's buffer indices 0..29. The three
     conserved variables (Uh, Uhu, Uhv) and their previous-step RK2 copy (Uh0, Uhu0, Uhv0) are stored
     packed, three modal coefficients per cell (3*cells floats): [3 i + 0] element average, [3 i + 1]
     x-slope, [3 i + 2] y-slope. The bed z is piecewise constant (one float per cell). fs holds each
     face's surface-reconstruction bed terms (Boann 12: four runs over the x faces, then four over the
     y faces), written by k_faces_dg2 and read by k_cont_dg2. tseed and ton are the dry-tile skip.
-    30 buffers plus Params at 30 fill Metal's 31-slot cap."""
+    30 buffers plus Params at 30 fill Metal's 31-slot cap. ndep (Boann 13.6.0): n2 carries five
+    more grids, the depth-varying n curves (roughness.kernel_grids)."""
     cells = ny * nx
     nsrcb, n_src = _wl_counts(ny, nx, n_src, n_wl)
     xf, yf = ny * (nx + 1), (ny + 1) * nx
     f, u = np.float32, np.uint32
-    return [("z", f, cells), ("n2", f, cells), ("Uh", f, 3 * cells), ("Uhu", f, 3 * cells),
+    return [("z", f, cells), ("n2", f, cells * (6 if ndep else 1)), ("Uh", f, 3 * cells),
+            ("Uhu", f, 3 * cells),
             ("Uhv", f, 3 * cells), ("src", f, nsrcb), ("hmax", f, cells), ("tmax", f, cells),
             ("arr", f, cells), ("vmax", f, 2 * cells), ("ok", np.uint8, cells),  # vmax: [0:cells) peak speed; [cells:) peak depth x speed
             ("s_cell", u, n_src), ("s_series", u, n_src), ("ser_off", u, n_series + 1),
@@ -204,7 +215,9 @@ def _fv_plan(p):
     one = (1, 1, 1)
     faces = (p.wc + 1, p.wr + 1, 1)
     cells = (p.wc, p.wr, 1)
-    return [("k_begin_fv", one), ("k_faces_fv", faces), ("k_cont_fv", cells), ("k_end_fv", one)]
+    # Boann 13.6.0: k_ndep_fv (depth-varying n) only when the deck asks for it
+    return [("k_begin_fv", one)] + ([("k_ndep_fv", cells)] if p.ndep else []) + [
+        ("k_faces_fv", faces), ("k_cont_fv", cells), ("k_end_fv", one)]
 
 
 def _fv_tile_plan(p):
@@ -244,11 +257,14 @@ def _dg2_plan(p):
     cells = (p.wc, p.wr, 1)
     # one SSP-RK2 step: predictor sweep (stage 0), then corrector sweep (stage 1), then close.
     # k_save_dg2 copies U^n once at stage 0; k_limit_dg2 is a no-op when Params.limiter is 0.
-    return [("k_stage_p_dg2", one), ("k_begin_dg2", one), ("k_save_dg2", cells),
+    return [("k_stage_p_dg2", one), ("k_begin_dg2", one)] + (
+            [("k_ndep_dg2", cells)] if p.ndep else []) + [("k_save_dg2", cells),
             ("k_limit_dg2", cells), ("k_faces_dg2", faces), ("k_cont_dg2", cells),
             ("k_stage_c_dg2", one), ("k_begin_dg2", one), ("k_save_dg2", cells),
-            ("k_limit_dg2", cells), ("k_faces_dg2", faces), ("k_cont_dg2", cells),
-            ("k_end_dg2", one)]
+            ("k_limit_dg2", cells), ("k_faces_dg2", faces), ("k_cont_dg2", cells)] + (
+            # Boann 13.6.0: the Wu eddy viscosity after the corrector (only when asked)
+            [("k_viscn_dg2", cells), ("k_viscf_dg2", faces), ("k_visca_dg2", cells)]
+            if (p.visc3d > 0.0 or p.visc2d > 0.0) else []) + [("k_end_dg2", one)]
 
 
 def _dg2_tile_plan(p):

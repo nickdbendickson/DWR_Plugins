@@ -32,12 +32,13 @@ from . import breakline as bl
 from . import culvert as cv
 from . import losses
 from . import restart
+from . import roughness
 from . import tracker
 from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "13.3.0"   # 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
+VERSION = "13.6.0"   # 13.6.0: ice cover (ice.py) and depth-varying n (roughness.py, k_ndep), off by default; 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -140,6 +141,10 @@ class Deck:
             a = np.asarray(a, np.float64)
             n = np.where(np.isfinite(a) & (a != nodn) & (a >= 0.0), a, n_def)
         self.n = np.where(self.valid, n, 0.0)
+        # ice cover (ice.py) and depth-varying n (roughness.py), Boann 13.6.0: None unless asked
+        self.z, self.n, self.ice, self.depth_n = roughness.deck_extras(
+            par, self.wd, self.z, self.n, self.valid, self.dx, self.xll, self.yll)
+        roughness.refuse_visc(par, "Boann ACC")
         # start depth
         self.h0 = np.zeros(self.z.shape)
         sf = path("startfile")
@@ -303,7 +308,8 @@ class Engine:
         zblock, zbits = (bl.kernel_pack(d.crest, d.nx) if d.crest else (np.zeros(0), []))
         self.loss = d.losses is not None and rain != 0
         lay = ab.layout(d.ny, d.nx, len(s_cell), len(series), self.real,
-                        n_cblock=cblock.size + bblock.size + zblock.size, loss=self.loss)
+                        n_cblock=cblock.size + bblock.size + zblock.size, loss=self.loss,
+                        ndep=d.depth_n is not None)
         a = backend.allocate(lay)
         self.a = a
         cells = d.ny * d.nx
@@ -311,6 +317,10 @@ class Engine:
         a["nm"][:cells] = d.n.ravel()
         if self.loss:
             a["nm"][cells:2 * cells] = 1.0
+        self.ndep = 0
+        if d.depth_n is not None:                  # Boann 13.6.0: the curves after those (k_ndep)
+            self.ndep = cells * (2 if self.loss else 1)
+            a["nm"][self.ndep:self.ndep + 5 * cells] = roughness.kernel_grids(d.depth_n, cells)
         ok = d.valid.ravel().astype(np.uint8) * np.uint8(ab.OK_VALID)
         for c, k in zip(s_cell, s_kind):          # cells k_update runs point sources in
             if k == ab.CSTATE:
@@ -372,6 +382,7 @@ class Engine:
         p.fric2d = 1 if d.fric2d else 0
         p.rain = rain
         p.loss = 1 if self.loss else 0
+        p.ndep = self.ndep
         p.dx, p.dt_max, p.alpha, p.g = d.dx, d.dt_max, d.alpha, G
         p.h_dry, p.h_vel, p.h_max, p.theta = H_DRY, H_VEL, H_MAX, d.theta
         p.arr_depth = d.arr_depth
@@ -509,6 +520,8 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto"):
     d = Deck(par_path)
     for n in d.notes:
         say(n)
+    for n in roughness.note_lines(d):
+        say(n)
     bk = ab.make(backend, log=say)
     try:
         return _run(d, bk, progress, cancel, say)
@@ -532,6 +545,8 @@ def _run(d, bk, progress, cancel, say):
 
     def volume():
         return float(np.sum(h_now(), dtype=np.float64)) * dx2
+
+    dn = d.depth_n
 
     # events a step lands on
     snaps = d.snapshot_times()
@@ -792,6 +807,10 @@ def _run(d, bk, progress, cancel, say):
                 dio._write_asc(root + ".swe", np.where(d.valid, lo.swe, NODATA), d.xll, d.yll,
                                d.dx, fmt="%.4f")
         stats["losses"] = lo.summary()
+    if d.ice is not None:
+        stats["ice"] = d.ice.summary(d.dx, d.valid)
+    if dn is not None:
+        stats["depth_n"] = dn.summary(d.dx)
     if culverts_out:
         stats["culverts"] = culverts_out
     if d.bridges:

@@ -424,6 +424,47 @@ reads the soil group per cell (1-4 = A-D; 5-7 = A/D, B/D, C/D take D, or their d
 with `--drained`). `greenampt` maps USDA texture classes 1-11 (sand ... clay) through Rawls,
 Brakensiek and Miller (1983) Table 1 means, deficit = effective porosity x (1 - saturation).
 
+## Ice cover, depth-varying n and DG2 eddy viscosity (Boann 13.6.0)
+
+All three are off unless the deck asks for them; a deck without the words writes byte-identical files.
+
+**Static ice cover** (`icefile`, ice.py; every solver). A GeoJSON of polygons where the river is
+frozen over. Each feature may carry `thickness` (m) and `n_ice`; the deck words `ice_thickness`,
+`ice_n` and `ice_sg` (specific gravity, default 0.916) fill in what a feature leaves out, and the
+last feature wins where two overlap. On every covered cell the bed is lifted by `sg * thickness`
+(the submerged part of a floating cover) and Manning n becomes the Belokon-Sabaneev composite
+`n_c = ((n_bed^1.5 + n_ice^1.5) / 2)^(2/3)`, times `2^(2/3)` because the cover halves the hydraulic
+radius (h/2 in place of h). Both are applied to the deck's z and n grids before the solver starts.
+The cover is fixed for the run: no break-up, jams or thermal growth. Run stats gain `ice`
+(cells, area, mean thickness).
+
+**Depth-varying Manning n** (roughness.py; ACC, FV1, DG2). One curve everywhere,
+`ndepth Y1 N1 Y2 N2`, or a curve per land-cover class: `nclassfile` (a class grid on the DEM's grid)
+with `ndepthfile`, a text table of `CLASS Y1 N1 Y2 N2` lines (`#` comments and a header row
+allowed). n is N1 at or below depth Y1, N2 at or above Y2 and linear between; cells whose class is
+not in the table keep the deck's n. A kernel recomputes each cell's n from its depth at the start of
+every step (k_ndep, k_ndep_fv, k_ndep_dg2), so there is no lag. Under an ice cover the curve's n is
+composed with the cover as above. FV2, NIT, sub-grid FV and the quadtree solvers stop with a message.
+
+**DG2 eddy viscosity** (`visc wu [C3D [C2D]]`, default `wu 6 0`; DG2 only). The Wu
+depth-scaled closure as written by Collecutt, Syme and Rogencamp (2020, Eq. 9):
+`nu_t = sqrt((C2D lm^2 |S|)^2 + (C3D lm U*)^2)` with `U* = sqrt(g) n |U| / h^(1/6)` and mixing
+length `lm = h`, held to dx/2 next to a dry or NoData cell. After each corrector the element-average
+momentum takes an explicit diffusion step with face viscosity the mean of h nu_t, capped at
+`dx^2 / (8 dt)` so the step stays stable; faces with a dry side carry nothing. It adds the
+lateral mixing an inviscid scheme lacks (DG2 under-mixed the Soares-Frazao gauges G1 / G2).
+`visc off` or no word leaves DG2 as before; other solvers stop with a message on `visc`.
+
+TOML: `[sources] ice`, `[domain] roughness_classes` / `roughness_depth_table`; `ndepth`, `visc` and
+`ice_*` go in `[solver]` as strings or numbers.
+
+Checks (DamSafety_Runner/tests/test_boann_ice_n_visc.py): an ice strip sits at the composite normal
+depth and equals a plain-n run at n_eff exactly; depth-n strips sit at the normal depth of their own
+n(y) (ACC within 1 %); a flat curve equals no curve; a depth-n restart resumes bit for bit; the DG2
+viscosity operator equals a numpy reference to 1e-5 and smooths a two-roughness channel step. On
+the 10 m test strip FV1, DG2 and NIT sit 2-6 % below Manning normal depth with any plain n, which is
+the solvers' own behaviour on that strip, not these features.
+
 ## Before a run: `boann prep` (Boann 10.10.0)
 
 Optional steps that get a case's ground and culverts ready. None of them runs inside a flood:
