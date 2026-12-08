@@ -29,6 +29,8 @@ writes that .par so it can be read or kept.
     gauges = "run.gauge"         # gaugefile
     culverts = "run.culvert"     # culvertfile (ACC, NIT, FV1; culvert_* tuning words go in [solver])
     bridges = "run.bridge"       # bridgefile (ACC, NIT, FV1; bridge_rules goes in [solver])
+    breaklines = "fills.geojson" # breaklinefile: crest elevations on cell edges (ACC, FV1)
+    breakline_dem = "lidar1m.asc"  # breaklinedem: where crests come from when the lines carry no z
     physicalinflow = true
 
     [output]
@@ -51,7 +53,7 @@ writes that .par so it can be read or kept.
     limitslopes = true           # any other key is a .par word: true writes the bare word,
     facerule = "slope"           # false leaves it out, a value writes "word value"
 
-    [losses]                     # losses (losses.py, Boann 11.1.0 / 11.2.0); off when absent
+    [losses]                     # losses (losses.py, Boann 11.2.0 / 11.3.0); off when absent
     method = "scs"               # losses: scs (curve number) or greenampt
     interval = 60.0              # lossint, s
     cn = 75                      # cn (one value) ...
@@ -61,7 +63,7 @@ writes that .par so it can be read or kept.
     psi = 110.1                  # ga_psi, mm (or psi_file -> ga_psifile)
     dtheta = 0.3                 # ga_dtheta (or dtheta_file -> ga_dthetafile)
     f0 = 0.0                     # ga_f0, mm infiltrated at the start
-    runon = true                 # runon: standing water soaks in too (greenampt; 11.2.0)
+    runon = true                 # runon: standing water soaks in too (greenampt; 11.3.0)
     dry_hours = 6                # scs_dry_h: a cell dry this long starts a new storm
     recovery_hours = 24          # ga_recover_h: e-folding hours of the soil's recovery
     frozen = "limited"           # frozen: restricted, limited or unlimited
@@ -91,6 +93,7 @@ PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfil
          ("sources", "bdy"): "bdyfile", ("sources", "rain"): "rainfall",
          ("sources", "breach"): "breachfile", ("sources", "gauges"): "gaugefile",
          ("sources", "culverts"): "culvertfile", ("sources", "bridges"): "bridgefile",
+         ("sources", "breaklines"): "breaklinefile", ("sources", "breakline_dem"): "breaklinedem",
          ("output", "pointfile"): "pointfile", ("output", "flowlines"): "flowlines",
          ("output", "restartfile"): "restartfile", ("losses", "cn_file"): "cnfile",
          ("losses", "ks_file"): "ga_ksfile", ("losses", "psi_file"): "ga_psifile",

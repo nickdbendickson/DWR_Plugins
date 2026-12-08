@@ -17,6 +17,7 @@ import os
 import numpy as np
 
 from . import bc9
+from . import breakline as brk
 from . import bridge as br
 from . import culvert as cv
 from . import deckio as bl
@@ -102,7 +103,7 @@ class Deck:
             if "gaugefile" in par else []
         self.rain = bl._load("rainfall (.rain) file", bl.read_rain, path("rainfall")) \
             if "rainfall" in par else None
-        # losses (losses.py, Boann 11.1.0 / 11.2.0; FV1 only, as rain is)
+        # losses (losses.py, Boann 11.2.0 / 11.3.0; FV1 only, as rain is)
         lo = self.losses = losses.from_par(par, wd, z.shape, self.valid)
         if lo is not None:
             if lo.melt is not None:
@@ -136,6 +137,15 @@ class Deck:
                 raise EngineError(str(e))
             except OSError as e:
                 raise EngineError("cannot read the bridge file: {}".format(e))
+        # breaklines (breakline.py): FV1 runs them; the other FV-family engines refuse them
+        self.crest = {}
+        if has("breaklinefile"):
+            try:
+                self.crest = brk.load(path("breaklinefile"), grid, self.z, par, wd)
+            except brk.BreaklineError as e:
+                raise EngineError(str(e))
+            except OSError as e:
+                raise EngineError("cannot read the breakline file: {}".format(e))
         # culverts (culvert.py): FV1 runs them; the other FV-family engines refuse them
         self.culverts, self.culvert_settings = [], None
         if has("culvertfile"):
@@ -250,6 +260,14 @@ def refuse_culverts(deck, engine):
         raise EngineError(
             "the .par file has a culvertfile, which Boann's {} engine does not run yet. Use the "
             "ACC, NIT or FV1 engine for culverts.".format(engine))
+
+
+def refuse_breaklines(deck, engine):
+    """Only ACC and FV1 run breaklines so far: stop rather than run the deck without its crests."""
+    if getattr(deck, "crest", None):
+        raise EngineError(
+            "the .par file has a breaklinefile, which Boann's {} engine does not run yet. Use the "
+            "ACC or FV1 engine for breaklines.".format(engine))
 
 
 def refuse_bridges(deck, engine):

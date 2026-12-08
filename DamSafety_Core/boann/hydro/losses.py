@@ -1,4 +1,4 @@
-"""Losses for Boann (11.1.0 rainfall losses; 11.2.0 run-on infiltration, frozen ground, snowmelt
+"""Losses for Boann (11.2.0 rainfall losses; 11.3.0 run-on infiltration, frozen ground, snowmelt
 input and soil recovery): the SCS curve number and Green-Ampt methods per cell.
 
 Off unless the deck asks for it (`losses`, `frozen` or a snowmelt word), so a deck without those
@@ -459,7 +459,7 @@ class Losses:
 
     def plan(self, t0, t1, ts=None, rate=None):
         """Each cell's factor for [t0, t1]. (ts, rate) is the rain when grid_series was not used
-        (11.1.0 callers)."""
+        (11.2.0 callers)."""
         if ts is not None and self.rain is None:
             self.rain = (np.asarray(ts, np.float64), np.asarray(rate, np.float64))
         self.t0, self.t1 = float(t0), float(t1)
@@ -481,7 +481,7 @@ class Losses:
         inp = r + mc                                        # water reaching each cell's ground
         self.w = np.where(v, inp / G, 1.0)
         self.wm = np.where(v, mc / G, 0.0)
-        # (the 11.1.0 expressions where there is no snow, so its results do not move)
+        # (the 11.2.0 expressions where there is no snow, so its results do not move)
         if self.method == "scs" and not self.frozen_now(t0):
             want = scs_q(self.P + inp, self.Ia, self.S) - self.E
             f = np.clip(want, 0.0, inp) / G
@@ -627,7 +627,7 @@ class Losses:
     def has_swe(self):
         return self.melt is not None and np.isfinite(self.swe[self.valid]).all()
 
-    # -- 11.1.0 names --------------------------------------------------------------------------
+    # -- 11.2.0 names --------------------------------------------------------------------------
     def q_of(self, P):
         return scs_q(P, self.Ia, self.S)
 
@@ -637,14 +637,14 @@ class Losses:
 
 
 def ScsLosses(cn, valid, lam, lossint):
-    """The 11.1.0 constructor: SCS curve number on the rain."""
+    """The 11.2.0 constructor: SCS curve number on the rain."""
     lo = Losses(valid, lossint, "scs")
     lo.set_scs(cn, lam)
     return lo
 
 
 def GreenAmptLosses(ks, psi, dtheta, valid, lossint, f0=0.0):
-    """The 11.1.0 constructor: Green-Ampt on the rain."""
+    """The 11.2.0 constructor: Green-Ampt on the rain."""
     lo = Losses(valid, lossint, "greenampt")
     lo.set_greenampt(ks, psi, dtheta, f0)
     return lo

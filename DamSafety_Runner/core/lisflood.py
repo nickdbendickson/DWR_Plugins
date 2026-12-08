@@ -955,7 +955,7 @@ class LisfloodSettings:
         # engine (Boann 10.6.0 'culvertfile'); written to <name>.culvert for that engine only.
         # The DEM then keeps these culverts uncut (structures.MODEL_BOANN_LINKS).
         self.culverts = list(culverts or [])
-        # 3.142.0: a storm on the model grid with Boann's losses (core/storm_grid.py), or None
+        # 3.143.0: a storm on the model grid with Boann's losses (core/storm_grid.py), or None
         self.storm = storm
         # v3.11.0: domain edges written as closed walls ("N", "S", "E", "W") instead of free
         # outflow. The near-dam FV1 run closes the edges that face the reservoir: with FV1 a
@@ -1294,7 +1294,7 @@ def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflo
                                  dem_real.x0, dem_real.yll)
         lines.append("culvertfile {}.culvert".format(name))
     storm = getattr(st, "storm", None)
-    if storm:                                          # 3.142.0: rain on the grid + losses
+    if storm:                                          # 3.143.0: rain on the grid + losses
         from .storm_grid import write as write_storm
         lines += write_storm(workdir, name, storm, getattr(st, "exe", None))
     par = os.path.join(workdir, name + ".par")

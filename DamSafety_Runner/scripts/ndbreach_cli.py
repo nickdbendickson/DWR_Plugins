@@ -261,7 +261,7 @@ MODEL_KEYS = {
     # 3.136.0: the "Final run (EAP)" preset (workflow.apply_final_run): Boann FV1 on 4 m cells,
     # or the model cell when finer; overrides lisflood_exe. Off by default.
     "final_run": ("final_run", ("bool",)),
-    # 3.142.0: a storm on the model grid (core/storm_grid.py; Boann engines only): a CSV of
+    # 3.143.0: a storm on the model grid (core/storm_grid.py; Boann engines only): a CSV of
     # hour, mm/h or a .rain file, and Boann's losses as a table (method, cn, texture, saturation,
     # runon, recovery_hours, frozen, frozen_cap_mm, frozen_until_hr, snowmelt, swe_mm, words)
     "storm_rain": ("storm_rain", ("path",)),

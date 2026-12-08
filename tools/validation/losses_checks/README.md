@@ -1,4 +1,4 @@
-# Losses checks (Boann 11.1.0 / 11.2.0)
+# Losses checks (Boann 11.2.0 / 11.3.0)
 
 `check_losses.py` runs the CPU builds of ACC, FV1 and NIT (r 2) against worked textbook numbers
 and against an independent 1-D kinematic-wave code written in the script, and writes
@@ -8,7 +8,7 @@ and against an independent 1-D kinematic-wave code written in the script, and wr
 python3 tools/validation/losses_checks/check_losses.py --out /tmp/losses_check
 ```
 
-## Result (2026-12-07, Boann 11.2.0)
+## Result (2026-12-07, Boann 11.3.0)
 
 | Check | Reference | ACC | FV1 | NIT r2 |
 |---|---|---|---|---|
