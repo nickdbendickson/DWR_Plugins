@@ -103,7 +103,7 @@ separate polygons; every ring is simple) in the case's own coordinates, named in
 member. The NetCDF names its CRS with WKT, built in for WGS 84 / NAD83 geographic and their UTM
 zones, or taken from the `crs` key's WKT or .prj.
 
-## Units and the coordinate system (Boann 12.5.0, more .prj texts 13.4.1)
+## Units and the coordinate system (Boann 12.5.0, more .prj texts 13.5.1)
 
 Boann computes in SI and reads every number of a case as SI: the DEM's cell size and heights in
 metres, depths in metres, flows in m3/s (a `.bdy` series in m2/s, per metre of width), Manning's
@@ -112,7 +112,7 @@ their unit (`m`, `m/s`, `m2/s`, `h`).
 
 `boann run` therefore stops before the solver starts when the case's coordinate system is in
 feet (a State Plane system in feet, for example EPSG:2265) or in degrees (EPSG:4326, EPSG:4269):
-such a grid would run and give a wrong flood, a 10 ft cell read as 10 m. Since Boann 13.4.1 it
+such a grid would run and give a wrong flood, a 10 ft cell read as 10 m. Since Boann 13.5.1 it
 also stops when the `.prj` gives the heights in feet (a vertical system in feet, or an ArcInfo
 `.prj`'s `Zunits`), on a geographic system wrapped in a compound or bound system, on a bound
 system (`BOUNDCRS`) in feet, on Mercator and Plate Carree projections (Web Mercator, EPSG:3857:
@@ -207,8 +207,12 @@ routes the pool through the breach before the solver starts and writes `<deck>.r
 the `inject` line, sharing the outflow equally. Every solver that takes point inflows runs it
 (acc, fv, fv2, dg2, nit, fvq, accq). The routing is level pool (no wave inside the reservoir),
 which USACE guidance finds close to dynamic routing by the time the wave is downstream for most
-small reservoirs; the downstream water level only acts through the optional `tailwater` rating
-(the grid's own level does not feed back).
+small reservoirs. The downstream water level drowns the breach through an optional `tailwater`
+rating, or with `"tailwater": "grid"` through the grid's own level at `tailwater_point` (Boann 13.5.0) (default
+the middle of the inject line): the run is then repeated, each pass routing the pool against the
+level the last pass computed (half old, half new, so the passes settle), up to `passes`
+(default 4) runs or until the peak outflow moves less than `tol` (default 0.01 = 1 %). The run
+stats list the peak of each pass.
 
 ```json
 {"version": 1,
@@ -228,7 +232,7 @@ small reservoirs; the downstream water level only acts through the optional `tai
 | `start_level`, `crest` | Pool level at t = 0 and the top of the dam, m. |
 | `inflow` / `inflow_cms` | Inflow to the pool `[[t_h, m3/s], ...]` (or CSV), or a constant. |
 | `spillway` | Optional rating `[[level, m3/s], ...]`; its flow is put on the grid with the breach flow. |
-| `tailwater` | Optional downstream rating `[[m3/s, level], ...]` that drowns the breach (Villemonte). |
+| `tailwater` | Optional downstream rating `[[m3/s, level], ...]` that drowns the breach (Villemonte), or `"grid"` for the grid's own level (repeated passes; `tailwater_point`, `passes`, `tol`). |
 | `breach.mode` | `overtopping`, `piping` or `erosion`. |
 | `breach.bottom`, `width`, `hours`, `side_slope` | Final invert, final bottom width, formation time and side slope (H:V). `froehlich2008` (the default for width and hours) fills them from Froehlich (2008). |
 | `breach.start_h` / `trigger_level` | Start at a time, or when the pool first reaches a level (default: the crest; piping starts at t = 0). |

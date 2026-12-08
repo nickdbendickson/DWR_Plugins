@@ -1,4 +1,4 @@
-"""Boann 12.5.0 (2026-12-07 CRS and units review), more .prj texts 13.4.1: a case in feet or
+"""Boann 12.5.0 (2026-12-07 CRS and units review), more .prj texts 13.5.1: a case in feet or
 degrees stops before the run.
 
 Boann reads a case's cell size and heights as metres. A grid whose coordinate system is in feet
