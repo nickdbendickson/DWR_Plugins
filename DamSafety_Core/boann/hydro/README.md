@@ -195,7 +195,7 @@ the `inject` line, sharing the outflow equally. Every solver that takes point in
 (acc, fv, fv2, dg2, nit, fvq, accq). The routing is level pool (no wave inside the reservoir),
 which USACE guidance finds close to dynamic routing by the time the wave is downstream for most
 small reservoirs. The downstream water level drowns the breach through an optional `tailwater`
-rating, or with `"tailwater": "grid"` through the grid's own level at `tailwater_point` (default
+rating, or with `"tailwater": "grid"` through the grid's own level at `tailwater_point` (Boann 13.5.0) (default
 the middle of the inject line): the run is then repeated, each pass routing the pool against the
 level the last pass computed (half old, half new, so the passes settle), up to `passes`
 (default 4) runs or until the peak outflow moves less than `tol` (default 0.01 = 1 %). The run
