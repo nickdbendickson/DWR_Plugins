@@ -212,10 +212,20 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
   any number of cores. On a GPU the totals use fixed-point atomics.
 - **Step** (spec order): dt from the last state, alpha dx / max(sqrt(g h) + |u|), cut to land
   on the next knot, snapshot, bed update or sim_time; every series at mid-step; every face from the
-  old state ([A12] weighting, semi-implicit Manning friction, no flow up the surface gradient,
+  old state ([A12] weighting, Manning friction on the new discharge, no flow up the surface gradient,
   FREE / HFIX / HVAR edges); the positivity limiter with the step's point inflow and rain counted
   as the cell's water; continuity; point inflows in deck order; rain; the clamp at 0 (reported);
   point levels; maxima and arrival.
+- **Friction on the new discharge (Boann 13.0.0; ACC and NIT).** The face update
+  `q (1 + c |q|) = q_old - g h dt S`, `c = g dt n^2 h^(-7/3)` (NIT: `g dt n^2 h / K^2`), is solved
+  exactly, `q = 2 num / (1 + sqrt(1 + 4 c |num|))`; with 2-D friction a second pass takes the
+  transverse mean `q_p` in, `q = num / (1 + c sqrt(q1^2 + q_p^2))`. Before 13.0.0 the denominator
+  took the OLD `|q|`. On a thin sheet friction dominates (`c |q| >> 1`), so that form maps
+  `q_new = Q^2 / q_old` (Q the steady Manning flow): a two-step cycle that never decays. Rain on a
+  1 % plane (200 m, 10 m cells, 36 mm/h) drained in pulses up to 8-11 times the steady flow; it now
+  matches an exact 1-D kinematic plane at 2 %, 1 % and 0.2 % (the repository's thin-sheet test).
+  Steady flow is the same in both forms; a dam break barely moves (DWR-2801 30 m 24 h: CSI 0.995
+  at 3 cm, P99 depth 8 mm).
 - **Deck keywords** as the Runner writes them. A deck without `theta` runs theta 1 (the Runner
   writes the line only for theta < 1); cfl defaults to 0.7 and is capped there. `advection` and
   `sourcecfl` are not part of this engine (noted in the log).
@@ -611,7 +621,17 @@ DEM cells.
 - **Faces.** Each of a face's r sub-edges has a sill, the higher of the two pixels across it. The
   face level is the higher cell level, lowered on a slope by half the upstream cell's mean-bed fall
   (`facerule slope`, default; `facerule subedge` = no drop). Conveyance is the sum over the
-  sub-edges, `K = sum d^(5/3) w / dx`, with the semi-implicit Manning friction.
+  sub-edges, `K = sum d^(5/3) w / dx`, with Manning friction on the new discharge (below).
+- **Clamp after the rain (Boann 13.0.0).** The positivity limiter counts the step's point inflow
+  and rain as the cell's water, so the clamp at 0 comes after they are added (continuity, point
+  inflows, rain, clamp). Before 13.0.0 NIT clamped before the rain and then added it, so a cell
+  that drained its own rain got it twice: on a 2 % rain plane with `facerule subedge`, 90 m3 of
+  clipped water on 216 m3 of rain and 142 % of the rain leaving.
+- **Thin sheets and `facerule slope`.** The slope rule lowers the face level by half the
+  mean-bed fall, but the sills sit at the higher pixel across the face, so on a smooth slope the
+  face loses about `dx_f S / 2` of depth: a sheet thinner than that does not move (rain on a 1 %
+  plane at r 1: 5 % of the rain leaves; r 4: 48 %; `subedge` at r 1 matches the kinematic plane,
+  at r 4 drains too fast). Not changed in 13.0.0; for rain-on-grid use ACC or FV1.
 - **Hidden barriers** (on; `nitcrests 0` turns it off): a road or levee crest a sub-cell path
   climbs over between two coarse cells is raised into the face sills when it stands 0.15 m or more
   above the lowest path (`nitcrestheight`).
@@ -622,9 +642,31 @@ DEM cells.
   upstream face's old discharge into each inner face's update, theta = 1 - (dt/dx) min(|q|/h,
   sqrt(g h)) held at or above T (Segais uses 0.7); `nitslopegate LO HI` weights the slope rule's
   drop by the two cells' mean-bed slope, 0 at or below LO and 1 at or above HI (Segais uses
-  0.002 0.005), so gentle faces fall back toward `subedge`. Off is bit-identical to 10.3.0. In
-  Segais the pair improved 8 of 9 Soukup / Absaraka CSI cells against FV1; whether Boann turns
-  them on by default waits on the Lake Delhi gate.
+  0.002 0.005), so gentle faces fall back toward `subedge`. Off is bit-identical to 10.3.0. They
+  stay off (2026-12-08 check against FV1): the gate alone is neutral at Lake Delhi (+0.56 vs
+  +0.57 ft) and on the Soukup ravine, but worse on the Absaraka valley at every cell size (CSI
+  30 m 0.747 -> 0.738, 60 m 0.684 -> 0.664, 90 m 0.683 -> 0.642, front earlier); theta 0.7 helps
+  against FV1 (Soukup 16 m 0.543 -> 0.569, Absaraka 30 m 0.747 -> 0.773) but misses the surveyed
+  Lake Delhi marks by much more (+1.46 ft vs +0.57 ft), and the marks are field data. A 0.05 m crest cutoff instead of
+  0.15 m raises CSI against FV1 a little (Soukup 16 m +0.004, Absaraka 30 / 60 / 90 m +0.005 /
+  +0.028 / +0.004) but moves the Lake Delhi marks 0.02 ft the wrong way, so the default stays.
+- **Known bias: thin sheet flow on sloping ground.** A coarse cell holds one flat level, so water
+  that FV1 spreads as a 3-15 cm sheet across sloping fields fills the cell's lowest sub-cells
+  (ditches, furrows) and runs down them. The flood edge is narrower and the front early: Soukup
+  ravine, 16 m cells on 4 m DEM, against FV1 4 m: 85 % of the wet area, CSI 0.54, about 10 min
+  early; most missed pixels are under 0.15 m deep in FV1, and FV1's peak surface varies by a median
+  0.11 m inside one 16 m cell. Smaller cells are the lever (8 m >> 16 m); a finer DEM under the
+  same cells is not (12-07 1 m test), and interpolating the coarse peak level between cell centres
+  gains only 0.02-0.03 CSI. On the flat Absaraka valley the bias goes the other way (30 m wets
+  1.17x FV1 10 m's area, 23 min early).
+- **Conveyance ladders** (off; Boann 13.1.0, after Segais's conveyance tables): `nitconvtable L`
+  (bare `nitconvtable` = 32) gives every face an L-level depth ladder built once at the start
+  (after the crests): node k at `z0 + span (k / (L - 1))^2` from the face's lowest sill, span = its
+  sill spread + `nitconvpad` (default 10 m), storing `sum d` and `(sum d^(5/3))^(3/5)`. A face is
+  then one square root and two interpolations instead of r powers. Soukup ravine, 16 m cells on
+  the 1 m DEM (r = 16): 1.74x faster at L = 32, CSI 0.9993 against the sums, largest depth
+  difference 3 cm; at r = 4 it is slower (each face reads 2L + 2 more words), so use it at r >= 8.
+  Above the top node the last segment extrapolates (exact for `sum d` once every sub-edge is wet).
 - **Time step** `alpha dx / max(sqrt(g h) + |u|)`, alpha = min(cfl, 0.7), also held by each wet
   face's storage; the step's inflow counts as available water, so a breach cell's depth does not
   depend on cfl. Not for in-terrain breaches (`breachfile` is refused).
@@ -634,7 +676,7 @@ DEM cells.
 
 | File | What it is |
 |---|---|
-| `nit_tables.py` | Volume tables, face sills and crests from the fine DEM. |
+| `nit_tables.py` | Volume tables, face sills and crests from the fine DEM; the opt-in conveyance ladders (13.1.0). |
 | `nit_ref.py` | The float64 reference step (the kernels equal it to 1e-10 m). |
 | `kernels_nit.metal`, `cpu_kernels_nit.cpp`, `cpu_kernels_nit_f32.cpp` | The kernels. |
 | `nit_backend.py` | Params, buffer layout, dispatch plan; Metal float32, CPU float64. |
