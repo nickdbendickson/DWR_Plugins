@@ -108,29 +108,227 @@ def epsg_not_metre(code):
 
 _UNIT_RE = re.compile(r'\b(LENGTHUNIT|UNIT)\s*\[\s*"([^"]*)"\s*,\s*([-+0-9.eE]+)', re.I)
 _ANGLE_WORDS = ("degree", "radian", "grad", "gon", "arc")
+_PROJECTED_RE = re.compile(r"\bPROJ(?:CS|CRS|ECTEDCRS)\s*\[", re.I)
+# searched, not anchored: COMPD_CS / COMPOUNDCRS / BOUNDCRS wrap the geographic system
+_GEOGRAPHIC_RE = re.compile(r"\b(?:GEOGCS|GEOGCRS|GEODCRS|GEOGRAPHICCRS|GEODETICCRS)\s*\[", re.I)
+_VERTICAL_RE = re.compile(r"\bVERT(?:_CS|CS|CRS|ICALCRS)\s*\[", re.I)
+_LOCAL_RE = re.compile(r"\b(?:LOCAL_CS|ENGCRS|ENGINEERINGCRS)\s*\[", re.I)
+_METHOD_RE = re.compile(r'\b(?:PROJECTION|METHOD)\s*\[\s*"([^"]*)"', re.I)
+# a vertical system GDAL reaches through the ellipsoid (a geoid model, a bound or an ellipsoidal
+# VERTCS): a target cannot simply keep its datum
+_BOUND_TAIL_RE = re.compile(r"\b(?:TARGETCRS|ABRIDGEDTRANSFORMATION)\s*\[", re.I)
+_ELLIPSOIDAL_RE = re.compile(r"\b(?:SPHEROID|ELLIPSOID|EXTENSION)\s*\[|geoidgrids", re.I)
+_DATUMS = (("NAVD88", ("navd88", "navd1988", "northamericanverticaldatum1988")),
+           ("NGVD29", ("ngvd29", "ngvd1929", "nationalgeodeticverticaldatum1929")))
+# Mercator and Plate Carree: a grid metre is a ground metre only along the standard parallel
+# (Web Mercator, EPSG:3857, at 47-49 N: about 0.67 m). Every EPSG and ESRI code for the Earth
+# that PROJ 9.4's database gives a Mercator or Equidistant Cylindrical method (deprecated ones
+# too; not transverse or oblique Mercator), and the ESRI codes defined by WKT alone (Web
+# Mercator, Plate Carree): 24 EPSG and 24 ESRI. ARC System zones 9 and 18 are polar, so not here;
+# nor are ESRI:103881 and 103885, for the Moon and Mars.
+_NOT_GROUND_CODES = dict(
+    [(c, "Mercator") for c in (3857, 3785, 900913, 102100, 102113, 3395, 3832, 3349, 3994, 3752,
+                               3388, 5641, 3000, 3001, 3002, 5329, 5330, 5331, 2934, 21100, 25700,
+                               54004, 53004)]
+    + [(c, "Plate Carree") for c in (4087, 4088, 3786, 32662, 32663, 54001, 54002, 53001, 53002)
+       + tuple(c for c in range(102421, 102438) if c != 102429)])
+# the old ArcInfo .prj written beside ASCII grids: keyword lines, no WKT. A number for Units or
+# Zunits is units per metre (3.2808 is the foot), as GDAL reads it.
+_ARC_PROJECTION_RE = re.compile(r"^\s*Projection\s+(\S+)", re.I | re.M)
+_ARC_UNITS_RE = re.compile(r"^\s*Units\s+(\S+)", re.I | re.M)
+_ARC_ZUNITS_RE = re.compile(r"^\s*Zunits\s+(\S+)", re.I | re.M)
+_ARC_WORDS = {"feet": 0.3048, "foot": 0.3048, "ft": 0.3048, "meters": 1.0, "meter": 1.0,
+              "metres": 1.0, "metre": 1.0, "m": 1.0}
+_ARC_ANGLES = ("dd", "dms", "ds", "radians", "seconds", "degrees")
+
+
+def _object(wkt, start):
+    """The WKT object that starts at `start`, up to its own closing bracket (quoted text skipped)."""
+    depth, quoted = 0, False
+    for i in range(start, len(wkt)):
+        ch = wkt[i]
+        if ch == '"':
+            quoted = not quoted
+        elif not quoted and ch in "[(":
+            depth += 1
+        elif not quoted and ch in "])":
+            depth -= 1
+            if depth == 0:
+                return wkt[start:i + 1]
+    return wkt[start:]
+
+
+def _length_units(text):
+    out = []
+    for kind, name, factor in _UNIT_RE.findall(text):
+        if any(a in name.lower() for a in _ANGLE_WORDS):
+            continue
+        try:
+            out.append((name, float(factor)))
+        except ValueError:
+            pass
+    return out
+
+
+def wkt_geographic(wkt):
+    """True when the WKT's horizontal system is geographic: no projected system in it, and a
+    geographic one that comes before any vertical one (a compound or bound system wraps it)."""
+    w = wkt or ""
+    if _PROJECTED_RE.search(w):
+        return False
+    g, v = _GEOGRAPHIC_RE.search(w), _VERTICAL_RE.search(w)
+    return bool(g) and (v is None or g.start() < v.start())
 
 
 def wkt_linear_unit(wkt):
     """(name, metres per unit) of a projected WKT's horizontal axes, or None when the text is
     not a projected system or names no unit. WKT 1 (PROJCS ... UNIT) and WKT 2 (PROJCRS ...
-    LENGTHUNIT); the vertical part of a compound system is not read."""
+    LENGTHUNIT); only the projected object itself is read, not a vertical part or a bound
+    system's target."""
     w = wkt or ""
-    m = re.search(r"\bPROJ(?:CS|CRS|ECTEDCRS)\s*\[", w, re.I)
+    m = _PROJECTED_RE.search(w)
     if not m:
         return None
-    part = w[m.start():]
-    v = re.search(r"\bVERT(?:_CS|CS|CRS|ICALCRS)\s*\[", part, re.I)
-    if v:
-        part = part[:v.start()]
-    found = None
-    for kind, name, factor in _UNIT_RE.findall(part):
-        if any(a in name.lower() for a in _ANGLE_WORDS):
-            continue
-        try:
-            found = (name, float(factor))
-        except ValueError:
-            pass
+    units = _length_units(_object(w, m.start()))
+    return units[-1] if units else None
+
+
+_EPSG_ID_RE = re.compile(r'\b(?:AUTHORITY\["EPSG",\s*"?|ID\["EPSG",\s*)(\d{4,6})', re.I)
+
+
+_COMPOUND_RE = re.compile(r"\s*(?:COMPOUNDCRS|COMPD_CS)\s*\[", re.I)
+
+
+def _own_epsg(obj):
+    """The EPSG AUTHORITY / ID that is the WKT object `obj`'s own (at its top level), or None."""
+    depth, quoted, found = 0, False, None
+    for i, ch in enumerate(obj):
+        if ch == '"':
+            quoted = not quoted
+        elif not quoted and ch in "[(":
+            depth += 1
+        elif not quoted and ch in "])":
+            depth -= 1
+        elif not quoted and depth == 1 and ch in "AIai":
+            hit = _EPSG_ID_RE.match(obj, i)
+            if hit:
+                found = int(hit.group(1))
     return found
+
+
+def wkt_epsg(wkt):
+    """The EPSG code of the WKT's horizontal system: the projected (else geographic) object's
+    own AUTHORITY / ID, or None. Not the last authority in the text, which can be a unit's
+    (9003), a height system's (5703, 6360) or a bound system's parameter (8611). A compound
+    system whose horizontal part carries no code but which has its own (WKT2 gives the parts
+    none: EPSG:8813, NAD83 / Missouri East + NAVD88 height) gives the compound's code."""
+    w = wkt or ""
+    m = _PROJECTED_RE.search(w)
+    if m is None and wkt_geographic(w):
+        m = _GEOGRAPHIC_RE.search(w)
+    found = _own_epsg(_object(w, m.start()) if m else w)
+    if found is None and m is not None and _COMPOUND_RE.match(w):
+        found = _own_epsg(w)                    # the compound's own, at the text's top level
+    return found
+
+
+def wkt_vertical_unit(wkt):
+    """(name, metres per unit) of the heights of a WKT's vertical system, or None."""
+    w = wkt or ""
+    v = _VERTICAL_RE.search(w)
+    if not v:
+        return None
+    units = _length_units(_object(w, v.start()))
+    return units[0] if units else None
+
+
+def wkt_local_unit(wkt):
+    """(name, metres per unit) of a local (site) or engineering system that is the WKT's own
+    horizontal system, or None."""
+    w = wkt or ""
+    if _PROJECTED_RE.search(w) or wkt_geographic(w):
+        return None
+    loc, v = _LOCAL_RE.search(w), _VERTICAL_RE.search(w)
+    if loc is None or (v is not None and v.start() < loc.start()):
+        return None
+    units = _length_units(_object(w, loc.start()))
+    return units[-1] if units else None
+
+
+def wkt_projection_kind(wkt):
+    """'Mercator' or 'Plate Carree' when the WKT's projected system is one (not transverse or
+    oblique Mercator), else ''."""
+    w = wkt or ""
+    m = _PROJECTED_RE.search(w)
+    method = _METHOD_RE.search(_object(w, m.start())) if m else None
+    name = re.sub(r"[^a-z]", "", method.group(1).lower()) if method else ""
+    if "mercator" in name and "transverse" not in name and "oblique" not in name:
+        return "Mercator"
+    if any(k in name for k in ("equirectangular", "equidistantcylindrical", "platecarree")):
+        return "Plate Carree"
+    return ""
+
+
+def vertical_datum(wkt):
+    """'NAVD88' or 'NGVD29' when the WKT's vertical system is plainly on that datum, else ''
+    (none, another datum, or one GDAL reaches through the ellipsoid)."""
+    w = wkt or ""
+    v = _VERTICAL_RE.search(w)
+    if v is None or _BOUND_TAIL_RE.search(w, v.start()):
+        return ""
+    part = _object(w, v.start())
+    if _ELLIPSOIDAL_RE.search(part):
+        return ""
+    flat = re.sub(r"[^a-z0-9]", "", part.lower())
+    for datum, names in _DATUMS:
+        if any(n in flat for n in names):
+            return datum
+    return ""
+
+
+def is_arcinfo(wkt):
+    """True for the old ArcInfo keyword .prj ("Projection ... Units ...")."""
+    w = wkt or ""
+    return "[" not in w and _ARC_PROJECTION_RE.search(w) is not None
+
+
+def _arc_factor(value):
+    v = value.lower()
+    if v in _ARC_WORDS:
+        return _ARC_WORDS[v]
+    try:
+        per_metre = float(v)
+    except ValueError:
+        return None
+    return 1.0 / per_metre if per_metre > 0 else None
+
+
+def arcinfo_problem(text):
+    """'' or a phrase for an ArcInfo .prj's horizontal system (degrees, Mercator, a unit)."""
+    kind = _ARC_PROJECTION_RE.search(text or "")
+    if kind is None:
+        return ""
+    kind = kind.group(1).lower()
+    if kind == "geographic":
+        return "is in degrees of longitude and latitude"
+    if kind == "mercator":
+        return "is a Mercator projection, whose grid metres are ground metres only along its standard parallel"
+    units = _ARC_UNITS_RE.search(text)
+    if units is None:
+        return ""
+    if units.group(1).lower() in _ARC_ANGLES:
+        return "is in degrees of longitude and latitude"
+    f = _arc_factor(units.group(1))
+    if f is None or abs(f - 1.0) <= 1e-4:
+        return ""
+    return "measures in a unit of {:.6g} m (Units {})".format(f, units.group(1))
+
+
+def arcinfo_heights(text):
+    """(Zunits value, metres per unit) of an ArcInfo .prj's heights when not the metre, else None."""
+    z = _ARC_ZUNITS_RE.search(text or "")
+    f = _arc_factor(z.group(1)) if z else None
+    return (z.group(1), f) if f is not None and abs(f - 1.0) > 1e-4 else None
 
 
 def unit_problem(crs):
@@ -138,27 +336,83 @@ def unit_problem(crs):
     says what it is in. `crs` is an outputs.Crs (epsg, wkt, geographic, label())."""
     if not crs:
         return ""
+    if is_arcinfo(crs.wkt):
+        p = arcinfo_problem(crs.wkt)
+        if p:
+            return "the coordinate system (an ArcInfo .prj) {}".format(p)
+        z = arcinfo_heights(crs.wkt)
+        if z:
+            return ("the ArcInfo .prj gives the heights in a unit of {:.6g} m (Zunits {})"
+                    .format(z[1], z[0]))
+        return ""
     if crs.geographic:
         return ("the coordinate system ({}) is in degrees of longitude and latitude"
                 .format(crs.label()))
+    kind = wkt_projection_kind(crs.wkt) if crs.wkt else _NOT_GROUND_CODES.get(crs.epsg, "")
+    if kind == "Mercator":
+        return ("the coordinate system ({}) is a Mercator projection, whose grid metres are "
+                "ground metres only along its standard parallel (for Web Mercator, EPSG:3857, the "
+                "equator: at 47-49 degrees north one of its grid metres is about 0.67 m on the "
+                "ground)".format(crs.label()))
+    if kind:
+        return ("the coordinate system ({}) is an equidistant cylindrical (Plate Carree) "
+                "projection, whose east-west grid metres are ground metres only along its "
+                "standard parallel (with the equator as that parallel, about 0.67 m on the ground "
+                "at 47-49 degrees north)".format(crs.label()))
+    local = wkt_local_unit(crs.wkt) if crs.wkt else None
+    if local is not None and abs(local[1] - 1.0) > 1e-4:
+        return ("the coordinate system ({}) is a local (site) system in {} ({:.10g} m)"
+                .format(crs.label(), local[0] or "a unit that is not the metre", local[1]))
     unit = wkt_linear_unit(crs.wkt) if crs.wkt else None
     if unit is not None:
         name, factor = unit
         if abs(factor - 1.0) > 1e-4:
             return ("the coordinate system ({}) measures in {} ({:.10g} m)"
                     .format(crs.label(), name or "a unit that is not the metre", factor))
-        return ""
-    if epsg_not_metre(crs.epsg):
+    elif epsg_not_metre(crs.epsg):
         return "the coordinate system (EPSG:{}) does not measure in metres (feet, in nearly every such system)".format(crs.epsg)
+    vert = wkt_vertical_unit(crs.wkt) if crs.wkt else None
+    if vert is not None and abs(vert[1] - 1.0) > 1e-4:
+        return ("the vertical part of the {}coordinate system measures heights in {} ({:.10g} m)"
+                .format("local (site) " if local is not None else "", vert[0], vert[1]))
     return ""
 
 
 def stop_message(problem, source=None):
-    """The whole message of the stop, for the command line."""
+    """The whole message of the stop, for the command line. Each route was followed with GDAL
+    3.8 / PROJ 9.4, with and without an NGVD29-to-NAVD88 grid or a geoid model installed."""
     where = " (from {})".format(source) if source else ""
-    return ("{}{}. Boann computes in metres: the DEM's cell size and heights, depths, the "
+    head = ("{}{}. Boann computes in metres: the DEM's cell size and heights, depths, the "
             "Manning grid and every length in the case are read as metres, so this grid would "
-            "run and give a wrong flood. Reproject the DEM to a metre system first (a UTM zone, "
-            "for example gdalwarp -t_srs EPSG:26914 -tr 10 10) and convert heights in feet to "
-            "metres. If the grid really is in metres and only the label is wrong, correct the "
-            "crs key or the .prj beside the DEM.".format(problem, where))
+            "run and give a wrong flood. ".format(problem, where))
+    tail = ("If the grid really is in metres and only the label is wrong, correct the crs key or "
+            "the .prj beside the DEM.")
+    multiply = ("multiply heights in feet by 0.3048 (US survey feet: 0.3048006), keeping "
+                "floating point (for example gdal_calc.py --type=Float32)")
+    if "local (site) coordinate system" in problem:     # a local system in metres, heights in feet
+        return head + ("A local (site) system cannot be reprojected: no transformation links it "
+                       "to a map projection. Its grid is in metres, so convert only the heights: "
+                       "{}; then give the grid a .prj whose heights are in metres, or none. "
+                       .format(multiply) + tail)
+    if "local (site) system" in problem:
+        return head + ("A local (site) system cannot be reprojected: no transformation links it "
+                       "to a map projection. Rescale the grid instead: multiply xllcorner, "
+                       "yllcorner and cellsize in its header by the metres per unit, and {}; then "
+                       "give it a .prj with the site system in metres, or none. ".format(multiply)
+                       + tail)
+    if "ArcInfo .prj" in problem:
+        return head + ("GDAL reads an ArcInfo .prj only as dem.prj beside dem.asc, takes only "
+                       "FEET, METERS or a number as its Units (change FT or FOOT to FEET) and "
+                       "never reads Zunits. Reproject the DEM to a metre system with gdalwarp "
+                       "-t_srs EPSG:26914 -ot Float32 -tr 10 10 (no -s_srs), and {}; then set "
+                       "Zunits to METERS or remove the .prj's Zunits line. ".format(multiply) + tail)
+    return head + ("Reproject the DEM to a metre system first, naming its .prj with -s_srs: "
+                   "GDAL's ASCII-grid driver reads only dem.prj in WKT1/ESRI form, and neither "
+                   "reads a .prj saved with a byte-order mark (save it without one). Keep the "
+                   ".prj's vertical datum in the target, in metres, and GDAL 3.4 or later "
+                   "converts heights in feet as it reprojects (do not convert them again): for "
+                   "example gdalwarp -s_srs <the .prj> -t_srs EPSG:26914+5703 -ot Float32 -tr 10 "
+                   "10 for NAVD88, or EPSG:26914+7968 for NGVD29. For any other vertical CRS use "
+                   "-t_srs EPSG:26914 -novshift, and with no vertical CRS -t_srs EPSG:26914; then "
+                   "{}. If only the heights are in feet, multiplying them and giving the grid a "
+                   ".prj with a metre vertical CRS is enough. ".format(multiply) + tail)
