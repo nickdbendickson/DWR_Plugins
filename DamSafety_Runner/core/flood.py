@@ -442,7 +442,7 @@ def route_flood(dam, method, overrides, fi, max_hours=240.0, dt_hydro_s=30.0, br
         tw, qw, qb, sw, vw = _run()
         wc = getattr(ov, "weir_c", None)
         if br.is_td39(wc):
-            # 3.147.0 TD-39: 2.6 first; a breach peak before the breach is (nearly) formed
+            # 3.148.0 TD-39: 2.6 first; a breach peak before the breach is (nearly) formed
             # came while it was still cutting down -> 3.2
             t_pk = tw[int(np.argmax(qb))] - t_b
             if t_pk < br.TD39_PEAK_FRAC * tf:

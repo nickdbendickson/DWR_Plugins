@@ -134,10 +134,10 @@ def stoprule_defaults_are_nd_dam_hazards_termination_defaults():
         "user_subgrid_r",
         # 3.79.0: the sub-grid local-inertial flux weighting stays out of the key while it is off
         "user_subgrid_upwind",
-        # 3.147.0: the near-dam roughness stays out of the key while it is off
+        # 3.148.0: the near-dam roughness stays out of the key while it is off
         "near_dam_n_factor", "near_dam_n_full_ft", "near_dam_n_end_ft") and not k.startswith("class_stop")
         and k not in workflow._REFINE_KEYS}          # refine_lines (ANUGA, 3.0) stays
-    # 3.147.0: the breach weir and VTG cohesive overrides stay out while unset
+    # 3.148.0: the breach weir and VTG cohesive overrides stay out while unset
     old["overrides"] = {k: v for k, v in old["overrides"].items()
                         if k not in ("weir_c", "vtg_cohesive")}
     assert workflow.key_settings(st) == old

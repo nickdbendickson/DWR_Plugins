@@ -63,7 +63,7 @@ TR60_METHODS = (METHOD_TR60, METHOD_TR60_CURVE)
 # Q = 3.1 b h^1.5 + 2.45 z h^2.5 in US units; the SI equivalents are below.
 WEIR_C_BOTTOM_SI = 3.1 * FT ** 0.5          # ~1.711
 WEIR_C_SIDE_SI = 2.45 * FT ** 0.5           # ~1.353
-# 3.147.0 (HEC TD-39, 2014, Table 2 and its breach-process text): the breach weir coefficient
+# 3.148.0 (HEC TD-39, 2014, Table 2 and its breach-process text): the breach weir coefficient
 # for an earthen dam is 2.6 (broad-crested, long crest) when the peak comes in the widening
 # phase - medium to large storage that cuts the breach down to the stream bed - and 3.2
 # (sharp-crested) when the peak comes while the breach is still cutting down (little water
@@ -77,7 +77,7 @@ WEIR_C_BROAD, WEIR_C_SHARP = 2.6, 3.2
 WEIR_C_TD39 = "td39"
 TD39_PEAK_FRAC = 0.9
 WEIR_C_MIN, WEIR_C_MAX = 2.0, 3.5
-# 3.147.0 (TD-39 "Recommended Approach"): the breach outflow when the breach is fully formed.
+# 3.148.0 (TD-39 "Recommended Approach"): the breach outflow when the breach is fully formed.
 # With the breach growing steadily to its full size the peak normally comes at that moment, so
 # "still at the peak" (>= HIGH of it) is flagged only when the breach has also let out less
 # than RELEASED_LOW of the flood volume by then (it reached full size before it could drain
@@ -192,9 +192,9 @@ class BreachOverrides:
     pipe_collapse_frac: float = 0.15       # pipe diameter at roof collapse / breach height
     pipe_cd: float = 0.6
     vtg_erodible: bool = True              # Von Thun & Gillette formation time
-    # 3.147.0 (TD-39): Von Thun & Gillette side slopes are 1H:1V, or 0.5H:1V for cohesive soils
+    # 3.148.0 (TD-39): Von Thun & Gillette side slopes are 1H:1V, or 0.5H:1V for cohesive soils
     vtg_cohesive: bool = False
-    # 3.147.0: breach weir coefficient (US units): None = Fread's 3.1 (bottom) / 2.45 (sides),
+    # 3.148.0: breach weir coefficient (US units): None = Fread's 3.1 (bottom) / 2.45 (sides),
     # "td39" = 2.6 or 3.2 by breach phase at the peak (TD-39), or a number (sides scaled)
     weir_c: object = None
     xz_dam_type: str = "homogeneous"       # Xu & Zhang (2009): homogeneous, core_wall, concrete_faced
@@ -431,13 +431,13 @@ def froehlich_1995_peak(vw_m3, hw_m):
     return 0.607 * vw_m3 ** 0.295 * hw_m ** 1.24
 
 
-MLM_SIDE_SLOPE = 0.5      # 3.147.0: MacDonald & Langridge-Monopolis' trapezoid (HEC TD-39)
+MLM_SIDE_SLOPE = 0.5      # 3.148.0: MacDonald & Langridge-Monopolis' trapezoid (HEC TD-39)
 
 
 def mlm_1984(vw_m3, hw_m, embankment_area_m2, hb_m=None, crest_m=None, z3=None):
     """MacDonald & Langridge-Monopolis (1984), earthfill: eroded volume
     Ver = 0.0261 (Vw hw)^0.769 (m3), formation time tf = 0.0179·Ver^0.364 (hr).
-    3.147.0 (HEC TD-39, 2014): the breach is a trapezoid with 0.5H:1V sides; its bottom width
+    3.148.0 (HEC TD-39, 2014): the breach is a trapezoid with 0.5H:1V sides; its bottom width
     is the one that erodes Ver out of the embankment (State of Washington 1992):
     Wb = (Ver - hb^2 (C Zb + hb Zb Z3 / 3)) / (hb (C + hb Z3 / 2)), C the crest width, Z3 the
     upstream plus downstream face slopes; average width Wb + Zb hb. Without hb / C / Z3 the
@@ -457,7 +457,7 @@ def mlm_1984(vw_m3, hw_m, embankment_area_m2, hb_m=None, crest_m=None, z3=None):
 def vtg_1990(vw_m3, hw_m, erodible=True, cohesive=False):
     """Von Thun & Gillette (1990): Bave = 2.5 hw + Cb (m), Cb from the reservoir
     size; tf = 0.015 hw (easily erodible) or 0.02 hw + 0.25 (erosion resistant)
-    in hours; side slopes 1H:1V, or 0.5H:1V for cohesive soils (3.147.0, HEC TD-39; before,
+    in hours; side slopes 1H:1V, or 0.5H:1V for cohesive soils (3.148.0, HEC TD-39; before,
     0.5 always).
     Von Thun, J.L. & Gillette, D.R. (1990) Guidance on breach parameters.
     Internal memorandum, U.S. Bureau of Reclamation, Denver, CO."""
@@ -863,7 +863,7 @@ class BreachOpening:
         self.set_weir_c(weir_c_us)
 
     def set_weir_c(self, weir_c_us=None):
-        """3.147.0: the bottom weir coefficient in US units (None = Fread's 3.1 / 2.45)."""
+        """3.148.0: the bottom weir coefficient in US units (None = Fread's 3.1 / 2.45)."""
         if weir_c_us is None:
             self.weir_c_us, self.cb, self.cs = WEIR_C_FREAD, WEIR_C_BOTTOM_SI, WEIR_C_SIDE_SI
         else:
@@ -1029,7 +1029,7 @@ def routed_hydrograph(dam, method=METHOD_PIPING, overrides=None, dt_s=None, max_
 
 
 def _formation_end_check(ts, qs, tf, p, notes):
-    """3.147.0, HEC TD-39 "Recommended Approach": the breach outflow when the breach reaches
+    """3.148.0, HEC TD-39 "Recommended Approach": the breach outflow when the breach reaches
     its full size. Records formation_end_q_frac (outflow then / peak) and
     formation_end_released_frac (share of the breach volume out by then); a note when the
     breach may be too small or fast, or too big or slow (FORMATION_END_*). Nothing changes."""
