@@ -165,7 +165,9 @@ def resolve_units(par):
 
     A non-metre ``z_units`` / ``xy_units`` declaration is refused (convert the heights or
     reproject the grid to metres first); an undeclared unit warns and is recorded as an
-    unverified metre assumption. A TOML case declares them as [domain] z_units / xy_units
+    unverified metre assumption. The declaration covers every height and coordinate in the
+    deck: breakline.load() also stops on breakline heights or a breakline file that read as
+    feet or miss the grid. A TOML case declares them as [domain] z_units / xy_units
     (tomldeck.py writes them into the .par). Returns the (vertical, horizontal) unit strings
     for the run's stats / manifest, so the basis is never left implicit.
     """
@@ -184,7 +186,8 @@ def resolve_units(par):
                        "same vertical datum in metres, which GDAL 3.4 or later does by "
                        "converting them (in UTM zone 14N: gdalwarp -s_srs <the grid's .prj> "
                        "-t_srs EPSG:26914+5703 -ot Float32 for NAVD88, EPSG:26914+7968 for "
-                       "NGVD29)")
+                       "NGVD29). Convert a breaklinedem and breakline heights (vertex z, "
+                       "crest_z) the same way")
             else:
                 fix = ("Reproject the grid to a metre CRS, for example gdalwarp -s_srs <the "
                        "grid's .prj, or its CRS code if it has none, such as EPSG:2265> -t_srs "
@@ -195,7 +198,7 @@ def resolve_units(par):
                        "For any other vertical CRS add -novshift, or GDAL may shift the "
                        "heights to another datum or to ellipsoidal heights. Multiply heights "
                        "in feet that GDAL did not convert by 0.3048, keeping them as floating "
-                       "point")
+                       "point. Reproject a breakline file and a breaklinedem to the same CRS")
             raise EngineError(
                 "the deck's {0}_units '{1}' is feet: Boann solves in metres and does not "
                 "convert units. {2}, then set {3}. If the grid is already in metres, only "

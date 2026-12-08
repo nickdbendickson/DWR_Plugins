@@ -118,15 +118,35 @@ def test_a_toml_case_declaring_feet_is_refused_by_run():
         assert "feet" in str(e) and "0.3048" in str(e)
 
 
-def test_a_toml_unit_must_be_one_word():
+def test_a_toml_unit_is_a_name():
     d = tempfile.mkdtemp(prefix="boann_toml_bad_")
-    for bad in ('z_units = 3\n', 'z_units = "metres please"\n', 'xy_units = ""\n'):
+    for bad in ('z_units = 3\n', 'xy_units = ""\n', 'z_units = "metres\\nmanning 0"\n'):
         case = _toml_case(d, bad)
         try:
             tomldeck.read_case(case)
             assert False, "expected TomlError for {}".format(bad)
         except tomldeck.TomlError as e:
             assert "unit name" in str(e)
+    # a name of several words reaches resolve_units, which names feet as feet
+    case = _toml_case(d, 'z_units = "US survey feet"\n')
+    par = os.path.join(d, "case.par")
+    tomldeck.write_par(case, par)
+    try:
+        deckio.resolve_units(deckio.read_par(par))
+        assert False, "US survey feet should be refused"
+    except deckio.EngineError as e:
+        assert "'US survey feet' is feet" in str(e) and "0.3048" in str(e), str(e)
+
+
+def test_the_feet_messages_name_the_breakline_inputs():
+    """The declaration covers breakline heights and files too (breakline.load checks them)."""
+    for axis, words in (("z_units", "Convert a breaklinedem and breakline heights"),
+                        ("xy_units", "Reproject a breakline file and a breaklinedem")):
+        try:
+            deckio.resolve_units({axis: "feet"})
+            assert False, "feet should be refused"
+        except deckio.EngineError as e:
+            assert words in str(e), (axis, str(e))
 
 
 if __name__ == "__main__":
@@ -137,7 +157,8 @@ if __name__ == "__main__":
     test_feet_messages_name_the_right_fix_for_each_axis()
     test_a_toml_case_declares_units_into_its_par()
     test_a_toml_case_declaring_feet_is_refused_by_run()
-    test_a_toml_unit_must_be_one_word()
+    test_a_toml_unit_is_a_name()
+    test_the_feet_messages_name_the_breakline_inputs()
     print("ok messages and TOML units")
     from common import Skip
     try:

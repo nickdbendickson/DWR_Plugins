@@ -302,10 +302,11 @@ def read_case(path):
                                     "'_', '-', '.'), not {!r}".format(v))
                 lines.append((WORDS[key], p(v) if k == "dirroot" else v))
             elif key in UNITS:
-                if not isinstance(v, str) or not v.strip() or _breaks_a_line(v) \
-                        or len(v.split()) != 1:
+                # a unit name may be several words ("US survey feet"): the .par line keeps the
+                # rest of the line, and deckio.resolve_units names or refuses it
+                if not isinstance(v, str) or not v.strip() or _breaks_a_line(v):
                     raise TomlError("[{}] {} must be a unit name such as \"metres\"".format(t, k))
-                lines.append((UNITS[key], v.strip()))
+                lines.append((UNITS[key], " ".join(v.split())))
             elif key in FLAGS:
                 if not isinstance(v, bool):
                     raise TomlError("[{}] {} must be true or false".format(t, k))

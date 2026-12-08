@@ -422,6 +422,7 @@ ground, so storage does not change. This is phase Q1 of the quadtree design; it 
 breaklinefile fills.geojson     # LineString / MultiLineString features, or text lines name x1 y1 x2 y2 ...
 breaklinedem lidar1m.asc        # optional: where crests come from when the lines carry no z
 breakline_width 6               # m: the transect across the line searched for the top (default 6)
+breakline_heights metres        # optional: keep heights that are metres but read as feet (Units)
 ```
 
 - **Snapping.** The line becomes a staircase of cell edges from corner to corner (the walk the
@@ -443,6 +444,29 @@ breakline_width 6               # m: the transect across the line searched for t
   flux, no cap). Steady 1 m2/s over a 1 m crest: upstream energy level 1.667 m against the weir's
   1.701 m (1.602 m without the cap; ACC 1.742 m).
 - **Other engines.** FV2, DG2, sub-grid FV and NIT stop with a message on a breakline deck.
+- **Units** (Boann 11.7.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
+  breaklines. Crest heights (vertex z, `crest_z`, the `breaklinedem`) are metres on the DEM's
+  datum, and the coordinates are in the DEM's CRS.
+  - **Stops:**
+    - a crest face reads as feet: as metres it stands more than 100 m above the ground under it,
+      and the same heights in feet would put it between 50 m below and 300 m above that ground.
+      Each line's own faces are tested, whatever their source, so a high fill, one vertex in feet
+      or a `breaklinedem` only partly in feet stops too;
+    - the `breaklinedem` reads as feet over its overlap with the grid, or is more than 350 m from
+      the model DEM over nine tenths of it (another unit, such as centimetres);
+    - no line of the file meets the grid, or the `breaklinedem`'s extent misses it. That happens
+      with another CRS, such as State Plane feet beside a UTM grid.
+  - **Runs:** a line that misses the grid beside one that meets it (a roads file may cover
+    several models); a line on the grid that gives no face (shorter than half a cell, or along
+    the border); a `breaklinedem` clipped to strips along the lines.
+  - **Heights that are metres but read as feet:** a wall meant never to overtop takes a crest far
+    higher (`crest_z 9999`); otherwise add `breakline_heights metres` to the deck (`[solver]
+    breakline_heights = "metres"` in a TOML case), which skips the feet test.
+  - **Warns:** the `breaklinedem` is more than 15 m from the model DEM over nine tenths of their
+    overlap (another vertical datum, or ellipsoidal heights; one clipped to a fill's footprint
+    does not warn, as its toes meet the ground); a line with its own heights gives no face
+    because its crest lies more than 15 m below the ground under it.
+  - **Tests:** tests/test_boann_breakline_units.py.
 - **Tests** (tests/test_boann_breakline.py): watertight diagonal; still water held, lake at rest
   above a crest, levelling over it (ACC, float32 ACC, FV1); a crest below ground is bit for bit no
   file; crest from a fine DEM with a gap; gate G5: a 1 m road fill (4 m top, 1:3 sides) in a
