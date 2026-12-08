@@ -72,7 +72,7 @@ def _z_to_m(flag, wkt):
 
 def _raster_wkt(path):
     # never gdal.UseExceptions() (it switches GDAL for the whole process): gdalsafe raises in
-    # both modes (Boann 13.5.0)
+    # both modes (Boann 13.6.0)
     from . import gdalsafe as GS
     return GS.open_raster(path).GetProjection()
 

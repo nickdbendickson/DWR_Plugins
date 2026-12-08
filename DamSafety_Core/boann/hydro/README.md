@@ -103,7 +103,7 @@ separate polygons; every ring is simple) in the case's own coordinates, named in
 member. The NetCDF names its CRS with WKT, built in for WGS 84 / NAD83 geographic and their UTM
 zones, or taken from the `crs` key's WKT or .prj.
 
-## Units and the coordinate system (Boann 12.5.0, more .prj texts 13.4.1, the deck's declaration 13.5.0)
+## Units and the coordinate system (Boann 12.5.0, more .prj texts 13.5.1, the deck's declaration 13.6.0)
 
 Boann computes in SI and reads every number of a case as SI: the DEM's cell size and heights in
 metres, depths in metres, flows in m3/s (a `.bdy` series in m2/s, per metre of width), Manning's
@@ -112,7 +112,7 @@ their unit (`m`, `m/s`, `m2/s`, `h`).
 
 `boann run` therefore stops before the solver starts when the case's coordinate system is in
 feet (a State Plane system in feet, for example EPSG:2265) or in degrees (EPSG:4326, EPSG:4269):
-such a grid would run and give a wrong flood, a 10 ft cell read as 10 m. Since Boann 13.4.1 it
+such a grid would run and give a wrong flood, a 10 ft cell read as 10 m. Since Boann 13.5.1 it
 also stops when the `.prj` gives the heights in feet (a vertical system in feet, or an ArcInfo
 `.prj`'s `Zunits`), on a geographic system wrapped in a compound or bound system, on a bound
 system (`BOUNDCRS`) in feet, on Mercator and Plate Carree projections (Web Mercator, EPSG:3857:
@@ -129,9 +129,9 @@ reproject an ArcInfo grid (its `.prj` saved without a byte-order mark, which GDA
 multiply heights in feet by 0.3048 (US survey feet 0.3048006), keeping floating point (`-ot Float32`). The unit is read from the WKT (the `crs` key or the `.prj` beside the DEM;
 the EPSG code is the horizontal system's own, else a compound system's own), or, for a bare EPSG
 code, from the EPSG registry's lists of projected codes that are not in metres, of geographic
-codes, of Mercator and Plate Carree codes and (Boann 13.5.0) of compound codes whose horizontal
+codes, of Mercator and Plate Carree codes and (Boann 13.6.0) of compound codes whose horizontal
 part those lists stop, with their heights' unit and vertical datum (`crs_units.py`; such as
-EPSG:8707, ND North ft + NAVD88 ft, and EPSG:5498, NAD83 + NAVD88), and, since 13.5.0, of ESRI's
+EPSG:8707, ND North ft + NAVD88 ft, and EPSG:5498, NAD83 + NAVD88), and, since 13.6.0, of ESRI's
 projected codes not in metres and geographic codes, from 37000 up and the few below it that EPSG
 has no system for (NAD27 Michigan, Hawaii, Puerto Rico and St Croix in feet; a bare `102720`, ND
 North ft as ArcGIS shows it, ran in feet before and failed writing its first GeoTIFF). Below
@@ -144,7 +144,7 @@ The GeoJSON files name it (`urn:ogc:def:crs:ESRI::102003`). A case with no `crs`
 coordinate system" warning; a height in feet under a `.prj` that says nothing of heights is not
 detected either, so check the DEM's vertical unit yourself.
 
-**The deck's declaration (Boann 13.5.0, the DEM unit contract).** `z_units` and `xy_units` in the
+**The deck's declaration (Boann 13.6.0, the DEM unit contract).** `z_units` and `xy_units` in the
 `.par` (`[domain] z_units` / `xy_units` in a TOML case) say what the DEM's heights and coordinates
 are in. `metres` runs. A feet unit (`feet`, `ft`, `US survey feet` and the like) stops `boann run`
 before the solver starts, with how to convert; any other unit stops too. Left unset, the run warns
@@ -248,8 +248,12 @@ routes the pool through the breach before the solver starts and writes `<deck>.r
 the `inject` line, sharing the outflow equally. Every solver that takes point inflows runs it
 (acc, fv, fv2, dg2, nit, fvq, accq). The routing is level pool (no wave inside the reservoir),
 which USACE guidance finds close to dynamic routing by the time the wave is downstream for most
-small reservoirs; the downstream water level only acts through the optional `tailwater` rating
-(the grid's own level does not feed back).
+small reservoirs. The downstream water level drowns the breach through an optional `tailwater`
+rating, or with `"tailwater": "grid"` through the grid's own level at `tailwater_point` (Boann 13.5.0) (default
+the middle of the inject line): the run is then repeated, each pass routing the pool against the
+level the last pass computed (half old, half new, so the passes settle), up to `passes`
+(default 4) runs or until the peak outflow moves less than `tol` (default 0.01 = 1 %). The run
+stats list the peak of each pass.
 
 ```json
 {"version": 1,
@@ -269,7 +273,7 @@ small reservoirs; the downstream water level only acts through the optional `tai
 | `start_level`, `crest` | Pool level at t = 0 and the top of the dam, m. |
 | `inflow` / `inflow_cms` | Inflow to the pool `[[t_h, m3/s], ...]` (or CSV), or a constant. |
 | `spillway` | Optional rating `[[level, m3/s], ...]`; its flow is put on the grid with the breach flow. |
-| `tailwater` | Optional downstream rating `[[m3/s, level], ...]` that drowns the breach (Villemonte). |
+| `tailwater` | Optional downstream rating `[[m3/s, level], ...]` that drowns the breach (Villemonte), or `"grid"` for the grid's own level (repeated passes; `tailwater_point`, `passes`, `tol`). |
 | `breach.mode` | `overtopping`, `piping` or `erosion`. |
 | `breach.bottom`, `width`, `hours`, `side_slope` | Final invert, final bottom width, formation time and side slope (H:V). `froehlich2008` (the default for width and hours) fills them from Froehlich (2008). |
 | `breach.start_h` / `trigger_level` | Start at a time, or when the pool first reaches a level (default: the crest; piping starts at t = 0). |
@@ -289,7 +293,7 @@ are in `reservoir.py`'s notes.
 
 `<resroot>.reservoir.csv` holds the routed pool every step (time, level, volume, inflow, breach
 and spillway flow, tailwater, breach invert and bottom width), written once the run has finished
-(Boann 13.5.0: a case the engine stops, on a breakline in feet for example, leaves an earlier
+(Boann 13.6.0: a case the engine stops, on a breakline in feet for example, leaves an earlier
 run's table as it was; the derived deck is written beside the deck before the engine runs); the run's stats and `run.json`
 carry the peak, its time, the volume released and the parameters used (and where Froehlich's
 filled them in). The flow series on the grid is thinned to stay within 0.2 % of the peak and
@@ -774,7 +778,7 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   flux, no cap). Steady 1 m2/s over a 1 m crest: upstream energy level 1.667 m against the weir's
   1.701 m (1.602 m without the cap; ACC 1.742 m).
 - **Other engines.** FV2, DG2, sub-grid FV and NIT stop with a message on a breakline deck.
-- **Units** (Boann 13.5.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
+- **Units** (Boann 13.6.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
   breaklines. Crest heights (vertex z, `crest_z`, the `breaklinedem`) are metres on the DEM's
   datum, and the coordinates are in the DEM's CRS.
   - **Stops:**

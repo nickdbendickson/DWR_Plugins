@@ -161,7 +161,7 @@ def is_crs_code(value):
 
 
 def parse_crs(value, base_dir="."):
-    """Crs from a case's crs value: 'EPSG:26914', '26914', 'ESRI:102003' (Boann 13.5.0), WKT
+    """Crs from a case's crs value: 'EPSG:26914', '26914', 'ESRI:102003' (Boann 13.6.0), WKT
     text or a path to a WKT file."""
     if value is None or value is True:
         return Crs()
@@ -223,7 +223,7 @@ def _geokeys(crs):
     keys = [(1025, 0, 1, 1)]                                   # raster is pixel-is-area
     ascii_params = ""
     # a GeoKey holds an EPSG code below 32767 (a SHORT); an ESRI code (ESRI:102003) or one above
-    # is user-defined, so a case on one no longer fails writing its first GeoTIFF (Boann 13.5.0)
+    # is user-defined, so a case on one no longer fails writing its first GeoTIFF (Boann 13.6.0)
     if crs and crs.in_geokey:
         if crs.geographic:
             keys += [(1024, 0, 1, 2), (2048, 0, 1, crs.epsg)]
@@ -819,7 +819,7 @@ def manifest_warnings(stats, mass_pct, crs, tif=False, geojson=False):
         w.append("no coordinate system: set crs in the case (e.g. crs EPSG:26914) or put a .prj "
                  "beside the DEM; outputs carry map coordinates only")
     elif tif and not crs.in_geokey:
-        # Boann 13.5.0: a GeoKey holds only an EPSG code below 32767; the user-defined key a
+        # Boann 13.6.0: a GeoKey holds only an EPSG code below 32767; the user-defined key a
         # GeoTIFF gets for any other system (an ESRI code, a WKT with no such code) names it, and
         # GDAL 3.8 reads that as a local system with no georeference (#653)
         if crs.wkt:
@@ -834,7 +834,7 @@ def manifest_warnings(stats, mass_pct, crs, tif=False, geojson=False):
                      "(for example gdal_edit.py -a_srs {0} <the .tif>){1}".format(
                          crs.label(), "; the GeoJSON files name it" if geojson else ""))
     bl = stats.get("breaklines")
-    if isinstance(bl, dict):                  # breakline.load's unit warnings (Boann 13.5.0)
+    if isinstance(bl, dict):                  # breakline.load's unit warnings (Boann 13.6.0)
         w.extend(str(m) for m in bl.get("warnings") or ())
     return w
 

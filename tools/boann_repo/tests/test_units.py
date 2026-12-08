@@ -73,7 +73,7 @@ def test_feet_messages_name_the_right_fix_for_each_axis():
         # `boann run` checks the coordinate system first, so a .prj with heights in feet has
         # stopped it before this, with its own route. Here the case's system gives the heights
         # in metres, or nothing of them: a reprojection from it converted nothing, so the
-        # message never counts one as the conversion (13.5.0 review)
+        # message never counts one as the conversion (13.6.0 review)
         assert m.index("are in metres, only change the declaration") < m.index("0.3048"), m
         assert "convert them once" in m and "do not count one as their conversion" in m, m
         assert "already in metres" not in m and "as a coordinate-system stop advised" not in m, m
@@ -85,7 +85,7 @@ def test_feet_messages_name_the_right_fix_for_each_axis():
         assert "-s_srs" not in m and "26914+5703" not in m, m
         # from a vertical system in metres, or from none, a reprojection converts nothing but
         # can move the heights to another vertical datum (about 24 m for EGM96) or to ellipsoidal
-        # heights; the message said it left them as they are (13.5.0 review)
+        # heights; the message said it left them as they are (13.6.0 review)
         assert ("from one in metres, or from none, it does not convert them (it can shift them "
                 "to another vertical datum or to ellipsoidal heights, unless given -novshift)"
                 in m), m

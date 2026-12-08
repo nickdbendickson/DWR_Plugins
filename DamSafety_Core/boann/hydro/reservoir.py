@@ -40,7 +40,12 @@ The JSON (version 1; levels in m, flows in m3/s, times in hours unless the key s
         "pipe_cd": 0.6,              piping: orifice coefficient
         "kd_cm3_per_Ns": kd, "tau_c_Pa": tc, "n": 0.03, "b0": 1.0   erosion mode (below)
     }
-    "tailwater": [[Q, level], ...]   optional downstream rating: drowns the breach weir
+    "tailwater": [[Q, level], ...]   optional downstream rating: drowns the breach weir, or
+    "tailwater": "grid"              the grid's own water level at tailwater_point (default the
+                                     middle of the inject line) drowns it: the
+                                     run is repeated, each pass routing the pool against the
+                                     level the last pass computed, up to "passes" (default 4)
+                                     runs or until the peak outflow moves under "tol" (0.01)
     "dt_s": 2.0                      routing step (RK4)
 
 The breach opening is a trapezoid. Its flow is critical flow over a broad crest, derived from
@@ -423,7 +428,16 @@ class Reservoir:
                 raise ReservoirError("spillway: a negative flow")
             self.spill = a
         self.tail = None
-        if spec.get("tailwater") is not None:
+        self.tail_grid = False
+        self.tw_series = None                      # (t_s, level) from the last pass
+        self.passes = int(_num(spec, "passes", 4))
+        self.tol = _num(spec, "tol", 0.01)
+        if not 1 <= self.passes <= 10 or not self.tol > 0.0:
+            raise ReservoirError("passes must be 1-10 and tol positive")
+        tp = spec.get("tailwater_point")
+        if isinstance(spec.get("tailwater"), str) and spec["tailwater"].strip().lower() == "grid":
+            self.tail_grid = True
+        elif spec.get("tailwater") is not None:
             a = _table(spec["tailwater"], base, "tailwater")
             _rising(a, "tailwater")
             self.tail = a
@@ -443,6 +457,15 @@ class Reservoir:
         if a is None or a.size == 0 or not np.all(np.isfinite(a)):
             raise ReservoirError("inject must be an [x, y] point or a list of [x, y] points")
         self.inject = a.reshape(-1, 2)
+        if tp is not None:
+            try:
+                tp = np.array(tp, np.float64).reshape(2)
+            except (TypeError, ValueError):
+                raise ReservoirError("tailwater_point must be [x, y]")
+        else:
+            seg = self.inject
+            tp = seg.mean(axis=0) if len(seg) <= 2 else seg[len(seg) // 2]
+        self.tail_point = (float(tp[0]), float(tp[1]))
 
     def q_in(self, t):
         return float(np.interp(t, *self.inflow))
@@ -452,12 +475,17 @@ class Reservoir:
             return 0.0
         return float(np.interp(level, self.spill[:, 0], self.spill[:, 1]))
 
-    def tailwater(self, q):
+    def tailwater(self, q, t=None):
+        if self.tw_series is not None and t is not None:
+            tw = float(np.interp(t, *self.tw_series))
+            return tw if math.isfinite(tw) else None
         if self.tail is None:
             return None
         return float(np.interp(q, self.tail[:, 0], self.tail[:, 1]))
 
     def q_breach(self, t, level):
+        if self.tw_series is not None:
+            return self.breach.q(t, level, self.tailwater(0.0, t))
         if self.tail is None:
             return self.breach.q(t, level)
         # the tailwater depends on the total outflow: a few damped fixed-point passes
@@ -473,7 +501,10 @@ class Reservoir:
 
     def route(self, t_end):
         """Route the pool from t = 0 to t_end by RK4 at dt. Returns a dict of arrays."""
-        br = self.breach
+        import copy
+        if not hasattr(self, "_breach0"):
+            self._breach0 = copy.deepcopy(self.breach)
+        self.breach = br = copy.deepcopy(self._breach0)      # a fresh opening every pass
         st = self.storage
         dt = self.dt
         v = st.volume(self.start_level)
@@ -493,7 +524,7 @@ class Reservoir:
             lv = st.level(max(vv, vmin))
             qb = self.q_breach(tt, lv)
             qs = self.q_spill(lv)
-            tw = self.tailwater(qb + qs)
+            tw = self.tailwater(qb + qs, tt)
             inv, bw = br.invert_width(tt, lv)
             rows.append((tt, lv, vv, self.q_in(tt), qb, qs, np.nan if tw is None else tw, inv,
                          bw))
@@ -607,12 +638,42 @@ def write_table(path, table):
             f.write(",".join("" if not np.isfinite(x) else "{:.6g}".format(x) for x in r) + "\n")
 
 
-def prepare(par_path, sim_time=None, log=None, table_now=True):
+TW_NAME = "reservoir_tw"
+
+
+def read_tailwater(points_csv):
+    """(t_s, level) of the tailwater point from a run's <resroot>_points.csv (dry = NaN)."""
+    with open(points_csv, encoding="utf-8") as f:
+        head = f.readline().strip().split(",")
+        col = head.index(TW_NAME + "_wse_m")
+        t, w = [], []
+        for line in f:
+            p = line.rstrip("\n").split(",")
+            t.append(float(p[0]))
+            w.append(float(p[col]) if p[col] else np.nan)
+    return np.array(t), np.array(w)
+
+
+def relax(old, new, w=0.5):
+    """Under-relaxed tailwater for the next pass: w new + (1 - w) old on new's times. Without
+    it the passes swing (a drowned pass lets out less, the next sees a low tailwater, ...)."""
+    if old is None:
+        return new
+    o = np.interp(new[0], old[0], old[1])
+    n = np.asarray(new[1], np.float64)
+    mix = w * n + (1.0 - w) * o
+    mix = np.where(np.isfinite(n) & ~np.isfinite(o), n, mix)      # one side dry: the other
+    mix = np.where(~np.isfinite(n) & np.isfinite(o), o, mix)
+    return new[0], mix
+
+
+def prepare(par_path, sim_time=None, log=None, tw_series=None, table_now=True):
     """When the .par has reservoirfile: route the pool, write <stem>.reservoir.bci / .bdy / .par
     beside it (the deck's own lines, its bcifile / bdyfile swapped) and the routed table, and
     return (path of the deck to run, summary dict). Without it: (par_path, None).
-    With table_now False the table is not written but kept in the summary as reservoir_table,
-    for write_table once the run has finished: `boann run` does so (Boann 13.5.0), so a case
+    tw_series (t_s, level), read at the tailwater point by a pass of `boann run`, drowns the
+    breach of a pool with tailwater "grid" (Boann 13.5.0). With table_now False the table is not written but kept in the summary as reservoir_table,
+    for write_table once the run has finished: `boann run` does so (Boann 13.6.0), so a case
     the engine stops (the breakline unit checks run there) leaves an earlier run's table as it
     was. The derived deck is written beside the deck either way (for a TOML case, in its results
     folder)."""
@@ -647,6 +708,16 @@ def prepare(par_path, sim_time=None, log=None, table_now=True):
         xll -= dx / 2.0
         yll -= dx / 2.0
     cells = line_cells([tuple(c) for c in res.inject], xll, yll, dx, ny, nx, valid)
+    if res.tail_grid:
+        tc = line_cells([res.tail_point], xll, yll, dx, ny, nx, valid)
+        if not tc:
+            raise ReservoirError("the tailwater point is off the grid or on a no-data cell")
+        ground = float(z[tc[0]])
+        if tw_series is not None:                      # a dry sample is the ground level
+            t_tw, w_tw = tw_series
+            res.tw_series = (np.asarray(t_tw, np.float64),
+                             np.where(np.isfinite(w_tw), w_tw, ground))
+            table = res.route(t_end)
     if not cells:
         raise ReservoirError("the inject line passes no valid cell of the DEM")
     qtot = table["breach_m3s"] + table["spillway_m3s"]
@@ -686,18 +757,29 @@ def prepare(par_path, sim_time=None, log=None, table_now=True):
         for tt, qq in zip(table["t_s"][keep], q_unit):
             f.write("{!r} {!r}\n".format(float(qq), float(tt)))
     seen = set()
+    swap = {"bcifile": bci_out, "bdyfile": bdy_out}
+    if res.tail_grid:
+        # the grid's level at the tailwater point is sampled as a point gauge (tracker.py)
+        pts_out = stem + ".reservoir.points"
+        with open(pts_out, "w", encoding="utf-8") as f:
+            f.write("name,x,y\n")
+            if p("pointfile"):
+                from .tracker import read_points
+                for name, x, y in read_points(p("pointfile")):
+                    f.write("{},{!r},{!r}\n".format(name.replace(",", " "), x, y))
+            f.write("{},{!r},{!r}\n".format(TW_NAME, *res.tail_point))
+        swap["pointfile"] = pts_out
     with open(par_path, encoding="utf-8") as g, open(par_out, "w", encoding="utf-8") as f:
         for line in g:
             body = line.split("#", 1)[0].strip()
             k = body.split(None, 1)[0].lower() if body else ""
-            if k in ("bcifile", "bdyfile", "reservoirfile"):
-                if k != "reservoirfile" and k not in seen:
-                    f.write("{} {}\n".format(k, os.path.basename(bci_out if k == "bcifile"
-                                                                 else bdy_out)))
+            if k in swap or k == "reservoirfile":
+                if k in swap and k not in seen:
+                    f.write("{} {}\n".format(k, os.path.basename(swap[k])))
                 seen.add(k)
                 continue
             f.write(line if line.endswith("\n") else line + "\n")
-        for k, v in (("bcifile", bci_out), ("bdyfile", bdy_out)):
+        for k, v in swap.items():
             if k not in seen:
                 f.write("{} {}\n".format(k, os.path.basename(v)))
     # routed table into the results folder
@@ -717,6 +799,9 @@ def prepare(par_path, sim_time=None, log=None, table_now=True):
                "reservoir_width_m": br.width if math.isfinite(br.width) else None,
                "reservoir_hours": br.hours, "reservoir_side_slope": br.z,
                "reservoir_cells": len(cells), "reservoir_knots": int(keep.size),
+               "reservoir_tailwater": "grid" if res.tail_grid else
+               ("rating" if res.tail is not None else "free"),
+               "reservoir_passes_max": res.passes, "reservoir_tol": res.tol,
                "reservoir_notes": list(br.source), "reservoir_csv": csv_out,
                "reservoir_deck": par_out}
     if table_now:

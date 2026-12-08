@@ -11,16 +11,20 @@ hazard classes (ensemble.py, hazard.py).
 - boann_reservoir_run_puts_the_outflow_on_the_grid: `boann run` with a reservoirfile (ACC and
   FV1, CPU) writes the derived deck, the .reservoir.csv and the hazard GeoTIFF, and the grid
   takes in the routed volume; the TOML [sources] reservoir key runs the same deck.
-- boann_reservoir_case_stopped_by_its_units_writes_nothing (Boann 13.5.0): a reservoir case
+- boann_reservoir_case_stopped_by_its_units_writes_nothing (Boann 13.6.0): a reservoir case
   whose coordinate system is in feet, or whose deck declares feet, stops before the routing
   writes its derived deck and .reservoir.csv.
-- boann_reservoir_case_the_engine_stops_leaves_the_results_folder (Boann 13.5.0): the breakline
+- boann_reservoir_case_the_engine_stops_leaves_the_results_folder (Boann 13.6.0): the breakline
   unit checks run in the engine, after the derived deck is written, so the routed table goes
   into the results folder only once the run has finished; a case they stop leaves an earlier
-  run's .reservoir.csv as it was, and writes none where there was none.
+  run's .reservoir.csv as it was, and writes none where there was none; so does one with
+  tailwater "grid" (13.5.0, #695), stopped in its first pass's run.
 - boann_reservoir_breach_ensemble: --sample with --dist draws Latin-hypercube members (one per
   stratum), res_* keys land in each member's reservoir copy (with absolute CSV paths), and the
   hazard probability maps fall as the class rises.
+- boann_reservoir_grid_tailwater: with "tailwater": "grid" the run repeats, each pass routing
+  against the level the last pass left at the tailwater point; the passes settle within tol,
+  the final table carries that level, and a high breach bottom (no drowning) needs no change.
 - boann_hazard_arr_classes: the ARR 2019 class limits."""
 import json
 import math
@@ -238,24 +242,32 @@ def boann_reservoir_case_the_engine_stops_leaves_the_results_folder():
         rdir = os.path.join(base, "results")
         os.makedirs(rdir)
         table = os.path.join(rdir, "run.reservoir.csv")
-        with open(table, "w") as f:
-            f.write("an earlier run's table\n")
-        for earlier in (True, False):
-            if not earlier:
-                os.remove(table)
-            try:
-                cli.run(case, solver="acc", backend="cpu", quiet=True)
-            except (cli.CliError, deckio.EngineError) as e:
-                assert "crest faces" in str(e) and "read as feet" in str(e), str(e)
-            else:
-                raise AssertionError("ran with its crest in feet")
-            assert os.path.isfile(os.path.join(base, "run.reservoir.par"))   # the derived deck
-            if earlier:
-                with open(table) as f:
-                    assert f.read() == "an earlier run's table\n"
-                assert os.listdir(rdir) == ["run.reservoir.csv"], os.listdir(rdir)
-            else:
-                assert os.listdir(rdir) == [], os.listdir(rdir)
+        rf = os.path.join(base, "dam.reservoir.json")
+        for grid_tw in (False, True):
+            if grid_tw:
+                # tailwater "grid" (13.5.0, #695): the stop comes in the first pass's run
+                spec = json.load(open(rf))
+                spec["tailwater"] = "grid"
+                json.dump(spec, open(rf, "w"))
+            with open(table, "w") as f:
+                f.write("an earlier run's table\n")
+            for earlier in (True, False):
+                if not earlier:
+                    os.remove(table)
+                try:
+                    cli.run(case, solver="acc", backend="cpu", quiet=True)
+                except (cli.CliError, deckio.EngineError) as e:
+                    assert "crest faces" in str(e) and "read as feet" in str(e), str(e)
+                else:
+                    raise AssertionError("ran with its crest in feet")
+                assert os.path.isfile(os.path.join(base, "run.reservoir.par"))   # derived deck
+                assert os.path.isfile(os.path.join(base, "run.reservoir.points")) == grid_tw
+                if earlier:
+                    with open(table) as f:
+                        assert f.read() == "an earlier run's table\n"
+                    assert os.listdir(rdir) == ["run.reservoir.csv"], os.listdir(rdir)
+                else:
+                    assert os.listdir(rdir) == [], os.listdir(rdir)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -305,6 +317,35 @@ def boann_reservoir_breach_ensemble():
         for hi, lo in zip(maps[1:], maps[:-1]):
             assert np.all(hi <= lo + 1e-9)
         assert maps[0].max() > 0.0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_reservoir_grid_tailwater():
+    _need_cpu_build()
+    a = (np.array([0.0, 10.0]), np.array([1.0, np.nan]))
+    b = (np.array([0.0, 10.0]), np.array([3.0, 5.0]))
+    r = reservoir.relax(a, b)
+    assert r[1].tolist() == [2.0, 5.0]
+    tmp = tempfile.mkdtemp(prefix="boann_restw_")
+    try:
+        case = _case(tmp, {"bottom": 307.3, "width": 60.0, "hours": 0.5})
+        rf = os.path.join(os.path.dirname(case), "dam.reservoir.json")
+        spec = json.load(open(rf))
+        spec["tailwater"] = "grid"
+        spec["passes"] = 5
+        json.dump(spec, open(rf, "w"))
+        st = cli.run(case, solver="acc", backend="cpu", quiet=True, products="none")
+        pk = st["reservoir_pass_peaks_m3s"]
+        assert st["reservoir_tailwater"] == "grid" and 2 <= len(pk) <= 5, pk
+        assert pk[-1] < pk[0], pk                      # the grid's water drowns the breach
+        assert abs(pk[-1] - pk[-2]) <= 0.01 * pk[-2] or len(pk) == 5, pk
+        tab = np.genfromtxt(os.path.join(os.path.dirname(case), "results",
+                                         "run.reservoir.csv"), delimiter=",", names=True)
+        assert np.isfinite(tab["tailwater_m"]).any()
+        assert abs(st["reservoir_to_grid_m3"] - st["reservoir_outflow_m3"]) \
+            < 1e-6 * st["reservoir_outflow_m3"]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
