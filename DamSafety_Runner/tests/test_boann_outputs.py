@@ -286,7 +286,13 @@ def boann_cli_writes_products_and_run_json():
         keys = [e["key"] for e in run["inputs"]]
         assert keys[0] == "case" and "demfile" in keys and "bdyfile" in keys, keys
         assert all(len(e["sha256"]) == 64 for e in run["inputs"] + run["outputs"])
-        assert abs(run["mass_balance"]["error_pct"]) < 1.0 and run["warnings"] == []
+        assert abs(run["mass_balance"]["error_pct"]) < 1.0
+        # the deck declares no units (Boann 14.1.0): run.json records the assumption and says so
+        assumed = "metres (assumed; unverified)"
+        assert run["units"] == {"z": assumed, "xy": assumed}, run["units"]
+        assert len(run["warnings"]) == 1 and "declares no z_units or xy_units" in \
+            run["warnings"][0] and "z_units metres and xy_units metres" in \
+            run["warnings"][0], run["warnings"]
         assert run["min_time_step_s"] > 0
         assert st["run_json"].endswith("run_run.json")
         ext = json.load(open(os.path.join(rb, "run_extent.geojson")))
@@ -295,13 +301,16 @@ def boann_cli_writes_products_and_run_json():
         assert abs(tot - wet) < 1e-6, (tot, wet)
         assert ext["crs"]["properties"]["name"].endswith("26914")
         # no crs key: the .prj beside the DEM; --outputs none: run.json only
-        c = valley_deck(os.path.join(tmp, "prj"), sim_s=600.0)
+        c = valley_deck(os.path.join(tmp, "prj"), sim_s=600.0,
+                        extra=["z_units metres", "xy_units metres"])
         open(os.path.join(tmp, "prj", "run.dem.prj"), "w").write(o.builtin_wkt(32614))
         cli.run(c, solver="fv", backend="cpu", quiet=True, products="none")
         rc = os.path.join(tmp, "prj", "results")
         assert not [n for n in os.listdir(rc) if n.endswith((".tif", ".geojson", ".csv"))]
         run = json.load(open(os.path.join(rc, "run_run.json")))
         assert run["crs"]["epsg"] == 32614 and run["crs"]["source"].endswith("run.dem.prj")
+        assert run["units"] == {"z": "metres (declared)", "xy": "metres (declared)"}
+        assert run["warnings"] == [], run["warnings"]
         # no crs at all: a warning, and the products still come out
         d = valley_deck(os.path.join(tmp, "nocrs"), sim_s=600.0)
         cli.run(d, solver="fv", backend="cpu", quiet=True, products="tif,nc")
