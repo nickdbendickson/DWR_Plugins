@@ -650,10 +650,14 @@ def _run(d, bk, progress, cancel, say, limiter=False):
         stats["culverts"] = cv.summary(eng.culverts, eng.culvert_state(), say)
     if eng.bridges:
         stats["bridges"] = brg.summary(eng.bridges, eng.d.bridge_settings, say)
-    if getattr(eng, "crest", None):
-        stats["breaklines"] = brk.summary(eng.crest, eng.d.z, eng.d.nx, eng.d.dx)
+    bw = list(getattr(eng.d, "breakline_warnings", None) or [])
+    if getattr(eng, "crest", None) or bw:
+        stats["breaklines"] = brk.summary(getattr(eng, "crest", None) or {}, eng.d.z, eng.d.nx,
+                                          eng.d.dx)
         say("Breaklines: {faces} faces ({length_m} m), crest {rise_m_mean} m above the cells on "
             "average, {rise_m_max} m at most.".format(**stats["breaklines"]))
+        if bw:
+            stats["breaklines"]["warnings"] = bw          # outputs.manifest_warnings: run.json
     if trk is not None:
         stats.update(trk.finish(root))
     say("Boann, shock-capturing ({}, {}): {} steps, {:.2f} h simulated in {:.1f} min; volume error {:.3g} m3 "

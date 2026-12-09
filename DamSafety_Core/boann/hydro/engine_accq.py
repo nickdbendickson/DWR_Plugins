@@ -794,8 +794,11 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
         stats["culverts"] = culverts_out
     if d.bridges:
         stats["bridges"] = br.summary(d.bridges, d.bridge_settings, say)
-    if d.crest:
+    bw = list(getattr(d, "breakline_warnings", None) or [])
+    if d.crest or bw:
         stats["breaklines"] = bl.summary(d.crest, d.z, d.nx, d.dx)
+        if bw:
+            stats["breaklines"]["warnings"] = bw          # outputs.manifest_warnings: run.json
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     say("finished: {} steps in {:.1f} s on {:,} cells; volume error {:.3g} m3 (clamped "
         "{:.3g} m3)".format(tot["steps"], stats["wall_s"], nc, stats["mass_error_m3"],

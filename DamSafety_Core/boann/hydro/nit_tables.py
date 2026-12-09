@@ -25,7 +25,7 @@ Conveyance ladders (13.1.0, opt-in; after Segais's clean-room conveyance tables,
   same L. Squared spacing packs the nodes toward the invert, as Segais's power 1.5 does. Above
   the top node the last segment extrapolates. Below z0 the face is dry.
 
-Representative roughness (14.1.0, opt-in "nitsubn 1"; after the face tables of van Ormondt et al.
+Representative roughness (14.2.0, opt-in "nitsubn 1"; after the face tables of van Ormondt et al.
 2025 [vO25], GMD 18:843, which carry a roughness that represents the wet part of the face at each
 level): each sub-edge keeps its own Manning n (the mean of the two fine pixels across it), and the
 ladder's conveyance sum weights each sub-edge by n_face / n_k (roughness_weights), so a smooth
@@ -118,7 +118,7 @@ def subedge_n(n_fine, r, valid=None):
 
 
 def roughness_weights(nsub_x, nsub_y, ncell):
-    """Per-sub-edge conveyance weights w_k = n_face / n_k (14.1.0, nitsubn).
+    """Per-sub-edge conveyance weights w_k = n_face / n_k (14.2.0, nitsubn).
 
     The face's friction uses n_face (nit_ref: the mean of the two cells' n; an edge face its own
     cell's n) over the conveyance K = sum d_k^(5/3) dx_f / dx. Weighting each sub-edge's term by
@@ -144,7 +144,7 @@ def roughness_weights(nsub_x, nsub_y, ncell):
 def conv_ladders(sills, n_levels, pad, weights=None):
     """Conveyance ladders of faces with sub-edge sills (..., r): (..., 2 L + 2) per face, laid out
     [z0, span, Sh_0 .. Sh_{L-1}, T_0 .. T_{L-1}] (see the module notes). With weights (..., r)
-    (14.1.0, roughness_weights) T_k = (sum_j w_j max(z_k - s_j, 0)^(5/3))^(3/5); Sh is unweighted."""
+    (14.2.0, roughness_weights) T_k = (sum_j w_j max(z_k - s_j, 0)^(5/3))^(3/5); Sh is unweighted."""
     s = np.asarray(sills, np.float64)
     L = int(n_levels)
     if L < 2:

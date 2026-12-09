@@ -185,6 +185,42 @@ def write(path, lines, x0, y0):
     return path
 
 
+def _meets(xy, box):
+    """Whether the polyline xy ((m, 2+) x y ...) meets the rectangle box = (x0, y0, x1, y1),
+    border included: a segment crossing or touching it (Liang-Barsky clipping of every segment,
+    as Boann's breakline._touches does)."""
+    p = np.asarray(xy, float)[:, :2]
+    if len(p) < 2:
+        return False
+    x0, y0, x1, y1 = box
+    a, d = p[:-1], p[1:] - p[:-1]
+    lo, hi = np.zeros(len(a)), np.ones(len(a))
+    ok = np.ones(len(a), bool)
+    for dk, qk in ((-d[:, 0], a[:, 0] - x0), (d[:, 0], x1 - a[:, 0]),
+                   (-d[:, 1], a[:, 1] - y0), (d[:, 1], y1 - a[:, 1])):
+        par = dk == 0.0
+        ok &= ~(par & (qk < 0.0))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            r = np.where(par, 0.0, qk / np.where(par, 1.0, dk))
+        lo = np.where(~par & (dk < 0.0), np.maximum(lo, r), lo)
+        hi = np.where(~par & (dk > 0.0), np.minimum(hi, r), hi)
+    return bool((ok & (lo <= hi)).any())
+
+
+def on_grid(lines, box, margin=0.0):
+    """3.154.0: the lines that meet the model grid of a pass (box = (x0, y0, x1, y1) in the model
+    CRS, border included, widened by margin on every side), in their order: the lines Boann's
+    own test (breakline._touches) counts as on the grid. A line of fewer than two vertices gives
+    no face and Boann skips it, so it is left out too. A line that misses the grid gives Boann
+    no crest face; since Boann 14.1.0 a deck none of whose lines meets the grid stops when one
+    lies far off it (as a file in another CRS, which these lines, built in the model CRS, are
+    not) and warns when all lie near it. The first pass's grid is small, so lines the layer
+    keeps around the dam can miss it; lisflood.breaklines_on_grid leaves them out of that
+    pass's deck."""
+    b = (box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin)
+    return [(n, c) for n, c in lines if len(c) >= 2 and _meets(c, b)]
+
+
 def key(lines):
     """A short stable summary for the checkpoint key and the run report."""
     if not lines:
