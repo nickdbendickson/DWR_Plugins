@@ -15,9 +15,9 @@ centreline drawn a little off the top still finds it. The lines go to the deck i
 coordinates with that crest as the z of every vertex; Boann snaps them to cell edges and keeps
 an edge only where its crest stands above both cells.
 
-Engines that take them: Boann ACC (`gpu`), FV1 (`gpu-fv1`) and both quadtree engines
-(`gpu-fvq`, `gpu-accq`; breakline edges kept fine there). Any other engine runs without them and
-the run report says so. Off (no lines) every result is unchanged."""
+Engines that take them: Boann ACC (`gpu`), FV1 (`gpu-fv1`), DG2 (`gpu-dg2`, Boann 14.5.0) and
+both quadtree engines (`gpu-fvq`, `gpu-accq`; breakline edges kept fine there). Any other engine
+runs without them and the run report says so. Off (no lines) every result is unchanged."""
 import json
 import math
 
@@ -32,7 +32,7 @@ MIN_STEP_M = 0.5
 def takes(exe):
     """Whether this flood engine takes Boann breaklines."""
     return bool(exe) and (lfmod.is_gpu(exe) or lfmod.is_gpu_fv(exe) or lfmod.is_gpu_fvq(exe)
-                          or lfmod.is_gpu_accq(exe))
+                          or lfmod.is_gpu_accq(exe) or lfmod.is_gpu_dg2(exe))
 
 
 class CrestSource:

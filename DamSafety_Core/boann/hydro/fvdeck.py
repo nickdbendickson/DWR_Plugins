@@ -142,7 +142,7 @@ class Deck:
                 raise EngineError(str(e))
             except OSError as e:
                 raise EngineError("cannot read the bridge file: {}".format(e))
-        # breaklines (breakline.py): FV1 runs them; the other FV-family engines refuse them
+        # breaklines (breakline.py): FV1 and DG2 run them; FV2 refuses them
         self.crest = {}
         self.breakline_warnings = []        # breakline.load's warnings, for the run's stats
         if has("breaklinefile"):
@@ -285,11 +285,11 @@ def refuse_culverts(deck, engine):
 
 
 def refuse_breaklines(deck, engine):
-    """Only ACC and FV1 run breaklines so far: stop rather than run the deck without its crests."""
+    """ACC, FV1 and DG2 run breaklines: stop rather than run the deck without its crests."""
     if getattr(deck, "crest", None):
         raise EngineError(
             "the .par file has a breaklinefile, which Boann's {} engine does not run yet. Use the "
-            "ACC or FV1 engine for breaklines.".format(engine))
+            "ACC, FV1 or DG2 engine for breaklines.".format(engine))
 
 
 def refuse_structures(deck, engine):
