@@ -634,6 +634,8 @@ qtbuild.py). Each tile takes the finest level any rule asks for:
 | `qt_finest M` | `finest` | must equal the DEM's cell (checked) | the DEM's cell |
 | `qt_coarsest M` | `coarsest` | coarsest cell, m (or `qt_maxlevel K`, 0..3) | 8x finest |
 | `qt_tol M` | `tol` | relief: the coarsest level whose leaf mean beds stand within M m of every fine bed | 0.10 |
+| `qt_relief plane` | `relief = "plane"` | relief measured from each leaf's least-squares plane, not its mean (an even slope coarsens; Boann 13.7.0) | mean |
+| `qt_dryskip 0` | `dry_skip = false` | switch off the dry-tile skip (Boann 13.7.0) | on |
 | `qt_channels` | `refine_channels` | main channels (D4 flow accumulation on the filled DEM over `qt_channel_km2`, plus `qt_channel_buffer` m each side) finest | off; 1.0 km2, 20 m |
 | `qt_line_buffer M` | `line_buffer` | breakline faces and M m each side finest | 20 |
 | `qt_point_radius M` | `point_radius` | inflow points (dam, breach hydrograph) and M m around finest | 300 |
@@ -698,6 +700,34 @@ everywhere but the breach (a 10 m pool and basin, test_boann_qt_breach.py) the f
 the uniform engine's within CSI 0.96 and the peak pool outflow within 7 %. Keep the reservoir's
 shoreline fine (the default mesh does: tiles part wet at the start stay fine), or a leaf that
 straddles it holds wall and water in one level.
+
+## Quadtree speed: the dry-tile skip and plane relief (Boann 13.7.0)
+
+**Dry-tile skip (on by default, `fvq` and `accq`).** A step wets at most one more cell across a
+face (two dry cells carry no flow), so water in a tile reaches a tile two tiles away only after
+2 x 16 / s steps, s the largest cell's side in fine cells. Every 2 x 16 / s steps the host marks
+the tiles that held water in the last chunk (the kernels flag them) plus the tiles that always run
+(inflow points, culvert cells, breach cells, water-level edges), widens that by two tiles, and the
+kernels skip every other cell and every face between two skipped cells. A skipped tile holds no
+water and gets none, so the skip changes no bit against the same run with the kernels' skip off
+(test_boann_fvq.py, test_boann_accq.py). A batch ends at each redraw, so against `qt_dryskip 0`
+the batch clocks add up in other pieces: FV1 within 2 mm and 0.001 h on the test valley, ACC the
+same under a 2 m dam-break wall. Under a 4 m wall the ACC's first minutes are chaotic on the
+quadtree and on the uniform grid alike: any rounding change (another batch length, with or without
+the skip) moves a few peak depths by 0.1-0.5 m. Off with rain on the grid, `qt_dryskip 0`, or
+DAMSAFETY_MF_TILES=0. Soukup at 16 m on the cloud CPU (3 h, the mesh 1.00x fewer cells): `fvq`
+5.8 -> 2.1 min, `accq` 8.8 -> 2.7 min, peak depths and arrival unchanged. The uniform ACC (7.5 s
+here) still runs far faster: the quadtree kernels still look at every cell and face each step to
+skip it, where the uniform ACC dispatches only its active tiles. A list of the active tiles' cells
+and faces is the next step.
+
+**Plane relief (`qt_relief plane`, opt-in).** The default rule keeps a tile fine when any fine bed
+stands more than `qt_tol` off the leaf's mean bed, so on a ravine's sloping sides almost nothing
+coarsens (Soukup 16 m: 1.001x fewer cells at 0.10 m, 1.03x at 0.25 m). Measured from each leaf's
+least-squares plane instead, an even slope coarsens and a ditch cut across it keeps its tile fine.
+It drops the coarse leaf's tilt, so keep the flow paths fine with it: Soukup 16 m against the
+uniform FV1, CSI at 0.5 ft: plane 0.25 m alone 0.69 (2.2x fewer cells, the ravine's floor lost);
+plane 0.25 m with `qt_channels` 0.90 (1.7x fewer); mean 0.25 m with `qt_channels` 0.997 (1.02x).
 
 ## Culverts and bridges on the quadtree (`culvertfile`: `fvq` and `accq`; `bridgefile`: `accq`; Boann 12.4.0)
 

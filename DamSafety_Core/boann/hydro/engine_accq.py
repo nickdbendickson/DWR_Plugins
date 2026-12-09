@@ -49,7 +49,7 @@ from . import qtmesh
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC on a quadtree (local inertial, block quadtree)"
-VERSION = "1.1.0"     # 1.1.0 (Boann 13.6.0): in-terrain breach. 1.0.0 (Boann 13.0.0): friction on the new discharge (as ACC). 0.2.0 (Boann 12.4.0): culvert links and bridges. 0.1.0 (Boann 12.3.0): first quadtree ACC (CPU, Metal, OpenCL)
+VERSION = "1.2.0"     # 1.2.0 (Boann 13.7.0): dry-tile skip. 1.1.0 (Boann 13.6.0): in-terrain breach. 1.0.0 (Boann 13.0.0): friction on the new discharge (as ACC). 0.2.0 (Boann 12.4.0): culvert links and bridges. 0.1.0 (Boann 12.3.0): first quadtree ACC (CPU, Metal, OpenCL)
 
 G, H_DRY, H_VEL, H_MAX = e9.G, e9.H_DRY, e9.H_VEL, e9.H_MAX
 NODATA = e9.NODATA
@@ -262,8 +262,10 @@ class Engine:
         nc, nf = m.nc, m.nf
         self.n_src = len(s_cell)
         bblock, bbits = _bridge_block(d, m)
+        nty, ntx = qtmesh.tiles_of(d.ny, d.nx, tile)
+        self.nt = nty * ntx
         lay = ab.accq_layout(nc, nf, m.cface.size, len(s_cell), len(series), real,
-                             n_cblock=cblock.size + bblock.size)
+                             n_cblock=cblock.size + bblock.size, nt=self.nt)
         a = self.a = backend.allocate(lay)
         a["z"][:] = m.z
         a["nm"][:] = m.n
@@ -346,6 +348,7 @@ class Engine:
         p.dx, p.dt_max, p.alpha, p.g = d.dx, d.dt_max, d.alpha, G
         p.h_dry, p.h_vel, p.h_max, p.theta = H_DRY, H_VEL, H_MAX, d.theta
         p.arr_depth = d.arr_depth
+        self._skip_setup(d, m, tile, nty, ntx, leaf_src, ek)
         # gauge sections: each section cell's measured fine face
         self.gauge_faces = []
         if d.gauges:
@@ -361,6 +364,75 @@ class Engine:
                                           "bug)".format(g.index))
                     fs.append(f)
                 self.gauge_faces.append((g.sign, fs))
+
+    # -- dry-tile skip (Boann 13.7.0) ---------------------------------------------------------
+    # As engine_fvq.Engine: a step wets at most one more cell across a face (two dry cells carry
+    # no flow), so water from a wet tile reaches a tile SKIP_D tiles away only after SKIP_D x 16 /
+    # s steps, s the largest cell's side in fine cells. The host marks the tiles that held water
+    # in the last chunk (the kernels' flags) plus the tiles that always run (point sources,
+    # culvert cells, breach cells, water-level edges), widens that by SKIP_D tiles and runs that
+    # many steps on it before it looks again. Off with rain on the grid, `qt_dryskip 0`, or
+    # DAMSAFETY_MF_TILES=0. A batch ends at each redraw, so results match a run chunked the same
+    # way with the skip off bit for bit, and a run with the skip off to float rounding.
+
+    SKIP_D = 2
+
+    def _skip_setup(self, d, m, tile, nty, ntx, leaf_src, ek):
+        from . import backends as be
+        a, p = self.a, self.p
+        self.nty, self.ntx = nty, ntx
+        ltile = (np.asarray(m.r0) // tile) * ntx + (np.asarray(m.c0) // tile)
+        a["tsk"][:] = 0
+        a["tsk"][2 * self.nt:] = ltile.astype(np.uint32)   # each cell's tile
+        self.ltile = ltile
+        word = str(d.par.get("qt_dryskip", "1")).strip().lower()
+        on = (not self.rain and be.tiles_wanted() and word not in ("0", "no", "false", "off"))
+        p.skip, p.nt = int(on), self.nt
+        self.chunked = on                 # batches end at each redraw (p.skip off: tests only)
+        self.skip_k = max(1, self.SKIP_D * (tile // int(m.size.max())))
+        seeds = np.zeros(self.nt, bool)
+        seeds[ltile[np.asarray(leaf_src, np.int64)]] = True
+        lev = np.flatnonzero(np.asarray(ek) == ab.LEVEL)
+        if lev.size:
+            cells = np.asarray(m.fcell)[lev]
+            cells = cells[cells != qtmesh.NONE]
+            seeds[ltile[cells.astype(np.int64)]] = True
+        if self.breach_leaf is not None:
+            seeds[ltile[self.breach_leaf]] = True
+        self.seeds = seeds
+        self.k_left = 0
+        self.redraws = 0
+        self.active_tiles = 0
+
+    def redraw(self):
+        """the tiles the next chunk runs: those that held water (the kernels' marks; at the start,
+        the start depths) or always run, widened by SKIP_D tiles"""
+        a, nt = self.a, self.nt
+        tfl = a["tsk"]                    # [run flags nt | held water nt | tiles]
+        if self.redraws == 0:
+            wet = np.bincount(self.ltile, weights=(self.h_leaf() > 0.0), minlength=nt) > 0
+        else:
+            wet = tfl[nt:2 * nt] != 0
+        g = (wet | self.seeds).reshape(self.nty, self.ntx)
+        for _ in range(self.SKIP_D):
+            w = g.copy()
+            w[1:, :] |= g[:-1, :]
+            w[:-1, :] |= g[1:, :]
+            g = w
+            w = g.copy()
+            w[:, 1:] |= g[:, :-1]
+            w[:, :-1] |= g[:, 1:]
+            g = w
+        tfl[:nt] = g.ravel().astype(np.uint32)
+        tfl[nt:2 * nt] = 0
+        self.k_left = self.skip_k
+        self.redraws += 1
+        self.active_tiles += int(g.sum())
+
+    def skip_stats(self):
+        return {"on": bool(self.p.skip), "chunk_steps": self.skip_k, "redraws": self.redraws,
+                "mean_active_share": round(self.active_tiles / max(1, self.redraws)
+                                           / max(1, self.nt), 4)}
 
     # -- state ------------------------------------------------------------------------------
     def h_leaf(self):
@@ -418,7 +490,13 @@ class Engine:
             ab_[2 * k + 1] = b
 
     def batch(self, t0, t_end, t_soft, nsteps):
-        return e9.Engine.batch(self, t0, t_end, t_soft, nsteps)
+        if not self.chunked:
+            return e9.Engine.batch(self, t0, t_end, t_soft, nsteps)
+        if self.k_left <= 0:
+            self.redraw()
+        out = e9.Engine.batch(self, t0, t_end, t_soft, min(nsteps, self.k_left))
+        self.k_left -= out[2]["steps"]
+        return out
 
 
 def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", levels=None,
@@ -615,6 +693,7 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
         "outflow_m3": tot["vout"], "rain_m3": tot["rain"], "clipped_m3": tot["clip"],
         "mass_error_m3": v_end - v_start - (tot["vin"] + tot["rain"]) + tot["vout"],
         "quadtree": dict(m.stats(), block_map=blocks, **eng.mesh_notes),
+        "dry_skip": eng.skip_stats(),
     }
     if culverts_out:
         stats["culverts"] = culverts_out
