@@ -8,11 +8,6 @@ roads=[np.array([[12000,500],[12000,L-500]]), np.array([[500,9000],[L-500,9000]]
        np.array([[22000,500],[26000,L-500]])]      # 2 roads + rail
 culv=[(12000,16000+1500*np.sin(12000/3000)),(22000+4000*(chan[:,1].mean()-500)/(L-1000),16000)]
 breach=np.array([[2800,15800],[3200,15800],[3200,16200],[2800,16200]])
-def stats(tag):
-    _,el,_=gmsh.model.mesh.getElements(2); n=len(el[0]) if el else 0
-    q=gmsh.model.mesh.getElementQualities(el[0],"minSICN") if n else []
-    _,_,nt=gmsh.model.mesh.getElements(2); 
-    return n
 def run(mode):
     gmsh.initialize(); gmsh.option.setNumber("General.Terminal",0); gmsh.option.setNumber("General.NumThreads",4)
     occ=gmsh.model.geo
@@ -51,7 +46,6 @@ def run(mode):
     gmsh.option.setNumber("Mesh.Algorithm",5)
     t=time.time(); gmsh.model.mesh.generate(2); gmsh.model.mesh.optimize("Laplace2D",niter=5); dt=time.time()-t
     _,el,_=gmsh.model.mesh.getElements(2); n=len(el[0])
-    q=np.array(gmsh.model.mesh.getElementQualities(el[0],"minSICN"))
     # min angle
     nt,xyz,_=gmsh.model.mesh.getNodes(); P=dict(zip(nt,xyz.reshape(-1,3)[:,:2]))
     _,_,nodes=gmsh.model.mesh.getElements(2); tri=np.array([P[i] for i in nodes[0]]).reshape(-1,3,2)
