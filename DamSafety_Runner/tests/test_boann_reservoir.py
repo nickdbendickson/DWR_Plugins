@@ -11,6 +11,14 @@ hazard classes (ensemble.py, hazard.py).
 - boann_reservoir_run_puts_the_outflow_on_the_grid: `boann run` with a reservoirfile (ACC and
   FV1, CPU) writes the derived deck, the .reservoir.csv and the hazard GeoTIFF, and the grid
   takes in the routed volume; the TOML [sources] reservoir key runs the same deck.
+- boann_reservoir_case_stopped_by_its_units_writes_nothing (Boann 14.1.0): a reservoir case
+  whose coordinate system is in feet, or whose deck declares feet, stops before the routing
+  writes its derived deck and .reservoir.csv.
+- boann_reservoir_case_the_engine_stops_leaves_the_results_folder (Boann 14.1.0): the breakline
+  unit checks run in the engine, after the derived deck is written, so the routed table goes
+  into the results folder only once the run has finished; a case they stop leaves an earlier
+  run's .reservoir.csv as it was, and writes none where there was none; so does one with
+  tailwater "grid" (13.5.0, #695), stopped in its first pass's run.
 - boann_reservoir_breach_ensemble: --sample with --dist draws Latin-hypercube members (one per
   stratum), res_* keys land in each member's reservoir copy (with absolute CSV paths), and the
   hazard probability maps fall as the class rises.
@@ -26,7 +34,7 @@ import tempfile
 
 import numpy as np
 
-from nd_breach_runner.core.metalflood import cli, ensemble, hazard, outputs, reservoir
+from nd_breach_runner.core.metalflood import cli, deckio, ensemble, hazard, outputs, reservoir
 from nd_breach_runner.core.metalflood.cases import valley_deck
 from nd_breach_runner.core.metalflood.deckio import read_par
 from nd_breach_runner.tests.registry import Skip, test
@@ -184,6 +192,82 @@ def boann_reservoir_run_puts_the_outflow_on_the_grid():
                     '[output]\noutputs = "none"\n[solver]\nname = "acc"\n')
         st2 = cli.run(os.path.join(base, "case.toml"), backend="cpu", quiet=True)
         assert st2["reservoir_mode"] == "overtopping"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_reservoir_case_stopped_by_its_units_writes_nothing():
+    tmp = tempfile.mkdtemp(prefix="boann_res_")
+    try:
+        for name, old, new, says in (
+                ("crs", "crs EPSG:26914", "crs EPSG:2265", "the coordinate system (EPSG:2265)"),
+                ("declared", "crs EPSG:26914", "crs EPSG:26914\nz_units feet",
+                 "the deck's z_units 'feet' is feet")):
+            case = _case(os.path.join(tmp, name))
+            base = os.path.dirname(case)
+            with open(case) as f:
+                deck = f.read()
+            assert deck.count(old) == 1, deck
+            with open(case, "w") as f:
+                f.write(deck.replace(old, new))
+            try:
+                cli.run(case, solver="acc", backend="cpu", quiet=True)
+                raise AssertionError("ran: " + name)
+            except cli.CliError as e:
+                assert str(e).startswith(says), (name, str(e))
+            left = [f for f in ("run.reservoir.par", "run.reservoir.bci", "run.reservoir.bdy",
+                                os.path.join("results", "run.reservoir.csv"))
+                    if os.path.exists(os.path.join(base, f))]
+            assert not left, (name, left)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_reservoir_case_the_engine_stops_leaves_the_results_folder():
+    _need_cpu_build()
+    tmp = tempfile.mkdtemp(prefix="boann_res_")
+    try:
+        case = _case(tmp)
+        base = os.path.dirname(case)
+        crest = 312.0 / 0.3048                      # the dam's crest given in feet
+        with open(os.path.join(base, "dam.geojson"), "w") as f:
+            json.dump({"type": "FeatureCollection", "features": [{
+                "type": "Feature", "properties": {"name": "dam"},
+                "geometry": {"type": "LineString", "coordinates": [
+                    [500200.0, 5200010.0, crest], [500200.0, 5201190.0, crest]]}}]}, f)
+        with open(case, "a") as f:
+            f.write("breaklinefile dam.geojson\nz_units metres\nxy_units metres\n")
+        rdir = os.path.join(base, "results")
+        os.makedirs(rdir)
+        table = os.path.join(rdir, "run.reservoir.csv")
+        rf = os.path.join(base, "dam.reservoir.json")
+        for grid_tw in (False, True):
+            if grid_tw:
+                # tailwater "grid" (13.5.0, #695): the stop comes in the first pass's run
+                spec = json.load(open(rf))
+                spec["tailwater"] = "grid"
+                json.dump(spec, open(rf, "w"))
+            with open(table, "w") as f:
+                f.write("an earlier run's table\n")
+            for earlier in (True, False):
+                if not earlier:
+                    os.remove(table)
+                try:
+                    cli.run(case, solver="acc", backend="cpu", quiet=True)
+                except (cli.CliError, deckio.EngineError) as e:
+                    assert "crest faces" in str(e) and "read as feet" in str(e), str(e)
+                else:
+                    raise AssertionError("ran with its crest in feet")
+                assert os.path.isfile(os.path.join(base, "run.reservoir.par"))   # derived deck
+                assert os.path.isfile(os.path.join(base, "run.reservoir.points")) == grid_tw
+                if earlier:
+                    with open(table) as f:
+                        assert f.read() == "an earlier run's table\n"
+                    assert os.listdir(rdir) == ["run.reservoir.csv"], os.listdir(rdir)
+                else:
+                    assert os.listdir(rdir) == [], os.listdir(rdir)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

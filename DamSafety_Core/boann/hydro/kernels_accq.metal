@@ -591,6 +591,36 @@ inline real a9_patch_water(device const real* h, device const uint* s_cell, uint
     return w;
 }
 
+// a pump on the culvert link (Boann 13.4.0; structure.py): eqcap < 0 marks it, hd[2] / hd[3] are
+// its on / off intake levels, its table (nt lifts, then nt flows) the pump curve. It starts when
+// the intake level reaches on and stops when it falls to off (state word 6); Q from the curve at
+// the static lift (outlet level - intake level), the first flow below the first lift and the
+// last past the last; then the link's relaxation and draw cap as for a culvert.
+inline real a9_pump(device const real* tb, uint nt, real e_in, real e_out, real on, real off,
+                    device real* stw) {
+    real run = stw[6];
+    if (run == RL(0.0) && e_in >= on) {
+        run = RL(1.0);
+    } else if (run != RL(0.0) && e_in <= off) {
+        run = RL(0.0);
+    }
+    stw[6] = run;
+    if (run == RL(0.0)) {
+        return RL(0.0);
+    }
+    const real lift = e_out - e_in;
+    if (lift <= tb[0]) {
+        return tb[nt];
+    }
+    for (uint j = 1u; j < nt; ++j) {
+        if (lift <= tb[j]) {
+            const real f = (lift - tb[j - 1u]) / (tb[j] - tb[j - 1u]);
+            return tb[nt + j - 1u] + f * (tb[nt + j] - tb[nt + j - 1u]);
+        }
+    }
+    return tb[2u * nt - 1u];
+}
+
 inline void a9_culverts(device const real* z, device const real* h, device real* inq,
                         device const uint* s_cell, device const real* ser_ab, device real* sdh,
                         device real* st, constant Params& p) {
@@ -619,7 +649,9 @@ inline void a9_culverts(device const real* z, device const real* h, device real*
         }
         const bool bl = sdh[s_st + 6u] != RL(0.0);
         real q = RL(0.0);
-        if (de > RL(0.0)) {
+        if (hd[16] < RL(0.0)) {
+            q = a9_pump(blk + (uint)(hd[7] + RL(0.5)), nt, e_in, e_out, hd[2], hd[3], sdh + s_st);
+        } else if (de > RL(0.0)) {
             q = a9_ctab(blk + (uint)(hd[bl ? 21 : 7] + RL(0.5)), e_in - hd[0], de, hd[2], hd[3],
                         nh, nt);
         } else if (de < RL(0.0)) {

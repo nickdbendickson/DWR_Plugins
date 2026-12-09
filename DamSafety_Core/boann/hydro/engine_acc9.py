@@ -30,6 +30,7 @@ from . import bc9
 from . import bridge as br
 from . import breakline as bl
 from . import culvert as cv
+from . import structure as stc
 from . import losses
 from . import restart
 from . import roughness
@@ -38,7 +39,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "14.1.0"   # 14.1.0: ice cover (ice.py) and depth-varying n (roughness.py, k_ndep), off by default; 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
+VERSION = "14.4.0"   # 14.4.0: ice cover (ice.py) and depth-varying n (roughness.py, k_ndep), off by default; 14.3.0: face structures (weirs, roads, gates; pumps on the culvert link; structure.py); 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -141,7 +142,7 @@ class Deck:
             a = np.asarray(a, np.float64)
             n = np.where(np.isfinite(a) & (a != nodn) & (a >= 0.0), a, n_def)
         self.n = np.where(self.valid, n, 0.0)
-        # ice cover (ice.py) and depth-varying n (roughness.py), Boann 14.1.0: None unless asked
+        # ice cover (ice.py) and depth-varying n (roughness.py), Boann 14.4.0: None unless asked
         self.z, self.n, self.ice, self.depth_n = roughness.deck_extras(
             par, self.wd, self.z, self.n, self.valid, self.dx, self.xll, self.yll)
         roughness.refuse_visc(par, "Boann ACC")
@@ -211,14 +212,40 @@ class Deck:
                 raise EngineError("cannot read the bridge file: {}".format(e))
         # breaklines (breakline.py): crest elevations on the faces a line runs along
         self.crest = {}
+        self.breakline_warnings = []        # breakline.load's warnings, for the run's stats
         lf = path("breaklinefile")
         if lf:
             try:
-                self.crest = bl.load(lf, self.grid, self.z, par, self.wd)
+                self.crest = bl.load(lf, self.grid, self.z, par, self.wd,
+                                     notes=self.breakline_warnings)
             except bl.BreaklineError as e:
                 raise EngineError(str(e))
             except OSError as e:
                 raise EngineError("cannot read the breakline file: {}".format(e))
+
+        # weirs, roads, gates and pumps (structure.py): face laws on crest faces; pumps ride on
+        # the culvert link after the culverts
+        self.structures = None
+        sf = path("structurefile")
+        if sf:
+            try:
+                self.structures = stc.load(sf, self.grid, self.z, par, self.wd)
+                pumps = stc.pump_links(self.structures, self.grid, self.z)
+            except (stc.StructureError, bl.BreaklineError) as e:
+                raise EngineError(str(e))
+            except OSError as e:
+                raise EngineError("cannot read the structure file: {}".format(e))
+            if pumps:
+                if self.culvert_settings is None:
+                    try:
+                        self.culvert_settings = cv.Settings.from_par(par)
+                    except cv.CulvertError as e:
+                        raise EngineError(str(e))
+                self.culverts = self.culverts + pumps
+            try:
+                stc.crossings(self.structures, [lk.c.name for lk in self.culverts])
+            except stc.StructureError as e:
+                raise EngineError(str(e))
 
     def snapshot_times(self):
         if not (0.0 < self.saveint <= self.sim_time):
@@ -305,7 +332,17 @@ class Engine:
         self.rain = rain
         bblock, bbits = (br.kernel_pack(d.bridges, d.bridge_settings) if d.bridges
                          else (np.zeros(0), []))
-        zblock, zbits = (bl.kernel_pack(d.crest, d.nx) if d.crest else (np.zeros(0), []))
+        if d.structures is not None and d.structures.faces:
+            # weir / road / gate faces join the crest block (structure.py); a gate's opening is
+            # one more kernel series
+            def series_index(v):
+                series.append(_Series(v) if hasattr(v, "sample") else _Series(None, v))
+                return len(series) - 1
+            zblock, zbits = stc.crest_pack(d.crest, d.structures, d.nx, series_index)
+            self.n_slaw = len(d.structures.rows)
+        else:
+            zblock, zbits = (bl.kernel_pack(d.crest, d.nx) if d.crest else (np.zeros(0), []))
+            self.n_slaw = 0
         self.loss = d.losses is not None and rain != 0
         lay = ab.layout(d.ny, d.nx, len(s_cell), len(series), self.real,
                         n_cblock=cblock.size + bblock.size + zblock.size, loss=self.loss,
@@ -318,7 +355,7 @@ class Engine:
         if self.loss:
             a["nm"][cells:2 * cells] = 1.0
         self.ndep = 0
-        if d.depth_n is not None:                  # Boann 14.1.0: the curves after those (k_ndep)
+        if d.depth_n is not None:                  # Boann 14.4.0: the curves after those (k_ndep)
             self.ndep = cells * (2 if self.loss else 1)
             a["nm"][self.ndep:self.ndep + 5 * cells] = roughness.kernel_grids(d.depth_n, cells)
         ok = d.valid.ravel().astype(np.uint8) * np.uint8(ab.OK_VALID)
@@ -357,7 +394,7 @@ class Engine:
         self.bbase = 2 * len(series) + cblock.size
         if self.n_bface:
             a["ser_ab"][self.bbase:self.bbase + bblock.size] = bblock
-        self.n_zface = zblock.size // bl.BLOCK
+        self.n_zface = (zblock.size - self.n_slaw * stc.SBLK) // bl.BLOCK
         self.zbase = self.bbase + bblock.size
         if self.n_zface:
             a["ser_ab"][self.zbase:self.zbase + zblock.size] = zblock
@@ -598,6 +635,8 @@ def _run(d, bk, progress, cancel, say):
     mass_rows = []
     gauge_rows = []
     culvert_rows = []
+    struct_rows = []
+    struct_on = d.structures is not None and bool(d.structures.rows)
     last_row = dict(t=0.0, v=v_start, vin=0.0, vout=0.0, rain=0.0, mindt=None)
     mindt_int = [math.inf]
 
@@ -618,6 +657,11 @@ def _run(d, bk, progress, cancel, say):
             gauge_rows.append([t] + [g.discharge(qx, qy, d.dx) for g in d.gauges])
         if d.culverts:
             culvert_rows.append([t] + [v for c in eng.culvert_state() for v in c[:3]])
+        if struct_on:
+            qx, qy = eng.faces()
+            struct_rows.append([t, stc.face_flows(d.structures, np.asarray(qx, np.float64),
+                                                  np.asarray(qy, np.float64), d.dx),
+                                [c[0] for c in eng.culvert_state()] if d.culverts else []])
         last_row.update(t=t, v=v, vin=tot["vin"], vout=tot["vout"], rain=tot["rain"],
                         runon=tot["runon"] - tot.get("ret", 0.0))
         mindt_int[0] = math.inf
@@ -815,10 +859,18 @@ def _run(d, bk, progress, cancel, say):
         stats["culverts"] = culverts_out
     if d.bridges:
         stats["bridges"] = br.summary(d.bridges, d.bridge_settings, say)
-    if d.crest:
+    if struct_on:
+        stc.write_series(root, d.structures, struct_rows, [lk.c.name for lk in d.culverts])
+        peaks = [max([abs(r[1][k]) for r in struct_rows] or [0.0])
+                 for k in range(len(d.structures.rows))]
+        stats["structures"] = stc.summary(d.structures, peaks, say)
+    bw = list(getattr(d, "breakline_warnings", None) or [])
+    if d.crest or bw:
         stats["breaklines"] = bl.summary(d.crest, d.z, d.nx, d.dx)
         say("Breaklines: {faces} faces ({length_m} m), crest {rise_m_mean} m above the cells on "
             "average, {rise_m_max} m at most.".format(**stats["breaklines"]))
+        if bw:
+            stats["breaklines"]["warnings"] = bw          # outputs.manifest_warnings: run.json
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     if trk is not None:
         stats.update(trk.finish(root))

@@ -95,7 +95,7 @@ library only). The engine's own files do not change.
 | `<resroot>_results.nc` | Only when asked for (`nc`): the peak grids in one CF-1.8 NetCDF (classic, 64-bit offsets). |
 | `<resroot>_run.json` | Always: Boann and solver versions, device, command, the case's settings, every input file with its SHA-256, every output with its SHA-256, the CRS, the mass balance, the smallest time step and when, and warnings (volume error over 1 %, clipped water over 0.1 %, no coordinate system). |
 
-Case keys: `crs` (`EPSG:26914`, `26914`, WKT, or a path to a .prj; without it a `.prj` beside the
+Case keys: `crs` (`EPSG:26914`, `26914`, `ESRI:102003`, WKT, or a path to a .prj; without it a `.prj` beside the
 DEM is used), `outputs` (`tif`, `csv`, `geojson`, `nc`, `all` or `none`; default
 `tif csv geojson`), `extent_depths`, `arrival_bands`. `--outputs` on the command line overrides
 `outputs`. The GeoJSON polygons are traced cell by cell (cells that touch only at a corner are
@@ -103,7 +103,7 @@ separate polygons; every ring is simple) in the case's own coordinates, named in
 member. The NetCDF names its CRS with WKT, built in for WGS 84 / NAD83 geographic and their UTM
 zones, or taken from the `crs` key's WKT or .prj.
 
-## Units and the coordinate system (Boann 12.5.0, more .prj texts 13.5.1)
+## Units and the coordinate system (Boann 12.5.0, more .prj texts 13.5.1, the deck's declaration 14.1.0)
 
 Boann computes in SI and reads every number of a case as SI: the DEM's cell size and heights in
 metres, depths in metres, flows in m3/s (a `.bdy` series in m2/s, per metre of width), Manning's
@@ -124,14 +124,58 @@ system's header (for a local system in metres with heights in feet, convert only
 reproject an ArcInfo grid (its `.prj` saved without a byte-order mark, which GDAL does not read) and then convert its heights; or reproject with
 `gdalwarp -s_srs <the .prj>` to a metre system that keeps the `.prj`'s vertical datum in metres
 (`EPSG:26914+5703` for NAVD88, `+7968` for NGVD29), which converts heights in feet as it goes
-(do not convert them again). For any other vertical system use `-t_srs EPSG:26914 -novshift`,
-and with no vertical system `-t_srs EPSG:26914`; then multiply heights in feet by 0.3048 (US
-survey feet 0.3048006), keeping floating point (`-ot Float32`). The unit is read from the WKT (the `crs` key or the `.prj` beside the DEM;
+(do not convert them again). For any other vertical system, or none, use `-t_srs EPSG:26914
+-novshift` (without it GDAL moves a 3D geographic system's heights to the target's datum); then
+multiply heights in feet by 0.3048 (US survey feet 0.3048006), keeping floating point (`-ot Float32`). The unit is read from the WKT (the `crs` key or the `.prj` beside the DEM;
 the EPSG code is the horizontal system's own, else a compound system's own), or, for a bare EPSG
 code, from the EPSG registry's lists of projected codes that are not in metres, of geographic
-codes and of Mercator and Plate Carree codes (`crs_units.py`). A case with no `crs` and no `.prj` cannot be judged and runs with the "no
+codes, of Mercator and Plate Carree codes and (Boann 14.1.0) of compound codes whose horizontal
+part those lists stop, with their heights' unit and vertical datum (`crs_units.py`; such as
+EPSG:8707, ND North ft + NAVD88 ft, and EPSG:5498, NAD83 + NAVD88), and, since 14.1.0, of ESRI's
+projected codes not in metres and geographic codes, from 37000 up and the few below it that EPSG
+has no system for (NAD27 Michigan, Hawaii, Puerto Rico and St Croix in feet; a bare `102720`, ND
+North ft as ArcGIS shows it, ran in feet before and failed writing its first GeoTIFF). Below
+37000 Boann reads a code as EPSG's; `crs ESRI:102003` names an ESRI code outright. An ESRI code in
+metres, such as `102003`, now runs, but a GeoKey holds only an EPSG code below 32767: its GeoTIFFs
+name `ESRI:102003` in a user-defined GeoKey with none of its parameters, and GDAL reads them as a
+local system with no georeference (as it does a WKT with no EPSG code), so `run.json` warns,
+and the system is assigned to them before use (`gdal_edit.py -a_srs ESRI:102003 <the .tif>`).
+The GeoJSON files name it (`urn:ogc:def:crs:ESRI::102003`). A case with no `crs` and no `.prj` cannot be judged and runs with the "no
 coordinate system" warning; a height in feet under a `.prj` that says nothing of heights is not
 detected either, so check the DEM's vertical unit yourself.
+
+**The deck's declaration (Boann 14.1.0, the DEM unit contract).** `z_units` and `xy_units` in the
+`.par` (`[domain] z_units` / `xy_units` in a TOML case) say what the DEM's heights and coordinates
+are in. `metres` runs. A feet unit (`feet`, `ft`, `US survey feet` and the like) stops `boann run`
+before the solver starts, with how to convert; any other unit stops too. Left unset, the run warns
+and assumes metres. The run's stats and `run.json`'s `units` record the basis (`metres (declared)`
+or `metres (assumed; unverified)`), and `run.json`'s `warnings` name an assumed one. No check reads
+a grid's unit from its values: a grid in feet declared metres, or left undeclared, runs, with
+depths about 3.28 times too deep. Only a `breaklinedem` in metres, compared with the grid, can show
+it: its datum warning or stop then says the DEM reads as feet. The coordinate-system check above
+runs first, so a case whose coordinate system is in feet or degrees gets the route for that system.
+When the deck declares feet too, that stop says what its route does to the heights, so they are
+converted once: a reprojection that keeps a NAVD88 or NGVD29 vertical system in feet, in metres,
+converts them; one from a vertical system in metres (EPSG:4269+5703, 2265+5703), from none or with
+`-novshift`, and a local or ArcInfo system, convert nothing, and they are multiplied by 0.3048
+once. A system from the `crs` key is named for `gdalwarp -s_srs`, which does not read the deck. A
+bare code comes with `--config OSR_USE_NON_DEPRECATED NO`, as GDAL otherwise reads a deprecated
+code as its replacement (EPSG:6871, Pseudo-Mercator + EGM2008, as World Mercator, 21 km off at 47.5
+N; EPSG:7408, Amersfoort degrees + NAP, as RD New metres), and an ESRI code as `ESRI:` (PROJ has no
+`EPSG:102100`). A bare code of a horizontal system has no vertical datum to keep, so its target has
+none and `-novshift` (else GDAL moves a 3D geographic code's heights, EPSG:4957's by 0.8 m, to the
+target's datum); a compound code keeps its vertical datum in the target, as a `.prj` does. A file
+the key names is saved without a byte-order mark, which GDAL does not read (it refuses a WKT file
+with one). An ArcInfo `.prj` the key names is copied beside the DEM first, the only place GDAL
+reads one (without it, gdalwarp only relabels the grid). The key is changed after, to the system
+gdalwarp wrote (a local system's, in metres, as rescaled), as `boann run` reads it before any
+`.prj`. Past that check, the declaration's message says to change only the declaration when the
+heights or the grid are in metres, and to convert them once otherwise; it never counts a
+reprojection from a vertical system in metres as their conversion, and says that `boann run` reads
+no heights from a system with no vertical part, or from an EPSG code newer than its lists. A deck
+that says its heights are in feet is stopped even when its coordinate system says nothing of
+heights, or there is none, which the check above cannot see. The declaration covers breaklines too
+(below).
 
 Gravity: ACC and NIT use g = 9.81 m/s2; FV1, FV2, DG2, the sub-grid FV scheme and the culvert
 and bridge rules use 9.80665. The two are 0.03 % apart, far below any other error in a flood
@@ -251,7 +295,9 @@ magnitude between soils: sweep it with `boann ensemble --dist res_kd=...`. The f
 are in `reservoir.py`'s notes.
 
 `<resroot>.reservoir.csv` holds the routed pool every step (time, level, volume, inflow, breach
-and spillway flow, tailwater, breach invert and bottom width); the run's stats and `run.json`
+and spillway flow, tailwater, breach invert and bottom width), written once the run has finished
+(Boann 14.1.0: a case the engine stops, on a breakline in feet for example, leaves an earlier
+run's table as it was; the derived deck is written beside the deck before the engine runs); the run's stats and `run.json`
 carry the peak, its time, the volume released and the parameters used (and where Froehlich's
 filled them in). The flow series on the grid is thinned to stay within 0.2 % of the peak and
 scaled to keep the routed volume.
@@ -517,7 +563,7 @@ reads the soil group per cell (1-4 = A-D; 5-7 = A/D, B/D, C/D take D, or their d
 with `--drained`). `greenampt` maps USDA texture classes 1-11 (sand ... clay) through Rawls,
 Brakensiek and Miller (1983) Table 1 means, deficit = effective porosity x (1 - saturation).
 
-## Ice cover, depth-varying n and DG2 eddy viscosity (Boann 14.1.0)
+## Ice cover, depth-varying n and DG2 eddy viscosity (Boann 14.4.0)
 
 All three are off unless the deck asks for them; a deck without the words writes byte-identical files.
 
@@ -822,6 +868,7 @@ ground, so storage does not change. This is phase Q1 of the quadtree design; it 
 breaklinefile fills.geojson     # LineString / MultiLineString features, or text lines name x1 y1 x2 y2 ...
 breaklinedem lidar1m.asc        # optional: where crests come from when the lines carry no z
 breakline_width 6               # m: the transect across the line searched for the top (default 6)
+breakline_heights metres        # optional: keep heights that are metres but read as feet (Units)
 ```
 
 - **Snapping.** The line becomes a staircase of cell edges from corner to corner (the walk the
@@ -843,6 +890,105 @@ breakline_width 6               # m: the transect across the line searched for t
   flux, no cap). Steady 1 m2/s over a 1 m crest: upstream energy level 1.667 m against the weir's
   1.701 m (1.602 m without the cap; ACC 1.742 m).
 - **Other engines.** FV2, DG2, sub-grid FV and NIT stop with a message on a breakline deck.
+- **Units** (Boann 14.1.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
+  breaklines. Crest heights (vertex z, `crest_z`, the `breaklinedem`) are metres on the DEM's
+  datum, and the coordinates are in the DEM's CRS.
+  - **Stops:**
+    - a crest face reads as feet: as metres it stands more than 100 m above the ground under it,
+      and the same heights in feet would put it between 50 m below and 300 m above that ground.
+      Each line's own faces are tested, whatever their source, so a high fill and a
+      `breaklinedem` only partly in feet stop too;
+    - a vertex height reads as feet the same way. Each vertex that shapes the crest on the grid
+      is tested: on a valid cell against the ground there; off the grid or on NoData (at the end
+      of a segment that meets the grid, however far off) against the median ground under the
+      line, against a neighbouring vertex whose height fits the ground (2.5 to 4.5 times its
+      height and more than 100 m above it reads as feet), and by the walls it raises: more than
+      100 m above a neighbouring vertex, whether or not that one fits the ground (an upland
+      vertex off a sloping grid may not), with the crest of its segment climbing more than 50 m
+      above the ground on the grid toward it, where with the vertex in feet it would not. So one
+      vertex in feet among vertices in metres stops however far off it lies, and in a valley
+      below the line unless the valley is very deep (Not caught, below);
+    - the `breaklinedem` reads as feet over its overlap with the grid, or is more than 350 m from
+      the model DEM over nine tenths of it (another unit, such as centimetres), when 100 of its
+      cells or more meet the grid;
+    - a crest face from the `breaklinedem` stands more than 350 m above the ground under it (no
+      embankment is that tall): a part of it in another unit under the line, however small
+      (decimetres, centimetres or millimetres where they do not read as feet: Not caught,
+      below), or a no-data value its header does not declare;
+    - no line of the file meets the grid and some line lies far off it: more than 50 km away,
+      or twice the grid's size if that is more, but never more than 100 km. That happens with
+      another CRS (State Plane feet beside a UTM grid, the next UTM zone, longitude and
+      latitude, the DEM's own CRS in feet), or a file for another part of the state; the
+      message says when the lines fit the grid as feet or look like longitude and latitude;
+    - the `breaklinedem`'s extent misses the grid;
+    - a coordinate, a vertex height or a `crest_z` is not a finite number, or a feature's
+      geometry is missing or is not a LineString or MultiLineString of `[x, y]`, `[x, y, z]` or
+      `[x, y, z, m]` numbers (m is ignored), or the file is not UTF-8 text (a byte-order mark
+      is read);
+    - `breakline_heights` is anything but metres (Boann does not convert).
+  - **Runs:** lines that miss the grid but lie within that reach of it (a roads file may cover
+    several models; it warns when none meets the grid); a line on the grid that gives no face
+    (its ends snap to the same cell corner, or it runs along the border); a `breaklinedem`
+    clipped to strips along the lines; a level crest standing high above the ground, such as a
+    dam crest on a DEM with the dam taken out (unless it reads as feet, below).
+  - **Heights that are metres but read as feet:** a wall meant never to overtop takes
+    `crest_z 9999` (or vertex z 9999), which never reads as feet and does not warn, whatever the
+    ground (`crest_z 1000` on 265 m ground reads as feet; a crest above (ground + 300) / 0.3048
+    runs too, and warns when it stands over 350 m above the ground); otherwise add
+    `breakline_heights metres` to the deck (`[solver] breakline_heights = "metres"` in a TOML
+    case), which skips the feet tests and the 350 m face tests. A metre crest reads as feet when
+    it stands more than 100 m above the ground and more than 2.28 times the ground less 164 m
+    above it: any crest over 100 m tall on ground below about 116 m, over about 180 m on 150 m
+    ground, over about 290 m on 200 m ground. A tall dam there needs the deck word. Every feet
+    stop also says to divide the heights by 10, 100 or 1000 instead if they are in decimetres,
+    centimetres or millimetres, which can read as feet as well: a line wholly in one of them on
+    low ground (Not caught, below), and a vertex in one among vertices in metres on any ground.
+    The stop does not guess which unit it is.
+  - **Warns:**
+    - lines far off the grid beside lines on it (named), or no line on the grid and all of them
+      near it (past 50 km the warning asks to check the coordinate system);
+    - the `breaklinedem` is more than 15 m from the model DEM over nine tenths of their overlap
+      (another vertical datum, or ellipsoidal heights). One clipped to a fill's whole footprint,
+      toes included, does not warn, as its toes meet the ground; one that leaves out the lower part
+      of a fill the model DEM leaves out (a strip along the crest of a fill over about 15 m tall)
+      warns once nine tenths of its cells stand more than 15 m above the model DEM;
+    - a crest from `crest_z` or vertex z stands more than 350 m above the ground under it, unless
+      it is 9999: it never overtops, and decimetres or centimetres read as metres look the same;
+    - the `breaklinedem`'s datum warning, and its stop, say when the model DEM reads as feet
+      against it (more than 100 m above it, so on ground above about 44 m, with its heights times
+      0.3048 within 50 m below to 40 m above the `breaklinedem`'s in the median): this is where
+      a DEM in feet declared metres can show;
+    - a line's crest lies more than 15 m below the ground under it in the median, whatever its
+      source (its own heights or the `breaklinedem`) and whether or not it gives faces. The
+      warning names the source, and vertex z that are all 0 (placeholders from a 3-D export,
+      which come before `crest_z`).
+  - The warnings are in the run's stats (`breaklines.warnings`) on every engine that runs the
+    deck: ACC and FV1, uniform and on the quadtree, and FV2, DG2 and sub-grid FV when the lines
+    give no crest face (they stop on one). They are in `run.json`'s `warnings` too, and
+    `boann mesh` prints them.
+  - **Not caught:** a line in decimetres on ground below about 11 m (less under a high fill): a
+    crest in decimetres stands 9 times the ground plus 10 times its own height above it, short of
+    the 100 m the feet test needs, and runs ten times too high (centimetres below about 1 m,
+    millimetres below about 0.1 m). Higher, it does not run unremarked: up to about 146 m of
+    ground a line in decimetres reads as feet and stops (centimetres up to about 10 m,
+    millimetres up to about 1 m), the message naming the smaller units; above that its vertex z
+    and `crest_z` warn (more than 350 m above the ground) and run, and a `breaklinedem` stops.
+    Heights that lie below the ground (another datum, within the 50 m the feet test allows) move
+    these ranges up: 50 m below it, decimetres read as feet on ground from about 67 to 221 m,
+    centimetres about 52 to 62 m, millimetres about 50 to 51 m. A line that mixes one of these
+    units with metres can stop as feet on any ground. Also not caught: on ground below
+    about 44 m, a crest in feet near grade, which stands less than 100 m above it; a file in UTM
+    zone 13N that happens to land on a zone 14N grid (the zones' coordinates repeat); a file in
+    North Dakota's other State Plane zone (shifted 148 km in y) whose lines all lie more than
+    about 48 km (148 less the 100 km reach) from the grid edge it is shifted toward, the north
+    edge for a South-zone file on a North-zone grid: that needs a grid over about 50 km tall, and
+    it only warns (any line nearer that edge stops the file). On a grid over 148 km tall, lines
+    within (its height - 148) km of the other edge land on it, and the file runs with at most a
+    warning; a patch of `breaklinedem` on another datum under part of a long line (the line's
+    median hides it); a vertex in feet off the grid in a valley deeper below the line than 50 m or
+    a quarter of the line's height, whichever is more, when it stands less than 100 m above its
+    neighbour or the crest on the grid stays within 50 m of the ground.
+  - **Tests:** tests/test_boann_breakline_units.py.
 - **Tests** (tests/test_boann_breakline.py): watertight diagonal; still water held, lake at rest
   above a crest, levelling over it (ACC, float32 ACC, FV1); a crest below ground is bit for bit no
   file; crest from a fine DEM with a gap; gate G5: a 1 m road fill (4 m top, 1:3 sides) in a
@@ -850,6 +996,45 @@ breakline_width 6               # m: the transect across the line searched for t
   x = 700 m on time; FV1 3-4 cm, 21 % early, which the cap does not change), where the 10 m grid without the line drains it
   half a metre too low.
 - TOML: `[sources] breaklines` and `breakline_dem`; `breakline_width` goes in `[solver]`.
+
+## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 14.3.0)
+
+One GeoJSON file, one feature per structure, the `type` property saying what it is. Weir, road and
+gate lines are snapped to cell edges like breaklines and their law sets the flow on those faces;
+a pump is a culvert link that runs on a level switch. Written clean-room from Henderson (1966,
+ch. 6), Chow (1959), Villemonte (1947) and FHWA HDS-5.
+
+```
+structurefile works.geojson
+```
+
+| type | properties | law per metre of width |
+|---|---|---|
+| `weir` | `crest_z` (or line z, or `breaklinedem`), `c` (1.705), `n` (1.5) | q = C H^1.5 (1 - (Hd/H)^n)^0.385, linear to 0 past Hd/H 0.95 |
+| `road` | as weir, `c` 1.656 (HDS-5 Cr in SI), `culvert` (name in the culvert file) | the weir law; reported with its culvert as one crossing |
+| `gate` | `sill` (or the face bed), `opening` (m, or [[hours, m], ...]), `cc` / `cs` (0.61), `width` | the sill weir while H <= a; above it the smaller of the weir and the gate: free Cc a sqrt(2gH)/sqrt(1+Cc a/H), submerged Cs a sqrt(2g(H-Hd)), blended over 5 % of a |
+| `pump` | line from intake to outlet; `on`, `off`, `curve` [[lift m, Q m3/s], ...] or `q`, `radius` | Q from the curve at the static lift while running |
+
+- **Head.** H is on the upstream energy level (level + approach velocity head, at most half the
+  depth), as for bridges; Hd is the downstream level, each over the crest or sill.
+- **ACC, NIT.** The solver's face discharge stands unless it exceeds the law, then it is the law
+  (a cap). NIT sums the law over each coarse face's sub-edges, each on the higher of the
+  structure's crest and its own sill.
+- **FV1.** The face mass flux is the law (HLLC on a step passes too little to reach a cap), from
+  the levels one cell further out, at most critical flow of the giving cell; the momentum flux is
+  the law's jet, each side keeping its own pressure.
+- **Share.** A line drawn at an angle runs along more cell edges than its own length; each face's
+  law is scaled by (line length) / (staircase length), and a gate by `width` / staircase length.
+- **Output.** `<resroot>.structure`: each structure's signed Q at every mass row, and for a road
+  that names a culvert, a `<name>_crossing_Q` column (culvert + overtopping); run stats
+  `structures`. Pumps are in `<resroot>.culvert` with `pump: true`.
+- **Checks** on 2 m channels: weir free and drowned (q 0.5-2 m2/s) ACC and NIT within 1 % of the
+  law, FV1 within 1.5 %; submerged gates within 0.5 %; closed gate passes nothing; pump stops at
+  its off level, mass exact. A road + culvert crossing reports the culvert and overtopping flow
+  summing to the inflow. NIT on a bare 2 m drop surges with or without a gate (a NIT property).
+- **Other engines.** FV2, DG2, sub-grid FV, `fvq` and `accq` stop with a message on a structure
+  deck. Decks without a structure file run bit for bit as before.
+- **Tests:** tests/test_boann_structure.py. TOML: `[sources] structures`.
 
 ## NIT, the sub-grid local-inertial scheme (`--solver nit`, Boann 8.6.0)
 
@@ -918,6 +1103,41 @@ DEM cells.
   the 1 m DEM (r = 16): 1.74x faster at L = 32, CSI 0.9993 against the sums, largest depth
   difference 3 cm; at r = 4 it is slower (each face reads 2L + 2 more words), so use it at r >= 8.
   Above the top node the last segment extrapolates (exact for `sum d` once every sub-edge is wet).
+- **Per-sub-edge roughness** (off; Boann 14.2.0, after the face tables of van Ormondt et al. 2025,
+  GMD 18:843): `nitsubn 1` gives every face sub-edge its own Manning n (the mean of the two fine
+  pixels across it) and weights its conveyance term by n_face / n_k, so the face conveys as the
+  compound section sum d^(5/3) / n_k says instead of at the two cells' mean n. It lives in the
+  conveyance ladders (it turns them on, 32 levels); the kernels are unchanged and equal the
+  float64 reference to 1e-10 m with it on; a uniform n is the ladder run bit for bit. Checked on a
+  12 m channel (n 0.03) in a 320 m wooded floodplain (n 0.12), 80 m3/s, against the exact compound
+  normal depth: straight channel, 8 m cells +0.20 m -> +0.01 m, 16 m cells +0.26 m -> 0.00 m.
+  **But on a meandering channel against FV1 at 2 m it is worse** (8 m cells -0.16 -> -0.21 m,
+  16 m cells stage error 0.06 -> 0.29 m mean size, front 14 min late): a coarse face conveys the
+  channel straight across at the valley slope, ignoring the longer channel path, so NIT already
+  over-conveys a meander and the cell-mean n happens to offset it. Use it on straight channels
+  and leveed reaches with very different channel and bank n; leave it off on meanders.
+- **Not added:** a wet-fraction face table (SFINCS's) is the same update as the compound face here
+  (the fraction cancels; Segais 2026-12-05, to 7e-15), and equal-volume cell tables approximate
+  the exact sorted-bed inverse NIT already uses.
+- **Fine-terrain downscaling** (off; Boann 14.2.0, `downscale.py`, after Bryant et al. 2024 HESS
+  28:575 and Schumann et al. 2014): `nitdownscale` (bare = `bilinear`; or `costgrow`, `nearest`)
+  also writes `<resroot>.ds.max` / `.ds.mxe`. The peak surface of the wet coarse cells is
+  interpolated bilinearly between their centres (dry centres take no weight, so it reaches half a
+  cell into a dry neighbour), laid over the fine DEM (pixels at or above it dry) and kept only
+  where it connects to pixels the run wet itself. `costgrow` also carries the level `nitdsgrow`
+  (default 1) coarse cells into the low fringe of dry neighbours; unlike Bryant's published
+  method it stops there, because on a dam break an unlimited growth runs a flat level down the
+  whole dry valley ahead of the front (2.3x the Soukup reference area, 31x Absaraka). The `.max`
+  and every other file are unchanged, and the downscaled map does not hold the run's volume.
+  `boann downscale COARSE.asc FINE_DEM.asc OUT.asc [--coarse-dem DEM.asc] [--method ...]` does the
+  same for any coarse result (a depth grid with its coarse DEM, or a water-surface grid) on any
+  fine DEM. Checked against FV1 at the fine cell (CSI at 0.1 ft): NIT Soukup ravine 16 m 0.577 ->
+  0.598, 32 m 0.378 -> 0.385; Absaraka 30 / 60 / 90 m 0.728 / 0.683 / 0.689 -> 0.732 / 0.691 /
+  0.701 (`costgrow` 0.593 at Soukup 16 m, but lower than `.max` on Absaraka, which over-wets).
+  Plain ACC on block-mean DEMs, blocky coarse depth -> `boann downscale`: Absaraka 30 m 0.531 ->
+  0.537, 90 m 0.441 -> 0.465; Soukup 16 m 0.476 -> 0.501, 32 m 0.390 -> 0.428; depth RMSE 20-30 %
+  lower. A small gain: the coarse run's cell size matters far more (NIT at 30 m 0.73 against ACC
+  at 30 m 0.54 on Absaraka), and NIT's `.max` is already drawn on the fine terrain.
 - **Time step** `alpha dx / max(sqrt(g h) + |u|)`, alpha = min(cfl, 0.7), also held by each wet
   face's storage; the step's inflow counts as available water, so a breach cell's depth does not
   depend on cfl. Not for in-terrain breaches (`breachfile` is refused).
@@ -927,7 +1147,8 @@ DEM cells.
 
 | File | What it is |
 |---|---|
-| `nit_tables.py` | Volume tables, face sills and crests from the fine DEM; the opt-in conveyance ladders (13.1.0). |
+| `nit_tables.py` | Volume tables, face sills and crests from the fine DEM; the opt-in conveyance ladders (13.1.0) and their per-sub-edge roughness weights (14.2.0). |
+| `downscale.py` | Fine-terrain downscaling of a coarse peak surface (14.2.0): `nitdownscale` and `boann downscale`. |
 | `nit_ref.py` | The float64 reference step (the kernels equal it to 1e-10 m). |
 | `kernels_nit.metal`, `cpu_kernels_nit.cpp`, `cpu_kernels_nit_f32.cpp` | The kernels. |
 | `nit_backend.py` | Params, buffer layout, dispatch plan; Metal float32, CPU float64. |

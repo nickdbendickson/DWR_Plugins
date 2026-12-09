@@ -70,6 +70,9 @@ MF_FIX = 1.0e-4
 
 def refuse(d):
     """Stop on what the quadtree does not run yet, rather than run the deck without it."""
+    if getattr(d, "structures", None) is not None:
+        raise EngineError("the .par file has a structurefile, which Boann's quadtree FV1 does "
+                          "not run yet. Use the uniform engine for weirs, gates and pumps.")
     lo = getattr(d, "losses", None)
     if lo is not None and lo.runon:
         raise EngineError("the .par file asks for run-on infiltration (`runon`), which Boann's "
@@ -695,8 +698,11 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
         stats["culverts"] = cv.summary(eng.culverts, eng.culvert_state(), say)
     if eng.bridges:
         stats["bridges"] = brg.summary(eng.bridges, d.bridge_settings, say)
-    if getattr(d, "crest", None):
-        stats["breaklines"] = brk.summary(d.crest, d.z, d.nx, d.dx)
+    bw = list(getattr(d, "breakline_warnings", None) or [])
+    if getattr(d, "crest", None) or bw:
+        stats["breaklines"] = brk.summary(getattr(d, "crest", None) or {}, d.z, d.nx, d.dx)
+        if bw:
+            stats["breaklines"]["warnings"] = bw          # outputs.manifest_warnings: run.json
     say("Boann, quadtree FV1 ({}, {}): {} steps, {:.2f} h simulated in {:.1f} min on {:,} cells "
         "({:,} fine); volume error {:.3g} m3 of {:.4g} m3 injected.".format(
             bk.kind, bk.device, steps, t / 3600.0, wall / 60.0, nc, int(valid.sum()),

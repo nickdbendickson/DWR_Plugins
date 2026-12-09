@@ -10,10 +10,12 @@ writes that .par so it can be read or kept.
     roughness_file = "n.asc"     # manningfile (optional)
     start = "start.asc"          # startfile: initial depth (optional)
     arrival_depth = 0.0305       # inittm_depth, m
+    z_units = "metres"           # the DEM's height unit; feet are refused (convert first)
+    xy_units = "metres"          # the DEM's horizontal unit; feet are refused (reproject first)
     crs = "EPSG:26914"           # the outputs' coordinate system (EPSG, WKT or a .prj path)
     dem_fine = "dem1m.asc"       # NIT: a fine DEM that becomes the DEMfile, with r below
     r = 4                        # NIT / subfv: sub-grid factor (the deck word "subgrid")
-    roughness_classes = "lc.asc" # nclassfile: land-cover class grid for depth-varying n (14.1.0)
+    roughness_classes = "lc.asc" # nclassfile: land-cover class grid for depth-varying n (14.4.0)
     roughness_depth_table = "nd.txt"  # ndepthfile: CLASS Y1 N1 Y2 N2 per line (with the above)
 
     [time]
@@ -34,7 +36,8 @@ writes that .par so it can be read or kept.
     bridges = "run.bridge"       # bridgefile (ACC, NIT, FV1; bridge_rules goes in [solver])
     breaklines = "fills.geojson" # breaklinefile: crest elevations on cell edges (ACC, FV1)
     breakline_dem = "lidar1m.asc"  # breaklinedem: where crests come from when the lines carry no z
-    ice = "ice.geojson"          # icefile: static ice cover polygons (14.1.0; ice_thickness,
+    structures = "works.geojson" # structurefile: weirs, roads, gates, pumps (ACC, NIT, FV1)
+    ice = "ice.geojson"          # icefile: static ice cover polygons (14.4.0; ice_thickness,
                                  # ice_n, ice_sg go in [solver])
     physicalinflow = true
 
@@ -57,8 +60,8 @@ writes that .par so it can be read or kept.
     name = "acc"                 # acc, fv, fv2, dg2, subfv, nit (the command line's --solver wins)
     limitslopes = true           # any other key is a .par word: true writes the bare word,
     facerule = "slope"           # false leaves it out, a value writes "word value"
-    ndepth = "0.2 0.06 2.0 0.025"  # one depth-varying n curve everywhere (ACC, FV1, DG2; 14.1.0)
-    visc = "wu"                  # DG2 Wu eddy viscosity ("wu C3D C2D"; 14.1.0)
+    ndepth = "0.2 0.06 2.0 0.025"  # one depth-varying n curve everywhere (ACC, FV1, DG2; 14.4.0)
+    visc = "wu"                  # DG2 Wu eddy viscosity ("wu C3D C2D"; 14.4.0)
 
     [losses]                     # losses (losses.py, Boann 11.2.0 / 13.3.0); off when absent
     method = "scs"               # losses: scs (curve number) or greenampt
@@ -120,6 +123,7 @@ PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfil
          ("sources", "reservoir"): "reservoirfile",
          ("sources", "culverts"): "culvertfile", ("sources", "bridges"): "bridgefile",
          ("sources", "breaklines"): "breaklinefile", ("sources", "breakline_dem"): "breaklinedem",
+         ("sources", "structures"): "structurefile",
          ("sources", "ice"): "icefile", ("domain", "roughness_classes"): "nclassfile",
          ("domain", "roughness_depth_table"): "ndepthfile",
          ("output", "pointfile"): "pointfile", ("output", "flowlines"): "flowlines",
@@ -152,6 +156,8 @@ WORDS = {("output", "dirroot"): "dirroot", ("output", "resroot"): "resroot",
          ("mesh", "relief"): "qt_relief"}
 FLAGS = {("sources", "physicalinflow"): "physicalinflow", ("losses", "runon"): "runon",
          ("mesh", "refine_channels"): "qt_channels"}
+# the DEM unit contract (deckio.resolve_units): written as the .par words of the same name
+UNITS = {("domain", "z_units"): "z_units", ("domain", "xy_units"): "xy_units"}
 OFF_FLAGS = {("mesh", "dry_skip"): "qt_dryskip"}    # on by default; false writes '<word> 0'
 KEPT = {("domain", "crs"), ("domain", "dx_fine"), ("output", "arrival_depths"),
         ("output", "outputs"), ("output", "extent_depths"), ("output", "arrival_bands")}
@@ -376,6 +382,12 @@ def read_case(path):
                     raise TomlError("[output] resroot must be a plain file name (letters, digits, "
                                     "'_', '-', '.'), not {!r}".format(v))
                 lines.append((WORDS[key], p(v) if k == "dirroot" else v))
+            elif key in UNITS:
+                # a unit name may be several words ("US survey feet"): the .par line keeps the
+                # rest of the line, and deckio.resolve_units names or refuses it
+                if not isinstance(v, str) or not v.strip() or _breaks_a_line(v):
+                    raise TomlError("[{}] {} must be a unit name such as \"metres\"".format(t, k))
+                lines.append((UNITS[key], " ".join(v.split())))
             elif key in FLAGS:
                 if not isinstance(v, bool):
                     raise TomlError("[{}] {} must be true or false".format(t, k))
