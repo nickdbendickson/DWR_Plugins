@@ -6,7 +6,7 @@ The Soukup deck kit (`make_decks.py`, `section_check.py`) now lives in `tools/so
 
 ## Absaraka ND00199: Grok Bot HEC-RAS 6.6 v3 runs stopped; superseded by the 12-08 HEC-RAS 7.0.2 banded model and the Boann G7 runs (added 2026-12-08)
 
-Sources: `/workspace/absaraka_grokbot_hecras_20261206/logs/v3_slow_investigation/FINDINGS.md` (read-only investigation, 3:10–3:40 PM CST on Dec 7) and the lock `/workspace/heavy_model_absaraka_bca_v3_20261206.lock`. The replacement and the do-not-use note are from `/workspace/absaraka_boann_g7_20261208/absaraka_boann_g7_grokbot/BRIEF.md`. The G7 results page, ready to fill in, is [`docs/results/absaraka_g7_20261208.md`](results/absaraka_g7_20261208.md). Times below are CST.
+Sources: `/workspace/absaraka_grokbot_hecras_20261206/logs/v3_slow_investigation/FINDINGS.md` (read-only investigation, 3:10–3:40 PM CST on Dec 7) and the lock `/workspace/heavy_model_absaraka_bca_v3_20261206.lock`. The replacement and the do-not-use note are from `/workspace/absaraka_boann_g7_20261208/absaraka_boann_g7_grokbot/BRIEF.md`. The G7 results page is [`docs/results/absaraka_g7_20261208.md`](results/absaraka_g7_20261208.md); it was filled in on 12-09 with the official PC G7 numbers (relayed by Grok Bot 12-09): `fvq_bl` 27 (10) and `fv1_bl` 27 (10) pass against the 12-08 HEC-RAS 2D overflow reference of 30, `acc_bl` 25 (10) and `acc` 18 (9) fail, and `accq_bl` has no result. The pass/fail result depends on the reference: the 12-09 HEC-RAS notch run gives 18 (6). Times below are CST.
 
 **Status: SUPERSEDED, not a baseline.** Nick's 12-08 brief replaced these HEC-RAS 6.6 runs with his own HEC-RAS 7.0.2 banded model and with the Boann G7 runs. The brief says: "This replaces the HEC-RAS runs (stop those; don't restart them)."
 
