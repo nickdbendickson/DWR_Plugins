@@ -148,30 +148,33 @@ detected either, so check the DEM's vertical unit yourself.
 `.par` (`[domain] z_units` / `xy_units` in a TOML case) say what the DEM's heights and coordinates
 are in. `metres` runs. A feet unit (`feet`, `ft`, `US survey feet` and the like) stops `boann run`
 before the solver starts, with how to convert; any other unit stops too. Left unset, the run warns
-and assumes metres. The run's stats record the basis (`metres (declared)` or `metres (assumed;
-unverified)`). The coordinate-system check above runs first, so a case whose coordinate system
-is in feet or degrees gets the route for that system. When the deck declares feet too, that stop
-says what its route does to the heights, so they are converted once: a reprojection that keeps a
-NAVD88 or NGVD29 vertical system in feet, in metres, converts them; one from a vertical system in
-metres (EPSG:4269+5703, 2265+5703), from none or with `-novshift`, and a local or ArcInfo system,
-convert nothing, and they are multiplied by 0.3048 once. A system from the `crs` key is named for
-`gdalwarp -s_srs`, which does not read the deck. A bare code comes with `--config
-OSR_USE_NON_DEPRECATED NO`, as GDAL otherwise reads a deprecated code as its replacement
-(EPSG:6871, Pseudo-Mercator + EGM2008, as World Mercator, 21 km off at 47.5 N; EPSG:7408,
-Amersfoort degrees + NAP, as RD New metres), and an ESRI code as `ESRI:` (PROJ has no
-`EPSG:102100`). A bare code of a horizontal system has no vertical datum to keep, so its target
-has none and `-novshift` (else GDAL moves a 3D geographic code's heights, EPSG:4957's by 0.8 m,
-to the target's datum); a compound code keeps its vertical datum in the target, as a `.prj`
-does. A file the key names is saved without a byte-order mark, which GDAL does not read (it
-refuses a WKT file with one). An ArcInfo `.prj` the key names is copied beside the DEM first,
-the only place GDAL reads one (without it, gdalwarp only relabels the grid). The key is changed after, to the system gdalwarp wrote (a local
-system's, in metres, as rescaled), as `boann run` reads it before any `.prj`. Past that check, the
-declaration's message says to change only the declaration when the heights or the grid are in
-metres, and to convert them once otherwise; it never counts a reprojection from a vertical system
-in metres as their conversion, and says that `boann run` reads no heights from a system with no
-vertical part, or from an EPSG code newer than its lists. A deck that
-says its heights are in feet is stopped even when its coordinate system says nothing of heights,
-or there is none, which the check above cannot see. The declaration covers breaklines too
+and assumes metres. The run's stats and `run.json`'s `units` record the basis (`metres (declared)`
+or `metres (assumed; unverified)`), and `run.json`'s `warnings` name an assumed one. No check reads
+a grid's unit from its values: a grid in feet declared metres, or left undeclared, runs, with
+depths about 3.28 times too deep. Only a `breaklinedem` in metres, compared with the grid, can show
+it: its datum warning or stop then says the DEM reads as feet. The coordinate-system check above
+runs first, so a case whose coordinate system is in feet or degrees gets the route for that system.
+When the deck declares feet too, that stop says what its route does to the heights, so they are
+converted once: a reprojection that keeps a NAVD88 or NGVD29 vertical system in feet, in metres,
+converts them; one from a vertical system in metres (EPSG:4269+5703, 2265+5703), from none or with
+`-novshift`, and a local or ArcInfo system, convert nothing, and they are multiplied by 0.3048
+once. A system from the `crs` key is named for `gdalwarp -s_srs`, which does not read the deck. A
+bare code comes with `--config OSR_USE_NON_DEPRECATED NO`, as GDAL otherwise reads a deprecated
+code as its replacement (EPSG:6871, Pseudo-Mercator + EGM2008, as World Mercator, 21 km off at 47.5
+N; EPSG:7408, Amersfoort degrees + NAP, as RD New metres), and an ESRI code as `ESRI:` (PROJ has no
+`EPSG:102100`). A bare code of a horizontal system has no vertical datum to keep, so its target has
+none and `-novshift` (else GDAL moves a 3D geographic code's heights, EPSG:4957's by 0.8 m, to the
+target's datum); a compound code keeps its vertical datum in the target, as a `.prj` does. A file
+the key names is saved without a byte-order mark, which GDAL does not read (it refuses a WKT file
+with one). An ArcInfo `.prj` the key names is copied beside the DEM first, the only place GDAL
+reads one (without it, gdalwarp only relabels the grid). The key is changed after, to the system
+gdalwarp wrote (a local system's, in metres, as rescaled), as `boann run` reads it before any
+`.prj`. Past that check, the declaration's message says to change only the declaration when the
+heights or the grid are in metres, and to convert them once otherwise; it never counts a
+reprojection from a vertical system in metres as their conversion, and says that `boann run` reads
+no heights from a system with no vertical part, or from an EPSG code newer than its lists. A deck
+that says its heights are in feet is stopped even when its coordinate system says nothing of
+heights, or there is none, which the check above cannot see. The declaration covers breaklines too
 (below).
 
 Gravity: ACC and NIT use g = 9.81 m/s2; FV1, FV2, DG2, the sub-grid FV scheme and the culvert
@@ -797,7 +800,12 @@ breakline_heights metres        # optional: keep heights that are metres but rea
       vertex in feet among vertices in metres stops however far off it lies, and in a valley
       below the line unless the valley is very deep (Not caught, below);
     - the `breaklinedem` reads as feet over its overlap with the grid, or is more than 350 m from
-      the model DEM over nine tenths of it (another unit, such as centimetres);
+      the model DEM over nine tenths of it (another unit, such as centimetres), when 100 of its
+      cells or more meet the grid;
+    - a crest face from the `breaklinedem` stands more than 350 m above the ground under it (no
+      embankment is that tall): a part of it in another unit under the line, however small
+      (decimetres, centimetres or millimetres where they do not read as feet: Not caught,
+      below), or a no-data value its header does not declare;
     - no line of the file meets the grid and some line lies far off it: more than 50 km away,
       or twice the grid's size if that is more, but never more than 100 km. That happens with
       another CRS (State Plane feet beside a UTM grid, the next UTM zone, longitude and
@@ -813,18 +821,34 @@ breakline_heights metres        # optional: keep heights that are metres but rea
     several models; it warns when none meets the grid); a line on the grid that gives no face
     (its ends snap to the same cell corner, or it runs along the border); a `breaklinedem`
     clipped to strips along the lines; a level crest standing high above the ground, such as a
-    dam crest on a DEM with the dam taken out.
-  - **Heights that are metres but read as feet:** a wall meant never to overtop takes a crest
-    above (ground + 300) / 0.3048, such as `crest_z 9999` (`crest_z 1000` on 265 m ground reads
-    as feet); otherwise add `breakline_heights metres` to the deck (`[solver] breakline_heights =
-    "metres"` in a TOML case), which skips the feet tests.
+    dam crest on a DEM with the dam taken out (unless it reads as feet, below).
+  - **Heights that are metres but read as feet:** a wall meant never to overtop takes
+    `crest_z 9999` (or vertex z 9999), which never reads as feet and does not warn, whatever the
+    ground (`crest_z 1000` on 265 m ground reads as feet; a crest above (ground + 300) / 0.3048
+    runs too, and warns when it stands over 350 m above the ground); otherwise add
+    `breakline_heights metres` to the deck (`[solver] breakline_heights = "metres"` in a TOML
+    case), which skips the feet tests and the 350 m face tests. A metre crest reads as feet when
+    it stands more than 100 m above the ground and more than 2.28 times the ground less 164 m
+    above it: any crest over 100 m tall on ground below about 116 m, over about 180 m on 150 m
+    ground, over about 290 m on 200 m ground. A tall dam there needs the deck word. Every feet
+    stop also says to divide the heights by 10, 100 or 1000 instead if they are in decimetres,
+    centimetres or millimetres, which can read as feet as well: a line wholly in one of them on
+    low ground (Not caught, below), and a vertex in one among vertices in metres on any ground.
+    The stop does not guess which unit it is.
   - **Warns:**
     - lines far off the grid beside lines on it (named), or no line on the grid and all of them
       near it (past 50 km the warning asks to check the coordinate system);
     - the `breaklinedem` is more than 15 m from the model DEM over nine tenths of their overlap
-      (another vertical datum, or ellipsoidal heights). One clipped to a fill's footprint does
-      not warn, as its toes meet the ground; one clipped to a strip along a fill over about 15 m
-      tall that the model DEM leaves out can;
+      (another vertical datum, or ellipsoidal heights). One clipped to a fill's whole footprint,
+      toes included, does not warn, as its toes meet the ground; one that leaves out the lower part
+      of a fill the model DEM leaves out (a strip along the crest of a fill over about 15 m tall)
+      warns once nine tenths of its cells stand more than 15 m above the model DEM;
+    - a crest from `crest_z` or vertex z stands more than 350 m above the ground under it, unless
+      it is 9999: it never overtops, and decimetres or centimetres read as metres look the same;
+    - the `breaklinedem`'s datum warning, and its stop, say when the model DEM reads as feet
+      against it (more than 100 m above it, so on ground above about 44 m, with its heights times
+      0.3048 within 50 m below to 40 m above the `breaklinedem`'s in the median): this is where
+      a DEM in feet declared metres can show;
     - a line's crest lies more than 15 m below the ground under it in the median, whatever its
       source (its own heights or the `breaklinedem`) and whether or not it gives faces. The
       warning names the source, and vertex z that are all 0 (placeholders from a 3-D export,
@@ -833,18 +857,28 @@ breakline_heights metres        # optional: keep heights that are metres but rea
     deck: ACC and FV1, uniform and on the quadtree, and FV2, DG2 and sub-grid FV when the lines
     give no crest face (they stop on one). They are in `run.json`'s `warnings` too, and
     `boann mesh` prints them.
-  - **Not caught:** vertex z or `crest_z` in decimetres, centimetres or millimetres (a
-    `breaklinedem` in them stops); a file in UTM zone 13N that happens to land on a zone 14N
-    grid (the zones' coordinates repeat); a file in North Dakota's other State Plane zone
-    (shifted 148 km in y) whose lines all lie more than about 48 km (148 less the 100 km reach)
-    from the grid edge it is shifted toward, the north edge for a South-zone file on a
-    North-zone grid: that needs a grid over about 50 km tall, and it only warns (any line nearer
-    that edge stops the file). On a grid over 148 km tall, lines within (its height - 148) km of
-    the other edge land on it, and the file runs with at most a warning; a patch of
-    `breaklinedem` on another datum under part of a long line (the line's median hides it); a
-    vertex in feet off the grid in a valley deeper below the line than 50 m or a quarter of the
-    line's height, whichever is more, when it stands less than 100 m above its neighbour or the
-    crest on the grid stays within 50 m of the ground.
+  - **Not caught:** a line in decimetres on ground below about 11 m (less under a high fill): a
+    crest in decimetres stands 9 times the ground plus 10 times its own height above it, short of
+    the 100 m the feet test needs, and runs ten times too high (centimetres below about 1 m,
+    millimetres below about 0.1 m). Higher, it does not run unremarked: up to about 146 m of
+    ground a line in decimetres reads as feet and stops (centimetres up to about 10 m,
+    millimetres up to about 1 m), the message naming the smaller units; above that its vertex z
+    and `crest_z` warn (more than 350 m above the ground) and run, and a `breaklinedem` stops.
+    Heights that lie below the ground (another datum, within the 50 m the feet test allows) move
+    these ranges up: 50 m below it, decimetres read as feet on ground from about 67 to 221 m,
+    centimetres about 52 to 62 m, millimetres about 50 to 51 m. A line that mixes one of these
+    units with metres can stop as feet on any ground. Also not caught: on ground below
+    about 44 m, a crest in feet near grade, which stands less than 100 m above it; a file in UTM
+    zone 13N that happens to land on a zone 14N grid (the zones' coordinates repeat); a file in
+    North Dakota's other State Plane zone (shifted 148 km in y) whose lines all lie more than
+    about 48 km (148 less the 100 km reach) from the grid edge it is shifted toward, the north
+    edge for a South-zone file on a North-zone grid: that needs a grid over about 50 km tall, and
+    it only warns (any line nearer that edge stops the file). On a grid over 148 km tall, lines
+    within (its height - 148) km of the other edge land on it, and the file runs with at most a
+    warning; a patch of `breaklinedem` on another datum under part of a long line (the line's
+    median hides it); a vertex in feet off the grid in a valley deeper below the line than 50 m or
+    a quarter of the line's height, whichever is more, when it stands less than 100 m above its
+    neighbour or the crest on the grid stays within 50 m of the ground.
   - **Tests:** tests/test_boann_breakline_units.py.
 - **Tests** (tests/test_boann_breakline.py): watertight diagonal; still water held, lake at rest
   above a crest, levelling over it (ACC, float32 ACC, FV1); a crest below ground is bit for bit no

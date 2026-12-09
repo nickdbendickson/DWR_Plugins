@@ -833,6 +833,15 @@ def manifest_warnings(stats, mass_pct, crs, tif=False, geojson=False):
                      "them as a local system with no georeference: assign it to them before use "
                      "(for example gdal_edit.py -a_srs {0} <the .tif>){1}".format(
                          crs.label(), "; the GeoJSON files name it" if geojson else ""))
+    assumed = [k for k in ("z_units", "xy_units") if "assumed" in str(stats.get(k) or "")]
+    if assumed:
+        # Boann 13.6.0: deckio.resolve_units' undeclared units, kept in the record (run.json's
+        # units) and named here, not only in a Python warning at the run
+        w.append("the deck declares no {0}: Boann read the grid as metres, unverified (it does "
+                 "not check a grid's unit from its values, and a grid in feet read as metres "
+                 "gives depths about 3.28 times too deep); once the grid is known to be in "
+                 "metres, set {1} in the deck ([domain] in a TOML case)".format(
+                     " or ".join(assumed), " and ".join(k + " metres" for k in assumed)))
     bl = stats.get("breaklines")
     if isinstance(bl, dict):                  # breakline.load's unit warnings (Boann 13.6.0)
         w.extend(str(m) for m in bl.get("warnings") or ())
@@ -985,6 +994,7 @@ def post_run(par_path, stats, solver=None, products=None, command=None, started=
         "wall_s": stats.get("wall_s"), "sim_time_s": stats.get("sim_time_s"),
         "steps": stats.get("steps"), "cells": stats.get("cells"),
         "crs": crs.as_dict(),
+        "units": {"z": stats.get("z_units"), "xy": stats.get("xy_units")},
         "case": os.path.abspath(par_path),
         "settings": {k: (v if v is not True else True) for k, v in sorted(par.items())},
         "inputs": input_files(par_path, par),

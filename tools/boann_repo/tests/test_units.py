@@ -102,6 +102,10 @@ def test_feet_messages_name_the_right_fix_for_each_axis():
         assert '[domain] xy_units = "metres"' in m and "-s_srs EPSG:2265" in m, m
         assert "<the grid's .prj" not in m, m
         assert "EPSG:26914+5703" in m and "ellipsoidal" in m and "-novshift" in m, m
+        # the example carries -novshift itself, and the datum route says to leave it out, as
+        # GDAL converts heights in feet only without it (Boann 13.6.0 review)
+        assert "-t_srs EPSG:26914 -novshift -ot Float32" in m, m
+        assert "and leave out -novshift" in m and "(with -novshift it does not)" in m, m
         assert "If the grid is in metres, only change the declaration" in m, m
         assert "compound codes), so a code newer than them passes it" in m, m
 

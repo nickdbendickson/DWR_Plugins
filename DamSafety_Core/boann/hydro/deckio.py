@@ -182,7 +182,9 @@ def resolve_units(par):
     the grid while some lie far off it, and on a breaklinedem that reads as feet, misses the grid or
     is far from the model DEM. A TOML case declares them as [domain] z_units / xy_units (tomldeck.py
     writes them into the .par). Returns the (vertical, horizontal) unit strings for the run's stats
-    / manifest, so the basis is never left implicit.
+    and run.json's units (outputs.post_run, which warns there when one is assumed), so the basis is
+    never left implicit. Nothing here reads the grid's values: a grid in feet declared metres, or
+    left undeclared, runs.
     """
     def one(decl, axis):
         norm = _norm_unit(decl)
@@ -221,13 +223,15 @@ def resolve_units(par):
                        "feet, reproject the grid from the CRS it is really in (the case's "
                        "coordinate system is missing or wrong, or a code Boann does not read) to "
                        "a metre CRS, for example gdalwarp -s_srs EPSG:2265 "
-                       "-t_srs EPSG:26914 -ot Float32 -tr 10 10 (without -s_srs gdalwarp only "
-                       "relabels the grid), which writes the target's coordinate system for "
+                       "-t_srs EPSG:26914 -novshift -ot Float32 -tr 10 10 (without -s_srs "
+                       "gdalwarp only relabels the grid; without -novshift it can shift the "
+                       "heights of a source with a vertical CRS to another datum or to "
+                       "ellipsoidal heights), which writes the target's coordinate system for "
                        "it. If the source CRS has a vertical CRS on NAVD88 or NGVD29, keep it "
-                       "in metres in the target (EPSG:26914+5703 or EPSG:26914+7968): GDAL 3.4 "
-                       "or later then converts heights in feet. For any other vertical CRS add "
-                       "-novshift, or GDAL may shift the heights to another datum or to "
-                       "ellipsoidal heights. Multiply heights in feet that GDAL did not convert "
+                       "in metres in the target instead (EPSG:26914+5703 or EPSG:26914+7968) "
+                       "and leave out -novshift: GDAL 3.4 or later then converts heights in "
+                       "feet (with -novshift it does not). Multiply heights in feet that GDAL "
+                       "did not convert "
                        "by 0.3048, keeping them as floating point; then set {0}. Reproject a "
                        "breakline file and a breaklinedem to the same CRS.".format(_declare(axis)))
             raise EngineError(

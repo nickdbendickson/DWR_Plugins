@@ -19,7 +19,13 @@ that gives no face. A coordinate or height that is not a finite number, and a ge
 cannot be read or is missing, stop naming the feature; a crest_z written as text, and a file
 with a byte-order mark, are read, and a file that is not UTF-8 stops. A breaklinedem more than
 15 m from the model DEM over nine tenths of their overlap warns (another datum), past 350 m it
-stops (another unit); one clipped to a dam's footprint does not warn. A line whose crest lies
+stops (another unit); one clipped to a dam's footprint does not warn. A crest face from the
+breaklinedem more than 350 m above the ground stops, so a band in decimetres or centimetres under
+the line, or a strip of fewer than 100 cells, stops where the overlap's percentiles miss it; a
+crest from crest_z or vertex z that high warns unless it is 9999, which never reads as feet
+either, whatever the ground; every feet stop names decimetres, centimetres and millimetres,
+which can read as feet too, and a model DEM in feet against a breaklinedem in metres is named
+(13.6.0 review). A line whose crest lies
 more than 15 m below the ground in the median warns, whatever its source and whether or not it
 gives faces; through every engine that runs the deck the warnings are in the run's stats and
 run.json, and `boann mesh` prints them. Through cli.run a feet breakline stops with the message."""
@@ -44,6 +50,8 @@ FT = 0.3048
 NX, NY, DX = 40, 40, 10.0
 XLL, YLL = 500000.0, 5200000.0           # UTM zone 14N metres, as cases.valley_deck
 X_LINE = XLL + 200.0                     # a north-south line on the column line 20
+SMALLER = "If they are in decimetres, centimetres or millimetres, divide them by 10, 100 or 1000 "
+SMALLER_V = "If its vertex z are in decimetres, centimetres or millimetres, divide them by 10, 100 "
 
 
 def _terrain():
@@ -202,8 +210,10 @@ def boann_breakline_feet_on_a_high_fill_or_one_vertex_stops():
         g = _ground_on_line()
         # a crest in feet 18 to 250 m above the ground (a dam cut out of the DEM, or proposed)
         for h in (18.0, 25.0, 40.0, 250.0):
-            _stops(lambda: _load(d, [(_line(), {"crest_z": (g + h) / FT})]),
-                   ["line1", "crest_z", "read as feet", "0.3048"])
+            msg = _stops(lambda: _load(d, [(_line(), {"crest_z": (g + h) / FT})]),
+                         ["line1", "crest_z", "read as feet", "0.3048"])
+            # every feet stop names the smaller units too, which a mixed line can read as
+            assert SMALLER + "instead." in msg, (h, msg)
         # one vertex from a survey in feet, the others in metres: the faces near it stop
         cs = [[X_LINE, YLL + 20.0, (g + 2.0) / FT], [X_LINE, YLL + 200.0, g + 2.0],
               [X_LINE, YLL + 380.0, g + 2.0]]
@@ -245,6 +255,7 @@ def boann_breaklinedem_partly_in_feet_stops_under_the_line():
         msg = _stops(lambda: _with_dem(d, m), ["line1", "the breaklinedem lidar.asc",
                                                "read as feet", "partly in feet"])
         assert "36 of its 36 crest faces" in msg, msg
+        assert SMALLER + "instead." in msg, msg       # on North Dakota ground too (13.6.0 review)
         # an east-west line across the seam of a grid half in feet: half its faces
         m = _fine()
         m[:, C_LINE:] /= FT
@@ -286,6 +297,186 @@ def boann_breaklinedem_clipped_to_a_strip_or_a_dam_footprint_runs_quietly():
         assert len(crest) == 36 and said == [], (len(crest), said)
     finally:
         bl.SAMPLE_CAP = old
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breaklinedem_in_decimetres_or_centimetres_under_the_line_stops():
+    d = tempfile.mkdtemp(prefix="boann_bl_cm_")
+    try:
+        fine_path = os.path.join(d, "lidar.asc")
+        for k, unit in ((100.0, "centimetres"), (10.0, "decimetres")):
+            # a band a fifth of the grid wide under the line: nine tenths of the overlap still
+            # meets the model DEM, so the overlap's check passes it
+            m = _fine()
+            m[:, C_LINE - 20:C_LINE + 20] *= k
+            _asc(fine_path, m, FDX, XLL, YLL)
+            fine = bl.FineDEM(fine_path, deckio._read_asc)
+            assert bl.check_fine_dem(fine, _grid(), _terrain(), "lidar.asc") == [], unit
+            msg = _stops(lambda: _with_dem(d, m), [
+                "line1", "the breaklinedem lidar.asc", "stand more than 350 m above the model "
+                "ground", "decimetres or centimetres", "no-data value", "breakline_heights metres"])
+            assert "36 of its 36 crest faces" in msg, msg
+            # the override keeps it, as it keeps heights that read as feet
+            assert len(_with_dem(d, m, par={"breakline_heights": "metres"})) == 36
+        # a strip clipped to fewer than MIN_PAIRS cells: no overlap check at all
+        s = np.full((FNY, FNX), -9999.0)
+        s[10:55, C_LINE - 1:C_LINE + 1] = _fine()[10:55, C_LINE - 1:C_LINE + 1]
+        _asc(fine_path, s, FDX, XLL, YLL)
+        fine = bl.FineDEM(fine_path, deckio._read_asc)
+        assert len(bl._fine_pairs(fine, _grid(), _terrain())[0]) < bl.MIN_PAIRS
+        crest, said = _quiet(lambda: _with_dem(d, s))
+        assert len(crest) == 10 and said == [], (len(crest), said)       # metres: runs
+        cm = np.where(s > -9000.0, s * 100.0, s)
+        _stops(lambda: _with_dem(d, cm), ["line1", "lidar.asc", "more than 350 m", "up to 30"])
+        # a no-data value the header does not declare, under part of the line
+        nd = _fine()
+        nd[60:70, C_LINE - 2:C_LINE + 2] = 32767.0
+        _stops(lambda: _with_dem(d, nd), ["line1", "lidar.asc", "no-data value"])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_breakline_crest_over_350_m_warns_unless_it_is_9999():
+    d = tempfile.mkdtemp(prefix="boann_bl_tall_")
+    try:
+        g = _ground_on_line()
+        for feats, src in (([(_line(), {"crest_z": (g + 2.0) * 10.0})], "crest_z"),
+                           ([(_line(z=[(g + 2.0) * 10.0] * 2), {})], "vertex z"),
+                           ([(_line(), {"crest_z": 3000.0})], "crest_z")):
+            crest, said = _quiet(lambda: _load(d, feats))
+            assert len(crest) == 36, len(crest)                      # it runs
+            # the note names the line's own source (the closing text names crest_z 9999 anyway)
+            assert len(said) == 1 and "line1 (36 of 36 faces" in said[0] \
+                and "; {})".format(src) in said[0] \
+                and "decimetres or centimetres" in said[0] and "crest_z 9999" in said[0], said
+            notes = []
+            path = os.path.join(d, "bl.geojson")
+            bl.load(path, _grid(), _terrain(), {}, d, notes)
+            assert notes == said, (notes, said)                       # into the run's record
+            # metres declared for the breaklines: no warning
+            assert _quiet(lambda: _load(d, feats, {"breakline_heights": "metres"}))[1] == []
+        for v in (9999.0, g + 2.0, g + 340.0):
+            crest, said = _quiet(lambda: _load(d, [(_line(), {"crest_z": v})]))
+            assert len(crest) == 36 and said == [], (v, said)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _load_on(d, z, feats, par=None):
+    """breakline.load on the model grid with ground z: (crest, notes)."""
+    path = os.path.join(d, "bl.geojson")
+    _geojson(path, feats)
+    notes = []
+    return bl.load(path, _grid(), z, par or {}, d, notes), notes
+
+
+@test
+def boann_breakline_9999_never_reads_as_feet_and_every_feet_stop_names_smaller_units():
+    d = tempfile.mkdtemp(prefix="boann_bl_9999_")
+    try:
+        # on 2900 m ground 9999 as feet would be 148 m above it: the wall value never reads as
+        # feet, from crest_z or vertex z, and does not warn (13.6.0 review)
+        hi = np.full((NY, NX), 2900.0)
+        for feats in ([(_line(), {"crest_z": 9999.0})], [(_line(z=[9999.0, 9999.0]), {})]):
+            crest, notes = _load_on(d, hi, feats)
+            assert len(crest) == 36 and notes == [], (feats, notes)
+        _stops(lambda: _load_on(d, hi, [(_line(), {"crest_z": 2905.0 / FT})]),
+               ["line1", "read as feet", "crest_z 9999", SMALLER])         # feet still stop
+        crest, notes = _load_on(d, hi, [(_line(), {"crest_z": 12000.0})])
+        assert len(crest) == 36 and len(notes) == 1 and "crest_z 9999" in notes[0], notes
+        # heights in decimetres, centimetres or millimetres read as metres can read as feet too:
+        # a line wholly in one of them on low ground (decimetres on about 11 to 146 m of ground),
+        # a vertex in one among vertices in metres on any ground. Every feet stop names them all
+        # and guesses none: faces, a vertex off the grid, the breaklinedem's faces and its
+        # overlap, on low ground and on North Dakota's
+        low = ["read as feet", SMALLER + "instead."]
+        lo = np.full((NY, NX), 100.0)
+        _stops(lambda: _load_on(d, lo, [(_line(), {"crest_z": 1020.0})]),
+               ["line1"] + low)                                           # decimetres
+        _stops(lambda: _load_on(d, lo, [(_line(), {"crest_z": 102.0 / FT})]),
+               ["line1", "would be 2.0 m above it"] + low)                # feet: the same words
+        _stops(lambda: _load_on(d, np.full((NY, NX), 5.0), [(_line(), {"crest_z": 700.0})]),
+               low)                                                       # centimetres
+        # a decimetre crest 1 m high on 140 m ground reads as feet; 2 m high on 147 m ground a
+        # line wholly in decimetres no longer does (it warns over 350 m)
+        _stops(lambda: _load_on(d, np.full((NY, NX), 140.0), [(_line(), {"crest_z": 1410.0})]),
+               low)
+        crest, notes = _load_on(d, np.full((NY, NX), 147.0), [(_line(), {"crest_z": 1490.0})])
+        assert len(crest) == 36 and len(notes) == 1 and "350 m" in notes[0], notes
+        nd = np.full((NY, NX), 300.0)
+        _stops(lambda: _load_on(d, np.full((NY, NX), 306.0),
+                                [(_line(), {"crest_z": 308.0 / FT})]),
+               ["line1"] + low)                                           # North Dakota ground
+        # one vertex in decimetres or centimetres among vertices in metres on North Dakota ground:
+        # the crest between them climbs through heights that read as feet
+        for k in (10.0, 100.0):
+            mixed = [[X_LINE, YLL + 20.0, 302.0], [X_LINE, YLL + 200.0, 302.0 * k],
+                     [X_LINE, YLL + 380.0, 302.0]]
+            _stops(lambda: _load_on(d, nd, [(mixed, {})]), ["line1", "vertex z"] + low)
+        # a vertex in decimetres 10 km off the grid, on low ground (the faces on the grid climb
+        # only 37 m) and on North Dakota ground (the walls toward it)
+        far = [[X_LINE, YLL + 20.0, 102.0], [X_LINE, YLL + 10000.0, 1020.0]]
+        _stops(lambda: _load_on(d, lo, [(far, {})]),
+               ["vertex z", "read as feet", SMALLER_V])
+        far = [[X_LINE, YLL + 380.0, 302.0], [X_LINE, YLL - 10000.0, 3020.0]]
+        _stops(lambda: _load_on(d, nd, [(far, {})]),
+               ["1 of its 2 vertices", "has z 3020.0", "climbs to", SMALLER_V])
+        f = np.full((FNY, FNX), 100.0)
+        f[:, C_LINE - 1:C_LINE + 1] += 2.0
+        band = f.copy()
+        band[:, C_LINE - 20:C_LINE + 20] *= 10.0
+        _asc(os.path.join(d, "lidar.asc"), band, FDX, XLL, YLL)
+        _stops(lambda: _load_on(d, lo, [(_line(), {})], {"breaklinedem": "lidar.asc"}),
+               ["the breaklinedem lidar.asc"] + low)
+        _asc(os.path.join(d, "lidar.asc"), (f - 0.3) * 10.0, FDX, XLL, YLL)   # all of it
+        _stops(lambda: _load_on(d, lo, [(_line(), {})], {"breaklinedem": "lidar.asc"}),
+               ["the breaklinedem lidar.asc's heights"] + low)
+        # in decimetres on a datum 30 m below the model's, on 185 m ground; in feet on 300 m
+        _asc(os.path.join(d, "lidar.asc"), (f + 55.0) * 10.0, FDX, XLL, YLL)
+        _stops(lambda: _load_on(d, np.full((NY, NX), 185.0), [(_line(), {})],
+                                {"breaklinedem": "lidar.asc"}),
+               ["the breaklinedem lidar.asc's heights"] + low)
+        _asc(os.path.join(d, "lidar.asc"), (f + 200.0) / FT, FDX, XLL, YLL)
+        _stops(lambda: _load_on(d, nd, [(_line(), {})], {"breaklinedem": "lidar.asc"}),
+               ["the breaklinedem lidar.asc's heights"] + low)
+        _asc(os.path.join(d, "lidar.asc"), f, FDX, XLL, YLL)           # metres: runs quietly
+        crest, notes = _load_on(d, lo, [(_line(), {})], {"breaklinedem": "lidar.asc"})
+        assert len(crest) == 36 and notes == [], notes
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_model_dem_in_feet_against_a_metre_breaklinedem_is_named():
+    d = tempfile.mkdtemp(prefix="boann_bl_demft_")
+    try:
+        # a model DEM in feet, declared metres: no unit check reads it, but a breaklinedem in
+        # metres meets it about 700 m low (stops) on 306 m ground and 240 m low (warns) on 106 m
+        _asc(os.path.join(d, "lidar.asc"), _fine(), FDX, XLL, YLL)
+        _stops(lambda: _load_on(d, _terrain() / FT, [(_line(), {})],
+                                {"breaklinedem": "lidar.asc"}),
+               ["lidar.asc", "below the model DEM", "The model DEM reads as feet against it",
+                "convert it to metres", "not the breaklinedem"])
+        _asc(os.path.join(d, "lidar.asc"), _fine() - 200.0, FDX, XLL, YLL)
+        crest, notes = _load_on(d, (_terrain() - 200.0) / FT, [(_line(), {})],
+                                {"breaklinedem": "lidar.asc"})
+        said = [m for m in notes if "lidar.asc is" in m]
+        assert len(said) == 1 and "The model DEM reads as feet against it" in said[0], notes
+        # both in metres on another datum (25 m apart): the warning names no feet
+        crest, notes = _load_on(d, _terrain() - 175.0, [(_line(), {})],
+                                {"breaklinedem": "lidar.asc"})
+        assert notes and not any("reads as feet" in m for m in notes), notes
+        # a metre DEM, and lidar clipped to a strip with 0 (undeclared no-data) outside it: far
+        # below the DEM, but not where a DEM in feet would put it (93 m off once converted)
+        z0 = np.zeros((FNY, FNX))
+        z0[:, C_LINE - 8:C_LINE + 8] = _fine()[:, C_LINE - 8:C_LINE + 8]
+        _asc(os.path.join(d, "lidar.asc"), z0, FDX, XLL, YLL)
+        crest, notes = _load_on(d, _terrain(), [(_line(), {})], {"breaklinedem": "lidar.asc"})
+        said = [m for m in notes if "lidar.asc is" in m]
+        assert len(said) == 1 and "reads as feet" not in said[0], notes
+    finally:
         shutil.rmtree(d, ignore_errors=True)
 
 

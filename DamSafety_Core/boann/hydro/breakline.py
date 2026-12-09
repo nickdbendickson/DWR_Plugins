@@ -57,42 +57,72 @@ coordinates are in the DEM's CRS. load() stops:
     would not). Between a vertex in feet and one in metres the crest climbs hundreds of metres,
     and the faces there can miss the face test;
   - when the breaklinedem reads as feet over its overlap with the grid, or is more than 350 m from
-    the model DEM over nine tenths of it (another unit);
+    the model DEM over nine tenths of it (another unit), when MIN_PAIRS (100) of its cells or more
+    meet the grid;
+  - when a crest face from the breaklinedem stands more than 350 m above the ground under it (no
+    embankment is that tall): a part of it in another unit under the line, however small
+    (decimetres, centimetres or millimetres where they do not read as feet: Not caught, below), or
+    a no-data value its header does not declare;
   - when a coordinate, a vertex height or a crest_z is not a finite number, or a feature's
     geometry is missing or is not a LineString or MultiLineString of [x, y], [x, y, z] or
     [x, y, z, m] numbers (m is ignored), or the file is not UTF-8 text (a byte-order mark is
     read);
   - when the deck's breakline_heights is anything but metres (Boann does not convert).
 
-A wall meant never to overtop takes a crest above (ground + 300) / 0.3048, such as crest_z 9999
-(crest_z 1000 on 265 m ground reads as feet), and `breakline_heights metres` keeps heights that
-are metres but read as feet: it skips the feet tests.
+A wall meant never to overtop takes crest_z or vertex z 9999 (WALL), which never reads as feet and
+does not warn, whatever the ground (crest_z 1000 on 265 m ground reads as feet; a crest above
+(ground + 300) / 0.3048 runs too, and warns when it stands over 350 m above the ground).
+`breakline_heights metres` keeps heights that are metres but read as feet: it skips the feet tests
+and the 350 m face tests. A metre crest reads as feet when it stands more than 100 m above the
+ground and more than 2.28 times the ground less 164 m above it: any crest over 100 m tall on ground
+below about 116 m, over about 180 m on 150 m ground, over about 290 m on 200 m ground. A tall dam
+there needs it. Every feet stop also says to divide the heights by 10, 100 or 1000 instead if
+they are in decimetres, centimetres or millimetres, which can read as feet as well: a line wholly
+in one of them on low ground (Not caught, below), and a vertex in one among vertices in metres on
+any ground. The stop does not guess which unit it is.
 
 It warns when lines miss the grid: lines far off beside lines on it (it names them), or no line on
 the grid and all of them near it (within the reach above: the file changes nothing in this model; a
 roads file may cover several models; past 50 km the warning asks to check the CRS). It warns when
 the breaklinedem is more than 15 m from the model DEM over nine tenths of their overlap: another
-vertical datum, or ellipsoidal heights. A breaklinedem clipped to a fill's footprint does not warn,
-as its toes meet the ground, but one clipped to a strip along a fill over about 15 m tall that the
-model DEM leaves out can. And it warns when a line's crest lies more than 15 m below the ground
+vertical datum, or ellipsoidal heights. A breaklinedem clipped to a fill's whole footprint, toes
+included, does not warn, as its toes meet the ground; one that leaves out the lower part of a fill
+the model DEM leaves out (a strip along the crest of a fill over about 15 m tall) warns once nine
+tenths of its cells stand more than 15 m above the model DEM. It warns when a crest from crest_z or
+vertex z stands more than 350 m above the ground under it, unless it is 9999: such a crest never
+overtops, and decimetres or centimetres read as metres look the same. Its datum warning and stop
+say when the model DEM reads as feet against the breaklinedem (more than 100 m above it, so on
+ground above about 44 m, with its heights times 0.3048 within 50 m below to 40 m above the
+breaklinedem's in the median): no unit check reads a grid's values, and this is where a DEM in feet
+declared metres can show. And it warns when a line's crest lies more than 15 m below the ground
 under it in the median, whatever the crest's source (its own heights or the breaklinedem) and
 whether or not the line gives faces; the warning names the source, and vertex z that are all 0
-(placeholders, which come before crest_z). Every engine that runs the deck puts the warnings in
-the run's stats (breaklines.warnings): ACC and FV1, uniform and on the quadtree, and FV2, DG2
-and sub-grid FV when the lines give no crest face (they stop on one). outputs.post_run puts them
-in run.json's warnings, and `boann mesh` prints them.
+(placeholders, which come before crest_z). Every engine that runs the deck puts the warnings in the
+run's stats (breaklines.warnings): ACC and FV1, uniform and on the quadtree, and FV2, DG2 and
+sub-grid FV when the lines give no crest face (they stop on one). outputs.post_run puts them in
+run.json's warnings, and `boann mesh` prints them.
 
-Not caught: vertex z or crest_z in decimetres, centimetres or millimetres (a breaklinedem in them
-stops); a file in UTM zone 13N that happens to land on a zone 14N grid (the zones' coordinates
-repeat); a file in North Dakota's other State Plane zone (shifted 148 km in y) whose lines all lie
-more than about 48 km (148 less the 100 km reach) from the grid edge it is shifted toward, the
-north edge for a South-zone file on a North-zone grid: that needs a grid over about 50 km tall, and
-it only warns (any line nearer that edge stops the file). On a grid over 148 km tall, lines within
-(its height - 148) km of the other edge land on it, and the file runs with at most a warning; a
-patch of breaklinedem on another datum under part of a long line (the line's median hides it); a
-vertex in feet off the grid in a valley deeper below the line than 50 m or a quarter of the line's
-height, whichever is more, when it stands less than 100 m above its neighbour or the crest on the
-grid stays within 50 m of the ground.
+Not caught: a line in decimetres on ground below about 11 m (less under a high fill): a crest in
+decimetres stands 9 times the ground plus 10 times its own height above it, short of the 100 m the
+feet test needs, and runs ten times too high (centimetres below about 1 m, millimetres below about
+0.1 m). Higher, it does not run unremarked: up to about 146 m of ground a line in decimetres reads
+as feet and stops (centimetres up to about 10 m, millimetres up to about 1 m), the message naming
+the smaller units; above that its vertex z and crest_z warn (more than 350 m above the ground) and
+run, and a breaklinedem stops. Heights that lie below the ground (another datum, within the 50 m
+the feet test allows) move these ranges up: 50 m below it, decimetres read as feet on ground from
+about 67 to 221 m, centimetres about 52 to 62 m, millimetres about 50 to 51 m. A line that mixes
+one of these units with metres can stop as feet on any ground. Also not caught: on ground below
+about 44 m, a crest in feet near grade, which stands less than 100 m above it; a file in UTM zone
+13N that happens to land on a zone 14N grid (the zones' coordinates repeat); a file in North
+Dakota's other State Plane zone (shifted 148 km in y) whose lines all lie more than about 48 km
+(148 less the 100 km reach) from the grid edge it is shifted toward, the north edge for a
+South-zone file on a North-zone grid: that needs a grid over about 50 km tall, and it only warns
+(any line nearer that edge stops the file). On a grid over 148 km tall, lines within (its
+height - 148) km of the other edge land on it, and the file runs with at most a warning; a patch of
+breaklinedem on another datum under part of a long line (the line's median hides it); a vertex in
+feet off the grid in a valley deeper below the line than 50 m or a quarter of the line's height,
+whichever is more, when it stands less than 100 m above its neighbour or the crest on the grid
+stays within 50 m of the ground.
 
 Written from the design doc and Audusse et al. (2004). No other model's code was read.
 """
@@ -117,7 +147,17 @@ FOOT = 0.3048
 FEET_MIN_RISE = 100.0      # m: as metres, a crest this far above the ground under it
 FEET_FILL = (-50.0, 300.0)  # m: converted from feet, the crest's height above that ground
 DATUM_WARN = 15.0          # m: breaklinedem vs model DEM over nine tenths of their overlap: warns
-DATUM_STOP = 350.0         # m: the same, more than any vertical datum or embankment: stops
+DATUM_STOP = 350.0         # m: the same, more than any vertical datum or embankment: stops;
+                           # and a crest face that stands this far above the ground under it:
+                           # from the breaklinedem it stops, from crest_z or vertex z it warns
+WALL = (9999.0, 10000.0)   # crest_z or vertex z 9999 (to 10000): a wall meant never to overtop;
+                           # it never reads as feet and does not warn
+SMALL_UNITS = ((10.0, "decimetres"), (100.0, "centimetres"), (1000.0, "millimetres"))
+                           # heights in one of these read as metres can read as feet too (a line
+                           # wholly in one on low ground, a vertex in one among metres on any
+                           # ground): every feet stop names them
+DEM_FT_GAP = (-50.0, 40.0)  # m: a model DEM in feet, times 0.3048, less the breaklinedem's median:
+                           # the fills that median may hold, and an ellipsoidal or other datum
 SAMPLE_CAP = 1000000       # breaklinedem cells compared with the model DEM at most
 MIN_PAIRS = 100            # fewer breaklinedem cells on the model grid: no datum comparison
 NEAR_OFF = 50000.0         # m: a line that misses the grid by more (or by twice the grid's
@@ -416,6 +456,24 @@ def _reads_as_feet(crest, ground):
         return (crest - ground > FEET_MIN_RISE) & (fill > FEET_FILL[0]) & (fill < FEET_FILL[1])
 
 
+def _wall(crest):
+    """Elementwise: crest_z or vertex z at the wall value WALL (9999), which never reads as feet
+    or warns: a crest that high is meant never to overtop, wherever the ground is."""
+    crest = np.asarray(crest, float)
+    return (crest >= WALL[0]) & (crest < WALL[1])
+
+
+def _smaller_units(what):
+    """The sentence every feet stop gives: heights in a smaller unit (SMALL_UNITS) read as
+    metres can read as feet too, a line wholly in decimetres on ground from about 11 m to about
+    146 m (more where its heights lie below the ground), and a vertex in one of them among
+    vertices in metres on any ground, so the stop names them all and guesses none."""
+    names = [u for k, u in SMALL_UNITS]
+    divisors = ["{:.0f}".format(k) for k, u in SMALL_UNITS]
+    return " If {} in {} or {}, divide them by {} or {} instead.".format(
+        what, ", ".join(names[:-1]), names[-1], ", ".join(divisors[:-1]), divisors[-1])
+
+
 def _touches(xy, ext):
     """True when a segment of the polyline xy meets the rectangle ext = (x0, y0, x1, y1)."""
     p, d = xy[:-1], xy[1:] - xy[:-1]
@@ -576,27 +634,38 @@ def heights_checked(par):
         "as feet.".format(v))
 
 
-def _feet_stop(ln, crest, z, grid, source, fine_name=None):
-    """Stop when crest faces of line ln (its {(axis, f): crest} from place) read as feet."""
+def _face_rows(crest, z, grid):
+    """(keys, crests, ground) of a line's crest faces: the ground is the higher of the face's two
+    model cells."""
+    keys = list(crest)
+    zc = np.asarray([crest[k] for k in keys], float)
+    g = np.asarray([max(z.flat[L], z.flat[R]) for L, R in (face_cells(k, grid.nx)
+                                                            for k in keys)], float)
+    return keys, zc, g
+
+
+def _face_xy(key, grid):
+    """The middle of crest face (axis, f)."""
+    ax, f = key
     nx, dx = grid.nx, grid.dx
-    rows = []
-    for key, zc in crest.items():
-        L, R = face_cells(key, nx)
-        rows.append((key, zc, max(z.flat[L], z.flat[R])))
-    if not rows:
-        return
-    zc = np.asarray([r[1] for r in rows])
-    g = np.asarray([r[2] for r in rows])
-    bad = _reads_as_feet(zc, g)
-    if not bad.any():
-        return
-    ax, f = rows[int(np.flatnonzero(bad)[0])][0]
     if ax == 0:
         r, c = divmod(f, nx + 1)
-        x, y = grid.xll + c * dx, grid.ytop - (r + 0.5) * dx
-    else:
-        r, c = divmod(f, nx)
-        x, y = grid.xll + (c + 0.5) * dx, grid.ytop - r * dx
+        return grid.xll + c * dx, grid.ytop - (r + 0.5) * dx
+    r, c = divmod(f, nx)
+    return grid.xll + (c + 0.5) * dx, grid.ytop - r * dx
+
+
+def _feet_stop(ln, crest, z, grid, source, fine_name=None):
+    """Stop when crest faces of line ln (its {(axis, f): crest} from place) read as feet."""
+    if not crest:
+        return
+    keys, zc, g = _face_rows(crest, z, grid)
+    bad = _reads_as_feet(zc, g)
+    if fine_name is None:
+        bad &= ~_wall(zc)
+    if not bad.any():
+        return
+    x, y = _face_xy(keys[int(np.flatnonzero(bad)[0])], grid)
     mc, mg = float(np.median(zc[bad])), float(np.median(g[bad]))
     if fine_name is not None:
         what = "the breaklinedem {}".format(fine_name)
@@ -610,12 +679,62 @@ def _feet_stop(ln, crest, z, grid, source, fine_name=None):
         "breakline {}: {} of its {} crest faces (from {}; the first at x {:.0f}, y {:.0f}) stand "
         "{:.0f} m above the model ground in the median ({:.1f} on ground {:.1f} m), and the same "
         "heights in feet would be {:.1f} m {} it: they read as feet. Boann reads breakline "
-        "heights as metres on the DEM's datum (the deck's z_units covers them): {}. A wall "
-        "meant never to overtop can take a crest far above the ground (crest_z 9999); if these "
-        "heights really are metres, add breakline_heights metres to the deck ([solver] "
-        "breakline_heights = \"metres\" in a TOML case).".format(
-            ln.name, int(bad.sum()), len(rows), what, x, y, mc - mg, mc, mg,
-            abs(mc * FOOT - mg), "above" if mc * FOOT >= mg else "below", fix))
+        "heights as metres on the DEM's datum (the deck's z_units covers them): {}.{} A wall "
+        "meant never to overtop can take crest_z 9999; if these heights really are metres, add "
+        "breakline_heights metres to the deck ([solver] breakline_heights = \"metres\" in a "
+        "TOML case).".format(
+            ln.name, int(bad.sum()), len(keys), what, x, y, mc - mg, mc, mg,
+            abs(mc * FOOT - mg), "above" if mc * FOOT >= mg else "below", fix,
+            _smaller_units("they are")))
+
+
+def _tall(crest, z, grid):
+    """(keys, crests, rises, tall) of a line's crest faces: tall where a face stands more than
+    DATUM_STOP above the ground under it."""
+    keys, zc, g = _face_rows(crest, z, grid)
+    rise = zc - g
+    return keys, zc, rise, rise > DATUM_STOP
+
+
+def _tall_stop(ln, crest, z, grid, fine_name):
+    """Stop when crest faces line ln takes from the breaklinedem stand more than DATUM_STOP above
+    the ground under them: no embankment is that tall, and the breaklinedem has no wall to mean.
+    It is a part of it in another unit (decimetres, centimetres) where the line crosses it, or a
+    no-data value its header does not declare. check_fine_dem compares the whole overlap (nine
+    tenths of it, from MIN_PAIRS cells), so a band under the line, or a strip clipped to fewer
+    cells, gets through there and stops here."""
+    if not crest:
+        return
+    keys, zc, rise, tall = _tall(crest, z, grid)
+    if not tall.any():
+        return
+    x, y = _face_xy(keys[int(np.flatnonzero(tall)[0])], grid)
+    raise BreaklineError(
+        "breakline {}: {} of its {} crest faces, from the breaklinedem {} (the first at x {:.0f}, "
+        "y {:.0f}), stand more than {:.0f} m above the model ground under them, up to {:.0f} m: "
+        "no embankment is that tall. Where this line crosses it the breaklinedem may be in "
+        "another unit (decimetres or centimetres; only that part of it, if the rest meets the "
+        "model DEM) or hold a no-data value its header does not declare. Boann reads it as "
+        "metres on the DEM's datum: convert or mask those cells. If these heights really are "
+        "metres, add breakline_heights metres to the deck ([solver] breakline_heights = "
+        "\"metres\" in a TOML case).".format(
+            ln.name, int(tall.sum()), len(keys), fine_name, x, y, DATUM_STOP,
+            float(rise.max())))
+
+
+def _tall_note(ln, crest, z, grid, source):
+    """A line's crest from crest_z or vertex z standing more than DATUM_STOP above the ground on
+    some faces, not at the wall value WALL: (line, faces, highest rise), else None. Such a crest
+    never overtops; crest_z 9999 says that is meant, and decimetres or centimetres read as metres
+    look the same, so it warns and runs."""
+    if not crest:
+        return None
+    keys, zc, rise, tall = _tall(crest, z, grid)
+    tall &= ~_wall(zc)
+    if not tall.any():
+        return None
+    return "{} ({} of {} faces, up to {:.0f} m; {})".format(
+        ln.name, int(tall.sum()), len(keys), float(rise[tall].max()), source)
 
 
 def _vertex_feet_stop(ln, grid, z):
@@ -693,6 +812,7 @@ def _vertex_feet_stop(ln, grid, z):
             if up > CLIMB_WALL and down <= CLIMB_WALL:
                 bad[v] = True
                 climb[v] = (up, down)
+    bad &= ~_wall(ln.z)
     if not bad.any():
         return
     i = int(np.flatnonzero(bad)[0])
@@ -712,15 +832,16 @@ def _vertex_feet_stop(ln, grid, z):
         "y {:.0f}, has z {:.1f}, {:.0f} m {} the model ground ({:.1f} m{}), and the same "
         "height in feet would be {:.1f} m {} it{}. Boann reads breakline heights as metres on the "
         "DEM's datum (the deck's z_units covers them): multiply them by 0.3048 (US survey feet: "
-        "0.3048006). Between a vertex in feet and one in metres the crest climbs hundreds of "
-        "metres. A wall meant never to overtop can take a crest far above the ground (9999); if "
-        "these heights really are metres, add breakline_heights metres to the deck ([solver] "
+        "0.3048006).{} Between a vertex in feet and one in metres the crest climbs hundreds of "
+        "metres. A wall meant never to overtop can take vertex z or crest_z 9999; if these "
+        "heights really are metres, add breakline_heights metres to the deck ([solver] "
         "breakline_heights = \"metres\" in a TOML case).".format(
             ln.name, int(bad.sum()), len(ln.xy), ln.xy[i, 0], ln.xy[i, 1], ln.z[i],
             abs(ln.z[i] - g[i]), "above" if ln.z[i] >= g[i] else "below", g[i],
             "" if np.isfinite(_ground_at(grid, z, ln.xy[i:i + 1, 0], ln.xy[i:i + 1, 1])[0])
             else ", the median under the line, as the vertex is off the grid or on NoData",
-            abs(fill), "above" if fill >= 0 else "below", nb))
+            abs(fill), "above" if fill >= 0 else "below", nb,
+            _smaller_units("its vertex z are")))
 
 
 def _below_ground(ln, grid, z, fine=None, width=WIDTH_DEFAULT):
@@ -804,17 +925,29 @@ def check_fine_dem(fine, grid, z, name, feet=True):
             "stand {:.0f} m above the model DEM's ({:.1f} m), and the same heights in feet would "
             "be {:.1f} m {} it: they read as feet. Boann reads them as metres on the DEM's datum "
             "(the deck's z_units covers them): multiply them by 0.3048 (US survey feet: "
-            "0.3048006), keeping floating point (for example gdal_calc.py --type=Float32).".format(
-                name, mf, mf - mg, mg, abs(mf * FOOT - mg),
-                "above" if mf * FOOT >= mg else "below"))
+            "0.3048006), keeping floating point (for example gdal_calc.py --type=Float32).{}"
+            .format(name, mf, mf - mg, mg, abs(mf * FOOT - mg),
+                    "above" if mf * FOOT >= mg else "below",
+                    _smaller_units("they are")))
     lo, off, hi = (float(v) for v in np.percentile(f - g, [10.0, 50.0, 90.0]))
     side = "above" if off > 0 else "below"
+    dem_ft = ""
+    gap = mg * FOOT - mf
+    if mg - mf > FEET_MIN_RISE and DEM_FT_GAP[0] < gap < DEM_FT_GAP[1]:
+        # the model DEM, read as metres, meets the breaklinedem once converted from feet: no unit
+        # check reads a grid's values, so this is where a DEM in feet declared metres can show. A
+        # breaklinedem far below the DEM for another reason (a no-data value of 0, another
+        # datum) meets it in feet only by chance, so the band is narrow
+        dem_ft = (" The model DEM reads as feet against it: its heights times 0.3048 would be "
+                  "{:.1f} m {} the breaklinedem's in the median. If the DEM is in feet, convert "
+                  "it to metres (z_units in the README), not the breaklinedem.".format(
+                      abs(gap), "above" if gap >= 0 else "below"))
     if lo > DATUM_STOP or hi < -DATUM_STOP:
         raise BreaklineError(
             "the breaklinedem {} is {:.0f} m {} the model DEM in the median where they meet, and "
             "more than {:.0f} m over nine tenths of it: no vertical datum or embankment differs "
             "that much. Check its height unit (feet, centimetres) and its datum; Boann reads it "
-            "as metres on the DEM's datum.".format(name, abs(off), side, DATUM_STOP))
+            "as metres on the DEM's datum.{}".format(name, abs(off), side, DATUM_STOP, dem_ft))
     if lo > DATUM_WARN or hi < -DATUM_WARN:
         return [
             "the breaklinedem {} is {:.1f} m {} the model DEM in the median where they meet, and "
@@ -822,7 +955,8 @@ def check_fine_dem(fine, grid, z, name, feet=True):
             "ellipsoidal heights. Breakline crests come from it as they are, so check that both "
             "grids give heights on the same datum. (Two grids on one datum can differ this much "
             "too: lidar clipped to a strip along a tall fill the model DEM leaves out, or a water "
-            "surface over the model DEM's bathymetry.)".format(name, abs(off), side, DATUM_WARN)]
+            "surface over the model DEM's bathymetry.){}".format(
+                name, abs(off), side, DATUM_WARN, dem_ft)]
     return []
 
 
@@ -852,7 +986,7 @@ def load(path, grid, z, par, wd, notes=None):
         except ValueError:
             raise BreaklineError("breakline_width ({!r}) is not a number".format(w))
     ext = _extent(grid)
-    crest, low, zero, fromdem = {}, [], False, False
+    crest, low, zero, fromdem, high = {}, [], False, False, []
     for ln in lines:
         if len(ln.xy) < 2 or not _touches(ln.xy, ext):
             continue                     # no face; check_on_grid has spoken for it
@@ -861,6 +995,12 @@ def load(path, grid, z, par, wd, notes=None):
         if feet:
             _feet_stop(ln, one, z, grid, src, None if src else str(dem))
             _vertex_feet_stop(ln, grid, z)
+            if src is None:
+                _tall_stop(ln, one, z, grid, str(dem))
+            else:
+                h = _tall_note(ln, one, z, grid, src)
+                if h:
+                    high.append(h)
         dz = _below_ground(ln, grid, z, fine, width)
         if dz is not None and dz < -DATUM_WARN:
             nil = ln.z is not None and not np.any(ln.z)
@@ -881,6 +1021,13 @@ def load(path, grid, z, par, wd, notes=None):
                 ", or the breaklinedem may be where they cross it" if fromdem else "",
                 " Vertex z all 0 are placeholders from a 3-D export: vertex z comes before "
                 "crest_z and the breaklinedem, so drop the third coordinate." if zero else ""))
+    if high:
+        said.append(
+            "{} breakline(s) stand more than {:.0f} m above the model ground under them: {}{}. "
+            "Such a crest never overtops: a wall meant to can take crest_z 9999, which does not "
+            "warn. Otherwise these heights may be in decimetres or centimetres, which Boann "
+            "reads as metres: divide them by 10 or 100.".format(
+                len(high), DATUM_STOP, ", ".join(high[:5]), ", ..." if len(high) > 5 else ""))
     if notes is not None:
         notes.extend(said)
     else:
