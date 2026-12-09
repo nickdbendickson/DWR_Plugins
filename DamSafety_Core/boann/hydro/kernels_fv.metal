@@ -1112,14 +1112,9 @@ kernel void k_begin_fv(MF_ARGS_FV) {
     }
     sf[S_QIN] = qin;
     sf[S_VIN] += qin * dt;
-    if (p.n_culv != 0u) {
-        // CPU / serial path: rate each culvert (the GPU runs these as the parallel k_culv_rate),
-        // then book them in deck order. Bit-for-bit the old single mf_culverts loop.
-        for (uint k = 0u; k < p.n_culv; ++k) {
-            mf_culvert_rate(z, h, src, s_cell, ser_q, dt, p, k);
-        }
-        sf[S_VIN] += mf_culvert_apply(src, s_cell, ser_q, p) * dt;
-    }
+    // the culverts are planned by k_culv_rate (one thread each, parallel) and booked by
+    // k_culv_apply, dispatched after this kernel when p.n_culv != 0 (backends._fv_plan, the CPU
+    // mf_run_batch): both read the dt and the cleared patch src this kernel just set.
     // rainfall (FV1 only): one rate (m/s) over the whole grid, sampled at the step start like the
     // other series; k_cont_fv adds rate * dt of depth to every valid cell, wet or dry.
     float rr = 0.0f;
@@ -1595,6 +1590,33 @@ kernel void k_end_fv(MF_ARGS_FV) {
         sf[S_VIN] += qb * dt;
     }
     st[S_WMAX] = st[S_WNEXT];
+}
+
+// one thread per culvert: plan its rate and state for this step (mf_culvert_rate). Runs after
+// k_begin_fv has published dt and cleared the patch src, and before k_culv_apply books the
+// sources. The culverts read only the settled h / z, so they are independent and parallel.
+kernel void k_culv_rate(MF_ARGS_FV) {
+    if (gid.x >= p.n_culv) {
+        return;
+    }
+    device float* sf = (device float*)st;
+    float dt = sf[S_DT];
+    if (dt <= 0.0f) {
+        return;
+    }
+    mf_culvert_rate(z, h, src, s_cell, ser_q, dt, p, gid.x);
+}
+
+// one thread: book every culvert's planned patch sources into src in deck order and add their
+// inflow to Vin (mf_culvert_apply), after k_culv_rate. Serial so a cell two culverts share and
+// the booked inflow stay bit-for-bit, matching the old in-k_begin_fv loop.
+kernel void k_culv_apply(MF_ARGS_FV) {
+    device float* sf = (device float*)st;
+    float dt = sf[S_DT];
+    if (dt <= 0.0f) {
+        return;
+    }
+    sf[S_VIN] += mf_culvert_apply(src, s_cell, ser_q, p) * dt;
 }
 
 // -- dry-tile skip (see MF_TILE) ---------------------------------------------------------------
