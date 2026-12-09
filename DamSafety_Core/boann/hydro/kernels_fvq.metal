@@ -582,6 +582,34 @@ inline void mf_culvert_clear(device float* src, device const uint* s_cell,
     }
 }
 
+// a pump on the culvert link (Boann 13.4.0; structure.py; kernels_acc9.metal's a9_pump): eqcap < 0
+// marks it, hd[2] / hd[3] its on / off intake levels, its table (nt lifts, then nt flows) the
+// curve; state word 6 says whether it runs
+inline float mf_pump(device const float* tb, uint nt, float e_in, float e_out, float on, float off,
+                     device float* stw) {
+    float run = stw[6];
+    if (run == 0.0f && e_in >= on) {
+        run = 1.0f;
+    } else if (run != 0.0f && e_in <= off) {
+        run = 0.0f;
+    }
+    stw[6] = run;
+    if (run == 0.0f) {
+        return 0.0f;
+    }
+    float lift = e_out - e_in;
+    if (lift <= tb[0]) {
+        return tb[nt];
+    }
+    for (uint j = 1u; j < nt; ++j) {
+        if (lift <= tb[j]) {
+            float f = (lift - tb[j - 1u]) / (tb[j] - tb[j - 1u]);
+            return tb[nt + j - 1u] + f * (tb[nt + j] - tb[nt + j - 1u]);
+        }
+    }
+    return tb[2u * nt - 1u];
+}
+
 inline float mf_culverts(device const float* z, device const float* h, device float* src,
                          device const uint* s_cell, device const float* ser_q, float dt,
                          constant Params& p) {
@@ -610,7 +638,9 @@ inline float mf_culverts(device const float* z, device const float* h, device fl
         }
         bool bl = cw[s_st + 6u] != 0.0f;
         float q = 0.0f;
-        if (de > 0.0f) {
+        if (hd[16] < 0.0f) {
+            q = mf_pump(blk + (uint)(hd[7] + 0.5f), nt, e_in, e_out, hd[2], hd[3], cw + s_st);
+        } else if (de > 0.0f) {
             q = mf_ctab(blk + (uint)(hd[bl ? 21 : 7] + 0.5f), e_in - hd[0], de, hd[2], hd[3], nh,
                         nt);
         } else if (de < 0.0f) {

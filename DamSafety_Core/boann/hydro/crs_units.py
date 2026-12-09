@@ -8,7 +8,13 @@ and its GeoTIFFs would say "m". unit_problem() names the trouble for a Crs (outp
 Standard library only. NOT_METRE is the list of projected EPSG codes whose axes are not the
 metre (US survey foot, foot, yards, chains, links, the kilometre), read
 from the EPSG registry (PROJ 9.8.1, EPSG v12.029) - codes are facts, no text of the registry is
-kept. A code newer than the list passes; give such a system as a .prj and its WKT is read.
+kept - and, since Boann 14.1.0, of the ESRI codes PROJ 9.8.1 has (ArcGIS Pro 3.6) from 37000 up
+(State Plane feet, ESRI:102720, among them) and the few below it EPSG has no system for (NAD27
+Michigan, Hawaii, Puerto Rico and St Croix in feet; ESRI_BELOW); GEOGRAPHIC holds the geographic
+codes of both registries (ESRI's from 37000 up, and ESRI:4305).
+A code newer than the lists passes; give such a system as a .prj and its WKT is read.
+COMPOUND (Boann 14.1.0) lists the registry's compound codes whose horizontal part these lists
+stop, with their heights' unit and vertical datum.
 """
 import re
 
@@ -52,7 +58,61 @@ def _ranges(text):
     return tuple(out)
 
 
-NOT_METRE = _ranges(_NOT_METRE_TEXT)
+# ESRI's codes (Boann 14.1.0): a bare 102720 (ND North ft, as ArcGIS shows it) passed before, ran
+# in feet and stopped writing its GeoTIFFs. Below 37000 an ArcGIS WKID is the EPSG code of the same
+# system, so Boann reads a bare code there as EPSG's, except the 34 codes PROJ has only as ESRI's,
+# with no EPSG system of that number (ESRI_BELOW: EPSG:26788 is "crs not found"). ESRI:4812 is
+# not one: EPSG:4812 is another system, and Boann reads a bare 4812 as that.
+ESRI_BELOW = _ranges("""
+2181-2187 4305 20062-20063 24721 26761-26765 26788-26790 30591-30592 31491-31495 31917-31922
+32059-32060
+""")
+
+
+# ESRI's codes below 37000 whose EPSG code of the same number is another system: Boann reads a bare
+# code as the EPSG one, and `crs ESRI:<code>` is refused (outputs.parse_crs)
+ESRI_NOT_EPSG = {4812: "GCS_Voirol_Unifie_1960_Paris, in grads"}
+
+
+def esri_code(code):
+    """True for a code Boann reads as ESRI's: from 37000 up (not 900913, which PROJ has as
+    EPSG:900913), or one of ESRI_BELOW."""
+    if not code:
+        return False
+    c = int(code)
+    return 37000 <= c < 900000 or any(a <= c <= b for a, b in ESRI_BELOW)
+
+
+# ESRI's projected codes not in metres and geographic codes: from 37000 up, and ESRI_BELOW's
+_ESRI_NOT_METRE_TEXT = """
+26761-26765 26788-26790 32059-32060
+65061-65062 102041 102064 102068-102069 102118-102121 102217 102219-102220 102378-102379 102381
+102389-102398 102445-102447 102459-102468 102500-102519 102525-102529 102589 102599-102600
+102604 102629-102646 102648-102700 102704-102705 102707-102730 102733-102761 102763 102766
+102901-102950 102970 102974 102990-102992 102995-102996 103003-103008 103012-103014 103016
+103018 103022-103024 103027-103028 103032-103034 103037-103038 103041-103042 103045-103046
+103049-103050 103052 103054 103056 103059-103060 103063-103064 103069 103072-103073
+103077-103079 103083-103085 103088-103089 103094 103096 103100-103102 103104 103106
+103110-103112 103117-103120 103122 103125-103126 103129-103130 103133-103134 103137-103138
+103140 103142 103144 103146 103149-103150 103152 103158-103162 103166-103171 103173
+103176-103177 103180-103181 103184-103185 103189-103191 103196-103199 103225-103227
+103230-103231 103238-103243 103247-103249 103251 103253 103257-103259 103262-103263
+103267-103269 103272-103273 103276-103277 103280-103281 103284-103285 103287 103289 103291
+103294-103295 103298-103299 103376 103379-103380 103384-103386 103390-103392 103395-103396
+103400-103471 103473 103475 103479-103481 103483 103485 103489-103491 103496-103499 103501
+103504-103505 103508-103509 103512-103513 103515 103517 103519 103521 103524-103525 103527
+103544-103548 103552-103557 103561-103562 103565-103566 103569-103570 103574-103576
+103581-103583 103585 103587-103588 103590-103591 103593-103594 103695 103700-103793
+103891-103897 103900-103971 103978 103980 103982 103986-103987 103989
+"""
+_ESRI_GEOGRAPHIC_TEXT = """
+4305 37000-37008 37201-37208 37211-37235 37237-37243 37245-37247 37249-37255 37257 37259-37260 104000
+104009-104028 104030-104033 104047-104050 104100-104145 104179-104186 104199 104220-104221
+104223 104248 104256-104261 104286-104287 104304-104305 104602 104613 104644-104648 104653
+104664 104693 104696-104697 104700-104786 104800-104879 104896-104999
+"""
+
+NOT_METRE = _ranges(_NOT_METRE_TEXT + _ESRI_NOT_METRE_TEXT)
 
 # the geographic (longitude / latitude, 2D and 3D) EPSG codes, the same registry. Not every code
 # from 4000 to 4999 is one (EPSG:4487 is a Mexican UTM zone) and many are outside (EPSG:6318,
@@ -87,11 +147,11 @@ _GEOGRAPHIC_TEXT = """
 10898 10909-10910 10940-10941 10951-10952 10955-10956 10958-10959 10967-10968 11042-11043 20033
 20040-20041 20045-20046
 """
-GEOGRAPHIC = _ranges(_GEOGRAPHIC_TEXT)
+GEOGRAPHIC = _ranges(_GEOGRAPHIC_TEXT + _ESRI_GEOGRAPHIC_TEXT)
 
 
 def epsg_geographic(code):
-    """True for a geographic EPSG code (coordinates in degrees)."""
+    """True for a geographic EPSG or ESRI code (coordinates in degrees)."""
     if code is None:
         return False
     c = int(code)
@@ -99,7 +159,7 @@ def epsg_geographic(code):
 
 
 def epsg_not_metre(code):
-    """True for a projected EPSG code of the list (its axes are not metres)."""
+    """True for a projected EPSG or ESRI code of the lists (its axes are not metres)."""
     if code is None:
         return False
     c = int(code)
@@ -132,6 +192,54 @@ _NOT_GROUND_CODES = dict(
                                54004, 53004)]
     + [(c, "Plate Carree") for c in (4087, 4088, 3786, 32662, 32663, 54001, 54002, 53001, 53002)
        + tuple(c for c in range(102421, 102438) if c != 102429)])
+# Compound EPSG codes (a horizontal and a vertical system) whose horizontal part the lists above
+# stop, from the same registry (Boann 14.1.0; none there has its horizontal part in metres and its
+# heights in feet): code:horizontal code:height unit (m metre, f foot, u US survey foot) and
+# vertical datum (N NAVD88, G NGVD29, - another). A compound code in metres passes, as does one
+# newer than the list.
+_COMPOUND_TEXT = """
+5498:4269:mN 5499:4152:mN 5500:4759:mN 5628:4619:m- 5942:10875:m- 6144:10875:m- 6349:6318:mN
+6649:4617:m- 6696:4612:m- 6697:6668:m- 6700:4301:m- 6871:3857:m- 6893:3395:m- 6917:4757:m-
+7400:4807:m- 7404:4124:m- 7406:4267:uG 7407:32037:uG 7408:4289:m- 7409:4258:m- 7410:4134:m-
+7414:4301:m- 7423:4258:m- 8349:4747:m- 8350:4747:m- 8360:4258:m- 8700:2222:fN 8701:2223:fN
+8702:2224:fN 8703:2251:fN 8704:2252:fN 8705:2253:fN 8706:2256:fN 8707:2265:fN 8708:2266:fN
+8709:2269:fN 8710:2270:fN 8711:2273:fN 8712:3433:uN 8713:3434:uN 8714:2225:uN 8715:2226:uN
+8716:2227:uN 8717:2228:uN 8718:2229:uN 8719:2230:uN 8720:2231:uN 8721:2232:uN 8722:2233:uN
+8723:2234:uN 8724:2235:uN 8725:2238:uN 8726:2236:uN 8727:2237:uN 8728:2239:uN 8729:2240:uN
+8730:2241:uN 8731:2242:uN 8732:2243:uN 8733:3435:uN 8734:3436:uN 8735:2965:uN 8736:2966:uN
+8737:3417:uN 8738:3418:uN 8739:3419:uN 8740:3420:uN 8741:2246:uN 8742:2247:uN 8743:3451:uN
+8744:3452:uN 8745:26847:uN 8746:26848:uN 8747:2248:uN 8748:2249:uN 8749:2250:uN 8750:26849:uN
+8751:26850:uN 8752:26851:uN 8753:2254:uN 8754:2255:uN 8755:26852:uN 8756:3421:uN 8757:3422:uN
+8758:3423:uN 8759:3437:uN 8760:3424:uN 8761:2257:uN 8762:2258:uN 8763:2259:uN 8764:2260:uN
+8765:2261:uN 8766:2262:uN 8767:2263:uN 8768:2264:uN 8769:3734:uN 8770:3735:uN 8771:2267:uN
+8772:2268:uN 8773:2271:uN 8774:2272:uN 8775:3438:uN 8776:4457:uN 8777:3455:uN 8778:2274:uN
+8779:2275:uN 8780:2276:uN 8781:2277:uN 8782:2278:uN 8783:2279:uN 8784:3560:uN 8785:3566:uN
+8786:3567:uN 8787:5646:uN 8788:2283:uN 8789:2284:uN 8790:2285:uN 8791:2286:uN 8792:26853:uN
+8793:26854:uN 8794:2287:uN 8795:2288:uN 8796:2289:uN 8797:3736:uN 8798:3737:uN 8799:3738:uN
+8800:3739:uN 9286:4258:m- 9289:4258:m- 9290:4258:m- 9422:4258:m- 9423:4258:m- 9424:4258:m-
+9425:4258:m- 9426:4258:m- 9427:4258:m- 9428:4258:m- 9429:4258:m- 9430:4258:m- 9449:4258:m-
+9450:4258:m- 9452:4258:m- 9462:7844:m- 9463:7844:m- 9464:4283:m- 9500:4258:m- 9501:4312:m-
+9502:6135:f- 9503:6135:f- 9504:6135:f- 9505:4258:m- 9506:4258:m- 9507:4258:m- 9508:4258:m-
+9509:4258:m- 9510:4081:m- 9511:4081:m- 9512:4081:m- 9513:4081:m- 9514:4081:m- 9515:4081:m-
+9516:4081:m- 9517:7886:m- 9518:4326:m- 9519:5593:m- 9520:9333:m- 9521:5340:m- 9522:6318:m-
+9523:6318:m- 9524:6325:m- 9525:6325:m- 9526:6322:m- 9527:4167:m- 9528:4167:m- 9529:9470:m-
+9530:4624:m- 9531:5489:m- 9532:5489:m- 9533:5489:m- 9534:5489:m- 9535:5489:m- 9536:5489:m-
+9537:5489:m- 9538:9777:m- 9539:9777:m- 9540:4749:m- 9541:4463:m- 9542:4558:m- 9543:8998:m-
+9544:8252:m- 9656:9702:m- 9657:9702:m- 9705:4326:m- 9707:4326:m- 9723:4258:m- 9724:4258:m-
+9725:4258:m- 9785:9782:m- 9883:10875:m- 9907:4258:m- 9924:4258:m- 9948:4659:m- 9949:5324:m-
+9950:8086:m- 10156:4258:m- 10157:4258:m- 10245:4765:m- 10293:10284:m- 10318:10312:m-
+10355:4258:m- 10356:4258:m- 10357:4258:m- 10365:4737:m- 10486:4258:m- 10487:4258:m-
+10488:4258:m- 10507:9782:m- 10545:4258:m- 10553:4258:m- 10554:4258:m- 10555:4258:m-
+10556:4258:m- 10643:10636:m- 10644:10639:m- 10651:4747:m- 10652:4747:m- 10659:9067:m-
+10679:4258:m- 10686:4765:m- 10691:10690:m- 10692:10690:m- 10741:10736:m- 10742:10739:m-
+10765:10762:m- 10826:4661:m- 10839:10305:m- 10865:6311:m- 10904:10898:m- 10920:10910:m-
+11000:10875:m- 11158:10671:m- 20001:10875:m- 20037:8246:m- 20038:8240:m- 20043:9470:m-
+"""
+_HEIGHT_UNITS = {"m": ("metre", 1.0), "f": ("foot", 0.3048),
+                 "u": ("US survey foot", 0.3048006096012192)}
+_DATUM_TAGS = {"N": "NAVD88", "G": "NGVD29", "-": ""}
+COMPOUND = dict((int(c), (int(h), _HEIGHT_UNITS[v[0]], _DATUM_TAGS[v[1]]))
+                for c, h, v in (e.split(":") for e in _COMPOUND_TEXT.split()))
 # the old ArcInfo .prj written beside ASCII grids: keyword lines, no WKT. A number for Units or
 # Zunits is units per metre (3.2808 is the foot), as GDAL reads it.
 _ARC_PROJECTION_RE = re.compile(r"^\s*Projection\s+(\S+)", re.I | re.M)
@@ -331,6 +439,26 @@ def arcinfo_heights(text):
     return (z.group(1), f) if f is not None and abs(f - 1.0) > 1e-4 else None
 
 
+class _Code(object):
+    """An EPSG code alone, as unit_problem reads an outputs.Crs."""
+    wkt = None
+
+    def __init__(self, code):
+        self.epsg = code
+
+    def __bool__(self):
+        return True
+
+    __nonzero__ = __bool__
+
+    @property
+    def geographic(self):
+        return epsg_geographic(self.epsg)
+
+    def label(self):
+        return "EPSG:{}".format(self.epsg)
+
+
 def unit_problem(crs):
     """'' when the Crs is in metres (or is empty / cannot be judged), else one sentence that
     says what it is in. `crs` is an outputs.Crs (epsg, wkt, geographic, label())."""
@@ -344,6 +472,16 @@ def unit_problem(crs):
         if z:
             return ("the ArcInfo .prj gives the heights in a unit of {:.6g} m (Zunits {})"
                     .format(z[1], z[0]))
+        return ""
+    if not crs.wkt and crs.epsg in COMPOUND:        # judged by its parts
+        h, (name, factor), _datum = COMPOUND[crs.epsg]
+        p = unit_problem(_Code(h))
+        if p:
+            return p.replace("(EPSG:{})".format(h), "(EPSG:{}, whose horizontal part is EPSG:{})"
+                             .format(crs.epsg, h), 1)
+        if abs(factor - 1.0) > 1e-4:
+            return ("the vertical part of the coordinate system (EPSG:{}) measures heights in {} "
+                    "({:.10g} m)".format(crs.epsg, name, factor))
         return ""
     if crs.geographic:
         return ("the coordinate system ({}) is in degrees of longitude and latitude"
@@ -370,7 +508,8 @@ def unit_problem(crs):
             return ("the coordinate system ({}) measures in {} ({:.10g} m)"
                     .format(crs.label(), name or "a unit that is not the metre", factor))
     elif epsg_not_metre(crs.epsg):
-        return "the coordinate system (EPSG:{}) does not measure in metres (feet, in nearly every such system)".format(crs.epsg)
+        return ("the coordinate system ({}) does not measure in metres (feet, in nearly every such "
+                "system)".format(_code(crs.epsg)))
     vert = wkt_vertical_unit(crs.wkt) if crs.wkt else None
     if vert is not None and abs(vert[1] - 1.0) > 1e-4:
         return ("the vertical part of the {}coordinate system measures heights in {} ({:.10g} m)"
@@ -378,9 +517,119 @@ def unit_problem(crs):
     return ""
 
 
-def stop_message(problem, source=None):
+def height_unit(crs):
+    """(name, metres per unit) of the heights as a Crs gives them, from its vertical part, an
+    ArcInfo .prj's Zunits or a compound EPSG code of COMPOUND, or None when it gives none Boann
+    reads (no vertical part, Zunits NO, any other EPSG code alone). Boann 14.1.0."""
+    w = crs.wkt if crs else None
+    if not w:
+        return COMPOUND[crs.epsg][1] if crs and crs.epsg in COMPOUND else None
+    if is_arcinfo(w):
+        z = _ARC_ZUNITS_RE.search(w)
+        f = _arc_factor(z.group(1)) if z else None
+        if f is None:
+            return None
+        return "Zunits {}".format(z.group(1)), f
+    return wkt_vertical_unit(w)
+
+
+def _code(code):
+    """A code as gdalwarp takes it: an ESRI code (esri_code) as ESRI:<code>, the rest as
+    EPSG:<code>."""
+    return ("ESRI:{}" if esri_code(code) else "EPSG:{}").format(code)
+
+
+def _datum(crs):
+    """'NAVD88', 'NGVD29' or '' for the Crs's vertical system (vertical_datum, or COMPOUND)."""
+    if crs is None:
+        return ""
+    if crs.wkt:
+        return vertical_datum(crs.wkt)
+    return COMPOUND[crs.epsg][2] if crs.epsg in COMPOUND else ""
+
+
+def _key_source(crs, source):
+    """What to name with gdalwarp -s_srs for a WKT the deck's crs key gives (a bare code is
+    named in stop_message)."""
+    if source and source != "crs key":
+        return source                                   # the file the crs key names
+    return "<the crs key's WKT, saved to a file>"
+
+
+def _xy_not_metre(problem, crs):
+    """True when the case's horizontal axes are in a unit that is not the metre: as the problem
+    says, or, for a system stopped for another reason (Mercator, Plate Carree), as it reads."""
+    if ("measures in " in problem or "does not measure in metres" in problem
+            or "local (site) system in" in problem):
+        return True
+    w = crs.wkt if crs else None
+    if w and is_arcinfo(w):
+        u = _ARC_UNITS_RE.search(w)
+        f = _arc_factor(u.group(1)) if u else None
+        return f is not None and abs(f - 1.0) > 1e-4
+    if w:
+        u = wkt_local_unit(w) or wkt_linear_unit(w)
+        return u is not None and abs(u[1] - 1.0) > 1e-4
+    if crs and crs.epsg:
+        return epsg_not_metre(COMPOUND[crs.epsg][0] if crs.epsg in COMPOUND else crs.epsg)
+    return False
+
+
+def _deck_notes(problem, route, crs, declared):
+    """What the route does to what the deck declares in feet (`declared`: "z", "xy")."""
+    notes = ""
+    then = " Then set {0}_units metres in the deck ([domain] {0}_units in a TOML case). "
+    if "z" in declared:
+        h = height_unit(crs)
+        once = ("multiply them once by 0.3048 (US survey feet: 0.3048006), keeping floating "
+                "point")
+        if h is not None and abs(h[1] - 1.0) > 1e-4:
+            say = ("The deck also declares z_units feet, and the coordinate system gives the "
+                   "heights in a unit of {:.6g} m ({}) too: ".format(h[1], h[0] or "unnamed"))
+            if route == "general" and _datum(crs):
+                say += ("the reprojection above, keeping {} in metres, converts them, so do "
+                        "not multiply them as well.".format(_datum(crs)))
+            elif route == "general":
+                say += ("the reprojection above, with -novshift, does not convert them, so "
+                        "{}, as above.".format(once))
+            else:
+                say += "no reprojection converts them here, so {}, as above.".format(once)
+        elif h is not None:
+            say = ("The deck also declares z_units feet, but the coordinate system gives the "
+                   "heights in metres, so the route above does not convert them (on the same "
+                   "vertical datum in metres, or with -novshift, it leaves them as they are). "
+                   "If they are in feet, {} (before or after reprojecting), and the coordinate "
+                   "system's vertical part was wrong; if they are in metres, the declaration "
+                   "was.".format(once))
+        else:   # no vertical part, Zunits NO, or a code alone (a 3D geographic one has a height
+                # axis in metres, which Boann does not read; its route adds -novshift)
+            say = ("The deck also declares z_units feet, and Boann reads no unit for the "
+                   "heights from the coordinate system, so the route above does not convert "
+                   "them: {}.".format(once))
+        notes += say + then.format("z")
+    if "xy" in declared:
+        if _xy_not_metre(problem, crs):
+            notes += ("The deck also declares xy_units feet, and the coordinate system is not "
+                      "in metres either: once the grid is reprojected or rescaled as above, its "
+                      "cells are in metres." + then.format("xy"))
+        else:
+            notes += ("The deck also declares xy_units feet, but the coordinate system's "
+                      "horizontal axes are not in feet. If the grid's cells really are in feet, "
+                      "that coordinate system is wrong: reproject the grid from the system it "
+                      "is really in instead (gdalwarp -s_srs that system, for example "
+                      "EPSG:2265); if they are not, the declaration was wrong."
+                      + then.format("xy"))
+    return notes
+
+
+def stop_message(problem, source=None, crs=None, key=False, declared=()):
     """The whole message of the stop, for the command line. Each route was followed with GDAL
-    3.8 / PROJ 9.4, with and without an NGVD29-to-NAVD88 grid or a geoid model installed."""
+    3.8 / PROJ 9.4, with and without an NGVD29-to-NAVD88 grid or a geoid model installed.
+    Boann 14.1.0: `crs` is the case's outputs.Crs; `key` says it came from the deck's crs key,
+    which `boann run` reads before any .prj beside the DEM (so gdalwarp is told the key's system
+    and the key is changed after); `declared` holds the axes, "z" and "xy", the deck's z_units /
+    xy_units declare in feet, and a note says what the route does to them, so following the
+    stops converts heights in feet once."""
     where = " (from {})".format(source) if source else ""
     head = ("{}{}. Boann computes in metres: the DEM's cell size and heights, depths, the "
             "Manning grid and every length in the case are read as metres, so this grid would "
@@ -390,31 +639,81 @@ def stop_message(problem, source=None):
     multiply = ("multiply heights in feet by 0.3048 (US survey feet: 0.3048006), keeping "
                 "floating point (for example gdal_calc.py --type=Float32)")
     if "local (site) coordinate system" in problem:     # a local system in metres, heights in feet
-        return head + ("A local (site) system cannot be reprojected: no transformation links it "
-                       "to a map projection. Its grid is in metres, so convert only the heights: "
-                       "{}; then give the grid a .prj whose heights are in metres, or none. "
-                       .format(multiply) + tail)
-    if "local (site) system" in problem:
-        return head + ("A local (site) system cannot be reprojected: no transformation links it "
-                       "to a map projection. Rescale the grid instead: multiply xllcorner, "
-                       "yllcorner and cellsize in its header by the metres per unit, and {}; then "
-                       "give it a .prj with the site system in metres, or none. ".format(multiply)
-                       + tail)
-    if "ArcInfo .prj" in problem:
-        return head + ("GDAL reads an ArcInfo .prj only as dem.prj beside dem.asc, and not "
-                       "at all when it is saved with a byte-order mark (save it without one: "
-                       "with the mark, the gdalwarp below only relabels the grid). It takes "
-                       "only FEET, METERS or a number as its Units (change FT or FOOT to FEET) "
-                       "and never reads Zunits. Reproject the DEM to a metre system with gdalwarp "
-                       "-t_srs EPSG:26914 -ot Float32 -tr 10 10 (no -s_srs), and {}; then set "
-                       "Zunits to METERS or remove the .prj's Zunits line. ".format(multiply) + tail)
-    return head + ("Reproject the DEM to a metre system first, naming its .prj with -s_srs: "
-                   "GDAL's ASCII-grid driver reads only dem.prj in WKT1/ESRI form, and neither "
-                   "reads a .prj saved with a byte-order mark (save it without one). Keep the "
-                   ".prj's vertical datum in the target, in metres, and GDAL 3.4 or later "
-                   "converts heights in feet as it reprojects (do not convert them again): for "
-                   "example gdalwarp -s_srs <the .prj> -t_srs EPSG:26914+5703 -ot Float32 -tr 10 "
-                   "10 for NAVD88, or EPSG:26914+7968 for NGVD29. For any other vertical CRS use "
-                   "-t_srs EPSG:26914 -novshift, and with no vertical CRS -t_srs EPSG:26914; then "
-                   "{}. If only the heights are in feet, multiplying them and giving the grid a "
-                   ".prj with a metre vertical CRS is enough. ".format(multiply) + tail)
+        route = "local"
+        body = ("A local (site) system cannot be reprojected: no transformation links it "
+                "to a map projection. Its grid is in metres, so convert only the heights: "
+                "{}; then give the grid a .prj whose heights are in metres, or none. "
+                .format(multiply))
+    elif "local (site) system" in problem:
+        route = "local"
+        body = ("A local (site) system cannot be reprojected: no transformation links it "
+                "to a map projection. Rescale the grid instead: multiply xllcorner, "
+                "yllcorner and cellsize in its header by the metres per unit, and {}; then "
+                "give it a .prj with the site system in metres, or none. ".format(multiply))
+    elif "ArcInfo .prj" in problem:
+        route = "arcinfo"
+        body = ("GDAL reads an ArcInfo .prj only as dem.prj beside dem.asc, and not at all "
+                "when it is saved with a byte-order mark (save it without one: with the mark, "
+                "the gdalwarp below only relabels the grid). "
+                + ("Copy the file the crs key names there first (gdalwarp does not read the "
+                   "deck, cannot read an ArcInfo file through -s_srs, and with no .prj beside "
+                   "the DEM only relabels the grid). " if key else "") +
+                "It takes only FEET, METERS or a number as its Units (change FT or FOOT to "
+                "FEET) and never reads Zunits. Reproject the DEM to a metre system with gdalwarp "
+                "-t_srs EPSG:26914 -ot Float32 -tr 10 10 (no -s_srs), and {}; then set "
+                "Zunits to METERS or remove the .prj's Zunits line. ".format(multiply))
+    else:
+        route = "general"
+        bare = bool(key and crs is not None and crs.epsg and not crs.wkt)
+        # GDAL reads a deprecated code as its replacement unless told not to (Boann 14.1.0):
+        # EPSG:6871 (Pseudo-Mercator + EGM2008) as EPSG:6893 (World Mercator), 21 km off at 47.5 N,
+        # and EPSG:7408 (Amersfoort degrees + NAP) as EPSG:7415 (RD New metres). A WKT is read as
+        # it is written
+        why = (" (--config OSR_USE_NON_DEPRECATED NO keeps GDAL from reading a deprecated code as "
+               "its replacement, which can be another system)") if bare else ""
+        if bare and crs.epsg not in COMPOUND:
+            # a code that stops has no vertical datum to keep (a projected system of the lists,
+            # or a geographic one): with a geoid model installed, a compound target would make
+            # GDAL shift the heights from the ellipsoid, and a 3D geographic code (EPSG:4957)
+            # makes GDAL move them to the target's datum unless given -novshift. A compound code
+            # keeps its datum, below
+            name = None
+            body = ("Reproject the DEM to a metre system first, naming the crs key's system "
+                    "with -s_srs (gdalwarp does not read the deck). This code has no vertical "
+                    "datum to keep, so give the target none and add -novshift, and GDAL leaves "
+                    "the heights as they are: for example gdalwarp --config "
+                    "OSR_USE_NON_DEPRECATED NO -s_srs {} -t_srs EPSG:26914 -novshift -ot Float32 "
+                    "-tr 10 10{}; then {}. ".format(_code(crs.epsg), why, multiply))
+        elif bare:
+            name = ("Reproject the DEM to a metre system first, naming the crs key's system "
+                    "with -s_srs (gdalwarp does not read the deck). Keep its vertical datum")
+            src = "--config OSR_USE_NON_DEPRECATED NO -s_srs " + _code(crs.epsg)
+        elif key:
+            name = ("Reproject the DEM to a metre system first, naming the crs key's system "
+                    "with -s_srs (gdalwarp does not read the deck, and GDAL does not read a file "
+                    "saved with a byte-order mark: save it without one). Keep its vertical datum")
+            src = "-s_srs " + _key_source(crs, source)
+        else:
+            name = ("Reproject the DEM to a metre system first, naming its .prj with -s_srs: "
+                    "GDAL's ASCII-grid driver reads only dem.prj in WKT1/ESRI form, and neither "
+                    "reads a .prj saved with a byte-order mark (save it without one). Keep the "
+                    ".prj's vertical datum")
+            src = "-s_srs <the .prj>"
+        if name is not None:
+            body = (name + " in the target, in metres, and GDAL 3.4 or later converts "
+                    "heights in feet as it reprojects (do not convert them again): for example "
+                    "gdalwarp {} -t_srs EPSG:26914+5703 -ot Float32 -tr 10 10 for NAVD88, "
+                    "or EPSG:26914+7968 for NGVD29{}. For any other vertical CRS, or none, use "
+                    "-t_srs EPSG:26914 -novshift (a 3D geographic system has none, and GDAL "
+                    "moves its heights to the target's datum without -novshift); then {}. "
+                    "If only the heights are in feet, multiplying them and giving the grid a "
+                    ".prj with a metre vertical CRS is enough. ".format(src, why, multiply))
+    if key:
+        body += ("The deck's crs key gives this system ([domain] crs in a TOML case), and "
+                 "`boann run` reads it before any .prj beside the DEM: once the grid is "
+                 "converted, " + (
+                     "set the key to the site system as it then is, in metres (its WKT, or a "
+                     "file holding it), or remove it. " if route == "local" else
+                     "set the key to the system gdalwarp wrote (for example crs EPSG:26914) "
+                     "or remove it. "))
+    return head + body + _deck_notes(problem, route, crs, declared) + tail

@@ -9,6 +9,7 @@ Arrival time needs the `inittm_depth` keyword added by scripts/patch_lisflood.py
 the patch the release workflow applies. Without it LISFLOOD-FP
 ignores the keyword and records arrival at its internal wet/dry depth (about
 1 mm); `check_lisflood()` tells the two apart."""
+import json
 import math
 import os
 import subprocess
@@ -1220,6 +1221,28 @@ def raise_crest(dem, crest_xy, inflow_xy, top_m, length_m=200.0, width_m=12.0,
     data[raise_mask] = top_m
     return int(np.count_nonzero(raise_mask))
 
+def breaklines_on_grid(st, dem_real):
+    """3.154.0: the Boann breaklines of st that go into a deck on dem_real's grid: those that
+    meet it (boann_breaklines.on_grid, Boann's own test, border included). Boann gives a line
+    that misses the grid no crest face; since Boann 14.1.0 it stops a deck none of whose lines
+    meets the grid while one lies far off it (as a file in another CRS), and warns on one whose
+    lines all lie near it. The first pass's grid is small, so lines of the breaklines layer can
+    miss it. Records st.breaklines_written = (lines written, lines given), None for an engine
+    that takes no breaklines, and st.breakline_origin = the grid's lower-left corner (the
+    deck's local 0, 0)."""
+    st.breakline_origin = (dem_real.x0, dem_real.yll)
+    st.breaklines_written = None
+    bls = getattr(st, "breaklines", None)
+    if not bls:
+        return []
+    from . import boann_breaklines as blmod
+    if not blmod.takes(getattr(st, "exe", None)):
+        return []
+    on = blmod.on_grid(bls, dem_real.bounds)
+    st.breaklines_written = (len(on), len(bls))
+    return on
+
+
 def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflow_line=None):
     os.makedirs(workdir, exist_ok=True)
     tb = getattr(st, "terrain_breach", None)
@@ -1356,13 +1379,11 @@ def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflo
         write_boann_culvert_file(os.path.join(workdir, name + ".culvert"), cvs,
                                  dem_real.x0, dem_real.yll)
         lines.append("culvertfile {}.culvert".format(name))
-    bls = getattr(st, "breaklines", None)
-    if bls:                                            # 3.153.0: Boann breaklines
+    on = breaklines_on_grid(st, dem_real)              # 3.153.0: Boann breaklines
+    if on:
         from . import boann_breaklines as blmod
-        if blmod.takes(getattr(st, "exe", None)):
-            blmod.write(os.path.join(workdir, name + ".breakline"), bls, dem_real.x0,
-                        dem_real.yll)
-            lines.append("breaklinefile {}.breakline".format(name))
+        blmod.write(os.path.join(workdir, name + ".breakline"), on, dem_real.x0, dem_real.yll)
+        lines.append("breaklinefile {}.breakline".format(name))
     storm = getattr(st, "storm", None)
     if storm:                                          # 3.147.0: rain on the grid + losses
         from .storm_grid import write as write_storm
@@ -1607,16 +1628,118 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
         if progress:
             progress(min(100.0, 100.0 * t / sim), "{} t = {:.2f} h".format(tag, t / 3600.0))
     backend = os.environ.get("DAMSAFETY_MF_BACKEND") or "auto"
+    # 3.154.0: Boann's breakline warnings of this run, kept beside lisflood.log for read_results
+    # (a resumed run too); one from an earlier run never outlives it
+    notes_path = os.path.join(workdir, BOANN_NOTES_FILE)
+    if os.path.exists(notes_path):
+        os.remove(notes_path)
+    wr = getattr(st, "breaklines_written", None)
+    if wr and wr[0] < wr[1]:
+        say("Breaklines: {} of the {} line(s) meet this pass's grid; the others are left out of "
+            "its deck.".format(wr[0], wr[1]))
     try:
-        runner(par, progress=prog, cancel=cancel, log=say, backend=backend)
+        stats = runner(par, progress=prog, cancel=cancel, log=say, backend=backend)
+        # Boann 14.1.0 puts its breakline warnings only into the stats it returns
+        bk = (stats.get("breaklines") if isinstance(stats, dict) else None) or {}
+        ws = [str(w) for w in bk.get("warnings") or []]
+        if ws:
+            pre = boann_note_prefix(workdir)
+            notes = [pre + w for w in ws] + [pre + _runner_breakline_sentence(st, " ".join(ws))]
+            for n in notes:
+                say(n)
+            with open(notes_path, "w", encoding="utf-8") as f:
+                json.dump(notes, f, indent=1)
     except mf.Cancelled:
         raise Cancelled("cancelled")
     except mf.EngineError as e:
+        if _breakline_stop(st, e):
+            # a short pointer first, then Boann's reason, which the batch summary (a message's
+            # first 500 characters) keeps, then the Runner's whole sentence
+            raise ModelError("{} Boann: {} {}".format(
+                _breakline_pointer(tag), e, _runner_breakline_sentence(st, e)))
         raise ModelError("{}: {}".format(tag, e))
     finally:
         with open(os.path.join(workdir, "lisflood.log"), "w", encoding="utf-8") as f:
             f.write(name + " " + version + "\n" + "\n".join(lines) + "\n")
     return time.time() - t0
+
+
+BOANN_NOTE = "Boann breaklines"          # 3.154.0: the start of every Boann breakline note
+BOANN_NOTES_FILE = "boann_breaklines.json"  # 3.154.0: a pass's notes, beside its lisflood.log
+
+
+def boann_note_prefix(workdir):
+    """3.154.0: the start of a Boann breakline note of the pass run in workdir: 'Boann
+    breaklines (lisflood): ' for the domain passes, '(lisflood_base)' for the no-breach run. A
+    later pass in the same folder replaces them (workflow.add_pass_notes)."""
+    return "{} ({}): ".format(BOANN_NOTE, os.path.basename(os.path.normpath(workdir)))
+
+
+def _runner_breakline_sentence(st, boann=""):
+    """3.154.0: where the Runner takes a deck's breaklines from, for Boann's breakline stops and
+    warnings (boann: their text), which name deck words the Runner writes again on every pass;
+    the remedies in them that only a deck can take (crest_z, breakline_heights, decimetres,
+    vertex z of 0) are said again for the Runner."""
+    x0, y0 = getattr(st, "breakline_origin", None) or (0.0, 0.0)
+    out = ("The Runner writes this pass's breakline file from layers.breaklines (the lines "
+           "on its grid, in local coordinates: add {:.0f} to x, {:.0f} to y), each crest the "
+           "highest ground across the line on model.breakline_dem (unit: "
+           "model.breakline_dem_z; \"feet\" or \"us_feet\" for feet) or else the run's DEM "
+           "(unit: dem.z_units), and writes it again every pass: fix crests there, not in the "
+           "deck.".format(x0, y0))
+    b = str(boann)
+    if "crest_z" in b or "breakline_heights" in b:
+        out += (" The deck words crest_z and breakline_heights are not Runner settings: every "
+                "crest is the highest ground on that raster.")
+    if "decimetres" in b:
+        out += (" Heights in decimetres, centimetres or millimetres are that raster's: "
+                "model.breakline_dem_z takes meters, feet or us_feet only, so convert the raster "
+                "to metres.")
+    if "third coordinate" in b:
+        out += (" Vertex z of 0 come from that raster, not from the layer: it reads 0 under the "
+                "line (a 0 fill, or a NoData value it does not declare).")
+    return out
+
+
+def _breakline_pointer(tag):
+    """3.154.0: the start of a Boann breakline stop on the Runner, short enough that the batch
+    summary (a message's first 500 characters) keeps Boann's reason after it."""
+    return ("{} stopped on this pass's breaklines (the Runner takes their crests from "
+            "model.breakline_dem, unit model.breakline_dem_z, else from the DEM, unit "
+            "dem.z_units).".format(tag))
+
+
+def _breakline_stop(st, e):
+    """3.154.0: whether a Boann EngineError is a breakline stop (breakline.BreaklineError, which
+    the engines raise again as EngineError) of a deck this pass gave breaklines."""
+    wr = getattr(st, "breaklines_written", None)
+    if not wr or not wr[0]:
+        return False
+    from .metalflood import breakline as mfbl
+    seen, c = set(), e
+    while c is not None and id(c) not in seen:
+        if isinstance(c, mfbl.BreaklineError):
+            return True
+        seen.add(id(c))
+        c = c.__cause__ or c.__context__
+    return False
+
+
+def _boann_notes(workdir, st):
+    """3.154.0: the Boann breakline notes _run_gpu kept for the run in workdir, [] for an engine
+    that takes no breaklines or a run without them."""
+    p = os.path.join(workdir, BOANN_NOTES_FILE)
+    if not getattr(st, "breaklines", None) or not os.path.exists(p):
+        return []
+    from . import boann_breaklines as blmod
+    if not blmod.takes(getattr(st, "exe", None)):
+        return []
+    try:
+        with open(p, encoding="utf-8") as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return [str(n) for n in got] if isinstance(got, list) else []
 
 
 def run(workdir, par, st, progress=None, cancel=None, log=None, name="run"):
@@ -1932,6 +2055,9 @@ def read_results(workdir, dem, st, hydrograph, name="run"):
         notes.append("The flood model's mass-balance error is {}% of the injected volume (limit "
                      "1%); try a smaller cell size or initial time step.".format(
                          stats["max_volume_error_pct"]))
+    notes += [n for n in _boann_notes(workdir, st) if n not in notes]   # 3.154.0
+    if getattr(st, "breaklines_written", None):
+        stats["breaklines_written"] = list(st.breaklines_written)        # 3.154.0
     return Envelopes(dem.like(hmax, nodata=np.nan, dtype=f32), dem.like(vmax, nodata=np.nan, dtype=f32),
                      dem.like(arr, nodata=np.nan, dtype=f32), dem.like(wse, nodata=np.nan, dtype=f32),
                      stats, notes, read_gauges(workdir, st, name),

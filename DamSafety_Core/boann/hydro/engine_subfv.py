@@ -22,6 +22,7 @@ import numpy as np
 
 from . import deckio as bl
 from . import backends as be
+from . import breakline as brk
 from . import subfv_backend as sb
 from . import subgrid as sg
 from . import fvdeck as mfe
@@ -176,6 +177,7 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto"):
     mfe.refuse_culverts(deck, "sub-grid FV")
     mfe.refuse_bridges(deck, "sub-grid FV")
     mfe.refuse_breaklines(deck, "sub-grid FV")
+    mfe.refuse_structures(deck, "sub-grid FV")
     mfe.refuse_levels(deck, "sub-grid FV")
     try:
         bk = be.make_backend(backend, spec=sb.SUBFV_SPEC, log=say)
@@ -301,6 +303,12 @@ def _run(d, bk, progress, cancel, say):
              "fine_cells": nyf * nxf, "steps": steps, "batches": batches, "sim_time_s": t,
              "wall_s": round(wall, 2), "injected_m3": vin, "outflow_m3": vout,
              "final_volume_m3": vol, "mass_error_m3": vol - (vol0 + vin - vout), "clipped_m3": clip}
+    # a breakline deck runs here only when its lines give no crest face (refuse_breaklines):
+    # breakline.load's warnings still go into the run record, as on the other engines
+    bw = list(getattr(d, "breakline_warnings", None) or [])
+    if bw:
+        stats["breaklines"] = brk.summary(getattr(d, "crest", None) or {}, d.z, d.nx, d.dx)
+        stats["breaklines"]["warnings"] = bw              # outputs.manifest_warnings: run.json
     # where the time went (backends.Profile); timing only, no result depends on it
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     say("Boann, sub-grid FV ({}, {}): r={}, {} coarse cells ({}x fewer), {} steps, {:.2f} h in "
