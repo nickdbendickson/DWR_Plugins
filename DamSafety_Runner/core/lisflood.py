@@ -743,10 +743,12 @@ def is_gpu_quadtree(exe):
     return is_gpu_fvq(exe) or is_gpu_accq(exe)
 
 
-def takes_culvert_links(exe):
+def takes_culvert_links(exe, fv=False):
     """3.145.0: the engines the Runner hands its culverts as Boann culvert links (the rest get
-    them cut into the DEM): Boann ACC (3.133.0) and ACC on a quadtree (Boann 12.4.0)"""
-    return is_gpu(exe) or is_gpu_accq(exe)
+    them cut into the DEM): Boann ACC (3.133.0) and ACC on a quadtree (Boann 12.4.0). fv
+    (3.153.0, opt-in NDBREACH_BOANN_CULVERT_LINKS=all): also Boann FV1 (Boann 10.7.0) and FV1 on
+    the quadtree (Boann 12.4.0)."""
+    return is_gpu(exe) or is_gpu_accq(exe) or (bool(fv) and (is_gpu_fv(exe) or is_gpu_fvq(exe)))
 
 
 def is_gpu_fv_any(exe):
@@ -974,7 +976,8 @@ class LisfloodSettings:
                  initial_depth=None, gauges=None, snapshot_s=None, extra_sources=None,
                  solver=SOLVER_ACC, closed_edges=(), allow_unpatched=False, theta=1.0,
                  cfl=None, limit_slopes=True, max_wall_s=0.0, rate=None, sgc=None, subgrid_r=None,
-                 subgrid_upwind=False, terrain_breach=None, culverts=None, storm=None):
+                 subgrid_upwind=False, terrain_breach=None, culverts=None, storm=None,
+                 breaklines=None):
         if solver not in SOLVERS:
             raise ModelError("unknown LISFLOOD-FP solver '{}' (one of {})".format(
                 solver, ", ".join(SOLVERS)))
@@ -1013,6 +1016,9 @@ class LisfloodSettings:
         self.culverts = list(culverts or [])
         # 3.147.0: a storm on the model grid with Boann's losses (core/storm_grid.py), or None
         self.storm = storm
+        # 3.153.0: Boann breaklines [(name, (m, 3) x y crest_m)] in the work CRS
+        # (core/boann_breaklines.py), written to <name>.breakline for the engines that take them
+        self.breaklines = list(breaklines or [])
         # v3.11.0: domain edges written as closed walls ("N", "S", "E", "W") instead of free
         # outflow. The near-dam FV1 run closes the edges that face the reservoir: with FV1 a
         # free edge across ponded water brings water INTO the model (see core/refine.py).
@@ -1344,11 +1350,19 @@ def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflo
         from .terrain_breach import write_deck
         lines.append(write_deck(workdir, name, dem, tb))
     cvs = getattr(st, "culverts", None)
-    if cvs and takes_culvert_links(getattr(st, "exe", None)):   # 3.133.0 / 3.145.0: links
+    if cvs and takes_culvert_links(getattr(st, "exe", None), fv=True):  # 3.133.0 / 3.145.0 /
+        # 3.153.0: links (the list is filled only when the run gives this engine links)
         from .structures import write_boann_culvert_file
         write_boann_culvert_file(os.path.join(workdir, name + ".culvert"), cvs,
                                  dem_real.x0, dem_real.yll)
         lines.append("culvertfile {}.culvert".format(name))
+    bls = getattr(st, "breaklines", None)
+    if bls:                                            # 3.153.0: Boann breaklines
+        from . import boann_breaklines as blmod
+        if blmod.takes(getattr(st, "exe", None)):
+            blmod.write(os.path.join(workdir, name + ".breakline"), bls, dem_real.x0,
+                        dem_real.yll)
+            lines.append("breaklinefile {}.breakline".format(name))
     storm = getattr(st, "storm", None)
     if storm:                                          # 3.147.0: rain on the grid + losses
         from .storm_grid import write as write_storm
