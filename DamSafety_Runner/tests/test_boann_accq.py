@@ -360,14 +360,12 @@ def boann_accq_dry_tile_skip_changes_no_bit():
 
 @test
 def boann_accq_refuses_what_it_does_not_run_yet():
-    """Rainfall losses are refused with a message, never run without them (culverts and bridges
+    """Run-on infiltration is refused with a message, never run without it (culverts and bridges
     run since Boann 12.4.0: test_boann_qt_structures.py; an in-terrain breach since Boann 13.6.0:
-    test_boann_qt_breach.py)."""
-    for word in ("losses",):          # culverts, bridges (12.4.0) and breach (13.6.0) run
-        deck = types.SimpleNamespace(culverts=["x"] if word == "culvert" else [],
-                                     bridges=["x"] if word == "bridge" else [],
-                                     breach=object() if word == "breach" else None,
-                                     losses=object() if word == "losses" else None)
+    test_boann_qt_breach.py; the other losses since 13.8.0: test_boann_qt_losses.py)."""
+    for word in ("runon",):
+        deck = types.SimpleNamespace(culverts=[], bridges=[], breach=None,
+                                     losses=types.SimpleNamespace(runon=True))
         try:
             eq.refuse(deck)
             raise AssertionError("the quadtree ACC ran a deck with a {}".format(word))

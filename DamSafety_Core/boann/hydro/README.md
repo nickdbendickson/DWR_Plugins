@@ -729,6 +729,19 @@ It drops the coarse leaf's tilt, so keep the flow paths fine with it: Soukup 16 
 uniform FV1, CSI at 0.5 ft: plane 0.25 m alone 0.69 (2.2x fewer cells, the ravine's floor lost);
 plane 0.25 m with `qt_channels` 0.90 (1.7x fewer); mean 0.25 m with `qt_channels` 0.997 (1.02x).
 
+## Rainfall losses on the quadtree (`fvq` and `accq`; Boann 13.8.0)
+
+The same losses words as the uniform ACC and FV1 (`losses scs|greenampt`, frozen ground, snowmelt,
+soil recovery, return flow; losses.py). The losses run on the fine grid, cell by cell, exactly as
+there; each leaf takes the mean of its fine cells' shares of the rain (so the net rain is the
+uniform engine's to rounding), and return flow lands on a leaf as its fine cells' volume over its
+area. Recovery reads the fine depths (a coarse leaf's water poured into its own fine ground).
+Run-on (`runon`) is refused: a coarse leaf holds one level over fine cells that each soak in their
+own way. A mesh of fine cells only runs a losses deck to the uniform engine's bits; on the test
+valley with coarse cells (1.8x fewer) the net rain, loss and returned volume are the uniform
+engine's within 0.1 % and peak depths within 2 cm (test_boann_qt_losses.py). Rain on the grid
+switches the dry-tile skip off.
+
 ## Culverts and bridges on the quadtree (`culvertfile`: `fvq` and `accq`; `bridgefile`: `accq`; Boann 12.4.0)
 
 The same culvert file and links as the uniform ACC and FV1 (culvert.py; HDS-5 tables, patch

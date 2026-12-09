@@ -277,16 +277,18 @@ class FvqParams(ctypes.Structure):
 
 
 def fvq_buffer_layout(nc, nf, nside, n_src, n_series, n_values, n_culv_src=0, n_cblock=0,
-                      nt=1):
+                      nt=1, loss=False):
     """[(name, dtype, count)] in the order of kernels_fvq.metal's buffer indices 0..29 (Params
     at 30, Metal's last buffer slot). Dry-tile skip (Boann 13.7.0): tsk = 2 nt + nc words, the
     tiles' run and held-water flags, then each cell's tile (tsk_cells). Cells nc, faces nf,
-    cell-side list entries nside. Culverts (Boann 12.4.0): n_culv_src
+    cell-side list entries nside. loss: n2 carries a second list, each leaf's rainfall factor
+    (Params.rain 2). Culverts (Boann 12.4.0): n_culv_src
     entries after the point sources and one header word in s_cell, one float each after the
     cells in src; their block (n_cblock floats) after the series values in ser_q."""
     f, u = np.float32, np.uint32
     n_ce = (1 + n_culv_src) if n_culv_src else 0
-    return [("z", f, nc), ("n2", f, nc), ("h", f, nc), ("hu", f, nc), ("hv", f, nc),
+    return [("z", f, nc), ("n2", f, nc * (2 if loss else 1)), ("h", f, nc), ("hu", f, nc),
+            ("hv", f, nc),
             ("src", f, nc + n_culv_src), ("hmax", f, nc), ("tmax", f, nc), ("arr", f, nc),
             ("vmax", f, 2 * nc), ("cs", f, nc), ("s_cell", u, n_src + n_ce),
             ("s_series", u, n_src), ("ser_off", u, n_series + 1), ("ser_t", f, n_values),

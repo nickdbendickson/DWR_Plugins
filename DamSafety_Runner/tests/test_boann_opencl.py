@@ -178,6 +178,17 @@ def boann_opencl_qt_breach_matches_cpu_build():
 
 
 @test
+def boann_opencl_qt_losses_match_cpu_build():
+    """Rainfall losses on both quadtree engines (test_boann_qt_losses.qt_losses_gpu_vs_cpu) on
+    OpenCL against the CPU build (Boann 13.8.0)."""
+    _need_opencl_device()
+    from nd_breach_runner.tests import test_boann_accq as ta
+    from nd_breach_runner.tests import test_boann_qt_losses as tl
+    ta._need_cpu_build()
+    print("  quadtree losses OpenCL vs CPU: {}".format(tl.qt_losses_gpu_vs_cpu("opencl")))
+
+
+@test
 def boann_opencl_subfv_matches_cpu_build():
     """Sub-grid FV (its kernels_subfv.metal now translates) on the OpenCL device against the CPU
     build: the Metal GPU's tolerances, the run reports the OpenCL backend, and mass is kept."""

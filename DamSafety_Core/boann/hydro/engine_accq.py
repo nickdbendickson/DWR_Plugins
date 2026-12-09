@@ -27,6 +27,9 @@ the same bed-update times. Every breach cell is kept fine, so the notch lowers t
 as on the uniform grid. The .pool file reads the pool from the leaves whose fine cells are mostly
 under the pool mask: the water they hold, and the net discharge across the faces round them.
 
+Rainfall losses (1.3.0, Boann 13.8.0): losses.py on the fine grid; a leaf's share of the rain is
+the mean of its fine cells', return flow lands on the leaf over its fine cells. Run-on is refused.
+
 No dry-tile skip, no restart files, no particle tracker (the deck's tracker words are ignored with
 a note). Runs on the CPU (float64, the reference; cpu32 the float32 build), Metal and OpenCL.
 
@@ -49,7 +52,7 @@ from . import qtmesh
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC on a quadtree (local inertial, block quadtree)"
-VERSION = "1.2.0"     # 1.2.0 (Boann 13.7.0): dry-tile skip. 1.1.0 (Boann 13.6.0): in-terrain breach. 1.0.0 (Boann 13.0.0): friction on the new discharge (as ACC). 0.2.0 (Boann 12.4.0): culvert links and bridges. 0.1.0 (Boann 12.3.0): first quadtree ACC (CPU, Metal, OpenCL)
+VERSION = "1.3.0"     # 1.3.0 (Boann 13.8.0): rainfall losses. 1.2.0 (Boann 13.7.0): dry-tile skip. 1.1.0 (Boann 13.6.0): in-terrain breach. 1.0.0 (Boann 13.0.0): friction on the new discharge (as ACC). 0.2.0 (Boann 12.4.0): culvert links and bridges. 0.1.0 (Boann 12.3.0): first quadtree ACC (CPU, Metal, OpenCL)
 
 G, H_DRY, H_VEL, H_MAX = e9.G, e9.H_DRY, e9.H_VEL, e9.H_MAX
 NODATA = e9.NODATA
@@ -58,9 +61,12 @@ BATCH_STEPS = e9.BATCH_STEPS
 
 def refuse(d):
     """Stop on what the quadtree does not run yet, rather than run the deck without it."""
-    if getattr(d, "losses", None) is not None:
-        raise EngineError("the .par file asks for rainfall losses, which Boann's quadtree ACC "
-                          "does not run yet. Use the ACC engine (--solver acc) for losses.")
+    lo = getattr(d, "losses", None)
+    if lo is not None and lo.runon:
+        raise EngineError("the .par file asks for run-on infiltration (`runon`), which Boann's "
+                          "quadtree ACC does not run yet (a coarse cell holds one level over "
+                          "fine cells that each soak in their own way). Use the ACC engine "
+                          "(--solver acc) for run-on, or drop `runon`.")
 
 
 def _edge_codes(d, series_of):
@@ -264,11 +270,18 @@ class Engine:
         bblock, bbits = _bridge_block(d, m)
         nty, ntx = qtmesh.tiles_of(d.ny, d.nx, tile)
         self.nt = nty * ntx
+        self.loss = d.losses is not None and rain != 0
         lay = ab.accq_layout(nc, nf, m.cface.size, len(s_cell), len(series), real,
-                             n_cblock=cblock.size + bblock.size, nt=self.nt)
+                             n_cblock=cblock.size + bblock.size, nt=self.nt, loss=self.loss)
         a = self.a = backend.allocate(lay)
         a["z"][:] = m.z
-        a["nm"][:] = m.n
+        a["nm"][:nc] = m.n
+        if self.loss:
+            a["nm"][nc:2 * nc] = 1.0
+        own = m.own
+        self._own_ok = own >= 0
+        self._own = own[self._own_ok]
+        self._cnt = np.bincount(self._own, minlength=nc).astype(np.float64)
         ok = np.full(nc, ab.OK_VALID, np.uint8)
         leaf_src = np.zeros(len(s_cell), np.uint32)
         for k, (c, kind) in enumerate(zip(s_cell, s_kind)):
@@ -345,6 +358,7 @@ class Engine:
         p.n_bface, p.bbase = self.n_bface, self.bbase
         p.fric2d = 1 if d.fric2d else 0
         p.rain = rain
+        p.loss = 1 if self.loss else 0
         p.dx, p.dt_max, p.alpha, p.g = d.dx, d.dt_max, d.alpha, G
         p.h_dry, p.h_vel, p.h_max, p.theta = H_DRY, H_VEL, H_MAX, d.theta
         p.arr_depth = d.arr_depth
@@ -468,6 +482,36 @@ class Engine:
         sdh = self.bk.arrays["sdh"]
         return [tuple(float(v) for v in sdh[s0:s0 + cv.N_STATE]) for s0 in self.c_state]
 
+    # -- rainfall losses (Boann 13.7.0): losses.py works on the fine grid; a leaf takes the mean
+    # of its fine cells' factors, and water given back lands on the leaf over its fine cells
+    def set_rain_factor(self, f):
+        """Each leaf's share of the rain from now on: the mean of its fine cells' (losses.py).
+        Returns the sum over the fine grid of the shares the leaves hold (the net rain per metre
+        of gross rain, divided by a fine cell's area), for the mass check."""
+        nc = self.mesh.nc
+        f = np.asarray(f, np.float64)[self._own_ok]
+        leaf = np.bincount(self._own, weights=f, minlength=nc) / np.maximum(self._cnt, 1.0)
+        nm = self.bk.arrays["nm"]
+        nm[nc:2 * nc] = leaf
+        held = np.asarray(nm[nc:2 * nc], np.float64)
+        return float(np.sum(held * self._cnt, dtype=np.float64))
+
+    def add_water(self, depth):
+        """Put depth (m per fine cell) on the grid (return flow): each leaf gets its fine cells'
+        volume spread over its area. Returns what each fine cell gave, scaled so the leaves'
+        own float difference adds up (the mass check stays exact)."""
+        nc = self.mesh.nc
+        dep = np.maximum(np.asarray(depth, np.float64), 0.0)
+        dep = np.where(self._own_ok, dep, 0.0)
+        want = np.bincount(self._own, weights=dep[self._own_ok], minlength=nc)
+        h = self.bk.arrays["h"]
+        old = np.array(h[:nc], np.float64)
+        new = (old + want / np.maximum(self._cnt, 1.0)).astype(h.dtype)
+        h[:nc] = new
+        got = (new.astype(np.float64) - old) * self._cnt
+        scale = np.divide(got, want, out=np.zeros(nc), where=want > 0.0)
+        return dep * self.mesh.to_fine(scale)
+
     def busy(self):
         """whether a step can change anything: water, rain, a point source or a level edge"""
         return bool(self.rain or self.n_src or self.has_level_edge or
@@ -538,6 +582,13 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
     nvalid = int(d.valid.sum())
     snaps = d.snapshot_times()
     ev = [bc9.event_times(d.bounds, d.rain, d.breach, d.sim_time), snaps, [d.sim_time]]
+    lo = d.losses
+    if lo is not None:
+        ev.append(lo.times(d.sim_time))       # the factors change only at these times
+        say("losses: {} (factors every {:g} s, each coarse cell the mean of its fine cells'{}{})"
+            .format(lo.method, lo.lossint, "; frozen " + lo.frozen if lo.frozen else "",
+                    "; snowmelt" if lo.melt is not None else "")
+            + ("; return flow" if lo.returns else ""))
     events = np.unique(np.concatenate([np.asarray(e, np.float64) for e in ev]))
     events = events[(events > 0.0) & (events <= d.sim_time)]
     snap_k = {round(float(t), 9): int(round(t / d.saveint)) for t in snaps}
@@ -560,11 +611,13 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
         dio._write_asc(e9._wd_name(root, 0), np.where(d.valid, eng.h_fine(), NODATA), d.xll,
                        d.yll, d.dx)
     v_start = eng.volume()
-    tot = dict(vin=0.0, vout=0.0, clip=0.0, rain=0.0, steps=0)
+    tot = dict(vin=0.0, vout=0.0, clip=0.0, rain=0.0, steps=0, rain_gross=0.0, loss=0.0,
+               melt=0.0, ret=0.0)
+    loss_plan = dict(t_next=0.0, sumf=float(nvalid))
     mass_rows = []
     gauge_rows = []
     culvert_rows = []
-    last_row = dict(t=0.0, v=v_start, vin=0.0, vout=0.0, rain=0.0)
+    last_row = dict(t=0.0, v=v_start, vin=0.0, vout=0.0, rain=0.0, ret=0.0)
     mindt_int = [math.inf]
 
     def write_row(t, qin, qout, lastdt):
@@ -572,7 +625,7 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
         dvin = tot["vin"] - last_row["vin"]
         dvout = tot["vout"] - last_row["vout"]
         drain = tot["rain"] - last_row["rain"]
-        verr = (v - last_row["v"]) - (dvin + drain) + dvout
+        verr = (v - last_row["v"]) - (dvin + drain) + dvout - (tot["ret"] - last_row["ret"])
         mass_rows.append((t, lastdt, mindt_int[0] if math.isfinite(mindt_int[0]) else lastdt,
                           tot["steps"], eng.wet_area(), v, qin, 0.0, qout, 0.0, verr,
                           tot["rain"]))
@@ -580,8 +633,18 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
             gauge_rows.append([t] + eng.gauge_q())
         if d.culverts:
             culvert_rows.append([t] + [v for c in eng.culvert_state() for v in c[:3]])
-        last_row.update(t=t, v=v, vin=tot["vin"], vout=tot["vout"], rain=tot["rain"])
+        last_row.update(t=t, v=v, vin=tot["vin"], vout=tot["vout"], rain=tot["rain"],
+                        ret=tot["ret"])
         mindt_int[0] = math.inf
+
+    def loss_end():
+        """The loss interval just ended: return flow comes back, the dry soil recovers."""
+        if not lo.t1 > lo.t0:
+            return
+        back = lo.release()
+        if back is not None:
+            tot["ret"] += lo.book_return(eng.add_water(back)) * dx2
+        lo.end_interval(eng.h_fine() if lo.wants_depth() else None)
 
     t = 0.0
     next_mass = d.massint if d.massint > 0 else math.inf
@@ -593,6 +656,13 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
         while ei < len(events) and events[ei] <= t + 1e-9 * max(1.0, t):
             ei += 1
         t_end = float(events[ei]) if ei < len(events) else d.sim_time
+        if lo is not None and t >= loss_plan["t_next"] - 1e-9 * max(1.0, t):
+            loss_end()
+            # a new loss interval: each fine cell's share of its rain, a leaf the mean
+            t_next = min(lo.next_time(t), d.sim_time)
+            f = lo.plan(t, t_next)
+            sumf = eng.set_rain_factor(f) if eng.loss else float(np.sum(f[d.valid]))
+            loss_plan.update(t_next=t_next, sumf=sumf)
         smax = float(bk.arrays["st"][ab.S_SMAX])
         stop = min(t_end, next_mass) if next_mass > t else t_end
         est = (stop - t) / min(d.dt_max, d.alpha * d.dx / smax) if smax > 0.0 else 1.0
@@ -605,7 +675,15 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
             t_new, landed, bt = eng.batch(t, t_end, next_mass, nst)
         for k in ("vin", "vout", "clip"):
             tot[k] += bt[k]
-        tot["rain"] += bt["rain"] * dx2 * nvalid
+        if lo is not None and eng.loss:
+            # the kernels added bt["rain"] (m) x each leaf's factor over its area
+            _g, _n, mel = lo.commit(bt["rain"])
+            tot["rain"] += bt["rain"] * dx2 * loss_plan["sumf"]
+            tot["rain_gross"] += bt["rain"] * dx2 * lo.sumw
+            tot["loss"] += bt["rain"] * dx2 * (lo.sumw - loss_plan["sumf"])
+            tot["melt"] += mel * dx2
+        else:
+            tot["rain"] += bt["rain"] * dx2 * nvalid
         tot["steps"] += bt["steps"]
         if bt["steps"]:
             mindt_int[0] = min(mindt_int[0], bt["mindt"])
@@ -623,6 +701,8 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
             next_mass += d.massint
         if progress:
             progress(t, d.sim_time)
+    if lo is not None:
+        loss_end()
     # results on the fine grid
     arr_ = bk.arrays
     nc = m.nc
@@ -691,10 +771,25 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
         "theta": d.theta, "initial_volume_m3": v_start, "final_volume_m3": v_end,
         "injected_m3": tot["vin"] + tot["rain"], "inflow_m3": tot["vin"],
         "outflow_m3": tot["vout"], "rain_m3": tot["rain"], "clipped_m3": tot["clip"],
-        "mass_error_m3": v_end - v_start - (tot["vin"] + tot["rain"]) + tot["vout"],
+        "mass_error_m3": v_end - v_start - (tot["vin"] + tot["rain"]) + tot["vout"]
+        - tot["ret"],
         "quadtree": dict(m.stats(), block_map=blocks, **eng.mesh_notes),
         "dry_skip": eng.skip_stats(),
     }
+    if lo is not None:
+        dio._write_asc(root + ".infil", np.where(d.valid, lo.lost, NODATA), d.xll, d.yll, d.dx,
+                       fmt="%.4f")
+        stats["rain_gross_m3"] = tot["rain_gross"]
+        stats["loss_m3"] = tot["loss"]
+        if lo.returns:
+            stats["return_m3"] = tot["ret"]
+            stats["soil_store_m3"] = float(lo.store[d.valid].sum()) * dx2
+        if lo.melt is not None:
+            stats["melt_m3"] = tot["melt"]
+            if lo.has_swe():
+                dio._write_asc(root + ".swe", np.where(d.valid, lo.swe, NODATA), d.xll, d.yll,
+                               d.dx, fmt="%.4f")
+        stats["losses"] = lo.summary()
     if culverts_out:
         stats["culverts"] = culverts_out
     if d.bridges:

@@ -113,7 +113,7 @@ def _accq_params_cls(real):
         _fields_ = [(n, ctypes.c_uint32) for n in (
             "nx", "ny", "r0", "c0", "wr", "wc", "n_src", "n_series", "fric2d", "rain", "mode",
             "n_culv", "n_bface", "bbase", "n_zface", "zbase", "nc", "nf", "gw", "skip", "nt",
-            "pad")] + [
+            "loss")] + [
                 (n, real) for n in ("dx", "dt_max", "alpha", "g", "h_dry", "h_vel", "h_max",
                                     "theta", "arr_depth", "t_end", "t_soft", "t_base")]
     return Params
@@ -128,13 +128,15 @@ def accq_rows(nc, nf, gw=ACCQ_GW):
     return max(-(-max(nc, 1) // gw), -(-max(nf, 1) // gw))
 
 
-def accq_layout(nc, nf, nside, n_src, n_series, real, n_cblock=0, nt=1):
+def accq_layout(nc, nf, nside, n_src, n_series, real, n_cblock=0, nt=1, loss=False):
     """[(name, dtype, count)] in the order of kernels_accq.metal's buffer indices 0..29 (Params
     at 30, Metal's last buffer slot). n_cblock: reals of the culvert block that follows the
     series in ser_ab; nt: the mesh's tiles (tsk, the dry-tile skip: the tiles' run and
-    held-water flags, then each leaf's tile)."""
+    held-water flags, then each leaf's tile). loss: nm carries a second list, each leaf's
+    rainfall factor (losses.py; Params.loss)."""
     f, u = real, np.uint32
-    return [("z", f, nc), ("nm", f, nc), ("ok", np.uint8, nc), ("h", f, nc), ("qf", f, nf),
+    return [("z", f, nc), ("nm", f, nc * (2 if loss else 1)), ("ok", np.uint8, nc),
+            ("h", f, nc), ("qf", f, nf),
             ("qfn", f, nf), ("fac", f, nc), ("inq", f, nc), ("hmax", f, nc), ("tmax", f, nc),
             ("arr", f, nc), ("vmax", f, nc), ("dvmax", f, nc), ("emax", f, nc),
             ("s_cell", u, n_src), ("s_kind", u, n_src), ("s_ser", u, n_src),

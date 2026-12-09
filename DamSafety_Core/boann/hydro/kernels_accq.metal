@@ -147,7 +147,8 @@ struct Params {
                           // tsk[tile] != 0 run; k_cont marks tsk[nt + tile] where a cell holds
                           // water; tsk[2 nt + cell] is the cell's tile
     uint nt;              // tiles (the quadtree's 16 x 16-fine-cell blocks)
-    uint pad;
+    uint loss;            // 1: rainfall losses (losses.py; Boann 13.7.0): nm[nc + C] is leaf C's
+                          // share of the rain that reaches the grid (the mean of its fine cells')
     real dx;              // the fine cell (m)
     real dt_max;          // initial_tstep
     real alpha;           // min(cfl, CFL_MAX)
@@ -831,7 +832,14 @@ kernel void k_scale(AQ_ARGS) {
     const real dt = st[S_DT];
     const real cs = sz[C] * p.dx;
     const real vout = dt * cs * out;
-    const real avail = h[C] * cs * cs + inq[C] + st[S_RDEPTH] * cs * cs;
+    real avail;
+    if (p.loss != 0u) {
+        // rainfall losses: the leaf's share of the rain; the plain expression below is kept as
+        // it was so a run without losses is computed exactly as before
+        avail = h[C] * cs * cs + inq[C] + (st[S_RDEPTH] * nm[p.nc + C]) * cs * cs;
+    } else {
+        avail = h[C] * cs * cs + inq[C] + st[S_RDEPTH] * cs * cs;
+    }
     real f = RL(1.0);
     if (vout > avail) {
         f = a9_max(avail, RL(0.0)) / vout;
@@ -949,7 +957,12 @@ kernel void k_cont(AQ_ARGS) {
             inq[C] = RL(0.0);
         }
         if ((okc & A9_OK_VALID) != 0) {
-            real hn = hc + st[S_RDEPTH];
+            real hn;
+            if (p.loss != 0u) {
+                hn = hc + st[S_RDEPTH] * nm[p.nc + C];   // rainfall losses: the leaf's share
+            } else {
+                hn = hc + st[S_RDEPTH];
+            }
             if (hn < RL(0.0)) {
                 clip = -hn * a;
                 hn = RL(0.0);
