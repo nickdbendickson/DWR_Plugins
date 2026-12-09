@@ -626,7 +626,7 @@ def nit_sinuosity_is_opt_in_and_the_barrier_scan_on():
 
 @test
 def nit_subedge_roughness_weights_are_one_for_a_uniform_n():
-    """13.5.0: with one n everywhere the per-sub-edge weights are exactly 1 and the weighted
+    """14.1.0: with one n everywhere the per-sub-edge weights are exactly 1 and the weighted
     ladders are the plain ladders bit for bit; a rough sub-edge (n doubled) carries half the
     conveyance term of a smooth one at the same depth."""
     _en, _nb, _nr, nt = _mods()
@@ -655,7 +655,7 @@ def nit_subedge_roughness_weights_are_one_for_a_uniform_n():
 
 @test
 def nit_subedge_roughness_kernel_equals_the_float64_reference():
-    """13.5.0: "nitsubn 1" (each sub-edge at its own fine n) turns the ladders on, and the compiled
+    """14.1.0: "nitsubn 1" (each sub-edge at its own fine n) turns the ladders on, and the compiled
     kernel gives the float64 reference's answer step for step."""
     _need_cpu_build()
     en, nb, nr, _nt = _mods()
@@ -693,7 +693,7 @@ def nit_subedge_roughness_kernel_equals_the_float64_reference():
 
 @test
 def nit_subedge_roughness_is_off_by_default_and_moves_the_answer_on_mixed_n():
-    """13.5.0: no "nitsubn" is the old answer; on the valley's smooth channel and rough banks it
+    """14.1.0: no "nitsubn" is the old answer; on the valley's smooth channel and rough banks it
     moves the depths, keeps the volume, and with a uniform n it is the ladder run bit for bit."""
     _need_cpu_build()
     from nd_breach_runner.core.metalflood.cases import valley_deck
@@ -718,7 +718,7 @@ def nit_subedge_roughness_is_off_by_default_and_moves_the_answer_on_mixed_n():
 
 @test
 def nit_downscale_grows_into_low_ground_beside_the_flood_but_not_past_a_ridge():
-    """13.5.0 downscale.py: the nearest method is NIT's own .max; bilinear reaches half a cell
+    """14.1.0 downscale.py: the nearest method is NIT's own .max; bilinear reaches half a cell
     into the dry cell next door (dry centres take no weight); costgrow wets low ground in the dry cell next door, stops at a ridge and after
     `grow` coarse cells, and never adds a pixel the wet set cannot reach."""
     from nd_breach_runner.core.metalflood import downscale as ds
@@ -754,7 +754,7 @@ def nit_downscale_grows_into_low_ground_beside_the_flood_but_not_past_a_ridge():
 
 @test
 def nit_downscale_writes_extra_outputs_and_leaves_max_alone():
-    """13.5.0: "nitdownscale" writes .ds.max / .ds.mxe and changes no other result; off by
+    """14.1.0: "nitdownscale" writes .ds.max / .ds.mxe and changes no other result; off by
     default; a bad method is refused."""
     _need_cpu_build()
     en = _mods()[0]

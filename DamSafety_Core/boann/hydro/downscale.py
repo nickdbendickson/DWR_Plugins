@@ -1,4 +1,4 @@
-"""Downscale a coarse flood surface onto a fine DEM (Boann 13.5.0).
+"""Downscale a coarse flood surface onto a fine DEM (Boann 14.1.0).
 
 Clean-room from the published method descriptions, not from any code:
   [B24] Bryant, S., Schumann, G., Apel, H., Kreibich, H. and Merz, B. (2024). Technical note:

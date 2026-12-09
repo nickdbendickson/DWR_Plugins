@@ -125,11 +125,18 @@ BOANN_LINKS_ENV = "NDBREACH_BOANN_CULVERT_LINKS"
 
 def boann_links_setting(default=True, environ=None):
     """Whether Boann ACC runs model culverts as links (True) or open cuts (False):
-    NDBREACH_BOANN_CULVERT_LINKS (0/1) when set, else `default`."""
+    NDBREACH_BOANN_CULVERT_LINKS (0/1, or 3.153.0 'all') when set, else `default`."""
     v = (os.environ if environ is None else environ).get(BOANN_LINKS_ENV)
     if v is None or not str(v).strip():
         return bool(default)
     return str(v).strip().lower() not in ("0", "no", "false", "off")
+
+
+def boann_links_fv_setting(environ=None):
+    """3.153.0: whether Boann FV1 and FV1 on the quadtree get culvert links too (opt-in:
+    NDBREACH_BOANN_CULVERT_LINKS=all); off, their culverts are cut into the DEM as before."""
+    v = (os.environ if environ is None else environ).get(BOANN_LINKS_ENV)
+    return v is not None and str(v).strip().lower() == "all"
 
 
 def _link_invert(s, end, given, dem):

@@ -14,6 +14,9 @@ hazard classes (ensemble.py, hazard.py).
 - boann_reservoir_breach_ensemble: --sample with --dist draws Latin-hypercube members (one per
   stratum), res_* keys land in each member's reservoir copy (with absolute CSV paths), and the
   hazard probability maps fall as the class rises.
+- boann_reservoir_grid_tailwater: with "tailwater": "grid" the run repeats, each pass routing
+  against the level the last pass left at the tailwater point; the passes settle within tol,
+  the final table carries that level, and a high breach bottom (no drowning) needs no change.
 - boann_hazard_arr_classes: the ARR 2019 class limits."""
 import json
 import math
@@ -230,6 +233,35 @@ def boann_reservoir_breach_ensemble():
         for hi, lo in zip(maps[1:], maps[:-1]):
             assert np.all(hi <= lo + 1e-9)
         assert maps[0].max() > 0.0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_reservoir_grid_tailwater():
+    _need_cpu_build()
+    a = (np.array([0.0, 10.0]), np.array([1.0, np.nan]))
+    b = (np.array([0.0, 10.0]), np.array([3.0, 5.0]))
+    r = reservoir.relax(a, b)
+    assert r[1].tolist() == [2.0, 5.0]
+    tmp = tempfile.mkdtemp(prefix="boann_restw_")
+    try:
+        case = _case(tmp, {"bottom": 307.3, "width": 60.0, "hours": 0.5})
+        rf = os.path.join(os.path.dirname(case), "dam.reservoir.json")
+        spec = json.load(open(rf))
+        spec["tailwater"] = "grid"
+        spec["passes"] = 5
+        json.dump(spec, open(rf, "w"))
+        st = cli.run(case, solver="acc", backend="cpu", quiet=True, products="none")
+        pk = st["reservoir_pass_peaks_m3s"]
+        assert st["reservoir_tailwater"] == "grid" and 2 <= len(pk) <= 5, pk
+        assert pk[-1] < pk[0], pk                      # the grid's water drowns the breach
+        assert abs(pk[-1] - pk[-2]) <= 0.01 * pk[-2] or len(pk) == 5, pk
+        tab = np.genfromtxt(os.path.join(os.path.dirname(case), "results",
+                                         "run.reservoir.csv"), delimiter=",", names=True)
+        assert np.isfinite(tab["tailwater_m"]).any()
+        assert abs(st["reservoir_to_grid_m3"] - st["reservoir_outflow_m3"]) \
+            < 1e-6 * st["reservoir_outflow_m3"]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

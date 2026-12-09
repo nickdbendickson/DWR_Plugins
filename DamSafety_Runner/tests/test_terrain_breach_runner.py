@@ -95,6 +95,8 @@ def terrain_breach_setting_is_out_of_the_key_and_the_report_when_off():
 def terrain_breach_is_refused_unless_the_run_can_lower_the_bed():
     tb.refuse(workflow.RunSettings())                       # off: nothing to check
     tb.refuse(_settings())                                  # the one combination that runs
+    tb.refuse(_settings(lisflood_exe=lf.GPU_FVQ_EXE))       # 3.151.0: and the quadtree engines
+    tb.refuse(_settings(lisflood_exe=lf.GPU_ACCQ_EXE))
     cases = (
         {"lisflood_exe": lf.GPU_SUBFV_EXE},
         {"lisflood_exe": lf.GPU_SUBLI_EXE},

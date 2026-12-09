@@ -28,10 +28,10 @@ SINUOSITY_DEFAULT), nitcoarse, nittheta <T> (10.5.0, default 0 = off), nitslopeg
 face instead of summing the r sub-edges, worth it at r >= 8), nitconvpad <m> (13.1.0, default 10:
 how far above a face's highest sill its ladder reaches before it extrapolates),
 nitfloor 0|1 (13.2.0, default 0: the slope rule's depth floor for thin rain sheets),
-nitsubn 0|1 (13.5.0, default 0: each sub-edge conveys at its own fine Manning n, the face's
+nitsubn 0|1 (14.1.0, default 0: each sub-edge conveys at its own fine Manning n, the face's
 representative roughness; turns the ladders on), nitdownscale bilinear|costgrow|nearest|off
-(13.5.0, default off; bare = bilinear: also write the peak surface laid over the fine terrain as
-<resroot>.ds.max / .ds.mxe, downscale.py) and nitdsgrow <cells> (13.5.0, default 1: how far
+(14.1.0, default off; bare = bilinear: also write the peak surface laid over the fine terrain as
+<resroot>.ds.max / .ds.mxe, downscale.py) and nitdsgrow <cells> (14.1.0, default 1: how far
 costgrow reaches past the wet cells).
 Refused: breachfile (the tables are built from the bed at the start; spec "Breach file").
 Ignored with a note: upwind (spec decision 5: no flux weighting in NIT), sourcecfl (NIT always
@@ -66,7 +66,7 @@ from . import restart
 from . import tracker
 
 NAME = "Boann NIT, sub-grid local inertial (coarse local inertial with LiDAR sub-cells)"
-VERSION = "3.4.0"   # 3.4.0 (Boann 13.5.0): opt-in per-sub-edge roughness (nitsubn) and fine-terrain downscaled peak outputs (nitdownscale); 3.3.0 (Boann 13.3.0): run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 3.2.0 (Boann 13.2.0): nitfloor; 3.1.0 (Boann 13.1.0): opt-in conveyance ladders (nitconvtable); 3.0.0 (Boann 13.0.0): friction on the new discharge, clamp after the rain; 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
+VERSION = "3.4.0"   # 3.4.0 (Boann 14.1.0): opt-in per-sub-edge roughness (nitsubn) and fine-terrain downscaled peak outputs (nitdownscale); 3.3.0 (Boann 13.3.0): run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 3.2.0 (Boann 13.2.0): nitfloor; 3.1.0 (Boann 13.1.0): opt-in conveyance ladders (nitconvtable); 3.0.0 (Boann 13.0.0): friction on the new discharge, clamp after the rain; 2.1.0 (Boann 11.2.0): rainfall losses (losses.py; off by default) and the .mass rain column as a running total; 2.0.0 (Boann 11.0.0): bridge cap on the upstream energy level; 1.2.0 (Boann 10.11.0): bridges (bridgefile); 1.1.0 (Boann 10.7.0): culverts
 DEFAULT_R = 4
 MAX_R = 16
 DEFAULT_CONV_LEVELS = 32   # "nitconvtable" with no number
@@ -189,14 +189,14 @@ class Deck:
         self.conv_pad = float(par.get("nitconvpad", 10.0))
         if not self.conv_pad > 0:
             raise EngineError("nitconvpad must be positive (got {})".format(self.conv_pad))
-        # 13.5.0 representative roughness: each sub-edge conveys at its own fine n (nit_tables
+        # 14.1.0 representative roughness: each sub-edge conveys at its own fine n (nit_tables
         # roughness_weights, after van Ormondt et al. 2025); it lives in the ladders
         self.sub_n = _flag(par, "nitsubn", False)
         if self.sub_n and not self.conv_levels:
             self.conv_levels = DEFAULT_CONV_LEVELS
             notes.append("'nitsubn' turns the conveyance ladders on ({} levels): the per-sub-edge "
                          "roughness is carried in them.".format(DEFAULT_CONV_LEVELS))
-        # 13.5.0 fine-terrain downscaling of the peak surface (downscale.py, Bryant et al. 2024):
+        # 14.1.0 fine-terrain downscaling of the peak surface (downscale.py, Bryant et al. 2024):
         # extra outputs <resroot>.ds.max / .ds.mxe; the .max is unchanged
         ds = par.get("nitdownscale")
         if ds is True:
@@ -973,7 +973,7 @@ def _run(d, bk, progress, cancel, say):
     dio._write_asc(root + ".mxe", np.where(d.valid & wetf, up(eta_max), NODATA), xll, yll, dxf)
     ds_info = None
     if d.downscale:
-        # 13.5.0: the peak surface laid over the fine terrain (downscale.py); the coarse model's
+        # 14.1.0: the peak surface laid over the fine terrain (downscale.py); the coarse model's
         # own wet pixels (wetf) seed the connectivity filter
         ytop = yll + nyf * dxf
         dsd, dsw, ds_info = dsc.downscale(

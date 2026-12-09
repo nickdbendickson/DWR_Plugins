@@ -220,9 +220,38 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
     # outflow put on the grid as point inflows in a derived deck (reservoir.py)
     from . import reservoir
     try:
-        par_path, res_summary = reservoir.prepare(par_path, log=None if quiet else out)
+        par_in = par_path
+        par_path, res_summary = reservoir.prepare(par_in, log=None if quiet else out)
     except reservoir.ReservoirError as e:
         raise CliError(str(e))
+    if res_summary and res_summary["reservoir_tailwater"] == "grid":
+        # the grid's level drowns the breach (tailwater "grid"). Each pass runs the deck (points
+        # only), reads the level at the tailwater point and routes the pool again against it.
+        peaks = [res_summary["reservoir_peak_m3s"]]
+        tw_prev = None
+        for k in range(res_summary["reservoir_passes_max"] - 1):
+            from . import outputs as _o
+            _o.ACTIVE = ("csv",)
+            try:
+                mod.run_par(par_path, backend=backend, log=None)
+            finally:
+                _o.ACTIVE = None
+            pts = result_root(par_path) + "_points.csv"
+            try:
+                tw = reservoir.read_tailwater(pts)
+                tw = tw_prev = reservoir.relax(tw_prev, tw)
+                par_path, res_summary = reservoir.prepare(par_in, log=None if quiet else out,
+                                                          tw_series=tw)
+            except (OSError, ValueError, reservoir.ReservoirError) as e:
+                raise CliError("reservoir tailwater pass {}: {} ({})".format(k + 2, e, pts))
+            peaks.append(res_summary["reservoir_peak_m3s"])
+            if abs(peaks[-1] - peaks[-2]) <= res_summary["reservoir_tol"] * max(peaks[-2], 1e-9):
+                break
+        res_summary["reservoir_pass_peaks_m3s"] = peaks
+        res_summary["reservoir_passes"] = len(peaks)
+        if not quiet:
+            out("reservoir: tailwater from the grid, peak by pass " +
+                ", ".join("{:.1f}".format(q) for q in peaks) + " m3/s")
     kw = {"backend": backend, "log": None if quiet else out}
     if progress:
         kw["progress"] = lambda t, s: out("t = {:.2f} h of {:.2f} h".format(t / 3600.0,
