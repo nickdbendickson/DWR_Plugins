@@ -98,8 +98,9 @@ def cut(terrain_tif, notches, cell, tcell, max_cells=NOTCH_MAX_CELLS, side=NOTCH
     """Burn the notches into the GeoTIFF (in place). Each notch gets 'length', 'cut_max',
     'cut_mean', 'volume', 'cells' (terrain cells lowered) and 'polygon' (outline, model CRS)."""
     from osgeo import gdal
-    gdal.UseExceptions()
     ds = gdal.Open(terrain_tif, gdal.GA_Update)
+    if ds is None:
+        raise RuntimeError("culvert notches: cannot open {} for update".format(terrain_tif))
     gt = ds.GetGeoTransform()
     band = ds.GetRasterBand(1)
     nd = band.GetNoDataValue()
