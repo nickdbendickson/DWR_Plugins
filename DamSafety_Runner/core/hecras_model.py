@@ -5162,6 +5162,37 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
                                  BARREL_ANCHOR_MAX_CELLS, ", ".join(ba["left"]))
                              if ba["left"] else "", BARREL_ANCHOR_ENV))
             log(notes[-1])
+    # 3.156.0: culvert notches: a known invert well below its end cell's bed gets a graded
+    # ditch cut into the terrain (core/hecras_notch.py) instead of the culvert being raised
+    sinfo["notches"] = None
+    if sinfo["exported"] and o.get("structure_cell_fit", True):
+        from . import hecras_notch as hnotch
+        if hnotch.notch_on():
+            ck0 = hstr.cells_check(pts, perim, sinfo["exported"], hstr.read_raster(terrain_tif))
+            nplan = hnotch.plan(sinfo["exported"], ck0, cell, units, guesses=hnotch.notch_guess())
+            if nplan:
+                hnotch.cut(terrain_tif, nplan, cell, tcell)
+                done = [n for n in nplan if n.get("cells")]
+                sinfo["notches"] = [{k: v for k, v in n.items() if k != "polygon"}
+                                    for n in nplan]
+                if done:
+                    hnotch.write_geojson(os.path.join(out, "GIS", hnotch.NOTCH_FILE), done,
+                                         crs=_epsg_text(srs))
+                notes.append("Culvert notches: {} barrel end(s) with a known invert {:g} {u} or "
+                             "more below their cell's bed; {} got a graded ditch cut into the "
+                             "terrain (bed at the invert, falling away from the barrel at its "
+                             "own slope, {:.0f} {u}3 removed in all; GIS/{}) instead of the "
+                             "culvert being raised: {}. {}=0 turns this off.".format(
+                                 len(nplan), round(units.from_ft(hnotch.NOTCH_MIN_FT), 2),
+                                 len(done), sum(n["volume"] for n in done), hnotch.NOTCH_FILE,
+                                 "; ".join("{} barrel {} {} (was {:.2f} {u} below, cut up to "
+                                           "{:.2f} {u}, {:.0f} {u} long)".format(
+                                               n["name"], n["barrel"],
+                                               "inlet" if n["end"] == "up" else "outlet",
+                                               n["below"], n["cut_max"], n["length"],
+                                               u=units.len_name) for n in done) or "none",
+                                 hnotch.NOTCH_ENV, u=units.len_name))
+                log(notes[-1])
     if sinfo["exported"] and o.get("structure_cell_fit", True):
         traster = hstr.read_raster(terrain_tif)
         sck = hstr.cells_check(pts, perim, sinfo["exported"], traster)
