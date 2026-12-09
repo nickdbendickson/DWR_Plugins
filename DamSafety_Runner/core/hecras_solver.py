@@ -81,6 +81,27 @@ courant_min         NDBREACH_HECRAS_COURANT_MIN        0.45 x max
                     HEC-RAS requires min < 0.5 x max; the pair targets Courant about 1.
 count_to_double     NDBREACH_HECRAS_COUNT_TO_DOUBLE    4        4
 max_halving         NDBREACH_HECRAS_MAX_HALVING        3        3 (step / 8 at most)
+adv_conv            NDBREACH_HECRAS_ADV_CONV           off      off
+                    3.158.0: HEC-RAS 6.6+ "Advanced Convergence" for the 2D solver. On: the four
+                    plan keys 'UNET D2 Advanced Convergence', 'UNET D2 WS Max Tol', 'UNET D2 WS
+                    RMS Tol' and 'UNET D2 WS Stall Tol' are written in both D2 blocks (see
+                    hecras_model.ADV_CONV_ON). HEC: stops an outer iteration that has stalled
+                    (the error no longer falls) instead of running to the iteration limit, so
+                    "reached the maximum iterations" chatter costs less compute time. Off: the
+                    plan is byte-identical to 3.157.0 and earlier. Needs ras_target >= 6.6.
+adv_ws_max_tol      NDBREACH_HECRAS_ADV_WS_MAX_TOL     0.15     -
+                    HEC default 0.15 (the "Water Surface Max Tolerance"): the maximum error the
+                    RMS test may leave in one cell. 0.01-1; written as given in the model's
+                    own length unit, like 'UNET D2 Z Tol' (HEC's defaults are feet).
+adv_ws_rms_tol      NDBREACH_HECRAS_ADV_WS_RMS_TOL     0.002    -
+                    HEC default 0.002 ("Water Surface RMS Tolerance"). 0.0001-0.5 and under
+                    adv_ws_max_tol (HEC needs max > RMS).
+adv_stall_tol       NDBREACH_HECRAS_ADV_STALL_TOL      1        -
+                    HEC default 1 ("Water Surface Stalling Tolerance", percent). 0.01-100.
+ras_target          NDBREACH_HECRAS_RAS_TARGET         6.6      -
+                    The HEC-RAS version the model is meant for (major.minor, e.g. 6.6, 7.0).
+                    The plan's 'Program Version=6.10' is a file-format tag, not this. Only
+                    gates adv_conv: refused below 6.6, where the keys do not exist.
 cores               NDBREACH_HECRAS_CORES              auto     all (0)
                     'UNET D2 Cores' (both D2 blocks and the plan line). auto: a mesh under
                     cores_small_cells cells gets cores_small cores (HEC: small meshes run no
@@ -127,7 +148,10 @@ DEFAULTS = {"max_iter": 20, "dt_mode": "cap", "dt_s": 3.0, "dt_max_s": 24.0, "ma
             "outflow": "auto", "outflow_min_cells": 1.0, "anuga_mesh": "",
             "adaptive": True, "courant_max": None, "courant_min": None, "count_to_double": 4,
             "max_halving": 3, "cores": "auto", "cores_small": 4, "cores_small_cells": 10000,
-            "ic_time_hr": 0.5, "ic_ramp_frac": 0.5, "breach_progression": "sine"}
+            "ic_time_hr": 0.5, "ic_ramp_frac": 0.5, "breach_progression": "sine",
+            # 3.158.0: HEC-RAS 6.6+ Advanced Convergence (2D); off = the plan is unchanged
+            "adv_conv": False, "adv_ws_max_tol": 0.15, "adv_ws_rms_tol": 0.002,
+            "adv_stall_tol": 1.0, "ras_target": "6.6"}
 # the settings of 3.10.84 (for comparisons and the README)
 OLD = {"max_iter": 20, "dt_mode": "courant", "dt_s": None, "dt_max_s": None, "max_doubling": 3,
        "dt_min_s": None, "d1d2_maxiter": 0,
@@ -136,7 +160,9 @@ OLD = {"max_iter": 20, "dt_mode": "courant", "dt_s": None, "dt_max_s": None, "ma
        "outflow": "single", "outflow_min_cells": None, "anuga_mesh": "",
        "adaptive": True, "courant_max": None, "courant_min": None, "count_to_double": 4,
        "max_halving": 3, "cores": "all", "cores_small": 4, "cores_small_cells": 10000,
-       "ic_time_hr": 0.0, "ic_ramp_frac": 0.1, "breach_progression": "linear"}
+       "ic_time_hr": 0.0, "ic_ramp_frac": 0.1, "breach_progression": "linear",
+       "adv_conv": False, "adv_ws_max_tol": 0.15, "adv_ws_rms_tol": 0.002,
+       "adv_stall_tol": 1.0, "ras_target": "6.6"}
 ENV = {k: "NDBREACH_HECRAS_" + k.upper() for k in DEFAULTS}
 
 
@@ -184,6 +210,30 @@ def _cores(v):
     return _num("cores", v, 1, 256, True)
 
 
+ADV_CONV_MIN_RAS = (6, 6)    # HEC-RAS 6.6 added Advanced Convergence
+
+
+def _ras_version(v):
+    """(major, minor) of a HEC-RAS version text: '6.6', '7.0', '7.0.2', 6.6 -> (6, 6)."""
+    t = str(v).strip().lower()
+    parts = t.split(".")
+    try:
+        if len(parts) < 2 or not all(p.strip().isdigit() for p in parts):
+            raise ValueError(t)
+        return int(parts[0]), int(parts[1])
+    except ValueError:
+        raise SolverSettingError("{} must be a HEC-RAS version like 6.6 or 7.0 (got {!r})".format(
+            ENV["ras_target"], v))
+
+
+def _ras_target(v):
+    maj, mnr = _ras_version(v)
+    if not (4, 0) <= (maj, mnr) < (10, 0):
+        raise SolverSettingError("{} must be a HEC-RAS version from 4.0 to 9.x (got {!r})".format(
+            ENV["ras_target"], v))
+    return "{}.{}".format(maj, mnr)
+
+
 def _choice(key, v, allowed):
     s = str(v).strip().lower()
     if s not in allowed:
@@ -223,6 +273,11 @@ CHECKS = {
     "ic_time_hr": lambda v: _num("ic_time_hr", v, 0.0, 24.0),
     "ic_ramp_frac": lambda v: _num("ic_ramp_frac", v, 0.0, 1.0),
     "breach_progression": lambda v: _choice("breach_progression", v, PROGRESSIONS),
+    "adv_conv": lambda v: _bool("adv_conv", v),
+    "adv_ws_max_tol": lambda v: _num("adv_ws_max_tol", v, 0.01, 1.0),
+    "adv_ws_rms_tol": lambda v: _num("adv_ws_rms_tol", v, 0.0001, 0.5),
+    "adv_stall_tol": lambda v: _num("adv_stall_tol", v, 0.01, 100.0),
+    "ras_target": _ras_target,
 }
 
 # the adaptive time step dict keys (hecras_model.COURANT_DEFAULTS) each setting overrides
@@ -257,6 +312,16 @@ def settings(options=None, environ=None):
             not out["courant_min"] < 0.5 * out["courant_max"]:
         raise SolverSettingError("{} must be under half of {} (HEC-RAS; got {:g} and {:g})".format(
             ENV["courant_min"], ENV["courant_max"], out["courant_min"], out["courant_max"]))
+    if out["adv_conv"] and not out["adv_ws_rms_tol"] < out["adv_ws_max_tol"]:
+        raise SolverSettingError("{} ({:g}) must be under {} ({:g}) (HEC-RAS needs the water "
+                                 "surface max tolerance above the RMS tolerance)".format(
+                                     ENV["adv_ws_rms_tol"], out["adv_ws_rms_tol"],
+                                     ENV["adv_ws_max_tol"], out["adv_ws_max_tol"]))
+    if out["adv_conv"] and _ras_version(out["ras_target"]) < ADV_CONV_MIN_RAS:
+        raise SolverSettingError(
+            "{} is on but {} is {}: HEC-RAS added Advanced Convergence in 6.6. Set {} to 6.6 or "
+            "later, or turn {} off".format(ENV["adv_conv"], ENV["ras_target"], out["ras_target"],
+                                           ENV["ras_target"], ENV["adv_conv"]))
     out["_source"] = src
     return out
 
