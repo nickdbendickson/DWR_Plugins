@@ -230,6 +230,7 @@ def hecras_culvert_barrels_get_their_own_lines_to_the_channel():
         from osgeo import gdal
         ds = gdal.Open(os.path.join(tmp, "t.tif"))
         gt, z = ds.GetGeoTransform(), ds.ReadAsArray()
+        ds = None          # close it: Windows cannot replace an open t.tif in the next _connect
         for u, d in cv["gis"]:
             for x, y in (u, d):
                 ground_z.append(z[int((y - gt[3]) / gt[5]), int((x - gt[0]) / gt[1])])
