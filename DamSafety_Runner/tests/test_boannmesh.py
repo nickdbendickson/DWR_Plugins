@@ -192,3 +192,51 @@ def boannmesh_band_cells_are_not_small_and_it_needs_only_numpy_scipy_osgeo():
     src = open(bm.__file__).read()
     assert "hecras_model" not in "".join(ln for ln in src.splitlines()
                                          if ln.lstrip().startswith(("from ", "import ")))
+
+
+def _banded():
+    """100 ft cells, with two rows of 25 ft cells on each side of y = 400 (a road band)."""
+    pts = _grid()
+    pts = pts[np.abs(pts[:, 1] - 400.0) > 60.0]
+    xs = np.arange(12.5, 1000.0, 25.0)
+    band = [np.c_[xs, np.full(len(xs), y)] for y in (362.5, 387.5, 412.5, 437.5)]
+    return np.vstack([pts] + band)
+
+
+@test
+def boannmesh_culvert_ends_in_small_cells_are_flagged():
+    """3.155.0: a culvert end in a cell under half a full cell is a warning and a flag."""
+    _need()
+    pts = _banded()
+    ends = [("C1", (500.0, 390.0)), ("C1", (500.0, 250.0))]
+    g = bm.gate(pts, PER, 100.0, clip=bm.perimeter_clip(PER), culvert_ends=ends)
+    ce = g["culvert_ends"]
+    assert ce["ends"] == 2 and ce["small"] == 1 and ce["names"] == ["C1"], ce
+    assert any("culvert end" in w for w in g["warn"]), g["warn"]
+    assert g["ok"]
+
+
+@test
+def hecras_barrel_ends_move_out_of_band_cells_to_full_cells():
+    """3.155.0: a barrel GIS end in a 25 ft band cell moves outward along its barrel to the
+    lowest ground in a full-size (100 ft) cell; an end already in a full cell stays."""
+    _need()
+    pts = _banded()
+
+    def ground(xy):
+        xy = np.asarray(xy, float).reshape(-1, 2)
+        return 1000.0 - 0.01 * np.abs(xy[:, 1] - 400.0) + 0.5 * (np.abs(xy[:, 1] - 230.0) < 15)
+
+    conns = [{"name": "C1", "culvert": {"gis": [((500.0, 420.0), (500.0, 380.0))]}},
+             {"name": "C2", "culvert": {"gis": [((300.0, 650.0), (300.0, 150.0))]}}]
+    rep = hm.anchor_barrel_ends(pts, PER, conns, ground, 100.0, 5.0)
+    assert rep["ends"] == 4 and rep["small"] == 2 and rep["moved"] == 2, rep
+    (u, d), = conns[0]["culvert"]["gis"]
+    assert u[0] == 500.0 and d[0] == 500.0
+    assert u[1] > 450.0 and d[1] < 350.0, (u, d)          # out of the band, each its own side
+    for e in (u, d):
+        g = bm.gate(pts, PER, 100.0, clip=bm.perimeter_clip(PER), culvert_ends=[("C1", e)])
+        assert g["culvert_ends"]["small"] == 0, (e, g["culvert_ends"])
+    assert conns[1]["culvert"]["gis"] == [((300.0, 650.0), (300.0, 150.0))]
+    assert all(m["to_frac"] >= hm.BARREL_FULL_FRAC for m in rep["moves"]), rep["moves"]
+    assert hm.barrel_anchor({}) and not hm.barrel_anchor({hm.BARREL_ANCHOR_ENV: "0"})

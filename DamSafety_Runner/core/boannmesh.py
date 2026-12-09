@@ -34,6 +34,7 @@ MAX_FACES = hbl.MAX_FACES
 MAX_CELLS_PER_FACEPOINT = 8
 RATIO_WARN = 4.0            # neighbour area ratio above which a face is flagged
 SHORT_FACE_FRAC = 0.05      # face shorter than 5 % of the smaller cell's width (sqrt area)
+CULVERT_END_FRAC = 0.5      # a culvert end in a cell under half the nominal cell (3.155.0)
 CORNER_FACE_FRAC = 1e-3     # faces under 0.1 % of the cell size: split corners (qhull)
 SMALL_CELL_FRAC = 0.05      # cell under 5 % of the mean area of its neighbours
 MIN_CORNER_DEG = 20.0       # perimeter corner sharper than this: HEC-RAS 7.0.2 overflowed
@@ -358,14 +359,16 @@ def quality(points, perimeter, cell, cl=None, fc=None):
     }
 
 
-def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=False):
+def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=False,
+         culvert_ends=None, base_cell=None):
     """The final check: HEC-RAS's own limits (hecras_breaklines.voronoi_precheck) plus quality().
     Perimeter corners under MIN_CORNER_DEG fail only with sharp_fail (the Runner's own build,
     whose perimeter is despiked); otherwise they are a risk: HEC-RAS 7.0.2 overflowed on an
     11.3 deg spike in two sets and meshed it in a third, and meshed Grok Run A with 14.9 and
     19.8 deg corners (PC, 12-08), so the corner alone does not decide it.
     Returns {'ok', 'check' (precheck summary), 'quality' (without private keys), 'why' [text],
-    'risk' [text], 'warn' [text],
+    'risk' [text], 'warn' [text], 'culvert_ends' (with culvert_ends [(name, xy)]: the ends in a
+    cell under CULVERT_END_FRAC of base_cell^2, base_cell defaulting to cell),
     '_cells', '_quality'}."""
     pts = np.asarray(points, float).reshape(-1, 2)
     per = np.asarray(perimeter, float)
@@ -398,10 +401,36 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=Fals
     if chk["perimeter_corners_near_edge"]:
         warn.append("{} perimeter corner(s) on a cell edge".format(
             chk["perimeter_corners_near_edge"]))
-    return {"ok": not why, "check": hbl.precheck_summary(chk), "why": why, "risk": risk, "warn": warn,
+    ce = culvert_end_cells(pts, cl, culvert_ends, base_cell or cell)
+    if ce["small"]:
+        warn.append("{} culvert end(s) in a cell under {:.0%} of a full cell: {}".format(
+            ce["small"], CULVERT_END_FRAC, ", ".join(ce["names"][:WORST_N])))
+        for k in ce["cells"]:
+            q["_flags"].setdefault(int(k), []).append("culvert end in small cell")
+    return {"ok": not why, "check": hbl.precheck_summary(chk), "why": why, "risk": risk,
+            "warn": warn, "culvert_ends": {k: v for k, v in ce.items() if k != "cells"},
             "sharp_corners": [list(t) for t in sharp],
             "quality": {k: v for k, v in q.items() if not k.startswith("_")},
             "_cells": cl, "_quality": q}
+
+
+def culvert_end_cells(points, cl, ends, cell, frac=CULVERT_END_FRAC):
+    """The culvert ends [(name, xy)] whose cell (the nearest computation point's) is under
+    frac x cell^2 -> {'ends', 'small', 'names', 'cells', 'smallest_fraction'}."""
+    out = {"ends": 0, "small": 0, "names": [], "cells": [], "smallest_fraction": None}
+    if not ends:
+        return out
+    from scipy.spatial import cKDTree
+    pts = np.asarray(points, float).reshape(-1, 2)
+    xy = np.asarray([e for _, e in ends], float).reshape(-1, 2)
+    idx = cKDTree(pts).query(xy)[1]
+    fr = cl["area"][idx] / float(cell) ** 2
+    bad = np.nonzero(fr < frac)[0]
+    out.update(ends=int(len(ends)), small=int(len(bad)),
+               names=sorted(set(str(ends[k][0]) for k in bad)),
+               cells=sorted(set(int(idx[k]) for k in bad)),
+               smallest_fraction=round(float(fr.min()), 3))
+    return out
 
 
 def summary_text(g, len_name="ft"):

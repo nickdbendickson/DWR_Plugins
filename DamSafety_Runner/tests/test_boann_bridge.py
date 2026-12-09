@@ -32,6 +32,10 @@ def _quiet(*_a, **_k):
     pass
 
 
+def _run_dg2(par, **kw):
+    return ef.run_par(par, order=3, **kw)
+
+
 def _b1(q, tail, rules="full", bridge=True, dx=2.0, backend="cpu", sim=2400.0, engine="acc",
         r=1, span=None, at=None, **kw):
     """(upstream depth, downstream depth, stats) next to the bridge at the run's end: the cells
@@ -41,7 +45,7 @@ def _b1(q, tail, rules="full", bridge=True, dx=2.0, backend="cpu", sim=2400.0, e
     try:
         extra = ["bridge_rules " + rules] + (["subgrid {}".format(r)] if engine == "nit" else [])
         par = cc.b1_channel(d, dx=dx, q=q, tail=tail, sim=sim, bridge=bridge, extra=extra, **kw)
-        run = {"acc": e9.run_par, "nit": en.run_par, "fv1": ef.run_par}[engine]
+        run = {"acc": e9.run_par, "nit": en.run_par, "fv1": ef.run_par, "dg2": _run_dg2}[engine]
         s = run(par, backend=backend, log=_quiet)
         h = read_asc(sorted(glob.glob(os.path.join(d, "res", "run-*.wd")))[-1])
         xc = (np.arange(h.shape[1]) + 0.5) * dx
@@ -223,13 +227,13 @@ def boann_bridge_empty_file_changes_nothing():
 
 @test
 def boann_bridge_other_engines_refuse_the_file():
-    """FV2, DG2 and sub-grid FV do not run bridges yet: they stop with a message naming ACC."""
+    """FV2 and sub-grid FV do not run bridges yet: they stop with a message naming ACC (DG2 runs
+    them since Boann 14.1.0)."""
     from nd_breach_runner.core.metalflood import engine_subfv as es
     d = tempfile.mkdtemp(prefix="b1x_")
     try:
         par = cc.b1_channel(d, dx=4.0, q=80.0, tail=2.0, sim=60.0)
         for run in (lambda: ef.run_par(par, backend="cpu", order=2, log=_quiet),
-                    lambda: ef.run_par(par, backend="cpu", order=3, log=_quiet),
                     lambda: es.run_par(par, backend="cpu", log=_quiet)):
             try:
                 run()
@@ -281,15 +285,55 @@ def boann_bridge_fv1_follows_the_rules():
 
 
 @test
+def boann_bridge_dg2_follows_the_rules():
+    """DG2 (Boann 14.1.0) runs FV1's bridge rules on its faces. Low flow: the pier drag takes the
+    energy Cd beta V^2 / 2g across the bridge (as the FV1 test measures it) within 3 mm at 2 and
+    4 m cells. Pressure flow and overtopping at 2 m cells: the cell next to the deck stands at the
+    level the rules need for the flow at the downstream cell's level, within 3 cm."""
+    for dx in (2.0, 4.0):
+        u1, d1, s1 = _b1(80.0, 2.0, rules="drag", engine="dg2", dx=dx, at=15.0)
+        u0, d0, _ = _b1(80.0, 2.0, bridge=False, engine="dg2", dx=dx, at=15.0)
+        v = 4.0 / u1
+        fr2 = v * v / (G * u1)
+        got = ((u1 - d1) - (u0 - d0)) * (1.0 - fr2)
+        want = 1.2 * 0.15 * v * v / (2.0 * G)
+        assert abs(got - want) < 0.003, (dx, got, want)
+        assert abs(s1["mass_error_m3"]) < 1e-5 * 80.0 * 2400.0, s1["mass_error_m3"]
+    for q, tail in ((160.0, 2.5), (280.0, 3.5)):
+        up, dn, s = _b1(q, tail, rules="full", engine="dg2", dx=2.0)
+        want = _solve_up(q / 20.0, dn)
+        assert abs(up - want) < 0.03, (q, up, want)
+        # float32 rounding: DG2's error on this deck is the same with and without the bridge
+        assert abs(s["mass_error_m3"]) < 2e-5 * q * 2400.0, s["mass_error_m3"]
+
+
+@test
+def boann_bridge_dg2_rules_are_fv1s_byte_for_byte():
+    """kernels_dg2.metal carries a copy of kernels_fv.metal's bridge rules (MF_OK_BX to the end of
+    mf_bdrag): each kernel file is compiled alone, so they cannot share one. The copies must stay
+    byte-identical, so a change to one is a change to both."""
+    from nd_breach_runner.core import lisflood as lf
+
+    def block(name):
+        with open(os.path.join(lf.BOANN_DIR, name), encoding="utf-8") as f:
+            t = f.read()
+        a = t.index("#define MF_OK_BX 8u")
+        return t[a:t.index("\n}\n", t.index("inline float mf_bdrag(")) + 3]
+    fv, dg = block("kernels_fv.metal"), block("kernels_dg2.metal")
+    assert len(fv) > 3000 and fv == dg
+
+
+@test
 def boann_bridge_nit_and_fv1_pool_at_rest_and_empty_file():
-    """NIT (float64 and float32) and FV1: a still pool over the deck stays still under the full
-    rules, and an empty bridge file writes the same files as none."""
+    """NIT (float64 and float32), FV1 and DG2: a still pool over the deck stays still under the
+    full rules, and an empty bridge file writes the same files as none."""
     d = tempfile.mkdtemp(prefix="b1rn_")
     try:
         for name, run in (("nit", lambda p: en.run_par(p, backend="cpu", log=_quiet)),
                           ("nit32", lambda p: en.run_par(p, backend="cpu", precision="f32",
                                                          log=_quiet)),
-                          ("fv1", lambda p: ef.run_par(p, backend="cpu", log=_quiet))):
+                          ("fv1", lambda p: ef.run_par(p, backend="cpu", log=_quiet)),
+                          ("dg2", lambda p: _run_dg2(p, backend="cpu", log=_quiet))):
             f = os.path.join(d, name)
             par = cc.b1_channel(f, dx=2.0, q=0.0, tail=5.0, sim=600.0)
             run(par)
