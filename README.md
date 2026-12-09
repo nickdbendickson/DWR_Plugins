@@ -8,7 +8,7 @@ They install separately and work together through a shared suite data folder.
 |---|---|---|
 | DamSafety Setup | `DamSafety_Setup` | Start here for the DamSafety plugins: choose the suite data folder, then continue in DamSafety Runner's dam wizard. Also the suite setup / status window and the status dock. |
 | DamSafety Data | `DamSafety_Data` | Keeps an offline copy of North Dakota structure and building-footprint data on this computer and downloads new versions when the sources change; builds the suite's offline pack and downloads NAIP imagery per dam. |
-| DamSafety Runner | `DamSafety_Runner` | Popup window and Processing tools for dam breach flood modelling with LISFLOOD-FP and ANUGA: sunny-day and PMF scenarios with incremental results, sensitivity, cascades, nested grids, probabilistic outputs, outlet works, consequences, animation, a submittal report, a run manifest and ND Section 5.2 hazard classification with the ACER TM 11 charts. |
+| DamSafety Runner | `DamSafety_Runner` | Popup window and Processing tools for dam breach flood modelling with Boann (the suite's own flood engine and the default; CPU, Apple Metal or OpenCL GPU), with LISFLOOD-FP, ANUGA and a HEC-RAS 2D package as alternatives: sunny-day and PMF scenarios with incremental results, sensitivity, cascades, nested grids, probabilistic outputs, outlet works, consequences, animation, a submittal report, a run manifest and ND Section 5.2 hazard classification with the ACER TM 11 charts. |
 | DamSafety Hazard | `DamSafety_Hazard` | Consolidates dam hazard data and generates ACER-11 hazard classifications (Class 1 = High / Red, 2 = Judgment / Yellow, 3 = Low / Green) from depth, velocity and arrival rasters against structures, address points and building outlines. |
 | DamSafety Screening | `DamSafety_Screening` | Batch screening of North Dakota dams, and of ponds and dugouts found in a water-body layer with LiDAR: inventory prep, terrain caching, storage estimation, breach hydrographs, quick triage, 2D flood simulation, hazard classification and hand-off of chosen dams to the Runner. Output is for prioritization only. |
 | DamSafety PMP (prototype) | `DamSafety_PMP` | Internal prototype port of the North Dakota statewide PMP Evaluation Tool (AWA, 2021) to QGIS Processing, plus a StreamStats basin tool and NOAA Atlas 14 tools (frequency estimates, grids, and 100- / 500- / 1000-year design storms for the inflow hydrograph and spillway check; the Atlas 14 core is shared with DamIT PMP). Not validated against ArcGIS; the PMP study data is not included. |
@@ -26,7 +26,7 @@ start-up (`DamSafety_Core/damsuite/versions.py`) and says what it needs.
 
 ## Installing
 
-**GitHub Release [`v2026.11.27.3`](https://github.com/nickdbendickson/DWR_Plugins/releases/tag/v2026.11.27.3) (2026-11-27) is what routes 3 and 4 install.** Its Runner zip is 3.103.0, and its LISFLOOD-FP binaries were built from Zenodo record 13121119 with `DamSafety_Runner/scripts/patch_lisflood.py`. Main is newer than that zip (Runner 3.113.0), so a current checkout is route 1.
+**Routes 3 and 4 install the latest [GitHub Release](https://github.com/nickdbendickson/DWR_Plugins/releases/latest).** Each release is a dated `vYYYY.MM.DD` tag of `main`; the plugin versions in it are in that release's notes and in `DamSafety_Core/damsuite/versions.py`. `main` is usually a few days ahead of the newest release, so for the newest code build from a checkout (route 1). Release LISFLOOD-FP binaries are built from Zenodo record 13121119 with `DamSafety_Runner/scripts/patch_lisflood.py`.
 
 **1. Build the zips from a checkout (current main, any OS with git and Python 3).**
 
@@ -36,18 +36,19 @@ start-up (`DamSafety_Core/damsuite/versions.py`) and says what it needs.
 
 `dist/` then holds one `DamSafety_<Plugin>_<version>.zip` per plugin and `SHA256SUMS`. In QGIS:
 *Plugins → Manage and Install Plugins… → Install from ZIP*, one zip at a time, **DamSafety Core
-first**, then the order above. These zips carry no LISFLOOD-FP binary: build it once as described
-under *First run*, step 3 (or use the Mac installer, which builds it).
+first**, then the order above. These zips carry no prebuilt engine: Boann builds its CPU library
+on its first run with the computer's C++ compiler (*First run*, step 3), and LISFLOOD-FP, if you
+want it, is built as described under step 4 (or use the Mac installer, which builds it).
 
 **2. Mac installer.** `tools/mac/` is a self-contained package for an Apple Silicon Mac: conda
-QGIS 3.34 in its own profile, ANUGA, LISFLOOD-FP built on the Mac from the official 8.3 source
+QGIS 3.34 in its own profile, ANUGA (optional), LISFLOOD-FP (optional) built on the Mac from the official 8.3 source
 with the Runner's patch, and the plugin zips (`tools/mac/README_MAC.md`).
 
 **The install path is the suite installer, not the Plugin Manager list.** On a Mac that is
 `tools/mac/install_dwr_suite_mac.sh` (route 2). On any computer, *Install from ZIP* (routes 1 and 4)
-installs and enables each plugin directly. Core, Runner, Screening and Hazard are marked stable and
-show in the Plugin Manager browse list. Setup, Data, PMP, Hazard Lite and Finder are still
-experimental and show only when *Show also experimental plugins* is ticked.
+installs and enables each plugin directly. Core, Setup, Data, Runner, Screening, Hazard and Hazard
+Lite are marked stable and show in the Plugin Manager browse list. PMP (an internal prototype) and
+Finder are still experimental and show only when *Show also experimental plugins* is ticked.
 
 **3. QGIS plugin repository (optional; the Plugin Manager installs the latest `v*` release, not main).**
 In QGIS: *Plugins → Manage and Install Plugins… → Settings → Add…*, name it `DamSafety` and give
@@ -55,20 +56,19 @@ the URL
 
     https://nickdbendickson.github.io/DWR_Plugins/plugins.xml
 
-Core, Runner, Screening and Hazard are stable and show straight away. Tick *Show also experimental
-plugins* to also see Setup, Data, PMP, Hazard Lite and Finder. Then install from the *All* /
+Core, Setup, Data, Runner, Screening, Hazard and Hazard Lite are stable and show straight away.
+Tick *Show also experimental plugins* to also see PMP and Finder. Then install from the *All* /
 *Not installed* list in the order above.
 The index is written by the release workflow (`.github/workflows/release.yml`) at every `v*` tag
-and points at the zips of that GitHub Release. The latest tag is `v2026.11.27.3`. The page
-answers once the repository owner has turned GitHub Pages on: *Settings → Pages → Build and deployment →
-Deploy from a branch → `gh-pages` / root* (docs/CI.md, "Release"). Until Pages is on, the URL
-answers "not found" and route 4 is the download.
+and points at the zips of that GitHub Release (GitHub Pages serves it from `gh-pages` / root;
+docs/CI.md, "Release").
 
 **4. Release zips.** Download `DamSafety_<Plugin>_<version>.zip` for
 each plugin from [GitHub Releases](https://github.com/nickdbendickson/DWR_Plugins/releases)
-(check the file against `SHA256SUMS`), then *Install from ZIP* as in route 1. The latest
-release is `v2026.11.27.3` (Runner 3.103.0). Main is ahead of that zip. The Runner zip of a
-release carries the patched LISFLOOD-FP binary for Windows, Linux x64 and Apple Silicon.
+(check the file against `SHA256SUMS`), then *Install from ZIP* as in route 1. The Core zip of a
+release carries Boann's CPU libraries for Windows x64, Linux x64 and macOS (Apple Silicon and
+Intel), so nothing has to be compiled; the Runner zip carries the patched LISFLOOD-FP binary for
+Windows, Linux x64 and Apple Silicon.
 
 ## First run
 
@@ -83,8 +83,18 @@ release carries the patched LISFLOOD-FP binary for Windows, Linux x64 and Apple 
    were given. `docs/USER_GUIDE.md` has the pack formats and the pack check.
    **New to the suite?** Open *Plugins → Dam safety → Dam suite home…* and click *Try the
    sample dam…*: it sets up one real dam with its terrain and opens the breach Runner on it.
-3. **LISFLOOD-FP** (the Runner's flood engine; a build with the arrival-depth patch is required,
-   an unpatched one is refused).
+3. **Boann** (the default flood engine; nothing to install from a release). It lives in DamSafety
+   Core and runs every solver on any CPU. On a Mac with Apple silicon it uses the Metal GPU by
+   itself; on Windows the CPU build is the default and an Intel Arc or other OpenCL GPU is
+   opt-in. Release zips carry the CPU libraries. From a checkout (route 1) the first run compiles
+   them once with the computer's C++ compiler (`c++`, `clang++` or `g++`; on Windows MinGW-w64
+   `g++`, for example from Git for Windows or MSYS2), which takes a minute or two. Which Boann
+   solver and cell size to pick for which job is in `docs/USER_GUIDE.md`, *Your first dam* and
+   *Which flood engine to pick*.
+   **Boann is all a run needs.** Steps 4 and 5 (LISFLOOD-FP and ANUGA) are optional, as is
+   HEC-RAS (the Runner writes a HEC-RAS 2D package; HEC-RAS itself is installed separately).
+4. **LISFLOOD-FP** (optional: only to match an existing LISFLOOD-FP model; a build with the
+   arrival-depth patch is required, an unpatched one is refused).
    - *Windows, Linux x64, macOS Apple Silicon (once a release is tagged):* the Runner zip of a GitHub Release carries a
      patched LISFLOOD-FP 8.3 under `DamSafety_Runner/bin/<platform>/`; the Runner finds it on its
      own when nothing else is set. The same binaries are attached to the release on their own.
@@ -103,11 +113,12 @@ release carries the patched LISFLOOD-FP binary for Windows, Linux x64 and Apple 
    Set another build in *Processing → Options → Providers → DamSafety Runner* or in DamSafety
    Setup's *Suite setup / status…*; *Check the model installation* (the Runner window's Tools tab, or the
    Processing Toolbox) confirms the patch is active.
-4. **ANUGA** (optional second engine): its own conda environment
+5. **ANUGA** (optional, for culverts and bridges on a flexible mesh): its own conda environment
    (`DamSafety_Runner/scripts/create_anuga_env.sh`, or `micromamba create -n anuga -c conda-forge
    python=3.12 anuga=4.0.1 scipy`), then its Python interpreter in the Runner's provider settings.
-5. **Run a dam.** *Plugins → Dam safety → Run a dam…* (Runner): the wizard picks the dam, the
+6. **Run a dam.** *Plugins → Dam safety → Run a dam…* (Runner): the wizard picks the dam, the
    DEM and the scenario and opens the run tool; the results dock and the Hazard hand-off follow.
+   `docs/USER_GUIDE.md`, *Your first dam*, walks through one dam from start to class.
 
 ## Documentation
 
@@ -119,7 +130,9 @@ release carries the patched LISFLOOD-FP binary for Windows, Linux x64 and Apple 
   release workflow and the QGIS plugin repository.
 - [docs/gui-grammar.md](docs/gui-grammar.md): what a DamSafety window looks like and the lint
   that keeps it so.
-- Each plugin folder has its own README with the tool-by-tool detail.
+- Each plugin folder has its own README with the tool-by-tool detail (DamSafety Core:
+  [DamSafety_Core/README.md](DamSafety_Core/README.md); DamSafety Setup:
+  [DamSafety_Setup/README.md](DamSafety_Setup/README.md)).
 
 Repository: https://github.com/nickdbendickson/DWR_Plugins (issues:
 https://github.com/nickdbendickson/DWR_Plugins/issues). LISFLOOD-FP 8.3 is GPL-3.0 (University of
