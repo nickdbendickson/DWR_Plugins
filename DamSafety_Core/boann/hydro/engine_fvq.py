@@ -19,8 +19,13 @@ Culverts (0.2.0, Boann 12.4.0): the uniform FV1's culvert links, word for word. 
 outlet patch cell and level cell is kept fine (also on a block map read back), so the link reads
 and feeds them as on the uniform grid.
 
-Not on the quadtree yet (refused, never dropped): bridges, water-level edges (HFIX / HVAR), an
-in-terrain breach, restart files. Runs on Metal, OpenCL or the CPU build (phase Q3:
+In-terrain breach (0.3.0, Boann 13.6.0): the uniform FV1's notch (fvdeck.TerrainBreach), word for
+word. Every breach cell is kept fine, so the notch lowers that cell's own bed between batches as on
+the uniform grid; the pool volume is read from the leaves under the pool mask, the peak water level
+(.mxe) and the final bed (.bed) as the uniform FV1 writes them.
+
+Not on the quadtree yet (refused, never dropped): bridges, water-level edges (HFIX / HVAR),
+restart files. Runs on Metal, OpenCL or the CPU build (phase Q3:
 float32 everywhere, the GPUs within the uniform FV1's GPU tolerances of the CPU build).
 
 Run it alone:  python -m boann.engine_fvq run.par [-backend cpu] [-v]"""
@@ -40,7 +45,7 @@ from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing on a quadtree (HLLC finite volume, block quadtree)"
-VERSION = "0.2.0"     # 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
+VERSION = "0.3.0"     # 0.3.0 (Boann 13.6.0): in-terrain breach. 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
 G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA
@@ -63,9 +68,6 @@ def refuse(d):
     if getattr(d, "bridges", None):
         raise EngineError("the .par file has a bridgefile, which Boann's quadtree FV1 does not "
                           "run yet. Use the FV1 engine (--solver fv) for bridges.")
-    if getattr(d, "breach", None) is not None:
-        raise EngineError("the .par file has a breachfile, which Boann's quadtree FV1 does not "
-                          "lower into the bed yet. Use the FV1 engine (--solver fv).")
     if mfe.wl_faces(d):
         raise EngineError("the .bci file holds a water-level boundary (HFIX or HVAR), which "
                           "Boann's quadtree FV1 does not support yet. Use the FV1 engine.")
@@ -78,6 +80,73 @@ def culvert_cells(d):
         for patch in (lk.pin, lk.pout, lk.sin, lk.sout):
             out += [(int(j), int(i)) for j, i in patch]
     return out
+
+
+def breach_cells(d):
+    """(row, col) of every breach cell: kept fine on the quadtree, so the notch lowers a cell's
+    own bed as on the uniform grid"""
+    br = getattr(d, "breach", None)
+    if br is None:
+        return []
+    return [(int(r), int(c)) for r, c in zip(br.rows, br.cols)]
+
+
+class _FineIndex:
+    """a leaf array read and written through fine-cell flat indices (each leaf's owner); used
+    for the breach cells, which are fine leaves"""
+
+    def __init__(self, arr, own):
+        self.arr, self.own = arr, own
+
+    def __getitem__(self, idx):
+        return self.arr[self.own[idx]]
+
+    def __setitem__(self, idx, v):
+        self.arr[self.own[idx]] = v
+
+
+class _PoolDepth:
+    """the .flat of _BreachView.h2(): at the pool mask's fine cells, each leaf's depth weighted
+    so that the sum over the mask is the water of the leaves mostly under it (a leaf with half
+    or more of its fine cells in the mask: all its water, spread over its masked cells; any other
+    leaf: none). A leaf that straddles the pool's edge then counts whole or not at all, so water
+    moving inside the pool never shows as outflow. On fine leaves every weight is 1."""
+
+    def __init__(self, h, mesh, pool_idx):
+        own = np.where(mesh.own >= 0, mesh.own, 0).ravel()[pool_idx]
+        cnt = np.bincount(own, minlength=mesh.nc).astype(np.float64)
+        cells = mesh.size.astype(np.float64) ** 2
+        inpool = cnt * 2.0 >= cells
+        self.idx, self.own = pool_idx, own
+        self.w = np.where(inpool[own], cells[own] / np.maximum(cnt[own], 1.0), 0.0)
+        self.h = h
+
+    def __getitem__(self, idx):
+        if idx is not self.idx:
+            raise EngineError("the quadtree breach view reads depths at the pool mask only")
+        return np.asarray(self.h[self.own], np.float64) * self.w
+
+
+class _Flat:
+    def __init__(self, flat):
+        self.flat = flat
+
+
+class _BreachView:
+    """what fvdeck.TerrainBreach reads and writes on the uniform FV1 engine (a["z"], a["hmax"],
+    zref, h2()), on the quadtree's leaves. The breach cells are fine leaves, so their bed and
+    peak depth are the cell's own; the pool's water is that of the leaves mostly under the pool
+    mask (_PoolDepth)."""
+
+    def __init__(self, eng, breach):
+        own = np.where(eng.mesh.own >= 0, eng.mesh.own, 0).ravel()
+        self.zref = eng.zref
+        self.a = {"z": _FineIndex(eng.a["z"], own), "hmax": _FineIndex(eng.a["hmax"], own)}
+        self._pool = (_PoolDepth(eng.a["h"], eng.mesh, breach.pool_idx)
+                      if breach.pool_idx is not None else None)
+
+    def h2(self):
+        return _Flat(self._pool)
 
 
 def keep_fine(levels, valid, tile, cells):
@@ -99,9 +168,11 @@ class Engine:
             tile, levels, self.mesh_notes = qtbuild.levels_for_deck(d)
         else:
             tile = tile or qtmesh.TILE
-        levels = keep_fine(levels, d.valid, tile, culvert_cells(d))
+        levels = keep_fine(levels, d.valid, tile, culvert_cells(d) + breach_cells(d))
         self.levels, self.tile = np.asarray(levels), tile
         self.zref = float(d.z[d.valid].min()) if d.valid.any() else 0.0
+        if getattr(d, "breach", None) is not None:
+            self.zref = min(self.zref, d.breach.lowest_final())
         try:
             m = self.mesh = qtmesh.Mesh(d.z, d.valid, d.n, d.h0, d.dx, levels, tile,
                                         crest=getattr(d, "crest", None))
@@ -161,6 +232,11 @@ class Engine:
                 w = nc + s0 - cb
                 a["src"][w + 4] = a["src"][w + 5] = -3.0e38
                 self.c_state.append(w)
+        for r, c in breach_cells(d):
+            leaf = int(m.own[r, c])
+            if leaf < 0 or m.size[leaf] != 1:
+                raise EngineError("a breach cell (row {}, col {}) is not a fine quadtree cell "
+                                  "(mesh bug)".format(r, c))
         a["fcell"][:] = m.fcell.ravel()
         a["fnb"][:] = m.fnb.ravel()
         a["finfo"][:] = (m.axis | (m.kind << 1)).astype(np.uint32)
@@ -289,6 +365,10 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
     batches = 0
     t_start = time.time()
     last_prog = t_start
+    br = getattr(d, "breach", None)
+    bview = _BreachView(eng, br) if br is not None else None
+    if br is not None:
+        br.open_pool(root, bview)
 
     def write_mass(tt):
         vol = eng.volume()
@@ -319,7 +399,11 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
                 bl._write_asc("{}-{:04d}.wd".format(root, snap_k), eng.h_fine(), xll, yll, dx)
                 snap_k += 1
                 next_snap = snap_k * saveint if snap_k * saveint <= sim + 1e-9 else None
+            if br is not None:
+                br.catch_up(bview, t)
             t_event = min(sim, next_mass, next_snap if next_snap is not None else sim)
+            if br is not None and br.next_u is not None:
+                t_event = min(t_event, br.next_u)
             want = int(math.ceil((t_event - t) / max(mean_dt, 1e-3))) + 1
             n = max(1, min(BATCH_STEPS, want))
             out = eng.batch(t, t_event, n, False)
@@ -334,6 +418,8 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
                 last_dt = out["dt"]
                 qin, qout = out["qin"], out["qout"]
                 mean_dt = out["t_local"] / out["steps"]
+                if br is not None:
+                    br.note_in(out["vin"])
             if not out["steps"] and out["t_local"] < (t_event - t) - 2e-3:
                 raise EngineError("Boann (quadtree FV1) made no progress at t = {:.1f} s".format(t))
             t += out["t_local"]
@@ -341,6 +427,8 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
                 t = max(t, t_event)
             if t >= next_mass - 1e-6:
                 write_mass(t)
+                if br is not None:
+                    br.pool_row(bview, t)
                 next_mass += massint
             now = time.time()
             if progress and now - last_prog > 2.0:
@@ -348,12 +436,16 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
                 last_prog = now
         if write_mass.last_t < t - 1e-6:
             write_mass(t)
+            if br is not None:
+                br.pool_row(bview, t)
         if next_snap is not None and t >= next_snap - 1e-9:
             bl._write_asc("{}-{:04d}.wd".format(root, snap_k), eng.h_fine(), xll, yll, dx)
     finally:
         mass_f.close()
         if dis_f:
             dis_f.close()
+        if br is not None:
+            br.close_pool()
 
     valid = d.valid
     nc = m.nc
@@ -376,7 +468,12 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
     bl._write_asc(root + ".inittm", np.where(valid, arrival, NODATA), xll, yll, dx, fmt="%.4f")
     bl._write_asc(root + ".maxtm", np.where(valid & wet, tmax, NODATA), xll, yll, dx,
                   fmt="%.4f")
-    bl._write_asc(root + ".mxe", np.where(valid & wet, d.z + hmax, NODATA), xll, yll, dx)
+    # with a breach: the highest water level over the notch's bed periods (fvdeck.TerrainBreach)
+    mxe = br.mxe(hmax.ravel()) if br is not None else d.z + hmax
+    bl._write_asc(root + ".mxe", np.where(valid & wet, mxe, NODATA), xll, yll, dx)
+    if br is not None:
+        bl._write_asc(root + ".bed", np.where(valid, br.final_bed(), NODATA), xll, yll, dx,
+                      fmt="%.4f")
     vol = eng.volume()
     wall = time.time() - t_start
     stats = {"engine": NAME, "version": VERSION, "backend": bk.kind, "device": bk.device,
@@ -386,6 +483,8 @@ def _run(d, bk, progress, cancel, say, levels=None, tile=None):
              "mass_error_m3": vol - (vol0 + vin - vout), "clipped_m3": clip, "rain_m3": vrain,
              "quadtree": dict(m.stats(), block_map=blocks, **eng.mesh_notes)}
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
+    if br is not None:
+        stats["breach"] = br.stats()
     if eng.culverts:
         cv.write_series(root, eng.culverts, culvert_rows)
         stats["culverts"] = cv.summary(eng.culverts, eng.culvert_state(), say)

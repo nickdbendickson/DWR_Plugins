@@ -582,7 +582,8 @@ GPU_SUBLI_WORDS = ("gpu-nit", "nit", "metal-nit", "gpu-subli", "metal-subli", "s
 # family; ACC on the quadtree is for subcritical floodplain flow (on steep fast fronts its peaks
 # come out lower than the uniform ACC's). 3.145.0: ACC on the quadtree takes the culvert links
 # (takes_culvert_links); FV1 on the quadtree does not get them from the Runner yet (its culverts
-# are cut into the DEM, as for FV1). Neither takes an in-terrain breach yet. By name only.
+# are cut into the DEM, as for FV1). 3.151.0 (Boann 13.6.0): both take an in-terrain breach (the
+# breach cells kept fine). By name only.
 GPU_FVQ_EXE = os.path.join(BOANN_DIR, "engine_fvq.py")
 GPU_FVQ_WORDS = ("gpu-fvq", "metal-fvq", "fvq", "fv1q", "quadtree", "shock quadtree",
                  "quadtree fv1", "fv quadtree")
