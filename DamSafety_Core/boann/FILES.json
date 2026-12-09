@@ -72,7 +72,7 @@
   "hydro/kernels_dg2.metal": "83e11905dd1cd083379eb9169c2ecc5ceb53c0b29bf2d549c379e2484f4f6ba7",
   "hydro/kernels_fv.metal": "91210d8f4fbb0bb5cb6e04a9e866f81d96cb68f48944d33701d2a80a1f4b9bd7",
   "hydro/kernels_fv2.metal": "36a0e65db628d0da4dcc0cef99c5fc268a893748e23db8d0f3488d19a80be84e",
-  "hydro/kernels_fvq.metal": "0044572db1b41f388fda988f37f1e2d3f7d735ab962bc2d78fdafefd192f1e25",
+  "hydro/kernels_fvq.metal": "99bd25b5ede88fead0ec8452620bb607efe271f76e22696aba4de9f1e33cfe25",
   "hydro/kernels_nit.metal": "bbc16cea1c6a602f062558883bb280164af94c73a2a3e1ed70592f41f1aa222d",
   "hydro/kernels_subfv.metal": "bcee221ccbc6ea46884f32fe500cab7c51a8ee314eec59472696c9ed254c3f91",
   "hydro/losses.py": "73b1cda3f1f185ae0127c5af31f0201c280d973a2946a4eca909193cbaa4b059",
