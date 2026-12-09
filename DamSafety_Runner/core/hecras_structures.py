@@ -126,10 +126,34 @@ def load_run_structures(path):
 
 
 # ---------------------------------------------------------------- connections -------------
+DROP_DRY_ENV = "NDBREACH_HECRAS_DROP_DRY_STRUCTURES"
+
+
+def is_dry(line_u, wet_mask):
+    """3.148.0: True when the run's flood (wet_mask = (bool array, x0, y0, cell), model
+    coordinates) reaches no cell within one cell of the structure line's ends or middle."""
+    if wet_mask is None or len(line_u) < 2:
+        return False
+    wet, x0, y0, c = wet_mask
+    ny, nx = wet.shape
+    a, b = np.asarray(line_u[0], float), np.asarray(line_u[-1], float)
+    for p in (a, b, (a + b) / 2.0):
+        col = int(np.floor((p[0] - x0) / c))
+        row = int(np.floor((y0 - p[1]) / c))
+        r0, r1 = max(row - 1, 0), min(row + 2, ny)
+        c0, c1 = max(col - 1, 0), min(col + 2, nx)
+        if r0 < r1 and c0 < c1 and wet[r0:r1, c0:c1].any():
+            return False
+    return True
+
+
 def connections(structs, to_model, perim, cell, terrain_tif, srs, units, log=None,
-                used=None):
+                used=None, wet_mask=None, drop_dry=False):
     """The build loop of build_model: each structure as a connection inside the 2D area.
-    Returns {'exported': [...], 'skipped': [...]} (the sinfo of build_model, less 'source')."""
+    Returns {'exported': [...], 'skipped': [...]} (the sinfo of build_model, less 'source').
+    3.148.0 (HEC TD-39: a structure the water never reaches need not be modelled, and
+    structures are a main source of instability): drop_dry leaves out a structure the run's
+    flood (wet_mask) never reached, as skipped with the reason."""
     log = log or (lambda m: None)
     used = set(used or (hm.CONN_NAME, hm.AREA_NAME, hm.SA_NAME))
     out = {"exported": [], "skipped": [], "renamed": []}
@@ -144,6 +168,12 @@ def connections(structs, to_model, perim, cell, terrain_tif, srs, units, log=Non
             continue
         if len(line_u) < 2:
             todo.append((s, label, line_u, None, "needs a line with two ends"))
+            continue
+        if drop_dry and is_dry(line_u, wet_mask):
+            todo.append((s, label, line_u, None, "the run's flood never reached it (HEC TD-39: "
+                                                 "a structure the water never reaches need not "
+                                                 "be modelled; {} off keeps it)".format(
+                                                     DROP_DRY_ENV)))
             continue
         pad = units.from_ft(hm.STRUCT_MAX_HALF_FT) + 4 * cell
         sb = (line_u[:, 0].min() - pad, line_u[:, 1].min() - pad,
@@ -600,11 +630,19 @@ def connection_problems(conns, check, perimeter, other_names=(), cell=None):
     return out
 
 
-def fit_to_cells(conns, check, units):
+def fit_to_cells(conns, check, units, seat=None):
     """Raise each weir point on a face below (or less than FIT_MARGIN_FT above) its cells, and
     each culvert invert below (or less than FIT_MARGIN_FT above) its cell, to the cell's lowest
-    ground + FIT_MARGIN_FT. Returns the list of changes."""
+    ground + FIT_MARGIN_FT. Returns the list of changes.
+
+    3.149.0 (seat, default hm.seat_inverts()): an invert that was not surveyed (the culvert's
+    'seat' flags: from the terrain, or a guessed culvert) is also LOWERED to its cell's bed +
+    FIT_MARGIN_FT (the highest bed among the barrels), and then the inlet raised to the outlet
+    if the outlet is still higher (no adverse barrel), so the culvert neither sits perched
+    above the cells it drains nor climbs."""
     m = units.from_ft(FIT_MARGIN_FT)
+    if seat is None:
+        seat = hm.seat_inverts()
     changes = []
     for c in conns:
         ck = check.get(c["name"]) or {}
@@ -639,6 +677,24 @@ def fit_to_cells(conns, check, units):
                     changes.append({"connection": c["name"], "what": key, "was": cv[key],
                                     "now": new, "cell": b[end + "_cell"], "cell_min": cm})
                     cv[key] = new
+        if seat and cv and ck.get("barrels") and any(cv.get("seat") or ()):
+            flags = list(cv.get("seat") or (False, False))
+            for (end, key), on in zip((("up", "inv_up"), ("dn", "inv_dn")), flags):
+                if not on:
+                    continue
+                bed = max(b["cell_min_" + end] for b in ck["barrels"])
+                new = round(math.ceil((bed + m) * 100.0) / 100.0, 2)
+                if new < cv[key] - 1e-9:
+                    b0 = max(ck["barrels"], key=lambda b: b["cell_min_" + end])
+                    changes.append({"connection": c["name"], "what": key, "was": cv[key],
+                                    "now": new, "cell": b0[end + "_cell"], "cell_min": bed,
+                                    "why": "seated on its cell's bed (not surveyed)"})
+                    cv[key] = new
+            if flags[0] and cv["inv_dn"] > cv["inv_up"] + 1e-9:
+                changes.append({"connection": c["name"], "what": "inv_up", "was": cv["inv_up"],
+                                "now": cv["inv_dn"], "cell": None, "cell_min": None,
+                                "why": "raised to the outlet invert (no adverse barrel)"})
+                cv["inv_up"] = cv["inv_dn"]
     return changes
 
 
@@ -674,9 +730,13 @@ def change_text(x, units):
     if x["what"] == "weir":
         return "{} weir {:.0f}-{:.0f} {u} from {:.2f} to {:.2f} {u}".format(
             x["connection"], x["from_sta"], x["to_sta"], x["was_min"], x["now"], u=u)
-    return "{} {} from {:.2f} to {:.2f} {u} (cell {} lowest ground {:.2f})".format(
-        x["connection"], "upstream invert" if x["what"] == "inv_up" else "downstream invert",
-        x["was"], x["now"], x["cell"], x["cell_min"], u=u)
+    what = "upstream invert" if x["what"] == "inv_up" else "downstream invert"
+    if x.get("cell") is None:
+        return "{} {} from {:.2f} to {:.2f} {u} ({})".format(
+            x["connection"], what, x["was"], x["now"], x.get("why", ""), u=u)
+    return "{} {} from {:.2f} to {:.2f} {u} (cell {} lowest ground {:.2f}{})".format(
+        x["connection"], what, x["was"], x["now"], x["cell"], x["cell_min"],
+        "; " + x["why"] if x.get("why") else "", u=u)
 
 
 # ---------------------------------------------------------------- an existing package -------

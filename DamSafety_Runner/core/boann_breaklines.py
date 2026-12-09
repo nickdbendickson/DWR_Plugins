@@ -1,0 +1,195 @@
+"""3.153.0: road, rail and levee breaklines for Boann (Boann's `breaklinefile`, quadtree design
+phase Q1, Boann 11.1.0).
+
+A model cell holds the mean ground under it, so a road or rail fill narrower than the cell is
+averaged away and a flood sheets across it on a flat plain. Boann can put the fill's crest on
+the cell EDGES the line runs along (water crosses that edge only above the crest); this module
+hands it the lines.
+
+The user gives the lines (a GeoJSON line layer: road / rail centrelines, levee tops), and the
+Runner takes each line's crest from a terrain finer than the model: `breakline_dem` (a 1 m lidar
+GeoTIFF / VRT, any CRS GDAL reads, its elevation unit as for the DEM), else the run's own terrain
+source. Along each line, every `step` (the crest raster's cell, at least 0.5 m), the crest is the
+highest ground across a transect at right angles to the line (`width_m`, default 8 m), so a
+centreline drawn a little off the top still finds it. The lines go to the deck in its local
+coordinates with that crest as the z of every vertex; Boann snaps them to cell edges and keeps
+an edge only where its crest stands above both cells.
+
+Engines that take them: Boann ACC (`gpu`), FV1 (`gpu-fv1`) and both quadtree engines
+(`gpu-fvq`, `gpu-accq`; breakline edges kept fine there). Any other engine runs without them and
+the run report says so. Off (no lines) every result is unchanged."""
+import json
+import math
+
+import numpy as np
+
+from . import lisflood as lfmod
+
+WIDTH_DEFAULT_M = 8.0
+MIN_STEP_M = 0.5
+
+
+def takes(exe):
+    """Whether this flood engine takes Boann breaklines."""
+    return bool(exe) and (lfmod.is_gpu(exe) or lfmod.is_gpu_fv(exe) or lfmod.is_gpu_fvq(exe)
+                          or lfmod.is_gpu_accq(exe))
+
+
+class CrestSource:
+    """A crest raster read through GDAL in windows, with the transformation from the model CRS
+    to the raster's CRS and the factor to metres."""
+
+    def __init__(self, path, work_wkt=None, z_to_m=1.0):
+        from osgeo import gdal, osr
+        self.path = path
+        try:
+            self.ds = gdal.Open(str(path).split("|", 1)[0])
+        except RuntimeError:
+            self.ds = None
+        if self.ds is None:
+            raise ValueError("cannot open the breakline crest raster {}".format(path))
+        self.band = self.ds.GetRasterBand(1)
+        self.nd = self.band.GetNoDataValue()
+        self.gt = self.ds.GetGeoTransform()
+        if abs(self.gt[2]) > 0 or abs(self.gt[4]) > 0:
+            raise ValueError("{}: a rotated raster is not supported".format(path))
+        self.nx, self.ny = self.ds.RasterXSize, self.ds.RasterYSize
+        self.z_to_m = float(z_to_m)
+        self.ct = None
+        rwkt = self.ds.GetProjection()
+        unit = 1.0
+        if rwkt:
+            r = osr.SpatialReference()
+            r.ImportFromWkt(rwkt)
+            unit = r.GetLinearUnits() or 1.0
+            if work_wkt:
+                w = osr.SpatialReference()
+                w.ImportFromWkt(work_wkt)
+                for s in (r, w):
+                    if hasattr(s, "SetAxisMappingStrategy"):
+                        s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+                if not r.IsSame(w):
+                    self.ct = osr.CoordinateTransformation(w, r)
+        self.cell_m = abs(self.gt[1]) * unit
+
+    def to_raster(self, xy):
+        if self.ct is None or not len(xy):
+            return np.asarray(xy, float)
+        p = self.ct.TransformPoints([tuple(map(float, q)) for q in xy])
+        return np.asarray([[a[0], a[1]] for a in p], float)
+
+    def window_max(self, pts):
+        """(n, k, 2) points in the model CRS -> (n,) highest ground in metres over each row's k
+        points (NaN where none is on the raster)."""
+        n, k = pts.shape[:2]
+        q = self.to_raster(pts.reshape(-1, 2))
+        col = (q[:, 0] - self.gt[0]) / self.gt[1]
+        row = (q[:, 1] - self.gt[3]) / self.gt[5]
+        out = np.full(n * k, np.nan)
+        c0 = max(int(math.floor(np.nanmin(col))) - 1, 0)
+        r0 = max(int(math.floor(np.nanmin(row))) - 1, 0)
+        c1 = min(int(math.ceil(np.nanmax(col))) + 2, self.nx)
+        r1 = min(int(math.ceil(np.nanmax(row))) + 2, self.ny)
+        if c1 > c0 and r1 > r0:
+            a = self.band.ReadAsArray(c0, r0, c1 - c0, r1 - r0)
+            if a is not None:
+                a = a.astype(float)
+                if self.nd is not None:
+                    a[a == self.nd] = np.nan
+                a[~np.isfinite(a)] = np.nan
+                ci = np.floor(col).astype(np.int64) - c0
+                ri = np.floor(row).astype(np.int64) - r0
+                ok = (ci >= 0) & (ri >= 0) & (ci < c1 - c0) & (ri < r1 - r0)
+                out[ok] = a[ri[ok], ci[ok]] * self.z_to_m
+        out = out.reshape(n, k)
+        with np.errstate(all="ignore"):
+            m = np.nanmax(np.where(np.isfinite(out), out, -np.inf), axis=1)
+        m[~np.isfinite(m)] = np.nan
+        return m
+
+
+def densify(xy, step):
+    """Points every `step` along a polyline, its vertices kept."""
+    xy = np.asarray(xy, float)
+    pts = [xy[0]]
+    for a, b in zip(xy[:-1], xy[1:]):
+        n = max(1, int(math.ceil(float(np.hypot(*(b - a))) / step)))
+        for k in range(1, n + 1):
+            pts.append(a + (b - a) * (k / n))
+    return np.asarray(pts)
+
+
+def crest_line(xy, src, width_m=WIDTH_DEFAULT_M, chunk=200):
+    """(m, 3) points along the line with the crest in metres, or None when no point is on the
+    crest raster. Gaps are filled along the line from the points either side."""
+    step = max(MIN_STEP_M, src.cell_m)
+    p = densify(xy, step)
+    if len(p) < 2:
+        return None
+    t = np.gradient(p, axis=0)
+    ln = np.hypot(t[:, 0], t[:, 1])
+    ln[ln == 0.0] = 1.0
+    nrm = np.column_stack([-t[:, 1] / ln, t[:, 0] / ln])
+    half = 0.5 * max(float(width_m), 0.0)
+    k = max(1, int(math.ceil(half / (0.5 * step)))) if half > 0 else 0
+    offs = np.linspace(-half, half, 2 * k + 1) if k else np.zeros(1)
+    z = np.full(len(p), np.nan)
+    for a in range(0, len(p), chunk):
+        s = slice(a, min(len(p), a + chunk))
+        q = p[s, None, :] + offs[None, :, None] * nrm[s, None, :]
+        z[s] = src.window_max(q)
+    ok = np.isfinite(z)
+    if ok.sum() < 2:
+        return None
+    if not ok.all():
+        i = np.arange(len(z))
+        z = np.interp(i, i[ok], z[ok])
+    return np.column_stack([p, z])
+
+
+def build(lines, src, width_m=WIDTH_DEFAULT_M, log=None):
+    """[(name, (m, 3) array)] for the lines ([(name, (n, 2) xy)] in the model CRS) with a crest
+    from `src` (CrestSource); lines off the raster are left out (counted in the log)."""
+    out, missed = [], 0
+    for name, xy in lines:
+        xy = np.asarray(xy, float)
+        if len(xy) < 2:
+            continue
+        c = crest_line(xy, src, width_m)
+        if c is None:
+            missed += 1
+            continue
+        out.append((name, c))
+    if log is not None:
+        n = sum(len(c) for _n, c in out)
+        log("Boann breaklines: {} line(s), {:.1f} km, crest from {} ({:.2f} m cells, {:.0f} m "
+            "transect){}".format(len(out), sum(float(np.hypot(*np.diff(c[:, :2], axis=0).T).sum())
+                                                for _n, c in out) / 1000.0,
+                                 src.path, src.cell_m, width_m,
+                                 "; {} line(s) off that raster left out".format(missed)
+                                 if missed else "") + " ({} crest points)".format(n))
+    return out
+
+
+def write(path, lines, x0, y0):
+    """The deck's breakline file: GeoJSON LineStrings in the deck's local coordinates (the
+    model grid's lower-left corner at 0, 0), crest in metres as each vertex's z."""
+    feats = []
+    for name, c in lines:
+        feats.append({"type": "Feature", "properties": {"name": str(name)},
+                      "geometry": {"type": "LineString",
+                                   "coordinates": [[round(float(x - x0), 3), round(float(y - y0), 3),
+                                                    round(float(z), 3)] for x, y, z in c]}})
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"type": "FeatureCollection", "features": feats}, f)
+    return path
+
+
+def key(lines):
+    """A short stable summary for the checkpoint key and the run report."""
+    if not lines:
+        return None
+    pts = sum(len(c) for _n, c in lines)
+    zs = float(sum(float(np.sum(c[:, 2])) for _n, c in lines))
+    xs = float(sum(float(np.sum(c[:, 0]) + np.sum(c[:, 1])) for _n, c in lines))
+    return {"lines": len(lines), "points": int(pts), "z_sum": round(zs, 1), "xy_sum": round(xs, 0)}

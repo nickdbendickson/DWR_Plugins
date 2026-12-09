@@ -1,0 +1,255 @@
+"""Boann 12.5.0 (2026-12-07 CRS and units review), more .prj texts 13.5.1: a case in feet or
+degrees stops before the run.
+
+Boann reads a case's cell size and heights as metres. A grid whose coordinate system is in feet
+or in degrees used to run and give a wrong flood whose GeoTIFFs said metres.
+
+- boann_crs_unit_from_epsg_and_wkt: the unit of a coordinate system from its EPSG code (the
+  registry's lists in crs_units.py) and from WKT 1 / WKT 2 text, heights in feet included (a
+  vertical system in feet stops; one in metres runs); a geographic or feet system inside a
+  compound or bound system; the EPSG code is the horizontal system's own, else a compound's own,
+  never a height system's; Crs.geographic follows the registry (EPSG:6318 yes, EPSG:4487 no).
+- boann_crs_unit_mercator_local_arcinfo_and_datums: Mercator and Plate Carree (WKT, and a
+  sample of the registered codes), a local system in feet, a local system in metres with heights
+  in feet (converted, not reprojected), the old ArcInfo keyword .prj, the vertical datum a
+  reprojection keeps, the routes the stop message gives, and a .prj with a byte-order mark.
+- boann_run_stops_on_feet_or_degrees: `boann run` stops with a message that names the system and
+  the remedy, before any result file is written, for a crs key and for a .prj beside the DEM;
+  a metre system and a case with no crs run as before."""
+import os
+import shutil
+import tempfile
+
+from nd_breach_runner.core.metalflood import cli
+from nd_breach_runner.core.metalflood import crs_units as cu
+from nd_breach_runner.core.metalflood import outputs as o
+from nd_breach_runner.core.metalflood.cases import valley_deck
+from nd_breach_runner.tests.registry import Skip, test
+
+GEOG = ('GEOGCS["NAD83",DATUM["North_American_Datum_1983",SPHEROID["GRS 1980",6378137,'
+        '298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]')
+ND_FT = ('PROJCS["NAD83 / North Dakota North (ft)",' + GEOG + ',PROJECTION['
+         '"Lambert_Conformal_Conic_2SP"],PARAMETER["false_easting",1968503.937],'
+         'UNIT["foot",0.3048],AXIS["Easting",EAST],AXIS["Northing",NORTH]]')
+UTM_M = ('PROJCS["NAD83 / UTM zone 14N",' + GEOG + ',PROJECTION["Transverse_Mercator"],'
+         'PARAMETER["false_easting",500000],UNIT["metre",1],AXIS["Easting",EAST]]')
+# metres across, US survey feet up: the heights are in feet, so this one stops too
+COMPOUND = ('COMPD_CS["UTM 14N + NAVD88 height (ftUS)",' + UTM_M + ',VERT_CS["NAVD88 height '
+            '(ftUS)",VERT_DATUM["North American Vertical Datum 1988",2005],'
+            'UNIT["US survey foot",0.3048006096012192],AXIS["Up",UP]]]')
+COMPOUND_M = ('COMPD_CS["UTM 14N + NAVD88 height",' + UTM_M + ',VERT_CS["NAVD88 height",'
+              'VERT_DATUM["North American Vertical Datum 1988",2005],UNIT["metre",1,'
+              'AUTHORITY["EPSG","9001"]],AXIS["Up",UP],AUTHORITY["EPSG","5703"]]]')
+GEOG_HEIGHT = ('COMPD_CS["NAD83 + NAVD88 height",' + GEOG + ',VERT_CS["NAVD88 height",'
+               'VERT_DATUM["North American Vertical Datum 1988",2005],UNIT["metre",1],'
+               'AXIS["Up",UP],AUTHORITY["EPSG","5703"]]]')
+ESRI_UTM_M = ('PROJCS["NAD_1983_UTM_Zone_14N",GEOGCS["GCS_North_American_1983",DATUM['
+              '"D_North_American_1983",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM['
+              '"Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],'
+              'PARAMETER["False_Easting",500000.0],PARAMETER["Central_Meridian",-99.0],'
+              'PARAMETER["Scale_Factor",0.9996],UNIT["Meter",1.0]]')
+ESRI_VERT_FTUS = ('VERTCS["NAVD_1988",VDATUM["North_American_Vertical_Datum_1988"],PARAMETER['
+                  '"Vertical_Shift",0.0],PARAMETER["Direction",1.0],UNIT["Foot_US",0.3048006096012192]]')
+WKT2_FT = ('PROJCRS["x",BASEGEOGCRS["NAD83",DATUM["d",ELLIPSOID["GRS 1980",6378137,298.257,'
+           'LENGTHUNIT["metre",1]]],PRIMEM["Greenwich",0,ANGLEUNIT["degree",0.0174532925199433]]],'
+           'CONVERSION["c",METHOD["Transverse Mercator"],PARAMETER["False easting",1640416.667,'
+           'LENGTHUNIT["US survey foot",0.304800609601219]]],CS[Cartesian,2],AXIS["easting (X)",'
+           'east],AXIS["northing (Y)",north],LENGTHUNIT["US survey foot",0.304800609601219]]')
+
+
+# PROJ 9.4's WKT2 for EPSG:8801 (the area and scope left out): only the compound has an ID
+WKT2_COMPOUND_M = (
+    'COMPOUNDCRS["NAD83 / Alabama East + NAVD88 height",PROJCRS["NAD83 / Alabama East",'
+    'BASEGEOGCRS["NAD83",DATUM["North American Datum 1983",ELLIPSOID["GRS 1980",6378137,'
+    '298.257222101,LENGTHUNIT["metre",1]]],PRIMEM["Greenwich",0,ANGLEUNIT["degree",'
+    '0.0174532925199433]],ID["EPSG",4269]],CONVERSION["SPCS83 Alabama East zone (meter)",'
+    'METHOD["Transverse Mercator",ID["EPSG",9807]],PARAMETER["Latitude of natural origin",'
+    '30.5,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8801]],PARAMETER["Longitude of '
+    'natural origin",-85.8333333333333,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8802]],'
+    'PARAMETER["Scale factor at natural origin",0.99996,SCALEUNIT["unity",1],ID["EPSG",8805]],'
+    'PARAMETER["False easting",200000,LENGTHUNIT["metre",1],ID["EPSG",8806]],PARAMETER['
+    '"False northing",0,LENGTHUNIT["metre",1],ID["EPSG",8807]]],CS[Cartesian,2],AXIS['
+    '"easting (X)",east,ORDER[1],LENGTHUNIT["metre",1]],AXIS["northing (Y)",north,ORDER[2],'
+    'LENGTHUNIT["metre",1]]],VERTCRS["NAVD88 height",VDATUM["North American Vertical Datum '
+    '1988"],CS[vertical,1],AXIS["gravity-related height (H)",up,LENGTHUNIT["metre",1]]],'
+    'ID["EPSG",8801]]')
+
+@test
+def boann_crs_unit_from_epsg_and_wkt():
+    for code in (26914, 26913, 32614, 5070, 6344, 4487, 2759):
+        assert cu.unit_problem(o.Crs(epsg=code)) == "", code
+    for code in (2265, 2266, 2264, 3359, 6515, 32020, 2277):
+        assert "not measure in metres" in cu.unit_problem(o.Crs(epsg=code)), code
+    for code in (4326, 4269, 6318, 4979):
+        c = o.Crs(epsg=code)
+        assert c.geographic and "degrees" in cu.unit_problem(c), code
+    assert not o.Crs(epsg=4487).geographic and not o.Crs(epsg=26914).geographic
+    assert cu.unit_problem(o.Crs()) == "" and cu.unit_problem(None) == ""
+    assert cu.wkt_linear_unit(ND_FT) == ("foot", 0.3048)
+    assert cu.wkt_linear_unit(UTM_M) == ("metre", 1.0)
+    assert cu.wkt_linear_unit(COMPOUND) == ("metre", 1.0)
+    assert cu.wkt_linear_unit(WKT2_FT)[0] == "US survey foot"
+    assert cu.wkt_linear_unit(GEOG) is None
+    assert "foot (0.3048 m)" in cu.unit_problem(o.Crs(wkt=ND_FT))
+    assert "US survey foot" in cu.unit_problem(o.Crs(wkt=WKT2_FT))
+    assert cu.unit_problem(o.Crs(wkt=UTM_M)) == "" and cu.unit_problem(o.Crs(wkt=COMPOUND_M)) == ""
+    # heights in feet stop: Boann reads the DEM's values as metres
+    assert "measures heights in US survey foot" in cu.unit_problem(o.Crs(wkt=COMPOUND))
+    assert "Foot_US" in cu.unit_problem(o.Crs(wkt=ESRI_UTM_M + ',' + ESRI_VERT_FTUS))
+    # a compound or bound system wraps the geographic one (USGS 3DEP: NAD83 + NAVD88 height)
+    for w in (GEOG_HEIGHT, 'BOUNDCRS[SOURCECRS[GEOGCRS["NAD83",DATUM["d",ELLIPSOID["GRS 1980",'
+              '6378137,298.257222101]],CS[ellipsoidal,2],ANGLEUNIT["degree",0.0174532925199433]]],'
+              'TARGETCRS[GEOGCRS["WGS 84"]],ABRIDGEDTRANSFORMATION["t",METHOD["m"]]]'):
+        assert o.Crs(wkt=w).geographic and "degrees" in cu.unit_problem(o.Crs(wkt=w)), w
+    # only the projected object's own unit: not a bound system's target or its transformation
+    assert "US survey foot" in cu.unit_problem(o.Crs(wkt='BOUNDCRS[SOURCECRS[' + WKT2_FT + '],'
+        'TARGETCRS[GEOGCRS["WGS 84",DATUM["d",ELLIPSOID["WGS 84",6378137,298.257223563,'
+        'LENGTHUNIT["metre",1]]]]],ABRIDGEDTRANSFORMATION["t",METHOD["m"],PARAMETER["X-axis '
+        'translation",0,LENGTHUNIT["metre",1]]]]'))
+    # the horizontal system's own code, not the last authority in the text (a height system's)
+    utm_navd88 = 'COMPD_CS["x",' + o.builtin_wkt(26914) + COMPOUND_M[COMPOUND_M.index(',VERT_CS'):]
+    assert o._wkt_epsg(COMPOUND_M) is None and o._wkt_epsg(utm_navd88) == 26914
+    assert o._wkt_epsg(utm_navd88[:-1] + ',AUTHORITY["EPSG","99999"]]') == 26914
+    # WKT2 gives a registered compound one code, its own, and its parts none (PROJ 9.4, EPSG:8801,
+    # NAD83 / Alabama East + NAVD88 height, metres): that code, so its GeoTIFFs keep a projected
+    # system (GDAL reads it back as EPSG:26929), and it runs
+    assert o._wkt_epsg(WKT2_COMPOUND_M) == 8801
+    assert cu.unit_problem(o.parse_crs(WKT2_COMPOUND_M)) == ""
+    assert "degrees" in cu.unit_problem(o.Crs(wkt=GEOG))
+    # the WKT is read before the code: a .prj in feet that names a metre code still stops
+    assert cu.unit_problem(o.Crs(epsg=26914, wkt=ND_FT))
+    for code in (26914, 32614, 4326, 4269):
+        assert cu.unit_problem(o.Crs(epsg=code, wkt=o.builtin_wkt(code))) == \
+            cu.unit_problem(o.Crs(epsg=code))
+
+
+WEBMERC = ('PROJCS["WGS_1984_Web_Mercator_Auxiliary_Sphere",' + GEOG + ',PROJECTION['
+           '"Mercator_Auxiliary_Sphere"],PARAMETER["False_Easting",0.0],UNIT["Meter",1.0]]')
+PLATE = 'PROJCS["World_Plate_Carree",' + GEOG + ',PROJECTION["Plate_Carree"],UNIT["Meter",1.0]]'
+LOCAL_FTUS = ('LOCAL_CS["Site grid (ftUS)",LOCAL_DATUM["Site",32767],UNIT["US survey foot",'
+              '0.304800609601219],AXIS["Easting",EAST],AXIS["Northing",NORTH]]')
+LOCAL_M = ('LOCAL_CS["Site grid",LOCAL_DATUM["Site",32767],UNIT["metre",1],AXIS["Easting",EAST],'
+           'AXIS["Northing",NORTH]]')
+ENG_FT = ('ENGCRS["Site",EDATUM["Site"],CS[Cartesian,2],AXIS["x",east,LENGTHUNIT["foot",0.3048]],'
+          'AXIS["y",north,LENGTHUNIT["foot",0.3048]]]')
+# a local system in metres with heights in US survey feet: WKT 1 and WKT 2
+VERT_FTUS = ('VERT_CS["NAVD88 height (ftUS)",VERT_DATUM["North American Vertical Datum 1988",2005],'
+             'UNIT["US survey foot",0.304800609601219],AXIS["Up",UP]]')
+LOCAL_M_VFT = 'COMPD_CS["Site + NAVD88 height (ftUS)",' + LOCAL_M + ',' + VERT_FTUS + ']'
+ENG_M_VFT = ('COMPOUNDCRS["Site + NAVD88 height (ftUS)",ENGCRS["Site",EDATUM["Site"],CS[Cartesian,2],'
+             'AXIS["x",east,LENGTHUNIT["metre",1]],AXIS["y",north,LENGTHUNIT["metre",1]]],'
+             'VERTCRS["NAVD88 height (ftUS)",VDATUM["North American Vertical Datum 1988"],'
+             'CS[vertical,1],AXIS["gravity-related height (H)",up,'
+             'LENGTHUNIT["US survey foot",0.304800609601219]]]]')
+ARC_SP_FT = "Projection    STATEPLANE\nFipszone      3301\nDatum         NAD83\nUnits         FEET\nZunits        NO\nParameters\n"
+ARC_GEOG = "Projection    GEOGRAPHIC\nDatum         NAD83\nZunits        NO\nUnits         DD\nParameters\n"
+ARC_UTM_M = "Projection    UTM\nZone          14\nDatum         NAD83\nZunits        NO\nUnits         METERS\nParameters\n"
+NGVD29_FTUS = ('COMPD_CS["UTM 14N + NGVD29 height (ftUS)",' + UTM_M + ',VERT_CS["NGVD29 height (ftUS)",'
+               'VERT_DATUM["National Geodetic Vertical Datum 1929",2005],UNIT["US survey foot",'
+               '0.304800609601219]]]')
+ELLIPS_FTUS = (ESRI_UTM_M + ',VERTCS["NAD_1983",DATUM["D_North_American_1983",SPHEROID["GRS_1980",'
+               '6378137.0,298.257222101]],PARAMETER["Vertical_Shift",0.0],UNIT["Foot_US",0.3048006096012192]]')
+
+
+@test
+def boann_crs_unit_mercator_local_arcinfo_and_datums():
+    # Mercator and Plate Carree: a grid metre (east-west, for Plate Carree) is about 0.67 m on
+    # the ground in North Dakota
+    for c in (o.Crs(epsg=3857), o.Crs(wkt=WEBMERC), o.Crs(epsg=3395), o.Crs(epsg=3832),
+              o.Crs(epsg=5641), o.Crs(epsg=53004)):      # bare codes: the registry's list
+        assert "a Mercator projection" in cu.unit_problem(c), c.label()
+    for c in (o.Crs(wkt=PLATE), o.Crs(epsg=4087), o.Crs(epsg=32662), o.Crs(epsg=4088),
+              o.Crs(epsg=32663), o.Crs(epsg=54002), o.Crs(epsg=102434)):
+        assert "whose east-west grid metres" in cu.unit_problem(c), c.label()
+    assert cu.unit_problem(o.Crs(wkt=UTM_M)) == ""            # transverse Mercator is fine
+    # a local (site) system in feet stops, and is rescaled rather than reprojected
+    for w in (LOCAL_FTUS, ENG_FT):
+        problem = cu.unit_problem(o.Crs(wkt=w))
+        msg = cu.stop_message(problem, "run.dem.prj")
+        assert "local (site) system" in problem and "Rescale the grid" in msg, w
+        assert "gdalwarp" not in msg and "EPSG:26914" not in msg, msg
+    assert cu.unit_problem(o.Crs(wkt=LOCAL_M)) == ""
+    # a local system in metres with heights in feet: convert the heights only (no reprojection)
+    for w in (LOCAL_M_VFT, ENG_M_VFT):
+        problem = cu.unit_problem(o.Crs(wkt=w))
+        msg = cu.stop_message(problem, "run.dem.prj")
+        assert "local (site) coordinate system measures heights in US survey foot" in problem, w
+        assert "convert only the heights" in msg and "0.3048" in msg, msg
+        assert "gdalwarp" not in msg and "Rescale the grid" not in msg, msg
+    assert cu.unit_problem(o.Crs(wkt=LOCAL_M_VFT.replace(
+        'UNIT["US survey foot",0.304800609601219]', 'UNIT["metre",1]'))) == ""
+    # the old ArcInfo .prj: feet, degrees and Zunits in feet stop; metres run
+    assert "Units FEET" in cu.unit_problem(o.Crs(wkt=ARC_SP_FT))
+    assert "degrees" in cu.unit_problem(o.Crs(wkt=ARC_GEOG))
+    assert "Zunits FEET" in cu.unit_problem(o.Crs(wkt=ARC_UTM_M.replace("Zunits        NO", "Zunits        FEET")))
+    assert cu.unit_problem(o.Crs(wkt=ARC_UTM_M)) == ""
+    msg = cu.stop_message(cu.unit_problem(o.Crs(wkt=ARC_SP_FT)))
+    assert "no -s_srs" in msg and "change FT or FOOT to FEET" in msg and "Zunits" in msg
+    # GDAL ignores an ArcInfo dem.prj saved with a byte-order mark (gdalwarp then only
+    # relabels the grid), and Boann reads one, so the route says to save it without
+    assert "saved with a byte-order mark (save it without one" in msg, msg
+    # the vertical datum: a target keeps NAVD88 or NGVD29; anything else gets -novshift
+    assert cu.vertical_datum(COMPOUND) == "NAVD88" and cu.vertical_datum(NGVD29_FTUS) == "NGVD29"
+    assert cu.vertical_datum(ESRI_UTM_M + ',' + ESRI_VERT_FTUS) == "NAVD88"
+    assert cu.vertical_datum(ELLIPS_FTUS) == "" and cu.vertical_datum(UTM_M) == ""
+    msg = cu.stop_message(cu.unit_problem(o.Crs(wkt=NGVD29_FTUS)))
+    for words in ("-s_srs", "EPSG:26914+5703", "EPSG:26914+7968", "-novshift", "-ot Float32",
+                  "--type=Float32", "byte-order mark", "do not convert them again"):
+        assert words in msg, (words, msg)
+    # a .prj saved with a byte-order mark: read, and no mark left in the WKT the results carry
+    tmp = tempfile.mkdtemp(prefix="boann_crs_bom_")
+    try:
+        path = os.path.join(tmp, "dem.prj")
+        with open(path, "wb") as f:
+            f.write(b"\xef\xbb\xbf" + ND_FT.encode())
+        c = o.parse_crs(path)
+        assert not c.wkt.startswith("\ufeff") and "foot" in cu.unit_problem(c)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _need_cpu_build():
+    from nd_breach_runner.core.metalflood import backends as mfb
+    if mfb.prebuilt_available():
+        return
+    if os.name == "nt":
+        raise Skip("the engine's CPU build is not made on Windows (a release ships it prebuilt)")
+    if not mfb.find_compiler():
+        raise Skip("no C++ compiler for the engine's CPU build")
+
+
+def _stops(par, *words):
+    try:
+        cli.run(par, solver="fv", backend="cpu", quiet=True)
+    except cli.CliError as e:
+        msg = str(e)
+        for w in words + ("Boann computes in metres", "Reproject"):
+            assert w in msg, (w, msg)
+        rdir = os.path.join(os.path.dirname(par), "results")
+        assert not os.path.isdir(rdir) or not os.listdir(rdir), "stopped before any result"
+        return
+    raise AssertionError("ran: {}".format(par))
+
+
+@test
+def boann_run_stops_on_feet_or_degrees():
+    tmp = tempfile.mkdtemp(prefix="boann_crs_units_")
+    try:
+        _stops(valley_deck(os.path.join(tmp, "ft"), sim_s=600.0, extra=["crs EPSG:2265"]),
+               "EPSG:2265")
+        _stops(valley_deck(os.path.join(tmp, "deg"), sim_s=600.0, extra=["crs 4326"]),
+               "EPSG:4326", "degrees")
+        p = valley_deck(os.path.join(tmp, "prj"), sim_s=600.0)
+        with open(os.path.join(tmp, "prj", "run.dem.prj"), "w") as f:
+            f.write(ND_FT)
+        _stops(p, "foot (0.3048 m)", "run.dem.prj")
+        # the stop comes before the solver's build, so the rest needs the CPU build
+        _need_cpu_build()
+        ok = valley_deck(os.path.join(tmp, "m"), sim_s=600.0, extra=["crs EPSG:26914"])
+        cli.run(ok, solver="fv", backend="cpu", quiet=True)
+        assert os.path.isfile(os.path.join(tmp, "m", "results", "run_peak_depth.tif"))
+        none = valley_deck(os.path.join(tmp, "none"), sim_s=600.0)
+        cli.run(none, solver="fv", backend="cpu", quiet=True)
+        assert os.path.isfile(os.path.join(tmp, "none", "results", "run.max"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

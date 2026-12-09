@@ -105,13 +105,22 @@ def arrival_basis(st):
         s = "LISFLOOD-FP " + lfmod.SOLVER_SHORT.get(solver, solver)
         return {"scheme": s, "confirmed": True,
                 "note": "the study ran {}, a shock-capturing scheme".format(s)}
+    if lfmod.is_gpu_fvq(exe):
+        # 3.144.0: FV1 on a quadtree: fine cells only where the ground needs them, so its arrival
+        # stands for FV1's only once the Soukup quadtree gate (G6) has passed
+        return {"scheme": "Boann FV1 on a quadtree", "confirmed": False,
+                "note": "Boann FV1 on a quadtree runs coarser cells away from the channels and "
+                        "keeps their arrival on the coarse cell; until the Soukup quadtree check "
+                        "is done, use full-resolution FV1 arrival times for the EAP"}
     if lfmod.is_gpu_subfv(exe):
         return {"scheme": "Boann sub-grid FV", "confirmed": False,
                 "note": "Boann sub-grid FV is shock-capturing but runs on coarse cells (the DEM "
                         "cell times the sub-grid factor) and keeps its arrival on the coarse cell, "
                         "so its arrival times are not full-resolution FV1. Use FV1 arrival times "
                         "for the EAP"}
-    if lfmod.is_gpu_subli(exe):
+    if lfmod.is_gpu_accq(exe):
+        s = "Boann ACC on a quadtree"
+    elif lfmod.is_gpu_subli(exe):
         s = "Boann sub-grid local inertial NIT (ACC family)"
     elif lfmod.is_gpu(exe):
         s = "Boann ACC"

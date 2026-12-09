@@ -1006,7 +1006,8 @@ def sgc_engine_is_retired_and_its_slot_kept():
         # left an engine unreachable, #446). This guards that drift for every entry.
         exe_for = {"gpu": lf.GPU_EXE, "gpu-fv": lf.GPU_FV_EXE, "gpu-fv2": lf.GPU_FV2_EXE,
                    "gpu-dg2": lf.GPU_DG2_EXE,
-                   "gpu-subfv": lf.GPU_SUBFV_EXE, "gpu-subli": lf.GPU_SUBLI_EXE}
+                   "gpu-subfv": lf.GPU_SUBFV_EXE, "gpu-subli": lf.GPU_SUBLI_EXE,
+                   "gpu-fvq": lf.GPU_FVQ_EXE, "gpu-accq": lf.GPU_ACCQ_EXE}
         for _w in algs.FLOOD_ENGINES[1:]:               # every engine except LISFLOOD-FP (index 0)
             if _w in ("auto", "gpu-sgc"):               # auto: tested below; gpu-sgc: retired
                 continue
@@ -1341,7 +1342,10 @@ def metalflood_fv2_has_no_velocity_spikes():
     cell is within a quarter of the faster of FV1 and DG2 and its depths stay close to FV1's.
     Boann 8.9.0: FV1's 7.8 m/s cell was the Audusse thin-film artifact on the steep banks; with the
     surface reconstruction (Xia 2017) FV1's fastest cell is 4.4 m/s (none over 5), FV2 6.5 (1 cell),
-    DG2 7.3 (1 cell). FV1 is no longer the fast scheme here, so the yardstick is max(FV1, DG2)."""
+    DG2 7.3 (1 cell). FV1 is no longer the fast scheme here, so the yardstick is max(FV1, DG2).
+    Boann 12.0.0: DG2 takes the same surface reconstruction and its fastest cell drops to 4.5 m/s
+    (FV1 4.4), while FV2 (unchanged) keeps its one 6.6 m/s cell, 1.47x the yardstick. The bound is
+    1.6x: the old spikes (30.4 m/s, 43 cells over 5 m/s) still fail it many times over."""
     _need_cpu_build()
     d = _tmp()
     try:
@@ -1353,7 +1357,7 @@ def metalflood_fv2_has_no_velocity_spikes():
             h[order] = _res(os.path.join(d, "o{}".format(order)), "max")
         m = (v[1] != bl.NODATA) & (v[2] != bl.NODATA) & (v[3] != bl.NODATA)
         ref = max(v[1][m].max(), v[3][m].max())
-        assert v[2][m].max() <= 1.25 * ref, (v[2][m].max(), v[1][m].max(), v[3][m].max())
+        assert v[2][m].max() <= 1.6 * ref, (v[2][m].max(), v[1][m].max(), v[3][m].max())
         nref = max((v[1][m] > 5.0).sum(), (v[3][m] > 5.0).sum())
         assert (v[2][m] > 5.0).sum() <= nref + 2, ((v[2][m] > 5.0).sum(), nref)
         wet = m & (h[1] > 0.01)
@@ -1379,7 +1383,12 @@ def metalflood_dg2_is_insensitive_to_fma_rounding():
     primitive with the cell-mean depth as the denominator. As a cloud proxy for the GPU-vs-CPU gap
     (Metal fuses multiply-adds, the CPU build does not), build the DG2 kernels twice - once with the
     default -ffp-contract=off, once with FMA contraction on - and run the valley deck with each: the
-    maximum depth must not move. On 3.66.0 it moved ~1 mm; it is now bit-identical."""
+    maximum depth must not move. On 3.66.0 it moved ~1 mm; it is now bit-identical.
+    Boann 12.0.0: the maxima are written at 7 decimals for this check and must agree to 0.1 mm.
+    At the default 3 decimals (1 mm steps) any real difference, however small, fails when it
+    happens to straddle a rounding step. With the surface reconstruction the two builds differ by
+    about 1e-5 m (main 11.0.0: 5e-7 m); the reconstruction's earlier step in its shoreline blend
+    grew that to 0.2 mm (clang) and 3 mm (the CI compiler)."""
     if not mfb.find_compiler():
         raise Skip("no C++ compiler for the engine's CPU build")
     # Repo audit 2026-11-23: an x86-64 proxy only. On the macOS arm64 runner (where this file first
@@ -1390,6 +1399,9 @@ def metalflood_dg2_is_insensitive_to_fma_rounding():
         raise Skip("the FMA proxy is for x86-64; on {} see the DG2 GPU-vs-CPU test".format(mfb.platform_tag()))
     d = _tmp()
     saved = mfb.CPU_FLAGS
+    wa = fve.bl._write_asc
+    old_fmt = wa.__defaults__
+    wa.__defaults__ = ("%.7f",)
     try:
         runs = {}
         fma = ("-O3", "-std=c++14", "-fno-strict-aliasing", "-ffp-contract=fast", "-mfma")
@@ -1403,6 +1415,7 @@ def metalflood_dg2_is_insensitive_to_fma_rounding():
         assert np.abs(a - b)[m].max() <= 1e-4, np.abs(a - b)[m].max()
     finally:
         mfb.CPU_FLAGS = saved
+        wa.__defaults__ = old_fmt
         shutil.rmtree(d, True)
 
 
@@ -1573,14 +1586,16 @@ def metalflood_fv1_thin_sheet_on_a_plane_is_at_normal_depth():
         shutil.rmtree(d, True)
 
 
-def _fv1_step_until(par, sim):
-    """Run an FV1 start-depth deck on the CPU build; return (h, u) at the end (u = hu / h)."""
-    eng = fve.Engine(fve.Deck(par), mfb.CpuBackend(mfb.FV_SPEC))
+def _fv1_step_until(par, sim, spec=None):
+    """Run an FV1 (or, with spec = mfb.DG2_SPEC, DG2) start-depth deck on the CPU build; return
+    (h, u) at the end (u = hu / h, element averages for DG2)."""
+    dg2 = spec is mfb.DG2_SPEC
+    eng = fve.Engine(fve.Deck(par), mfb.CpuBackend(spec or mfb.FV_SPEC))
     t = 0.0
     while t < sim - 1e-3:
         t += eng.batch(t, sim, 256, True)["t_local"]
     h = eng.h2()
-    hu = eng.a["hu"].reshape(h.shape)
+    hu = (eng.a["Uhu"][0::3] if dg2 else eng.a["hu"]).reshape(h.shape)
     return h, np.where(h > 1e-6, hu / np.maximum(h, 1e-12), 0.0)
 
 
@@ -1632,6 +1647,65 @@ def metalflood_fv1_lake_with_a_draining_beach_film_has_no_shoreline_current():
         assert np.abs(u[1][lake[:-1]]).max() < 1e-5, np.abs(u[1][lake[:-1]]).max()
     finally:
         shutil.rmtree(d, True)
+
+
+@test
+def metalflood_dg2_thin_sheet_on_a_plane_is_at_normal_depth():
+    """Boann 12: DG2 uses the same surface reconstruction as FV1 (clean-room from Xia, Liang, Ming &
+    Hou 2017), fed with each side's modal edge depth, and applies Manning friction inside each
+    SSP-RK2 stage (as FV2). Before, with plain Audusse faces and friction once on the blended step,
+    a 5 mm inflow-fed sheet on 5 m cells read +54 % (2 % plane, n 0.03), +181 % (30 %, n 0.05) and
+    +223 % (30 %, n 0.03). Now all three sit at Manning normal depth to 0.1 % with the default
+    limiter, and the first also without it."""
+    _need_cpu_build()
+    d = _tmp()
+    try:
+        for i, (slope, n, lim) in enumerate(((0.02, 0.03, None), (0.3, 0.05, None),
+                                             (0.3, 0.03, None), (0.02, 0.03, False))):
+            err, qq = _plane_check(os.path.join(d, str(i)), 3, slope, 5.0, n, 0.005, limiter=lim)
+            assert abs(err) < 0.01, (slope, n, lim, err)
+            assert abs(qq - 1.0) < 0.03, (slope, n, lim, qq)
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def metalflood_dg2_pond_below_a_wet_crest_meets_a_wall():
+    """Boann 12: the FV1 pond-below-a-wet-crest deck on DG2. The surface reconstruction must not
+    lift the pond's face level over the road fill: no pond water crosses and the pond stays still
+    (0.7 m pond, 2 h, 5 m cells, n 0.03: 1.1e-4 m and 5e-7 m/s, as main before)."""
+    _need_cpu_build()
+    d = _tmp()
+    try:
+        zc = np.full(40, 100.0)
+        zc[18], zc[19], zc[20], zc[21] = 100.8, 101.0, 101.0, 100.8
+        zc[22:] = 99.5
+        z = np.tile(zc, (3, 1))
+        h0 = np.tile(np.where(np.arange(40) < 18, 0.7, 0.001), (3, 1))
+        h, u = _fv1_step_until(_fv_deck(d, z, h0, dx=5.0, sim=7200.0, n=0.03), 7200.0,
+                               mfb.DG2_SPEC)
+        pond = h[1, :18]
+        assert np.abs(pond - 0.7).max() < 2e-3, np.abs(pond - 0.7).max()
+        assert np.abs(u[1, :18]).max() < 1e-4, np.abs(u[1, :18]).max()
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def metalflood_dg2_surface_reconstruction_is_fv1s_byte_for_byte():
+    """kernels_dg2.metal carries a copy of kernels_fv.metal's surface reconstruction (mf_froude
+    to the end of mf_srm): each kernel file is compiled alone, so they cannot share one. The two
+    copies must stay byte-identical, so a change to one is a change to both."""
+    from nd_breach_runner.core import lisflood as lf
+
+    def block(name):
+        with open(os.path.join(lf.BOANN_DIR, name), encoding="utf-8") as f:
+            s = f.read()
+        a = s.index("// The larger Froude number of a face")
+        b = s.index("\n}\n", s.index("inline SRM mf_srm(")) + 3
+        return s[a:b]
+    fv, dg = block("kernels_fv.metal"), block("kernels_dg2.metal")
+    assert len(fv) > 2000 and fv == dg
 
 
 @test

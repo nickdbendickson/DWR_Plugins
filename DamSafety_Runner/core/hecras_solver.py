@@ -32,11 +32,19 @@ dt_max_s            NDBREACH_HECRAS_DT_MAX_S           24       (= dt_s)
                     all of it at 0.375-3 s. 24 = 3 s doubled 3 times. Set it equal to dt_s
                     (or 0) for the old ceiling.
 max_doubling        NDBREACH_HECRAS_MAX_DOUBLING       3        3 (limited to dt_s in 'cap')
-d1d2_maxiter        NDBREACH_HECRAS_D1D2_MAXITER       3        0
+dt_min_s            NDBREACH_HECRAS_DT_MIN_S           1        (none: step / 8)
+                    3.148.0: the shortest step the adaptive step may HALVE down to (Max
+                    Halving is limited so the step stays at or above it). HEC TD-39 (2014):
+                    dam-break steps are typically 1-60 s, and steps under one second invite
+                    round-off error that grows and can make a run unstable; the 3 s base used
+                    to halve to 0.375 s near culverts, cycling up and down all run. 0 = off.
+d1d2_maxiter        NDBREACH_HECRAS_D1D2_MAXITER       10       0
                     'UNET D1D2 MaxIter': iterations between the reservoir storage area and the
                     2D area at the dam connection each step (HEC-RAS: 0-20, default 0; HEC
                     suggests 3-4 for submerged or reversing 1D/2D connections - the dam
-                    connection is submerged by the breach tailwater). 0 = old.
+                    connection is submerged by the breach tailwater). 0 = old. 3.148.0: 10
+                    (was 3): a 2026-12 Absaraka HEC-RAS model at 3 left a 1D/2D flow error of
+                    ~34,000 cfs at its dam connection on almost every step.
 conn_spacing        NDBREACH_HECRAS_CONN_SPACING       auto     auto (0.5)
                     near point spacing along the dam connection and the breach breaklines, x
                     the 2D cell (0.1-1), Runner grid points only (gmsh sizes its own); the
@@ -113,7 +121,7 @@ OUTFLOW_NAME = "Outflow {}"     # the extra normal-depth lines: Outflow 1, Outfl
 MAX_OUTFLOW_LINES = 20
 
 DEFAULTS = {"max_iter": 20, "dt_mode": "cap", "dt_s": 3.0, "dt_max_s": 24.0, "max_doubling": 3,
-            "d1d2_maxiter": 3,
+            "dt_min_s": 1.0, "d1d2_maxiter": 10,
             "conn_spacing": None, "dam_weir_coef": 2.6, "struct_weir_coef": 2.6,
             "culvert_ke_pipe": 0.5, "culvert_ke_box": 0.4, "culvert_exit_loss": 1.0,
             "outflow": "auto", "outflow_min_cells": 1.0, "anuga_mesh": "",
@@ -122,7 +130,7 @@ DEFAULTS = {"max_iter": 20, "dt_mode": "cap", "dt_s": 3.0, "dt_max_s": 24.0, "ma
             "ic_time_hr": 0.5, "ic_ramp_frac": 0.5, "breach_progression": "sine"}
 # the settings of 3.10.84 (for comparisons and the README)
 OLD = {"max_iter": 20, "dt_mode": "courant", "dt_s": None, "dt_max_s": None, "max_doubling": 3,
-       "d1d2_maxiter": 0,
+       "dt_min_s": None, "d1d2_maxiter": 0,
        "conn_spacing": None, "dam_weir_coef": 2.6, "struct_weir_coef": 2.6,
        "culvert_ke_pipe": 0.5, "culvert_ke_box": 0.4, "culvert_exit_loss": 1.0,
        "outflow": "single", "outflow_min_cells": None, "anuga_mesh": "",
@@ -191,6 +199,8 @@ CHECKS = {
     "dt_max_s": lambda v: (None if v is None or str(v).strip() == "" or float(v) == 0
                            else _num("dt_max_s", v, 0.1, 600.0)),
     "max_doubling": lambda v: _num("max_doubling", v, 0, 10, True),
+    "dt_min_s": lambda v: (None if v is None or str(v).strip() == "" or float(v) == 0
+                           else _num("dt_min_s", v, 0.1, 60.0)),
     "d1d2_maxiter": lambda v: _num("d1d2_maxiter", v, 0, D1D2_LIMIT, True),
     "conn_spacing": lambda v: (None if v is None or str(v).strip().lower() in ("", "auto")
                                else _num("conn_spacing", v, 0.1, 1.0)),
@@ -286,6 +296,18 @@ def time_step(courant_dt_s, s, comp_interval, courant=None):
         elif asked:
             how += "; adaptive step may double up to {} time(s) (to {:g} s) once the Courant " \
                    "number allows".format(asked, sec * 2 ** asked)
+        # 3.148.0 (HEC TD-39): never halve below dt_min_s
+        lo = s.get("dt_min_s")
+        if lo:
+            kh = 0
+            while sec / 2 ** (kh + 1) >= float(lo) - 1e-9:
+                kh += 1
+            asked_h = int(c.get("max_halving") or 0)
+            if asked_h > kh:
+                c["max_halving"] = kh
+                how += "; may halve {} time(s) (was {}) so it stays at or above {:g} s " \
+                       "(HEC TD-39: steps under 1 s invite round-off)".format(kh, asked_h,
+                                                                          float(lo))
     return sec, lab, c, how
 
 

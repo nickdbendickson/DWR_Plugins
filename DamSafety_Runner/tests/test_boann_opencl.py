@@ -29,7 +29,7 @@ from DamSafety_Core.boann.hydro import opencl_backend as ob
 # every engine's kernel file translates to OpenCL C (kernels_subfv.metal's one reference out-param
 # became a pointer, valid in Metal and OpenCL alike, so sub-grid FV translates now too)
 TRANSLATED = ("kernels_fv.metal", "kernels_fv2.metal", "kernels_dg2.metal",
-              "kernels_subfv.metal")
+              "kernels_subfv.metal", "kernels_fvq.metal", "kernels_accq.metal")
 TOL = (("max", 0.01), ("maxVc", 0.1), ("inittm", 0.01))
 
 
@@ -134,6 +134,58 @@ def _subfv_channel_deck(folder, r, sim=120.0):
     with open(os.path.join(folder, "run.par"), "w") as f:
         f.write("\n".join(lines) + "\n")
     return os.path.join(folder, "run.par")
+
+
+@test
+def boann_opencl_fvq_matches_cpu_build():
+    """Gate G8 on OpenCL: the quadtree FV1 (test_boann_fvq.fvq_gpu_vs_cpu) within the uniform
+    FV1's GPU tolerances of the CPU build."""
+    _need_opencl()
+    from nd_breach_runner.tests import test_boann_fvq as tq
+    print("  fvq OpenCL vs CPU: {}".format(tq.fvq_gpu_vs_cpu("opencl")))
+
+
+@test
+def boann_opencl_accq_matches_cpu_build():
+    """The quadtree ACC (test_boann_accq.accq_gpu_vs_cpu) on OpenCL within the uniform ACC's GPU
+    tolerances of the float64 CPU build."""
+    _need_opencl_device()
+    from nd_breach_runner.tests import test_boann_accq as ta
+    ta._need_cpu_build()
+    print("  accq OpenCL vs CPU: {}".format(ta.accq_gpu_vs_cpu("opencl")))
+
+
+@test
+def boann_opencl_qt_culverts_match_cpu_build():
+    """Culverts on both quadtree engines (test_boann_qt_structures.qt_culvert_gpu_vs_cpu) on OpenCL
+    against the CPU build (Boann 12.4.0)."""
+    _need_opencl_device()
+    from nd_breach_runner.tests import test_boann_accq as ta
+    from nd_breach_runner.tests import test_boann_qt_structures as tc
+    ta._need_cpu_build()
+    print("  quadtree culverts OpenCL vs CPU: {}".format(tc.qt_culvert_gpu_vs_cpu("opencl")))
+
+
+@test
+def boann_opencl_qt_breach_matches_cpu_build():
+    """An in-terrain breach on both quadtree engines (test_boann_qt_breach.qt_breach_gpu_vs_cpu)
+    on OpenCL against the CPU build (Boann 13.6.0)."""
+    _need_opencl_device()
+    from nd_breach_runner.tests import test_boann_accq as ta
+    from nd_breach_runner.tests import test_boann_qt_breach as tb
+    ta._need_cpu_build()
+    print("  quadtree breach OpenCL vs CPU: {}".format(tb.qt_breach_gpu_vs_cpu("opencl")))
+
+
+@test
+def boann_opencl_qt_losses_match_cpu_build():
+    """Rainfall losses on both quadtree engines (test_boann_qt_losses.qt_losses_gpu_vs_cpu) on
+    OpenCL against the CPU build (Boann 13.8.0)."""
+    _need_opencl_device()
+    from nd_breach_runner.tests import test_boann_accq as ta
+    from nd_breach_runner.tests import test_boann_qt_losses as tl
+    ta._need_cpu_build()
+    print("  quadtree losses OpenCL vs CPU: {}".format(tl.qt_losses_gpu_vs_cpu("opencl")))
 
 
 @test
@@ -354,6 +406,9 @@ def boann_opencl_full_profile_times_kernels_and_changes_nothing():
 if __name__ == "__main__":
     for fn in (boann_opencl_translates_every_kernel_file,
                boann_opencl_solvers_match_cpu_build,
+               boann_opencl_fvq_matches_cpu_build,
+               boann_opencl_accq_matches_cpu_build,
+               boann_opencl_qt_culverts_match_cpu_build,
                boann_opencl_subfv_matches_cpu_build,
                boann_opencl_repeats_bit_for_bit,
                boann_opencl_tile_skip_is_inert,

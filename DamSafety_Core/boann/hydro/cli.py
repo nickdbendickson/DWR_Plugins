@@ -1,10 +1,11 @@
 """Boann's command line: run a .par deck with any Boann solver, no QGIS needed.
 
-    boann run DECK.par [--solver acc|fv|fv2|dg2|subfv|nit] [--backend auto|metal|cpu|opencl]
+    boann run DECK.par [--solver acc|accq|fv|fv2|fvq|dg2|subfv|nit] [--backend auto|metal|cpu|opencl]
                        [--no-limiter] [--progress] [--quiet] [--stats-json PATH] [--profile]
                        [--outputs tif,csv,geojson,nc|all|none] [--restart FILE]
     boann ensemble CASE.par --vary nscale=0.8,1,1.2 [--vary qscale=...] [--members CSV]
                        [--solver ...] [--out DIR] [--depths 0.001,0.3,0.6]
+    boann mesh CASE.toml|DECK.par   build the quadtree and write its block map, no run
     boann check          which device a run would use here (Apple GPU, shipped CPU build, compiler)
     boann solvers        the solvers and the Runner engine words that pick each
     boann version        Boann's version and each solver's
@@ -28,6 +29,12 @@ SOLVERS = (
      ("gpu-fv", "shock", "fv1")),
     ("fv2", "engine_fv2", "shock-capturing HLLC finite volume, 2nd order (MUSCL + SSP-RK2)",
      ("gpu-fv2", "fv2")),
+    ("fvq", "engine_fvq", "shock-capturing HLLC finite volume, 1st order, on a block quadtree "
+     "(fine cells where the ground needs them; 'qt_tol' / 'qt_maxlevel' / 'qt_levels' in the "
+     ".par)", ("quadtree", "fv1q", "fv-quadtree")),
+    ("accq", "engine_accq", "local inertial (the acc solver) on a block quadtree (the same mesh "
+     "words as fvq); for subcritical floodplain flow, not steep fast dam-break fronts",
+     ("acc-quadtree", "acc9q", "quadtree-acc")),
     ("dg2", "engine_dg2", "discontinuous Galerkin, 2nd order (RKDG2; slope limiter on by default)",
      ("gpu-dg2", "dg2")),
     ("subfv", "engine_subfv", "sub-grid finite volume (coarse HLLC with fine sub-cells; "
@@ -42,7 +49,7 @@ _KEYS = {k: k for k, _m, _d, _w in SOLVERS}
 for _k, _m, _d, _words in SOLVERS:
     for _w in _words:
         _KEYS[_w] = _k
-COMMANDS = ("run", "convert", "ensemble", "prep", "losses", "init", "check", "solvers", "version")
+COMMANDS = ("run", "convert", "ensemble", "prep", "losses", "init", "mesh", "check", "solvers", "version")
 OUTPUTS = ((".max", "maximum depth (Depth)"), (".maxVc", "maximum velocity (Velocity)"),
            (".maxDV", "maximum depth x velocity, m2/s, at the same step "
             "(total water depth, not above the arrival depth)"),
@@ -51,7 +58,9 @@ OUTPUTS = ((".max", "maximum depth (Depth)"), (".maxVc", "maximum velocity (Velo
            (".discharge", "gauge discharge"),
            (".bed", "final bed after an in-terrain breach, m (only when a breach file is set)"),
            (".pool", "reservoir volume and outflow through an in-terrain breach "
-            "(only when a breach file gives a pool mask)"))
+            "(only when a breach file gives a pool mask)"),
+           (".reservoir.csv", "level-pool reservoir routing: level, volume, inflow, breach and "
+            "spillway flow, breach invert and width (only with a reservoirfile)"))
 
 
 class CliError(RuntimeError):
@@ -207,6 +216,42 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
     mod = solver_module(key)
     if not os.path.isfile(par_path):
         raise CliError("no such .par file: {}".format(par_path))
+    # Boann 13.4.0: a level-pool reservoir with a breach (reservoirfile) is routed here and its
+    # outflow put on the grid as point inflows in a derived deck (reservoir.py)
+    from . import reservoir
+    try:
+        par_in = par_path
+        par_path, res_summary = reservoir.prepare(par_in, log=None if quiet else out)
+    except reservoir.ReservoirError as e:
+        raise CliError(str(e))
+    if res_summary and res_summary["reservoir_tailwater"] == "grid":
+        # the grid's level drowns the breach (tailwater "grid"). Each pass runs the deck (points
+        # only), reads the level at the tailwater point and routes the pool again against it.
+        peaks = [res_summary["reservoir_peak_m3s"]]
+        tw_prev = None
+        for k in range(res_summary["reservoir_passes_max"] - 1):
+            from . import outputs as _o
+            _o.ACTIVE = ("csv",)
+            try:
+                mod.run_par(par_path, backend=backend, log=None)
+            finally:
+                _o.ACTIVE = None
+            pts = result_root(par_path) + "_points.csv"
+            try:
+                tw = reservoir.read_tailwater(pts)
+                tw = tw_prev = reservoir.relax(tw_prev, tw)
+                par_path, res_summary = reservoir.prepare(par_in, log=None if quiet else out,
+                                                          tw_series=tw)
+            except (OSError, ValueError, reservoir.ReservoirError) as e:
+                raise CliError("reservoir tailwater pass {}: {} ({})".format(k + 2, e, pts))
+            peaks.append(res_summary["reservoir_peak_m3s"])
+            if abs(peaks[-1] - peaks[-2]) <= res_summary["reservoir_tol"] * max(peaks[-2], 1e-9):
+                break
+        res_summary["reservoir_pass_peaks_m3s"] = peaks
+        res_summary["reservoir_passes"] = len(peaks)
+        if not quiet:
+            out("reservoir: tailwater from the grid, peak by pass " +
+                ", ".join("{:.1f}".format(q) for q in peaks) + " m3/s")
     kw = {"backend": backend, "log": None if quiet else out}
     if progress:
         kw["progress"] = lambda t, s: out("t = {:.2f} h of {:.2f} h".format(t / 3600.0,
@@ -220,6 +265,15 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
         outputs.products_wanted(deckio_par(par_path), products)    # a bad outputs word stops here
     except ValueError as e:
         raise CliError(str(e))
+    # Boann 12.5.0: a case whose coordinate system is in feet or degrees stops here (crs_units.py)
+    from . import crs_units
+    try:
+        case_crs = outputs.case_crs(deckio_par(par_path), os.path.dirname(os.path.abspath(par_path)))
+    except ValueError as e:
+        raise CliError(str(e))
+    trouble = crs_units.unit_problem(case_crs)
+    if trouble:
+        raise CliError(crs_units.stop_message(trouble, case_crs.source))
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     from . import backends
     was = os.environ.get(backends.PROFILE_ENV)
@@ -244,6 +298,10 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
             else:
                 os.environ[backends.PROFILE_ENV] = was
     stats = dict(stats or {})
+    if res_summary:
+        stats.update(res_summary)
+        stats["outputs_written"] = list(stats.get("outputs_written") or ()) + \
+            [res_summary["reservoir_csv"]]
     stats["boann_version"] = BOANN_VERSION
     stats["solver"] = key
     if stats_json:
@@ -283,7 +341,7 @@ def _parser():
     r.add_argument("par", help="the .par deck (paths in it are relative to its folder) or a .toml "
                                "case (tomldeck.py)")
     r.add_argument("--solver", "-s", default=None,
-                   help="acc (default, or the TOML's [solver] name), fv, fv2, dg2, subfv or nit; "
+                   help="acc (default, or the TOML's [solver] name), accq (ACC on the quadtree), fv, fv2, fvq (quadtree), dg2, subfv or nit; "
                         "the Runner's words "
                         "(gpu, gpu-fv, gpu-fv2, gpu-dg2, gpu-subfv, gpu-subli) work too; "
                         "subli is a deprecated alias of nit")
@@ -320,6 +378,13 @@ def _parser():
                    choices=("auto", "metal", "cpu", "opencl"))
     e.add_argument("--out", metavar="DIR", help="where the members and maps go "
                    "(default: ensemble/ beside the case)")
+    e.add_argument("--sample", type=int, default=0, metavar="N",
+                   help="add N members drawn by Latin hypercube from the --dist entries")
+    e.add_argument("--dist", action="append", metavar="KEY=KIND:VALUES",
+                   help="a drawn key: tri:min,mode,max | uniform:min,max | lognormal:median,"
+                        "sigma | choice:a,b | fixed:v (keys as --vary, plus res_width, "
+                        "res_hours, res_kd ... for a reservoirfile case)")
+    e.add_argument("--seed", type=int, default=1, help="seed of the --sample draw (default 1)")
     e.add_argument("--depths", metavar="D1,D2,...",
                    help="depths for the probability maps in m (default 0.001,0.3,0.6)")
     e.add_argument("--quiet", "-q", action="store_true", help="print nothing but errors")
@@ -335,6 +400,8 @@ def _parser():
                    help="everyday: ACC on 4 m cells (default); final: FV1 on 4 m cells, for a "
                         "result you sign; screen: ACC on 10 m cells")
     i.add_argument("--force", action="store_true", help="overwrite an existing file")
+    mq = sub.add_parser("mesh", help="build a case's quadtree and write its block map, no run")
+    mq.add_argument("par", help="a .par deck or a .toml case (its qt_* words / [mesh] table)")
     sub.add_parser("check", help="which device a run would use here")
     sub.add_parser("solvers", help="list the solvers")
     sub.add_parser("version", help="Boann's version and each solver's")
@@ -431,6 +498,20 @@ def main(argv=None):
         return 0
     from .deckio import EngineError, Cancelled
     from .backends import BackendError
+    if args.cmd == "mesh":
+        from . import qtbuild, qtmesh
+        par = args.par
+        try:
+            if str(par).lower().endswith(".toml"):
+                from . import tomldeck
+                par, _n, _b, notes = tomldeck.par_for_run(par)
+                for n in notes:
+                    print("note: " + n)
+            qtbuild.mesh_command(par)
+        except (EngineError, qtmesh.MeshError, OSError, ValueError) as e:   # TomlError too
+            print("ERROR: {}".format(e), file=sys.stderr)
+            return 1
+        return 0
     if args.cmd == "ensemble":
         from . import ensemble
         try:
@@ -439,7 +520,8 @@ def main(argv=None):
                 depths = [float(x) for x in re.split(r"[,;\s]+", args.depths.strip()) if x]
             ensemble.run(args.par, vary=args.vary or (), members_csv=args.members,
                          solver=args.solver, backend=args.backend, out_dir=args.out,
-                         depths=depths, quiet=args.quiet)
+                         depths=depths, quiet=args.quiet, dists=args.dist or (),
+                         sample=args.sample, seed=args.seed)
         except (ensemble.EnsembleError, CliError, EngineError, BackendError, OSError,
                 ValueError) as e:
             print("ERROR: {}".format(e), file=sys.stderr)
