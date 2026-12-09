@@ -137,9 +137,9 @@ struct Params {
     uint bbase;           // unused here (FV1's bridge block offset; keeps the layout)
     uint n_zface;         // unused here (FV1's breakline crest faces, 11.1.0; keeps the layout)
     uint zbase;           // unused here (FV1's crest block offset; keeps the layout)
-    float visc3d;         // DG2's eddy viscosity (Boann 13.6.0); 0 here, keeps the layout
+    float visc3d;         // DG2's eddy viscosity (Boann 13.10.0); 0 here, keeps the layout
     float visc2d;
-    uint ndep;            // Boann 13.6.0: where the depth-varying n grids start in n2 (0 = off; FV1, DG2)
+    uint ndep;            // Boann 13.10.0: where the depth-varying n grids start in n2 (0 = off; FV1, DG2)
 };
 
 // Buffer layout for the FV2 scheme (its own order, 0..29; Params at 30, the last Metal slot).

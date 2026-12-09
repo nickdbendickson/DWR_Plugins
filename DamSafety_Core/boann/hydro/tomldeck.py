@@ -13,7 +13,7 @@ writes that .par so it can be read or kept.
     crs = "EPSG:26914"           # the outputs' coordinate system (EPSG, WKT or a .prj path)
     dem_fine = "dem1m.asc"       # NIT: a fine DEM that becomes the DEMfile, with r below
     r = 4                        # NIT / subfv: sub-grid factor (the deck word "subgrid")
-    roughness_classes = "lc.asc" # nclassfile: land-cover class grid for depth-varying n (13.6.0)
+    roughness_classes = "lc.asc" # nclassfile: land-cover class grid for depth-varying n (13.10.0)
     roughness_depth_table = "nd.txt"  # ndepthfile: CLASS Y1 N1 Y2 N2 per line (with the above)
 
     [time]
@@ -34,7 +34,7 @@ writes that .par so it can be read or kept.
     bridges = "run.bridge"       # bridgefile (ACC, NIT, FV1; bridge_rules goes in [solver])
     breaklines = "fills.geojson" # breaklinefile: crest elevations on cell edges (ACC, FV1)
     breakline_dem = "lidar1m.asc"  # breaklinedem: where crests come from when the lines carry no z
-    ice = "ice.geojson"          # icefile: static ice cover polygons (13.6.0; ice_thickness,
+    ice = "ice.geojson"          # icefile: static ice cover polygons (13.10.0; ice_thickness,
                                  # ice_n, ice_sg go in [solver])
     physicalinflow = true
 
@@ -57,8 +57,8 @@ writes that .par so it can be read or kept.
     name = "acc"                 # acc, fv, fv2, dg2, subfv, nit (the command line's --solver wins)
     limitslopes = true           # any other key is a .par word: true writes the bare word,
     facerule = "slope"           # false leaves it out, a value writes "word value"
-    ndepth = "0.2 0.06 2.0 0.025"  # one depth-varying n curve everywhere (ACC, FV1, DG2; 13.6.0)
-    visc = "wu"                  # DG2 Wu eddy viscosity ("wu C3D C2D"; 13.6.0)
+    ndepth = "0.2 0.06 2.0 0.025"  # one depth-varying n curve everywhere (ACC, FV1, DG2; 13.10.0)
+    visc = "wu"                  # DG2 Wu eddy viscosity ("wu C3D C2D"; 13.10.0)
 
     [losses]                     # losses (losses.py, Boann 11.2.0 / 13.3.0); off when absent
     method = "scs"               # losses: scs (curve number) or greenampt
@@ -90,6 +90,8 @@ writes that .par so it can be read or kept.
     finest = 2.0                 # m: must be the DEM's cell (qt_finest, checked)
     coarsest = 16.0              # m (qt_coarsest; default 8x finest)
     tol = 0.10                   # m: relief rule (qt_tol)
+    relief = "plane"             # relief from each cell's plane, not its mean (qt_relief; 13.7.0)
+    dry_skip = false             # quadtree FV1's dry-tile skip off (qt_dryskip 0; on by default)
     refine_channels = true       # qt_channels; channel_km2 / channel_buffer (m)
     line_buffer = 20.0           # m each side of breaklines (qt_line_buffer)
     point_radius = 300.0         # m around inflow points (qt_point_radius)
@@ -146,9 +148,11 @@ NUMBERS = {("domain", "roughness"): "fpfric", ("domain", "arrival_depth"): "init
            ("mesh", "channel_km2"): "qt_channel_km2", ("mesh", "channel_buffer"): "qt_channel_buffer",
            ("mesh", "line_buffer"): "qt_line_buffer", ("mesh", "point_radius"): "qt_point_radius"}
 WORDS = {("output", "dirroot"): "dirroot", ("output", "resroot"): "resroot",
-         ("losses", "method"): "losses", ("losses", "frozen"): "frozen"}
+         ("losses", "method"): "losses", ("losses", "frozen"): "frozen",
+         ("mesh", "relief"): "qt_relief"}
 FLAGS = {("sources", "physicalinflow"): "physicalinflow", ("losses", "runon"): "runon",
          ("mesh", "refine_channels"): "qt_channels"}
+OFF_FLAGS = {("mesh", "dry_skip"): "qt_dryskip"}    # on by default; false writes '<word> 0'
 KEPT = {("domain", "crs"), ("domain", "dx_fine"), ("output", "arrival_depths"),
         ("output", "outputs"), ("output", "extent_depths"), ("output", "arrival_bands")}
 SPECIAL = {("domain", "dem_fine"), ("domain", "r"), ("solver", "name"), ("solver", "backend"),
@@ -377,6 +381,11 @@ def read_case(path):
                     raise TomlError("[{}] {} must be true or false".format(t, k))
                 if v:
                     lines.append((FLAGS[key], None))
+            elif key in OFF_FLAGS:
+                if not isinstance(v, bool):
+                    raise TomlError("[{}] {} must be true or false".format(t, k))
+                if not v:
+                    lines.append((OFF_FLAGS[key], "0"))
             elif key in KEPT:
                 if (k == "crs" and isinstance(v, str)
                         and os.path.isfile(os.path.join(wd, v))):

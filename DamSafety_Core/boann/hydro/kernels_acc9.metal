@@ -141,7 +141,7 @@ struct Params {
     uint zbase;           // where the crest block starts in ser_ab
     uint loss;            // 1: rainfall losses (losses.py): nm[nx*ny + C] is cell C's share of the
                           // rain that reaches the grid (0..1); 0: every cell gets all of it
-    uint ndep;            // Boann 13.6.0: where the depth-varying n grids start in nm (0 = off; k_ndep)
+    uint ndep;            // Boann 13.10.0: where the depth-varying n grids start in nm (0 = off; k_ndep)
     real dx;
     real dt_max;          // initial_tstep
     real alpha;           // min(cfl, CFL_MAX)
@@ -789,7 +789,7 @@ kernel void k_tiles(A9_ARGS) {
     tile[nr * nc + tr * nc + tc] = run;
 }
 
-// -- depth-varying Manning n (Boann 13.6.0, roughness.py; Params.ndep > 0) ----------------------
+// -- depth-varying Manning n (Boann 13.10.0, roughness.py; Params.ndep > 0) ----------------------
 // Five grids follow in nm from nm[ndep]: y1, n1, y2, n2 (the curve: n1 at depth y1 or less, n2 at y2
 // or more, straight between) and the ice underside n (0: no cover); y1 < 0: the cell has no curve
 // and keeps the n the host wrote. k_ndep writes each curve cell's n at its depth at the step's

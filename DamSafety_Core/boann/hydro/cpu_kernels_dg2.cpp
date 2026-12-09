@@ -43,7 +43,7 @@ int mf_run_batch(void** b, const Params* pp, int nsteps) {
     for (int s = 0; s < nsteps; ++s) {
         mf_dispatch<k_stage_p_dg2>(b, p, 1, 1);
         mf_dispatch<k_begin_dg2>(b, p, 1, 1);
-        if (p.ndep != 0u) mf_dispatch<k_ndep_dg2>(b, p, p.wc, p.wr);  // Boann 13.6.0 (_dg2_plan)
+        if (p.ndep != 0u) mf_dispatch<k_ndep_dg2>(b, p, p.wc, p.wr);  // Boann 13.10.0 (_dg2_plan)
         mf_dispatch<k_save_dg2>(b, p, p.wc, p.wr);
         mf_dispatch<k_limit_dg2>(b, p, p.wc, p.wr);
         mf_dispatch<k_faces_dg2>(b, p, p.wc + 1, p.wr + 1);
@@ -54,7 +54,7 @@ int mf_run_batch(void** b, const Params* pp, int nsteps) {
         mf_dispatch<k_limit_dg2>(b, p, p.wc, p.wr);
         mf_dispatch<k_faces_dg2>(b, p, p.wc + 1, p.wr + 1);
         mf_dispatch<k_cont_dg2>(b, p, p.wc, p.wr);
-        if (p.visc3d > 0.0f || p.visc2d > 0.0f) {      // Boann 13.6.0 eddy viscosity (_dg2_plan)
+        if (p.visc3d > 0.0f || p.visc2d > 0.0f) {      // Boann 13.10.0 eddy viscosity (_dg2_plan)
             mf_dispatch<k_viscn_dg2>(b, p, p.wc, p.wr);
             mf_dispatch<k_viscf_dg2>(b, p, p.wc + 1, p.wr + 1);
             mf_dispatch<k_visca_dg2>(b, p, p.wc, p.wr);
@@ -90,7 +90,7 @@ long long mf_run_batch_tiles(void** b, const Params* pp, int nsteps, int chunk) 
         }
         mf_dispatch<k_stage_p_dg2>(b, p, 1, 1);
         mf_dispatch<k_begin_dg2>(b, p, 1, 1);
-        if (p.ndep != 0u) mf_dispatch<k_ndep_dg2>(b, p, p.wc, p.wr);  // Boann 13.6.0 (_dg2_plan)
+        if (p.ndep != 0u) mf_dispatch<k_ndep_dg2>(b, p, p.wc, p.wr);  // Boann 13.10.0 (_dg2_plan)
         mf_dispatch<k_save_dg2>(b, p, p.wc, p.wr);
         mf_dispatch<k_limit_dg2>(b, p, p.wc, p.wr);
         mf_dispatch<k_faces_dg2>(b, p, p.wc + 1, p.wr + 1);
@@ -101,7 +101,7 @@ long long mf_run_batch_tiles(void** b, const Params* pp, int nsteps, int chunk) 
         mf_dispatch<k_limit_dg2>(b, p, p.wc, p.wr);
         mf_dispatch<k_faces_dg2>(b, p, p.wc + 1, p.wr + 1);
         mf_dispatch<k_cont_dg2>(b, p, p.wc, p.wr);
-        if (p.visc3d > 0.0f || p.visc2d > 0.0f) {      // Boann 13.6.0 eddy viscosity (_dg2_plan)
+        if (p.visc3d > 0.0f || p.visc2d > 0.0f) {      // Boann 13.10.0 eddy viscosity (_dg2_plan)
             mf_dispatch<k_viscn_dg2>(b, p, p.wc, p.wr);
             mf_dispatch<k_viscf_dg2>(b, p, p.wc + 1, p.wr + 1);
             mf_dispatch<k_visca_dg2>(b, p, p.wc, p.wr);

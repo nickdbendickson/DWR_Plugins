@@ -27,7 +27,7 @@ from . import fvdeck as mfe
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing (HLLC finite volume, on the GPU via Metal)"
-VERSION = "0.12.0"    # 0.12.0 (Boann 13.6.0): FV1 / DG2 ice cover and depth-varying n (k_ndep_fv / k_ndep_dg2), off by default. 0.11.0 (Boann 13.3.0): FV1 run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default). 0.10.0 (Boann 11.2.0): FV1 rainfall losses (losses scs / greenampt; off by default, no result moves). 0.9.0 (Boann 11.1.0): FV1 breaklines (breaklinefile; new input, no existing result moves). 0.8.0 (Boann 11.0.0): FV1 bridge cap on the upstream energy level (bridge results move). 0.7.0 (Boann 10.11.0): FV1 bridges (bridgefile; new input, no existing result moves). 0.6.0 (Boann 10.7.0): FV1 culverts (culvertfile; new input, no existing result moves). 0.5.0 (Boann 8.5.0): edge ghost cells restated from the Boann 9 spec; only water-level edges move. 0.4.0 (Boann 6.8.0): water-level (HFIX / HVAR) edge faces (new input, no existing
+VERSION = "0.12.0"    # 0.12.0 (Boann 13.10.0): FV1 / DG2 ice cover and depth-varying n (k_ndep_fv / k_ndep_dg2), off by default. 0.11.0 (Boann 13.3.0): FV1 run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default). 0.10.0 (Boann 11.2.0): FV1 rainfall losses (losses scs / greenampt; off by default, no result moves). 0.9.0 (Boann 11.1.0): FV1 breaklines (breaklinefile; new input, no existing result moves). 0.8.0 (Boann 11.0.0): FV1 bridge cap on the upstream energy level (bridge results move). 0.7.0 (Boann 10.11.0): FV1 bridges (bridgefile; new input, no existing result moves). 0.6.0 (Boann 10.7.0): FV1 culverts (culvertfile; new input, no existing result moves). 0.5.0 (Boann 8.5.0): edge ghost cells restated from the Boann 9 spec; only water-level edges move. 0.4.0 (Boann 6.8.0): water-level (HFIX / HVAR) edge faces (new input, no existing
                       # result moves). 0.3.1: FV1's GPU dry-tile skip (no result moves). 0.3.0 (Runner 3.98.0): FV1 adds
                       # rain on the grid (new input; FV2/DG2 refuse it still). 0.2.0 (Runner 3.93.0):
                       # a face against NoData is a reflecting wall
@@ -106,7 +106,7 @@ class Engine:
         self.loss = (self.scheme == "fv" and d.rain is not None
                      and getattr(d, "losses", None) is not None)
         kw = {"loss": True} if self.loss else {}
-        # depth-varying n (roughness.py, Boann 13.6.0): five curve grids after n2's (k_ndep_*)
+        # depth-varying n (roughness.py, Boann 13.10.0): five curve grids after n2's (k_ndep_*)
         self.dn = getattr(d, "depth_n", None)
         if self.dn is not None:
             if self.scheme == "fv2":
@@ -207,7 +207,7 @@ class Engine:
             p.fric2d = 1 if lim else 0
             self.limiter = bool(lim)
             if getattr(d, "visc", None) is not None:
-                p.visc3d, p.visc2d = d.visc          # Boann 13.6.0 Wu eddy viscosity
+                p.visc3d, p.visc2d = d.visc          # Boann 13.10.0 Wu eddy viscosity
         self.win = self._window_from(hgrid > 0)
 
     def culvert_state(self):

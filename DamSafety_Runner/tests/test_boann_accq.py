@@ -296,14 +296,76 @@ def boann_accq_level_jump_stays_between_fine_and_coarse():
 
 
 @test
+def boann_accq_dry_tile_skip_changes_no_bit():
+    """Boann 13.7.0: the quadtree ACC's dry-tile skip (on by default) writes the same bits as the
+    skip off on the same batches (the kernels' skip switched off): peak depth, speed, arrival,
+    snapshots, mass and gauge rows, steps; on a valley with coarse cells, a wet front crossing dry
+    tiles, an inflow point far from the start water and a water-level edge (tiles that always
+    run); against `qt_dryskip 0` (other batch ends) within 1 mm and 0.001 h."""
+    _need_cpu_build()
+    ny, nx, dx = 96, 320, 5.0
+    yy, xx = np.mgrid[0:ny, 0:nx]
+    z = 0.004 * (nx - xx) * dx + 0.02 * np.abs(yy - 48) * dx \
+        + 0.4 * np.sin(xx / 9.0) * np.sin(yy / 6.0)
+    # a 2 m wall: under fvq's 4 m wall the ACC's first minutes are chaotic (any rounding change,
+    # such as other batch ends, moves a few peaks by 0.1-0.5 m, with or without the skip)
+    h = np.where(xx < 40, np.maximum(z[48, 0] + 2 - z, 0), 0.0)
+    out = {}
+    setup = eq.Engine._skip_setup
+
+    def kernels_off(self, *x):
+        setup(self, *x)
+        self.p.skip = 0                     # same chunks, every tile run
+    for word in ("1", "chunks", "0"):
+        d = tempfile.mkdtemp(prefix="accqskip_")
+        try:
+            par = _deck(d, z, h, sim=900.0,
+                        extra=("qt_tol 0.25", "qt_dryskip " + ("0" if word == "0" else "1")),
+                        source=(250 * dx + 2.5, 20 * dx + 2.5),
+                        gauge=(200 * dx, (ny - 48) * dx, "E", 60.0))
+            with open(os.path.join(d, "run.bci"), "a") as f:
+                f.write("E 200 300 HFIX {:.3f}\n".format(float(z[48, -1]) + 0.3))
+            if word == "chunks":
+                eq.Engine._skip_setup = kernels_off
+            try:
+                s = eq.run_par(par, backend="cpu", log=_quiet)
+            finally:
+                eq.Engine._skip_setup = setup
+            out[word] = (_results(d), s)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    (a, sa), (b, sb), (c, sc) = out["1"], out["chunks"], out["0"]
+    if not sa["dry_skip"]["on"] or sb["dry_skip"]["on"] or sc["dry_skip"]["on"]:
+        raise AssertionError((sa["dry_skip"], sb["dry_skip"], sc["dry_skip"]))
+    for k in a:
+        if k in ("mass", "discharge"):
+            if a[k] != b[k]:
+                raise AssertionError("the .{} files differ".format(k))
+        elif not np.array_equal(a[k], b[k]):
+            raise AssertionError("{}: max difference {}".format(k, np.abs(a[k] - b[k]).max()))
+    if sa["steps"] != sb["steps"]:
+        raise AssertionError("steps {} vs {}".format(sa["steps"], sb["steps"]))
+    if sa["quadtree"]["reduction"] <= 1.0:
+        raise AssertionError("no coarse cells: {}".format(sa["quadtree"]))
+    if not sa["inflow_m3"] > 100.0:
+        raise AssertionError("the level edge did not fill: {}".format(sa["inflow_m3"]))
+    for k in ("max", "mxe", "wd1", "wd2"):
+        if np.abs(a[k] - c[k]).max() > 0.001:
+            raise AssertionError("{} against qt_dryskip 0: {}".format(k, np.abs(a[k] - c[k]).max()))
+    if np.abs(a["inittm"] - c["inittm"]).max() > 0.001:
+        raise AssertionError("arrival against qt_dryskip 0")
+    if not 0.0 < sa["dry_skip"]["mean_active_share"] < 0.97:
+        raise AssertionError("the skip ran {} of the tiles".format(sa["dry_skip"]))
+
+
+@test
 def boann_accq_refuses_what_it_does_not_run_yet():
-    """Rainfall losses and an in-terrain breach are refused with a message, never run without
-    them (culverts and bridges run since Boann 12.4.0: test_boann_qt_structures.py)."""
-    for word in ("breach", "losses"):          # culverts and bridges run since Boann 12.4.0
-        deck = types.SimpleNamespace(culverts=["x"] if word == "culvert" else [],
-                                     bridges=["x"] if word == "bridge" else [],
-                                     breach=object() if word == "breach" else None,
-                                     losses=object() if word == "losses" else None)
+    """Run-on infiltration is refused with a message, never run without it (culverts and bridges
+    run since Boann 12.4.0: test_boann_qt_structures.py; an in-terrain breach since Boann 13.6.0:
+    test_boann_qt_breach.py; the other losses since 13.8.0: test_boann_qt_losses.py)."""
+    for word in ("runon",):
+        deck = types.SimpleNamespace(culverts=[], bridges=[], breach=None,
+                                     losses=types.SimpleNamespace(runon=True))
         try:
             eq.refuse(deck)
             raise AssertionError("the quadtree ACC ran a deck with a {}".format(word))

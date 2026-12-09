@@ -1,4 +1,4 @@
-"""Boann 13.6.0: a static ice cover (ice.py), depth-varying Manning n per land cover
+"""Boann 13.10.0: a static ice cover (ice.py), depth-varying Manning n per land cover
 (roughness.py) and the Wu eddy viscosity on DG2 (kernels_dg2.metal k_viscn/k_viscf/k_visca_dg2).
 All three are off unless the deck asks; without the words a run writes the same files as before.
 
