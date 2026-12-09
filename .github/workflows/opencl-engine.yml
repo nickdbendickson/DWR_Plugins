@@ -18,6 +18,8 @@ on:
       - "DamSafety_Runner/tests/test_boann_fvq.py"
       - "DamSafety_Runner/tests/test_boann_accq.py"
       - "DamSafety_Runner/tests/test_boann_qt_structures.py"
+      - "DamSafety_Runner/tests/test_boann_qt_breach.py"
+      - "DamSafety_Runner/tests/test_boann_qt_losses.py"
       - "DamSafety_Runner/tests/test_boann_acc9.py"
       - ".github/workflows/opencl-engine.yml"
 

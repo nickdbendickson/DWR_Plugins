@@ -62,9 +62,16 @@ struct Params {
     uint n_src;
     uint n_series;
     uint clip_end;
-    uint rain;            // 1: series n_series is a rainfall rate (m/s)
+    uint rain;            // 1: series n_series is a rainfall rate (m/s); 2: and rainfall losses
+                          // (losses.py; Boann 13.7.0): n2[nc + i] is leaf i's share of the rain
     uint n_culv;          // culverts (Boann 12.4.0; 0: none), see mf_culverts
-    uint pad;
+    uint skip;            // 1: dry-tile skip (Boann 13.7.0): only faces and cells of tiles with
+                          // tsk[tile] != 0 run; k_cont marks tsk[nt + tile] where a cell holds
+                          // water; tsk[2 nt + cell] is the cell's tile
+    uint nt;              // tiles (the quadtree's 16 x 16-fine-cell blocks)
+    uint n_bface;         // bridge faces (Boann 13.9.0; 0: none), see mf_bface; keys on the
+                          // quadtree face index, both cells of a bridge face fine
+    uint bbase;           // where the bridge block starts in ser_q
     float dx;             // fine cell size (m)
     float dt0;
     float alpha;          // CFL factor (capped at MF_CFL_CAP)
@@ -105,7 +112,8 @@ struct Params {
     device const float* fzc B(26), \
     device const uint* coff B(27), \
     device const uint* cface B(28), \
-    constant Params& p B(29), \
+    device uint* tsk B(29), \
+    constant Params& p B(30), \
     uint2 gid GID
 
 // -- copied word for word from kernels_fv.metal (test_boann_fvq.py checks it) -----------------
@@ -633,6 +641,138 @@ inline float qt_side(device const float* a, device const uint* cface, device con
     return acc;
 }
 
+// -- copied word for word from kernels_fv.metal (test_boann_fvq.py checks it): bridges ----------
+// -- bridges (FV1; Boann culvert and bridge design, 2026-12-05; bridge.py; 10.11.0, the ACC rules
+// of kernels_acc9.metal in finite-volume form) -----------------------------------------------------
+//
+// A bridge face is an interior face the bridge's upstream deck edge crosses. It keeps its HLLC flux
+// and takes
+//   - pier drag below the low chord: each of the face's two cells loses normal momentum at the rate
+//     Cd beta' |u| hu / (4 dx) (implicit, k_cont_fv), so the two together lose the head
+//     Cd beta' V^2 / 2g across the face (beta': the piers' share of the opening times the share of
+//     the cell's depth below the chord);
+//   - rules 2 only: once the upstream energy level (level + the upstream cell's velocity head)
+//     passes the low chord, the face's mass flux running from the higher level to the lower is
+//     capped at flow through the opening under the deck less the piers (free sluice, or submerged
+//     orifice once the tailwater is above the low chord) plus weir flow over the deck (drowned
+//     past the modular limit M), all on the energy level (11.0.0). A capped face carries the capped mass flux, its momentum
+//     at the upstream face velocity, and each side's own hydrostatic push, as at a wall: the deck
+//     takes the difference. The cap never raises a flux or turns one round.
+// Block of MF_BBLK floats per bridge face at ser_q[p.bbase], as bridge.kernel_pack (levels on the
+// run's bed datum): key hi, key lo (key = 2 f + axis, base 4096), low chord, deck top, beta, pier
+// Cd, Cd free, Cd submerged, weir C, M, rules, bridge index. The face's west / north cell carries ok
+// bit 8 (x face) or 16 (y face).
+#define MF_OK_BX 8u
+#define MF_OK_BY 16u
+#define MF_BBLK 12u
+#define MF_BSWITCH 0.05f   // bridge.SWITCH_BAND
+#define MF_NOFACE 0xFFFFFFFFu
+
+// ser_q offset of bridge face (f, axis)'s entry; MF_NOFACE when it has none
+inline uint mf_bface(device const float* ser_q, uint f, uint axis, constant Params& p) {
+    uint key = 2u * f + axis;
+    float hi = (float)(key >> 12), lo = (float)(key & 4095u);
+    uint a = 0u, b = p.n_bface;              // binary search over the sorted keys
+    while (a < b) {
+        uint m = (a + b) >> 1;
+        uint o = p.bbase + m * MF_BBLK;
+        if (ser_q[o] < hi || (ser_q[o] == hi && ser_q[o + 1u] < lo)) a = m + 1u; else b = m;
+    }
+    if (a < p.n_bface) {
+        uint o = p.bbase + a * MF_BBLK;
+        if (ser_q[o] == hi && ser_q[o + 1u] == lo) return o;
+    }
+    return MF_NOFACE;
+}
+
+struct BF { float h, mn, mt, bL, bR; };
+
+// the cap of rules 2 on an interior bridge face's flux fl (face-normal frame): eL / eR the two
+// surfaces, zf the face bed, sL / sR the face depths, tL / tR the tangential velocities, bL / bR
+// the bed terms
+inline BF mf_bridge_cap(device const float* ser_q, uint o, float eL, float eR, float zf, float sL,
+                        float sR, float tL, float tR, float g, F3 fl, float bL, float bR,
+                        float hL, float hR, float nL, float nR) {
+    BF out;
+    out.h = fl.h; out.mn = fl.mn; out.mt = fl.mt; out.bL = bL; out.bR = bR;
+    if (ser_q[o + 10u] < 1.5f || eL == eR) {
+        return out;
+    }
+    float zlow = ser_q[o + 2u], ztop = ser_q[o + 3u], beta = ser_q[o + 4u];
+    float eu = fmax(eL, eR), ed = fmin(eL, eR);
+    float sg = eL > eR ? 1.0f : -1.0f;
+    // upstream energy level: + the upstream cell's velocity head (moving toward the bridge only,
+    // at most critical: h / 2) [11.0.0]
+    float hu = sg > 0.0f ? hL : hR;
+    float nu = (sg > 0.0f ? nL : nR) * sg, tu = sg > 0.0f ? tL : tR;
+    float E = eu;
+    if (nu > 0.0f && hu > MF_HVEL) {
+        E = eu + fmin((nu * nu + tu * tu) / (2.0f * g), 0.5f * hu);
+    }
+    if (E <= zlow || fl.h * sg <= 0.0f) {
+        return out;
+    }
+    float Z = fmax(zlow - zf, 0.0f);
+    float a = Z * (1.0f - beta);
+    float qf = ser_q[o + 6u] * a * sqrt(2.0f * g * fmax(E - zf - 0.5f * Z, 0.0f));
+    float qs = ser_q[o + 7u] * a * sqrt(2.0f * g * (E - ed));
+    // outlet free: sluice; tailwater above the low chord: orifice (straight blend over the first
+    // MF_BSWITCH of the opening height)
+    float wb = Z > 0.0f ? fmin(fmax((ed - zlow) / (MF_BSWITCH * Z), 0.0f), 1.0f) : 1.0f;
+    float cap = qf + wb * (qs - qf);
+    if (E > ztop) {
+        float H = E - ztop, Hd = ed - ztop, M = ser_q[o + 9u];
+        float w = ser_q[o + 8u] * H * sqrt(H);
+        if (Hd > M * H) {
+            float sr = Hd / H;
+            w = w * fmin(1.0f, sr * sqrt(1.0f - sr) / (M * sqrt(1.0f - M)));
+        }
+        cap = cap + w;
+    }
+    if (fabs(fl.h) <= cap) {
+        return out;
+    }
+    float q = sg * cap;
+    // the upstream cell gives the water at its own face velocity; the water leaves through the
+    // opening (at most the upstream face depth deep, less the piers, plus the depth over the deck)
+    // and carries the opening's velocity into the downstream cell. The deck takes the difference.
+    float su = sg > 0.0f ? sL : sR;
+    float ao = fmin(su, Z) * (1.0f - beta) + (eu > ztop ? fmin(eu - ztop, su) : 0.0f);
+    float mu = su > MF_HVEL ? q * q / su : 0.0f;
+    float md = ao > MF_HVEL ? q * q / ao : mu;
+    out.h = q;
+    out.mn = sg > 0.0f ? mu : md;                // the - (L) side's view
+    float mo = sg > 0.0f ? md : mu;              // the + (R) side's view
+    out.mt = q * (sg > 0.0f ? tL : tR);
+    out.bL = bL + 0.5f * g * sL * sL;
+    out.bR = bR + 0.5f * g * sR * sR + (mo - out.mn);
+    return out;
+}
+
+// a bridge face's pier drag rate on one of its cells, per unit speed: Cd beta' / (4 dx), the
+// cell's surface eta, the face's two beds zL / zR (0 when the face has no entry or the cell is
+// at or below the face bed)
+inline float mf_bdrag(device const float* ser_q, uint f, uint axis, float zL, float zR, float eta,
+                      constant Params& p) {
+    uint o = mf_bface(ser_q, f, axis, p);
+    if (o == MF_NOFACE) {
+        return 0.0f;
+    }
+    float zf = fmax(zL, zR);
+    if (eta <= zf) {
+        return 0.0f;
+    }
+    float below = fmin(fmax((ser_q[o + 2u] - zf) / (eta - zf), 0.0f), 1.0f);
+    return ser_q[o + 5u] * ser_q[o + 4u] * below / (4.0f * p.dx);
+}
+
+// the dry-tile skip (Boann 13.7.0): whether a cell's tile runs this chunk. A tile off holds no
+// water and none can reach it before the host redraws the tiles (engine_fvq.Engine.redraw), so
+// its cells and the faces between two of them would change nothing.
+inline bool qt_on(device const uint* tsk, uint c, constant Params& p) {
+    return c != QT_NONE && tsk[tsk[2u * p.nt + c]] != 0u;
+}
+
 kernel void k_begin_fvq(MF_ARGS_FVQ) {
     device float* sf = (device float*)st;
     float t = sf[S_T];
@@ -692,7 +832,8 @@ kernel void k_faces_fvq(MF_ARGS_FVQ) {
     float g = p.g;
     float outflow = 0.0f;
     float wlin = 0.0f;
-    if (k < p.nf) {
+    if (k < p.nf && (p.skip == 0u || qt_on(tsk, fcell[2u * k], p)
+                     || qt_on(tsk, fcell[2u * k + 1u], p))) {
         uint info = finfo[k];
         bool xa = (info & 1u) == 0u;          // x face: normal = x
         uint kind = info >> 1;
@@ -723,6 +864,16 @@ kernel void k_faces_fvq(MF_ARGS_FVQ) {
             }
             bL = s.bL;
             bR = s.bR;
+            if (p.n_bface != 0u) {
+                // a bridge face (Boann 13.9.0): both cells are fine leaves, so this is the uniform
+                // FV1's bridge cap word for word, the face found by its quadtree face index
+                uint bo = mf_bface(ser_q, k, xa ? 0u : 1u, p);
+                if (bo != MF_NOFACE) {
+                    BF bf = mf_bridge_cap(ser_q, bo, zl + hl, zr + hr, crest ? zc : fmax(zl, zr),
+                                          s.sL, s.sR, tL, tR, g, fl, bL, bR, hl, hr, nL, nR);
+                    fl.h = bf.h; fl.mn = bf.mn; fl.mt = bf.mt; bL = bf.bL; bR = bf.bR;
+                }
+            }
         } else if (kind == QT_WALL_L) {       // NoData on the R side: a wall
             if (h[l] > MF_HVEL) {
                 float wn = mf_vel(xa ? hu[l] : hv[l], h[l]);
@@ -772,7 +923,7 @@ kernel void k_cont_fvq(MF_ARGS_FVQ) {
     uint i = gid.y * p.gw + gid.x;
     float clip = 0.0f;
     float wcell = 0.0f;
-    if (i < p.nc) {
+    if (i < p.nc && (p.skip == 0u || qt_on(tsk, i, p))) {
         float len = cs[i];
         float g = p.g;
         uint o = 4u * i;
@@ -793,7 +944,14 @@ kernel void k_cont_fvq(MF_ARGS_FVQ) {
                               + (qt_side(fml, cface, flen, s0, n0, len)
                                  - qt_side(fmr, cface, flen, n0, n1, len)));
         float h0 = h[i];
-        float hn = h0 + dh + src[i] * dt / (len * len) + sf[S_RAIN] * dt;
+        float hn;
+        if (p.rain == 2u) {
+            // rainfall losses: the leaf's share of the rain; the plain expression below is kept
+            // as it was so a run without losses is computed exactly as before
+            hn = h0 + dh + src[i] * dt / (len * len) + sf[S_RAIN] * dt * n2[p.nc + i];
+        } else {
+            hn = h0 + dh + src[i] * dt / (len * len) + sf[S_RAIN] * dt;
+        }
         float hun = hu[i] + dhu;
         float hvn = hv[i] + dhv;
         if (p.n_culv != 0u && src[i] < 0.0f && hn > 0.0f) {
@@ -819,10 +977,40 @@ kernel void k_cont_fvq(MF_ARGS_FVQ) {
                 hun /= cf;
                 hvn /= cf;
             }
+            if (p.n_bface != 0u && hn > MF_HVEL && len == p.dx) {
+                // pier drag of the cell's bridge faces (mf_bdrag), as k_cont_fv: each component
+                // solved exactly, q = q* / ((1 + sqrt(1 + 4a)) / 2), a = dt k |u*|. Bridge cells
+                // are fine leaves; their x faces are the E and W lists, y faces S and N
+                float e = z[i] + hn;
+                float kx = 0.0f, ky = 0.0f;
+                for (uint j = e0; j < s0; ++j) {
+                    uint f = cface[j];
+                    if ((finfo[f] >> 1) == QT_IN) {
+                        kx += mf_bdrag(ser_q, f, 0u, z[fcell[2u * f]], z[fcell[2u * f + 1u]], e, p);
+                    }
+                }
+                for (uint j = s0; j < n1; ++j) {
+                    uint f = cface[j];
+                    if ((finfo[f] >> 1) == QT_IN) {
+                        ky += mf_bdrag(ser_q, f, 1u, z[fcell[2u * f]], z[fcell[2u * f + 1u]], e, p);
+                    }
+                }
+                if (kx > 0.0f) {
+                    float a = dt * kx * fabs(hun / hn);
+                    hun /= 1.0f + 2.0f * a / (1.0f + sqrt(1.0f + 4.0f * a));
+                }
+                if (ky > 0.0f) {
+                    float a = dt * ky * fabs(hvn / hn);
+                    hvn /= 1.0f + 2.0f * a / (1.0f + sqrt(1.0f + 4.0f * a));
+                }
+            }
         }
         h[i] = hn;
         hu[i] = hun;
         hv[i] = hvn;
+        if (p.skip != 0u && hn > 0.0f) {
+            tsk[p.nt + tsk[2u * p.nt + i]] = 1u;      // the tile held water this chunk
+        }
         float th = (p.t0 + sf[S_T] + dt) / 3600.0f;
         float vmagn = 0.0f;
         if (hn > MF_HVEL) {

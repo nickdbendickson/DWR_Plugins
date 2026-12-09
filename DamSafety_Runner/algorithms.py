@@ -1119,7 +1119,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                    help="The reservoir starts full behind the dam on the model grid, and a "
                    "trapezoid notch is lowered into the bed while the run goes, instead of "
                    "injecting a breach hydrograph. Sunny-day only, on Boann ACC, FV1, FV2 or "
-                   "DG2, and only for a routed weir opening. Off by default: the hydrograph is "
+                   "DG2 (or FV1 / ACC on the quadtree), and only for a routed weir opening. Off by default: the hydrograph is "
                    "injected as before and every result is unchanged.")
         self._bool("STOP_RULE", "Class-stop rule: accept a shallow edge with no receptor beyond",
                    False, advanced=True,
