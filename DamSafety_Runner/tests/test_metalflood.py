@@ -1709,6 +1709,28 @@ def metalflood_dg2_surface_reconstruction_is_fv1s_byte_for_byte():
 
 
 @test
+def metalflood_dg2_breakline_crest_is_fv1s_byte_for_byte():
+    """kernels_dg2.metal (Boann 14.4.0) carries copies of kernels_fv.metal's breakline crest
+    functions: the crest-face finder and reconstruction (mf_zfind + mf_crest) and the broad-crest
+    cap (mf_crest_cap). Each kernel file compiles alone, so they cannot share one; the copies must
+    stay byte-identical, so a change to one is a change to both."""
+    from nd_breach_runner.core import lisflood as lf
+
+    def blocks(name):
+        with open(os.path.join(lf.BOANN_DIR, name), encoding="utf-8") as f:
+            s = f.read()
+        a1 = s.index("#define MF_OK_CX")
+        b1 = s.index("\n}\n", s.index("inline SRM mf_crest(")) + 2
+        a2 = s.index("#define MF_CREST_C")
+        b2 = s.index("\n}\n", s.index("inline F3 mf_crest_cap(")) + 2
+        return s[a1:b1], s[a2:b2]
+    fv1, fv2 = blocks("kernels_fv.metal")
+    dg1, dg2 = blocks("kernels_dg2.metal")
+    assert len(fv1) > 500 and fv1 == dg1
+    assert len(fv2) > 200 and fv2 == dg2
+
+
+@test
 def metalflood_point_source_volume_matches_hydrograph():
     """A "P x y QVAR" point source puts in exactly its hydrograph volume, in every Boann engine and
     at any cell size. The .bdy value is a discharge per unit width (m2/s), as LISFLOOD-FP 8.3
