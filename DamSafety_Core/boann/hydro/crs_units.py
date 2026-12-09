@@ -166,7 +166,7 @@ def epsg_not_metre(code):
     return any(a <= c <= b for a, b in NOT_METRE)
 
 
-_UNIT_RE = re.compile(r'\b(LENGTHUNIT|UNIT)\s*\[\s*"([^"]*)"\s*,\s*([-+0-9.eE]+)', re.I)
+_UNIT_RE = re.compile(r'\b(?:LENGTHUNIT|UNIT)\s*\[\s*"([^"]*)"\s*(?:,\s*([-+0-9.eE]+))?', re.I)
 _ANGLE_WORDS = ("degree", "radian", "grad", "gon", "arc")
 _PROJECTED_RE = re.compile(r"\b(?:DERIVEDPROJCRS|PROJ(?:CS|CRS|ECTEDCRS))\s*\[", re.I)
 # searched, not anchored: COMPD_CS / COMPOUNDCRS / BOUNDCRS wrap the geographic system
@@ -294,13 +294,25 @@ def _object(wkt, start):
 
 def _length_units(text):
     out = []
-    for kind, name, factor in _UNIT_RE.findall(text):
+    for name, factor in _UNIT_RE.findall(text):
         if any(a in name.lower() for a in _ANGLE_WORDS):
             continue
-        try:
-            out.append((name, float(factor)))
-        except ValueError:
-            pass
+        by_name = _ARC_WORDS.get(re.sub(r"[^a-z0-9]", "", name.lower()))
+        f = None
+        if factor:
+            try:
+                f = float(factor)
+            except ValueError:
+                f = None
+        # A unit whose NAME is a known non-metre spelling is that unit even when the written factor
+        # claims the metre (1.0) or is absent: a feet grid read as metres is a 3.28x error, and a
+        # foot name with a metre or missing factor is self-contradictory WKT that GDAL never writes.
+        # The metre and unknown names keep the written factor, so a correct metre unit is unchanged.
+        if by_name is not None and by_name != 1.0 and (f is None or f == 1.0):
+            f = by_name
+        if f is None:
+            continue
+        out.append((name, f))
     return out
 
 

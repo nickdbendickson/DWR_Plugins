@@ -1321,6 +1321,24 @@ def boann_crs_derived_and_wrapped_systems_do_not_run():
 
 
 @test
+def boann_crs_foot_name_with_metre_or_absent_factor_stops():
+    """14.2.1 (follow-up): a LENGTHUNIT / UNIT whose NAME is a known non-metre spelling stops even
+    when its factor claims the metre (1) or is absent -- a feet grid read as metres is a 3.28x
+    error and a foot name with a metre or missing factor is self-contradictory WKT GDAL never
+    writes. The metre (with or without a factor) and an unknown name with a metre factor run."""
+    skel = ('PROJCRS["x",BASEGEOGCRS["NAD83",DATUM["d",ELLIPSOID["GRS 1980",6378137,298.257222101,'
+            'LENGTHUNIT["metre",1]]]],CONVERSION["c",METHOD["Transverse Mercator"],'
+            'PARAMETER["F",500000,LENGTHUNIT["metre",1]]],CS[Cartesian,2],AXIS["e",east],'
+            'AXIS["n",north],{}]')
+    for axis in ('LENGTHUNIT["US survey foot",1]', 'LENGTHUNIT["Foot_US"]', 'UNIT["US survey foot"]'):
+        assert "US survey foot" in cu.unit_problem(o.Crs(wkt=skel.format(axis))) or \
+            "foot" in cu.unit_problem(o.Crs(wkt=skel.format(axis))).lower(), axis
+    assert cu.unit_problem(o.Crs(wkt=skel.format('LENGTHUNIT["metre",1]'))) == ""
+    assert cu.unit_problem(o.Crs(wkt=skel.format('LENGTHUNIT["metre"]'))) == ""
+    assert cu.unit_problem(o.Crs(wkt=skel.format('LENGTHUNIT["Custom unit",1]'))) == ""
+
+
+@test
 def boann_crs_arcinfo_metre_heights_are_not_multiplied():
     """14.2.1: an ArcInfo .prj in feet with Zunits METERS has metre heights; the stop no longer
     tells the user to multiply them (which would shrink true heights 3.28x). Zunits in feet, or
