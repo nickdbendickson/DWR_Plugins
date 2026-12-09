@@ -26,6 +26,8 @@ on:
       - "DamSafety_Runner/tests/test_boann_fvq.py"
       - "DamSafety_Runner/tests/test_boann_accq.py"
       - "DamSafety_Runner/tests/test_boann_qt_structures.py"
+      - "DamSafety_Runner/tests/test_boann_qt_breach.py"
+      - "DamSafety_Runner/tests/test_boann_qt_losses.py"
       - "DamSafety_Runner/tests/test_boann_nit.py"
       - "DamSafety_Runner/tests/test_boann_pcores.py"
       - "DamSafety_Runner/tests/test_boann_peak_dv.py"
@@ -85,6 +87,10 @@ jobs:
         run: python -m nd_breach_runner.tests.test_boann_accq
       - name: Boann quadtree culverts (accq + fvq; Metal GPU vs CPU build, G0 and X1 on the Mac's CPU build)
         run: python -m nd_breach_runner.tests.test_boann_qt_structures
+      - name: Boann quadtree breach (fvq + accq; Metal GPU vs CPU build, G0 and the coarse valley on the Mac's CPU build)
+        run: python -m nd_breach_runner.tests.test_boann_qt_breach
+      - name: Boann quadtree losses (fvq + accq; Metal GPU vs CPU build, G0 and the coarse valley on the Mac's CPU build)
+        run: python -m nd_breach_runner.tests.test_boann_qt_losses
       - name: Boann NIT (sub-grid local inertial, 9.0) on the Metal GPU against the CPU build
         run: python -m nd_breach_runner.tests.test_boann_nit
       # the Mac thread default (performance cores) reads real sysctl keys here

@@ -34,12 +34,16 @@ COPIED = ("mf_vel", "mf_mm", "mf_froude", "mf_srm_bed", "mf_srm", "mf_crest", "m
           "mf_ghost_wall", "mf_free_un", "mf_ghost_level", "mf_series", "mf_free_und",
           "mf_edge_face", "mf_crest_cap",
           # Boann 12.4.0: the culvert link
-          "mf_ctab", "mf_patch_eta", "mf_patch_depth", "mf_culvert_clear", "mf_culverts")
+          "mf_ctab", "mf_patch_eta", "mf_patch_depth", "mf_culvert_clear", "mf_culverts",
+          # Boann 13.9.0: the bridge face
+          "mf_bface", "mf_bridge_cap", "mf_bdrag")
 COPIED_LINES = ("#define MF_NODATA", "#define MF_TEPS", "#define MF_HVEL", "#define MF_SLOPE_EPS",
                 "#define MF_N ", "#define MF_S ", "#define MF_E ", "#define MF_W ",
                 "#define MF_SRM_D0", "#define MF_SRM_D1", "#define MF_SRM_F0", "#define MF_SRM_F1",
                 "#define MF_WL_NONE", "#define MF_WL_CUT", "struct F3 ", "struct SRM ",
-                "struct Gh ", "#define MF_CREST_C", "#define MF_CREST_M")
+                "struct Gh ", "#define MF_CREST_C", "#define MF_CREST_M",
+                "#define MF_OK_BX", "#define MF_BBLK", "#define MF_BSWITCH", "#define MF_NOFACE",
+                "struct BF ")
 
 
 def _quiet(*_a, **_k):
@@ -385,16 +389,104 @@ def boann_fvq_dam_break_stays_in_the_uniform_band():
 
 
 @test
+def boann_fvq_dry_tile_skip_changes_no_bit():
+    """Boann 13.7.0: the dry-tile skip (on by default) writes the same bits as the skip off on the
+    same batches (the skip's batches end at each redraw; the kernels' skip switched off):
+    peak depth, speed, arrival, snapshots, mass and gauge rows, steps; on the G4 valley (coarse
+    cells, a wet front crossing dry tiles), with an inflow point far from the start water (a tile
+    that always runs) and a free edge. Against `qt_dryskip 0` (64-step batches) the float32
+    batch clocks add up in other pieces: within 2 mm and 0.001 h."""
+    _need_cpu_build()
+    ny, nx, dx = 96, 320, 5.0
+    yy, xx = np.mgrid[0:ny, 0:nx]
+    z = 0.004 * (nx - xx) * dx + 0.02 * np.abs(yy - 48) * dx \
+        + 0.4 * np.sin(xx / 9.0) * np.sin(yy / 6.0)
+    h = np.where(xx < 40, np.maximum(z[48, 0] + 4 - z, 0), 0.0)
+    out = {}
+    setup = eq.Engine._skip_setup
+
+    def kernels_off(self, *x):
+        setup(self, *x)
+        self.p.skip = 0                     # same chunks, every tile run
+    for word in ("1", "chunks", "0"):
+        d = tempfile.mkdtemp(prefix="fvqskip_")
+        try:
+            par = _deck(d, z, h, sim=900.0,
+                        extra=("qt_tol 0.25", "qt_dryskip " + ("0" if word == "0" else "1")),
+                        source=(250 * dx + 2.5, 20 * dx + 2.5),
+                        gauge=(200 * dx, (ny - 48) * dx, "E", 60.0))
+            if word == "chunks":
+                eq.Engine._skip_setup = kernels_off
+            try:
+                s = eq.run_par(par, backend="cpu", log=_quiet)
+            finally:
+                eq.Engine._skip_setup = setup
+            out[word] = (_results(d), s)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    (a, sa), (b, sb), (c, sc) = out["1"], out["chunks"], out["0"]
+    if not sa["dry_skip"]["on"] or sb["dry_skip"]["on"] or sc["dry_skip"]["on"]:
+        raise AssertionError((sa["dry_skip"], sb["dry_skip"], sc["dry_skip"]))
+    for k in ("max", "mxe", "wd1", "wd2"):
+        if np.abs(a[k] - c[k]).max() > 0.002:
+            raise AssertionError("{} against qt_dryskip 0: {}".format(k, np.abs(a[k] - c[k]).max()))
+    if np.abs(a["inittm"] - c["inittm"]).max() > 0.001:
+        raise AssertionError("arrival against qt_dryskip 0")
+    if not 0.0 < sa["dry_skip"]["mean_active_share"] < 0.97:
+        raise AssertionError("the skip ran {} of the tiles".format(sa["dry_skip"]))
+    for k in a:
+        if k in ("mass", "discharge"):
+            if a[k] != b[k]:
+                raise AssertionError("the .{} files differ".format(k))
+        elif not np.array_equal(a[k], b[k]):
+            raise AssertionError("{}: max difference {}".format(k, np.abs(a[k] - b[k]).max()))
+    if sa["steps"] != sb["steps"]:
+        raise AssertionError("steps {} vs {}".format(sa["steps"], sb["steps"]))
+
+
+@test
+def boann_fvq_plane_relief_coarsens_an_even_slope_not_its_ditch():
+    """Boann 13.7.0, `qt_relief plane`: on a 5 % slope the mean rule keeps every tile fine (an
+    8-cell leaf's beds stand 0.875 m off its mean), the plane rule takes the coarsest level, and
+    a 0.4 m ditch cut across the slope keeps its own tile fine under both. The TOML [mesh] keys
+    relief = "plane" and dry_skip = false write qt_relief plane / qt_dryskip 0."""
+    from nd_breach_runner.core.metalflood import tomldeck
+    ny, nx, dx = 64, 64, 5.0
+    yy, xx = np.mgrid[0:ny, 0:nx]
+    z = 0.05 * xx * dx + 0.01 * yy * dx
+    z[20, 3:13] -= 0.4                               # the ditch, inside tile (1, 0)
+    valid = np.ones_like(z, bool)
+    mean = qtmesh.levels_by_relief(z, valid, 0.10, 3, 16)
+    plane = qtmesh.levels_by_relief(z, valid, 0.10, 3, 16, plane=True)
+    if mean.max() != 0:
+        raise AssertionError("mean rule coarsened the slope: {}".format(mean))
+    if plane[1, 0] != 0 or (np.delete(plane.ravel(), 4) != 3).any():
+        raise AssertionError("plane rule: {}".format(plane))
+    d = tempfile.mkdtemp()
+    try:
+        case = os.path.join(d, "case.toml")
+        with open(case, "w") as f:
+            f.write('[domain]\ndem = "dem.asc"\n[time]\nsim_time = 60\n'
+                    '[mesh]\nkind = "quadtree"\nrelief = "plane"\ndry_skip = false\n')
+        text = "\n".join("{} {}".format(k, v) for k, v in tomldeck.read_case(case)[0])
+        for word in ("qt_relief plane", "qt_dryskip 0"):
+            if word not in text:
+                raise AssertionError((word, text))
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
 def boann_fvq_refuses_what_it_does_not_run_yet():
-    """Bridges, rainfall losses, water-level edges and an in-terrain breach are refused with a
-    message, never run without them (culverts run since Boann 12.4.0: test_boann_qt_structures.py)."""
+    """Run-on infiltration and water-level edges are refused with a message, never run without
+    them (culverts run since Boann 12.4.0 and bridges since 13.9.0: test_boann_qt_structures.py;
+    an in-terrain breach since Boann 13.6.0: test_boann_qt_breach.py; the other losses since
+    13.8.0: test_boann_qt_losses.py)."""
     z = np.zeros((20, 20))
     h = np.zeros((20, 20))
-    for word in ("bridge", "breach", "losses"):   # culverts run since Boann 12.4.0
-        deck = types.SimpleNamespace(culverts=["x"] if word == "culvert" else [],
-                                     bridges=["x"] if word == "bridge" else [],
-                                     breach=object() if word == "breach" else None, bounds=None,
-                                     losses=object() if word == "losses" else None)
+    for word in ("runon",):
+        deck = types.SimpleNamespace(culverts=[], bridges=["x"], breach=None, bounds=None,
+                                     losses=types.SimpleNamespace(runon=True))
         try:
             eq.refuse(deck)
             raise AssertionError("the quadtree ran a deck with a {}".format(word))

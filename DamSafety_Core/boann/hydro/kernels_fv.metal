@@ -1098,12 +1098,18 @@ kernel void k_begin_fv(MF_ARGS_FV) {
     sf[S_RAIND] += rr * dt;
 }
 
-// FREE-edge outflow floor: the Manning normal-depth velocity that the water-surface slope to the
-// inner cell drives, so a flooded basin that decelerates into a FREE boundary still drains instead
-// of ponding. 0 when the surface does not slope outward, and at an established outflow the cell's
-// own velocity already exceeds it, so the transmissive outflow is only ever raised, never cut.
-inline float mf_free_und(float etac, float etain, float hc, float n2c, float dx) {
-    float slope = (etain - etac) / dx;
+// FREE-edge outflow floor: the Manning normal-depth velocity of the edge cell's depth, on the
+// smaller of the water-surface fall and the bed fall to the edge cell from the cell one step
+// inward, so a flooded basin that decelerates into a FREE boundary still drains instead of
+// ponding. 0 when either does not fall outward, and at an established outflow the cell's own
+// velocity already exceeds it, so the transmissive outflow is only ever raised, never cut.
+// Boann 14.0.0: the bed fall caps it. On the surface fall alone the floor fed itself: it drained
+// the edge cell, which steepened the surface into it, which raised the floor, until the edge cell
+// held a few cm moving at 20 m/s and the momentum it carried out backed the river up behind it
+// (a 200 m channel at normal depth 1.42 m stood at 2.6 m at 2 m cells, 4.6 m at 1 m).
+inline float mf_free_und(float etac, float etain, float hc, float n2c, float dx, float zc,
+                         float zin) {
+    float slope = fmin(etain - etac, zin - zc) / dx;
     // deadband: a surface flat to within MF_SLOPE_EPS has no drainage drive, and sqrt(slope) is
     // ill-conditioned as slope -> 0, so below it the transmissive flux stands (keeps engines matched).
     if (slope <= MF_SLOPE_EPS || hc <= MF_HVEL) {
@@ -1115,12 +1121,24 @@ inline float mf_free_und(float etac, float etain, float hc, float n2c, float dx)
 // one domain-edge face, built from the spec's ghost table and solved with the interior HLLC flux,
 // the ghost on the outward side. lev: the face's water level (> MF_WL_CUT on an HFIX / HVAR face);
 // fr: the edge is FREE (else closed); hi, un, ut, zi, n2i: the edge cell (grid-axis velocities);
-// etain: the surface of the cell one step inward, has_in false on a one-cell-wide grid; sgn: the
-// outward sign. The flux is in grid axes. qout / qin collect the volume rate per unit width that
-// leaves / enters through the face (FREE and water-level faces; a closed face passes none).
-inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zi, float hi, float un,
-                       float ut, float n2i, float sgn, float dx, float g,
-                       thread float* qout, thread float* qin) {
+// etain, zin: the surface and bed of the cell one step inward, has_in false on a one-cell-wide
+// grid; sgn: the outward sign; dx: centre to centre to the inward cell; cs: the edge cell's size.
+// The flux is in grid axes. qout / qin collect the volume rate per unit width that leaves / enters
+// through the face (FREE and water-level faces; a closed face passes none).
+// FREE (Boann 14.0.0): the ground and the water go on past the edge. The ghost stands one cell
+// out on a bed that keeps the fall from the inward cell to the edge cell (no fall where the bed
+// rises outward, so a high last cell never builds a sill); its surface falls by that much or by
+// the surface's own fall into the edge cell, whichever is more (so a pool against an edge whose
+// ground falls away drains, and so does water running off a flat or rising edge); it carries the
+// edge cell's velocity, the outward part raised to the floor (mf_free_und). The face is then
+// solved like an interior face (mf_srm, its bed term to the edge cell), so in uniform flow the
+// edge passes exactly what an interior face does and a river leaves the grid at normal depth. It once copied the edge cell onto its own
+// bed: each interior face of a sloping reach left a little more than that edge passed (the
+// interior face's surface-step bed term), so the river backed up about 5 % over the last cells.
+// An inward flux is never taken: a face that would draw water in is a wall.
+inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zin, float zi,
+                       float hi, float un, float ut, float n2i, float sgn, float dx, float cs,
+                       float g, thread float* qout, thread float* qin) {
     F3 fl;
     fl.h = 0.0f; fl.mn = 0.0f; fl.mt = 0.0f;
     bool level = lev > MF_WL_CUT;
@@ -1130,11 +1148,26 @@ inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zi, f
     } else if (!(hi > MF_HVEL)) {
         return fl;                    // a dry cell at a FREE or closed edge: nothing crosses
     } else if (fr) {
-        float und = has_in ? mf_free_und(zi + hi, etain, hi, n2i, dx) : 0.0f;
+        float und = has_in ? mf_free_und(zi + hi, etain, hi, n2i, dx, zi, zin) : 0.0f;
         un = mf_free_un(un, und, sgn);
-        gq.h = hi;
-        gq.un = un;
-        gq.ut = ut;
+        // the bed and the surface fall outward over one cell (<= 0): the ghost's bed keeps the
+        // bed's fall, its surface the larger of the two falls
+        float dzo = has_in ? fmin(zi - zin, 0.0f) * (cs / dx) : 0.0f;
+        float deo = has_in ? fmin(zi + hi - etain, 0.0f) * (cs / dx) : 0.0f;
+        float zg = zi + dzo;
+        float hg = fmax(hi + fmin(deo - dzo, 0.0f), 0.0f);
+        float mg = sgn * dzo;              // the edge cell's and the ghost's bed slope, + axis
+        float fq = mf_froude(un, ut, hi, un, ut, hg, g);
+        SRM s = sgn > 0.0f ? mf_srm(zi, hi, zg, hg, mg, mg, fq, g)
+                           : mf_srm(zg, hg, zi, hi, mg, mg, fq, g);
+        fl = mf_hllc(s.sL, un, ut, s.sR, un, ut, g);
+        float qo = sgn > 0.0f ? fl.h : -fl.h;
+        if (qo >= 0.0f) {
+            fl.mn += sgn > 0.0f ? s.bL : s.bR;    // the edge cell's bed term rides the flux
+            *qout += qo;
+            return fl;
+        }
+        gq = mf_ghost_wall(hi, un, ut);
     } else {
         gq = mf_ghost_wall(hi, un, ut);
     }
@@ -1184,8 +1217,10 @@ kernel void k_faces_fv(MF_ARGS_FV) {
             if (ok[l] != 0 && ok[rr] != 0) {
                 float zl = z[l], zr = z[rr];
                 // each cell's minmod bed slope along x (0 next to the edge or NoData)
-                float mL = (c >= 2u && ok[l - 1u] != 0) ? mf_mm(zl - z[l - 1u], zr - zl) : 0.0f;
-                float mR = (c + 1u < nx && ok[rr + 1u] != 0) ? mf_mm(zr - zl, z[rr + 1u] - zr) : 0.0f;
+                float mL = (c >= 2u && ok[l - 1u] != 0) ? mf_mm(zl - z[l - 1u], zr - zl)
+                          : (c == 1u && (p.free_mask & MF_W) != 0u) ? fmax(zr - zl, 0.0f) : 0.0f;
+                float mR = (c + 1u < nx && ok[rr + 1u] != 0) ? mf_mm(zr - zl, z[rr + 1u] - zr)
+                          : (c + 1u == nx && (p.free_mask & MF_E) != 0u) ? fmin(zr - zl, 0.0f) : 0.0f;
                 float uL = mf_vel(hu[l], h[l]);
                 float vL = mf_vel(hv[l], h[l]);
                 float uR = mf_vel(hu[rr], h[rr]);
@@ -1242,8 +1277,8 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                 float hi = h[i];
                 uint jn = nx > 1u ? (west ? i + 1u : i - 1u) : i;   // one step inward
                 fl = mf_edge_face(lev, (p.free_mask & (west ? MF_W : MF_E)) != 0u, nx > 1u,
-                                  z[jn] + h[jn], z[i], hi, mf_vel(hu[i], hi),
-                                  mf_vel(hv[i], hi), n2[i], west ? -1.0f : 1.0f, p.dx, g,
+                                  z[jn] + h[jn], z[jn], z[i], hi, mf_vel(hu[i], hi),
+                                  mf_vel(hv[i], hi), n2[i], west ? -1.0f : 1.0f, p.dx, p.dx, g,
                                   &outflow, &wlin);
             }
         }
@@ -1264,8 +1299,10 @@ kernel void k_faces_fv(MF_ARGS_FV) {
             if (ok[u] != 0 && ok[d] != 0) {
                 float zu = z[u], zd = z[d];
                 // each cell's minmod bed slope along +y (south; 0 next to the edge or NoData)
-                float mU = (r >= 2u && ok[u - nx] != 0) ? mf_mm(zu - z[u - nx], zd - zu) : 0.0f;
-                float mD = (r + 1u < ny && ok[d + nx] != 0) ? mf_mm(zd - zu, z[d + nx] - zd) : 0.0f;
+                float mU = (r >= 2u && ok[u - nx] != 0) ? mf_mm(zu - z[u - nx], zd - zu)
+                          : (r == 1u && (p.free_mask & MF_N) != 0u) ? fmax(zd - zu, 0.0f) : 0.0f;
+                float mD = (r + 1u < ny && ok[d + nx] != 0) ? mf_mm(zd - zu, z[d + nx] - zd)
+                          : (r + 1u == ny && (p.free_mask & MF_S) != 0u) ? fmin(zd - zu, 0.0f) : 0.0f;
                 // normal velocity is +y (toward larger row index = south); tangential is +x
                 float nU = mf_vel(hv[u], h[u]);
                 float tU = mf_vel(hu[u], h[u]);
@@ -1323,8 +1360,8 @@ kernel void k_faces_fv(MF_ARGS_FV) {
                 float hi = h[i];
                 uint jn = ny > 1u ? (north ? i + nx : i - nx) : i;   // one step inward
                 fl = mf_edge_face(lev, (p.free_mask & (north ? MF_N : MF_S)) != 0u, ny > 1u,
-                                  z[jn] + h[jn], z[i], hi, mf_vel(hv[i], hi),
-                                  mf_vel(hu[i], hi), n2[i], north ? -1.0f : 1.0f, p.dx, g,
+                                  z[jn] + h[jn], z[jn], z[i], hi, mf_vel(hv[i], hi),
+                                  mf_vel(hu[i], hi), n2[i], north ? -1.0f : 1.0f, p.dx, p.dx, g,
                                   &outflow, &wlin);
             }
         }
