@@ -1023,6 +1023,41 @@ DEM cells.
   the 1 m DEM (r = 16): 1.74x faster at L = 32, CSI 0.9993 against the sums, largest depth
   difference 3 cm; at r = 4 it is slower (each face reads 2L + 2 more words), so use it at r >= 8.
   Above the top node the last segment extrapolates (exact for `sum d` once every sub-edge is wet).
+- **Per-sub-edge roughness** (off; Boann 14.2.0, after the face tables of van Ormondt et al. 2025,
+  GMD 18:843): `nitsubn 1` gives every face sub-edge its own Manning n (the mean of the two fine
+  pixels across it) and weights its conveyance term by n_face / n_k, so the face conveys as the
+  compound section sum d^(5/3) / n_k says instead of at the two cells' mean n. It lives in the
+  conveyance ladders (it turns them on, 32 levels); the kernels are unchanged and equal the
+  float64 reference to 1e-10 m with it on; a uniform n is the ladder run bit for bit. Checked on a
+  12 m channel (n 0.03) in a 320 m wooded floodplain (n 0.12), 80 m3/s, against the exact compound
+  normal depth: straight channel, 8 m cells +0.20 m -> +0.01 m, 16 m cells +0.26 m -> 0.00 m.
+  **But on a meandering channel against FV1 at 2 m it is worse** (8 m cells -0.16 -> -0.21 m,
+  16 m cells stage error 0.06 -> 0.29 m mean size, front 14 min late): a coarse face conveys the
+  channel straight across at the valley slope, ignoring the longer channel path, so NIT already
+  over-conveys a meander and the cell-mean n happens to offset it. Use it on straight channels
+  and leveed reaches with very different channel and bank n; leave it off on meanders.
+- **Not added:** a wet-fraction face table (SFINCS's) is the same update as the compound face here
+  (the fraction cancels; Segais 2026-12-05, to 7e-15), and equal-volume cell tables approximate
+  the exact sorted-bed inverse NIT already uses.
+- **Fine-terrain downscaling** (off; Boann 14.2.0, `downscale.py`, after Bryant et al. 2024 HESS
+  28:575 and Schumann et al. 2014): `nitdownscale` (bare = `bilinear`; or `costgrow`, `nearest`)
+  also writes `<resroot>.ds.max` / `.ds.mxe`. The peak surface of the wet coarse cells is
+  interpolated bilinearly between their centres (dry centres take no weight, so it reaches half a
+  cell into a dry neighbour), laid over the fine DEM (pixels at or above it dry) and kept only
+  where it connects to pixels the run wet itself. `costgrow` also carries the level `nitdsgrow`
+  (default 1) coarse cells into the low fringe of dry neighbours; unlike Bryant's published
+  method it stops there, because on a dam break an unlimited growth runs a flat level down the
+  whole dry valley ahead of the front (2.3x the Soukup reference area, 31x Absaraka). The `.max`
+  and every other file are unchanged, and the downscaled map does not hold the run's volume.
+  `boann downscale COARSE.asc FINE_DEM.asc OUT.asc [--coarse-dem DEM.asc] [--method ...]` does the
+  same for any coarse result (a depth grid with its coarse DEM, or a water-surface grid) on any
+  fine DEM. Checked against FV1 at the fine cell (CSI at 0.1 ft): NIT Soukup ravine 16 m 0.577 ->
+  0.598, 32 m 0.378 -> 0.385; Absaraka 30 / 60 / 90 m 0.728 / 0.683 / 0.689 -> 0.732 / 0.691 /
+  0.701 (`costgrow` 0.593 at Soukup 16 m, but lower than `.max` on Absaraka, which over-wets).
+  Plain ACC on block-mean DEMs, blocky coarse depth -> `boann downscale`: Absaraka 30 m 0.531 ->
+  0.537, 90 m 0.441 -> 0.465; Soukup 16 m 0.476 -> 0.501, 32 m 0.390 -> 0.428; depth RMSE 20-30 %
+  lower. A small gain: the coarse run's cell size matters far more (NIT at 30 m 0.73 against ACC
+  at 30 m 0.54 on Absaraka), and NIT's `.max` is already drawn on the fine terrain.
 - **Time step** `alpha dx / max(sqrt(g h) + |u|)`, alpha = min(cfl, 0.7), also held by each wet
   face's storage; the step's inflow counts as available water, so a breach cell's depth does not
   depend on cfl. Not for in-terrain breaches (`breachfile` is refused).
@@ -1032,7 +1067,8 @@ DEM cells.
 
 | File | What it is |
 |---|---|
-| `nit_tables.py` | Volume tables, face sills and crests from the fine DEM; the opt-in conveyance ladders (13.1.0). |
+| `nit_tables.py` | Volume tables, face sills and crests from the fine DEM; the opt-in conveyance ladders (13.1.0) and their per-sub-edge roughness weights (14.2.0). |
+| `downscale.py` | Fine-terrain downscaling of a coarse peak surface (14.2.0): `nitdownscale` and `boann downscale`. |
 | `nit_ref.py` | The float64 reference step (the kernels equal it to 1e-10 m). |
 | `kernels_nit.metal`, `cpu_kernels_nit.cpp`, `cpu_kernels_nit_f32.cpp` | The kernels. |
 | `nit_backend.py` | Params, buffer layout, dispatch plan; Metal float32, CPU float64. |
