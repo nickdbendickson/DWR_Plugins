@@ -148,8 +148,8 @@ struct Params {
     uint n_wl;            // water-level (HFIX / HVAR) edge faces, s_cell / s_series [n_src ..)
     uint n_bface;         // bridge faces (Boann 14.1.0; 0: none), see mf_bface
     uint bbase;           // their block's offset in ser_q
-    uint n_zface;         // unused here (FV1's breakline crest faces, 11.1.0; keeps the layout)
-    uint zbase;           // unused here (FV1's crest block offset; keeps the layout)
+    uint n_zface;         // breakline crest faces (FV1's, 11.1.0; DG2 14.4.0), see mf_zfind
+    uint zbase;           // their block's offset in ser_q
     float visc3d;         // Boann 14.6.0: Wu eddy viscosity, C3D (0 = off; k_viscn_dg2)
     float visc2d;         // Boann 14.6.0: Wu eddy viscosity, C2D (0 = off)
     uint ndep;            // Boann 14.6.0: where the depth-varying n grids start in n2 (0 = off; FV1, DG2)
@@ -862,6 +862,83 @@ inline float mf_culverts_dg2(device const float* z, device const float* Uh, devi
     return net;
 }
 
+// -- breaklines (DG2, Boann 14.4.0; FV1's crest-face rules of 11.1.0 carried to the modal state) --
+//
+// The same crest file, block and rules as kernels_fv.metal (breakline.kernel_pack at Params.zbase,
+// ok bit 32 / 64 on the face's west / north cell). mf_zfind, mf_crest and mf_crest_cap are
+// byte-for-byte copies of FV1's (test_metalflood guards it). A crest face standing above both
+// cells' beds is reconstructed on the crest (Audusse 2004, mf_crest) from the two ELEMENT-AVERAGE
+// depths, not from the modal edge depths: a crest is a step, not a resolved slope, so the surface
+// reconstruction (mf_srm) and the cells' slopes do not apply across it. k_faces_dg2 takes the HLLC
+// flux with the crest face depths and the element-average velocities, then FV1's broad-crest cap
+// (mf_crest_cap). The crest's Audusse bed terms replace the srm bed terms for BOTH the
+// element-average equation and the slope equation (fs runs [0]-[3]), so the slope equation sees
+// the same step as the average one. A lake below the crest meets a wall; a lake above it stays at
+// rest. A face is a crest only where breakline.kernel_pack put a crest above both beds.
+#define MF_OK_CX 32u
+#define MF_OK_CY 64u
+#define MF_ZBLK 4u
+#define MF_NOCREST (-3.0e38f)
+
+// ser_q offset of crest face (f, axis)'s entry, 0xFFFFFFFF when it has none (13.4.0: structure
+// faces read their word 3)
+inline uint mf_zfind(device const float* ser_q, uchar okL, uint f, uint axis, constant Params& p) {
+    if (p.n_zface == 0u || (okL & (axis == 0u ? MF_OK_CX : MF_OK_CY)) == 0u) {
+        return 0xFFFFFFFFu;
+    }
+    uint key = 2u * f + axis;
+    float hi = (float)(key >> 12), lo = (float)(key & 4095u);
+    uint a = 0u, b = p.n_zface;
+    while (a < b) {
+        uint m = (a + b) >> 1;
+        uint o = p.zbase + m * MF_ZBLK;
+        if (ser_q[o] < hi || (ser_q[o] == hi && ser_q[o + 1u] < lo)) a = m + 1u; else b = m;
+    }
+    if (a < p.n_zface) {
+        uint o = p.zbase + a * MF_ZBLK;
+        if (ser_q[o] == hi && ser_q[o + 1u] == lo) return o;
+    }
+    return 0xFFFFFFFFu;
+}
+
+// face depths and bed terms on a crest zc above both cells (Audusse 2004 on the crest)
+inline SRM mf_crest(float zL, float hL, float zR, float hR, float zc, float g) {
+    SRM o;
+    float hg = 0.5f * g;
+    o.sL = fmax(0.0f, zL + hL - zc);
+    o.sR = fmax(0.0f, zR + hR - zc);
+    o.bL = hg * (hL * hL - o.sL * o.sL);
+    o.bR = hg * (hR * hR - o.sR * o.sR);
+    return o;
+}
+
+// the crest's free-overflow cap (Boann 11.1.0): a face on a crest above both cells passes at
+// most critical flow over a broad crest; FV1's mf_crest_cap, byte for byte.
+#define MF_CREST_C 1.7046f
+#define MF_CREST_M 0.67f
+inline F3 mf_crest_cap(F3 fl, float etaL, float etaR, float zc) {
+    float eu = fmax(etaL, etaR), ed = fmin(etaL, etaR);
+    float sg = etaL > etaR ? 1.0f : -1.0f;
+    if (!(eu > zc) || fl.h * sg <= 0.0f) {
+        return fl;
+    }
+    float H = eu - zc, Hd = ed - zc;
+    float w = MF_CREST_C * H * sqrt(H);
+    if (Hd > MF_CREST_M * H) {
+        float s = Hd / H;
+        w = w * fmin(1.0f, s * sqrt(1.0f - s) / (MF_CREST_M * sqrt(1.0f - MF_CREST_M)));
+    }
+    float a = fabs(fl.h);
+    if (a > w) {
+        float r = w / a;
+        fl.h *= r;
+        fl.mn *= r;
+        fl.mt *= r;
+    }
+    return fl;
+}
+
+
 // -- bridges (DG2, Boann 14.1.0; FV1's bridge rules of 10.11.0 / 11.0.0 carried to the modal state) --
 //
 // The same bridge file, block and rules as kernels_fv.metal (bridge.kernel_pack at Params.bbase,
@@ -1280,23 +1357,42 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
             if (ok[l] != 0 && ok[rr] != 0) {
                 float h0l = Uh[3u * l], h0r = Uh[3u * rr];
                 float sel = mf_sx(Uh, l, h0l), ser = mf_sx(Uh, rr, h0r);
-                // face depths from the surface reconstruction of the two modal edge depths
-                DS q = mf_dg2_srm_x(z, Uh, Uhu, Uhv, ok, l, c - 1u, nx, p.free_mask, g);
-                mf_fs(fs, 0u, xfn, f, q, g);
-                float hLs = q.s.sL;
-                float hRs = q.s.sR;
-                float uL = mf_pvel(Uhu[3u * l], h0l, mf_sx(Uhu, l, h0l), sel,  MF_SQ3);
-                float vL = mf_pvel(Uhv[3u * l], h0l, mf_sx(Uhv, l, h0l), sel,  MF_SQ3);
-                float uR = mf_pvel(Uhu[3u * rr], h0r, mf_sx(Uhu, rr, h0r), ser, -MF_SQ3);
-                float vR = mf_pvel(Uhv[3u * rr], h0r, mf_sx(Uhv, rr, h0r), ser, -MF_SQ3);
-                fl = mf_hllc(hLs, uL, vL, hRs, uR, vR, g);
+                float zl = z[l], zr = z[rr];
+                // a breakline crest above both beds: a step, not a resolved slope (mf_zfind)
+                uint zo = mf_zfind(ser_q, ok[l], f, 0u, p);
+                float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
+                bool crest = zc > fmax(zl, zr);
+                float hLs, hRs, uL, vL, uR, vR;
+                if (crest) {
+                    // reconstruct on the crest (Audusse) from the element averages, with the
+                    // element-average velocities; both equations take the step's bed terms
+                    SRM sc = mf_crest(zl, h0l, zr, h0r, zc, g);
+                    hLs = sc.sL; hRs = sc.sR;
+                    uL = mf_vel(Uhu[3u * l], h0l);  vL = mf_vel(Uhv[3u * l], h0l);
+                    uR = mf_vel(Uhu[3u * rr], h0r); vR = mf_vel(Uhv[3u * rr], h0r);
+                    fl = mf_hllc(hLs, uL, vL, hRs, uR, vR, g);
+                    fl = mf_crest_cap(fl, zl + h0l, zr + h0r, zc);
+                    fs[f] = sc.bL;          fs[xfn + f] = sc.bR;
+                    fs[2u * xfn + f] = sc.bL; fs[3u * xfn + f] = sc.bR;
+                } else {
+                    // face depths from the surface reconstruction of the two modal edge depths
+                    DS q = mf_dg2_srm_x(z, Uh, Uhu, Uhv, ok, l, c - 1u, nx, p.free_mask, g);
+                    mf_fs(fs, 0u, xfn, f, q, g);
+                    hLs = q.s.sL;
+                    hRs = q.s.sR;
+                    uL = mf_pvel(Uhu[3u * l], h0l, mf_sx(Uhu, l, h0l), sel,  MF_SQ3);
+                    vL = mf_pvel(Uhv[3u * l], h0l, mf_sx(Uhv, l, h0l), sel,  MF_SQ3);
+                    uR = mf_pvel(Uhu[3u * rr], h0r, mf_sx(Uhu, rr, h0r), ser, -MF_SQ3);
+                    vR = mf_pvel(Uhv[3u * rr], h0r, mf_sx(Uhv, rr, h0r), ser, -MF_SQ3);
+                    fl = mf_hllc(hLs, uL, vL, hRs, uR, vR, g);
+                }
                 if (p.n_bface != 0u && (ok[l] & MF_OK_BX) != 0u) {
                     uint bo = mf_bface(ser_q, f, 0u, p);
                     if (bo != MF_NOFACE) {
                         // FV1's cap; called with zero bed terms, it returns the push each side
                         // adds at a capped face, which both equations' bed terms take
-                        float zl = z[l], zr = z[rr];
-                        BF bf = mf_bridge_cap(ser_q, bo, zl + h0l, zr + h0r, fmax(zl, zr), hLs,
+                        BF bf = mf_bridge_cap(ser_q, bo, zl + h0l, zr + h0r,
+                                              crest ? zc : fmax(zl, zr), hLs,
                                               hRs, vL, vR, g, fl, 0.0f, 0.0f, h0l, h0r, uL, uR);
                         fl.h = bf.h; fl.mn = bf.mn; fl.mt = bf.mt;
                         fs[f] += bf.bL;
@@ -1355,20 +1451,37 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
             if (ok[u] != 0 && ok[d] != 0) {
                 float h0u = Uh[3u * u], h0d = Uh[3u * d];
                 float seu = mf_sy(Uh, u, h0u), sed = mf_sy(Uh, d, h0d);
-                DS q = mf_dg2_srm_y(z, Uh, Uhu, Uhv, ok, u, r - 1u, nx, ny, p.free_mask, g);
-                mf_fs(fs, yb, yfn, f, q, g);
-                float hUs = q.s.sL;
-                float hDs = q.s.sR;
-                float nU = mf_pvel(Uhv[3u * u], h0u, mf_sy(Uhv, u, h0u), seu,  MF_SQ3);
-                float tU = mf_pvel(Uhu[3u * u], h0u, mf_sy(Uhu, u, h0u), seu,  MF_SQ3);
-                float nD = mf_pvel(Uhv[3u * d], h0d, mf_sy(Uhv, d, h0d), sed, -MF_SQ3);
-                float tD = mf_pvel(Uhu[3u * d], h0d, mf_sy(Uhu, d, h0d), sed, -MF_SQ3);
-                fl = mf_hllc(hUs, nU, tU, hDs, nD, tD, g);
+                float zu = z[u], zd = z[d];
+                uint zo = mf_zfind(ser_q, ok[u], f, 1u, p);
+                float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
+                bool crest = zc > fmax(zu, zd);
+                float hUs, hDs, nU, tU, nD, tD;
+                if (crest) {
+                    // reconstruct on the crest (a step) from the element averages and velocities
+                    SRM sc = mf_crest(zu, h0u, zd, h0d, zc, g);
+                    hUs = sc.sL; hDs = sc.sR;
+                    nU = mf_vel(Uhv[3u * u], h0u); tU = mf_vel(Uhu[3u * u], h0u);
+                    nD = mf_vel(Uhv[3u * d], h0d); tD = mf_vel(Uhu[3u * d], h0d);
+                    fl = mf_hllc(hUs, nU, tU, hDs, nD, tD, g);
+                    fl = mf_crest_cap(fl, zu + h0u, zd + h0d, zc);
+                    fs[yb + f] = sc.bL;          fs[yb + yfn + f] = sc.bR;
+                    fs[yb + 2u * yfn + f] = sc.bL; fs[yb + 3u * yfn + f] = sc.bR;
+                } else {
+                    DS q = mf_dg2_srm_y(z, Uh, Uhu, Uhv, ok, u, r - 1u, nx, ny, p.free_mask, g);
+                    mf_fs(fs, yb, yfn, f, q, g);
+                    hUs = q.s.sL;
+                    hDs = q.s.sR;
+                    nU = mf_pvel(Uhv[3u * u], h0u, mf_sy(Uhv, u, h0u), seu,  MF_SQ3);
+                    tU = mf_pvel(Uhu[3u * u], h0u, mf_sy(Uhu, u, h0u), seu,  MF_SQ3);
+                    nD = mf_pvel(Uhv[3u * d], h0d, mf_sy(Uhv, d, h0d), sed, -MF_SQ3);
+                    tD = mf_pvel(Uhu[3u * d], h0d, mf_sy(Uhu, d, h0d), sed, -MF_SQ3);
+                    fl = mf_hllc(hUs, nU, tU, hDs, nD, tD, g);
+                }
                 if (p.n_bface != 0u && (ok[u] & MF_OK_BY) != 0u) {
                     uint bo = mf_bface(ser_q, f, 1u, p);
                     if (bo != MF_NOFACE) {
-                        float zu = z[u], zd = z[d];
-                        BF bf = mf_bridge_cap(ser_q, bo, zu + h0u, zd + h0d, fmax(zu, zd), hUs,
+                        BF bf = mf_bridge_cap(ser_q, bo, zu + h0u, zd + h0d,
+                                              crest ? zc : fmax(zu, zd), hUs,
                                               hDs, tU, tD, g, fl, 0.0f, 0.0f, h0u, h0d, nU, nD);
                         fl.h = bf.h; fl.mn = bf.mn; fl.mt = bf.mt;
                         fs[yb + f] += bf.bL;

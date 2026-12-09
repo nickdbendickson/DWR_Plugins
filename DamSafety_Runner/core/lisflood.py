@@ -747,9 +747,10 @@ def is_gpu_quadtree(exe):
 def takes_culvert_links(exe, fv=False):
     """3.145.0: the engines the Runner hands its culverts as Boann culvert links (the rest get
     them cut into the DEM): Boann ACC (3.133.0) and ACC on a quadtree (Boann 12.4.0). fv
-    (3.153.0, opt-in NDBREACH_BOANN_CULVERT_LINKS=all): also Boann FV1 (Boann 10.7.0) and FV1 on
-    the quadtree (Boann 12.4.0)."""
-    return is_gpu(exe) or is_gpu_accq(exe) or (bool(fv) and (is_gpu_fv(exe) or is_gpu_fvq(exe)))
+    (3.153.0, opt-in NDBREACH_BOANN_CULVERT_LINKS=all): also Boann FV1 (Boann 10.7.0), FV1 on
+    the quadtree (Boann 12.4.0) and DG2 (3.156.0, Boann 14.4.0)."""
+    return is_gpu(exe) or is_gpu_accq(exe) or (bool(fv) and (is_gpu_fv(exe) or is_gpu_fvq(exe)
+                                                             or is_gpu_dg2(exe)))
 
 
 def is_gpu_fv_any(exe):

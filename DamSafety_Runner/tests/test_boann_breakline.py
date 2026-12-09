@@ -60,7 +60,8 @@ def _box(d, h, z=None, dx=5.0, line=None, crest=None, sim=600.0, extra=()):
 
 
 def _run(par, engine, backend="cpu"):
-    run = {"acc": e9.run_par, "fv1": ef.run_par}[engine]
+    run = {"acc": e9.run_par, "fv1": ef.run_par,
+           "dg2": lambda p, **kw: ef.run_par(p, order=3, **kw)}[engine]
     s = run(par, backend=backend, log=_quiet)
     d = os.path.dirname(par)
     h = read_asc(sorted(glob.glob(os.path.join(d, "res", "run-*.wd")))[-1])
@@ -99,13 +100,14 @@ def boann_breakline_snap_is_watertight():
 
 @test
 def boann_breakline_holds_still_water_and_keeps_a_lake_at_rest():
-    """ACC, FV1 and the float32 ACC build: water below a 1.5 m crest stays on its side; a lake
-    1 m deep over a 0.5 m crest does not move; with the crest at 0.5 m the water levels across."""
+    """ACC, FV1, DG2 and the float32 ACC build: water below a 1.5 m crest stays on its side; a
+    lake 1 m deep over a 0.5 m crest does not move; with the crest at 0.5 m the water levels
+    across."""
     ny, nx, dx = 8, 40, 5.0
     xc = (np.arange(nx) + 0.5) * dx
     half = np.tile(np.where(xc < 100.0, 1.0, 0.0), (ny, 1))
     line = [(100.0, -5.0), (100.0, ny * dx + 5.0)]
-    for engine, backend in (("acc", "cpu"), ("acc", "cpu32"), ("fv1", "cpu")):
+    for engine, backend in (("acc", "cpu"), ("acc", "cpu32"), ("fv1", "cpu"), ("dg2", "cpu")):
         for h, crest, want in ((half, 1.5, "held"), (np.ones((ny, nx)), 0.5, "rest"),
                                (half, 0.5, "over")):
             d = tempfile.mkdtemp(prefix="bls_")
@@ -130,12 +132,12 @@ def boann_breakline_holds_still_water_and_keeps_a_lake_at_rest():
 @test
 def boann_breakline_below_ground_changes_nothing():
     """A breakline whose crest is not above both cells' ground places no face, and the run is
-    bit for bit the run without the file (ACC and FV1)."""
+    bit for bit the run without the file (ACC, FV1 and DG2)."""
     ny, nx, dx = 6, 30, 5.0
     xc = (np.arange(nx) + 0.5) * dx
     h = np.tile(np.where(xc < 60.0, 1.0, 0.0), (ny, 1))
     z = np.tile(0.002 * xc, (ny, 1))
-    for engine in ("acc", "fv1"):
+    for engine in ("acc", "fv1", "dg2"):
         outs = []
         for line in (None, [(75.0, -5.0), (75.0, 40.0)]):
             d = tempfile.mkdtemp(prefix="bln_")
@@ -219,7 +221,9 @@ def _fill_series(engine, dx, breakline):
     d = tempfile.mkdtemp(prefix="blg5_")
     try:
         par, xc = _fill_case(d, dx, breakline)
-        {"acc": e9.run_par, "fv1": ef.run_par}[engine](par, backend="cpu", log=_quiet)
+        {"acc": e9.run_par, "fv1": ef.run_par,
+         "dg2": lambda p, **kw: ef.run_par(p, order=3, **kw)}[engine](par, backend="cpu",
+                                                                      log=_quiet)
         t, up, dn = [], [], []
         for k, f in enumerate(sorted(glob.glob(os.path.join(d, "res", "run-*.wd")))):
             h = read_asc(f)
@@ -239,8 +243,8 @@ def boann_breakline_road_fill_gate_g5():
     within 6 cm at 5, 15 and 30 min, and the flood reaches x = 700 m within 25 % of the 1 m time
     (measured 2026-12-07: ACC 0-5 cm and 0 %, FV1 3-4 cm and 21 % early; FV1's crest cap
     leaves that arrival unchanged: the HLLC flux over this crest stays under the cap). Without the breakline the 10 m
-    grid drains the pool half a metre too low."""
-    for engine in ("acc", "fv1"):
+    grid drains the pool half a metre too low. DG2 holds it too (err 3 cm, arrival within 13 %)."""
+    for engine in ("acc", "fv1", "dg2"):
         ref, t_ref = _fill_series(engine, 1.0, False)
         with_bl, t_bl = _fill_series(engine, 10.0, True)
         without, _t = _fill_series(engine, 10.0, False)
@@ -289,20 +293,20 @@ def boann_breakline_steady_weir_head_on_acc_and_fv1():
 
 @test
 def boann_breakline_other_engines_refuse_the_file():
-    """FV2, DG2, sub-grid FV and NIT stop with a message instead of running without the crests."""
+    """FV2, sub-grid FV and NIT stop with a message instead of running without the crests (ACC,
+    FV1 and DG2 run them)."""
     d = tempfile.mkdtemp(prefix="blr_")
     try:
         h = np.zeros((6, 12))
         h[:, :4] = 1.0
         par = _box(d, h, line=[(30.0, -5.0), (30.0, 40.0)], crest=2.0, sim=60.0)
         for name, run in (("FV2", lambda p: ef.run_par(p, backend="cpu", log=_quiet, order=2)),
-                          ("DG2", lambda p: ef.run_par(p, backend="cpu", log=_quiet, order=3)),
                           ("sub-grid FV", lambda p: es.run_par(p, backend="cpu", log=_quiet)),
                           ("NIT", lambda p: en.run_par(p, backend="cpu", log=_quiet))):
             try:
                 run(par)
                 raise AssertionError("{} ran a breakline deck".format(name))
-            except Exception as e:  # noqa: BLE001 - EngineError from each engine's own module
+            except ef.EngineError as e:
                 assert "breakline" in str(e), (name, str(e))
     finally:
         shutil.rmtree(d, ignore_errors=True)

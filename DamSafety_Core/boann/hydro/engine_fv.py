@@ -105,7 +105,7 @@ class Engine:
             if self.scheme == "fv2":
                 mfe.refuse_bridges(d, "FV2")
             bblock, bbits = brg.kernel_pack(self.bridges, d.bridge_settings, zshift=self.zref)
-        # breaklines (FV1 only): their crest block after the bridges' in ser_q, on the zref datum
+        # breaklines (FV1, DG2): their crest block after the bridges' in ser_q, on the zref datum
         self.crest = dict(getattr(d, "crest", {}) or {})
         zblock, zbits = np.zeros(0), []
         n_slaw = 0
@@ -117,8 +117,8 @@ class Engine:
                                            lambda op: gate_series[id(op)], zshift=self.zref)
             n_slaw = len(self.structures.rows)
         elif self.crest:
-            if self.scheme != "fv":
-                mfe.refuse_breaklines(d, "FV2 / DG2")
+            if self.scheme == "fv2":
+                mfe.refuse_breaklines(d, "FV2")
             zblock, zbits = brk.kernel_pack(self.crest, nx, zshift=self.zref)
         bblock = np.concatenate([bblock, zblock]) if zblock.size else bblock
         n_cb = cpack[3].size if cpack is not None else 0
@@ -361,10 +361,10 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", orde
     deck.boann_par_path = os.path.abspath(par_path)     # for tracker.py's case keys
     if int(order) >= 2:                    # FV1 adds rainfall (ACC-matched); FV2/DG2 do not yet
         mfe.refuse_rain(deck, "FV2 / DG2")
-        if int(order) == 2:                # DG2 runs culverts and bridges (Boann 14.1.0); FV2 not yet
+        if int(order) == 2:                # DG2 runs culverts, bridges and breaklines; FV2 not yet
             mfe.refuse_culverts(deck, "FV2")
             mfe.refuse_bridges(deck, "FV2")
-        mfe.refuse_breaklines(deck, "FV2 / DG2")
+            mfe.refuse_breaklines(deck, "FV2")
         mfe.refuse_structures(deck, "FV2 / DG2")
     if int(order) < 3:
         rough.refuse_visc(deck.par, "FV1" if int(order) < 2 else "FV2")
