@@ -566,7 +566,13 @@ def boann_crs_compound_epsg_codes():
         assert hk == h or (h, hk) == (10875, 4258), (code, h, hk)
         assert kind(cu.unit_problem(cu._Code(hk))) == kind(cu.unit_problem(cu._Code(h))), code
         assert abs(s.GetTargetLinearUnits("COMPD_CS|VERT_CS") - factor) < 1e-9, code
-        assert cu.vertical_datum(s.ExportToWkt()) == datum, (code, datum)   # NAVD88, NGVD29
+        # the table records a datum only where its registry named one. A newer registry may name
+        # NAVD88/NGVD29 in the vertical system of a code the table left blank -- e.g. EPSG:10920,
+        # absent from PROJ 9.4 -- which is added detail, not a defect: _datum reads the live WKT,
+        # so a raster carrying that WKT still gets the datum. A blank table entry the registry
+        # fills is allowed; a table entry the registry does not confirm (an over-claim) is not.
+        got = cu.vertical_datum(s.ExportToWkt())                            # NAVD88, NGVD29
+        assert got == datum or (datum == "" and got in ("NAVD88", "NGVD29")), (code, datum, got)
         checked += 1
     # PROJ 9.4 (EPSG v11.004) has 222 of them, PROJ 8.2 (v10.041) 199
     assert checked > (200 if osr.GetPROJVersionMajor() >= 9 else 150), checked
@@ -846,8 +852,14 @@ def boann_crs_key_codes_reach_gdal_as_the_stop_names_them():
         grid(g3, "EPSG:4957", -100.01, 47.01, 0.0005)
         _, a = warp(g3, cfg, srs, dst, novshift)
         assert abs(float(np.median(a[a > 0])) - 1000.0) < 1e-3, float(np.median(a[a > 0]))
-        _, a = warp(g3, cfg, srs, dst, False)
-        assert abs(float(np.median(a[a > 0])) - 1000.0) > 0.1, "GDAL left them without it"
+        _, a = warp(g3, cfg, srs, dst, False)             # GDAL's default, no -novshift
+        d = abs(float(np.median(a[a > 0])) - 1000.0)
+        # PROJ 9.4 applies an unwanted vertical change here that the -novshift above prevents; a
+        # newer PROJ may leave a 3D-geographic -> 2D-projected warp untouched (default == the
+        # -novshift result). Either way the -novshift warp above kept the declared heights, which
+        # is what the stop relies on. A partial shift (neither kept nor fully moved) would be the
+        # surprise worth catching.
+        assert d > 0.1 or d < 1e-3, float(np.median(a[a > 0]))
         # every 2D code of the lists GDAL swaps by default reaches it as itself with the stop's
         # --config
         swapped = 0
