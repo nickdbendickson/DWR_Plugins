@@ -277,11 +277,11 @@ def refuse_rain(deck, engine):
 
 
 def refuse_culverts(deck, engine):
-    """Only ACC, NIT and FV1 run culvert links so far: stop rather than run the fill as a wall."""
+    """Only ACC, NIT, FV1 and DG2 run culvert links: stop rather than run the fill as a wall."""
     if getattr(deck, "culverts", None):
         raise EngineError(
             "the .par file has a culvertfile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT or FV1 engine for culverts.".format(engine))
+            "ACC, NIT, FV1 or DG2 engine for culverts.".format(engine))
 
 
 def refuse_breaklines(deck, engine):
@@ -301,11 +301,11 @@ def refuse_structures(deck, engine):
 
 
 def refuse_bridges(deck, engine):
-    """Only ACC, NIT and FV1 run bridges so far: stop rather than run the deck as open sky."""
+    """Only ACC, NIT, FV1 and DG2 run bridges: stop rather than run the deck as open sky."""
     if getattr(deck, "bridges", None):
         raise EngineError(
             "the .par file has a bridgefile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT or FV1 engine for bridges.".format(engine))
+            "ACC, NIT, FV1 or DG2 engine for bridges.".format(engine))
 
 
 def refuse_breach(deck, engine):
