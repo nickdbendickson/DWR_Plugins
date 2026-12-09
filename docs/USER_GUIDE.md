@@ -1,6 +1,8 @@
-# DamSafety plugins: user guide (changes through 2026-10-31, main 1e3e2f7)
+# DamSafety plugins: user guide
 
-This guide covers the behaviour added in PRs #9-#21, #23 and #27, plus #22, #30, #32, #38, #76, #84, #92, #93, #96, #131 (arrival depth), #132 (ANUGA threads), #137 (HEC-RAS time limit) and #126 (zone colours). Other merged PRs (#85-#90, #94, #100-#105, …) are listed in CHANGELOG.md only. The labels in quotes are the exact text in the code. For the full list of changes, see CHANGELOG.md.
+Start with **Your first dam** and **Which flood engine to pick**: together they cover an everyday run from an empty QGIS to a hazard class. The sections after them are reference, one topic each, most named after the change that added it (PR number and plugin version in the heading). The labels in quotes are the exact text in the code. For every change, see CHANGELOG.md.
+
+The opening sections were rewritten on 2026-12-08 (Runner 3.150.0, Boann 13.5.0). Reference sections keep the version they were written for; where an older section and the opening sections disagree, the opening sections are current.
 
 ## The windows
 
@@ -24,6 +26,37 @@ The *Engines* line shows what this computer has. The pictures were made on a mac
 
 ![DamSafety Hazard on the sample dam's folder](img/guide/hazard_main.png)
 
+## Your first dam
+
+The everyday path for one dam. Menu items are under *Plugins → Dam safety*.
+
+1. **Install.** DamSafety Core first, then Setup, Data, Runner and Hazard (README, *Installing*). Screening, PMP, Hazard Lite and Finder are optional. Boann, the default flood engine, comes with DamSafety Core: a release needs nothing else, and a checkout compiles Boann's CPU library on its first run (README, *First run*, step 3). LISFLOOD-FP, ANUGA and HEC-RAS are optional.
+2. **Suite data folder.** *Start here…* (Setup) asks for the folder with the suite's layers: the offline pack, or a folder of your own layer files. The DWR dams layer is required; the others add detail (structures, roads, rail, lifelines). To build or refresh the pack, use DamSafety Data's *Build offline pack…*. To try the suite first, open *Dam suite home…* and click **Try the sample dam…**.
+3. **Pick the dam.** *Run a dam…* opens the dam wizard: the dam (from the DWR list, or a point you give), the terrain (the wizard downloads or reuses a DEM) and the scenario (sunny day at the DWR max pool, or PMF). Give the DWR dam line when there is one: the inflow side and the breach width come from it.
+4. **Everyday run.** Keep the starting values: *Flood engine* = "Boann, fast" (ACC) on 4 m cells, Manning's n 0.05, culvert guesses on. On a Mac with Apple silicon this runs on the GPU; elsewhere on every CPU core.
+5. **Check the run before the numbers.** Open `qa_inflow_map.png` in the dam folder: the inflow must sit below the dam, on the downstream side. A first warning that reads **"CHECK THE DAM POINT"** or **"CHECK THE INFLOW SIDE"** means fix the dam point or the dam line and run again (*Runner settings*, below). Then check the run report: the volume balance, and the depth along the domain edges (`edge_max_depth_ft`; a flood still deep at the edge needs a bigger domain).
+6. **Classify.** *Classify…* (Hazard) reads the dam folder's `Depth (Max).tif`, `Velocity (Max).tif` and `Arrival Time.tif` against the structures, roads and lifelines and gives the REG_05.2026 Section 5.2 class with the ACER TM 11 charts. Open `Hazard_<dam id>.qgz` to look at each counted structure.
+7. **Final run for a result you sign.** For an EAP map or a contested class, tick **"Final run (EAP): Boann FV1 on 4 m cells"** and run again, then classify the final run. FV1 is the engine every outside check of Boann measured; ACC is for screening and everyday runs. Use 2 m cells where the computer can hold them.
+8. **Submit, review, record.** On the Hazard window's Classify tab, **"Make submittal package…"** gathers the last run's report, method record, result tables, EAP products and (optionally) the input data into one dated folder or zip with a SHA-256 manifest and a cover-letter template; nothing is recalculated. The reviewer runs **"Review a submittal package (checklist)"** (Processing, DamSafety Hazard) on that folder or zip: it checks every file against the manifest, checks the model chain and can reproduce the classification, and writes a checklist to fill in. **"Mark the classification reviewed"** then records the decision (Accepted, Accepted with comments, Returned), the reviewer and the package hash in the dam's `dam.json` and `QA/Review_Log.csv`. **"Dam portfolio dashboard (folder of dams)"** (or *Portfolio dashboard…* on the Hazard window) lists every dam of a Dams folder with its class, last run, open review items and suite status (screened, modelled, classified, reviewed).
+
+A county or a list of dams goes through DamSafety Screening (*Screen a county…*) first: it ranks every dam High, Medium or Low on 10 m cells and hands the ones that need a full run to the Runner. Screening output is for prioritization only.
+
+## Culverts and bridges with Boann
+
+What each flood engine does with the culverts and bridges the Runner finds (the STRUCTURES layer, inventory-matched culverts and guessed road crossings):
+
+| Engine | Culverts | Bridges |
+|---|---|---|
+| Boann, fast (ACC), and fast on a quadtree | **Culvert links**: water moves through the barrel by the FHWA HDS-5 inlet- and outlet-control equations; the road fill stays in the DEM and overtopping is the 2-D flow's | Opening cut into the DEM |
+| Boann, shock-capturing (FV1), sub-grid local inertial (NIT) | Cut into the DEM, or left out (*Culvert guesses* options) | Opening cut into the DEM |
+| Boann FV2, DG2, sub-grid FV | Cut into the DEM, or left out | Opening cut into the DEM |
+| LISFLOOD-FP | Cut into the DEM, or left out | Opening cut into the DEM |
+| ANUGA | ANUGA culvert operators | ANUGA bridge operators, or a cut |
+
+`NDBREACH_BOANN_CULVERT_LINKS=0` makes a Boann ACC run cut its culverts instead of linking them. The *Culvert guesses* settings (cut matched or unmatched guesses, the matching distance, crossing points) apply to every engine; see *Culvert matching* below.
+
+Boann itself (its command line and case files, in DamSafety Core) also models culverts on NIT and FV1, bridges as links on ACC, NIT and FV1 (pressure, orifice and deck overtopping from the upstream energy level, checked against HEC-RAS within about 1 cm in pressure flow), and culvert blockage (reduced area or energy loss). The Runner does not hand those to Boann yet: in a Runner run, only ACC links culverts and every engine cuts bridges.
+
 ## Standard work-folder layout (#18)
 The Screening window, run_chain, the 7b hand-off and Setup's Dams-folder picker all create the same empty folders:
 
@@ -46,7 +79,7 @@ The Screening window, run_chain, the 7b hand-off and Setup's Dams-folder picker 
 - **Road-fill warning (#84):** if a road from the receptor road layer is within 30 m of the dam point and no DWR dam line (`DAM_LINES`) was given, the Runner warns that the embankment in the DEM may be the road's fill (`dam_point_checks` in `run_report.json`).
 - **Peak depth x velocity (Boann, off unless asked):** Boann writes `<root>.maxDV`, the largest depth times speed in each cell at one moment (m2/s). The depth is the total water depth, not the depth above the arrival depth, and the value is not shifted by the breach-initiation time. With **Write peak depth x velocity raster** on (`WRITE_PEAK_DV`, or `model.write_peak_dv` on the command line) a Boann run also writes `D x V (Max).tif` in ft2/s next to the other final rasters. It is off by default, so a run that does not ask for it writes no such file, and turning it on does not change the flood. Other engines do not write `.maxDV`; asking for the raster then writes nothing and the log says so. A resume of a run from before the file existed does the same. A near-dam refine does not write it. The classification still uses peak depth times peak speed.
 
-## Which flood engine to pick (Runner 3.132.0, Boann 8.9.0)
+## Which flood engine to pick (Runner 3.150.0, Boann 13.5.0)
 
 The Runner's **Flood engine** list (`FLOOD_ENGINE`; `model.lisflood_exe` on the command line) offers LISFLOOD-FP and Boann's solvers. They answer different questions. This is the order we use, from the benchmark and field-dam checks to date (Lake Delhi 2010, Absaraka, Soukup, the EA 2D tests, Toce, Thacker; HEC-RAS, LISFLOOD-FP 8.3, TRITON and BASEMENT cross-checks).
 
@@ -58,7 +91,10 @@ The Runner's **Flood engine** list (`FLOOD_ENGINE`; `model.lisflood_exe` on the 
 | **Sharpest fronts, research** | Advanced: discontinuous Galerkin (DG2) | 2-4 m | Best front timing in the lab benchmarks (Toce peak depths within 1-3 cm at all 9 gauges). Slower than FV1. |
 | **Rain on the grid (storm, PMP on the basin)** | Boann, fast (ACC) to screen; FV1 to confirm | as above | ACC, NIT and FV1 take rain; FV2, DG2 and sub-grid FV refuse it. |
 | **Matching an existing LISFLOOD-FP model** | LISFLOOD-FP | as that model | Same program and deck. Needs the patched `lisflood` executable. |
+| **Large domains with small detail** | Advanced: Boann on a quadtree (fast or shock-capturing) | fine cells only where the ground needs them | New. Fine cells along channels, roads and the breach, coarse cells on flat ground. |
 | **Not for production** | Advanced: FV2 (MUSCL), sub-grid finite volume | | Research solvers. Sub-grid FV can over-pond narrow channels. |
+
+**Starting values.** The Runner starts at "Boann, fast" on 4 m cells; the **Final run (EAP)** switch runs FV1 on 4 m cells (or the model cell when that is finer). Screening runs Boann fast on 10 m cells. The same three presets are `boann init --preset everyday|final|screen` on Boann's own command line.
 
 **Retired:** *Boann, sub-grid channels* (SGC) was retired in Boann 8.8.0. It keeps its place in the list so saved models do not shift, but choosing it stops with a pointer to sub-grid local inertial.
 

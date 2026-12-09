@@ -5,16 +5,17 @@ qgisMaximumVersion=4.99
 supportsQt6=True
 description=hmax / vmax at 911-addressed structures, roads (NDDOT AADT) and railroads, and the ND REG_05.2026 Section 5.2 hazard class, from breach depth and velocity rasters.
 about=One Processing tool (Processing Toolbox > DamSafety Hazard Lite). Reads the ND Dam Suite offline pack: 911 address points on their FEMA outline, NG9-1-1 roads with NDDOT traffic counts, NARN rail with FRA crossings. Screening aid; the engineer of record classifies the dam.
-version=0.2.5
+version=0.3.0
 plugin_dependencies=DamSafety Core
 icon=damit.svg
 author=PierreD
 repository=https://github.com/nickdbendickson/DWR_Plugins
 tracker=https://github.com/nickdbendickson/DWR_Plugins/issues
 homepage=https://github.com/nickdbendickson/DWR_Plugins
-experimental=True
+experimental=False
 hasProcessingProvider=yes
-changelog=0.2.5 (2026-12-04): an overtopped public road with no count is Low, pending a real count, not Medium - reverses 0.2.3 to match the new Runner and Hazard default. Interstate, a counted AADT, a US or State highway, and railroads are unchanged. Test: tests/test_core.py.
+changelog=0.3.0 (2026-12-08): road and rail texts read by the Runner's and Hazard's rules (validation against DamSafety Hazard). A county or township highway ('COUNTY HIGHWAY 12', 'Co Hwy 12') or a street named 'Highway Ave' is a local road, not a US / State highway: with no count it is Low (was Medium), so a dam's class can drop. The NG9-1-1 shields USHY / STHY are US / State highways (were local). Only PASSNGR A, B or C is a passenger line (T, tourist, and other codes were High). An AADT of 0 is no count (flagged to verify). Marked stable (experimental=False). Test: tests/test_core.py (rule_parity_checks, against the Runner's nd_hazard).
+    0.2.5 (2026-12-04): an overtopped public road with no count is Low, pending a real count, not Medium - reverses 0.2.3 to match the new Runner and Hazard default. Interstate, a counted AADT, a US or State highway, and railroads are unchanged. Test: tests/test_core.py.
     0.2.4 (2026-12-02): Help opens the user guide. If DamSafety Core is not installed, the plugin says to install it and restart QGIS. No class change.
     0.2.3 (2026-11-30): an overtopped public road with no NDDOT count is Medium, not Low, the same rule as Hazard linear.nd_road_class and the Runner. A county road with no count was publishing Low and could lower the dam class. Interstate, a counted AADT, and a US or State highway are unchanged. Test: tests/test_core.py.
     0.2.2 (2026-11-23): the menu entry moves to Plugins > Dam safety, the one menu of the suite (window-simplification plan change 4); it was in a menu of its own. No tool or result change.

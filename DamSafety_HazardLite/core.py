@@ -639,8 +639,90 @@ def _near(items, x, y, maxd):
     return best, bd
 
 
-_INTERSTATE = re.compile(r"^(INTERSTATE|I[- ]?\d)", re.I)
-_HIGHWAY = re.compile(r"(HIGHWAY|HWY|^US[- ]?\d|^ND[- ]?\d|^STATE)", re.I)
+# 0.3.0: the road and rail texts are read by the same rules as the Runner
+# (core/nd_hazard.interstate_from_text / us_state_highway_from_text / passenger_from_value) and the
+# Hazard plugin (linear.road_class / nd_road_class / nd_rail_class). Before 0.3.0 any name with
+# HIGHWAY or HWY in it was a US / State highway here, so 'COUNTY HIGHWAY 12', 'Co Hwy 12' and
+# 'Highway Ave' were Medium where Hazard has them Low; a bare NG9-1-1 'USHY' / 'STHY' shield was
+# a local road; any PASSNGR code (also T, tourist) made a line a passenger line; and an AADT of 0
+# was a count. Parity test: tests/test_core.py (rule_parity_checks).
+_INTERSTATE = re.compile(r"\b(?:i|ih|interstate)\s*-?\s*\d+", re.I)
+_INTERSTATE_CLASS = re.compile(r"interstate\Z", re.I)
+_US_STATE = re.compile(r"\b(?:u\.?\s?s\.?|nd|state|north\s+dakota)\s*(?:hwy|highway|route|rte)?"
+                       r"\s*-?\s*\d+|\b(?:hwy|highway)\s*-?\s*\d+", re.I)
+_LOCAL_PREFIX = re.compile(r"\b(?:county|cnty|co|township|twp)\.?\s*(?:road|rd)?\s*$", re.I)
+US_STATE_CODES = ("u", "s", "ushy", "sthy", "trunk", "trunk_link")
+_SHIELD_TOKEN = re.compile(r"(?<![a-z0-9])(?:ushy|sthy)(?![a-z0-9])", re.I)
+
+
+def interstate_from_text(text):
+    """'Interstate 94', 'I-94', 'I 94', 'I94', 'IH-29', 'BUS Interstate 94', the TIGER route
+    type 'I', or a class text that is only the word Interstate. Not 'Interstate Ave'."""
+    t = str(text or "").strip()
+    return t.upper() == "I" or bool(_INTERSTATE_CLASS.match(t)) or bool(_INTERSTATE.search(t))
+
+
+def us_state_highway_from_text(text):
+    """A US or State highway name (REG_05.2026 5.2.1.2(b)): 'US 2', 'ND 23', 'State Hwy 22',
+    'Highway 23', the NG9-1-1 shields USHY / STHY. Never an interstate, and never a county or
+    township highway ('County Highway 12', 'Co Hwy 12') or a street named Highway Ave."""
+    t = str(text or "").strip()
+    if not t:
+        return False
+    if t.lower() in US_STATE_CODES or _SHIELD_TOKEN.search(t):
+        return True
+    for m in _US_STATE.finditer(t):
+        if not _LOCAL_PREFIX.search(t[:m.start()]):
+            return True
+    return False
+
+
+def passenger_from_value(v, codes=("A", "B", "C")):
+    """FRA / NARN PASSNGR code A, B or C (Amtrak, commuter), or yes / true / 1. 'T' (tourist)
+    and 'X' are not passenger service."""
+    t = str(v or "").strip()
+    if t.upper() in codes:
+        return True
+    return t.lower() in ("y", "yes", "true", "1")
+
+
+def _counted(aadt):
+    """A positive count, or None (missing, NaN, zero or negative is no count)."""
+    try:
+        x = float(aadt)
+    except (TypeError, ValueError):
+        return None
+    return int(x) if x == x and x > 0 else None
+
+
+def road_rule(name, aadt):
+    """(ND class, basis, verify) of an overtopped public road, REG_05.2026 5.2.1.2."""
+    aadt = _counted(aadt)
+    if interstate_from_text(name):
+        return "High", "Interstate", False
+    if aadt is not None and aadt > AADT_HIGH:
+        return "High", "AADT {:,} > 2,000".format(aadt), False
+    if us_state_highway_from_text(name):
+        return "Medium", "US / State highway" + ("" if aadt is not None else
+                                                 "; no AADT - High if > 2,000"), aadt is None
+    if aadt is not None and aadt >= AADT_MEDIUM:
+        return "Medium", "AADT {:,} (500 - 2,000)".format(aadt), False
+    if aadt is not None:
+        return "Low", "AADT {:,} < 500".format(aadt), False
+    # Same rule as Hazard linear.nd_road_class and the Runner: a public road with no count is
+    # Low pending a real count (nd_hazard unknown_aadt = Low).
+    return "Low", "no AADT found - assumed Low for a public road, pending a real count (verify traffic)", True
+
+
+def rail_rule(passenger, trains):
+    """(ND class, basis, verify) of an inundated railroad, REG_05.2026 5.2.1.3."""
+    if passenger_from_value(passenger):
+        return "High", "passenger line", False
+    if trains is not None and trains >= TRAINS_HIGH:
+        return "High", "{} trains/day >= 10".format(trains), False
+    if trains is not None and trains > 0:
+        return "Medium", "{} trains/day".format(trains), False
+    return "Medium", "trains/day unknown - High if >= 10 or passenger (verify)", True
 
 
 def roads(grid, bounds, roads_path, counts_path, crown=None, crown_note="", checked=None):
@@ -666,25 +748,12 @@ def roads(grid, bounds, roads_path, counts_path, crown=None, crown_note="", chec
         for st in wet_stretches(grid, g, crown, crown_note, checked):
             same = [s for s in stations if name and s["road"] == name]
             stn, sd = _near(same, st["x"], st["y"], AADT_SEARCH_FT / grid.unit_ft)
-            aadt = stn["aadt"] if stn else None
-            if _INTERSTATE.search(name):
-                cls, why = "High", "Interstate"
-            elif aadt is not None and aadt > AADT_HIGH:
-                cls, why = "High", "AADT {:,} > 2,000".format(aadt)
-            elif _HIGHWAY.search(name):
-                cls, why = "Medium", "US / State highway" + ("" if aadt is not None else "; no AADT - High if > 2,000")
-            elif aadt is not None and aadt >= AADT_MEDIUM:
-                cls, why = "Medium", "AADT {:,} (500 - 2,000)".format(aadt)
-            elif aadt is not None:
-                cls, why = "Low", "AADT {:,} < 500".format(aadt)
-            else:
-                # Same rule as Hazard linear.nd_road_class and the Runner: a public road
-                # with no count is Low pending a real count (nd_hazard unknown_aadt = Low).
-                cls, why = "Low", "no AADT found - assumed Low for a public road, pending a real count (verify traffic)"
+            aadt = _counted(stn["aadt"]) if stn else None
+            cls, why, verify = road_rule(name, aadt)
             st.update({"road": name or "(unnamed)", "road_class": rc, "aadt": aadt,
                        "aadt_year": stn["year"] if stn else None, "station": stn["id"] if stn else None,
                        "station_ft": round(sd * grid.unit_ft) if stn else None,
-                       "nd_class": cls, "basis": why, "verify": aadt is None})
+                       "nd_class": cls, "basis": why, "verify": verify})
             out.append(st)
     return out
 
@@ -709,17 +778,9 @@ def railroads(grid, bounds, rail_path, crossings_path, crown=None, crown_note=""
             near = [c for c in xings if c["rr"] == owner and c["trains"] > 0 and
                     math.hypot(c["x"] - st["x"], c["y"] - st["y"]) * grid.unit_ft <= RAIL_SEARCH_FT]
             trains = max((c["trains"] for c in near), default=None)
-            passenger = bool(_txt(a["PASSNGR"]))
-            if passenger:
-                cls, why = "High", "passenger line"
-            elif trains is not None and trains >= TRAINS_HIGH:
-                cls, why = "High", "{} trains/day >= 10".format(trains)
-            elif trains is not None:
-                cls, why = "Medium", "{} trains/day".format(trains)
-            else:
-                cls, why = "Medium", "trains/day unknown - High if >= 10 or passenger (verify)"
+            cls, why, verify = rail_rule(_txt(a["PASSNGR"]), trains)
             st.update({"railroad": owner, "subdivision": _txt(a["SUBDIV"]), "trains_day": trains,
-                       "nd_class": cls, "basis": why, "verify": trains is None})
+                       "nd_class": cls, "basis": why, "verify": verify})
             out.append(st)
     return out
 
