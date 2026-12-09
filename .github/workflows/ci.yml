@@ -32,6 +32,19 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+      - name: No compiled Python bytecode committed (*.pyc, *.pyo, __pycache__)
+        # .gitignore lists __pycache__/ and *.pyc, but git keeps tracking a file that was committed
+        # before (or with git add -f).
+        # tools/validation/benchmarks/__pycache__/benchmark_gate.cpython-312.pyc came back in feature commits several times (#676 on 12-08) and raised
+        # Scorecard's high "Binary-Artifacts" alert. This fails the fast lane if any is tracked.
+        run: |
+          bad=$(git ls-files -z | tr '\0' '\n' | awk '/(^|\/)__pycache__\// || /\.py[co]$/')
+          if [ -n "$bad" ]; then
+            echo "::error::Compiled Python bytecode is tracked in git. Remove it with: git rm --cached <file>"
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+          echo "No tracked .pyc/.pyo or __pycache__ files."
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
