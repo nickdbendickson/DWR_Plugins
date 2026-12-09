@@ -165,6 +165,19 @@ BARREL_GIS_ENV = "NDBREACH_HECRAS_BARREL_GIS"
 BARREL_REACH_CELLS = 1.0
 DEPTH_BLOCKED_ENV = "NDBREACH_HECRAS_CULVERT_DEPTH_BLOCKED"
 BLOCKED_MAX_FRAC = 0.9
+# 3.155.0: each barrel GIS end in a full-size cell (HEC-RAS 2D guidance: connect culvert ends to
+# full cells with normal volumes, not small edge cells; Absaraka hec_3137_g14's step cycling sat in
+# the 50 ft band cells beside culvert connections). A cell is full at BARREL_FULL_FRAC of the
+# nominal cell area; an end in a smaller cell moves outward along its barrel to the lowest ground
+# within one cell past the first full cell, no farther than BARREL_ANCHOR_MAX_CELLS cells.
+BARREL_ANCHOR_ENV = "NDBREACH_HECRAS_BARREL_ANCHOR"
+BARREL_FULL_FRAC = 0.5
+BARREL_ANCHOR_MAX_CELLS = 3.0
+
+
+def barrel_anchor(environ=None):
+    """3.155.0: True (default) = barrel GIS ends sit in full-size cells."""
+    return _env_flag(BARREL_ANCHOR_ENV, True, environ)
 
 
 def barrel_gis(environ=None):
@@ -1356,6 +1369,74 @@ def _barrel_lines(A, B, stations, length, ground, step, cell):
             ends.append(tuple(round(float(v), 3) for v in pts[k]))
         out.append((ends[0], ends[1]))
     return out
+
+
+def anchor_barrel_ends(points, perimeter, conns, ground, cell, step, frac=BARREL_FULL_FRAC,
+                       max_cells=BARREL_ANCHOR_MAX_CELLS):
+    """3.155.0: move each barrel GIS end that lies in a cell smaller than `frac` x cell^2 (the
+    final computation points' Voronoi cells clipped to the perimeter) outward along its barrel
+    into a full-size cell: the lowest ground from the first full cell to one cell beyond it,
+    within `max_cells` cells of the old end and inside the perimeter. Changes the culverts'
+    'gis' in place. Returns {'ends', 'small', 'moved', 'left': [names], 'moves': [{name,
+    barrel, end, from, to, from_frac, to_frac}]}."""
+    from scipy.spatial import cKDTree
+    from . import boannmesh
+    pts = np.asarray(points, float).reshape(-1, 2)
+    per = np.asarray(perimeter, float)
+    area = boannmesh.cells(pts, per)["area"]
+    full_a = float(frac) * float(cell) ** 2
+    tree = cKDTree(pts)
+    stp = max(float(step), 0.05 * float(cell))
+    ss = np.arange(0.0, float(max_cells) * float(cell) + 0.5 * stp, stp)
+    rep = {"ends": 0, "small": 0, "moved": 0, "left": [], "moves": []}
+    for c in conns:
+        cv = c.get("culvert") or {}
+        if not cv.get("gis"):
+            continue
+        new = []
+        for b, (u, d) in enumerate(cv["gis"], 1):
+            ends = [np.asarray(u, float), np.asarray(d, float)]
+            out = []
+            for k, e in enumerate(ends):
+                rep["ends"] += 1
+                o = ends[1 - k]
+                L = float(np.hypot(*(e - o)))
+                i0 = int(tree.query(e)[1])
+                if area[i0] >= full_a or L <= 0:
+                    out.append(tuple(e))
+                    continue
+                rep["small"] += 1
+                dirn = (e - o) / L
+                ray = e[None, :] + ss[:, None] * dirn[None, :]
+                idx = tree.query(ray)[1]
+                ok = (area[idx] >= full_a) & hbl_inside(ray, per)
+                if not ok.any():
+                    rep["left"].append("{} barrel {}".format(c.get("name"), b))
+                    out.append(tuple(e))
+                    continue
+                s0 = ss[int(np.argmax(ok))]
+                win = ok & (ss >= s0) & (ss <= s0 + float(cell))
+                z = np.asarray(ground(ray[win]), float)
+                j = int(np.nanargmin(z)) if np.isfinite(z).any() else 0
+                p = ray[win][j]
+                new_i = int(tree.query(p)[1])
+                out.append(tuple(round(float(v), 3) for v in p))
+                rep["moved"] += 1
+                rep["moves"].append({"name": c.get("name"), "barrel": b,
+                                     "end": "headwater" if k == 0 else "tailwater",
+                                     "from": [round(float(v), 1) for v in e],
+                                     "to": [round(float(v), 1) for v in p],
+                                     "from_frac": round(float(area[i0]) / float(cell) ** 2, 3),
+                                     "to_frac": round(float(area[new_i]) / float(cell) ** 2, 3)})
+            new.append((out[0], out[1]))
+        cv["gis"] = new
+    return rep
+
+
+def hbl_inside(xy, per):
+    from . import hecras_breaklines as hbl
+    xy = np.asarray(xy, float).reshape(-1, 2)
+    return hbl.inside(xy[:, 0], xy[:, 1], per)
 
 
 def structure_connection(s, line, ground, perimeter, cell, step, units, name, avoid=(),
@@ -5058,6 +5139,29 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             else:
                 raise HecRasModelError(hstr.PROBLEMS_HEAD + "; ".join(a_fail) + " (build with "
                                        "structure_align_check='warn' to write it anyway)")
+    # 3.155.0: barrel GIS ends in full-size cells, on the final points (before the cell check,
+    # which seats the inverts on the cells the ends now connect to)
+    sinfo["barrel_anchor"] = None
+    if (sinfo["exported"] and barrel_gis() and barrel_anchor()
+            and any((c.get("culvert") or {}).get("gis") for c in sinfo["exported"])):
+        try:
+            from . import hecras_breaklines as hbl_
+            _tr = hstr.read_raster(terrain_tif)
+            ba = anchor_barrel_ends(pts, perim, sinfo["exported"],
+                                    lambda xy: hbl_.bilinear(_tr, xy), cell, tcell)
+        except ImportError:                             # pragma: no cover - no scipy / osgeo
+            ba = None
+        sinfo["barrel_anchor"] = ba
+        if ba and ba["small"]:
+            notes.append("Barrel ends: {} of {} barrel GIS end(s) were in cells under {:.0%} of a "
+                         "full cell; {} moved outward along the barrel to the lowest ground in a "
+                         "full-size cell (HEC-RAS 2D guidance: connect culverts to full cells){}. "
+                         "{}=0 turns this off.".format(
+                             ba["small"], ba["ends"], BARREL_FULL_FRAC, ba["moved"],
+                             "; left in place (no full cell within {:g} cells): {}".format(
+                                 BARREL_ANCHOR_MAX_CELLS, ", ".join(ba["left"]))
+                             if ba["left"] else "", BARREL_ANCHOR_ENV))
+            log(notes[-1])
     if sinfo["exported"] and o.get("structure_cell_fit", True):
         traster = hstr.read_raster(terrain_tif)
         sck = hstr.cells_check(pts, perim, sinfo["exported"], traster)
@@ -5101,7 +5205,10 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     # breaklines move points after the Voronoi pre-check above), a hard gate, plus the
     # quality figures and GIS/mesh_cells.geojson; and the README's pre-check rows read it
     # (hec_3137_g14's README said "not run (no scipy)" because mesh_check was rebuilt above)
-    bmesh = _boannmesh_final(pts, perim, nominal_cell, ptol, srs, units, out, notes, log)
+    bmesh = _boannmesh_final(pts, perim, nominal_cell, ptol, srs, units, out, notes, log,
+                             ends=[(c.get("name"), e) for c in (sinfo.get("exported") or [])
+                                   for ud in ((c.get("culvert") or {}).get("gis") or [])
+                                   for e in ud], base_cell=cell)
     if bmesh is not None:
         mc = dict(mc or {}, voronoi_precheck=bmesh["check"],
                   nudged=(vfix or {}).get("nudged", 0), removed=(vfix or {}).get("removed", 0),
@@ -5614,14 +5721,15 @@ def weir_cells_precheck(pts, perim, conn_line, weir, top_u, terrain_tif, srs, ce
     return r
 
 
-def _boannmesh_final(pts, perim, cell, ptol, srs, units, out, notes, log):
+def _boannmesh_final(pts, perim, cell, ptol, srs, units, out, notes, log, ends=None,
+                     base_cell=None):
     """3.150.0: core/boannmesh.gate on the final computation points (the hard gate HEC-RAS
     would otherwise stop on) + its quality figures; the flagged cells (or all, or none:
     NDBREACH_HECRAS_MESH_CELLS) in GIS/mesh_cells.geojson. None without scipy / osgeo."""
     from . import boannmesh as bmesh
     try:
         g = bmesh.gate(pts, perim, cell, clip=perimeter_clip(perim), perimeter_tol=ptol,
-                       sharp_fail=True)
+                       sharp_fail=True, culvert_ends=ends, base_cell=base_cell)
     except ImportError:                                 # pragma: no cover - no scipy / osgeo
         notes.append("boannmesh: final mesh check not run (no scipy or GDAL in this Python).")
         log(notes[-1])
@@ -5632,6 +5740,7 @@ def _boannmesh_final(pts, perim, cell, ptol, srs, units, out, notes, log):
             "Build with structure_breaklines=False, breaklines=False or mesh_seeds='grid', or "
             "a larger cell size.".format("; ".join(g["why"])))
     res = {"ok": True, "check": g["check"], "quality": g["quality"], "warn": g["warn"],
+           "culvert_ends": g.get("culvert_ends"),
            "cells_file": None}
     if g["warn"]:
         notes.append("WARNING: boannmesh: {} (HEC-RAS usually meshes these; check them in "
@@ -5665,7 +5774,10 @@ def _boannmesh_row(mc, L):
     q = b["quality"]
     return ("{c:,} cells; smallest {s} of a full cell ({sc} under 5 % of their neighbours); "
             "largest size jump across a face {r}x ({rj} over 4x); {pp} points within 2 % of a cell of the "
-            "perimeter; {fl:,} cells flagged{f}").format(
+            "perimeter; {ce}{fl:,} cells flagged{f}").format(
+        ce="{} of {} culvert ends in cells under half a full cell; ".format(
+            b["culvert_ends"]["small"], b["culvert_ends"]["ends"])
+        if (b.get("culvert_ends") or {}).get("ends") else "",
         c=q["cells"], s=q["smallest_cell_fraction"], sc=q["small_cells"],
         r=q["max_neighbour_ratio"], rj=q["size_jumps"], pp=q["points_on_perimeter"],
         fl=q["flagged_cells"],
