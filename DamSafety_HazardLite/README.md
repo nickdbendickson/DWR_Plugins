@@ -28,11 +28,18 @@ about 80,600 lines in DamSafety_Hazard. Only GDAL / OGR and numpy, so `core.run(
   judgment zone is **ND MEDIUM by rule** (0.1.2, PierreD 2026-11-03, as DamSafety Hazard does); only
   structures above the high line drive High. The old "count the judgment zone as High" setting is
   kept as an option, off by default. An overtopped Interstate or road with AADT > 2,000
-  [5.2.1.2]. An inundated passenger line, or a freight line with 10 or more trains/day [5.2.1.3].
+  [5.2.1.2]. An inundated passenger line (NARN PASSNGR A, B or C; T, tourist, is not), or a
+  freight line with 10 or more trains/day [5.2.1.3].
 - **Medium**: a habitable structure in the judgment zone, by rule [5.2.1.1]; a habitable structure inundated to any degree (>= 0.1 ft) [5.2.2]; an overtopped US or State
-  highway, a road with AADT 500 to 2,000, or a public road with no NDDOT count (assumed Medium;
-  verify traffic) [5.2.1.2]; any other inundated railroad [5.2.1.3].
-- **Low**: none of these.
+  highway, or a road with AADT 500 to 2,000 [5.2.1.2]; any other inundated railroad [5.2.1.3].
+- **Low**: none of these. An overtopped public road with no NDDOT count is Low pending a real
+  count and is flagged to verify (0.2.5, as the Runner and Hazard); an AADT of 0 is no count.
+
+Road names are read by the same rules as the Runner and DamSafety Hazard (0.3.0): 'US 2', 'ND 23',
+'State Hwy 22', 'Highway 23' and the NG9-1-1 shields USHY / STHY are US / State highways;
+'County Highway 12', 'Co Hwy 12', 'Township Highway 3' and a street such as 'Highway Ave' are
+local roads; 'I-94', 'Interstate 29', 'BUS Interstate 94' are interstates, 'Interstate Ave' is not.
+The test (`tests/test_core.py`) checks these texts against the Runner's own functions.
 
 A structure's zone comes from its peak depth with the peak velocity over its wet cells (depth >= 0.1 ft),
 even when they come from different cells (TM 11 practice, PierreD 2026-11-01). It is never less severe than

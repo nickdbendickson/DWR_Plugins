@@ -38,7 +38,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "14.1.0"   # 14.1.0: face structures (weirs, roads, gates; pumps on the culvert link; structure.py); 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
+VERSION = "14.2.0"   # 14.2.0: face structures (weirs, roads, gates; pumps on the culvert link; structure.py); 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -207,10 +207,12 @@ class Deck:
                 raise EngineError("cannot read the bridge file: {}".format(e))
         # breaklines (breakline.py): crest elevations on the faces a line runs along
         self.crest = {}
+        self.breakline_warnings = []        # breakline.load's warnings, for the run's stats
         lf = path("breaklinefile")
         if lf:
             try:
-                self.crest = bl.load(lf, self.grid, self.z, par, self.wd)
+                self.crest = bl.load(lf, self.grid, self.z, par, self.wd,
+                                     notes=self.breakline_warnings)
             except bl.BreaklineError as e:
                 raise EngineError(str(e))
             except OSError as e:
@@ -843,10 +845,13 @@ def _run(d, bk, progress, cancel, say):
         peaks = [max([abs(r[1][k]) for r in struct_rows] or [0.0])
                  for k in range(len(d.structures.rows))]
         stats["structures"] = stc.summary(d.structures, peaks, say)
-    if d.crest:
+    bw = list(getattr(d, "breakline_warnings", None) or [])
+    if d.crest or bw:
         stats["breaklines"] = bl.summary(d.crest, d.z, d.nx, d.dx)
         say("Breaklines: {faces} faces ({length_m} m), crest {rise_m_mean} m above the cells on "
             "average, {rise_m_max} m at most.".format(**stats["breaklines"]))
+        if bw:
+            stats["breaklines"]["warnings"] = bw          # outputs.manifest_warnings: run.json
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     if trk is not None:
         stats.update(trk.finish(root))

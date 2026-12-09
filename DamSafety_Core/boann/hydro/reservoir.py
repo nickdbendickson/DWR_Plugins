@@ -628,6 +628,16 @@ def _dem_header(path):
     return head
 
 
+def write_table(path, table):
+    """The routed table as CSV (results/<resroot>.reservoir.csv), its folder made if need be."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        keys = list(table)
+        f.write(",".join(keys) + "\n")
+        for r in zip(*(table[k] for k in keys)):
+            f.write(",".join("" if not np.isfinite(x) else "{:.6g}".format(x) for x in r) + "\n")
+
+
 TW_NAME = "reservoir_tw"
 
 
@@ -657,10 +667,16 @@ def relax(old, new, w=0.5):
     return new[0], mix
 
 
-def prepare(par_path, sim_time=None, log=None, tw_series=None):
+def prepare(par_path, sim_time=None, log=None, tw_series=None, table_now=True):
     """When the .par has reservoirfile: route the pool, write <stem>.reservoir.bci / .bdy / .par
     beside it (the deck's own lines, its bcifile / bdyfile swapped) and the routed table, and
-    return (path of the deck to run, summary dict). Without it: (par_path, None)."""
+    return (path of the deck to run, summary dict). Without it: (par_path, None).
+    tw_series (t_s, level), read at the tailwater point by a pass of `boann run`, drowns the
+    breach of a pool with tailwater "grid" (Boann 13.5.0). With table_now False the table is not written but kept in the summary as reservoir_table,
+    for write_table once the run has finished: `boann run` does so (Boann 14.1.0), so a case
+    the engine stops (the breakline unit checks run there) leaves an earlier run's table as it
+    was. The derived deck is written beside the deck either way (for a TOML case, in its results
+    folder)."""
     from .deckio import read_par
     from . import bc9
     par = read_par(par_path)
@@ -770,13 +786,7 @@ def prepare(par_path, sim_time=None, log=None, tw_series=None):
     dirroot = str(par.get("dirroot") or "results")
     resroot = par.get("resroot") or "run"
     rdir = dirroot if os.path.isabs(dirroot) else os.path.join(base, dirroot)
-    os.makedirs(rdir, exist_ok=True)
     csv_out = os.path.join(rdir, resroot + ".reservoir.csv")
-    with open(csv_out, "w", encoding="utf-8") as f:
-        keys = list(table)
-        f.write(",".join(keys) + "\n")
-        for r in zip(*(table[k] for k in keys)):
-            f.write(",".join("" if not np.isfinite(x) else "{:.6g}".format(x) for x in r) + "\n")
     k = int(np.argmax(qtot))
     br = res.breach
     vol_out = float(np.sum(0.5 * (qtot[1:] + qtot[:-1]) * np.diff(table["t_s"])))
@@ -794,6 +804,10 @@ def prepare(par_path, sim_time=None, log=None, tw_series=None):
                "reservoir_passes_max": res.passes, "reservoir_tol": res.tol,
                "reservoir_notes": list(br.source), "reservoir_csv": csv_out,
                "reservoir_deck": par_out}
+    if table_now:
+        write_table(csv_out, table)
+    else:
+        summary["reservoir_table"] = table
     if log:
         log("reservoir: {} breach, peak {:.1f} m3/s at {:.2f} h, {:.0f} m3 out over {} cells{}"
             .format(br.mode, summary["reservoir_peak_m3s"], summary["reservoir_peak_h"],

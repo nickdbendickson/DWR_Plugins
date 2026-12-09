@@ -144,9 +144,11 @@ class Deck:
                 raise EngineError("cannot read the bridge file: {}".format(e))
         # breaklines (breakline.py): FV1 runs them; the other FV-family engines refuse them
         self.crest = {}
+        self.breakline_warnings = []        # breakline.load's warnings, for the run's stats
         if has("breaklinefile"):
             try:
-                self.crest = brk.load(path("breaklinefile"), grid, self.z, par, wd)
+                self.crest = brk.load(path("breaklinefile"), grid, self.z, par, wd,
+                                      notes=self.breakline_warnings)
             except brk.BreaklineError as e:
                 raise EngineError(str(e))
             except OSError as e:

@@ -5,7 +5,7 @@ qgisMaximumVersion=4.99
 supportsQt6=True
 description=Keeps an offline copy of North Dakota structure and building-footprint data on this computer and downloads new versions when the sources change.
 about=Downloads and maintains local North Dakota copies of the National Structure Inventory (NSI API; NSI 2026 and NSI 2022 merged into one layer by default), Microsoft building footprints, OpenStreetMap (Geofabrik), optionally FEMA/ORNL USA Structures, and optionally the USACE-NSI/nsi-generator source code. Each dataset is checked cheaply (checksum, ETag or latest commit) and only re-downloaded when it changed. Updates are staged and verified before replacing the local copy, so the data stays usable offline and an interrupted update never leaves partial files. Layers already in the project are reloaded after an update.
-version=1.11.4
+version=1.11.5
 plugin_dependencies=DamSafety Core
 author=PierreD
 repository=https://github.com/nickdbendickson/DWR_Plugins
@@ -14,9 +14,10 @@ homepage=https://github.com/nickdbendickson/DWR_Plugins
 category=Plugins
 tags=north dakota,nsi,structures,building footprints,offline,update
 icon=damit.svg
-experimental=True
+experimental=False
 deprecated=False
-changelog=1.11.4 - (2026-12-02) If DamSafety Core is not installed, the plugin says to install it and restart QGIS. No data result changes.
+changelog=1.11.5 - (2026-12-08) Marked stable (experimental=False): the offline pack it builds is on every install path, so QGIS lists it in the Plugin Manager browse list without ticking Show also experimental plugins. No tool, default or number changes.
+    1.11.4 - (2026-12-02) If DamSafety Core is not installed, the plugin says to install it and restart QGIS. No data result changes.
     1.11.3 - (2026-12-02) Marked experimental so QGIS hides it from the Plugin Manager browse list unless Show also experimental plugins is ticked. The suite installer still installs and enables it. No tool, default or number changes.
     1.11.2 (2026-11-16; Check for updates now looks after the pack the plugins read: the pack source used only the folder chosen in the Build offline pack window, so a pack built from Terminal (python -m DamSafety_Data.pack_build, the installer's build-offline-pack.sh) was never updated, and the window refuses to build over the pack in use. When the window's folder holds no pack built here, the folder of the pack the plugins read is used, if Build offline pack made it. The refusal now says to use Check for updates now. tests: test_the_pack_in_use_is_looked_after_without_the_window_folder, test_refusal_points_at_check_for_updates)
     1.11.1 (2026-11-13; security audit pass 3: an answer read into memory by the stand-alone updater (get_bytes / get_json through urllib) is limited to 512 MB, as a download to a file already was to 2 GB. The NSI checks and the zip limits of this audit pass are in DamSafety Core 1.5.0 (shared updater code): bad or out-of-state NSI records are left out, a wrong or much smaller answer is refused and the inventory in use kept, and a downloaded zip is checked for size before it is unpacked. tests/test_security_pass3.py.)

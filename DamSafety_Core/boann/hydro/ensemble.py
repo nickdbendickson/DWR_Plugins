@@ -214,7 +214,7 @@ def write_member(case, member, folder):
             if k in over:
                 v = over[k]
                 seen.add(k)
-            elif k in FILE_KEYS and v and not (k == "crs" and re.match(r"^(EPSG:)?\d+$", v, re.I)):
+            elif k in FILE_KEYS and v and not (k == "crs" and outputs.is_crs_code(v)):
                 v = _abs(base, v)
             lines.append([p[0], v])
     for k, v in over.items():

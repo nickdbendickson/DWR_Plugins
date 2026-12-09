@@ -173,8 +173,64 @@ def peak_pair_checks():
                                                     np.array([np.nan, 3.0]))[2] == 3.0)
 
 
+# 0.3.0: the road / rail texts and rules match the Runner (core/nd_hazard) and Hazard
+# (linear.nd_road_class / nd_rail_class). The name lists are the Runner's
+# tests/test_highway_floor.py lists (Hazard reads the same texts).
+US_STATE = ("US 2", "U.S. Highway 85", "US-85", "US HWY 52", "us52", "ND 23", "ND-1804",
+            "ND HWY 22", "State Hwy 22", "State Route 5", "North Dakota Highway 200",
+            "HIGHWAY 23", "Hwy 2", "U", "S", "trunk", "USHY", "STHY", "S WASHINGTON ST USHY",
+            "OLD HIGHWAY 10")
+NOT_US_STATE = ("COUNTY HIGHWAY 12", "Co Hwy 12", "CO. HWY 5", "Township Highway 3",
+                "39TH ST NW", "2ND AVE 5", "151ST AVE SE", "County Road 8", "I-94",
+                "Interstate 29", "", None, "BUS 2", "Highway Ave", "Industrial Rd",
+                "residential", "secondary", "M", "C", "I", "Primary", "primary", "CORD",
+                "BUSHY RD")
+INTERSTATE = ("I-94", "Interstate 94", "I", "I 94", "I94", "IH-29", "BUS Interstate 94", "Interstate")
+NOT_INTERSTATE = ("Interstate Ave", "Interstate Blvd", "N Interstate Avenue", "INDUSTRIAL RD", "HIGHWAY 2")
+
+
+def rule_parity_checks():
+    bad = [t for t in US_STATE if not core.us_state_highway_from_text(t)]
+    check("US / State highway names read as US / State (Runner list)", not bad, bad)
+    bad = [t for t in NOT_US_STATE if core.us_state_highway_from_text(t)]
+    check("county / township highways and streets are not US / State (Runner list)", not bad, bad)
+    bad = [t for t in INTERSTATE if not core.interstate_from_text(t)]
+    check("interstate names read as interstate", not bad, bad)
+    bad = [t for t in NOT_INTERSTATE if core.interstate_from_text(t)]
+    check("streets named Interstate are not interstates", not bad, bad)
+    # REG_05.2026 5.2.1.2, the Hazard nd_road_class table (name, aadt) -> class
+    cases = [("INTERSTATE 94", None, "High"), ("I-29", 50, "High"), ("COUNTY ROAD 5", 2001, "High"),
+             ("COUNTY ROAD 5", 2000, "Medium"), ("COUNTY ROAD 5", 500, "Medium"),
+             ("COUNTY ROAD 5", 499, "Low"), ("COUNTY ROAD 5", None, "Low"), ("COUNTY ROAD 5", 0, "Low"),
+             ("HIGHWAY 2", 10, "Medium"), ("HIGHWAY 2", None, "Medium"), ("HIGHWAY 2", 2500, "High"),
+             ("COUNTY HIGHWAY 12", None, "Low"), ("COUNTY HIGHWAY 12", 800, "Medium"),
+             ("HIGHWAY AVE", 100, "Low"), ("S WASHINGTON ST USHY", None, "Medium")]
+    bad = [(n, a, core.road_rule(n, a)[0], c) for n, a, c in cases if core.road_rule(n, a)[0] != c]
+    check("road rule = REG_05.2026 5.2.1.2 table (Hazard nd_road_class)", not bad, bad)
+    cls, _why, verify = core.road_rule("COUNTY ROAD 5", 0)
+    check("an AADT of 0 is no count (flagged to verify), as Hazard", cls == "Low" and verify)
+    rail = [("A", None, "High"), ("B", 0, "High"), ("T", 3, "Medium"), ("X", None, "Medium"),
+            ("", 10, "High"), ("", 9, "Medium"), ("", None, "Medium"), ("", 0, "Medium")]
+    bad = [(p, t, core.rail_rule(p, t)[0], c) for p, t, c in rail if core.rail_rule(p, t)[0] != c]
+    check("rail rule = REG_05.2026 5.2.1.3 (Hazard nd_rail_class)", not bad, bad)
+    # the same functions as the Runner's, where the Runner is in this checkout
+    try:
+        from nd_breach_runner.core import nd_hazard as nh
+    except Exception as e:                         # pragma: no cover - plugin zip without the Runner
+        print("skip Runner parity ({})".format(e))
+        return
+    texts = US_STATE + NOT_US_STATE + INTERSTATE + NOT_INTERSTATE
+    bad = [t for t in texts if core.us_state_highway_from_text(t) != nh.us_state_highway_from_text(t)
+           or core.interstate_from_text(t) != nh.interstate_from_text(t)]
+    check("road texts read exactly as the Runner's nd_hazard", not bad, bad)
+    bad = [v for v in ("A", "B", "C", "T", "X", "", "yes", "no", None)
+           if core.passenger_from_value(v) != nh.passenger_from_value(v)]
+    check("passenger codes read exactly as the Runner's nd_hazard", not bad, bad)
+
+
 def main():
     peak_pair_checks()
+    rule_parity_checks()
     # the chart table must stay the suite's signed-off table
     sys.path.insert(0, os.path.join(ROOT, "DamSafety_Core", "damsuite"))    # Core 1.0.0
     import tm11_curves
