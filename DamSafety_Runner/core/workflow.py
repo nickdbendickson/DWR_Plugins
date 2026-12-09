@@ -6801,8 +6801,10 @@ def render_report(r):
         lines += ["## Breaklines (Boann)", "",
                   "{} line(s), {} crest points: each line's crest is the highest ground across a "
                   "{:g} m transect on {}; Boann holds the water at that crest on the cell edges "
-                  "the line runs along.".format(bk.get("lines"), bk.get("points"),
-                                                bk.get("width_m", 8.0), bk.get("crest_raster")),
+                  "the line runs along where it stands above both cells (the run log gives each "
+                  "pass's lines; Boann's breakline warnings are under Things to check).".format(
+                      bk.get("lines"), bk.get("points"), bk.get("width_m", 8.0),
+                      bk.get("crest_raster")),
                   ""]
     if r.get("culvert_matches"):
         lines += ["## Culvert matches", "",

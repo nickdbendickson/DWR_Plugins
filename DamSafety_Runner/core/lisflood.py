@@ -1357,12 +1357,19 @@ def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflo
                                  dem_real.x0, dem_real.yll)
         lines.append("culvertfile {}.culvert".format(name))
     bls = getattr(st, "breaklines", None)
+    st.breakline_origin = (dem_real.x0, dem_real.yll)
+    st.breaklines_written = None
     if bls:                                            # 3.153.0: Boann breaklines
         from . import boann_breaklines as blmod
         if blmod.takes(getattr(st, "exe", None)):
-            blmod.write(os.path.join(workdir, name + ".breakline"), bls, dem_real.x0,
-                        dem_real.yll)
-            lines.append("breaklinefile {}.breakline".format(name))
+            # 3.154.0: only the lines that meet this pass's grid (Boann 13.10.0 stops on a file
+            # whose lines all miss the grid while one lies far off it, as another CRS)
+            on = blmod.on_grid(bls, dem_real.bounds, margin=dem_real.dx)
+            st.breaklines_written = (len(on), len(bls))
+            if on:
+                blmod.write(os.path.join(workdir, name + ".breakline"), on, dem_real.x0,
+                            dem_real.yll)
+                lines.append("breaklinefile {}.breakline".format(name))
     storm = getattr(st, "storm", None)
     if storm:                                          # 3.147.0: rain on the grid + losses
         from .storm_grid import write as write_storm
@@ -1607,16 +1614,43 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
         if progress:
             progress(min(100.0, 100.0 * t / sim), "{} t = {:.2f} h".format(tag, t / 3600.0))
     backend = os.environ.get("DAMSAFETY_MF_BACKEND") or "auto"
+    st.boann_notes = []
+    wr = getattr(st, "breaklines_written", None)
+    if wr and wr[0] < wr[1]:                          # 3.154.0
+        say("Breaklines: {} of the {} line(s) meet this pass's grid; the others are left out of "
+            "its deck.".format(wr[0], wr[1]))
     try:
-        runner(par, progress=prog, cancel=cancel, log=say, backend=backend)
+        stats = runner(par, progress=prog, cancel=cancel, log=say, backend=backend)
+        # 3.154.0: Boann's breakline warnings (Boann 13.10.0) go only into the stats it returns;
+        # read_results adds them to the run's notes, which the run's warnings take
+        bk = (stats.get("breaklines") if isinstance(stats, dict) else None) or {}
+        st.boann_notes = ["Boann breaklines: " + w for w in bk.get("warnings") or []]
+        for n in st.boann_notes:
+            say(n)
     except mf.Cancelled:
         raise Cancelled("cancelled")
     except mf.EngineError as e:
-        raise ModelError("{}: {}".format(tag, e))
+        raise ModelError("{}: {}{}".format(tag, e, _breakline_hint(st, e)))
     finally:
         with open(os.path.join(workdir, "lisflood.log"), "w", encoding="utf-8") as f:
             f.write(name + " " + version + "\n" + "\n".join(lines) + "\n")
     return time.time() - t0
+
+
+def _breakline_hint(st, e):
+    """3.154.0: what a Boann breakline stop means on the Runner, where the deck words it names
+    (vertex z, crest_z, breakline_heights) are written again on every pass: the lines come from
+    the breaklines layer, in the grid's local coordinates, and their crest from
+    model.breakline_dem (else the run's DEM) in the unit model.breakline_dem_z gives."""
+    if not getattr(st, "breaklines", None) or "breakline" not in str(e).lower():
+        return ""
+    x0, y0 = getattr(st, "breakline_origin", None) or (0.0, 0.0)
+    return (" On the Runner the breakline file is written from the breaklines layer, in the "
+            "model grid's local coordinates (add {:.0f} to x and {:.0f} to y for the model's "
+            "CRS), with each line's crest from model.breakline_dem, else the run's DEM, read in "
+            "the unit model.breakline_dem_z gives: check those two settings (a raster in feet "
+            "needs breakline_dem_z \"feet\" or \"us_feet\"); the deck words above are written "
+            "again on every pass.".format(x0, y0))
 
 
 def run(workdir, par, st, progress=None, cancel=None, log=None, name="run"):
@@ -1932,6 +1966,7 @@ def read_results(workdir, dem, st, hydrograph, name="run"):
         notes.append("The flood model's mass-balance error is {}% of the injected volume (limit "
                      "1%); try a smaller cell size or initial time step.".format(
                          stats["max_volume_error_pct"]))
+    notes += [n for n in getattr(st, "boann_notes", None) or [] if n not in notes]   # 3.154.0
     return Envelopes(dem.like(hmax, nodata=np.nan, dtype=f32), dem.like(vmax, nodata=np.nan, dtype=f32),
                      dem.like(arr, nodata=np.nan, dtype=f32), dem.like(wse, nodata=np.nan, dtype=f32),
                      stats, notes, read_gauges(workdir, st, name),
