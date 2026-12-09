@@ -261,7 +261,7 @@ class DeltaLog:
         import numpy as np
         a = np.asarray(edit_class, dtype=np.int16)
         ny, nx = a.shape
-        from . import gdalsafe as GS        # raises in both GDAL modes (Boann 13.10.0)
+        from . import gdalsafe as GS        # raises in both GDAL modes (Boann 14.1.0)
         what = "writing {}".format(out_path)
         ds = GS.create(gdal.GetDriverByName("GTiff"), str(out_path), nx, ny, 1, gdal.GDT_Int16)
         b = None

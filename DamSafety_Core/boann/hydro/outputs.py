@@ -161,7 +161,7 @@ def is_crs_code(value):
 
 
 def parse_crs(value, base_dir="."):
-    """Crs from a case's crs value: 'EPSG:26914', '26914', 'ESRI:102003' (Boann 13.10.0), WKT
+    """Crs from a case's crs value: 'EPSG:26914', '26914', 'ESRI:102003' (Boann 14.1.0), WKT
     text or a path to a WKT file."""
     if value is None or value is True:
         return Crs()
@@ -223,7 +223,7 @@ def _geokeys(crs):
     keys = [(1025, 0, 1, 1)]                                   # raster is pixel-is-area
     ascii_params = ""
     # a GeoKey holds an EPSG code below 32767 (a SHORT); an ESRI code (ESRI:102003) or one above
-    # is user-defined, so a case on one no longer fails writing its first GeoTIFF (Boann 13.10.0)
+    # is user-defined, so a case on one no longer fails writing its first GeoTIFF (Boann 14.1.0)
     if crs and crs.in_geokey:
         if crs.geographic:
             keys += [(1024, 0, 1, 2), (2048, 0, 1, crs.epsg)]
@@ -819,7 +819,7 @@ def manifest_warnings(stats, mass_pct, crs, tif=False, geojson=False):
         w.append("no coordinate system: set crs in the case (e.g. crs EPSG:26914) or put a .prj "
                  "beside the DEM; outputs carry map coordinates only")
     elif tif and not crs.in_geokey:
-        # Boann 13.10.0: a GeoKey holds only an EPSG code below 32767; the user-defined key a
+        # Boann 14.1.0: a GeoKey holds only an EPSG code below 32767; the user-defined key a
         # GeoTIFF gets for any other system (an ESRI code, a WKT with no such code) names it, and
         # GDAL 3.8 reads that as a local system with no georeference (#653)
         if crs.wkt:
@@ -835,7 +835,7 @@ def manifest_warnings(stats, mass_pct, crs, tif=False, geojson=False):
                          crs.label(), "; the GeoJSON files name it" if geojson else ""))
     assumed = [k for k in ("z_units", "xy_units") if "assumed" in str(stats.get(k) or "")]
     if assumed:
-        # Boann 13.10.0: deckio.resolve_units' undeclared units, kept in the record (run.json's
+        # Boann 14.1.0: deckio.resolve_units' undeclared units, kept in the record (run.json's
         # units) and named here, not only in a Python warning at the run
         w.append("the deck declares no {0}: Boann read the grid as metres, unverified (it does "
                  "not check a grid's unit from its values, and a grid in feet read as metres "
@@ -843,7 +843,7 @@ def manifest_warnings(stats, mass_pct, crs, tif=False, geojson=False):
                  "metres, set {1} in the deck ([domain] in a TOML case)".format(
                      " or ".join(assumed), " and ".join(k + " metres" for k in assumed)))
     bl = stats.get("breaklines")
-    if isinstance(bl, dict):                  # breakline.load's unit warnings (Boann 13.10.0)
+    if isinstance(bl, dict):                  # breakline.load's unit warnings (Boann 14.1.0)
         w.extend(str(m) for m in bl.get("warnings") or ())
     return w
 

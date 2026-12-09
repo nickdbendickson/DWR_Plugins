@@ -8,12 +8,12 @@ and its GeoTIFFs would say "m". unit_problem() names the trouble for a Crs (outp
 Standard library only. NOT_METRE is the list of projected EPSG codes whose axes are not the
 metre (US survey foot, foot, yards, chains, links, the kilometre), read
 from the EPSG registry (PROJ 9.8.1, EPSG v12.029) - codes are facts, no text of the registry is
-kept - and, since Boann 13.10.0, of the ESRI codes PROJ 9.8.1 has (ArcGIS Pro 3.6) from 37000 up
+kept - and, since Boann 14.1.0, of the ESRI codes PROJ 9.8.1 has (ArcGIS Pro 3.6) from 37000 up
 (State Plane feet, ESRI:102720, among them) and the few below it EPSG has no system for (NAD27
 Michigan, Hawaii, Puerto Rico and St Croix in feet; ESRI_BELOW); GEOGRAPHIC holds the geographic
 codes of both registries (ESRI's from 37000 up, and ESRI:4305).
 A code newer than the lists passes; give such a system as a .prj and its WKT is read.
-COMPOUND (Boann 13.10.0) lists the registry's compound codes whose horizontal part these lists
+COMPOUND (Boann 14.1.0) lists the registry's compound codes whose horizontal part these lists
 stop, with their heights' unit and vertical datum.
 """
 import re
@@ -58,7 +58,7 @@ def _ranges(text):
     return tuple(out)
 
 
-# ESRI's codes (Boann 13.10.0): a bare 102720 (ND North ft, as ArcGIS shows it) passed before, ran
+# ESRI's codes (Boann 14.1.0): a bare 102720 (ND North ft, as ArcGIS shows it) passed before, ran
 # in feet and stopped writing its GeoTIFFs. Below 37000 an ArcGIS WKID is the EPSG code of the same
 # system, so Boann reads a bare code there as EPSG's, except the 34 codes PROJ has only as ESRI's,
 # with no EPSG system of that number (ESRI_BELOW: EPSG:26788 is "crs not found"). ESRI:4812 is
@@ -193,7 +193,7 @@ _NOT_GROUND_CODES = dict(
     + [(c, "Plate Carree") for c in (4087, 4088, 3786, 32662, 32663, 54001, 54002, 53001, 53002)
        + tuple(c for c in range(102421, 102438) if c != 102429)])
 # Compound EPSG codes (a horizontal and a vertical system) whose horizontal part the lists above
-# stop, from the same registry (Boann 13.10.0; none there has its horizontal part in metres and its
+# stop, from the same registry (Boann 14.1.0; none there has its horizontal part in metres and its
 # heights in feet): code:horizontal code:height unit (m metre, f foot, u US survey foot) and
 # vertical datum (N NAVD88, G NGVD29, - another). A compound code in metres passes, as does one
 # newer than the list.
@@ -520,7 +520,7 @@ def unit_problem(crs):
 def height_unit(crs):
     """(name, metres per unit) of the heights as a Crs gives them, from its vertical part, an
     ArcInfo .prj's Zunits or a compound EPSG code of COMPOUND, or None when it gives none Boann
-    reads (no vertical part, Zunits NO, any other EPSG code alone). Boann 13.10.0."""
+    reads (no vertical part, Zunits NO, any other EPSG code alone). Boann 14.1.0."""
     w = crs.wkt if crs else None
     if not w:
         return COMPOUND[crs.epsg][1] if crs and crs.epsg in COMPOUND else None
@@ -625,7 +625,7 @@ def _deck_notes(problem, route, crs, declared):
 def stop_message(problem, source=None, crs=None, key=False, declared=()):
     """The whole message of the stop, for the command line. Each route was followed with GDAL
     3.8 / PROJ 9.4, with and without an NGVD29-to-NAVD88 grid or a geoid model installed.
-    Boann 13.10.0: `crs` is the case's outputs.Crs; `key` says it came from the deck's crs key,
+    Boann 14.1.0: `crs` is the case's outputs.Crs; `key` says it came from the deck's crs key,
     which `boann run` reads before any .prj beside the DEM (so gdalwarp is told the key's system
     and the key is changed after); `declared` holds the axes, "z" and "xy", the deck's z_units /
     xy_units declare in feet, and a note says what the route does to them, so following the
@@ -665,7 +665,7 @@ def stop_message(problem, source=None, crs=None, key=False, declared=()):
     else:
         route = "general"
         bare = bool(key and crs is not None and crs.epsg and not crs.wkt)
-        # GDAL reads a deprecated code as its replacement unless told not to (Boann 13.10.0):
+        # GDAL reads a deprecated code as its replacement unless told not to (Boann 14.1.0):
         # EPSG:6871 (Pseudo-Mercator + EGM2008) as EPSG:6893 (World Mercator), 21 km off at 47.5 N,
         # and EPSG:7408 (Amersfoort degrees + NAP) as EPSG:7415 (RD New metres). A WKT is read as
         # it is written

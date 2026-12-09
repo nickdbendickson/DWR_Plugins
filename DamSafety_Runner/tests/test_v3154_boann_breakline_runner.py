@@ -1,6 +1,6 @@
-"""Runner 3.154.0: breaklines with Boann 13.10.0.
+"""Runner 3.154.0: breaklines with Boann 14.1.0.
 
-Boann 13.10.0 stops a deck none of whose breaklines meets the model grid while one lies far off
+Boann 14.1.0 stops a deck none of whose breaklines meets the model grid while one lies far off
 it (a file in another CRS), warns on a deck whose lines all lie near it, keeps its breakline
 warnings in the stats it returns, and its stops name deck words. On the Runner the first pass's
 grid is small, the breaklines layer keeps lines around the dam, and the deck is written again on
@@ -304,7 +304,7 @@ def _run(t, exe, lines, sub, st=None, nx=NX):
 def runner_boann_breakline_runs_far_lines_warnings_and_stops():
     """On Boann (CPU backend):
     - a pass whose breaklines all lie 80 km off runs, its log says none meets the grid
-      (Boann 13.10.0 stopped it as a file in another CRS), and it has no notes;
+      (Boann 14.1.0 stopped it as a file in another CRS), and it has no notes;
     - a pass whose only line lies 4 m outside the grid writes none and has no notes (with it
       Boann warned that the file changes nothing in this model);
     - a crest 29 m below the ground (ellipsoidal heights) and one 400 m above it give Boann's

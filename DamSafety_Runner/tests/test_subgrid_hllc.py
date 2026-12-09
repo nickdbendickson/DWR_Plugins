@@ -28,20 +28,36 @@ HVEL = hv.HVEL
 # Same Audusse hydrostatic reconstruction, same mf_hllc flux and Einfeldt wave speeds, same Audusse
 # bed source and implicit friction (cf = (1 + sqrt(1 + 4a)) / 2). Boundaries match subfv_hllc_ref: a FREE edge is a
 # transmissive outflow with a Manning normal-depth floor (flat cell -> Rh = h, so it reduces to
-# subfv_hllc_ref's _free_und on flat tables), and a wall is ideal reflective (zero mass flux, pure
+# subfv_hllc_ref's _free_und on flat tables) against a ghost lowered by the surface's fall into
+# the edge cell (Boann 14.0.0, _plain_edge), and a wall is ideal reflective (zero mass flux, pure
 # pressure).
 
 def _vel(hq, hh):
     return np.where(hh > HVEL, hq / np.where(hh > HVEL, hh, 1.0), 0.0)
 
 
-def _plain_free_und(etac, etain, hc, n2, dx):
-    """Manning normal-depth outflow velocity at a flat-cell FREE edge (Rh = h). Mirrors
-    subfv_hllc_ref._free_und at a flat bed, where its Rh = A/W = h, and mf_free_und in
-    kernels_fv.metal."""
-    slope = np.maximum((etain - etac) / dx, 0.0)
+def _plain_free_und(etac, etain, hc, n2, dx, zc, zin):
+    """Manning normal-depth outflow velocity at a flat-cell FREE edge (Rh = h), on the smaller of
+    the surface fall and the bed fall (Boann 14.0.0). Mirrors subfv_hllc_ref._free_und at a flat
+    bed, where its Rh = A/W = h, and mf_free_und in kernels_fv.metal. (On these flat beds the edge
+    ghost of 13.4.0 is the edge cell itself, so the transmissive flux below is its HLLC flux.)"""
+    slope = np.maximum(np.minimum(etain - etac, zin - zc) / dx, 0.0)
     und = np.sqrt(slope) * np.maximum(hc, 0.0) ** (2.0 / 3.0) / np.sqrt(np.maximum(n2, 1e-12))
     return np.where((hc > 0.0) & (slope > hv.SLOPE_EPS), und, 0.0)
+
+
+def _plain_edge(hc, un, ut, etac, etain, sgn):
+    """One line of FREE edge faces on a flat bed (Boann 14.0.0, mirrors subfv_hllc_ref._edge where
+    the sub-grid is flat): the ghost is the edge cell's depth lowered by the surface's fall into
+    the edge cell; the HLLC flux between them, outflow only (else pressure alone)."""
+    hg = np.maximum(hc + np.minimum(etac - etain, 0.0), 0.0)
+    if sgn > 0:
+        Fh, Fn, Ft, _ = _mf_hllc(hc, un, ut, hg, un, ut)
+    else:
+        Fh, Fn, Ft, _ = _mf_hllc(hg, un, ut, hc, un, ut)
+    good = (hc > 0.0) & (Fh * sgn >= 0.0)
+    return (np.where(good, Fh, 0.0), np.where(good, Fn, 0.5 * G * hc * hc),
+            np.where(good, Ft, 0.0))
 
 
 def _mf_hllc(hL, unL, utL, hR, unR, utR):
@@ -133,37 +149,45 @@ class _PlainHLLC:
         if fm & hv.FREE_W:
             uw = u[:, 0]
             if nx > 1:
-                und = _plain_free_und(z[:, 0] + h[:, 0], z[:, 1] + h[:, 1], h[:, 0], n2[:, 0], dx)
+                und = _plain_free_und(z[:, 0] + h[:, 0], z[:, 1] + h[:, 1], h[:, 0], n2[:, 0], dx,
+                                       z[:, 0], z[:, 1])
                 uw = np.where(und > 0.0, np.minimum(uw, -und), uw)   # at least und outward (-x)
-            fxh[:, 0] = h[:, 0] * uw; fxn[:, 0] = h[:, 0] * uw ** 2 + pr[:, 0]
-            fxt[:, 0] = h[:, 0] * uw * v[:, 0]
+            uw = np.minimum(uw, 0.0)
+            ein = z[:, 1] + h[:, 1] if nx > 1 else z[:, 0] + h[:, 0]
+            fxh[:, 0], fxn[:, 0], fxt[:, 0] = _plain_edge(h[:, 0], uw, v[:, 0], z[:, 0] + h[:, 0], ein, -1)
         else:
             fxn[:, 0] = pr[:, 0]
         if fm & hv.FREE_E:
             ue = u[:, -1]
             if nx > 1:
-                und = _plain_free_und(z[:, -1] + h[:, -1], z[:, -2] + h[:, -2], h[:, -1], n2[:, -1], dx)
+                und = _plain_free_und(z[:, -1] + h[:, -1], z[:, -2] + h[:, -2], h[:, -1], n2[:, -1], dx,
+                                       z[:, -1], z[:, -2])
                 ue = np.where(und > 0.0, np.maximum(ue, und), ue)   # at least und outward (+x)
-            fxh[:, nx] = h[:, -1] * ue; fxn[:, nx] = h[:, -1] * ue ** 2 + pr[:, -1]
-            fxt[:, nx] = h[:, -1] * ue * v[:, -1]
+            ue = np.maximum(ue, 0.0)
+            ein = z[:, -2] + h[:, -2] if nx > 1 else z[:, -1] + h[:, -1]
+            fxh[:, nx], fxn[:, nx], fxt[:, nx] = _plain_edge(h[:, -1], ue, v[:, -1], z[:, -1] + h[:, -1], ein, 1)
         else:
             fxn[:, nx] = pr[:, -1]
         if fm & hv.FREE_N:
             vn = v[0, :]
             if ny > 1:
-                und = _plain_free_und(z[0, :] + h[0, :], z[1, :] + h[1, :], h[0, :], n2[0, :], dx)
+                und = _plain_free_und(z[0, :] + h[0, :], z[1, :] + h[1, :], h[0, :], n2[0, :], dx,
+                                       z[0, :], z[1, :])
                 vn = np.where(und > 0.0, np.minimum(vn, -und), vn)   # at least und outward (-y)
-            fyh[0, :] = h[0, :] * vn; fyn[0, :] = h[0, :] * vn ** 2 + pr[0, :]
-            fyt[0, :] = h[0, :] * vn * u[0, :]
+            vn = np.minimum(vn, 0.0)
+            ein = z[1, :] + h[1, :] if ny > 1 else z[0, :] + h[0, :]
+            fyh[0, :], fyn[0, :], fyt[0, :] = _plain_edge(h[0, :], vn, u[0, :], z[0, :] + h[0, :], ein, -1)
         else:
             fyn[0, :] = pr[0, :]
         if fm & hv.FREE_S:
             vs = v[-1, :]
             if ny > 1:
-                und = _plain_free_und(z[-1, :] + h[-1, :], z[-2, :] + h[-2, :], h[-1, :], n2[-1, :], dx)
+                und = _plain_free_und(z[-1, :] + h[-1, :], z[-2, :] + h[-2, :], h[-1, :], n2[-1, :], dx,
+                                       z[-1, :], z[-2, :])
                 vs = np.where(und > 0.0, np.maximum(vs, und), vs)   # at least und outward (+y)
-            fyh[ny, :] = h[-1, :] * vs; fyn[ny, :] = h[-1, :] * vs ** 2 + pr[-1, :]
-            fyt[ny, :] = h[-1, :] * vs * u[-1, :]
+            vs = np.maximum(vs, 0.0)
+            ein = z[-2, :] + h[-2, :] if ny > 1 else z[-1, :] + h[-1, :]
+            fyh[ny, :], fyn[ny, :], fyt[ny, :] = _plain_edge(h[-1, :], vs, u[-1, :], z[-1, :] + h[-1, :], ein, 1)
         else:
             fyn[ny, :] = pr[-1, :]
         # Audusse bed source (reconstructed depths at the cell's own four faces)

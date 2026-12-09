@@ -163,7 +163,7 @@ def _feet(norm):
 def declared_feet(par):
     """The axes, of "z" and "xy", whose declaration in the deck (z_units / xy_units) is feet, as
     resolve_units refuses them; nothing raised or warned. `boann run` adds to a coordinate-system
-    stop what its route does to them (crs_units.stop_message). Boann 13.10.0."""
+    stop what its route does to them (crs_units.stop_message). Boann 14.1.0."""
     return tuple(a for a in ("z", "xy") if _feet(_norm_unit(par.get(a + "_units"))))
 
 

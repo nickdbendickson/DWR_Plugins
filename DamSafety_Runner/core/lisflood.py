@@ -1224,7 +1224,7 @@ def raise_crest(dem, crest_xy, inflow_xy, top_m, length_m=200.0, width_m=12.0,
 def breaklines_on_grid(st, dem_real):
     """3.154.0: the Boann breaklines of st that go into a deck on dem_real's grid: those that
     meet it (boann_breaklines.on_grid, Boann's own test, border included). Boann gives a line
-    that misses the grid no crest face; since Boann 13.10.0 it stops a deck none of whose lines
+    that misses the grid no crest face; since Boann 14.1.0 it stops a deck none of whose lines
     meets the grid while one lies far off it (as a file in another CRS), and warns on one whose
     lines all lie near it. The first pass's grid is small, so lines of the breaklines layer can
     miss it. Records st.breaklines_written = (lines written, lines given), None for an engine
@@ -1639,7 +1639,7 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
             "its deck.".format(wr[0], wr[1]))
     try:
         stats = runner(par, progress=prog, cancel=cancel, log=say, backend=backend)
-        # Boann 13.10.0 puts its breakline warnings only into the stats it returns
+        # Boann 14.1.0 puts its breakline warnings only into the stats it returns
         bk = (stats.get("breaklines") if isinstance(stats, dict) else None) or {}
         ws = [str(w) for w in bk.get("warnings") or []]
         if ws:

@@ -1,4 +1,4 @@
-"""Boann never switches GDAL's Python exceptions on or off for the whole process (Boann 13.10.0).
+"""Boann never switches GDAL's Python exceptions on or off for the whole process (Boann 14.1.0).
 
 `gdal.UseExceptions()` switches GDAL for the whole process; in QGIS that is QGIS and every
 plugin. `boann prep`'s code (grid/crest.py's pixel_size, fine_max and burn_file, and prep.py's

@@ -147,10 +147,9 @@ def steps(work, layers, dem_folder, engine=2, cell_m=20.0, sim_h=1.0, exe=""):
     j = lambda *a: os.path.join(work, *a)                                   # noqa: E731
 
     def out_of(prev, step, key="OUT"):
-        v = (prev.get(step) or {}).get(key)
-        return v
+        return (prev.get(step) or {}).get(key)
 
-    def check_layer(res, key, min_features=1):
+    def check_layer(res, key):
         return "" if res.get(key) not in (None, "") else "no '{}' output".format(key)
 
     return [

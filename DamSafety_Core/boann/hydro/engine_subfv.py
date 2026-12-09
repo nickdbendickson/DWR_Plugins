@@ -29,7 +29,7 @@ from . import fvdeck as mfe
 from . import engine_fv as mff
 
 NAME = "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells, on the GPU via Metal)"
-VERSION = "0.2.0"
+VERSION = "0.3.0"   # 0.3.0 (Boann 14.0.0): FREE edge face against a ghost on the falling ground, floor capped by the bed fall (results move at FREE edges)
 G = bl.G
 NODATA = bl.NODATA
 DRY_M = bl.DRY_M

@@ -16,35 +16,35 @@ or in degrees used to run and give a wrong flood whose GeoTIFFs said metres.
 - boann_run_stops_on_feet_or_degrees: `boann run` stops with a message that names the system and
   the remedy, before any result file is written, for a crs key and for a .prj beside the DEM;
   a metre system and a case with no crs run as before.
-- boann_run_checks_the_coordinate_system_before_the_declaration (13.10.0): the coordinate system
+- boann_run_checks_the_coordinate_system_before_the_declaration (14.1.0): the coordinate system
   is checked before the deck's z_units / xy_units, so a .prj in feet gets its own route.
-- boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet (13.10.0): when the deck
+- boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet (14.1.0): when the deck
   also declares feet, the stop says whether its route converts the heights (a vertical system in
   feet kept on NAVD88 / NGVD29) or they are to be multiplied once (a vertical system in metres,
   none, -novshift, a local or ArcInfo system), and a crs key's system is named for gdalwarp
   (a code with no vertical datum gets a target with none; a key file, saved without a
   byte-order mark) and the key changed after; the xy note follows the system's own unit.
-- boann_crs_compound_epsg_codes (13.10.0): a compound EPSG code is judged by its parts
+- boann_crs_compound_epsg_codes (14.1.0): a compound EPSG code is judged by its parts
   (crs_units.COMPOUND: EPSG:8707, ND North ft + NAVD88 ft, stops on its horizontal part; one in
   metres runs), and the table agrees with GDAL's registry where GDAL has the code (the
   horizontal code, the heights' unit and the NAVD88 / NGVD29 datum).
-- boann_crs_key_codes_reach_gdal_as_the_stop_names_them (13.10.0, GDAL 3.8 or later): a bare
+- boann_crs_key_codes_reach_gdal_as_the_stop_names_them (14.1.0, GDAL 3.8 or later): a bare
   code is named with --config OSR_USE_NON_DEPRECATED NO (GDAL reads EPSG:6871 as World
   Mercator, 21 km off, without it) and a horizontal one with -novshift (EPSG:4957's heights).
-- boann_crs_esri_codes (13.10.0): a bare ESRI code in feet (102720) or degrees stops, named
+- boann_crs_esri_codes (14.1.0): a bare ESRI code in feet (102720) or degrees stops, named
   ESRI:, and one in metres (102003) writes its GeoTIFFs (which GDAL reads as a local system, so
   run.json warns and says how to assign it), and its GeoJSON and NetCDF files name ESRI:102003;
   with GDAL, the ESRI lists agree with it.
-- boann_crs_esri_codes_below_37000_and_the_esri_key (13.10.0): the 34 codes below 37000 PROJ has
+- boann_crs_esri_codes_below_37000_and_the_esri_key (14.1.0): the 34 codes below 37000 PROJ has
   only as ESRI's (26788, NAD27 Michigan North ft, among them) are read as ESRI's and stop when in
   feet or degrees; the key takes ESRI:102003 (and boann ensemble keeps it) and refuses ESRI: on a
   code EPSG has, saying why for ESRI:4812 and from 900000 up.
-- boann_crs_esri_metre_case_runs_and_run_json_warns (13.10.0, CPU build): a case on an ESRI code
+- boann_crs_esri_metre_case_runs_and_run_json_warns (14.1.0, CPU build): a case on an ESRI code
   in metres runs, and run.json warns of its GeoTIFFs (the GeoJSON named only when written).
-- boann_crs_wkt_route_keeps_a_3d_geographic_systems_heights (13.10.0, GDAL): a 3D geographic
+- boann_crs_wkt_route_keeps_a_3d_geographic_systems_heights (14.1.0, GDAL): a 3D geographic
   system given as a key file or .prj gets -novshift for its target with no vertical CRS, which
   keeps its heights.
-- boann_crs_stop_routes_convert_declared_feet_heights_once (13.10.0, GDAL 3.8 or later):
+- boann_crs_stop_routes_convert_declared_feet_heights_once (14.1.0, GDAL 3.8 or later):
   following the stops for a deck in feet on EPSG:4269+5703, EPSG:2265+5703 and
   EPSG:26914+6360, with a crs key naming an ArcInfo .prj in State Plane feet, and with a crs key
   of EPSG:8707 (running the gdalwarp command the stop gives), ends with the grid where it
@@ -282,7 +282,7 @@ def boann_run_stops_on_feet_or_degrees():
                "EPSG:2265")
         _stops(valley_deck(os.path.join(tmp, "deg"), sim_s=600.0, extra=["crs 4326"]),
                "EPSG:4326", "degrees")
-        # a compound code (13.10.0): ND North ft + NAVD88 ft ran before, read as metres
+        # a compound code (14.1.0): ND North ft + NAVD88 ft ran before, read as metres
         _stops(valley_deck(os.path.join(tmp, "cmp"), sim_s=600.0, extra=["crs EPSG:8707"]),
                "EPSG:8707, whose horizontal part is EPSG:2265", "does not measure in metres")
         p = valley_deck(os.path.join(tmp, "prj"), sim_s=600.0)
@@ -303,7 +303,7 @@ def boann_run_stops_on_feet_or_degrees():
 
 @test
 def boann_run_checks_the_coordinate_system_before_the_declaration():
-    """Boann 13.10.0 on 13.5.1: a deck that declares feet, on a case whose .prj is in feet, stops
+    """Boann 14.1.0 on 13.5.1: a deck that declares feet, on a case whose .prj is in feet, stops
     on the coordinate system's message with the route for that system (a local or ArcInfo system
     cannot take a gdalwarp -s_srs route), and with no "units not declared" warning before it.
     Once that route has converted the heights, the declaration's stop says only the declaration
@@ -362,7 +362,7 @@ ND_FT_HEIGHT_M = ('COMPD_CS["NAD83 / North Dakota North (ft) + NAVD88 height",' 
 
 @test
 def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
-    """Boann 13.10.0 review: a deck in feet on a .prj in degrees or feet whose heights are in
+    """Boann 14.1.0 review: a deck in feet on a .prj in degrees or feet whose heights are in
     metres (EPSG:4269+5703, 2265+5703) took the stop's reprojection for the conversion, and ran
     with heights 3.28 times too high. The stop now says what its route does to the heights."""
     from nd_breach_runner.core.metalflood import deckio
@@ -380,7 +380,7 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
             ("degrees, no heights", o.Crs(wkt=GEOG), ("z",), "Boann reads no unit for the heights", "converts them, so"),
             ("feet across", o.Crs(wkt=ND_FT), ("xy",), "is not in metres either", "not in feet"),
             ("degrees across", o.Crs(wkt=GEOG), ("xy",), "horizontal axes are not in feet", "not in metres either"),
-            # the xy note follows the system's unit, not the problem's words (13.10.0 review):
+            # the xy note follows the system's unit, not the problem's words (14.1.0 review):
             # Mercator in feet stops as Mercator, its axes in feet; a code or a local system
             ("Mercator in feet", o.Crs(wkt=MERC_FT), ("xy",), "is not in metres either", "not in feet"),
             ("ArcInfo Mercator in feet", o.Crs(wkt=ARC_MERC_FT), ("xy",), "is not in metres either", "not in feet"),
@@ -417,7 +417,7 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
     filed = o.Crs(wkt=ND_FT, source=path)
     m = cu.stop_message(cu.unit_problem(filed), path, crs=filed, key=True)
     assert "gdalwarp -s_srs {} -t_srs EPSG:26914+5703".format(path) in m and "set the key" in m, m
-    # GDAL refuses a WKT file saved with a byte-order mark, which Boann reads (13.10.0 review)
+    # GDAL refuses a WKT file saved with a byte-order mark, which Boann reads (14.1.0 review)
     assert "saved with a byte-order mark: save it without one" in m, m
     assert "OSR_USE_NON_DEPRECATED" not in m, m                    # a WKT is read as written
     inline = o.Crs(wkt=ND_FT, source="crs key")
@@ -446,7 +446,7 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
     assert "Copy the file the crs key names there first" in m and "(no -s_srs)" in m, m
     assert "set the key to the system gdalwarp wrote" in m, m
     # GDAL ignores the copy if it has a byte-order mark, and gdalwarp only relabels the grid
-    # (13.10.0 review): the mark is named before the copy
+    # (14.1.0 review): the mark is named before the copy
     bom = m.find("saved with a byte-order mark (save it without one")
     assert 0 <= bom < m.find("Copy the file the crs key names"), m
     assert "Copy the file" not in cu.stop_message(cu.unit_problem(arc), "run.dem.prj", crs=arc)
@@ -488,7 +488,7 @@ def boann_crs_stop_says_what_its_route_does_to_heights_declared_in_feet():
 
 @test
 def boann_crs_compound_epsg_codes():
-    """Boann 13.10.0: the lists (12.5.0's projected codes not in metres and geographic codes,
+    """Boann 14.1.0: the lists (12.5.0's projected codes not in metres and geographic codes,
     13.5.1's Mercator and Plate Carree codes) held no compound code, so a crs key with one
     (EPSG:8707, ND North ft + NAVD88 ft; EPSG:5498, NAD83 + NAVD88) passed and ran in feet or
     degrees. COMPOUND lists the registry's compound codes whose
@@ -574,7 +574,7 @@ def boann_crs_compound_epsg_codes():
 
 @test
 def boann_crs_stop_routes_convert_declared_feet_heights_once():
-    """Boann 13.10.0 review, with GDAL: a deck declaring feet whose heights are in feet, on a .prj
+    """Boann 14.1.0 review, with GDAL: a deck declaring feet whose heights are in feet, on a .prj
     in degrees or feet across with heights in metres (EPSG:4269+5703, 2265+5703), or in metres
     across with heights in US survey feet (26914+6360). Doing what the stops say (the route's
     gdalwarp, multiplying when the note says so, then the declaration) ends with the heights in
@@ -773,7 +773,7 @@ def boann_crs_stop_routes_convert_declared_feet_heights_once():
 
 @test
 def boann_crs_key_codes_reach_gdal_as_the_stop_names_them():
-    """Boann 13.10.0 review, with GDAL 3.8: a bare code in a crs key is named for gdalwarp with
+    """Boann 14.1.0 review, with GDAL 3.8: a bare code in a crs key is named for gdalwarp with
     --config OSR_USE_NON_DEPRECATED NO, as GDAL reads a deprecated code as its replacement by
     default (EPSG:6871, Pseudo-Mercator + EGM2008, as World Mercator: the grid lands 21 km
     north at 47.5 N; EPSG:7408, Amersfoort degrees + NAP, as RD New metres; 86 of the 2D codes
@@ -869,7 +869,7 @@ def boann_crs_key_codes_reach_gdal_as_the_stop_names_them():
 
 @test
 def boann_crs_esri_codes():
-    """Boann 13.10.0 review (a gap from 12.5.0): a bare ESRI code. ArcGIS shows ND North ft as
+    """Boann 14.1.0 review (a gap from 12.5.0): a bare ESRI code. ArcGIS shows ND North ft as
     102720; `crs 102720` passed (the lists held EPSG codes only), ran in feet and failed writing
     its first GeoTIFF (a GeoKey is a SHORT). The lists hold ESRI's projected codes not in metres
     and its geographic codes from 37000 up, the stop names them ESRI:, and an ESRI code in metres
@@ -971,7 +971,7 @@ def boann_crs_esri_codes():
 
 @test
 def boann_crs_esri_codes_below_37000_and_the_esri_key():
-    """Boann 13.10.0 review round 4: below 37000 an ArcGIS WKID is the EPSG code of the same
+    """Boann 14.1.0 review round 4: below 37000 an ArcGIS WKID is the EPSG code of the same
     system, but 34 codes there PROJ has only as ESRI's (ESRI_BELOW), among them NAD27 Michigan,
     Hawaii, Puerto Rico and St Croix in feet: `crs 26788` ran in feet, its GeoTIFFs naming an
     EPSG code PROJ does not have. They stop now and are named ESRI:, and a metre one is written
@@ -1083,7 +1083,7 @@ def boann_crs_esri_codes_below_37000_and_the_esri_key():
 
 @test
 def boann_crs_esri_metre_case_runs_and_run_json_warns():
-    """Boann 13.10.0 review rounds 4-5, a real run (CPU build): a case on an ESRI code in metres
+    """Boann 14.1.0 review rounds 4-5, a real run (CPU build): a case on an ESRI code in metres
     (ESRI:31491, below 37000; ESRI:102003 written with its prefix) runs, and run.json warns that
     GDAL reads its GeoTIFFs as a local system and how to assign the system, naming the GeoJSON
     files only when they are written; no warning when no GeoTIFF is written, nor on an EPSG
@@ -1114,7 +1114,7 @@ def boann_crs_esri_metre_case_runs_and_run_json_warns():
 
 @test
 def boann_crs_wkt_route_keeps_a_3d_geographic_systems_heights():
-    """Boann 13.10.0 review round 4, with GDAL: a 3D geographic system (EPSG:4957, NAD83(HARN) 3D)
+    """Boann 14.1.0 review round 4, with GDAL: a 3D geographic system (EPSG:4957, NAD83(HARN) 3D)
     given as a crs key file, in the ESRI form ArcGIS writes or as WKT2, stops for degrees, and
     its route said "with no vertical CRS -t_srs EPSG:26914" with no -novshift: GDAL then moved
     the heights to the target's datum while the note said the route does not convert them. The

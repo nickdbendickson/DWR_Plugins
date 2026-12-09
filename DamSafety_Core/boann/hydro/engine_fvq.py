@@ -52,7 +52,7 @@ from . import qtmesh
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing on a quadtree (HLLC finite volume, block quadtree)"
-VERSION = "0.6.0"     # 0.6.0 (Boann 13.9.0): bridges. 0.5.0 (Boann 13.8.0): rainfall losses. 0.4.0 (Boann 13.7.0): dry-tile skip. 0.3.0 (Boann 13.6.0): in-terrain breach. 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
+VERSION = "0.7.0"     # 0.7.0 (Boann 14.0.0): the uniform FV1's FREE edge (results move at FREE edges). 0.6.0 (Boann 13.9.0): bridges. 0.5.0 (Boann 13.8.0): rainfall losses. 0.4.0 (Boann 13.7.0): dry-tile skip. 0.3.0 (Boann 13.6.0): in-terrain breach. 0.2.0 (Boann 12.4.0): culvert links. 0.1.0 (Boann 12.1.0): first quadtree FV1 (CPU, Metal, OpenCL)
 G = bl.G
 DRY_M = bl.DRY_M
 NODATA = bl.NODATA
@@ -158,6 +158,25 @@ class _BreachView:
 
     def h2(self):
         return _Flat(self._pool)
+
+
+QT_PAST = 0xFFFFFFFE     # kernels_fvq.metal: fnb past the grid's edge
+
+
+def _fnb_past(m):
+    """The mesh's fnb with QT_PAST where an interior face's cell behind L / ahead of R would lie
+    past the grid's edge (both sides one size), so the kernel gives the edge cell its inward bed
+    slope next to a FREE edge, as the uniform FV1 does (Boann 14.0.0)."""
+    fnb = m.fnb.copy()
+    inn = np.flatnonzero(m.kind == qtmesh.K_IN)
+    L, R, ax = m.fcell[inn, 0], m.fcell[inn, 1], m.axis[inn]
+    one = m.size[L] == m.size[R]
+    back = one & (fnb[inn, 0] == qtmesh.NONE) & np.where(ax == 0, m.c0[L] == 0, m.r0[L] == 0)
+    ahead = one & (fnb[inn, 1] == qtmesh.NONE) & np.where(
+        ax == 0, m.c0[R] + m.size[R] == m.nx, m.r0[R] + m.size[R] == m.ny)
+    fnb[inn[back], 0] = QT_PAST
+    fnb[inn[ahead], 1] = QT_PAST
+    return fnb
 
 
 def keep_fine(levels, valid, tile, cells):
@@ -267,7 +286,7 @@ class Engine:
                 raise EngineError("a breach cell (row {}, col {}) is not a fine quadtree cell "
                                   "(mesh bug)".format(r, c))
         a["fcell"][:] = m.fcell.ravel()
-        a["fnb"][:] = m.fnb.ravel()
+        a["fnb"][:] = _fnb_past(m).ravel()
         a["finfo"][:] = (m.axis | (m.kind << 1)).astype(np.uint32)
         a["flen"][:] = (m.flen.astype(np.float32) * np.float32(d.dx)).astype(np.float32)
         a["fzc"][:] = np.where(m.crest > m.NOCREST, m.crest - self.zref, m.NOCREST)

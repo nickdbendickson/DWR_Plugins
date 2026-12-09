@@ -103,7 +103,7 @@ separate polygons; every ring is simple) in the case's own coordinates, named in
 member. The NetCDF names its CRS with WKT, built in for WGS 84 / NAD83 geographic and their UTM
 zones, or taken from the `crs` key's WKT or .prj.
 
-## Units and the coordinate system (Boann 12.5.0, more .prj texts 13.5.1, the deck's declaration 13.10.0)
+## Units and the coordinate system (Boann 12.5.0, more .prj texts 13.5.1, the deck's declaration 14.1.0)
 
 Boann computes in SI and reads every number of a case as SI: the DEM's cell size and heights in
 metres, depths in metres, flows in m3/s (a `.bdy` series in m2/s, per metre of width), Manning's
@@ -129,9 +129,9 @@ reproject an ArcInfo grid (its `.prj` saved without a byte-order mark, which GDA
 multiply heights in feet by 0.3048 (US survey feet 0.3048006), keeping floating point (`-ot Float32`). The unit is read from the WKT (the `crs` key or the `.prj` beside the DEM;
 the EPSG code is the horizontal system's own, else a compound system's own), or, for a bare EPSG
 code, from the EPSG registry's lists of projected codes that are not in metres, of geographic
-codes, of Mercator and Plate Carree codes and (Boann 13.10.0) of compound codes whose horizontal
+codes, of Mercator and Plate Carree codes and (Boann 14.1.0) of compound codes whose horizontal
 part those lists stop, with their heights' unit and vertical datum (`crs_units.py`; such as
-EPSG:8707, ND North ft + NAVD88 ft, and EPSG:5498, NAD83 + NAVD88), and, since 13.10.0, of ESRI's
+EPSG:8707, ND North ft + NAVD88 ft, and EPSG:5498, NAD83 + NAVD88), and, since 14.1.0, of ESRI's
 projected codes not in metres and geographic codes, from 37000 up and the few below it that EPSG
 has no system for (NAD27 Michigan, Hawaii, Puerto Rico and St Croix in feet; a bare `102720`, ND
 North ft as ArcGIS shows it, ran in feet before and failed writing its first GeoTIFF). Below
@@ -144,7 +144,7 @@ The GeoJSON files name it (`urn:ogc:def:crs:ESRI::102003`). A case with no `crs`
 coordinate system" warning; a height in feet under a `.prj` that says nothing of heights is not
 detected either, so check the DEM's vertical unit yourself.
 
-**The deck's declaration (Boann 13.10.0, the DEM unit contract).** `z_units` and `xy_units` in the
+**The deck's declaration (Boann 14.1.0, the DEM unit contract).** `z_units` and `xy_units` in the
 `.par` (`[domain] z_units` / `xy_units` in a TOML case) say what the DEM's heights and coordinates
 are in. `metres` runs. A feet unit (`feet`, `ft`, `US survey feet` and the like) stops `boann run`
 before the solver starts, with how to convert; any other unit stops too. Left unset, the run warns
@@ -296,7 +296,7 @@ are in `reservoir.py`'s notes.
 
 `<resroot>.reservoir.csv` holds the routed pool every step (time, level, volume, inflow, breach
 and spillway flow, tailwater, breach invert and bottom width), written once the run has finished
-(Boann 13.10.0: a case the engine stops, on a breakline in feet for example, leaves an earlier
+(Boann 14.1.0: a case the engine stops, on a breakline in feet for example, leaves an earlier
 run's table as it was; the derived deck is written beside the deck before the engine runs); the run's stats and `run.json`
 carry the peak, its time, the volume released and the parameters used (and where Froehlich's
 filled them in). The flow series on the grid is thinned to stay within 0.2 % of the peak and
@@ -849,7 +849,7 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   flux, no cap). Steady 1 m2/s over a 1 m crest: upstream energy level 1.667 m against the weir's
   1.701 m (1.602 m without the cap; ACC 1.742 m).
 - **Other engines.** FV2, DG2, sub-grid FV and NIT stop with a message on a breakline deck.
-- **Units** (Boann 13.10.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
+- **Units** (Boann 14.1.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
   breaklines. Crest heights (vertex z, `crest_z`, the `breaklinedem`) are metres on the DEM's
   datum, and the coordinates are in the DEM's CRS.
   - **Stops:**
@@ -1134,8 +1134,14 @@ forward Euler in time:
   +266 %); without the limiter the 5 and 10 m cases hold too, while 1 m cells and 50 mm sheets hit
   unlimited DG2's float32 slope noise, as before.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
-  explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
-  edges are reflective walls.
+  explicit stability limit), computed on the GPU every step. FREE edges let water out only, and
+  (14.0.0) the ground and the water go on past them: the edge face is solved like an interior face
+  against a ghost one cell out whose bed keeps the bed's fall to the edge and whose surface falls
+  by that or by the surface's own fall into the edge cell, whichever is more; the edge cell keeps
+  its inward bed slope; the Manning outflow floor's slope is capped by the bed fall (on the
+  surface fall alone it fed itself and backed a river up from the edge, 2.6-4.7 m over a 1.42 m
+  normal depth). A river leaves at its normal depth on every edge and cell size
+  (`test_boann_free_edge.py`). Closed edges are reflective walls.
 
 Same float32 care as the ACC scheme (bed relative to the lowest cell; host volumes in float64),
 same wet-window batching, same fixed-point atomic reductions.

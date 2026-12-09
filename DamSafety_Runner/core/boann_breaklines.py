@@ -212,7 +212,7 @@ def on_grid(lines, box, margin=0.0):
     CRS, border included, widened by margin on every side), in their order: the lines Boann's
     own test (breakline._touches) counts as on the grid. A line of fewer than two vertices gives
     no face and Boann skips it, so it is left out too. A line that misses the grid gives Boann
-    no crest face; since Boann 13.10.0 a deck none of whose lines meets the grid stops when one
+    no crest face; since Boann 14.1.0 a deck none of whose lines meets the grid stops when one
     lies far off it (as a file in another CRS, which these lines, built in the model CRS, are
     not) and warns when all lie near it. The first pass's grid is small, so lines the layer
     keeps around the dam can miss it; lisflood.breaklines_on_grid leaves them out of that
