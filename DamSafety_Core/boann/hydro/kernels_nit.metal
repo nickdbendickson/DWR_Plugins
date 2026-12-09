@@ -126,7 +126,7 @@ struct Params {
     uint loss;      // 1: rainfall losses (losses.py): nf[nx*ny + c] is coarse cell c's share of the rain
     uint nlev;            // conveyance-ladder levels per face (0: off, sums over the sills; 13.1.0)
     uint sw;              // words per face in sx / sy: r sills, then 2 nlev + 2 ladder words
-    uint n_sface;         // weir / road / gate faces (13.4.0; 0: none); their block is
+    uint n_sface;         // weir / road / gate faces (structure.py; 0: none); their block is
     uint sbase;           // ser_v[sbase ..): NIT_ZBLK per face, then NIT_SBLK per structure
 };
 
