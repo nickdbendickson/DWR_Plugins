@@ -69,7 +69,7 @@ def hecras_notch_cuts_a_graded_ditch_at_known_inverts_only():
         assert side == FLOOR and far == FLOOR                # narrow, and at most 3 cells
         for n in nplan:
             assert 0 < n["cells"] and n["volume"] > 0 and n["cut_max"] <= 2.3, n
-            assert n["length"] == 300.0 and n["shape"] == "ramp to ground", n
+            assert n["length"] == 305.0 and n["shape"] == "ramp to ground", n
         # flat ground: the cut fades out along the ramp (no trench deepening away from it)
         a, b = _read(tif, [(502.5, 452.5), (502.5, 302.5)])
         assert a < b < FLOOR, (a, b)
@@ -94,10 +94,47 @@ def hecras_notch_stops_where_the_ground_meets_the_bed_and_skips_small_gaps():
         ds = None
         nplan = [n for n in hn.plan(_conns([False, False]), CHECK, 100.0, _U) if n["end"] == "dn"]
         hn.cut(tif, nplan, 100.0, PIX)
-        assert nplan[0]["length"] <= 65.0 and nplan[0]["shape"] == "graded to a ditch", nplan[0]
+        assert nplan[0]["length"] <= 70.0 and nplan[0]["shape"] == "graded to a ditch", nplan[0]
         small = {"NBI 1": {"barrels": [{"cell_min_up": 998.3, "cell_min_dn": 998.1}]}}
         assert hn.plan(_conns([False, False]), small, 100.0, _U) == []    # under 0.5 ft
         assert hn.notch_on({}) and not hn.notch_on({hn.NOTCH_ENV: "0"})
         assert not hn.notch_guess({}) and hn.notch_guess({hn.NOTCH_GUESS_ENV: "1"})
+    finally:
+        shutil.rmtree(d)
+
+
+@test
+def hecras_notch_reaches_a_buried_invert_with_coarse_terrain_cells():
+    """A 10 m terrain cell and an invert below the crown of the ground around it: the level apron
+    takes the end cell's lowest ground to the invert, and the road fill still stands."""
+    d = tempfile.mkdtemp()
+    try:
+        tif = os.path.join(d, "t.tif")
+        need_osgeo()
+        from osgeo import gdal
+        gdal.UseExceptions()
+        pix = 33.0
+        n = 30
+        z = np.full((n, n), 1003.0, np.float32)            # ground 3 ft above the invert
+        ys = 990.0 - (np.arange(n) + 0.5) * pix
+        z[(ys > 450) & (ys < 550), :] = 1008.0               # road fill
+        ds = gdal.GetDriverByName("GTiff").Create(tif, n, n, 1, gdal.GDT_Float32)
+        ds.SetGeoTransform((0.0, pix, 0, 990.0, 0, -pix))
+        ds.GetRasterBand(1).WriteArray(z)
+        ds = None
+        conns = [{"name": "road 260 c", "culvert": {
+            "inv_up": 1000.0, "inv_dn": 999.9, "length": 120.0, "rise": 2.0, "span": 3.0,
+            "barrels": 1, "seat": [False, False], "gis": [((495.0, 580.0), (495.0, 420.0))]}}]
+        check = {"road 260 c": {"barrels": [{"cell_min_up": 1003.0, "cell_min_dn": 1003.0}]}}
+        nplan = hn.plan(conns, check, 125.0, _U)
+        hn.cut(tif, nplan, 125.0, pix)
+        a = gdal.Open(tif).ReadAsArray()
+        X = (np.arange(n) + 0.5) * pix
+        Y = 990.0 - (np.arange(n) + 0.5) * pix
+        for (ex, ey), inv in (((495.0, 580.0), 1000.0), ((495.0, 420.0), 999.9)):
+            cellmask = (np.abs(Y[:, None] - ey) <= 62.5) & (np.abs(X[None, :] - ex) <= 62.5)
+            assert a[cellmask].min() <= inv + 0.01, (ex, ey, a[cellmask].min())
+        assert (a[(Y > 450) & (Y < 550), :] == 1008.0).all()  # road fill untouched
+        assert all(k["cut_max"] >= 2.9 for k in nplan), nplan
     finally:
         shutil.rmtree(d)

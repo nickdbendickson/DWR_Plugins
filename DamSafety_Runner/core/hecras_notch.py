@@ -13,10 +13,13 @@ storage that fills and drains every step):
     outlet invert) within that reach, that graded bed out to the ditch it finds; otherwise a
     ramp from the invert up to the lowest centre-line ground within the reach, so the cut
     fades out instead of deepening along flat ground;
+  * first a level apron at the invert, one terrain cell long, so the end cell's lowest ground
+    really reaches the invert (a ramp starting at the end leaves a coarse first pixel above it);
   * bottom width the barrels' total span (at least one terrain cell), NOTCH_SIDE horizontal to
     1 vertical sides;
-  * ground only lowered, and never where it stands above the barrel crown (the road fill
-    between the ends: the barrel carries that flow, the weir crest stays).
+  * ground only lowered; behind the barrel end (toward the other end, the road fill) never
+    where it stands above the barrel crown: the barrel carries that flow, the weir crest stays.
+    Beyond the end the cut goes as deep as the invert needs (a buried end).
 
 Then the cell check seats the inverts on the notched beds as before. Guessed culverts are
 notched only with NDBREACH_HECRAS_CULVERT_NOTCH_GUESS=1; NDBREACH_HECRAS_CULVERT_NOTCH=0 turns
@@ -137,11 +140,13 @@ def cut(terrain_tif, notches, cell, tcell, max_cells=NOTCH_MAX_CELLS, side=NOTCH
         zc = z[rr, cc]
         bedc = np.array([_bed(n, v) for v in ss])
         reach = np.nonzero((zc <= bedc) & np.isfinite(zc))[0]
+        # a level apron at the invert first (one terrain cell), then the grade or ramp
+        apron = float(tcell)
+        sa = np.maximum(0.0, s - apron)
         if len(reach):
             # an existing ditch within reach: the graded bed runs out to it
             send = max(float(ss[reach[0]]), float(tcell))
-            bed = np.where(s >= 0, n["bed0"] + (n["slope"] * s if n["end"] == "up"
-                                                 else -n["slope"] * s), n["bed0"])
+            bed = n["bed0"] + (n["slope"] * sa if n["end"] == "up" else -n["slope"] * sa)
         else:
             # none: a ramp from the invert up to the lowest centre-line ground within reach
             # (the farthest of equal lows), so the cut fades out instead of deepening
@@ -149,11 +154,13 @@ def cut(terrain_tif, notches, cell, tcell, max_cells=NOTCH_MAX_CELLS, side=NOTCH
             k = int(len(fz) - 1 - np.argmin(fz[::-1]))
             send = max(float(ss[k]), float(tcell))
             ztop = float(fz[k]) if np.isfinite(fz[k]) else n["bed0"]
-            bed = n["bed0"] + (ztop - n["bed0"]) * np.clip(s, 0.0, send) / send
+            bed = n["bed0"] + (ztop - n["bed0"]) * np.clip(sa, 0.0, send) / send
+        send += apron
         n["shape"] = "graded to a ditch" if len(reach) else "ramp to ground"
         zcut = bed + np.maximum(0.0, t - w2) / float(side)
         inside = (s >= -0.5 * float(tcell)) & (s <= send) & ~bad
-        lower = inside & (zcut < z) & (z <= n["crown"] + 1e-6)
+        # behind the end (the road fill side) nothing above the crown is cut
+        lower = inside & (zcut < z) & ((s >= 0) | (z <= n["crown"] + 1e-6))
         if not lower.any():
             continue
         dz = np.where(lower, z - zcut, 0.0)
