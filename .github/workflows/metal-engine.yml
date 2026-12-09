@@ -72,7 +72,7 @@ jobs:
         run: python -m nd_breach_runner.tests.test_boann_losses
       - name: (11.2.0) Rainfall losses (ACC, FV1 and NIT; Metal GPU == CPU build)
         run: python -m nd_breach_runner.tests.test_boann_losses_more boann_losses_runon_gpu_matches_cpu_build
-      - name: (14.4.0) Ice cover, depth-varying n, DG2 eddy viscosity (Metal GPU == CPU build)
+      - name: (14.5.0) Ice cover, depth-varying n, DG2 eddy viscosity (Metal GPU == CPU build)
         run: python -m nd_breach_runner.tests.test_boann_ice_n_visc boann_ice_n_visc_gpu_matches_cpu_build boann_dg2_eddy_viscosity_step_matches_numpy
       - name: sourcecfl not needed by the 9.0 ACC (source cell converged at CFL 0.7)
         run: python -m nd_breach_runner.tests.test_boann_source_cfl

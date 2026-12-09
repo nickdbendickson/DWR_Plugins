@@ -32,7 +32,7 @@ On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of
 | `backends.py` | `MetalBackend` / `CpuBackend`, parameterised by a `Spec`: one Metal/`ctypes` and one C++ build path. |
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
-| `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT and FV1 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
+| `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT, FV1 and DG2 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
 | `losses.py`, `losses_prep.py` | Rainfall losses for rain on the grid (SCS curve number, Green-Ampt) on ACC, NIT and FV1, and `boann losses`, which writes their grids from land cover and soils. See the rainfall losses section below. |
 | `reservoir.py` | A level-pool reservoir with a breach as a boundary (`reservoirfile`): routes the pool through an overtopping, piping or erosion breach and puts the outflow on the grid as point inflows. See the reservoir section below. |
 | `hazard.py` | ARR 2019 hazard classes H1-H6 from a run's peak depth, speed and depth x speed (`<resroot>_hazard_arr.tif`, and the ensemble's hazard maps). |
@@ -391,7 +391,7 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
   against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
   the same at cfl 0.5 and 0.7).
 
-## Culverts (`culvertfile`; ACC Boann 10.6.0, NIT and FV1 10.7.0)
+## Culverts (`culvertfile`; ACC Boann 10.6.0, NIT and FV1 10.7.0, DG2 14.4.0)
 
 A culvert is a link that moves water from one patch of cells to another; the embankment it runs
 under stays in the DEM, so water that tops the embankment flows over it in 2-D as before.
@@ -430,9 +430,9 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
 - **Outputs.** `<resroot>.culvert`: per mass row, each culvert's Q (m3/s, + downstream) and the
   two levels; the run log and stats carry each culvert's peak Q and levels.
 - **Not yet.** GPU runs (Metal/OpenCL compile the same source but are not yet run against the
-  CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), FV2, DG2 and
+  CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), FV2 and
   sub-grid FV (they stop with a message on a culvert deck), momentum at the outlet.
-- **Blockage scenario (Boann 10.12.0; ACC, NIT, FV1; off by default).** After De Vos et al.
+- **Blockage scenario (Boann 10.12.0; ACC, NIT, FV1, DG2 14.4.0; off by default).** After De Vos et al.
   (2026): a blockage ratio (blocked share of the area) per culvert (`br=` on its line) or for all
   (`culvert_blockage BR` in the .par), switched on the first time the inlet headwater reaches a
   trigger (`tr=` / `culvert_blockage_trigger TR`, headwater over rise; 0 = blocked from the
@@ -473,6 +473,19 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
     has no theta), so its pool there is 8-14 cm above HDS-5: use the valley numbers for NIT.
     Every output of decks without culverts is byte-identical to the base on NIT (float64 and
     float32), FV1, FV2 and DG2.
+- **DG2 (Boann 14.4.0).** The same culvert file, keys, tables, limits and blockage as FV1.
+  `k_begin_dg2` plans each culvert's rate once a step, at the predictor, from the element
+  averages of U^n (`mf_culverts_dg2`), and holds it through both SSP-RK2 stages as it holds the
+  point sources, so the Heun blend moves exactly the planned volume. The slope coefficients: a
+  receiving cell gets the water in its element average only (a source constant over the cell
+  projects to nothing on the slope modes; no momentum, as FV1); a giving cell gives in proportion
+  to the depth at each point, so `k_cont_dg2` scales its two depth slopes and six discharge
+  coefficients by the share f its average keeps (planar shape kept, edge depths stay >= 0,
+  velocity unchanged, the drawn water takes its momentum). Checked: closed box levels both sides
+  (float32 rounding) and stays still at rest; flat channel within 1 mm of the HDS-5 headwater at
+  1 m and 3.3 m cells; blockage (area and energy) within 1 cm; road-fill valley 4 m: peak culvert
+  Q / pool 11.31 / 11.057 m (the independent 2-D model's 11.23 / 11.060). Decks without culverts
+  are byte-identical to 14.0.0 on FV1, FV2 and DG2.
 - **Checked** (`DamSafety_Runner/tests/test_boann_culvert.py`): table vs direct solve; reader
   errors; a closed box split by a wall levels both sides with exact mass and stays still at rest
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
@@ -563,7 +576,7 @@ reads the soil group per cell (1-4 = A-D; 5-7 = A/D, B/D, C/D take D, or their d
 with `--drained`). `greenampt` maps USDA texture classes 1-11 (sand ... clay) through Rawls,
 Brakensiek and Miller (1983) Table 1 means, deficit = effective porosity x (1 - saturation).
 
-## Ice cover, depth-varying n and DG2 eddy viscosity (Boann 14.4.0)
+## Ice cover, depth-varying n and DG2 eddy viscosity (Boann 14.5.0)
 
 All three are off unless the deck asks for them; a deck without the words writes byte-identical files.
 
@@ -646,7 +659,7 @@ deck's `.culvert` file and the engine stay in metres.
 The Runner calls the same code (its crest burn, culvert guesses, LiDAR inverts and culvert
 file writer), so a standalone case and a Runner run burn and guess the same way.
 
-## Bridges (`bridgefile`; ACC 10.8.0, NIT and FV1 10.11.0)
+## Bridges (`bridgefile`; ACC 10.8.0, NIT and FV1 10.11.0, DG2 14.4.0)
 
 A bridge stays a terrain opening (bare-earth LiDAR already leaves the deck out). The faces that
 cross the bridge's upstream deck edge, between the abutments, take extra rules (`bridge.py`,
@@ -706,7 +719,16 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   each of the face's two cells (k_cont_fv), so the pair loses Cd beta' V^2 / 2g of energy (the
   surface drops that over 1 - Fr^2, as a momentum loss does in full shallow water). Params
   `n_bface` / `bbase` were the never-read `src_cfl` / `advect` words.
-- **Not yet.** FV2, DG2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
+- **DG2 (14.4.0).** FV1's rules, copied byte for byte into kernels_dg2.metal (a test guards the
+  copy). `k_faces_dg2` caps an interior bridge face's HLLC flux on the two cells' element-average
+  levels with the reconstruction's face depths and the edge velocities; the hydrostatic push each
+  side keeps at a capped face goes into that side's bed terms for both the element-average and
+  the slope equation, so both see the same face momentum. The pier drag is FV1's exact implicit
+  loss, applied to every discharge mode of the stage state. B1: low-flow pier loss within 0.6 mm
+  at 2 and 4 m cells; pressure flow and overtopping within 0.5 cm of the rules; the independent
+  1D model's free-outlet pressure flow within 0.4 cm (its submerged-outlet case 16 cm low: the
+  downstream cell sits in the jet, as on FV1); a still pool over the deck stays still.
+- **Not yet.** FV2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
 
 ## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 12.1.0, mesh builder 12.2.0)
 

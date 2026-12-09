@@ -1,4 +1,4 @@
-"""Depth-varying Manning n (Boann 14.4.0): a two-point n against depth curve per land-cover class.
+"""Depth-varying Manning n (Boann 14.5.0): a two-point n against depth curve per land-cover class.
 
 Off unless the deck asks for it (`ndepth`, or `nclassfile` with `ndepthfile`), so a deck without
 those words runs exactly as before.

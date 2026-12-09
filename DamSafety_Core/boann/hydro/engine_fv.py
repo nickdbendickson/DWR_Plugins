@@ -28,7 +28,7 @@ from . import fvdeck as mfe
 from .fvdeck import Deck, _f, _setf
 
 NAME = "Boann, shock-capturing (HLLC finite volume, on the GPU via Metal)"
-VERSION = "0.14.0"    # 0.14.0 (Boann 14.4.0): FV1 / DG2 ice cover and depth-varying n (k_ndep_fv / k_ndep_dg2), off by default. 0.13.0 (Boann 14.3.0): FV1 face structures (weirs, roads, gates; pumps; structure.py). 0.12.0 (Boann 14.0.0): the FREE edge holds a river at normal depth (ghost one cell out on the falling ground, floor capped by the bed fall; results move at FREE edges). 0.11.0 (Boann 13.3.0): FV1 run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default). 0.10.0 (Boann 11.2.0): FV1 rainfall losses (losses scs / greenampt; off by default, no result moves). 0.9.0 (Boann 11.1.0): FV1 breaklines (breaklinefile; new input, no existing result moves). 0.8.0 (Boann 11.0.0): FV1 bridge cap on the upstream energy level (bridge results move). 0.7.0 (Boann 10.11.0): FV1 bridges (bridgefile; new input, no existing result moves). 0.6.0 (Boann 10.7.0): FV1 culverts (culvertfile; new input, no existing result moves). 0.5.0 (Boann 8.5.0): edge ghost cells restated from the Boann 9 spec; only water-level edges move. 0.4.0 (Boann 6.8.0): water-level (HFIX / HVAR) edge faces (new input, no existing
+VERSION = "0.14.0"    # 0.14.0 (Boann 14.5.0): FV1 / DG2 ice cover and depth-varying n (k_ndep_fv / k_ndep_dg2), off by default. 0.13.0 (Boann 14.3.0): FV1 face structures (weirs, roads, gates; pumps; structure.py). 0.12.0 (Boann 14.0.0): the FREE edge holds a river at normal depth (ghost one cell out on the falling ground, floor capped by the bed fall; results move at FREE edges). 0.11.0 (Boann 13.3.0): FV1 run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default). 0.10.0 (Boann 11.2.0): FV1 rainfall losses (losses scs / greenampt; off by default, no result moves). 0.9.0 (Boann 11.1.0): FV1 breaklines (breaklinefile; new input, no existing result moves). 0.8.0 (Boann 11.0.0): FV1 bridge cap on the upstream energy level (bridge results move). 0.7.0 (Boann 10.11.0): FV1 bridges (bridgefile; new input, no existing result moves). 0.6.0 (Boann 10.7.0): FV1 culverts (culvertfile; new input, no existing result moves). 0.5.0 (Boann 8.5.0): edge ghost cells restated from the Boann 9 spec; only water-level edges move. 0.4.0 (Boann 6.8.0): water-level (HFIX / HVAR) edge faces (new input, no existing
                       # result moves). 0.3.1: FV1's GPU dry-tile skip (no result moves). 0.3.0 (Runner 3.98.0): FV1 adds
                       # rain on the grid (new input; FV2/DG2 refuse it still). 0.2.0 (Runner 3.93.0):
                       # a face against NoData is a reflecting wall
@@ -89,21 +89,21 @@ class Engine:
         lay = (be.dg2_buffer_layout if self.is_dg2 else
                be.fv2_buffer_layout if is_fv2 else be.fv_buffer_layout)
         n_wl = len(mfe.wl_faces(d))
-        # culverts (FV1 only): entries after the sources, the water-level faces and one header word
+        # culverts (FV1, DG2): entries after the sources, the water-level faces, one header word
         self.culverts = list(getattr(d, "culverts", []) or [])
         self.c_state = []
         cpack = None
         if self.culverts:
-            if self.scheme != "fv":
-                mfe.refuse_culverts(d, "FV2 / DG2")
+            if self.scheme == "fv2":
+                mfe.refuse_culverts(d, "FV2")
             cpack = cv.kernel_pack(self.culverts, d.grid, d.culvert_settings,
                                    len(d.src_cells) + n_wl + 1, zshift=self.zref)
-        # bridges (FV1 only): their block after the culverts' in ser_q, levels on the zref datum
+        # bridges (FV1, DG2): their block after the culverts' in ser_q, levels on the zref datum
         self.bridges = list(getattr(d, "bridges", []) or [])
         bblock, bbits = np.zeros(0), []
         if self.bridges:
-            if self.scheme != "fv":
-                mfe.refuse_bridges(d, "FV2 / DG2")
+            if self.scheme == "fv2":
+                mfe.refuse_bridges(d, "FV2")
             bblock, bbits = brg.kernel_pack(self.bridges, d.bridge_settings, zshift=self.zref)
         # breaklines (FV1 only): their crest block after the bridges' in ser_q, on the zref datum
         self.crest = dict(getattr(d, "crest", {}) or {})
@@ -126,7 +126,7 @@ class Engine:
         self.loss = (self.scheme == "fv" and d.rain is not None
                      and getattr(d, "losses", None) is not None)
         kw = {"loss": True} if self.loss else {}
-        # depth-varying n (roughness.py, Boann 14.4.0): five curve grids after n2's (k_ndep_*)
+        # depth-varying n (roughness.py, Boann 14.5.0): five curve grids after n2's (k_ndep_*)
         self.dn = getattr(d, "depth_n", None)
         if self.dn is not None:
             if self.scheme == "fv2":
@@ -228,7 +228,7 @@ class Engine:
             p.fric2d = 1 if lim else 0
             self.limiter = bool(lim)
             if getattr(d, "visc", None) is not None:
-                p.visc3d, p.visc2d = d.visc          # Boann 14.4.0 Wu eddy viscosity
+                p.visc3d, p.visc2d = d.visc          # Boann 14.5.0 Wu eddy viscosity
         self.win = self._window_from(hgrid > 0)
 
     def culvert_state(self):
@@ -361,8 +361,9 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", orde
     deck.boann_par_path = os.path.abspath(par_path)     # for tracker.py's case keys
     if int(order) >= 2:                    # FV1 adds rainfall (ACC-matched); FV2/DG2 do not yet
         mfe.refuse_rain(deck, "FV2 / DG2")
-        mfe.refuse_culverts(deck, "FV2 / DG2")
-        mfe.refuse_bridges(deck, "FV2 / DG2")
+        if int(order) == 2:                # DG2 runs culverts and bridges (Boann 14.1.0); FV2 not yet
+            mfe.refuse_culverts(deck, "FV2")
+            mfe.refuse_bridges(deck, "FV2")
         mfe.refuse_breaklines(deck, "FV2 / DG2")
         mfe.refuse_structures(deck, "FV2 / DG2")
     if int(order) < 3:
