@@ -24,7 +24,8 @@ STATIONS = [float(x) for x in list(range(0, 100, 5)) + [98, 102] + list(range(10
 
 def read_asc(path):
     with open(path) as f:
-        head = [next(f) for _ in range(6)]
+        for _ in range(6):
+            next(f)
         a = np.loadtxt(f)
     return a
 
