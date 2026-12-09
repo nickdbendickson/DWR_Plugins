@@ -5,12 +5,13 @@ qgisMaximumVersion=4.99
 supportsQt6=True
 description=Start here for the DamSafety plugins: choose the suite data folder, then continue in DamSafety Runner's dam wizard.
 about=Checks the suite data folder (the offline pack or a folder of layer files), fills empty plugin slots from it and hands the folder and its scan to DamSafety Runner's dam wizard, which picks the dam, the DEM and the run. Also the suite setup / status window and the status dock.
-version=1.3.3
-experimental=True
+version=1.3.4
+experimental=False
 plugin_dependencies=DamSafety Core
 icon=damit.svg
 category=Plugins
-changelog=1.3.3 - (2026-12-05) The Runner-missing message no longer says the Runner is hidden from the Plugin Manager list: Runner, Screening, Hazard and Core are now marked stable. Setup itself stays experimental. No setup result changes.
+changelog=1.3.4 - (2026-12-08) Marked stable (experimental=False): Start here is the first step of every install, so QGIS lists it in the Plugin Manager browse list without ticking Show also experimental plugins. New README.md. No tool, default or number changes.
+    1.3.3 - (2026-12-05) The Runner-missing message no longer says the Runner is hidden from the Plugin Manager list: Runner, Screening, Hazard and Core are now marked stable. Setup itself stays experimental. No setup result changes.
     1.3.2 - (2026-12-02) If DamSafety Core is not installed, Start here says to install it and restart QGIS. No setup result changes.
     1.3.1 - (2026-12-02) Marked experimental so QGIS hides it from the Plugin Manager browse list unless Show also experimental plugins is ticked. The suite installer still installs and enables it. No tool, default or number changes.
     1.3.0 - 2026-11-30: the Suite status dock shows the shared code self-check (damsuite.selfcheck(): DamSafety Core's damsuite files against FILES.json) as one line - intact with the damsuite version, or the problems and 'Reinstall the DamSafety Core plugin'. Every plugin already wrote a failed check to the QGIS message log at start-up (log_selfcheck, since Core 1.0.0); the dock now shows it where a user looks. status_dock.selfcheck_line.
