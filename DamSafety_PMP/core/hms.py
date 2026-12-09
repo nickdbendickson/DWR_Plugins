@@ -100,7 +100,6 @@ def export_hms(hyeto_paths, cfg: HydroConfig, out_dir, project="NDPMP", tail_hr=
            "     Time Zone ID: UTC\nEnd:\n\n" % (project, hd, project),
            "Basin: %s\n     Filename: %s.basin\n     Description: \nEnd:\n\n" % (basin, basin)]
     gage = ["Gage Manager: %s\n     Gage Manager: %s\n%sEnd:\n\n" % (project, project, hd)]
-    runs = ["", ]
     runs = []
     jy_series = []
     for sid, m, pr, hdr in storms:

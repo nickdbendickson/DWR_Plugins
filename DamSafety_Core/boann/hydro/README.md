@@ -439,7 +439,7 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   (float32 rounding) and stays still at rest; flat channel within 1 mm of the HDS-5 headwater at
   1 m and 3.3 m cells; blockage (area and energy) within 1 cm; road-fill valley 4 m: peak culvert
   Q / pool 11.31 / 11.057 m (the independent 2-D model's 11.23 / 11.060). Decks without culverts
-  are byte-identical to 13.9.0 on FV1, FV2 and DG2.
+  are byte-identical to 14.0.0 on FV1, FV2 and DG2.
 - **Checked** (`DamSafety_Runner/tests/test_boann_culvert.py`): table vs direct solve; reader
   errors; a closed box split by a wall levels both sides with exact mass and stays still at rest
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
@@ -1010,8 +1010,14 @@ forward Euler in time:
   +266 %); without the limiter the 5 and 10 m cases hold too, while 1 m cells and 50 mm sheets hit
   unlimited DG2's float32 slope noise, as before.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
-  explicit stability limit), computed on the GPU every step. FREE edges are transmissive; closed
-  edges are reflective walls.
+  explicit stability limit), computed on the GPU every step. FREE edges let water out only, and
+  (14.0.0) the ground and the water go on past them: the edge face is solved like an interior face
+  against a ghost one cell out whose bed keeps the bed's fall to the edge and whose surface falls
+  by that or by the surface's own fall into the edge cell, whichever is more; the edge cell keeps
+  its inward bed slope; the Manning outflow floor's slope is capped by the bed fall (on the
+  surface fall alone it fed itself and backed a river up from the edge, 2.6-4.7 m over a 1.42 m
+  normal depth). A river leaves at its normal depth on every edge and cell size
+  (`test_boann_free_edge.py`). Closed edges are reflective walls.
 
 Same float32 care as the ACC scheme (bed relative to the lowest cell; host volumes in float64),
 same wet-window batching, same fixed-point atomic reductions.
