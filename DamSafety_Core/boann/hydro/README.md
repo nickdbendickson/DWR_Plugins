@@ -661,8 +661,9 @@ level over the fine beds under it that keeps its volume (its own level where tha
 fine bed; on a shallow cell over rough ground a lower level, its water poured into the low fine
 cells, so the map holds what the mass balance holds). A mesh of fine cells only gives the uniform
 FV1's answer bit for bit (test_boann_fvq.py, gate G0). Culverts run (Boann 12.4.0, below). An in-terrain
-breach runs (Boann 13.6.0, below). Not on the quadtree yet (refused with a message): bridges,
-rainfall losses, water-level edges, restart files. It runs on Metal, OpenCL or the CPU build, like FV1.
+breach runs (Boann 13.6.0, below). Rainfall losses run (Boann 13.8.0) and bridges (Boann 13.9.0,
+below). Not on the quadtree yet (refused with a message): run-on infiltration, water-level edges,
+restart files. It runs on Metal, OpenCL or the CPU build, like FV1.
 
 ## Quadtree ACC (`--solver accq`, alias `acc-quadtree`; Boann 12.3.0)
 
@@ -681,8 +682,8 @@ point levels run on the quadtree ACC. Use it for subcritical floodplain and stor
 fast dam-break fronts the local-inertial scheme itself rings (no advection term), and the
 quadtree's level jumps damp that ringing, so peaks come out lower than the uniform ACC's there:
 use `fvq` or FV1 for those. Culverts and bridges run (Boann 12.4.0, below). An in-terrain breach
-runs (Boann 13.6.0, below). Not on the quadtree ACC yet (refused with a message): rainfall losses;
-no restart files or tracker products.
+runs (Boann 13.6.0, below). Rainfall losses run (Boann 13.8.0). Not on the quadtree ACC yet
+(refused with a message): run-on infiltration; no restart files or tracker products.
 CPU (float64, the reference), Metal and OpenCL (float32).
 
 ## In-terrain breach on the quadtree (`breachfile`: `fvq` and `accq`; Boann 13.6.0)
@@ -742,7 +743,7 @@ valley with coarse cells (1.8x fewer) the net rain, loss and returned volume are
 engine's within 0.1 % and peak depths within 2 cm (test_boann_qt_losses.py). Rain on the grid
 switches the dry-tile skip off.
 
-## Culverts and bridges on the quadtree (`culvertfile`: `fvq` and `accq`; `bridgefile`: `accq`; Boann 12.4.0)
+## Culverts and bridges on the quadtree (`culvertfile`: `fvq` and `accq`; `bridgefile`: `accq` 12.4.0, `fvq` 13.9.0)
 
 The same culvert file and links as the uniform ACC and FV1 (culvert.py; HDS-5 tables, patch
 coupling, relaxation, equalisation and draw limits, blockage). Every culvert inlet and outlet patch
@@ -759,7 +760,14 @@ update is the uniform ACC's bridge update word for word (slope over dx, pier dra
 sluice / orifice / deck weir cap of 11.0.0), the face found by its quadtree face index. On the B1
 channel the pools up- and downstream of the bridge match the uniform ACC within 1 cm in pressure
 flow and overtopping with 2 m leaves away from the bridge (theta 0.7; at theta 1 the uniform ACC
-itself rings on that 14 m2/s inflow). FV1 bridges stay on the uniform FV1 for now.
+itself rings on that 14 m2/s inflow).
+
+Bridges run on the quadtree FV1 (`fvq`, Boann 13.9.0) the same way: both cells of every bridge face
+kept fine, the uniform FV1's bridge functions (the face list, the energy-level cap on the HLLC
+flux, the implicit pier drag) copied word for word and keyed on the quadtree face index. A mesh of
+fine cells only runs the B1 channel (free outfall) to the uniform FV1's bits; on a sloped B1
+channel at 1 m with coarse cells away from the bridge, the steady depths along the channel match
+the uniform FV1's within a few cm in pressure flow (test_boann_qt_structures.py).
 
 ## Breaklines (`breaklinefile`; ACC and FV1, Boann 11.1.0)
 
