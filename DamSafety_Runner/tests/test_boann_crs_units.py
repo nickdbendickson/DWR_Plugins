@@ -1220,6 +1220,24 @@ _GEOG_DEG = ('GEOGCRS["NAD83",DATUM["d",ELLIPSOID["GRS 1980",6378137,298.2572221
 COMPOUND_FT_BOUNDVERT = 'COMPOUNDCRS["ftUS + NAVD88 geoid",' + WKT2_FT + ',' + _BOUNDVERT + ']'
 COMPOUND_DEG_BOUNDVERT = 'COMPOUNDCRS["deg + NAVD88 geoid",' + _GEOG_DEG + ',' + _BOUNDVERT + ']'
 COMPOUND_M_BOUNDVERT = 'COMPOUNDCRS["UTM + NAVD88 geoid",' + UTM_M + ',' + _BOUNDVERT + ']'
+# Three more non-metre shapes a follow-up pass found still reaching the solver on 14.2.0.
+# A DERIVEDPROJCRS in feet: \bPROJ does not match inside the word, so it was read as no system at
+# all and ran; its base system and deriving conversion are in metres and must not stand in for the
+# foot axis unit. A stray byte before a top-level BOUNDCRS, and a BOUNDCRS two levels deep: the
+# metre TARGETCRS was read in place of the degree SOURCECRS.
+_FT_LU = 'LENGTHUNIT["US survey foot",0.304800609601219]'
+_M_LU = 'LENGTHUNIT["metre",1]'
+DERIVEDPROJ_FT = ('DERIVEDPROJCRS["Site (ftUS)",BASEPROJCRS["b",BASEGEOGCRS["NAD83",DATUM["d",'
+                  'ELLIPSOID["GRS 1980",6378137,298.257222101,' + _M_LU + ']]],CONVERSION["c",'
+                  'METHOD["Transverse Mercator"],PARAMETER["False easting",500000,' + _M_LU + ']]],'
+                  'DERIVINGCONVERSION["a",METHOD["Affine"],PARAMETER["A0",1.0,' + _M_LU + ']],'
+                  'CS[Cartesian,2],AXIS["e",east],AXIS["n",north],' + _FT_LU + ']')
+DERIVEDPROJ_M = DERIVEDPROJ_FT.replace(_FT_LU, _M_LU)
+STRAY_BOUND_DEG = ('xBOUNDCRS[SOURCECRS[' + _GEOG_DEG + '],TARGETCRS[' + UTM_M + '],'
+                   'ABRIDGEDTRANSFORMATION["t",METHOD["m"]]]')
+TWO_LEVEL_BOUND_DEG = ('BOUNDCRS[SOURCECRS[BOUNDCRS[SOURCECRS[' + _GEOG_DEG + '],TARGETCRS[' + UTM_M +
+                       '],ABRIDGEDTRANSFORMATION["i",METHOD["m"]]]],TARGETCRS[' + UTM_M + '],'
+                       'ABRIDGEDTRANSFORMATION["o",METHOD["m"]]]')
 ARC_SP_FT_ZM = ("Projection    STATEPLANE\nFipszone      3301\nDatum         NAD83\n"
                 "Units         FEET\nZunits        METERS\nParameters\n")
 ARC_SP_FT_ZFT = ("Projection    STATEPLANE\nFipszone      3301\nDatum         NAD83\n"
@@ -1286,6 +1304,20 @@ def boann_crs_bound_system_reads_its_source_not_its_target():
     cdv = o.Crs(wkt=COMPOUND_DEG_BOUNDVERT)
     assert cdv.geographic and "degrees" in cu.unit_problem(cdv)
     assert cu.unit_problem(o.Crs(wkt=COMPOUND_M_BOUNDVERT)) == ""  # metre horizontal + metre heights run
+
+
+@test
+def boann_crs_derived_and_wrapped_systems_do_not_run():
+    """14.2.1 (follow-up): three more non-metre shapes stop. A DERIVEDPROJCRS in feet is read as a
+    projected system (its metre base and deriving conversion do not hide the foot axis). A bound
+    system's metre TARGETCRS can no longer be read in place of a feet or degree SOURCECRS: every
+    TARGETCRS hub is cut out, so a stray byte before a top-level BOUNDCRS, and a BOUNDCRS nested two
+    levels deep, both stop. A fully metre derived CRS still runs."""
+    assert cu.wkt_linear_unit(DERIVEDPROJ_FT) == ("US survey foot", 0.304800609601219)
+    assert "US survey foot" in cu.unit_problem(o.Crs(wkt=DERIVEDPROJ_FT))
+    assert cu.unit_problem(o.Crs(wkt=DERIVEDPROJ_M)) == ""       # a metre derived CRS runs
+    assert "degrees" in cu.unit_problem(o.Crs(wkt=STRAY_BOUND_DEG))
+    assert "degrees" in cu.unit_problem(o.Crs(wkt=TWO_LEVEL_BOUND_DEG))
 
 
 @test

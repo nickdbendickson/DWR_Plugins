@@ -168,7 +168,7 @@ def epsg_not_metre(code):
 
 _UNIT_RE = re.compile(r'\b(LENGTHUNIT|UNIT)\s*\[\s*"([^"]*)"\s*,\s*([-+0-9.eE]+)', re.I)
 _ANGLE_WORDS = ("degree", "radian", "grad", "gon", "arc")
-_PROJECTED_RE = re.compile(r"\bPROJ(?:CS|CRS|ECTEDCRS)\s*\[", re.I)
+_PROJECTED_RE = re.compile(r"\b(?:DERIVEDPROJCRS|PROJ(?:CS|CRS|ECTEDCRS))\s*\[", re.I)
 # searched, not anchored: COMPD_CS / COMPOUNDCRS / BOUNDCRS wrap the geographic system
 _GEOGRAPHIC_RE = re.compile(r"\b(?:GEOGCS|GEOGCRS|GEODCRS|GEOGRAPHICCRS|GEODETICCRS)\s*\[", re.I)
 _VERTICAL_RE = re.compile(r"\bVERT(?:_CS|CS|CRS|ICALCRS)\s*\[", re.I)
@@ -304,8 +304,7 @@ def _length_units(text):
     return out
 
 
-_BOUNDCRS_HEAD_RE = re.compile(r"^[\s﻿]*BOUNDCRS\s*\[", re.I)
-_SOURCECRS_RE = re.compile(r"\bSOURCECRS\s*\[", re.I)
+_TARGET_NOISE_RE = re.compile(r"\b(?:TARGETCRS|ABRIDGEDTRANSFORMATION)\s*\[", re.I)
 # sub-objects of a projected, vertical or local system that carry their OWN LENGTHUNIT but do not
 # set the system's axis unit: the base geographic system (its ellipsoid is in metres), and the map
 # projection's conversion / parameters (a false easting's unit). Removing them leaves the axis
@@ -316,23 +315,22 @@ _UNIT_NOISE_RE = re.compile(
 
 
 def _source_crs(wkt):
-    """The CRS to judge from a WKT: the SOURCECRS of a *top-level* BOUNDCRS -- the system the data
-    is really in, its TARGETCRS being only the hub a datum shift reaches -- else the WKT itself.
-    Only a BOUNDCRS that is the whole text is unwrapped; a BOUNDCRS nested as a COMPOUNDCRS's
-    vertical member (the usual NAVD88 geoid-grid form: COMPOUNDCRS[PROJCRS ..., BOUNDCRS[SOURCECRS[
-    VERTCRS ...]]]) is left in place, so the compound's own horizontal part is still read. Without
-    the unwrap a bound system's metre target hides a degree or feet source; with an unanchored
-    search a nested bound vertical hid the feet or degree horizontal, because that bound's SOURCECRS
-    is the metre height and every horizontal reader then saw only it."""
+    """The WKT with every BOUNDCRS hub cut out: its TARGETCRS (the CRS a datum shift reaches
+    toward, never the data's own system) and its ABRIDGEDTRANSFORMATION, at any nesting depth. The
+    data lives in a bound system's SOURCECRS, so cutting only the hub leaves the real horizontal and
+    vertical parts for the readers, whatever wraps them -- a bound system that is the whole WKT, one
+    nested as a COMPOUNDCRS's vertical member (the NAVD88 geoid-grid form), or one two levels deep.
+    A metre TARGETCRS used to be read in place of a feet or degree SOURCECRS in every one of those,
+    and a stray byte before a top-level BOUNDCRS defeated the earlier anchored unwrap."""
     w = wkt or ""
-    if _BOUNDCRS_HEAD_RE.match(w) is None:
-        return w
-    m = _SOURCECRS_RE.search(w)
-    if m is None:
-        return w
-    obj = _object(w, m.start())
-    i = obj.find("[")
-    return obj[i + 1:-1] if i >= 0 else w
+    kept, i = [], 0
+    for m in _TARGET_NOISE_RE.finditer(w):
+        if m.start() < i:                       # inside a hub already cut out
+            continue
+        kept.append(w[i:m.start()])
+        i = m.start() + len(_object(w, m.start()))
+    kept.append(w[i:])
+    return "".join(kept)
 
 
 def _axis_length_units(obj):
