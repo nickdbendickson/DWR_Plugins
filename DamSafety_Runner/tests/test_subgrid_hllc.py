@@ -29,7 +29,7 @@ HVEL = hv.HVEL
 # bed source and implicit friction (cf = (1 + sqrt(1 + 4a)) / 2). Boundaries match subfv_hllc_ref: a FREE edge is a
 # transmissive outflow with a Manning normal-depth floor (flat cell -> Rh = h, so it reduces to
 # subfv_hllc_ref's _free_und on flat tables) against a ghost lowered by the surface's fall into
-# the edge cell (Boann 13.4.0, _plain_edge), and a wall is ideal reflective (zero mass flux, pure
+# the edge cell (Boann 14.0.0, _plain_edge), and a wall is ideal reflective (zero mass flux, pure
 # pressure).
 
 def _vel(hq, hh):
@@ -38,7 +38,7 @@ def _vel(hq, hh):
 
 def _plain_free_und(etac, etain, hc, n2, dx, zc, zin):
     """Manning normal-depth outflow velocity at a flat-cell FREE edge (Rh = h), on the smaller of
-    the surface fall and the bed fall (Boann 13.4.0). Mirrors subfv_hllc_ref._free_und at a flat
+    the surface fall and the bed fall (Boann 14.0.0). Mirrors subfv_hllc_ref._free_und at a flat
     bed, where its Rh = A/W = h, and mf_free_und in kernels_fv.metal. (On these flat beds the edge
     ghost of 13.4.0 is the edge cell itself, so the transmissive flux below is its HLLC flux.)"""
     slope = np.maximum(np.minimum(etain - etac, zin - zc) / dx, 0.0)
@@ -47,7 +47,7 @@ def _plain_free_und(etac, etain, hc, n2, dx, zc, zin):
 
 
 def _plain_edge(hc, un, ut, etac, etain, sgn):
-    """One line of FREE edge faces on a flat bed (Boann 13.4.0, mirrors subfv_hllc_ref._edge where
+    """One line of FREE edge faces on a flat bed (Boann 14.0.0, mirrors subfv_hllc_ref._edge where
     the sub-grid is flat): the ghost is the edge cell's depth lowered by the surface's fall into
     the edge cell; the HLLC flux between them, outflow only (else pressure alone)."""
     hg = np.maximum(hc + np.minimum(etac - etain, 0.0), 0.0)
