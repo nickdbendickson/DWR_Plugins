@@ -439,7 +439,7 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   (float32 rounding) and stays still at rest; flat channel within 1 mm of the HDS-5 headwater at
   1 m and 3.3 m cells; blockage (area and energy) within 1 cm; road-fill valley 4 m: peak culvert
   Q / pool 11.31 / 11.057 m (the independent 2-D model's 11.23 / 11.060). Decks without culverts
-  are byte-identical to 13.5.0 on FV1, FV2 and DG2.
+  are byte-identical to 13.5.1 on FV1, FV2 and DG2.
 - **Checked** (`DamSafety_Runner/tests/test_boann_culvert.py`): table vs direct solve; reader
   errors; a closed box split by a wall levels both sides with exact mass and stays still at rest
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
