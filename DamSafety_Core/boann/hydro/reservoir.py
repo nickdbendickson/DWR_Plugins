@@ -673,7 +673,7 @@ def prepare(par_path, sim_time=None, log=None, tw_series=None, table_now=True):
     return (path of the deck to run, summary dict). Without it: (par_path, None).
     tw_series (t_s, level), read at the tailwater point by a pass of `boann run`, drowns the
     breach of a pool with tailwater "grid" (Boann 13.5.0). With table_now False the table is not written but kept in the summary as reservoir_table,
-    for write_table once the run has finished: `boann run` does so (Boann 13.6.0), so a case
+    for write_table once the run has finished: `boann run` does so (Boann 13.10.0), so a case
     the engine stops (the breakline unit checks run there) leaves an earlier run's table as it
     was. The derived deck is written beside the deck either way (for a TOML case, in its results
     folder)."""

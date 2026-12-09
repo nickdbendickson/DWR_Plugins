@@ -13,7 +13,12 @@ Bridge gates (ACC): the B1 channel on a mesh of fine cells only is the uniform A
 with coarse cells away from the bridge (1 m cells, 2 m leaves upstream and downstream) the steady
 pools upstream and downstream of the bridge are the uniform ACC's within 1 cm in pressure flow and
 overtopping (theta 0.7: at theta 1 the uniform ACC itself rings on this 14 m2/s inflow, 2 m cells
-blow up at the held corner, so the gate compares the damped scheme). FV1 bridges stay uniform-only.
+blow up at the held corner, so the gate compares the damped scheme).
+
+Bridge gates (FV1, Boann 13.9.0; `fvq` refuses water-level edges, so the B1 channel ends in a free
+outfall): on a mesh of fine cells only it is the uniform FV1 bit for bit; on a sloped B1 channel
+at 1 m with coarse cells away from the bridge the steady depths along the channel are the uniform
+FV1's within 5 cm in pressure flow.
 """
 import os
 import shutil
@@ -205,10 +210,75 @@ def boann_qt_bridge_pools_match_the_uniform_acc():
             shutil.rmtree(d, ignore_errors=True)
 
 
+def _b1_fv(deck_top, sim=300.0, dx=1.0, free=False):
+    """The B1 channel for `fvq` (it refuses water-level edges): closed at the east end, 0.3 m deep
+    at the start, 40 m3/s in, a bridge with its low chord at 0.6 m, so the pool upstream of the
+    bridge stands 24 cm above the one downstream by 5 min in pressure flow (deck_top 12); or a
+    free outfall at the east end (free=True)."""
+    def make(f):
+        par = cc.b1_channel(f, dx=dx, q=40.0, tail=0.3, sim=sim, low_chord=0.6,
+                            deck_top=deck_top,
+                            extra=["qt_point_radius 10", "saveint {:g}".format(sim)])
+        bci = os.path.join(f, "run.bci")
+        with open(bci) as fh:
+            lines = [ln for ln in fh.read().splitlines() if " HFIX " not in ln]
+        if free:
+            lines.append("E -1e9 1e9 FREE")
+        with open(bci, "w") as fh:
+            fh.write("\n".join(lines) + "\n")
+        return par
+    return make
+
+
+@test
+def boann_qt_fv1_bridge_all_fine_is_the_uniform_fv1_bit_for_bit():
+    """G0 with an FV1 bridge (Boann 13.9.0): the B1 channel, closed and with a free outfall, on a
+    mesh of fine cells only writes the uniform FV1's .max and .maxVc, in the same steps."""
+    _need_cpu_build()
+    for free in (False, True):
+        su, sq, out, _c, _m = _pair_files(_b1_fv(12.0, sim=600.0, dx=2.0, free=free), efv.run_par,
+                                          efq.run_par, (".max", ".maxVc"), levels=_fine_levels)
+        _same_bits(out, "FV1 bridge (free outfall {})".format(free))
+        if su["steps"] != sq["steps"]:
+            raise AssertionError("steps {} vs {}".format(su["steps"], sq["steps"]))
+        if not sq.get("bridges"):
+            raise AssertionError("no bridge summary in the stats")
+
+
+@test
+def boann_qt_fv1_bridge_pools_match_the_uniform_fv1():
+    """The B1 channel (closed) at 1 m with 2 m leaves away from the bridge, on `fvq`: in pressure
+    flow (deck 12 m; the bridge holds the upstream pool 24 cm over the downstream one) and
+    overtopping (deck 3 m), the pools up- and downstream of the bridge at 5 min are the uniform
+    FV1's within 1 cm, so is the head across the bridge; volume kept to 0.01 m3 of 12,000."""
+    _need_cpu_build()
+    for deck in (12.0, 3.0):
+        d = tempfile.mkdtemp(prefix="qtbrf_")
+        try:
+            pu = _b1_fv(deck)(os.path.join(d, "u"))
+            efv.run_par(pu, backend="cpu", log=_quiet)
+            pq = _b1_fv(deck)(os.path.join(d, "q"))
+            sq = efq.run_par(pq, backend="cpu", log=_quiet)
+            if len(sq["quadtree"]["cells_by_size"]) < 2:
+                raise AssertionError("one level: {}".format(sq["quadtree"]))
+            (uu, du), (uq, dq) = _pools(pu), _pools(pq)
+            if abs(uu - uq) > 0.01 or abs(du - dq) > 0.01 or abs((uu - du) - (uq - dq)) > 0.01:
+                raise AssertionError("deck {}: pools {} / {} vs uniform {} / {}".format(
+                    deck, uq, dq, uu, du))
+            if deck == 12.0 and not uq - dq > 0.15:
+                raise AssertionError("the bridge held back no head: {} / {}".format(uq, dq))
+            if abs(sq["mass_error_m3"]) > 0.01:
+                raise AssertionError("volume error {}".format(sq["mass_error_m3"]))
+            if not sq.get("bridges"):
+                raise AssertionError("no bridge summary in the stats")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def qt_culvert_gpu_vs_cpu(backend):
     """The X1 valley (4 m) with its culvert on both quadtree engines, backend against the CPU build
     (ACC: the float64 build): the culvert's peak flow within 2 %, peak depth within 2 cm where
-    either is wet; and the ACC bridge (B1 pressure flow) pools within 1 cm. test_boann_opencl.py
+    either is wet; and the ACC and FV1 bridges (B1 pressure flow) pools within 1 cm. test_boann_opencl.py
     runs it on OpenCL, the Metal workflow on the Mac."""
     out = {}
     for name, quad in (("accq", eaq.run_par), ("fvq", efq.run_par)):
@@ -249,6 +319,24 @@ def qt_culvert_gpu_vs_cpu(backend):
         raise AssertionError("accq bridge on {}: pools {} vs {}".format(backend, pools[backend],
                                                                        pools["cpu"]))
     out["accq_bridge"] = {"pools": pools}
+    # the FV1 bridge (Boann 13.9.0): B1 closed, pressure flow, 1 m with 2 m leaves
+    pools = {}
+    for bk in ("cpu", backend):
+        d = tempfile.mkdtemp(prefix="qtbrfg_")
+        try:
+            par = _b1_fv(12.0)(d)
+            s = efq.run_par(par, backend=bk, log=_quiet)
+            if s["backend"] != bk:
+                raise AssertionError("fvq bridge ran on {}".format(s["backend"]))
+            pools[bk] = _pools(par)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    du = abs(pools["cpu"][0] - pools[backend][0])
+    dd = abs(pools["cpu"][1] - pools[backend][1])
+    if du > 0.01 or dd > 0.01:
+        raise AssertionError("fvq bridge on {}: pools {} vs {}".format(backend, pools[backend],
+                                                                      pools["cpu"]))
+    out["fvq_bridge"] = {"pools": pools}
     return out
 
 

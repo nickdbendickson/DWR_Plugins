@@ -287,7 +287,7 @@ def boann_cli_writes_products_and_run_json():
         assert keys[0] == "case" and "demfile" in keys and "bdyfile" in keys, keys
         assert all(len(e["sha256"]) == 64 for e in run["inputs"] + run["outputs"])
         assert abs(run["mass_balance"]["error_pct"]) < 1.0
-        # the deck declares no units (Boann 13.6.0): run.json records the assumption and says so
+        # the deck declares no units (Boann 13.10.0): run.json records the assumption and says so
         assumed = "metres (assumed; unverified)"
         assert run["units"] == {"z": assumed, "xy": assumed}, run["units"]
         assert len(run["warnings"]) == 1 and "declares no z_units or xy_units" in \

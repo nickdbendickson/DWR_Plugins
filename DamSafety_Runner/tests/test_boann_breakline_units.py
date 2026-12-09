@@ -1,4 +1,4 @@
-"""Boann breaklines under the DEM unit contract (Boann 13.6.0, breakline.load's unit checks):
+"""Boann breaklines under the DEM unit contract (Boann 13.10.0, breakline.load's unit checks):
 
 breakline heights (vertex z, crest_z, the breaklinedem) are metres on the DEM's datum and the
 coordinates are in the DEM's CRS. A crest face that reads as feet stops: as metres it stands
@@ -25,7 +25,7 @@ the line, or a strip of fewer than 100 cells, stops where the overlap's percenti
 crest from crest_z or vertex z that high warns unless it is 9999, which never reads as feet
 either, whatever the ground; every feet stop names decimetres, centimetres and millimetres,
 which can read as feet too, and a model DEM in feet against a breaklinedem in metres is named
-(13.6.0 review). A line whose crest lies
+(13.10.0 review). A line whose crest lies
 more than 15 m below the ground in the median warns, whatever its source and whether or not it
 gives faces; through every engine that runs the deck the warnings are in the run's stats and
 run.json, and `boann mesh` prints them. Through cli.run a feet breakline stops with the message."""
@@ -255,7 +255,7 @@ def boann_breaklinedem_partly_in_feet_stops_under_the_line():
         msg = _stops(lambda: _with_dem(d, m), ["line1", "the breaklinedem lidar.asc",
                                                "read as feet", "partly in feet"])
         assert "36 of its 36 crest faces" in msg, msg
-        assert SMALLER + "instead." in msg, msg       # on North Dakota ground too (13.6.0 review)
+        assert SMALLER + "instead." in msg, msg       # on North Dakota ground too (13.10.0 review)
         # an east-west line across the seam of a grid half in feet: half its faces
         m = _fine()
         m[:, C_LINE:] /= FT
@@ -377,7 +377,7 @@ def boann_breakline_9999_never_reads_as_feet_and_every_feet_stop_names_smaller_u
     d = tempfile.mkdtemp(prefix="boann_bl_9999_")
     try:
         # on 2900 m ground 9999 as feet would be 148 m above it: the wall value never reads as
-        # feet, from crest_z or vertex z, and does not warn (13.6.0 review)
+        # feet, from crest_z or vertex z, and does not warn (13.10.0 review)
         hi = np.full((NY, NX), 2900.0)
         for feats in ([(_line(), {"crest_z": 9999.0})], [(_line(z=[9999.0, 9999.0]), {})]):
             crest, notes = _load_on(d, hi, feats)

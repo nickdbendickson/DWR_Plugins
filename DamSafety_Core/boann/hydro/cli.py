@@ -238,14 +238,14 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
     trouble = crs_units.unit_problem(case_crs)
     from . import deckio
     if trouble:
-        # Boann 13.6.0: the stop says what its route does to the heights the deck declares in
+        # Boann 13.10.0: the stop says what its route does to the heights the deck declares in
         # feet (converted by the reprojection, or to be multiplied once), and how gdalwarp,
         # which does not read the deck, is given a crs key's system
         par = deckio_par(par_path)
         raise CliError(crs_units.stop_message(
             trouble, case_crs.source, crs=case_crs, key=par.get("crs") not in (None, True, ""),
             declared=deckio.declared_feet(par)))
-    # Boann 13.6.0, the DEM unit contract: refuse a feet deck before the run. After the
+    # Boann 13.10.0, the DEM unit contract: refuse a feet deck before the run. After the
     # coordinate-system check, so a case whose .prj or crs is in feet gets the route for its
     # own system (a local or ArcInfo one cannot take deckio's gdalwarp -s_srs route)
     try:
@@ -257,7 +257,7 @@ def run(par_path, solver=None, backend=None, limiter=None, progress=False, quiet
     # coordinate-system check and the declaration, so a .par case they stop writes nothing (a
     # TOML case's deck went into its results folder above, before any check). The breakline unit
     # checks run in the engine, after the derived deck is written beside the deck, so the routed
-    # table goes into the results folder only once the run has finished (Boann 13.6.0): a case
+    # table goes into the results folder only once the run has finished (Boann 13.10.0): a case
     # they stop leaves an earlier run's table as it was
     from . import reservoir
     try:

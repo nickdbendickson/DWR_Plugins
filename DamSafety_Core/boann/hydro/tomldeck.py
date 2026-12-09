@@ -86,6 +86,8 @@ writes that .par so it can be read or kept.
     finest = 2.0                 # m: must be the DEM's cell (qt_finest, checked)
     coarsest = 16.0              # m (qt_coarsest; default 8x finest)
     tol = 0.10                   # m: relief rule (qt_tol)
+    relief = "plane"             # relief from each cell's plane, not its mean (qt_relief; 13.7.0)
+    dry_skip = false             # quadtree FV1's dry-tile skip off (qt_dryskip 0; on by default)
     refine_channels = true       # qt_channels; channel_km2 / channel_buffer (m)
     line_buffer = 20.0           # m each side of breaklines (qt_line_buffer)
     point_radius = 300.0         # m around inflow points (qt_point_radius)
@@ -140,11 +142,13 @@ NUMBERS = {("domain", "roughness"): "fpfric", ("domain", "arrival_depth"): "init
            ("mesh", "channel_km2"): "qt_channel_km2", ("mesh", "channel_buffer"): "qt_channel_buffer",
            ("mesh", "line_buffer"): "qt_line_buffer", ("mesh", "point_radius"): "qt_point_radius"}
 WORDS = {("output", "dirroot"): "dirroot", ("output", "resroot"): "resroot",
-         ("losses", "method"): "losses", ("losses", "frozen"): "frozen"}
+         ("losses", "method"): "losses", ("losses", "frozen"): "frozen",
+         ("mesh", "relief"): "qt_relief"}
 FLAGS = {("sources", "physicalinflow"): "physicalinflow", ("losses", "runon"): "runon",
          ("mesh", "refine_channels"): "qt_channels"}
 # the DEM unit contract (deckio.resolve_units): written as the .par words of the same name
 UNITS = {("domain", "z_units"): "z_units", ("domain", "xy_units"): "xy_units"}
+OFF_FLAGS = {("mesh", "dry_skip"): "qt_dryskip"}    # on by default; false writes '<word> 0'
 KEPT = {("domain", "crs"), ("domain", "dx_fine"), ("output", "arrival_depths"),
         ("output", "outputs"), ("output", "extent_depths"), ("output", "arrival_bands")}
 SPECIAL = {("domain", "dem_fine"), ("domain", "r"), ("solver", "name"), ("solver", "backend"),
@@ -379,6 +383,11 @@ def read_case(path):
                     raise TomlError("[{}] {} must be true or false".format(t, k))
                 if v:
                     lines.append((FLAGS[key], None))
+            elif key in OFF_FLAGS:
+                if not isinstance(v, bool):
+                    raise TomlError("[{}] {} must be true or false".format(t, k))
+                if not v:
+                    lines.append((OFF_FLAGS[key], "0"))
             elif key in KEPT:
                 if (k == "crs" and isinstance(v, str)
                         and os.path.isfile(os.path.join(wd, v))):

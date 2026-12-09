@@ -58,7 +58,7 @@ def call(what, fn, *args, **kw):
     (CE_None and OGRERR_NONE are 0), or leaves a failure in GDAL's error state, as exception mode
     raises then (not for gdal.Warp and GDAL's other utility functions: exception mode clears a
     failure they recovered from). What a failed call returned is let go of before the error is
-    raised, so a dataset it opened is closed. Boann 13.6.0."""
+    raised, so a dataset it opened is closed. Boann 13.10.0."""
     from osgeo import gdal
     gdal.ErrorReset()
     try:
