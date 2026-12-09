@@ -1339,6 +1339,36 @@ def boann_crs_foot_name_with_metre_or_absent_factor_stops():
 
 
 @test
+def boann_crs_trailing_metre_after_foot_axes_stops():
+    """14.4.1 (review of #704): a metre LENGTHUNIT written AFTER the foot axes -- a CS-level unit,
+    or any metre unit outside the PARAMETER / CONVERSION / base sub-objects that _axis_length_units
+    cuts -- used to become the axis unit again (the readers took units[-1]) and a feet grid ran. The
+    projected, vertical and local readers now take the first non-metre unit, so each stops; a true
+    metre system (only metre units) still runs. wkt_vertical_unit also reads the SOURCECRS, so a
+    metre VERTCRS that lives only in a bound system's TARGETCRS is not read as the data's heights."""
+    proj = ('PROJCRS["ND ft",CS[Cartesian,2],AXIS["E",east,LENGTHUNIT["foot",0.3048]],'
+            'AXIS["N",north,LENGTHUNIT["foot",0.3048]],LENGTHUNIT["metre",1]]')
+    vert = ('VERTCRS["H ft",VDATUM["d"],CS[vertical,1],AXIS["H",up,LENGTHUNIT["foot",0.3048]],'
+            'LENGTHUNIT["metre",1]]')
+    loc = ('ENGCRS["site ft",EDATUM["d"],CS[Cartesian,2],AXIS["X",east,LENGTHUNIT["foot",0.3048]],'
+           'AXIS["Y",north,LENGTHUNIT["foot",0.3048]],LENGTHUNIT["metre",1]]')
+    boundvert = ('BOUNDCRS[SOURCECRS[PROJCRS["ft",CS[Cartesian,2],'
+                 'AXIS["E",east,LENGTHUNIT["foot",0.3048]],AXIS["N",north,LENGTHUNIT["foot",0.3048]]]],'
+                 'TARGETCRS[VERTCRS["v",VDATUM["d"],CS[vertical,1],AXIS["H",up,LENGTHUNIT["metre",1]]]],'
+                 'ABRIDGEDTRANSFORMATION["t",METHOD["m"]]]')
+    projm = ('PROJCRS["ND m",CS[Cartesian,2],AXIS["E",east,LENGTHUNIT["metre",1]],'
+             'AXIS["N",north,LENGTHUNIT["metre",1]],LENGTHUNIT["metre",1]]')
+    assert cu.wkt_linear_unit(proj) == ("foot", 0.3048)
+    assert cu.wkt_vertical_unit(vert) == ("foot", 0.3048)
+    assert cu.wkt_local_unit(loc) == ("foot", 0.3048)
+    for w in (proj, vert, loc):
+        assert cu.unit_problem(o.Crs(wkt=w)) != "", w
+    assert cu.wkt_vertical_unit(boundvert) is None               # target's metre not read as heights
+    assert cu.unit_problem(o.Crs(wkt=boundvert)) != ""           # still stops on the feet source
+    assert cu.unit_problem(o.Crs(wkt=projm)) == ""               # a true metre system still runs
+
+
+@test
 def boann_crs_arcinfo_metre_heights_are_not_multiplied():
     """14.2.1: an ArcInfo .prj in feet with Zunits METERS has metre heights; the stop no longer
     tells the user to multiply them (which would shrink true heights 3.28x). Zunits in feet, or

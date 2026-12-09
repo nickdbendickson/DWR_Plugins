@@ -359,6 +359,20 @@ def _axis_length_units(obj):
     return _length_units("".join(kept))
 
 
+def _axis_unit(units):
+    """The axis unit of a projected / vertical / local object, from _axis_length_units' list: the
+    first non-metre length unit, else the last. A system can carry a metre LENGTHUNIT at the CS
+    level (or any metre unit the axes do not use) AFTER its foot axes, outside the PARAMETER /
+    CONVERSION / base sub-objects _axis_length_units cuts; `units[-1]` alone would then read that
+    trailing metre and run a feet grid. A real metre system has only metre units, so the last is
+    returned; a known non-metre NAME with a metre or absent factor is already its true factor here
+    (see _length_units), so it is caught as non-metre too."""
+    for name, factor in units:
+        if abs(factor - 1.0) > 1e-4:
+            return (name, factor)
+    return units[-1] if units else None
+
+
 def wkt_geographic(wkt):
     """True when the WKT's horizontal system is geographic: no projected system in it, and a
     geographic one that comes before any vertical one (a compound or bound system wraps it)."""
@@ -379,7 +393,7 @@ def wkt_linear_unit(wkt):
     if not m:
         return None
     units = _axis_length_units(_object(w, m.start()))
-    return units[-1] if units else None
+    return _axis_unit(units)
 
 
 _EPSG_ID_RE = re.compile(r'\b(?:AUTHORITY\["EPSG",\s*"?|ID\["EPSG",\s*)(\d{4,6})', re.I)
@@ -424,13 +438,14 @@ def wkt_epsg(wkt):
 def wkt_vertical_unit(wkt):
     """(name, metres per unit) of the heights of a WKT's vertical system, or None. The vertical
     object's own axis unit, not a transformation PARAMETER's (which may be the metre), whatever
-    order the WKT writes them in."""
-    w = wkt or ""
+    order the WKT writes them in, and the SOURCECRS's vertical part, not a bound system's TARGETCRS
+    (whose metre VERTCRS is the datum-shift hub's, never the data's heights)."""
+    w = _source_crs(wkt or "")
     v = _VERTICAL_RE.search(w)
     if not v:
         return None
     units = _axis_length_units(_object(w, v.start()))
-    return units[-1] if units else None
+    return _axis_unit(units)
 
 
 def wkt_local_unit(wkt):
@@ -443,7 +458,7 @@ def wkt_local_unit(wkt):
     if loc is None or (v is not None and v.start() < loc.start()):
         return None
     units = _axis_length_units(_object(w, loc.start()))
-    return units[-1] if units else None
+    return _axis_unit(units)
 
 
 def wkt_projection_kind(wkt):
