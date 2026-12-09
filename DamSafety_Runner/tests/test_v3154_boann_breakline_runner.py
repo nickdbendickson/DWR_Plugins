@@ -264,6 +264,34 @@ def runner_breakline_notes_of_a_pass_replace_the_last_ones_in_its_folder():
 
 
 @test
+def runner_boann_notes_file_read_only_for_a_taking_engine_with_breaklines():
+    """_boann_notes reads a pass's kept Boann breakline notes from BOANN_NOTES_FILE, but only
+    for a run that has breaklines on an engine that takes them. A resumed read with a non-taking
+    engine (FV2, NIT), or with no breaklines, leaves a stale file alone, so old notes never
+    surface under the wrong engine; a missing or unreadable file gives []."""
+    notes = ["Boann breaklines (lisflood): 1 breakline(s) lie more than 15 m below",
+             "Boann breaklines (lisflood): "
+             + lfmod._runner_breakline_sentence(lfmod.LisfloodSettings(lfmod.GPU_EXE))]
+    t = tempfile.mkdtemp()
+    try:
+        with open(os.path.join(t, lfmod.BOANN_NOTES_FILE), "w", encoding="utf-8") as f:
+            json.dump(notes, f)
+        assert lfmod._boann_notes(t, lfmod.LisfloodSettings(lfmod.GPU_EXE,
+                                                            breaklines=[_road()])) == notes
+        for exe in (lfmod.GPU_FV2_EXE, lfmod.GPU_SUBLI_EXE):
+            assert lfmod._boann_notes(t, lfmod.LisfloodSettings(exe, breaklines=[_road()])) == []
+        assert lfmod._boann_notes(t, lfmod.LisfloodSettings(lfmod.GPU_EXE)) == []  # no breaklines
+        assert lfmod._boann_notes(tempfile.mkdtemp(dir=t),
+                                  lfmod.LisfloodSettings(lfmod.GPU_EXE, breaklines=[_road()])) == []
+        with open(os.path.join(t, lfmod.BOANN_NOTES_FILE), "w", encoding="utf-8") as f:
+            f.write("{not json")
+        assert lfmod._boann_notes(t, lfmod.LisfloodSettings(lfmod.GPU_EXE,
+                                                            breaklines=[_road()])) == []
+    finally:
+        shutil.rmtree(t, True)
+
+
+@test
 def runner_breakline_dem_unit_error_names_breakline_dem_z():
     """A crest raster that records no elevation unit, with model.breakline_dem_z auto: the
     error names model.breakline_dem_z, not only the DEM's setting; an explicit unit reads."""
@@ -409,6 +437,7 @@ if __name__ == "__main__":
                runner_breakline_deck_gets_only_the_lines_on_its_grid,
                runner_breakline_stop_is_only_a_breakline_stop,
                runner_breakline_notes_of_a_pass_replace_the_last_ones_in_its_folder,
+               runner_boann_notes_file_read_only_for_a_taking_engine_with_breaklines,
                runner_breakline_dem_unit_error_names_breakline_dem_z,
                runner_boann_breakline_runs_far_lines_warnings_and_stops):
         fn()
