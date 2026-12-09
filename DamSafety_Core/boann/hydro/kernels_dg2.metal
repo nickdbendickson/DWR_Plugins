@@ -150,9 +150,9 @@ struct Params {
     uint bbase;           // their block's offset in ser_q
     uint n_zface;         // unused here (FV1's breakline crest faces, 11.1.0; keeps the layout)
     uint zbase;           // unused here (FV1's crest block offset; keeps the layout)
-    float visc3d;         // Boann 14.5.0: Wu eddy viscosity, C3D (0 = off; k_viscn_dg2)
-    float visc2d;         // Boann 14.5.0: Wu eddy viscosity, C2D (0 = off)
-    uint ndep;            // Boann 14.5.0: where the depth-varying n grids start in n2 (0 = off; FV1, DG2)
+    float visc3d;         // Boann 14.6.0: Wu eddy viscosity, C3D (0 = off; k_viscn_dg2)
+    float visc2d;         // Boann 14.6.0: Wu eddy viscosity, C2D (0 = off)
+    uint ndep;            // Boann 14.6.0: where the depth-varying n grids start in n2 (0 = off; FV1, DG2)
 };
 
 // Buffer layout for the DG2 scheme (its own order, 0..29; Params at 30). The three conserved
@@ -1177,7 +1177,7 @@ inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zin, 
     return fl;
 }
 
-// -- depth-varying Manning n (Boann 14.5.0, roughness.py; Params.ndep > 0) ----------------------
+// -- depth-varying Manning n (Boann 14.6.0, roughness.py; Params.ndep > 0) ----------------------
 // Five grids follow in n2 from n2[ndep]: y1, n1, y2, n2 (the curve: n1 at depth y1 or less, n2 at y2 or
 // more, straight between) and the ice underside n (0: no cover); y1 < 0: the cell has no curve and
 // keeps the n the host wrote. k_ndep_* writes each curve cell's n^2 at its depth at the step's start,
@@ -1668,7 +1668,7 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
     }
 }
 
-// -- eddy viscosity (Boann 14.5.0; Params.visc3d / visc2d > 0, deck word "visc wu") ----------------
+// -- eddy viscosity (Boann 14.6.0; Params.visc3d / visc2d > 0, deck word "visc wu") ----------------
 // The Wu turbulence closure as Collecutt, Gao & Syme (2020, River Flow 2020, Eq. 9) trialled it for
 // the depth-averaged equations: nu_t = sqrt(nu_2D^2 + nu_3D^2), nu_3D = C3D lm U*, nu_2D = C2D lm^2
 // |S_2D|, U* = sqrt(g) n |U| / h^(1/6) (the bed friction velocity from Manning), |S_2D| =

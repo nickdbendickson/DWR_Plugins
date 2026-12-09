@@ -89,7 +89,7 @@ class Deck:
         self.valid = np.isfinite(z) & (z != NODATA)
         self.z = np.where(self.valid, z, 0.0)
         self.n = np.where(self.valid, n, 0.0)
-        # ice cover (ice.py) and depth-varying n (roughness.py), Boann 14.5.0: None unless asked
+        # ice cover (ice.py) and depth-varying n (roughness.py), Boann 14.6.0: None unless asked
         self.z, self.n, self.ice, self.depth_n = rough.deck_extras(
             par, wd, self.z, self.n, self.valid, dx, xll, yll)
         self.h0 = np.where(self.valid, np.maximum(h0, 0.0), 0.0)
@@ -131,7 +131,7 @@ class Deck:
                 self.cfl, self.theta))
         self.fric2d = "1dfriction" not in par
         self.dg2_limiter = "nolimitslopes" not in par
-        # Boann 14.5.0: DG2's Wu eddy viscosity (C3D, C2D) or None (roughness.visc_from_par)
+        # Boann 14.6.0: DG2's Wu eddy viscosity (C3D, C2D) or None (roughness.visc_from_par)
         self.visc = rough.visc_from_par(par)
         res = os.path.join(wd, str(par.get("dirroot", "results")))
         os.makedirs(res, exist_ok=True)

@@ -15,7 +15,7 @@ writes that .par so it can be read or kept.
     crs = "EPSG:26914"           # the outputs' coordinate system (EPSG, WKT or a .prj path)
     dem_fine = "dem1m.asc"       # NIT: a fine DEM that becomes the DEMfile, with r below
     r = 4                        # NIT / subfv: sub-grid factor (the deck word "subgrid")
-    roughness_classes = "lc.asc" # nclassfile: land-cover class grid for depth-varying n (14.5.0)
+    roughness_classes = "lc.asc" # nclassfile: land-cover class grid for depth-varying n (14.6.0)
     roughness_depth_table = "nd.txt"  # ndepthfile: CLASS Y1 N1 Y2 N2 per line (with the above)
 
     [time]
@@ -37,7 +37,7 @@ writes that .par so it can be read or kept.
     breaklines = "fills.geojson" # breaklinefile: crest elevations on cell edges (ACC, FV1)
     breakline_dem = "lidar1m.asc"  # breaklinedem: where crests come from when the lines carry no z
     structures = "works.geojson" # structurefile: weirs, roads, gates, pumps (ACC, NIT, FV1)
-    ice = "ice.geojson"          # icefile: static ice cover polygons (14.5.0; ice_thickness,
+    ice = "ice.geojson"          # icefile: static ice cover polygons (14.6.0; ice_thickness,
                                  # ice_n, ice_sg go in [solver])
     physicalinflow = true
 
@@ -60,8 +60,8 @@ writes that .par so it can be read or kept.
     name = "acc"                 # acc, fv, fv2, dg2, subfv, nit (the command line's --solver wins)
     limitslopes = true           # any other key is a .par word: true writes the bare word,
     facerule = "slope"           # false leaves it out, a value writes "word value"
-    ndepth = "0.2 0.06 2.0 0.025"  # one depth-varying n curve everywhere (ACC, FV1, DG2; 14.5.0)
-    visc = "wu"                  # DG2 Wu eddy viscosity ("wu C3D C2D"; 14.5.0)
+    ndepth = "0.2 0.06 2.0 0.025"  # one depth-varying n curve everywhere (ACC, FV1, DG2; 14.6.0)
+    visc = "wu"                  # DG2 Wu eddy viscosity ("wu C3D C2D"; 14.6.0)
 
     [losses]                     # losses (losses.py, Boann 11.2.0 / 13.3.0); off when absent
     method = "scs"               # losses: scs (curve number) or greenampt

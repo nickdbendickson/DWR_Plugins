@@ -576,7 +576,7 @@ reads the soil group per cell (1-4 = A-D; 5-7 = A/D, B/D, C/D take D, or their d
 with `--drained`). `greenampt` maps USDA texture classes 1-11 (sand ... clay) through Rawls,
 Brakensiek and Miller (1983) Table 1 means, deficit = effective porosity x (1 - saturation).
 
-## Ice cover, depth-varying n and DG2 eddy viscosity (Boann 14.5.0)
+## Ice cover, depth-varying n and DG2 eddy viscosity (Boann 14.6.0)
 
 All three are off unless the deck asks for them; a deck without the words writes byte-identical files.
 
