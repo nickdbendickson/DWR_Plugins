@@ -186,7 +186,9 @@ def runner_breakline_stop_is_only_a_breakline_stop():
     """The Runner sentence goes on a Boann stop raised from breakline.BreaklineError on a pass
     whose deck held breaklines; not on another stop whose text names a breakline path, nor on a
     pass that wrote none. The sentence names the two settings, dem.z_units, the feet choices and
-    the grid's origin, and fits the batch summary's 500 characters with the engine's name."""
+    the grid's origin, and says again for the Runner each remedy of Boann's that only a deck can
+    take (crest_z, breakline_heights, decimetres, vertex z of 0); the stop's pointer before
+    Boann's message is short (the batch summary keeps a message's first 500 characters)."""
     from nd_breach_runner.core import metalflood as mf
 
     def chained(cls):
@@ -213,8 +215,21 @@ def runner_breakline_stop_is_only_a_breakline_stop():
                  '"feet" or "us_feet"', "dem.z_units", "add 512000 to x, 5200000 to y",
                  "writes it again every pass", "not in the deck"):
         assert want in s, (want, s)
-    assert len("Boann (shock-capturing, quadtree) stopped on this pass's breaklines. " + s +
-               " Boann: breakline") <= 500
+    for k in ("not Runner settings", "convert the raster", "Vertex z of 0"):
+        assert k not in s, (k, s)
+    feet = ("... A wall meant never to overtop can take crest_z 9999; if these heights really "
+            "are metres, add breakline_heights metres to the deck. If they are in decimetres, "
+            "centimetres or millimetres, divide them by 10, 100 or 1000 instead.")
+    s = lfmod._runner_breakline_sentence(st, feet)
+    assert "The deck words crest_z and breakline_heights are not Runner settings" in s, s
+    assert "model.breakline_dem_z takes meters, feet or us_feet only, so convert the raster" in s
+    assert "Vertex z of 0" not in s
+    s = lfmod._runner_breakline_sentence(st, "Vertex z all 0 are placeholders from a 3-D export: "
+                                             "... so drop the third coordinate.")
+    assert s.endswith("Vertex z of 0 come from that raster, not from the layer: it reads 0 "
+                      "under the line (a 0 fill, or a NoData value it does not declare)."), s
+    p = lfmod._breakline_pointer("Boann (shock-capturing, quadtree)")
+    assert "model.breakline_dem_z" in p and "dem.z_units" in p and len(p) < 200, (len(p), p)
 
 
 @test
@@ -311,7 +326,9 @@ def runner_boann_breakline_runs_far_lines_warnings_and_stops():
       two warnings, and the Runner's sentence, in the run log, lisflood.log and the run's notes
       on ACC, FV1, fvq and accq; the log does not say lines were left out; a resumed run reads
       the same notes; the next pass in the folder with good crests drops them;
-    - crests in feet stop the run with the Runner sentence first, then Boann's message."""
+    - crests in feet stop the run (ACC, fvq) with a short Runner pointer, Boann's message (its
+      reason within the batch summary's 500 characters) and the Runner sentence, which says
+      again the deck-only remedies (crest_z 9999, breakline_heights, decimetres)."""
     _need = __import__("nd_breach_runner.tests.test_boann_accq", fromlist=["_need_cpu_build"])
     _need._need_cpu_build()
     old = os.environ.get("DAMSAFETY_MF_BACKEND")
@@ -343,7 +360,9 @@ def runner_boann_breakline_runs_far_lines_warnings_and_stops():
             mine = [n for n in env.notes if n.startswith(pre)]
             assert len(mine) == 3 and mine[0].startswith(pre + below), (exe, env.notes)
             assert above in mine[1] and "tower" in mine[1], (exe, mine)
-            assert mine[2] == pre + lfmod._runner_breakline_sentence(st), (exe, mine)
+            assert mine[2] == pre + lfmod._runner_breakline_sentence(st, " ".join(
+                n[len(pre):] for n in mine[:2])), (exe, mine)
+            assert "not Runner settings" in mine[2] and "convert the raster" in mine[2], mine[2]
             for n in mine:
                 assert n in logged and n in log, (exe, n, logged)
             assert not [m for m in logged if "meet this pass's grid" in m], (exe, logged)
@@ -359,14 +378,22 @@ def runner_boann_breakline_runs_far_lines_warnings_and_stops():
             assert not isinstance(r, Exception), (exe, r)
             assert not [n for n in r[1].notes if n.startswith(lfmod.BOANN_NOTE)], r[1].notes
             assert not os.path.exists(os.path.join(t, sub, lfmod.BOANN_NOTES_FILE))
-        r = _run(t, lfmod.GPU_EXE, [_road(z=lambda g: (g + 2.0) / FT)], "feet")
-        assert isinstance(r, lfmod.ModelError), r
-        m = str(r)
-        assert m.startswith("Boann stopped on this pass's breaklines. " + RUNNER), m
-        i = m.index(" Boann: ")
-        assert "add 512000 to x, 5200000 to y" in m[:i] and "model.breakline_dem_z" in m[:i]
-        for want in ("read as feet", "multiply them by 0.3048"):
-            assert want in m[i:], (want, m)
+        for exe in (lfmod.GPU_EXE, lfmod.GPU_FVQ_EXE):
+            r = _run(t, exe, [_road(z=lambda g: (g + 2.0) / FT)], "feet")
+            assert isinstance(r, lfmod.ModelError), r
+            m = str(r)
+            tag = "Boann (shock-capturing, quadtree)" if exe == lfmod.GPU_FVQ_EXE else "Boann"
+            assert m.startswith(lfmod._breakline_pointer(tag) + " Boann: breakline CR 10: "), m
+            # the batch summary (ndbreach_cli: a message's first 500 characters) keeps the
+            # Runner's settings and Boann's reason
+            for want in ("model.breakline_dem_z", "dem.z_units", "they read as feet"):
+                assert want in m[:500], (want, m[:500])
+            i = m.index(" " + RUNNER)
+            for want in ("multiply them by 0.3048", "divide them by 10, 100 or 1000"):
+                assert want in m[:i], (want, m)
+            for want in ("add 512000 to x, 5200000 to y", "are not Runner settings",
+                         "convert the raster to metres"):
+                assert want in m[i:], (want, m[i:])
     finally:
         if old is None:
             os.environ.pop("DAMSAFETY_MF_BACKEND", None)

@@ -1644,7 +1644,7 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
         ws = [str(w) for w in bk.get("warnings") or []]
         if ws:
             pre = boann_note_prefix(workdir)
-            notes = [pre + w for w in ws] + [pre + _runner_breakline_sentence(st)]
+            notes = [pre + w for w in ws] + [pre + _runner_breakline_sentence(st, " ".join(ws))]
             for n in notes:
                 say(n)
             with open(notes_path, "w", encoding="utf-8") as f:
@@ -1653,9 +1653,10 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
         raise Cancelled("cancelled")
     except mf.EngineError as e:
         if _breakline_stop(st, e):
-            # the Runner's sentence first: the batch summary keeps a message's first 500 chars
-            raise ModelError("{} stopped on this pass's breaklines. {} Boann: {}".format(
-                tag, _runner_breakline_sentence(st), e))
+            # a short pointer first, then Boann's reason, which the batch summary (a message's
+            # first 500 characters) keeps, then the Runner's whole sentence
+            raise ModelError("{} Boann: {} {}".format(
+                _breakline_pointer(tag), e, _runner_breakline_sentence(st, e)))
         raise ModelError("{}: {}".format(tag, e))
     finally:
         with open(os.path.join(workdir, "lisflood.log"), "w", encoding="utf-8") as f:
@@ -1674,17 +1675,38 @@ def boann_note_prefix(workdir):
     return "{} ({}): ".format(BOANN_NOTE, os.path.basename(os.path.normpath(workdir)))
 
 
-def _runner_breakline_sentence(st):
+def _runner_breakline_sentence(st, boann=""):
     """3.154.0: where the Runner takes a deck's breaklines from, for Boann's breakline stops and
-    warnings, which name deck words (vertex z, crest_z, breakline_heights) the Runner writes
-    again on every pass."""
+    warnings (boann: their text), which name deck words the Runner writes again on every pass;
+    the remedies in them that only a deck can take (crest_z, breakline_heights, decimetres,
+    vertex z of 0) are said again for the Runner."""
     x0, y0 = getattr(st, "breakline_origin", None) or (0.0, 0.0)
-    return ("The Runner writes this pass's breakline file from layers.breaklines (the lines "
-            "on its grid, in local coordinates: add {:.0f} to x, {:.0f} to y), each crest the "
-            "highest ground across the line on model.breakline_dem (unit: "
-            "model.breakline_dem_z; \"feet\" or \"us_feet\" for feet) or else the run's DEM "
-            "(unit: dem.z_units), and writes it again every pass: fix crests there, not in the "
-            "deck.".format(x0, y0))
+    out = ("The Runner writes this pass's breakline file from layers.breaklines (the lines "
+           "on its grid, in local coordinates: add {:.0f} to x, {:.0f} to y), each crest the "
+           "highest ground across the line on model.breakline_dem (unit: "
+           "model.breakline_dem_z; \"feet\" or \"us_feet\" for feet) or else the run's DEM "
+           "(unit: dem.z_units), and writes it again every pass: fix crests there, not in the "
+           "deck.".format(x0, y0))
+    b = str(boann)
+    if "crest_z" in b or "breakline_heights" in b:
+        out += (" The deck words crest_z and breakline_heights are not Runner settings: every "
+                "crest is the highest ground on that raster.")
+    if "decimetres" in b:
+        out += (" Heights in decimetres, centimetres or millimetres are that raster's: "
+                "model.breakline_dem_z takes meters, feet or us_feet only, so convert the raster "
+                "to metres.")
+    if "third coordinate" in b:
+        out += (" Vertex z of 0 come from that raster, not from the layer: it reads 0 under the "
+                "line (a 0 fill, or a NoData value it does not declare).")
+    return out
+
+
+def _breakline_pointer(tag):
+    """3.154.0: the start of a Boann breakline stop on the Runner, short enough that the batch
+    summary (a message's first 500 characters) keeps Boann's reason after it."""
+    return ("{} stopped on this pass's breaklines (the Runner takes their crests from "
+            "model.breakline_dem, unit model.breakline_dem_z, else from the DEM, unit "
+            "dem.z_units).".format(tag))
 
 
 def _breakline_stop(st, e):
