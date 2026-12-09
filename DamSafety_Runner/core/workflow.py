@@ -3015,8 +3015,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         try:
             from . import gdal_io
             if path:
-                zf, _how = gdal_io.z_to_m_factor(path, getattr(st, "breakline_dem_z",
-                                                               gdal_io.Z_AUTO))
+                zf = breakline_dem_factor(path, getattr(st, "breakline_dem_z", gdal_io.Z_AUTO))
             else:
                 base = getattr(terrain_src, "base", terrain_src)
                 path = getattr(terrain_src, "dem_path", None) or getattr(base, "dem_path", None)
@@ -4098,6 +4097,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                      breaklines=breaklines_for(dem),
                                      **stable_kw())
         wd = os.path.join(model_dir, "lisflood" + tag)
+        lfmod.breaklines_on_grid(lst, dem)       # 3.154.0: the lines its deck held
         env = lfmod.read_results(wd, dem, lst, hyd)
         if tb_spec is not None:
             _tb_pool = tbmod.read_pool(os.path.join(wd, "results", "run.pool"))
@@ -4270,7 +4270,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                "spread": spread, "stable_settings": stable_now,
                "stats": lf_env.stats}
         iterations.append(rec)
-        warnings += [n for n in lf_env.notes if n not in warnings]
+        add_pass_notes(warnings, lf_env.notes, wd)        # 3.154.0
         # a finished pass has run.max / run.maxVc / run.inittm. Copy them now so a
         # growing domain still leaves depth, velocity, and arrival rasters and polygons.
         if st.write_final:    # per-run rasters off (the probabilistic/Monte-Carlo default):
@@ -4654,7 +4654,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             report["baseline_runtime_min"] = round(rt_b / 60.0, 1)
         lf_base_arrays = write_qa("_base", lf_base_env, "lisflood", init_grid)
         res.gauges_base = dict(lf_base_env.gauges)
-        warnings += [n for n in lf_base_env.notes if n not in warnings]
+        add_pass_notes(warnings, lf_base_env.notes, os.path.join(model_dir, "lisflood_base"))
 
     # --- ANUGA ------------------------------------------------------------------------
     an_base_env = None
@@ -6504,6 +6504,43 @@ def scr_has_final(r):
     return bool(r.get("final_engine") or r.get("screening_pass_lisflood"))
 
 
+def add_pass_notes(warnings, notes, workdir):
+    """3.154.0: add a flood pass's notes (lfmod.read_results) to the run's warnings, in place.
+    Boann's breakline notes describe that pass's deck (the lines that meet its grid), so they
+    replace the notes of the last pass run in the same folder (lfmod.boann_note_prefix), as the
+    checkerboard and spike messages do: the report keeps the final pass's, also after a
+    resume."""
+    pre = lfmod.boann_note_prefix(workdir)
+    warnings[:] = [w for w in warnings if not w.startswith(pre)]
+    warnings.extend(n for n in notes if n not in warnings)
+
+
+def breakline_dem_factor(path, choice):
+    """3.154.0: the factor to metres of the crest raster model.breakline_dem (gdal_io
+    z_to_m_factor). Its ValueError names the run DEM's setting; for this raster the setting is
+    model.breakline_dem_z."""
+    from . import gdal_io
+    try:
+        return gdal_io.z_to_m_factor(path, choice)[0]
+    except ValueError as e:
+        raise ValueError("the crest raster model.breakline_dem ({}) needs its elevation unit "
+                         "in model.breakline_dem_z (meters, feet or us_feet); the DEM's setting "
+                         "the message below names does not reach it. {}".format(path, e))
+
+
+def _breaklines_final_pass(r):
+    """3.154.0: the report's sentence on the lines the final pass's deck held."""
+    runs = r.get("lisflood_runs") or []
+    wr = ((runs[-1].get("stats") or {}).get("breaklines_written")
+          if runs and isinstance(runs[-1], dict) else None)
+    if not wr or len(wr) != 2:
+        return ""
+    if wr[0] == wr[1]:
+        return " The final pass's deck held all {} of them.".format(wr[1])
+    return (" The final pass's deck held {} of them: a pass's deck holds only the lines that "
+            "meet its grid.".format(wr[0]))
+
+
 def render_report(r):
     from .report_docx import (pass_number, domain_run_text, peak_inflow_text,   # stdlib only
                               run_assumption_lines, headline_peak_inputs)
@@ -6801,10 +6838,10 @@ def render_report(r):
         lines += ["## Breaklines (Boann)", "",
                   "{} line(s), {} crest points: each line's crest is the highest ground across a "
                   "{:g} m transect on {}; Boann holds the water at that crest on the cell edges "
-                  "the line runs along where it stands above both cells (the run log gives each "
-                  "pass's lines; Boann's breakline warnings are under Things to check).".format(
+                  "the line runs along where it stands above both cells.{} Boann's breakline "
+                  "warnings, if any, are under Things to check.".format(
                       bk.get("lines"), bk.get("points"), bk.get("width_m", 8.0),
-                      bk.get("crest_raster")),
+                      bk.get("crest_raster"), _breaklines_final_pass(r)),
                   ""]
     if r.get("culvert_matches"):
         lines += ["## Culvert matches", "",

@@ -186,14 +186,13 @@ def write(path, lines, x0, y0):
 
 
 def _meets(xy, box):
-    """Whether the polyline xy ((m, 2+) x y ...) meets the rectangle box = (x0, y0, x1, y1): a
-    vertex inside it, or a segment crossing it (Liang-Barsky clipping of every segment)."""
+    """Whether the polyline xy ((m, 2+) x y ...) meets the rectangle box = (x0, y0, x1, y1),
+    border included: a segment crossing or touching it (Liang-Barsky clipping of every segment,
+    as Boann's breakline._touches does)."""
     p = np.asarray(xy, float)[:, :2]
-    x0, y0, x1, y1 = box
-    if ((p[:, 0] >= x0) & (p[:, 0] <= x1) & (p[:, 1] >= y0) & (p[:, 1] <= y1)).any():
-        return True
     if len(p) < 2:
         return False
+    x0, y0, x1, y1 = box
     a, d = p[:-1], p[1:] - p[:-1]
     lo, hi = np.zeros(len(a)), np.ones(len(a))
     ok = np.ones(len(a), bool)
@@ -210,13 +209,16 @@ def _meets(xy, box):
 
 def on_grid(lines, box, margin=0.0):
     """3.154.0: the lines that meet the model grid of a pass (box = (x0, y0, x1, y1) in the model
-    CRS, widened by margin on every side), in their order. A line that misses the grid gives
-    Boann no crest face; since Boann 13.10.0 a breakline file none of whose lines meets the grid
-    while one lies far off it stops the run as a file in another CRS, which these lines (built in
-    the model CRS) are not. The first pass's grid is small, so lines the layer keeps around the
-    dam can miss it; they are left out of that pass's deck."""
+    CRS, border included, widened by margin on every side), in their order: the lines Boann's
+    own test (breakline._touches) counts as on the grid. A line of fewer than two vertices gives
+    no face and Boann skips it, so it is left out too. A line that misses the grid gives Boann
+    no crest face; since Boann 13.10.0 a deck none of whose lines meets the grid stops when one
+    lies far off it (as a file in another CRS, which these lines, built in the model CRS, are
+    not) and warns when all lie near it. The first pass's grid is small, so lines the layer
+    keeps around the dam can miss it; lisflood.breaklines_on_grid leaves them out of that
+    pass's deck."""
     b = (box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin)
-    return [(n, c) for n, c in lines if len(c) and _meets(c, b)]
+    return [(n, c) for n, c in lines if len(c) >= 2 and _meets(c, b)]
 
 
 def key(lines):
