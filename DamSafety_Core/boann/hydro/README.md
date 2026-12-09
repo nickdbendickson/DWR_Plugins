@@ -103,7 +103,7 @@ separate polygons; every ring is simple) in the case's own coordinates, named in
 member. The NetCDF names its CRS with WKT, built in for WGS 84 / NAD83 geographic and their UTM
 zones, or taken from the `crs` key's WKT or .prj.
 
-## Units and the coordinate system (Boann 12.5.0)
+## Units and the coordinate system (Boann 12.5.0, more .prj texts 13.5.1)
 
 Boann computes in SI and reads every number of a case as SI: the DEM's cell size and heights in
 metres, depths in metres, flows in m3/s (a `.bdy` series in m2/s, per metre of width), Manning's
@@ -112,12 +112,25 @@ their unit (`m`, `m/s`, `m2/s`, `h`).
 
 `boann run` therefore stops before the solver starts when the case's coordinate system is in
 feet (a State Plane system in feet, for example EPSG:2265) or in degrees (EPSG:4326, EPSG:4269):
-such a grid would run and give a wrong flood, a 10 ft cell read as 10 m. Reproject the DEM to a
-metre system first (`gdalwarp -t_srs EPSG:26914 -tr 10 10 in.tif out.tif`) and convert heights in
-feet to metres. The unit is read from the WKT (the `crs` key or the `.prj` beside the DEM), or,
-for a bare EPSG code, from the EPSG registry's list of projected codes that are not in metres
-and of geographic codes (`crs_units.py`). A case with no `crs` and no `.prj` cannot be judged
-and runs with the "no coordinate system" warning; a height in feet in a metre system is not
+such a grid would run and give a wrong flood, a 10 ft cell read as 10 m. Since Boann 13.5.1 it
+also stops when the `.prj` gives the heights in feet (a vertical system in feet, or an ArcInfo
+`.prj`'s `Zunits`), on a geographic system wrapped in a compound or bound system, on a bound
+system (`BOUNDCRS`) in feet, on Mercator and Plate Carree projections (Web Mercator, EPSG:3857:
+a grid metre is about 0.67 m on the ground in North Dakota; in WKT, or by any EPSG or ESRI code
+PROJ 9.4 registers for them on the Earth), on a local (site) system in feet, and on an old
+ArcInfo keyword `.prj` in feet or degrees; a `.prj` saved with a byte-order mark is read. The
+message names the route for the case's system, each followed with GDAL 3.8: rescale a local
+system's header (for a local system in metres with heights in feet, convert only the heights);
+reproject an ArcInfo grid (its `.prj` saved without a byte-order mark, which GDAL does not read) and then convert its heights; or reproject with
+`gdalwarp -s_srs <the .prj>` to a metre system that keeps the `.prj`'s vertical datum in metres
+(`EPSG:26914+5703` for NAVD88, `+7968` for NGVD29), which converts heights in feet as it goes
+(do not convert them again). For any other vertical system use `-t_srs EPSG:26914 -novshift`,
+and with no vertical system `-t_srs EPSG:26914`; then multiply heights in feet by 0.3048 (US
+survey feet 0.3048006), keeping floating point (`-ot Float32`). The unit is read from the WKT (the `crs` key or the `.prj` beside the DEM;
+the EPSG code is the horizontal system's own, else a compound system's own), or, for a bare EPSG
+code, from the EPSG registry's lists of projected codes that are not in metres, of geographic
+codes and of Mercator and Plate Carree codes (`crs_units.py`). A case with no `crs` and no `.prj` cannot be judged and runs with the "no
+coordinate system" warning; a height in feet under a `.prj` that says nothing of heights is not
 detected either, so check the DEM's vertical unit yourself.
 
 Gravity: ACC and NIT use g = 9.81 m/s2; FV1, FV2, DG2, the sub-grid FV scheme and the culvert
