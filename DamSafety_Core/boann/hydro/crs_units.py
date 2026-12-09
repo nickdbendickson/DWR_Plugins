@@ -245,9 +245,35 @@ COMPOUND = dict((int(c), (int(h), _HEIGHT_UNITS[v[0]], _DATUM_TAGS[v[1]]))
 _ARC_PROJECTION_RE = re.compile(r"^\s*Projection\s+(\S+)", re.I | re.M)
 _ARC_UNITS_RE = re.compile(r"^\s*Units\s+(\S+)", re.I | re.M)
 _ARC_ZUNITS_RE = re.compile(r"^\s*Zunits\s+(\S+)", re.I | re.M)
-_ARC_WORDS = {"feet": 0.3048, "foot": 0.3048, "ft": 0.3048, "meters": 1.0, "meter": 1.0,
-              "metres": 1.0, "metre": 1.0, "m": 1.0}
-_ARC_ANGLES = ("dd", "dms", "ds", "radians", "seconds", "degrees")
+# keyed on the Units / Zunits word with separators and case removed (FOOT_US, US-FEET, Foot_US
+# -> footus, usfeet, footus): GDAL's own ESRI reader turns only FEET and a number into a non-metre
+# factor and reads every other word as the metre, so Boann recognises the spellings itself and an
+# unrecognised word stops (arcinfo_problem) rather than running as metres.
+_ARC_WORDS = {
+    # the metre
+    "meters": 1.0, "meter": 1.0, "metres": 1.0, "metre": 1.0, "m": 1.0,
+    # the international foot
+    "feet": 0.3048, "foot": 0.3048, "ft": 0.3048, "intlfoot": 0.3048, "footintl": 0.3048,
+    "internationalfoot": 0.3048, "footinternational": 0.3048,
+    # the US survey foot (1200/3937 m)
+    "footus": 0.3048006096012192, "usfoot": 0.3048006096012192, "usft": 0.3048006096012192,
+    "usfeet": 0.3048006096012192, "ussurveyfoot": 0.3048006096012192,
+    "ussurveyfeet": 0.3048006096012192, "surveyfoot": 0.3048006096012192,
+    "footussurvey": 0.3048006096012192,
+    # other named feet ArcGIS / EPSG use
+    "footclarke": 0.3047972654, "clarkefoot": 0.3047972654, "footsears": 0.30479947,
+    "footindian": 0.30479951, "footgoldcoast": 0.3047997101815088,
+    # other length units
+    "kilometers": 1000.0, "kilometres": 1000.0, "kilometer": 1000.0, "kilometre": 1000.0,
+    "km": 1000.0, "decimeters": 0.1, "decimetres": 0.1, "dm": 0.1,
+    "centimeters": 0.01, "centimetres": 0.01, "cm": 0.01,
+    "millimeters": 0.001, "millimetres": 0.001, "mm": 0.001,
+    "yards": 0.9144, "yard": 0.9144, "miles": 1609.344, "mile": 1609.344,
+    "inches": 0.0254, "inch": 0.0254, "links": 0.201168, "link": 0.201168,
+    "chains": 20.1168, "chain": 20.1168, "nauticalmiles": 1852.0, "nauticalmile": 1852.0,
+}
+_ARC_ANGLES = ("dd", "dms", "ds", "radians", "seconds", "degrees", "grads", "grad", "gradians",
+               "gon", "gons")
 
 
 def _object(wkt, start):
@@ -278,10 +304,55 @@ def _length_units(text):
     return out
 
 
+_BOUNDCRS_HEAD_RE = re.compile(r"^[\s﻿]*BOUNDCRS\s*\[", re.I)
+_SOURCECRS_RE = re.compile(r"\bSOURCECRS\s*\[", re.I)
+# sub-objects of a projected, vertical or local system that carry their OWN LENGTHUNIT but do not
+# set the system's axis unit: the base geographic system (its ellipsoid is in metres), and the map
+# projection's conversion / parameters (a false easting's unit). Removing them leaves the axis
+# unit, whatever order the WKT writes it in.
+_UNIT_NOISE_RE = re.compile(
+    r"\b(?:CONVERSION|PARAMETER|METHOD|PROJECTION|BASEGEOGCRS|BASEGEODCRS|BASEPROJCRS|"
+    r"GEOGCS|GEOGCRS|GEODCRS|GEODETICCRS|GEOGRAPHICCRS)\s*\[", re.I)
+
+
+def _source_crs(wkt):
+    """The CRS to judge from a WKT: the SOURCECRS of a *top-level* BOUNDCRS -- the system the data
+    is really in, its TARGETCRS being only the hub a datum shift reaches -- else the WKT itself.
+    Only a BOUNDCRS that is the whole text is unwrapped; a BOUNDCRS nested as a COMPOUNDCRS's
+    vertical member (the usual NAVD88 geoid-grid form: COMPOUNDCRS[PROJCRS ..., BOUNDCRS[SOURCECRS[
+    VERTCRS ...]]]) is left in place, so the compound's own horizontal part is still read. Without
+    the unwrap a bound system's metre target hides a degree or feet source; with an unanchored
+    search a nested bound vertical hid the feet or degree horizontal, because that bound's SOURCECRS
+    is the metre height and every horizontal reader then saw only it."""
+    w = wkt or ""
+    if _BOUNDCRS_HEAD_RE.match(w) is None:
+        return w
+    m = _SOURCECRS_RE.search(w)
+    if m is None:
+        return w
+    obj = _object(w, m.start())
+    i = obj.find("[")
+    return obj[i + 1:-1] if i >= 0 else w
+
+
+def _axis_length_units(obj):
+    """_length_units of a projected / vertical / local object's own axes: the sub-objects that
+    carry a base system's or a projection's own LENGTHUNIT are cut out first, so a PARAMETER or
+    ELLIPSOID metre cannot stand in for a foot axis whatever order the WKT writes them in."""
+    kept, i = [], 0
+    for m in _UNIT_NOISE_RE.finditer(obj):
+        if m.start() < i:                       # inside a sub-object already cut out
+            continue
+        kept.append(obj[i:m.start()])
+        i = m.start() + len(_object(obj, m.start()))
+    kept.append(obj[i:])
+    return _length_units("".join(kept))
+
+
 def wkt_geographic(wkt):
     """True when the WKT's horizontal system is geographic: no projected system in it, and a
     geographic one that comes before any vertical one (a compound or bound system wraps it)."""
-    w = wkt or ""
+    w = _source_crs(wkt or "")
     if _PROJECTED_RE.search(w):
         return False
     g, v = _GEOGRAPHIC_RE.search(w), _VERTICAL_RE.search(w)
@@ -291,13 +362,13 @@ def wkt_geographic(wkt):
 def wkt_linear_unit(wkt):
     """(name, metres per unit) of a projected WKT's horizontal axes, or None when the text is
     not a projected system or names no unit. WKT 1 (PROJCS ... UNIT) and WKT 2 (PROJCRS ...
-    LENGTHUNIT); only the projected object itself is read, not a vertical part or a bound
-    system's target."""
-    w = wkt or ""
+    LENGTHUNIT); only the projected object itself is read -- its own axis unit, not a parameter's
+    or an ellipsoid's, not a vertical part, and (for a bound system) its source, not its target."""
+    w = _source_crs(wkt or "")
     m = _PROJECTED_RE.search(w)
     if not m:
         return None
-    units = _length_units(_object(w, m.start()))
+    units = _axis_length_units(_object(w, m.start()))
     return units[-1] if units else None
 
 
@@ -330,7 +401,7 @@ def wkt_epsg(wkt):
     (9003), a height system's (5703, 6360) or a bound system's parameter (8611). A compound
     system whose horizontal part carries no code but which has its own (WKT2 gives the parts
     none: EPSG:8813, NAD83 / Missouri East + NAVD88 height) gives the compound's code."""
-    w = wkt or ""
+    w = _source_crs(wkt or "")
     m = _PROJECTED_RE.search(w)
     if m is None and wkt_geographic(w):
         m = _GEOGRAPHIC_RE.search(w)
@@ -341,32 +412,34 @@ def wkt_epsg(wkt):
 
 
 def wkt_vertical_unit(wkt):
-    """(name, metres per unit) of the heights of a WKT's vertical system, or None."""
+    """(name, metres per unit) of the heights of a WKT's vertical system, or None. The vertical
+    object's own axis unit, not a transformation PARAMETER's (which may be the metre), whatever
+    order the WKT writes them in."""
     w = wkt or ""
     v = _VERTICAL_RE.search(w)
     if not v:
         return None
-    units = _length_units(_object(w, v.start()))
-    return units[0] if units else None
+    units = _axis_length_units(_object(w, v.start()))
+    return units[-1] if units else None
 
 
 def wkt_local_unit(wkt):
     """(name, metres per unit) of a local (site) or engineering system that is the WKT's own
     horizontal system, or None."""
-    w = wkt or ""
+    w = _source_crs(wkt or "")
     if _PROJECTED_RE.search(w) or wkt_geographic(w):
         return None
     loc, v = _LOCAL_RE.search(w), _VERTICAL_RE.search(w)
     if loc is None or (v is not None and v.start() < loc.start()):
         return None
-    units = _length_units(_object(w, loc.start()))
+    units = _axis_length_units(_object(w, loc.start()))
     return units[-1] if units else None
 
 
 def wkt_projection_kind(wkt):
     """'Mercator' or 'Plate Carree' when the WKT's projected system is one (not transverse or
     oblique Mercator), else ''."""
-    w = wkt or ""
+    w = _source_crs(wkt or "")
     m = _PROJECTED_RE.search(w)
     method = _METHOD_RE.search(_object(w, m.start())) if m else None
     name = re.sub(r"[^a-z]", "", method.group(1).lower()) if method else ""
@@ -401,13 +474,14 @@ def is_arcinfo(wkt):
 
 
 def _arc_factor(value):
-    v = value.lower()
-    if v in _ARC_WORDS:
-        return _ARC_WORDS[v]
+    """Metres per unit for an ArcInfo Units / Zunits word or number (3.2808 per metre is the foot,
+    as GDAL reads it), or None for a word Boann does not recognise. A number is read before the
+    word table, so its decimal point is not stripped by the normalising."""
+    v = (value or "").strip()
     try:
         per_metre = float(v)
     except ValueError:
-        return None
+        return _ARC_WORDS.get(re.sub(r"[^a-z0-9]", "", v.lower()))
     return 1.0 / per_metre if per_metre > 0 else None
 
 
@@ -424,12 +498,18 @@ def arcinfo_problem(text):
     units = _ARC_UNITS_RE.search(text)
     if units is None:
         return ""
-    if units.group(1).lower() in _ARC_ANGLES:
+    word = units.group(1)
+    if word.lower() in _ARC_ANGLES:
         return "is in degrees of longitude and latitude"
-    f = _arc_factor(units.group(1))
-    if f is None or abs(f - 1.0) <= 1e-4:
+    f = _arc_factor(word)
+    if f is None:
+        # GDAL reads an unrecognised Units word as the metre, so a feet grid would run: stop and
+        # ask, rather than guess it is metres
+        return ("measures in a unit (Units {}) Boann does not recognise as the metre; if the grid "
+                "really is in metres, set Units METERS".format(word))
+    if abs(f - 1.0) <= 1e-4:
         return ""
-    return "measures in a unit of {:.6g} m (Units {})".format(f, units.group(1))
+    return "measures in a unit of {:.6g} m (Units {})".format(f, word)
 
 
 def arcinfo_heights(text):
@@ -652,6 +732,11 @@ def stop_message(problem, source=None, crs=None, key=False, declared=()):
                 "give it a .prj with the site system in metres, or none. ".format(multiply))
     elif "ArcInfo .prj" in problem:
         route = "arcinfo"
+        zf = None                                       # the .prj's Zunits, metres per unit
+        if crs is not None and crs.wkt:
+            z = _ARC_ZUNITS_RE.search(crs.wkt)
+            zf = _arc_factor(z.group(1)) if z else None
+        heights_metre = zf is not None and abs(zf - 1.0) <= 1e-4
         body = ("GDAL reads an ArcInfo .prj only as dem.prj beside dem.asc, and not at all "
                 "when it is saved with a byte-order mark (save it without one: with the mark, "
                 "the gdalwarp below only relabels the grid). "
@@ -659,9 +744,18 @@ def stop_message(problem, source=None, crs=None, key=False, declared=()):
                    "deck, cannot read an ArcInfo file through -s_srs, and with no .prj beside "
                    "the DEM only relabels the grid). " if key else "") +
                 "It takes only FEET, METERS or a number as its Units (change FT or FOOT to "
-                "FEET) and never reads Zunits. Reproject the DEM to a metre system with gdalwarp "
-                "-t_srs EPSG:26914 -ot Float32 -tr 10 10 (no -s_srs), and {}; then set "
-                "Zunits to METERS or remove the .prj's Zunits line. ".format(multiply))
+                "FEET; GDAL reads any other foot spelling, such as FOOT_US or US-FEET, as the "
+                "metre, so change it to FEET too, and for a unit that is not a foot, such as "
+                "KILOMETERS, LINKS or CHAINS, rescale the grid by hand -- multiply xllcorner, "
+                "yllcorner and cellsize in its header by the metres per unit -- or give it a "
+                "correct metre .prj). It never reads Zunits. Reproject the DEM to a metre system "
+                "with gdalwarp -t_srs EPSG:26914 -ot Float32 -tr 10 10 (no -s_srs)")
+        if heights_metre:
+            body += (". Its Zunits is METERS, so the heights are already in metres: leave them "
+                     "and the .prj's Zunits line as they are. ")
+        else:
+            body += (", and {}; then set Zunits to METERS or remove the .prj's Zunits line. "
+                     .format(multiply))
     else:
         route = "general"
         bare = bool(key and crs is not None and crs.epsg and not crs.wkt)

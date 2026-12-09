@@ -1170,3 +1170,158 @@ def boann_crs_wkt_route_keeps_a_3d_geographic_systems_heights():
             assert a.size and np.allclose(a, 300.0, atol=1e-3), (name, a.min(), a.max())
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# -- 14.2.1 (2026-12-09 audit): six inputs that reached the solver or mis-instructed ----------
+# ArcInfo Units words other than FEET (F1); the horizontal (F2) / vertical (F3) unit read from a
+# parameter rather than the axis when the WKT is written in an uncommon order; a bound system read
+# from its metre target rather than its real source (F4); an ArcInfo stop that multiplied heights
+# already in metres (F5); a .prj saved as UTF-16 (F6). Each of these ran a grid in feet or degrees,
+# or told the user to shrink metre heights, on merged Boann 14.1.0.
+WKT2_FT_AXES_FIRST = (
+    'PROJCRS["ND North (ftUS)",BASEGEOGCRS["NAD83",DATUM["d",ELLIPSOID["GRS 1980",6378137,'
+    '298.257222101,LENGTHUNIT["metre",1]]]],CS[Cartesian,2],AXIS["easting (X)",east],'
+    'AXIS["northing (Y)",north],LENGTHUNIT["US survey foot",0.304800609601219],CONVERSION["c",'
+    'METHOD["Lambert Conic Conformal (2SP)"],PARAMETER["False easting",500000,'
+    'LENGTHUNIT["metre",1.0]]]]')
+VERT_FT_PARAM_FIRST = (
+    'COMPD_CS["UTM 14N + NAVD88 (ftUS)",' + UTM_M + ',VERT_CS["NAVD88 height (ftUS)",'
+    'VERT_DATUM["North American Vertical Datum 1988",2005],PARAMETER["Vertical shift",0.0,'
+    'UNIT["metre",1.0]],UNIT["US survey foot",0.304800609601219],AXIS["Up",UP]]]')
+TARGET_UTM_M = (
+    'PROJCRS["UTM14N",BASEGEOGCRS["WGS84",DATUM["d",ELLIPSOID["WGS 84",6378137,298.257223563,'
+    'LENGTHUNIT["metre",1]]]],CONVERSION["c",METHOD["Transverse Mercator"],PARAMETER['
+    '"False easting",500000,LENGTHUNIT["metre",1]]],CS[Cartesian,2],AXIS["e",east],'
+    'AXIS["n",north],LENGTHUNIT["metre",1]]')
+BOUND_DEG_SRC = (
+    'BOUNDCRS[SOURCECRS[GEOGCRS["NAD83",DATUM["d",ELLIPSOID["GRS 1980",6378137,298.257222101,'
+    'LENGTHUNIT["metre",1]]],CS[ellipsoidal,2],AXIS["lat",north,ANGLEUNIT["degree",'
+    '0.0174532925199433]],AXIS["lon",east,ANGLEUNIT["degree",0.0174532925199433]]]],TARGETCRS['
+    + TARGET_UTM_M + '],ABRIDGEDTRANSFORMATION["t",METHOD["m"]]]')
+BOUND_FT_SRC = ('BOUNDCRS[SOURCECRS[' + WKT2_FT + '],TARGETCRS[' + TARGET_UTM_M +
+                '],ABRIDGEDTRANSFORMATION["t",METHOD["m"]]]')
+BOUND_M_SRC = ('BOUNDCRS[SOURCECRS[' + UTM_M + '],TARGETCRS[GEOGCRS["WGS 84"]],'
+               'ABRIDGEDTRANSFORMATION["t",METHOD["m"]]]')
+# A COMPOUNDCRS whose VERTICAL member is a BOUNDCRS -- the standard GDAL / PROJ form for a
+# NAVD88 geoid-grid height: the horizontal system is a sibling of the bound vertical, not inside
+# it. The horizontal part decides the units; the bound vertical's own SOURCECRS is only the metre
+# height. _BOUNDVERT is that vertical member, shared by the feet, degree and metre horizontals.
+_BOUNDVERT = (
+    'BOUNDCRS[SOURCECRS[VERTCRS["NAVD88 height",VDATUM["NAVD88"],CS[vertical,1],'
+    'AXIS["H",up,LENGTHUNIT["metre",1]]]],TARGETCRS[GEOGCRS["WGS 84 (G1762)",DATUM["d",'
+    'ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]]],CS[ellipsoidal,3],'
+    'AXIS["lat",north,ANGLEUNIT["degree",0.0174532925199433]],AXIS["lon",east,'
+    'ANGLEUNIT["degree",0.0174532925199433]],AXIS["h",up,LENGTHUNIT["metre",1]]]],'
+    'ABRIDGEDTRANSFORMATION["g","GravityRelatedHeight to Geographic3D"]]')
+_GEOG_DEG = ('GEOGCRS["NAD83",DATUM["d",ELLIPSOID["GRS 1980",6378137,298.257222101,'
+             'LENGTHUNIT["metre",1]]],CS[ellipsoidal,2],AXIS["lat",north,'
+             'ANGLEUNIT["degree",0.0174532925199433]],AXIS["lon",east,'
+             'ANGLEUNIT["degree",0.0174532925199433]]]')
+COMPOUND_FT_BOUNDVERT = 'COMPOUNDCRS["ftUS + NAVD88 geoid",' + WKT2_FT + ',' + _BOUNDVERT + ']'
+COMPOUND_DEG_BOUNDVERT = 'COMPOUNDCRS["deg + NAVD88 geoid",' + _GEOG_DEG + ',' + _BOUNDVERT + ']'
+COMPOUND_M_BOUNDVERT = 'COMPOUNDCRS["UTM + NAVD88 geoid",' + UTM_M + ',' + _BOUNDVERT + ']'
+ARC_SP_FT_ZM = ("Projection    STATEPLANE\nFipszone      3301\nDatum         NAD83\n"
+                "Units         FEET\nZunits        METERS\nParameters\n")
+ARC_SP_FT_ZFT = ("Projection    STATEPLANE\nFipszone      3301\nDatum         NAD83\n"
+                 "Units         FEET\nZunits        FEET\nParameters\n")
+ARC_FOOTUS = ("Projection    STATEPLANE\nFipszone      3301\nDatum         NAD83\n"
+              "Units         FOOT_US\nZunits        NO\nParameters\n")
+
+
+@test
+def boann_crs_arcinfo_unit_words_other_than_feet_stop():
+    """14.2.1: an ArcInfo .prj Units word other than FEET (FOOT_US, US-FEET, FOOT_CLARKE,
+    KILOMETERS, LINKS, CHAINS) used to run as metres, because GDAL's ESRI reader -- and Boann's
+    table -- knew only FEET and a number. The spellings now stop, and a word neither recognises
+    stops too rather than run."""
+    for word in ("FOOT_US", "US-FEET", "Foot_US", "FOOT_CLARKE", "KILOMETERS", "LINKS", "CHAINS"):
+        prj = "Projection STATEPLANE\nUnits {}\nZunits NO\nParameters\n".format(word)
+        assert "(an ArcInfo .prj)" in cu.unit_problem(o.Crs(wkt=prj)), word
+    # a word neither Boann nor GDAL recognises: stop and ask, do not assume metres
+    bogus = cu.unit_problem(o.Crs(wkt="Projection STATEPLANE\nUnits SMOOTS\nZunits NO\nParameters\n"))
+    assert "does not recognise as the metre" in bogus and "set Units METERS" in bogus, bogus
+    # metres, a metre synonym, a number per metre and degrees are unchanged
+    assert cu.unit_problem(o.Crs(wkt=ARC_UTM_M)) == ""
+    assert cu.unit_problem(o.Crs(wkt=ARC_UTM_M.replace("METERS", "Meter"))) == ""
+    assert "0.3048" in cu.unit_problem(o.Crs(wkt="Projection UTM\nUnits 3.280833333\nParameters\n"))
+    assert "degrees" in cu.unit_problem(o.Crs(wkt=ARC_GEOG))
+    # the US survey foot's factor, not the international foot's
+    assert "0.304801" in cu.unit_problem(o.Crs(wkt=ARC_FOOTUS))
+
+
+@test
+def boann_crs_projected_unit_is_the_axis_not_a_parameter():
+    """14.2.1: wkt_linear_unit reads the projected system's own axis unit, not whichever
+    LENGTHUNIT comes last -- a false-easting parameter in metres written after the axes used to
+    hide a foot grid."""
+    assert cu.wkt_linear_unit(WKT2_FT_AXES_FIRST) == ("US survey foot", 0.304800609601219)
+    assert "US survey foot" in cu.unit_problem(o.Crs(wkt=WKT2_FT_AXES_FIRST))
+    # the canonical order (parameter before the axes) is unchanged, and a true metre grid runs
+    assert "US survey foot" in cu.unit_problem(o.Crs(wkt=WKT2_FT))
+    assert cu.unit_problem(o.Crs(wkt=UTM_M)) == ""
+
+
+@test
+def boann_crs_vertical_unit_is_the_axis_not_a_parameter():
+    """14.2.1: wkt_vertical_unit reads the vertical system's axis unit, not whichever LENGTHUNIT
+    comes first -- a vertical-shift parameter in metres written before the foot axis used to hide
+    heights in feet."""
+    assert cu.wkt_vertical_unit(VERT_FT_PARAM_FIRST) == ("US survey foot", 0.304800609601219)
+    assert "measures heights in US survey foot" in cu.unit_problem(o.Crs(wkt=VERT_FT_PARAM_FIRST))
+    assert cu.unit_problem(o.Crs(wkt=COMPOUND_M)) == ""          # heights truly in metres run
+
+
+@test
+def boann_crs_bound_system_reads_its_source_not_its_target():
+    """14.2.1: a BOUNDCRS is judged by its SOURCECRS (the data's own system), not its TARGETCRS
+    (the datum-shift hub). A degree or feet source behind a metre target used to run."""
+    cdeg = o.Crs(wkt=BOUND_DEG_SRC)
+    assert cdeg.geographic and "degrees" in cu.unit_problem(cdeg)
+    assert "US survey foot" in cu.unit_problem(o.Crs(wkt=BOUND_FT_SRC))
+    assert cu.unit_problem(o.Crs(wkt=BOUND_M_SRC)) == ""         # a metre source still runs
+    # Only a top-level BOUNDCRS is unwrapped. A COMPOUNDCRS whose VERTICAL member is a BOUNDCRS
+    # (the NAVD88 geoid-grid form) must still be judged by its horizontal part: the bound vertical
+    # narrowing used to hijack every horizontal reader and let a feet or degree grid run.
+    assert "US survey foot" in cu.unit_problem(o.Crs(wkt=COMPOUND_FT_BOUNDVERT))
+    cdv = o.Crs(wkt=COMPOUND_DEG_BOUNDVERT)
+    assert cdv.geographic and "degrees" in cu.unit_problem(cdv)
+    assert cu.unit_problem(o.Crs(wkt=COMPOUND_M_BOUNDVERT)) == ""  # metre horizontal + metre heights run
+
+
+@test
+def boann_crs_arcinfo_metre_heights_are_not_multiplied():
+    """14.2.1: an ArcInfo .prj in feet with Zunits METERS has metre heights; the stop no longer
+    tells the user to multiply them (which would shrink true heights 3.28x). Zunits in feet, or
+    absent, still gets the multiply instruction."""
+    cm = o.Crs(wkt=ARC_SP_FT_ZM)
+    m = cu.stop_message(cu.unit_problem(cm), "run.dem.prj", crs=cm)
+    assert "the heights are already in metres" in m, m
+    assert "multiply heights in feet" not in m and "set Zunits to METERS" not in m, m
+    for wkt in (ARC_SP_FT, ARC_SP_FT_ZFT):            # Zunits NO, Zunits FEET: still multiply
+        c = o.Crs(wkt=wkt)
+        m = cu.stop_message(cu.unit_problem(c), "run.dem.prj", crs=c)
+        assert "multiply heights in feet" in m, wkt
+
+
+@test
+def boann_crs_prj_file_in_utf16_stops_or_errors():
+    """14.2.1: a .prj saved as UTF-16 (some Windows tools do) read as UTF-8 split every unit word
+    with NULs and passed every check. parse_crs now decodes a byte-order mark, and a BOM-less
+    UTF-16 file raises rather than run."""
+    tmp = tempfile.mkdtemp(prefix="boann_crs_utf16_")
+    try:
+        for enc in ("utf-8", "utf-16"):               # utf-16 writes a byte-order mark
+            path = os.path.join(tmp, "dem_%s.prj" % enc)
+            with open(path, "wb") as f:
+                f.write(ND_FT.encode(enc))
+            assert "foot" in cu.unit_problem(o.parse_crs(path)), enc
+        path = os.path.join(tmp, "dem_nobom.prj")
+        with open(path, "wb") as f:
+            f.write(ND_FT.encode("utf-16-le"))        # no byte-order mark
+        try:
+            o.parse_crs(path)
+            raise AssertionError("a BOM-less UTF-16 .prj was read, not refused")
+        except ValueError as e:
+            assert "NUL bytes" in str(e), e
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
