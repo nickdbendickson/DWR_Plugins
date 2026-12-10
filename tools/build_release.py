@@ -48,10 +48,18 @@ def version(files, plugin):
 
 
 def keep(rel):
-    """True for a file that ships: no tests/, caches, compiled files or dot-anything."""
+    """True for a file that ships: no tests/, caches, compiled files or dot-anything.
+
+    Audit F30: also omit archived CHANGES_*.txt notes (changelog lives in docs/CHANGELOG.md /
+    each plugin's metadata.txt); they bloat plugin zips and are not needed at runtime.
+    """
     parts = rel.split("/")
+    base = parts[-1] if parts else rel
     return not ("tests" in parts or "__pycache__" in parts or rel.endswith((".pyc", ".pyo"))
-                or any(x.startswith(".") for x in parts))
+                or any(x.startswith(".") for x in parts)
+                or (base.startswith("CHANGES_") and base.endswith(".txt"))
+                # quarantined damsuite drafts (audit F28): DamSafety_Core/damsuite/unused/...
+                or ("damsuite" in parts and "unused" in parts))
 
 
 def committed_files(commit, plugin):

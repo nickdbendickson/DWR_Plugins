@@ -12,6 +12,30 @@ defaults entry under the suite menu and nothing else; importing it has no side e
 """
 
 
+def _install_transform_guard():
+    """Patch QgsCoordinateTransform for the whole QGIS session (audit F27).
+
+    Loaded by file so it runs before any plugin module imports QgsCoordinateTransform.
+    Idempotent; Runner / Screening / Hazard also call this so a plugin that loads before Core
+    still gets the guard.
+    """
+    try:
+        import importlib.util
+        import os
+        here = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location(
+            "_nd_transformguard",
+            os.path.join(here, "damsuite", "transformguard.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.install()
+    except Exception:
+        pass
+
+
+_install_transform_guard()
+
+
 def classFactory(iface):
     """QGIS plugin entry point."""
     return CorePlugin(iface)

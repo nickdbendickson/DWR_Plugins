@@ -1,20 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Constants, ACER-11 coefficients, and README text for the ND Dam Hazard
-Classification Helper. Pure data - no QGIS imports needed here."""
+"""Constants and pack-layer tables for DamSafety Data (offline pack builder / updater).
 
-PLUGIN_NAME = "DamSafety Hazard"
-PLUGIN_VERSION = "2.28.0"
-# 2.18.34: the window's banner - the wording the plugin already uses (README "WHAT IT DOES",
-# the submittal cover letter, the Runner's banner); no new authority is cited
-DISCLAIMER = ("Screening results under the ND Dam Safety Standards REG_05.2026 Sec. 5.2 and "
-              "USBR ACER TM 11. They are not the classification until the engineer of record "
-              "adopts them; the Department of Water Resources decides the official hazard class.")
+Pack-related tables (OSM tags, dataset lists, ACER coefficients used when building a pack)
+stay aligned with DamSafety Hazard's build_nd_pack.py. Plugin branding below is Data's own
+(audit F29 — no longer forced identical to Hazard via tools/ci_checks.py).
+Pure data - no QGIS imports needed here."""
+
+PLUGIN_NAME = "DamSafety Data"
+PLUGIN_VERSION = "1.11.5"
+# Kept for pack-engine callers that still read DISCLAIMER from this module; the Data plugin
+# itself does not show a hazard-class disclaimer banner.
+DISCLAIMER = ("Offline data pack and local structure copies for the DamSafety suite. "
+              "Pack contents feed Hazard / Runner / Screening; they are not a hazard class.")
 OUTPUT_FOLDER_NAME = "outputs"
 
 # ------------------------------------------------------------ layer tree ----
-# Every layer the plugin adds goes into "ND Dam Hazard - <dam>" with one
-# sub-group per category (layer-tree API only - works in QGIS 3.28 - 4.x)
-GROUP_ROOT_FMT = "ND Dam Hazard - {}"
+# Data rarely adds layers to the project tree; keep a Data-branded group name if it does.
+GROUP_ROOT_FMT = "DamSafety Data - {}"
 GRP_RESULTS = "Classification results"
 GRP_SAMPLES = "Sample locations"
 GRP_ZONES = "ACER hazard zones"
@@ -432,7 +434,7 @@ LIFELINE_CATEGORIES = {"Hospital", "Fire station", "EMS station", "Emergency ope
                        "Law enforcement", "Power plant", "Electric substation",
                        "Water treatment", "Wastewater treatment", "Lifeline (user layer)"}
 FACILITY_DEDUP_FT = 300.0     # same category this close = the same facility
-HTTP_USER_AGENT = "ND-Dam-Hazard-Helper-QGIS-plugin/" + PLUGIN_VERSION
+HTTP_USER_AGENT = "DamSafety-Data-QGIS-plugin/" + PLUGIN_VERSION
 
 # ------------------------------------------------------------------------------
 # v2.2: model-extent check and EAP outputs
@@ -660,7 +662,7 @@ def write_sources_file(path=None):
     path = path or sources_file_path()
     if not os.path.isfile(path):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        data = {"_about": "ND Dam Hazard Classification Helper - data-source addresses. "
+        data = {"_about": "DamSafety Data - data-source addresses. "
                           "Change a URL and restart QGIS (or reload the plugin). Delete "
                           "a line to use the plugin's built-in address again."}
         data.update(current_sources())
