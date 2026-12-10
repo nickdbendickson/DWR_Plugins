@@ -5162,7 +5162,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
                                  BARREL_ANCHOR_MAX_CELLS, ", ".join(ba["left"]))
                              if ba["left"] else "", BARREL_ANCHOR_ENV))
             log(notes[-1])
-    # 3.156.0: culvert notches: a known invert well below its end cell's bed gets a graded
+    # 3.158.0: culvert notches: a known invert well below its end cell's bed gets a graded
     # ditch cut into the terrain (core/hecras_notch.py) instead of the culvert being raised
     sinfo["notches"] = None
     if sinfo["exported"] and o.get("structure_cell_fit", True):
