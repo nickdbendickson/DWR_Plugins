@@ -39,7 +39,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path.insert(0, REPO)
 
 from nd_breach_runner.core.metalflood import engine as mfe  # noqa: E402
-from nd_breach_runner.core.metalflood import engine_fv, engine_nit, losses  # noqa: E402
+from nd_breach_runner.core.metalflood import engine_fv, engine_nit  # noqa: E402
 from nd_breach_runner.tests.test_boann_rain import _deck  # noqa: E402
 
 ENGINES = (("ACC", mfe.run_par, ()), ("FV1", engine_fv.run_par, ()),

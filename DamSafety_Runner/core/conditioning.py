@@ -96,6 +96,27 @@ def polyline_length(line):
     return float(np.hypot(*np.diff(line, axis=0).T).sum()) if len(line) > 1 else 0.0
 
 
+def _beside_polyline(px, py, line, half):
+    """Cells whose centre is within `half` of a polyline measured PERPENDICULAR to it, with the
+    foot of the perpendicular on the polyline (no rounded caps past the ends). Used by Notch
+    (3.157.0) to widen a cut sideways so the cut cells connect through faces at any angle."""
+    line = np.asarray(line, dtype=float)
+    px = np.asarray(px, dtype=float)
+    py = np.asarray(py, dtype=float)
+    out = np.zeros(px.shape, dtype=bool)
+    for i in range(len(line) - 1):
+        ax, ay = line[i]
+        bx, by = line[i + 1]
+        dx, dy = bx - ax, by - ay
+        seg2 = dx * dx + dy * dy
+        if seg2 == 0:
+            continue
+        t = ((px - ax) * dx + (py - ay) * dy) / seg2
+        perp = np.abs((px - ax) * dy - (py - ay) * dx) / math.sqrt(seg2)
+        out |= (t >= 0.0) & (t <= 1.0) & (perp <= half)
+    return out
+
+
 def densify(line, spacing):
     """Points along a polyline every `spacing` metres (ends included)."""
     line = np.asarray(line, dtype=float)
@@ -257,13 +278,17 @@ class Notch:
     invert_up_m: Optional[float] = None
     invert_dn_m: Optional[float] = None
     name: str = "notch"
+    min_half_cells: float = 0.5         # 3.157.0: the cut corridor's half-width is at least this
+                                        # many cells (0.5 = the old one-cell corridor; structure cuts
+                                        # set sqrt(2)/2); the auto-invert search keeps the old width
 
     def apply(self, grid, z, init):
         line = np.asarray(self.line, dtype=float)
         if len(line) < 2:
             return 0
         half = 0.5 * max(self.width_m, grid.dx)
-        w = _window(grid, line[:, 0], line[:, 1], half + grid.dx)
+        w = _window(grid, line[:, 0], line[:, 1], max(half, float(self.min_half_cells) * grid.dx)
+                    + grid.dx)
         if w is None:
             return 0
         r0, r1, c0, c1 = w
@@ -271,18 +296,27 @@ class Notch:
         sub = z[r0:r1, c0:c1]
         d, s = polyline_distance(X, Y, line)
         total = max(polyline_length(line), 1e-9)
-        corridor = (d <= half) & np.isfinite(sub)
+        cut_half = max(half, float(self.min_half_cells) * grid.dx)
+        if cut_half > half:
+            # widen only BESIDE the line, not past its ends (the rounded caps stay at `half`),
+            # so a short line across a road does not reach channel cells beyond its ends
+            corridor = ((d <= half) | _beside_polyline(X, Y, line, cut_half)) & np.isfinite(sub)
+        else:
+            corridor = (d <= half) & np.isfinite(sub)
         if not corridor.any():
             return 0
         inv_up, inv_dn = self.invert_up_m, self.invert_dn_m
         if inv_up is None or inv_dn is None:
             end = 2.0 * half
-            lo = corridor & (s <= end)
-            hi = corridor & (s >= total - end)
+            inv_corr = (d <= half) & np.isfinite(sub)      # the old width: auto inverts as before
+            if not inv_corr.any():
+                inv_corr = corridor
+            lo = inv_corr & (s <= end)
+            hi = inv_corr & (s >= total - end)
             if inv_up is None:
-                inv_up = float(sub[lo].min()) if lo.any() else float(sub[corridor].min())
+                inv_up = float(sub[lo].min()) if lo.any() else float(sub[inv_corr].min())
             if inv_dn is None:
-                inv_dn = float(sub[hi].min()) if hi.any() else float(sub[corridor].min())
+                inv_dn = float(sub[hi].min()) if hi.any() else float(sub[inv_corr].min())
         target = inv_up + (inv_dn - inv_up) * np.clip(s / total, 0.0, 1.0)
         cut = corridor & (target < sub)
         sub[cut] = target[cut]

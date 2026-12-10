@@ -1,3 +1,22 @@
+def _install_transform_guard():
+    """Same guard Hazard installs: Core's transformguard for the QGIS session (audit F27)."""
+    try:
+        import importlib.util
+        import os
+        here = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location(
+            "_nd_transformguard",
+            os.path.join(os.path.dirname(here), "DamSafety_Core", "damsuite", "transformguard.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.install()
+    except Exception:
+        pass
+
+
+_install_transform_guard()
+
+
 def classFactory(iface):
     try:
         from .plugin import NDDamScreeningPlugin

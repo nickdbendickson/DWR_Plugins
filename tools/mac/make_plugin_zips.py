@@ -39,9 +39,13 @@ def version(files, p):
 
 def keep(rel):
     parts = rel.split("/")
+    base = parts[-1] if parts else rel
     return not ("tests" in parts or "__pycache__" in parts or rel.endswith((".pyc", ".pyo"))
                 or any(x.startswith(".") for x in parts[:-1])
-                or (parts[-1].startswith(".") and not (len(parts) == 2 and parts[-1] in SCAN_CONFIGS)))
+                or (parts[-1].startswith(".") and not (len(parts) == 2 and parts[-1] in SCAN_CONFIGS))
+                # audit F30 / F28: archived per-version notes and quarantined damsuite drafts
+                or (base.startswith("CHANGES_") and base.endswith(".txt"))
+                or (len(parts) >= 2 and parts[-2] == "unused" and "damsuite" in parts))
 
 
 def committed_files(commit, plugin):
