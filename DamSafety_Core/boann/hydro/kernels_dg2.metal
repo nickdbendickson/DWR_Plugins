@@ -150,6 +150,9 @@ struct Params {
     uint bbase;           // their block's offset in ser_q
     uint n_zface;         // breakline crest faces (FV1's, 11.1.0; DG2 14.4.0), see mf_zfind
     uint zbase;           // their block's offset in ser_q
+    float visc3d;         // Boann 14.6.0: Wu eddy viscosity, C3D (0 = off; k_viscn_dg2)
+    float visc2d;         // Boann 14.6.0: Wu eddy viscosity, C2D (0 = off)
+    uint ndep;            // Boann 14.6.0: where the depth-varying n grids start in n2 (0 = off; FV1, DG2)
 };
 
 // Buffer layout for the DG2 scheme (its own order, 0..29; Params at 30). The three conserved
@@ -1251,6 +1254,38 @@ inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zin, 
     return fl;
 }
 
+// -- depth-varying Manning n (Boann 14.6.0, roughness.py; Params.ndep > 0) ----------------------
+// Five grids follow in n2 from n2[ndep]: y1, n1, y2, n2 (the curve: n1 at depth y1 or less, n2 at y2 or
+// more, straight between) and the ice underside n (0: no cover); y1 < 0: the cell has no curve and
+// keeps the n the host wrote. k_ndep_* writes each curve cell's n^2 at its depth at the step's start,
+// under a cover the Belokon-Sabaneev composite of the curve's n and the ice's, times 2^(2/3) for the
+// hydraulic radius h / 2 (ice.py). One step's lag: friction inside the step uses the step-start depth.
+// The kernels declare n2 read-only; this kernel alone writes it (its own cell, before any reader).
+inline float mf_ndep_n(device const float* g, uint i, uint cells, float hh) {
+    float y1 = g[i], n1 = g[cells + i], y2 = g[2u * cells + i], nn = g[3u * cells + i];
+    float ni = g[4u * cells + i];
+    float f = fmin(fmax((hh - y1) / (y2 - y1), 0.0f), 1.0f);
+    float n = n1 + (nn - n1) * f;
+    if (ni > 0.0f) {
+        n = 1.5874011f * pow(0.5f * (pow(n, 1.5f) + pow(ni, 1.5f)), 2.0f / 3.0f);
+    }
+    return n;
+}
+
+kernel void k_ndep_dg2(MF_ARGS_DG2) {
+    device float* sf = (device float*)st;
+    if (p.ndep == 0u || sf[S_DT] <= 0.0f || st[S_STAGE] != 0u || gid.x >= p.wc || gid.y >= p.wr) {
+        return;
+    }
+    uint i = (p.r0 + gid.y) * p.nx + p.c0 + gid.x;
+    device const float* g = n2 + p.ndep;
+    if (g[i] < 0.0f) {
+        return;
+    }
+    float n = mf_ndep_n(g, i, p.nx * p.ny, Uh[3u * i]);
+    ((device float*)n2)[i] = n * n;
+}
+
 // a FREE domain-edge face that no water level drives (Boann 14.0.0; FV1's rule, mf_edge_face in
 // kernels_fv.metal, on DG2's modal edge state). The ground and the water go on past the edge: a
 // ghost one cell out stands on a bed that keeps the fall from the inward cell to the edge cell (none
@@ -1744,6 +1779,160 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
                                       uint(cl / MF_FIX + 0.5f), memory_order_relaxed);
         }
     }
+}
+
+// -- eddy viscosity (Boann 14.6.0; Params.visc3d / visc2d > 0, deck word "visc wu") ----------------
+// The Wu turbulence closure as Collecutt, Gao & Syme (2020, River Flow 2020, Eq. 9) trialled it for
+// the depth-averaged equations: nu_t = sqrt(nu_2D^2 + nu_3D^2), nu_3D = C3D lm U*, nu_2D = C2D lm^2
+// |S_2D|, U* = sqrt(g) n |U| / h^(1/6) (the bed friction velocity from Manning), |S_2D| =
+// sqrt((du/dx)^2 + (dv/dy)^2 + 1/2 (du/dy + dv/dx)^2), the mixing length lm the depth, or half a
+// cell where a neighbour is dry or NoData (the paper: the depth or the distance to the nearest dry
+// boundary, whichever is less; Boann looks one cell out). The momentum equations gain
+// d/dx (h nu_t du/dx) + d/dy (h nu_t du/dy) for hu (and the same with v for hv), the isotropic form
+// of the paper's Eq. 2-3 with the Boussinesq stresses of Eq. 4-6 (the cross-gradient and k terms
+// left out). Boann runs it on DG2 only, after each SSP-RK2 step, on the element averages (the
+// mixing between elements; the modal slopes are left to the Galerkin update): a second-order
+// central viscous flux at each face between two wet cells, h nu_t taken as the two cells' mean.
+// A face next to a dry cell, NoData or the domain edge passes no viscous flux (free slip). The
+// face's h nu_t is held at or below dx^2 / (8 dt) times the shallower side's depth, so the
+// explicit update of each cell's velocity is a convex blend of its neighbours' (no new extremes,
+// stable at the DG2 step). Momentum is conserved (each face's flux leaves one cell and enters the
+// other); mass is not touched. fs (the surface reconstruction's bed terms) is free between the
+// corrector's k_cont_dg2 and the next step's k_faces_dg2: k_viscn_dg2 keeps h nu_t per cell in it.
+// The momentum flux buffers are free there too: k_viscf_dg2 writes the viscous fluxes into them
+// (fxhu / fxhv: the x faces' flux of hu / hv; fyhu / fyhv: the y faces'), k_visca_dg2 applies them.
+// Without visc the plan does not dispatch these three kernels (no result moves).
+#define MF_VISC_H MF_DRYSLOPE    // at or below this element-average depth a cell takes no mixing
+
+inline bool mf_visc_wet(device const float* Uh, device const uchar* ok, uint i) {
+    return ok[i] != 0 && Uh[3u * i] > MF_VISC_H;
+}
+
+kernel void k_viscn_dg2(MF_ARGS_DG2) {
+    device float* sf = (device float*)st;
+    if (sf[S_DT] <= 0.0f || !mf_on(st, ton, gid.x, gid.y, p)) {
+        return;
+    }
+    uint nx = p.nx;
+    uint ny = p.ny;
+    uint r = p.r0 + gid.y;
+    uint c = p.c0 + gid.x;
+    uint i = r * nx + c;
+    float nuh = 0.0f;
+    if (mf_visc_wet(Uh, ok, i)) {
+        float h = Uh[3u * i];
+        float u = Uhu[3u * i] / h;
+        float v = Uhv[3u * i] / h;
+        bool hw = c > 0u, he = c + 1u < nx, hn = r > 0u, hs = r + 1u < ny;
+        bool ww = hw && mf_visc_wet(Uh, ok, i - 1u);
+        bool we = he && mf_visc_wet(Uh, ok, i + 1u);
+        bool wn = hn && mf_visc_wet(Uh, ok, i - nx);
+        bool ws = hs && mf_visc_wet(Uh, ok, i + nx);
+        float lm = h;
+        if ((hw && !ww) || (he && !we) || (hn && !wn) || (hs && !ws)) {
+            lm = fmin(lm, 0.5f * p.dx);          // a dry or NoData cell next door
+        }
+        float ustar = sqrt(p.g * n2[i] * (u * u + v * v)) / pow(h, 1.0f / 6.0f);
+        float nu3 = p.visc3d * lm * ustar;
+        float nu2 = 0.0f;
+        if (p.visc2d > 0.0f) {
+            // velocity gradients from the neighbours' element averages: central where both are
+            // wet, one-sided where one is, 0 where neither is
+            float uW = ww ? Uhu[3u * (i - 1u)] / Uh[3u * (i - 1u)] : u;
+            float vW = ww ? Uhv[3u * (i - 1u)] / Uh[3u * (i - 1u)] : v;
+            float uE = we ? Uhu[3u * (i + 1u)] / Uh[3u * (i + 1u)] : u;
+            float vE = we ? Uhv[3u * (i + 1u)] / Uh[3u * (i + 1u)] : v;
+            float uN = wn ? Uhu[3u * (i - nx)] / Uh[3u * (i - nx)] : u;
+            float vN = wn ? Uhv[3u * (i - nx)] / Uh[3u * (i - nx)] : v;
+            float uS = ws ? Uhu[3u * (i + nx)] / Uh[3u * (i + nx)] : u;
+            float vS = ws ? Uhv[3u * (i + nx)] / Uh[3u * (i + nx)] : v;
+            float sx = float((ww ? 1 : 0) + (we ? 1 : 0)) * p.dx;
+            float sy = float((wn ? 1 : 0) + (ws ? 1 : 0)) * p.dx;
+            float dudx = sx > 0.0f ? (uE - uW) / sx : 0.0f;
+            float dvdx = sx > 0.0f ? (vE - vW) / sx : 0.0f;
+            float dudy = sy > 0.0f ? (uS - uN) / sy : 0.0f;  // rows run south; a sign common to
+            float dvdy = sy > 0.0f ? (vS - vN) / sy : 0.0f;  // y and v leaves |S| unchanged
+            float sh = dudy + dvdx;
+            float smag = sqrt(dudx * dudx + dvdy * dvdy + 0.5f * sh * sh);
+            nu2 = p.visc2d * lm * lm * smag;
+        }
+        nuh = h * sqrt(nu2 * nu2 + nu3 * nu3);
+    }
+    fs[i] = nuh;
+}
+
+// h nu_t at a face between cells a and b (both wet and both run this step), capped for stability
+inline float mf_visc_face(device const float* Uh, device const float* fs, uint a, uint b,
+                          float dt, float dx) {
+    float ha = Uh[3u * a], hb = Uh[3u * b];
+    return fmin(0.5f * (fs[a] + fs[b]), 0.125f * dx * dx / dt * fmin(ha, hb));
+}
+
+kernel void k_viscf_dg2(MF_ARGS_DG2) {
+    device float* sf = (device float*)st;
+    float dt = sf[S_DT];
+    if (dt <= 0.0f) {
+        return;
+    }
+    uint nx = p.nx;
+    uint ny = p.ny;
+    uint r = p.r0 + gid.y;
+    uint c = p.c0 + gid.x;
+    float dx = p.dx;
+    if (mf_face_x(st, ton, gid.x, gid.y, p)) {
+        uint f = r * (nx + 1u) + c;
+        float fu = 0.0f, fv = 0.0f;
+        // both cells in the window and running (their h nu_t is this step's)
+        if (gid.x > 0u && gid.x < p.wc && mf_on(st, ton, gid.x - 1u, gid.y, p)
+            && mf_on(st, ton, gid.x, gid.y, p)) {
+            uint l = r * nx + c - 1u;
+            uint rr = l + 1u;
+            if (mf_visc_wet(Uh, ok, l) && mf_visc_wet(Uh, ok, rr)) {
+                float k = mf_visc_face(Uh, fs, l, rr, dt, dx) / dx;
+                fu = -k * (Uhu[3u * rr] / Uh[3u * rr] - Uhu[3u * l] / Uh[3u * l]);
+                fv = -k * (Uhv[3u * rr] / Uh[3u * rr] - Uhv[3u * l] / Uh[3u * l]);
+            }
+        }
+        fxhu[f] = fu;
+        fxhv[f] = fv;
+    }
+    if (mf_face_y(st, ton, gid.x, gid.y, p)) {
+        uint f = r * nx + c;
+        float fu = 0.0f, fv = 0.0f;
+        if (gid.y > 0u && gid.y < p.wr && mf_on(st, ton, gid.x, gid.y - 1u, p)
+            && mf_on(st, ton, gid.x, gid.y, p)) {
+            uint u = (r - 1u) * nx + c;
+            uint d = u + nx;
+            if (mf_visc_wet(Uh, ok, u) && mf_visc_wet(Uh, ok, d)) {
+                float k = mf_visc_face(Uh, fs, u, d, dt, dx) / dx;
+                fu = -k * (Uhu[3u * d] / Uh[3u * d] - Uhu[3u * u] / Uh[3u * u]);
+                fv = -k * (Uhv[3u * d] / Uh[3u * d] - Uhv[3u * u] / Uh[3u * u]);
+            }
+        }
+        fyhu[f] = fu;
+        fyhv[f] = fv;
+    }
+    (void)ny;
+}
+
+kernel void k_visca_dg2(MF_ARGS_DG2) {
+    device float* sf = (device float*)st;
+    float dt = sf[S_DT];
+    if (dt <= 0.0f || !mf_on(st, ton, gid.x, gid.y, p)) {
+        return;
+    }
+    uint nx = p.nx;
+    uint r = p.r0 + gid.y;
+    uint c = p.c0 + gid.x;
+    uint i = r * nx + c;
+    if (!mf_visc_wet(Uh, ok, i)) {
+        return;
+    }
+    uint fw = r * (nx + 1u) + c;
+    uint fn = r * nx + c;
+    float k = dt / p.dx;
+    Uhu[3u * i] -= k * ((fxhu[fw + 1u] - fxhu[fw]) + (fyhu[fn + nx] - fyhu[fn]));
+    Uhv[3u * i] -= k * ((fxhv[fw + 1u] - fxhv[fw]) + (fyhv[fn + nx] - fyhv[fn]));
 }
 
 // one thread: close the step (only after the corrector stage).
