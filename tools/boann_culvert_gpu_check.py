@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Boann culverts on this computer's GPU (OpenCL: Intel Arc, AMD, NVIDIA; or Metal on a Mac):
-each culvert solver (ACC, NIT, FV1) runs two culvert decks on the GPU and on the float64 CPU
+each culvert solver (ACC, NIT, FV1, DG2) runs two culvert decks on the GPU and on the float64 CPU
 build, and the script prints the culvert's peak flow and pool on both and their largest gaps.
 
   x1  the synthetic valley with a 3 m road fill and a 2.4 x 1.8 m box, overtopped (4 m cells)
@@ -13,7 +13,7 @@ Pass (build-and-test plan phase 2): GPU within 1 cm of the CPU build on culvert 
 depth, and culvert Q within 1 %. Needs the CPU build (a C++ compiler, or the prebuilt libraries
 under DamSafety_Core/boann/hydro/prebuilt/<platform>/).
 
-    python tools/boann_culvert_gpu_check.py [--gpu opencl|metal] [--only acc,nit,fv1]"""
+    python tools/boann_culvert_gpu_check.py [--gpu opencl|metal] [--only acc,nit,fv1,dg2]"""
 import argparse
 import contextlib
 import io
@@ -33,7 +33,8 @@ from DamSafety_Core.boann.hydro import engine_fv as ef                   # noqa:
 from DamSafety_Core.boann.hydro import engine_nit as en                  # noqa: E402
 from DamSafety_Core.boann.hydro.cases import read_asc                    # noqa: E402
 
-RUN = {"acc": e9.run_par, "nit": en.run_par, "fv1": ef.run_par}
+RUN = {"acc": e9.run_par, "nit": en.run_par, "fv1": ef.run_par,
+       "dg2": lambda par, **kw: ef.run_par(par, order=3, **kw)}    # DG2: Boann 14.1.0
 
 
 def deck(case, folder):
@@ -60,7 +61,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--gpu", default="opencl", choices=("opencl", "metal"))
-    ap.add_argument("--only", default="acc,nit,fv1")
+    ap.add_argument("--only", default="acc,nit,fv1,dg2")
     a = ap.parse_args()
     bad = 0
     print("solver case  | peak Q cpu / gpu (m3/s) | pool cpu / gpu (m) | max |dQ| | max |d eta| "

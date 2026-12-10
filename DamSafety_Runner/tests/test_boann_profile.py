@@ -277,9 +277,10 @@ def boann_profile_changes_no_result_on_the_gpu():
                 (solver, pn)
             assert pn["gpu"]["gpu_s"] > 0 and pn["gpu"]["steps"] == pn["host"]["encode_steps"], \
                 (solver, pn)
-            # every kernel of the step is timed, in the step's order of first use
+            # every kernel of the step is timed, in the step's order of first use (the kernels
+            # only a deck word dispatches, backends.OPTIONAL_KERNELS, are not in this deck's step)
             names = [k["name"] for k in pn["kernels"]]
-            assert set(names) == set(SPECS[solver].kernels), (solver, names)
+            assert set(names) == set(SPECS[solver].kernels) - mfb.OPTIONAL_KERNELS, (solver, names)
             assert abs(sum(k["share"] for k in pn["kernels"]) - 1.0) < 1e-3, (solver, pn)
             assert all(k["calls"] > 0 and k["gpu_s"] >= 0 for k in pn["kernels"]), (solver, pn)
             # net of the fixed cost of a command buffer: the cheapest one-thread kernel is the

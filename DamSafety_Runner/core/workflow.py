@@ -3691,12 +3691,32 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                         + list(getattr(st, "rail_lines", None) or [])
                         + [s.line for s in (st.structures or [])])
         if _cross_lines and len(path) >= 2:
-            _cc = structmod.crossing_barriers(dem_for("lisflood", bounds, cs), path,
-                                              _cross_lines, cs)
+            # 3.157.0: check the DEM the flood engine gets. With Boann culvert links the
+            # culverts are NOT cut (flood_dem); a crossing at a linked culvert is listed as
+            # "linked" (capacity-limited), not as a wall. LISFLOOD-FP keeps the all-cut DEM.
+            _open = []
+            if boann_links_on(st):
+                _cc_dem = dem_for(structmod.MODEL_BOANN_LINKS, bounds, cs)
+                _sp, _fb, _nt = structmod.boann_culverts(st.structures, _cc_dem)
+                if _fb:
+                    _cc_dem, _, _ = cond.Edits(notches=[s.notch(cs) for s, _n in _fb
+                                                        if not getattr(s, "no_cut", False)]
+                                               ).apply(_cc_dem)
+                _open = [np.array([sp["up"], sp["dn"]], dtype=float) for sp in _sp]
+            else:
+                _cc_dem = dem_for("lisflood", bounds, cs)
+            _cc = structmod.crossing_barriers(_cc_dem, path, _cross_lines, cs, open_lines=_open)
             if _cc:
+                for _b in _cc["barriers"] + _cc.get("linked_barriers", []):
+                    _i = _b.get("line_index", -1)
+                    _ns = len(_cross_lines) - len(st.structures or [])
+                    if _i >= _ns and st.structures:
+                        _b["structure"] = st.structures[_i - _ns].name
                 report["crossing_check"] = _cc
                 if _cc["blocked"]:
-                    _cw = ("{} road/rail crossing(s) on the flow path are still blocked after "
+                    _what = ("road/rail" if (getattr(st, "road_lines", None)
+                                             or getattr(st, "rail_lines", None)) else "structure")
+                    _cw = ("{} " + _what + " crossing(s) on the flow path are still blocked after "
                            "the culvert and bridge cuts (worst residual embankment {:.2f} m "
                            "above the upstream channel, at {:g} m cells). The model holds that "
                            "embankment as a wall there; add or widen a culvert, bridge or "

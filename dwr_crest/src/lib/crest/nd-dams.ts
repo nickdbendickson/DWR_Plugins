@@ -822,6 +822,3 @@ export const DUGOUT_FIELD_HINTS: Record<string, string> = {
 export function nidHazardLine(h: NidHazard | undefined): string | null {
   return h ? `NID hazard (as reported to the NID, FEMA class): ${h}` : null;
 }
-
-export const NID_ATTRIBUTION_FALLBACK =
-  "Dam inventory data: U.S. Army Corps of Engineers, National Inventory of Dams (nid.sec.usace.army.mil).";

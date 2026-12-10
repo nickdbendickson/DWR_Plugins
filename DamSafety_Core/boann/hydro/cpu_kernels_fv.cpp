@@ -44,6 +44,7 @@ int mf_run_batch(void** b, const Params* pp, int nsteps) {
             mf_dispatch<k_culv_rate>(b, p, p.n_culv, 1);
             mf_dispatch<k_culv_apply>(b, p, 1, 1);
         }
+        if (p.ndep != 0u) mf_dispatch<k_ndep_fv>(b, p, p.wc, p.wr);   // Boann 14.6.0 (_fv_plan)
         mf_dispatch<k_faces_fv>(b, p, p.wc + 1, p.wr + 1);
         mf_dispatch<k_cont_fv>(b, p, p.wc, p.wr);
         mf_dispatch<k_end_fv>(b, p, 1, 1);
@@ -81,6 +82,7 @@ long long mf_run_batch_tiles(void** b, const Params* pp, int nsteps, int chunk) 
             mf_dispatch<k_culv_rate>(b, p, p.n_culv, 1);
             mf_dispatch<k_culv_apply>(b, p, 1, 1);
         }
+        if (p.ndep != 0u) mf_dispatch<k_ndep_fv>(b, p, p.wc, p.wr);   // Boann 14.6.0 (_fv_plan)
         mf_dispatch<k_faces_fv>(b, p, p.wc + 1, p.wr + 1);
         mf_dispatch<k_cont_fv>(b, p, p.wc, p.wr);
         mf_dispatch<k_end_fv>(b, p, 1, 1);

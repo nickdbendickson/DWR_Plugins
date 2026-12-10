@@ -23,6 +23,7 @@ from . import culvert as cv
 from . import structure as stc
 from . import deckio as bl
 from . import losses
+from . import roughness as rough
 
 EngineError = bl.EngineError
 Cancelled = bl.Cancelled
@@ -88,6 +89,9 @@ class Deck:
         self.valid = np.isfinite(z) & (z != NODATA)
         self.z = np.where(self.valid, z, 0.0)
         self.n = np.where(self.valid, n, 0.0)
+        # ice cover (ice.py) and depth-varying n (roughness.py), Boann 14.6.0: None unless asked
+        self.z, self.n, self.ice, self.depth_n = rough.deck_extras(
+            par, wd, self.z, self.n, self.valid, dx, xll, yll)
         self.h0 = np.where(self.valid, np.maximum(h0, 0.0), 0.0)
         grid = bc9.Grid(self.nx, self.ny, dx, xll, yll, self.valid)
         try:
@@ -127,6 +131,8 @@ class Deck:
                 self.cfl, self.theta))
         self.fric2d = "1dfriction" not in par
         self.dg2_limiter = "nolimitslopes" not in par
+        # Boann 14.6.0: DG2's Wu eddy viscosity (C3D, C2D) or None (roughness.visc_from_par)
+        self.visc = rough.visc_from_par(par)
         res = os.path.join(wd, str(par.get("dirroot", "results")))
         os.makedirs(res, exist_ok=True)
         self.root = os.path.join(res, str(par.get("resroot", "run")))
@@ -142,7 +148,7 @@ class Deck:
                 raise EngineError(str(e))
             except OSError as e:
                 raise EngineError("cannot read the bridge file: {}".format(e))
-        # breaklines (breakline.py): FV1 runs them; the other FV-family engines refuse them
+        # breaklines (breakline.py): FV1 and DG2 run them; FV2 refuses them
         self.crest = {}
         self.breakline_warnings = []        # breakline.load's warnings, for the run's stats
         if has("breaklinefile"):
@@ -277,19 +283,19 @@ def refuse_rain(deck, engine):
 
 
 def refuse_culverts(deck, engine):
-    """Only ACC, NIT and FV1 run culvert links so far: stop rather than run the fill as a wall."""
+    """Only ACC, NIT, FV1 and DG2 run culvert links: stop rather than run the fill as a wall."""
     if getattr(deck, "culverts", None):
         raise EngineError(
             "the .par file has a culvertfile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT or FV1 engine for culverts.".format(engine))
+            "ACC, NIT, FV1 or DG2 engine for culverts.".format(engine))
 
 
 def refuse_breaklines(deck, engine):
-    """Only ACC and FV1 run breaklines so far: stop rather than run the deck without its crests."""
+    """ACC, FV1 and DG2 run breaklines: stop rather than run the deck without its crests."""
     if getattr(deck, "crest", None):
         raise EngineError(
             "the .par file has a breaklinefile, which Boann's {} engine does not run yet. Use the "
-            "ACC or FV1 engine for breaklines.".format(engine))
+            "ACC, FV1 or DG2 engine for breaklines.".format(engine))
 
 
 def refuse_structures(deck, engine):
@@ -301,11 +307,11 @@ def refuse_structures(deck, engine):
 
 
 def refuse_bridges(deck, engine):
-    """Only ACC, NIT and FV1 run bridges so far: stop rather than run the deck as open sky."""
+    """Only ACC, NIT, FV1 and DG2 run bridges: stop rather than run the deck as open sky."""
     if getattr(deck, "bridges", None):
         raise EngineError(
             "the .par file has a bridgefile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT or FV1 engine for bridges.".format(engine))
+            "ACC, NIT, FV1 or DG2 engine for bridges.".format(engine))
 
 
 def refuse_breach(deck, engine):

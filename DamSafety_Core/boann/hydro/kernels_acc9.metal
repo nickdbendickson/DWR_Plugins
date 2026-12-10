@@ -141,6 +141,7 @@ struct Params {
     uint zbase;           // where the crest block starts in ser_ab
     uint loss;            // 1: rainfall losses (losses.py): nm[nx*ny + C] is cell C's share of the
                           // rain that reaches the grid (0..1); 0: every cell gets all of it
+    uint ndep;            // Boann 14.6.0: where the depth-varying n grids start in nm (0 = off; k_ndep)
     real dx;
     real dt_max;          // initial_tstep
     real alpha;           // min(cfl, CFL_MAX)
@@ -902,6 +903,34 @@ kernel void k_tiles(A9_ARGS) {
         }
     }
     tile[nr * nc + tr * nc + tc] = run;
+}
+
+// -- depth-varying Manning n (Boann 14.6.0, roughness.py; Params.ndep > 0) ----------------------
+// Five grids follow in nm from nm[ndep]: y1, n1, y2, n2 (the curve: n1 at depth y1 or less, n2 at y2
+// or more, straight between) and the ice underside n (0: no cover); y1 < 0: the cell has no curve
+// and keeps the n the host wrote. k_ndep writes each curve cell's n at its depth at the step's
+// start (before k_faces reads it), under a cover the Belokon-Sabaneev composite of the curve's n and
+// the ice's, times 2^(2/3) for the hydraulic radius h / 2 (ice.py). The kernels declare nm
+// read-only; this kernel alone writes it (its own cell, before any reader of the step).
+kernel void k_ndep(A9_ARGS) {
+    if (p.ndep == 0u || !a9_stepping(st, p) || gid.x >= p.wc || gid.y >= p.wr) {
+        return;
+    }
+    const uint C = (p.r0 + gid.y) * p.nx + p.c0 + gid.x;
+    const uint cells = p.nx * p.ny;
+    device const real* g = nm + p.ndep;
+    real y1 = g[C];
+    if (y1 < RL(0.0)) {
+        return;
+    }
+    real n1 = g[cells + C], y2 = g[2u * cells + C], nn = g[3u * cells + C], ni = g[4u * cells + C];
+    real f = a9_min(a9_max((h[C] - y1) / (y2 - y1), RL(0.0)), RL(1.0));
+    real n = n1 + (nn - n1) * f;
+    if (ni > RL(0.0)) {
+        n = RL(1.5874010519681994) * pow(RL(0.5) * (pow(n, RL(1.5)) + pow(ni, RL(1.5))),
+                                         RL(2.0) / RL(3.0));
+    }
+    ((device real*)nm)[C] = n;
 }
 
 kernel void k_faces(A9_ARGS) {
