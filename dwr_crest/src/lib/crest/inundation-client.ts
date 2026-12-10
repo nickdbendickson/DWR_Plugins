@@ -51,11 +51,6 @@ async function workerCtor(): Promise<WorkerCtor | null> {
   return ctor;
 }
 
-/** Whether a build posted now would run in a worker (the batch sizes its pool on this). */
-export async function workerAvailable(): Promise<boolean> {
-  return (await workerCtor()) != null;
-}
-
 /** One worker that runs one build at a time; `cancel` ends the build and the worker with it. */
 export class InundationWorker {
   private w: Worker | null = null;
