@@ -130,8 +130,8 @@ def hecras_adv_conv_d2_block_off_is_unchanged_and_on_inserts_four_lines_in_order
     on = hm._d2_block(m, 1)
     k = [i for i, x in enumerate(on) if x.startswith("UNET D2 Max Iterations=")][0]
     assert on[k + 1:k + 5] == ["UNET D2 Advanced Convergence=" + hm.ADV_CONV_ON,
-                               "UNET D2 WS Max Tol= 0.15 ", "UNET D2 WS RMS Tol= 0.002 ",
-                               "UNET D2 WS Stall Tol= 1 "]
+                               "UNET D2 WS Max Tol=0.15", "UNET D2 WS RMS Tol=0.002",
+                               "UNET D2 WS Stall Tol=1"]
     assert on[k + 5].startswith("UNET D2 Equation=")
     assert on[:k + 1] == off[:k + 1] and on[k + 5:] == off[k + 1:]      # nothing else moves
     # the one constant that sets the value for 'ticked'
@@ -172,8 +172,8 @@ def hecras_adv_conv_plan_default_is_byte_identical_and_on_writes_both_d2_blocks(
             assert [x.split("=")[0] for x in b] == ["UNET D2 Max Iterations"] + list(ADV_KEYS) + \
                 ["UNET D2 Equation"], b
             assert b[1] == "UNET D2 Advanced Convergence=" + hm.ADV_CONV_ON
-            assert b[2:5] == ["UNET D2 WS Max Tol= 0.15 ", "UNET D2 WS RMS Tol= 0.002 ",
-                              "UNET D2 WS Stall Tol= 1 "]
+            assert b[2:5] == ["UNET D2 WS Max Tol=0.15", "UNET D2 WS RMS Tol=0.002",
+                              "UNET D2 WS Stall Tol=1"]
         stripped = [x for x in lines if not x.startswith(ADV_KEYS)]
         assert "\r\n".join(stripped).encode("ascii") == off, "the plan moved besides the 8 lines"
         # other files do not move
@@ -187,8 +187,8 @@ def hecras_adv_conv_plan_default_is_byte_identical_and_on_writes_both_d2_blocks(
         _, p_c = _build(d, {"solver": {"adv_conv": True, "adv_ws_max_tol": 0.25,
                                        "adv_ws_rms_tol": 0.004, "adv_stall_tol": 2.5}})
         assert [b[2:5] for b in _d2_blocks(_plan_lines(p_c))] == \
-            [["UNET D2 WS Max Tol= 0.25 ", "UNET D2 WS RMS Tol= 0.004 ",
-              "UNET D2 WS Stall Tol= 2.5 "]] * 2
+            [["UNET D2 WS Max Tol=0.25", "UNET D2 WS RMS Tol=0.004",
+              "UNET D2 WS Stall Tol=2.5"]] * 2
         # the package README names it, with the unverified value
         txt = open(os.path.join(d, "model", "README_HECRAS.md"), encoding="utf-8").read()
         assert "Advanced Convergence (3.158.0)" in txt and "not yet confirmed" in txt

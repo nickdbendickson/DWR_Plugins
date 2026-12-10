@@ -867,11 +867,10 @@ def _g(v):
 # 3.158.0: HEC-RAS 6.6+ Advanced Convergence (2D), plan keys read from the string table of
 # HEC-RAS 6.6's Ras.exe (in this order, between 'UNET D2 Max Iterations=' and 'UNET D2
 # Equation='): 'UNET D2 Advanced Convergence=', 'UNET D2 WS Max Tol=', 'UNET D2 WS RMS Tol=',
-# 'UNET D2 WS Stall Tol='. UNVERIFIED: the value HEC-RAS itself writes for "checked". -1 is
-# what the plan's other check boxes use when on ('Computation Time Step Use Courant=-1',
-# 'Run HTab=-1') and what ras-commander writes for the 2D check boxes (RasPlan, 'bool' options:
-# '-1' / '0'). If a plan HEC-RAS saved with the box ticked shows another value, change this
-# one constant.
+# 'UNET D2 WS Stall Tol='. VERIFIED 2026-12-09 against a plan HEC-RAS saved with the box ticked
+# (Nick's PC, absaraka_hecras_1m/ND00199.p01, Program Version=6.10): HEC writes
+# 'UNET D2 Advanced Convergence=-1', 'UNET D2 WS Max Tol=0.15', 'UNET D2 WS RMS Tol=0.002',
+# 'UNET D2 WS Stall Tol=1' (no padding), right after Max Iterations, in both D2 blocks.
 ADV_CONV_ON = "-1"
 
 
@@ -882,9 +881,9 @@ def adv_conv_lines(m):
     if not a:
         return []
     return ["UNET D2 Advanced Convergence=" + ADV_CONV_ON,
-            "UNET D2 WS Max Tol= {} ".format(_g(a["ws_max_tol"])),
-            "UNET D2 WS RMS Tol= {} ".format(_g(a["ws_rms_tol"])),
-            "UNET D2 WS Stall Tol= {} ".format(_g(a["stall_tol"]))]
+            "UNET D2 WS Max Tol={}".format(_g(a["ws_max_tol"])),
+            "UNET D2 WS RMS Tol={}".format(_g(a["ws_rms_tol"])),
+            "UNET D2 WS Stall Tol={}".format(_g(a["stall_tol"]))]
 
 
 def _d2_block(m, eq):
