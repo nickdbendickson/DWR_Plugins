@@ -64,10 +64,11 @@ def tile_count(ny, nx):
     """Tiles of the largest window (the whole grid): the length of the tseed / ton buffers."""
     return (-(-int(ny) // TILE)) * (-(-int(nx) // TILE))
 # Kernels a step dispatches only when the deck asks for them (Boann 14.6.0: depth-varying n and
-# DG2's eddy viscosity); a run without the words never calls them (the profiler lists none).
+# DG2's eddy viscosity; Boann 14.7.0: FV1 culvert rate/apply); a run without the words never
+# calls them (the profiler lists none).
 OPTIONAL_KERNELS = frozenset(("k_ndep", "k_ndep_fv", "k_ndep_dg2", "k_viscn_dg2", "k_viscf_dg2",
-                              "k_visca_dg2"))
-FV_KERNELS = ("k_begin_fv", "k_ndep_fv", "k_faces_fv", "k_cont_fv", "k_end_fv",
+                              "k_visca_dg2", "k_culv_rate", "k_culv_apply"))
+FV_KERNELS = ("k_begin_fv", "k_culv_rate", "k_culv_apply", "k_ndep_fv", "k_faces_fv", "k_cont_fv", "k_end_fv",
               "k_tclear_fv", "k_tseed_fv", "k_tgrow_fv")
 FV2_KERNELS = ("k_stage_p_fv2", "k_begin_fv2", "k_save_fv2", "k_faces_fv2", "k_cont_fv2",
                "k_stage_c_fv2", "k_end_fv2", "k_tclear_fv2", "k_tseed_fv2", "k_tgrow_fv2")
@@ -226,9 +227,18 @@ def _fv_plan(p):
     one = (1, 1, 1)
     faces = (p.wc + 1, p.wr + 1, 1)
     cells = (p.wc, p.wr, 1)
+    out = [("k_begin_fv", one)]
+    # the culverts: one thread each to plan their rates (parallel), then one thread to book them
+    # in deck order. Only when the deck has culverts, so a culvert-free run keeps its 14.6.0
+    # dispatches (k_ndep_fv still only when the deck asks for depth-varying n).
+    nc = int(getattr(p, "n_culv", 0))
+    if nc:
+        out += [("k_culv_rate", (nc, 1, 1)), ("k_culv_apply", one)]
     # Boann 14.6.0: k_ndep_fv (depth-varying n) only when the deck asks for it
-    return [("k_begin_fv", one)] + ([("k_ndep_fv", cells)] if p.ndep else []) + [
-        ("k_faces_fv", faces), ("k_cont_fv", cells), ("k_end_fv", one)]
+    if p.ndep:
+        out += [("k_ndep_fv", cells)]
+    out += [("k_faces_fv", faces), ("k_cont_fv", cells), ("k_end_fv", one)]
+    return out
 
 
 def _fv_tile_plan(p):
