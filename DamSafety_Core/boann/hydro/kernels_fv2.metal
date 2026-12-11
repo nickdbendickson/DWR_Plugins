@@ -82,6 +82,7 @@ using namespace metal;
 #define S_QOUT 14      // uint, atomic: outflow through the free edges this step (MF_FIX m3/s)
 #define S_LASTDT 15    // float: dt of the last step taken
 #define S_STAGE 16     // uint: current RK2 stage (0 = predictor, 1 = corrector)
+#define S_RAIND 17     // float: rainfall depth added in this batch (m; x valid cells x dx^2 = m3), FV1's word
 #define S_TILES 18     // uint: 0 = every cell runs; 1 = the host turned the skip on (this batch's first redraw scans every cell); 2 = k_tgrow_fv2 has written ton
 #define S_WORDS 32
 #define MF_FIX 1.0e-4f
@@ -131,7 +132,8 @@ struct Params {
     float t0;
     float t_end;
     float theta;          // unused
-    float pad4;
+    uint rain;            // rainfall (Boann 14.10.0; FV1's switch): 0 off, 1 on every valid cell,
+                          // 2: the same, times each cell's share n2[nx*ny + i] (rainfall losses). Was pad4
     uint n_wl;            // water-level (HFIX / HVAR) edge faces, s_cell / s_series [n_src ..)
     uint n_bface;         // bridge faces (Boann 14.10.0; 0: none), see mf_bface
     uint bbase;           // their block's offset in ser_q
@@ -348,6 +350,7 @@ inline F3 mf_hllc(float hL, float hnL, float htL, float hR, float hnR, float htR
 #define MF_WL_NONE (-1.0e30f)
 #define MF_WL_CUT (-1.0e29f)        // a slot above this holds a level
 #define S_QBIN 19      // uint, atomic: inflow through the water-level edges this step (MF_FIX m3/s)
+#define S_RAIN 20      // float: rainfall rate this step (m/s), added to every valid cell at each stage
 
 // the edge cell of edge position pos
 inline uint mf_wl_cell(uint pos, constant Params& p) {
@@ -1080,6 +1083,14 @@ kernel void k_begin_fv2(MF_ARGS_FV2) {
         // the culverts are planned by k_culv_rate_fv2 and booked by k_culv_apply_fv2, dispatched
         // after this kernel at the predictor only when p.n_culv != 0 (backends._fv2_plan, the CPU
         // mf_run_batch); the corrector keeps the src they set
+        // rainfall: one rate (m/s) over the whole grid, sampled at the step start like the other
+        // series (FV1's); k_cont_fv2 adds rate * dt of depth at each stage, so the Heun blend
+        // books rate * dt
+        if (p.rain != 0u) {
+            float rr = fmax(mf_series(p.n_series, tm, ser_off, ser_t, ser_q, cursor), 0.0f);
+            sf[S_RAIN] = rr;
+            sf[S_RAIND] += rr * dt;
+        }
     }
     st[S_WNEXT] = 0u;
     // the edge outflow is summed over BOTH stages: the Heun blend U^n+1 = (U^n + U* + dt L(U*)) / 2
@@ -1606,6 +1617,11 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
         huSt *= f;
         hvSt *= f;
     }
+    if (p.rain != 0u) {
+        // rainfall on every valid cell, wet or dry (FV1's; p.rain 2: the cell's share, losses.py)
+        float rd = sf[S_RAIN] * dt;
+        hSt += p.rain == 2u ? rd * n2[mf_cells(p) + i] : rd;
+    }
     if (hSt > MF_HVEL) {
         float un = mf_vel(huSt, hSt);
         float vn = mf_vel(hvSt, hSt);
@@ -1857,7 +1873,7 @@ kernel void k_tgrow_fv2(MF_ARGS_FV2) {
     if (gid.x >= ntx || gid.y >= nty) {
         return;
     }
-    uint on = 0u;
+    uint on = p.rain != 0u ? 1u : 0u;   // rain falls on every tile
     uint y0 = gid.y > MF_TILE_RING ? gid.y - MF_TILE_RING : 0u;
     uint y1 = gid.y + MF_TILE_RING < nty ? gid.y + MF_TILE_RING : nty - 1u;
     uint x0 = gid.x > MF_TILE_RING ? gid.x - MF_TILE_RING : 0u;

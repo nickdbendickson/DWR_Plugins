@@ -33,7 +33,7 @@ On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
 | `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT, FV1, FV2 and DG2 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
-| `losses.py`, `losses_prep.py` | Rainfall losses for rain on the grid (SCS curve number, Green-Ampt) on ACC, NIT, FV1 and DG2, and `boann losses`, which writes their grids from land cover and soils. See the rainfall losses section below. |
+| `losses.py`, `losses_prep.py` | Rainfall losses for rain on the grid (SCS curve number, Green-Ampt) on ACC, NIT, FV1, FV2 and DG2, and `boann losses`, which writes their grids from land cover and soils. See the rainfall losses section below. |
 | `reservoir.py` | A level-pool reservoir with a breach as a boundary (`reservoirfile`): routes the pool through an overtopping, piping or erosion breach and puts the outflow on the grid as point inflows. See the reservoir section below. |
 | `hazard.py` | ARR 2019 hazard classes H1-H6 from a run's peak depth, speed and depth x speed (`<resroot>_hazard_arr.tif`, and the ensemble's hazard maps). |
 | `case_template.py` | `boann init`: a commented starting TOML case with the recommended settings (everyday = ACC on 4 m cells, final = FV1 on 4 m cells for a result you sign, screen = ACC on 10 m cells). |
@@ -502,7 +502,7 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
   HDS-5 headwater within 3 cm at 1 m cells (float32 within 5 mm of float64).
 
-## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 13.3.0; DG2 14.8.0)
+## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 13.3.0; DG2 14.8.0; FV2 14.10.0)
 
 Rain on the grid is 100 % runoff unless the deck names a loss method. Off by default: a deck
 without `losses` writes the same files as before. Written from the published methods only
@@ -1334,6 +1334,10 @@ forward Euler in time:
   over-damped whenever friction was strong (thin films on slopes, long steps). Unconditionally
   stable as before. A velocity desingularisation floor far finer than the 1 mm output "dry" keeps
   a dam-break film's momentum at the front.
+- **Rainfall on FV2 (Boann 14.10.0)**: FV1's single-rate series, sampled at the step start, adds
+  rate x dt of depth to every valid cell at each SSP-RK2 stage (so the blend books rate x dt),
+  times each cell's share under `losses`. A flat closed box matches ACC within 1e-6 m. DG2 and
+  sub-grid FV stop with a message on a rainfall deck.
 - **FV2 friction inside each RK2 stage (Boann 8.11.0)**: `U* = F(U^n + dt L(U^n))`,
   `U^{n+1} = ½ U^n + ½ F(U* + dt L(U*))`. With friction only on the blended step, the frictionless
   predictor drove a thin sheet on a slope 10–20× past its steady speed and the corrector's fluxes

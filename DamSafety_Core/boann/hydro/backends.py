@@ -96,7 +96,7 @@ class Params(ctypes.Structure):
                          ("n_zface", ctypes.c_uint32), ("zbase", ctypes.c_uint32),
                          ("visc3d", ctypes.c_float), ("visc2d", ctypes.c_float),
                          ("ndep", ctypes.c_uint32)]
-    # "rain" is the rainfall switch (FV1, and DG2 from Boann 14.8.0; FV2 declares that word
+    # "rain" is the rainfall switch (FV1, FV2 14.10.0, DG2 14.8.0; each engine declares that word
     # as an unused float pad4, left 0 = 0.0f). "n_wl" (Boann 6.8.0) counts the water-level (HFIX /
     # HVAR) boundary faces, listed in s_cell / s_series after the n_src point sources; 0 in every
     # deck without one. "n_bface" / "bbase" (Boann 10.11.0; were the old ACC engine's src_cfl /
@@ -150,7 +150,7 @@ def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_
 
 
 def fv2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_cblock=0,
-                      split=False):
+                      split=False, loss=False):
     """[(name, dtype, count)] in the order of kernels_fv2.metal's buffer indices 0..29: the FV1
     layout without its tile buffers (0..23), the previous-step state h0/hu0/hv0 and the
     stage-start depth hs, then tseed/ton. Params is bound at 30 (30 buffers + Params = 31 slots,
@@ -160,11 +160,12 @@ def fv2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n
     floats) after the series values in ser_q; without them the layout is the one before. split
     (bridges, breaklines and structures, Boann 14.10.0): hs carries one more float per x face then
     per y face past the cells, the + side's normal momentum surplus at a capped bridge or
-    structure face (kernels_fv2.metal mf_fsplit)."""
+    structure face (kernels_fv2.metal mf_fsplit). loss (rainfall losses, Boann 14.10.0): n2
+    carries FV1's second grid, each cell's share of the rain (Params.rain 2)."""
     cells = ny * nx
     f, u = np.float32, np.uint32
     base = [b for b in fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl,
-                                        n_culv_src=n_culv_src, n_cblock=n_cblock)
+                                        n_culv_src=n_culv_src, n_cblock=n_cblock, loss=loss)
             if b[0] not in ("tseed", "ton", "fxs", "fys")]
     nhs = cells + (ny * (nx + 1) + (ny + 1) * nx if split else 0)
     return base + [("h0", f, cells), ("hu0", f, cells), ("hv0", f, cells), ("hs", f, nhs),

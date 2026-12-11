@@ -108,7 +108,7 @@ class Deck:
             if "gaugefile" in par else []
         self.rain = bl._load("rainfall (.rain) file", bl.read_rain, path("rainfall")) \
             if "rainfall" in par else None
-        # losses (losses.py, Boann 11.2.0 / 13.3.0; FV1 only, as rain is)
+        # losses (losses.py, Boann 11.2.0 / 13.3.0; FV1, and FV2 14.10.0, as rain is)
         lo = self.losses = losses.from_par(par, wd, z.shape, self.valid)
         if lo is not None:
             if lo.melt is not None:
@@ -276,11 +276,11 @@ def refuse_levels(deck, engine):
 
 
 def refuse_rain(deck, engine):
-    """FV2 and sub-grid FV do not add rainfall yet (DG2 does from Boann 14.8.0): stop rather
-    than silently drop it."""
+    """Sub-grid FV and the quadtree solvers do not add rainfall yet (ACC, NIT, FV1, FV2 and DG2 do):
+    stop rather than silently drop it."""
     if getattr(deck, "rain", None) is not None:
         raise EngineError("the .par file asks for rainfall ('rainfall'), which Boann's {} engine "
-                          "does not add yet; run it with Boann ACC, NIT, FV1 or DG2".format(engine))
+                          "does not add yet; run it with Boann ACC, NIT, FV1, FV2 or DG2".format(engine))
 
 
 def refuse_culverts(deck, engine):

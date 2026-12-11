@@ -114,11 +114,8 @@ class Engine:
             zblock, zbits = brk.kernel_pack(self.crest, nx, zshift=self.zref)
         bblock = np.concatenate([bblock, zblock]) if zblock.size else bblock
         n_cb = cpack[3].size if cpack is not None else 0
-        # rainfall (FV1, DG2 from Boann 14.8.0); FV2 does not add it yet
-        if d.rain is not None and self.scheme == "fv2":
-            mfe.refuse_rain(d, "FV2")
-        # rainfall losses (losses.py): FV1 and DG2, as rain; n2 carries each cell's share
-        self.loss = (self.scheme in ("fv", "dg2") and d.rain is not None
+        # rainfall losses (losses.py): FV1, FV2 and DG2, as rain; n2 carries each cell's share
+        self.loss = (self.scheme in ("fv", "fv2", "dg2") and d.rain is not None
                      and getattr(d, "losses", None) is not None)
         kw = {"loss": True} if self.loss else {}
         if is_fv2 and bblock.size:
@@ -213,7 +210,7 @@ class Engine:
             p.zbase = b0 + n_bf * brg.BLOCK
         p.dx, p.dt0, p.alpha, p.g = d.dx, d.dt0, d.cfl, G
         p.dry, p.arr_depth = DRY_M, d.arr_depth
-        p.rain = int(d.rain is not None)          # FV1 / DG2 rainfall (ACC-matched); FV2 refuses it
+        p.rain = int(d.rain is not None)          # FV1 / FV2 / DG2 rainfall (ACC-matched)
         self.rain_area = float(d.valid.sum()) * d.dx * d.dx
         self.gross_area = self.rain_area
         if self.loss:
@@ -374,9 +371,6 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", orde
 
     deck = Deck(par_path)
     deck.boann_par_path = os.path.abspath(par_path)     # for tracker.py's case keys
-    if int(order) >= 2:
-        if int(order) == 2:                # DG2 runs rain+structures+culverts+bridges+breaklines; FV2 gets structures+culverts+bridges+breaklines (14.10.0)
-            mfe.refuse_rain(deck, "FV2")
     if int(order) < 3:
         rough.refuse_visc(deck.par, "FV1" if int(order) < 2 else "FV2")
     spec = (be.DG2_SPEC if int(order) >= 3 else
@@ -447,8 +441,9 @@ def _run(d, bk, progress, cancel, say, limiter=False):
     vin = vout = clip = vrain = 0.0
     qin = qout = 0.0
     lo = getattr(d, "losses", None)
-    if lo is not None and eng.scheme == "fv2":
-        raise EngineError("losses run on FV1 and DG2 (and ACC, NIT), not on FV2")
+    if lo is not None and eng.scheme not in ("fv", "fv2", "dg2"):
+        raise EngineError("losses run on FV1, FV2 and DG2 (and ACC, NIT), not on {}".format(
+            eng.scheme.upper()))
     loss_tot = {"rain_gross": 0.0, "loss": 0.0, "t_next": 0.0, "melt": 0.0, "runon": 0.0,
                 "ret": 0.0}
     if lo is not None:
