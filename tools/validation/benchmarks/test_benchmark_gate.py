@@ -68,16 +68,32 @@ def test_cases_well_formed():
             ok(key in cfg, "%s: case.json missing %r" % (name, key))
         ok(os.path.exists(os.path.join(d, "deck", "base.par")),
            "%s: deck/base.par missing" % name)
-        ref = cfg["reference"]
-        ok(os.path.exists(os.path.join(d, ref["file"])),
-           "%s: reference %s missing" % (name, ref["file"]))
         for s in cfg["solvers"]:
             ok(s in bg.SOLVER_CLI, "%s: unknown solver %r" % (name, s))
+            ref = bg.solver_reference(cfg, s)
+            ok(os.path.exists(os.path.join(d, ref["file"])),
+               "%s: %s reference %s missing" % (name, s, ref["file"]))
+        for s in list(cfg.get("tol_by_solver") or {}) + list(cfg.get("reference_by_solver") or {}):
+            ok(s in cfg["solvers"], "%s: per-solver entry for %r, which the case does not run"
+               % (name, s))
+
+
+def test_per_solver():
+    cfg = {"tol": {"rmse_m": 0.01, "maxabs_m": 0.05},
+           "tol_by_solver": {"dg2": {"rmse_m": 0.02}},
+           "reference": {"kind": "grid", "file": "reference.max"},
+           "reference_by_solver": {"dg2": {"kind": "grid", "file": "reference_dg2.max"}}}
+    ok(bg.solver_tol(cfg, "fv1") == {"rmse_m": 0.01, "maxabs_m": 0.05}, "fv1 keeps the case band")
+    ok(bg.solver_tol(cfg, "dg2") == {"rmse_m": 0.02, "maxabs_m": 0.05},
+       "dg2's entry overrides only its own keys")
+    ok(bg.solver_reference(cfg, "fv1")["file"] == "reference.max", "fv1 keeps the case reference")
+    ok(bg.solver_reference(cfg, "dg2")["file"] == "reference_dg2.max", "dg2 has its own reference")
 
 
 def main():
     test_score()
     test_volume()
+    test_per_solver()
     test_cases_well_formed()
     if FAILS:
         print("FAIL:")

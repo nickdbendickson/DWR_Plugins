@@ -2,7 +2,8 @@
  "title": "Three humps, dam break (LISFLOOD-FP test T03): a reservoir drains over three hills",
  "deck": "deck/base.par",
  "solvers": [
-  "fv1"
+  "fv1",
+  "dg2"
  ],
  "reference": {
   "kind": "grid",
@@ -16,5 +17,12 @@
   "min_csi": 0.99
  },
  "max_volume_error_frac": 0.001,
- "note": "Boann and LISFLOOD-FP 8.3 FV1 agree on this deck, but the dam break over three hills is wave-dominated, so a few cells differ by ~0.2 m in peak timing between any two codes. A frozen Boann self-reference makes this a tight drift guard; external agreement with LF is checked in the Mac/cloud kit, not gated to the millimetre here."
+ "note": "Boann and LISFLOOD-FP 8.3 FV1 agree on this deck, but the dam break over three hills is wave-dominated, so a few cells differ by ~0.2 m in peak timing between any two codes. A frozen Boann self-reference makes this a tight drift guard; external agreement with LF is checked in the Mac/cloud kit, not gated to the millimetre here. DG2 is held to its own frozen output with the same band as FV1.",
+ "reference_by_solver": {
+  "dg2": {
+   "kind": "grid",
+   "file": "reference_dg2.max",
+   "of": "Boann 14.7.0 DG2 CPU build, frozen on this deck (drift self-reference; against the FV1 reference it is RMSE 7.63 cm, max 0.305 m, CSI 0.9915)"
+  }
+ }
 }

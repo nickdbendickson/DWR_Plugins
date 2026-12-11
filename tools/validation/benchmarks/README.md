@@ -23,15 +23,33 @@ frozen Boann reference. It also backs the "no existing result moves" claim on sp
 
 | case | solver(s) | what it checks | reference |
 |---|---|---|---|
-| `ea3` | FV1 | EA 2D benchmark test 3, dam break over a floodplain (5 m) | LISFLOOD-FP 8.3 FV1 on the same deck |
+| `ea3` | FV1, DG2 | EA 2D benchmark test 3, dam break over a floodplain (5 m) | LISFLOOD-FP 8.3 FV1 on the same deck (DG2 with its own band) |
 | `ea5_valley` | ACC | EA 2D benchmark test 5, valley flooding (50 m) | LISFLOOD-FP 8.3 ACC on the same deck |
-| `humps_dambreak` | FV1 | three humps, dam break (LISFLOOD-FP test T03) | Boann 8.9.0 FV1, frozen (drift self-reference) |
+| `humps_dambreak` | FV1, DG2 | three humps, dam break (LISFLOOD-FP test T03) | Boann 8.9.0 FV1 and Boann 14.7.0 DG2, each frozen (drift self-references) |
 | `humps_still` | ACC, FV1, DG2 | three humps, lake at rest (test T01): still water stays still | the deck's start surface |
 | `nodata_lake` | FV1, FV2, DG2 | a lake at rest beside NoData must stay still (direct NoData-wall guard) | the deck's start surface |
 
 Each case folder has `deck/` (the LISFLOOD-FP-style input files), `reference.max` (except the
 lake-at-rest cases, which compare to their own start surface), and `case.json` (solvers,
-tolerances, wet threshold, volume-error cap, and a note).
+tolerances, wet threshold, volume-error cap, and a note). A case can give one solver its own
+band (`tol_by_solver`) or its own reference (`reference_by_solver`), over the case's.
+
+## DG2 on the dam breaks
+
+DG2 was gated only on the two lakes at rest until Boann 14.7.0. It now runs on both dam-break
+decks too (2026-12-11, CPU build, one core):
+
+| case | DG2 against | RMSE | max difference | CSI | run time |
+|---|---|---|---|---|---|
+| `ea3` | LISFLOOD-FP 8.3 FV1 | 1.48 cm | 5.2 cm | 1.000 | 20 s (FV1: 4 s) |
+| `humps_dambreak` | Boann 8.9.0 FV1, frozen | 7.63 cm | 0.305 m | 0.9915 | 3 s (FV1: 0.3 s) |
+
+On `ea3` DG2 is about three times further from LISFLOOD-FP's FV1 than Boann's FV1 is (0.45 cm,
+1.6 cm), as a second-order scheme against a first-order reference should be, so it has its own
+band: RMSE 2.2 cm, max 8 cm, CSI 0.98. On `humps_dambreak` the two schemes differ by the wave
+timing at a few cells, so DG2 is held to its own frozen output with FV1's band, a drift guard;
+the cross-scheme numbers above are in its `reference_dg2.max` provenance. `ea5_valley` is not run
+with DG2: FV1 alone takes about 20 minutes there on one core, too slow for this gate.
 
 ## Reference provenance
 
