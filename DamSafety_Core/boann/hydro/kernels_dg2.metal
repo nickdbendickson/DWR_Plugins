@@ -99,6 +99,8 @@ using namespace metal;
 #define S_QOUT 14
 #define S_LASTDT 15
 #define S_STAGE 16     // uint: current RK2 stage (0 = predictor, 1 = corrector)
+#define S_RAIND 17     // float: rainfall depth added in this batch (m; x valid cells x dx^2 = m3), as FV1's
+#define S_RAIN 20      // float: rainfall rate this step (m/s); FV1 keeps it in 16, DG2's S_STAGE
 #define S_TILES 18     // uint: 0 = every cell runs; 1 = the host turned the skip on (this batch's first redraw scans every cell); 2 = k_tgrow_dg2 has written ton
 #define S_WORDS 32
 #define MF_FIX 1.0e-4f
@@ -144,7 +146,9 @@ struct Params {
     float t0;
     float t_end;
     float theta;          // unused
-    float pad4;
+    uint rain;            // Boann 14.8.0, was pad4 (0): 1 = series n_series is a rainfall rate (m/s)
+                          // added to every valid cell's element average; 2 = the same times each
+                          // cell's share n2[nx*ny + i] (rainfall losses). FV1's rule, see k_cont_dg2
     uint n_wl;            // water-level (HFIX / HVAR) edge faces, s_cell / s_series [n_src ..)
     uint n_bface;         // bridge faces (Boann 14.1.0; 0: none), see mf_bface
     uint bbase;           // their block's offset in ser_q
@@ -1118,6 +1122,13 @@ kernel void k_begin_dg2(MF_ARGS_DG2) {
             // planned once, from U^n, and held through both stages (see mf_culverts_dg2)
             sf[S_VIN] += mf_culverts_dg2(z, Uh, src, s_cell, ser_q, dt, p) * dt;
         }
+        // rainfall (Boann 14.8.0, FV1's rule): one rate (m/s) over the whole grid, sampled at the
+        // step start and held through both stages, like the point sources; booked once a step
+        if (p.rain != 0u) {
+            float rr = fmax(mf_series(p.n_series, tm, ser_off, ser_t, ser_q, cursor), 0.0f);
+            sf[S_RAIN] = rr;
+            sf[S_RAIND] += rr * dt;
+        }
     }
     st[S_WNEXT] = 0u;
     // the edge outflow is summed over BOTH stages: the Heun blend U^n+1 = (U^n + U* + dt L(U*)) / 2
@@ -1642,6 +1653,14 @@ kernel void k_cont_dg2(MF_ARGS_DG2) {
     // corrector then moved water at many times the steady speed and the sheet settled 35-90 % too
     // shallow. A steady uniform sheet is a fixed point of each stage.
     float sh0 = h0 + dh0 + srcterm, shu0 = hu0 + dhu0, shv0 = hv0 + dhv0;
+    if (p.rain != 0u) {
+        // rainfall (Boann 14.8.0): a rate constant over the cell, so it projects onto the element
+        // average only (its slope moments are 0), like a point source or a culvert outlet; added at
+        // both stages, the Heun blend puts rate x dt in once. Rain 2 (losses): x the cell's share.
+        // Without rain sh0 stays the expression above, so a deck without rain runs as before.
+        float rd = p.rain == 2u ? sf[S_RAIN] * dt * n2[nx * ny + i] : sf[S_RAIN] * dt;
+        sh0 = h0 + dh0 + srcterm + rd;
+    }
     float shx = hx + dhx, shux = ux + dhux, shvx = vx + dhvx;
     float shy = hy + dhy, shuy = uy + dhuy, shvy = vy + dhvy;
     if (p.n_culv != 0u && src[i] < 0.0f && sh0 > 0.0f) {
@@ -2034,7 +2053,7 @@ kernel void k_tgrow_dg2(MF_ARGS_DG2) {
     if (gid.x >= ntx || gid.y >= nty) {
         return;
     }
-    uint on = 0u;
+    uint on = p.rain != 0u ? 1u : 0u;   // rain wets every cell (the host leaves the skip off then)
     uint y0 = gid.y > MF_TILE_RING ? gid.y - MF_TILE_RING : 0u;
     uint y1 = gid.y + MF_TILE_RING < nty ? gid.y + MF_TILE_RING : nty - 1u;
     uint x0 = gid.x > MF_TILE_RING ? gid.x - MF_TILE_RING : 0u;

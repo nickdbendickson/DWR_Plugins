@@ -122,8 +122,11 @@ class Engine:
             zblock, zbits = brk.kernel_pack(self.crest, nx, zshift=self.zref)
         bblock = np.concatenate([bblock, zblock]) if zblock.size else bblock
         n_cb = cpack[3].size if cpack is not None else 0
-        # rainfall losses (losses.py): FV1 only, as rain is; n2 carries each cell's share
-        self.loss = (self.scheme == "fv" and d.rain is not None
+        # rainfall (FV1, DG2 from Boann 14.8.0); FV2 does not add it yet
+        if d.rain is not None and self.scheme == "fv2":
+            mfe.refuse_rain(d, "FV2")
+        # rainfall losses (losses.py): FV1 and DG2, as rain; n2 carries each cell's share
+        self.loss = (self.scheme in ("fv", "dg2") and d.rain is not None
                      and getattr(d, "losses", None) is not None)
         kw = {"loss": True} if self.loss else {}
         # depth-varying n (roughness.py, Boann 14.6.0): five curve grids after n2's (k_ndep_*)
@@ -216,11 +219,11 @@ class Engine:
             p.zbase = b0 + n_bf * brg.BLOCK
         p.dx, p.dt0, p.alpha, p.g = d.dx, d.dt0, d.cfl, G
         p.dry, p.arr_depth = DRY_M, d.arr_depth
-        p.rain = int(d.rain is not None)          # FV1 rainfall (ACC-matched); FV2/DG2 refuse it
+        p.rain = int(d.rain is not None)          # FV1 / DG2 rainfall (ACC-matched); FV2 refuses it
         self.rain_area = float(d.valid.sum()) * d.dx * d.dx
         self.gross_area = self.rain_area
         if self.loss:
-            p.rain = 2                            # rain x each cell's share (kernels_fv.metal)
+            p.rain = 2                            # rain x each cell's share (kernels_fv / _dg2)
         if self.is_dg2:
             # the DG2 slope limiter: on by default (float32 rest stability), the deck's
             # 'nolimitslopes' or an explicit limiter=False turns it off.
@@ -253,8 +256,22 @@ class Engine:
 
     def take_water(self, depth):
         """Take depth (m per cell, at most its water) off the grid, the discharges in proportion
-        (the velocity stays); returns what it took (the float32 grid's own difference)."""
+        (the velocity stays); returns what it took (the float32 grid's own difference). DG2: off
+        the element average, the depth slopes and every discharge mode keeping the share the
+        average keeps (the culvert inlet rule, Boann 14.4.0)."""
         a = self.a
+        if self.is_dg2:
+            old = np.array(a["Uh"][0::3], np.float64)
+            new = np.maximum(old - np.asarray(depth, np.float64).ravel(), 0.0).astype(np.float32)
+            keep = np.where(old > 0.0, new.astype(np.float64) / np.where(old > 0.0, old, 1.0), 0.0)
+            for name in ("Uh", "Uhu", "Uhv"):
+                for m in range(3):
+                    if name == "Uh" and m == 0:
+                        continue
+                    v = np.array(a[name][m::3], np.float64)
+                    a[name][m::3] = (v * keep).astype(np.float32)
+            a["Uh"][0::3] = new
+            return (old - new.astype(np.float64)).reshape(self.d.ny, self.d.nx)
         h = a["h"]
         old = np.array(h, np.float64)
         new = np.maximum(old - np.asarray(depth, np.float64).ravel(), 0.0).astype(h.dtype)
@@ -268,14 +285,18 @@ class Engine:
 
     def add_water(self, depth):
         """Put depth (m per cell) on the grid (return flow), the discharges as they are; returns
-        what it added (the float32 grid's own difference)."""
+        what it added (the float32 grid's own difference). DG2: into the element average only,
+        the slopes as they are (the culvert outlet rule)."""
         a = self.a
-        h = a["h"]
+        h = a["Uh"][0::3] if self.is_dg2 else a["h"]
         old = np.array(h, np.float64)
         add = np.where(self.d.valid.ravel(), np.maximum(np.asarray(depth, np.float64).ravel(),
                                                         0.0), 0.0)
-        new = (old + add).astype(h.dtype)
-        a["h"][:] = new
+        new = (old + add).astype(np.float32)
+        if self.is_dg2:
+            a["Uh"][0::3] = new
+        else:
+            a["h"][:] = new
         return (new.astype(np.float64) - old).reshape(self.d.ny, self.d.nx)
 
     def h2(self):
@@ -359,9 +380,9 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", orde
 
     deck = Deck(par_path)
     deck.boann_par_path = os.path.abspath(par_path)     # for tracker.py's case keys
-    if int(order) >= 2:                    # FV1 adds rainfall (ACC-matched); FV2/DG2 do not yet
-        mfe.refuse_rain(deck, "FV2 / DG2")
-        if int(order) == 2:                # DG2 runs culverts, bridges and breaklines; FV2 not yet
+    if int(order) >= 2:
+        if int(order) == 2:                # DG2 runs rain, culverts, bridges and breaklines; FV2 not yet
+            mfe.refuse_rain(deck, "FV2")
             mfe.refuse_culverts(deck, "FV2")
             mfe.refuse_bridges(deck, "FV2")
             mfe.refuse_breaklines(deck, "FV2")
@@ -436,8 +457,8 @@ def _run(d, bk, progress, cancel, say, limiter=False):
     vin = vout = clip = vrain = 0.0
     qin = qout = 0.0
     lo = getattr(d, "losses", None)
-    if lo is not None and eng.scheme != "fv":
-        raise EngineError("losses run on FV1 (and ACC, NIT), not on {}".format(eng.scheme.upper()))
+    if lo is not None and eng.scheme == "fv2":
+        raise EngineError("losses run on FV1 and DG2 (and ACC, NIT), not on FV2")
     loss_tot = {"rain_gross": 0.0, "loss": 0.0, "t_next": 0.0, "melt": 0.0, "runon": 0.0,
                 "ret": 0.0}
     if lo is not None:
@@ -587,6 +608,11 @@ def _run(d, bk, progress, cancel, say, limiter=False):
                     loss_tot["t_next"] = t_next
                 t_event = min(t_event, loss_tot["t_next"])
             cut = False      # the clip_end flag; NOT the clipped-volume total `clip`
+            if lo is not None and eng.is_dg2 and t_event == loss_tot["t_next"]:
+                # DG2 losses: the interval's last step ends on its end time, so run-on and return
+                # flow get the time they were planned for. FV1 keeps the first step past it (its
+                # losses results do not move); below its 1/3 CFL step DG2 overshot most intervals.
+                cut = True
             want = int(math.ceil((t_event - t) / max(mean_dt, 1e-3))) + 1
             n = max(1, min(BATCH_STEPS, want))
             out = eng.batch(t, t_event, n, cut)
