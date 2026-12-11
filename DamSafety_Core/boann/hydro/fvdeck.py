@@ -276,10 +276,11 @@ def refuse_levels(deck, engine):
 
 
 def refuse_rain(deck, engine):
-    """FV2, DG2 and sub-grid FV do not add rainfall yet: stop rather than silently drop it."""
+    """FV2 and sub-grid FV do not add rainfall yet (DG2 does from Boann 14.8.0): stop rather
+    than silently drop it."""
     if getattr(deck, "rain", None) is not None:
         raise EngineError("the .par file asks for rainfall ('rainfall'), which Boann's {} engine "
-                          "does not add yet; run it with Boann ACC or FV1".format(engine))
+                          "does not add yet; run it with Boann ACC, NIT, FV1 or DG2".format(engine))
 
 
 def refuse_culverts(deck, engine):
