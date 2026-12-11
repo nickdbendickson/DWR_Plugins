@@ -248,51 +248,54 @@ worse by more than the band.
 `boann_gate.py make CASE --full` writes `boann_fv1.json` and `boann_dg2.json` instead: FV1 and DG2
 at the case's 30 m. DG2 at 30 m takes hours on one core, so these are the by-hand leg (the
 workflow's `full-30m` job, from the Actions tab only), scored with `--runs boann_fv1,boann_dg2`
-and checked with `check CASE --full`. A by-hand run with no baseline yet is scored and not gated.
+and checked with `check CASE --full`. Both by-hand runs have a baseline; a new by-hand run
+without one would be scored and not gated until it is recorded.
 
 ### DG2 (11 December 2026)
 
 Boann 14.7.0 (DWR_Plugins main ca200b1c), the observed breach, Manning's n 0.06, 48 hours, on a
-4-core cloud VM, CPU build with OpenMP, 4 threads a run. The VM was shared with other jobs, so the
-run times are long and only roughly comparable with each other.
+4-core cloud VM, CPU build with OpenMP, 4 threads a run. The 60 m runs and FV1 at 30 m shared the
+VM with other jobs (the minutes are long); DG2 at 30 m ran later with the machine quieter
+(99.7 min).
 
-| Mark | Miles below | DG2, 60 m | FV1, 60 m | FV1, 30 m |
-|---|---|---|---|---|
-| Below the dam (tailwater) | 0.0 | +16.46 | +19.44 | +15.94 |
-| Hopkinton, up side | 9.4 | +6.65 | +7.51 | +4.37 |
-| Hopkinton, down side | 9.4 | +6.76 | +7.63 | +4.44 |
-| Highway 38, up side | 18.6 | +1.98 | +2.52 | +2.21 |
-| Highway 38, down side | 18.6 | +2.46 | +3.19 | +0.71 |
-| Main Street, up side | 20.1 | +3.92 | +5.07 | +0.94 |
-| Main Street, down side | 20.1 | +5.00 | +6.13 | +1.48 |
-| U.S. 151, up side | 21.0 | +5.51 | +6.60 | +1.44 |
-| U.S. 151, down side | 21.0 | +5.71 | +6.86 | +1.43 |
-| **The eight bridge marks: mean, largest** | | **+4.75, +6.76** | **+5.69, +7.63** | **+2.13, +4.44** |
-| Peak flow past Hopkinton, cfs (hour) | | 46,846 (28.0) | 42,752 (28.2) | 49,234 (28.2) |
-| Peak flow past U.S. 151, cfs (hour) | | 33,155 (35.7) | 30,401 (37.6) | 35,681 (35.5) |
-| Steps; run time | | 93,675; 136 min | 68,351; 11 min | 136,384; 137 min |
+| Mark | Miles below | DG2, 60 m | FV1, 60 m | FV1, 30 m | DG2, 30 m |
+|---|---|---|---|---|---|
+| Below the dam (tailwater) | 0.0 | +16.46 | +19.44 | +15.94 | +14.38 |
+| Hopkinton, up side | 9.4 | +6.65 | +7.51 | +4.37 | +3.34 |
+| Hopkinton, down side | 9.4 | +6.76 | +7.63 | +4.44 | +3.41 |
+| Highway 38, up side | 18.6 | +1.98 | +2.52 | +2.21 | +1.78 |
+| Highway 38, down side | 18.6 | +2.46 | +3.19 | +0.71 | +0.41 |
+| Main Street, up side | 20.1 | +3.92 | +5.07 | +0.94 | +0.28 |
+| Main Street, down side | 20.1 | +5.00 | +6.13 | +1.48 | +0.69 |
+| U.S. 151, up side | 21.0 | +5.51 | +6.60 | +1.44 | +0.74 |
+| U.S. 151, down side | 21.0 | +5.71 | +6.86 | +1.43 | +0.55 |
+| **The eight bridge marks: mean, largest** | | **+4.75, +6.76** | **+5.69, +7.63** | **+2.13, +4.44** | **+1.40, +3.41** |
+| Peak flow past Hopkinton, cfs (hour) | | 46,846 (28.0) | 42,752 (28.2) | 49,234 (28.2) | 53,650 (28.2) |
+| Peak flow past U.S. 151, cfs (hour) | | 33,155 (35.7) | 30,401 (37.6) | 35,681 (35.5) | 39,290 (34.7) |
+| Steps; run time | | 93,675; 136 min | 68,351; 11 min | 136,384; 137 min | 188,449; 100 min |
 
 For comparison at 30 m: Boann ACC +1.24 ft mean, 2.67 ft largest (`boann_baseline.json`), and
 LISFLOOD-FP +2.07 ft, 3.69 ft (Results above). The breach is the same in every run (140,855 cfs).
 
 What it says:
 
-- **On the same 60 m cells DG2 is closer to the survey than FV1 at every mark**: 0.94 ft lower on
-  the mean and 0.87 ft lower at the largest. Its flood also moves faster down the valley (the peak
-  reaches U.S. 151 1.9 hours sooner) and keeps more of its peak (33,155 cfs at U.S. 151 against
-  30,401).
-- **The 60 m cell, not the scheme, is most of the high bias.** FV1 goes from +5.69 ft at 60 m to
-  +2.13 ft at 30 m. At 60 m the Maquoketa's channel is one or two cells wide, so the valley
-  carries less and stands higher. DG2 at 60 m is a regression gate for DG2, not a number to read
-  against the survey.
-- **DG2 at 30 m was not run to the end.** On the shared VM one core took 52 minutes for the first
-  7.3 h of the 48 h flood, before the breach; it is the by-hand leg and has no baseline yet.
-- **Volume holds:** DG2's volume error is 122 m3 of 1.11e8 m3 put in (FV1 at 30 m: -6 m3). As in every run of
-  this case, 62 to 70 percent of the breach volume leaves through the model's downstream edge by
-  48 h (one domain, the case's setting), so the flow sections read the peak, not the volume.
+- **On the same cells DG2 is closer to the survey than FV1**, at both 60 m and 30 m: 0.94 ft /
+  0.87 ft lower on the mean and the largest at 60 m, and 0.73 ft / 1.03 ft lower at 30 m. At 30 m
+  DG2 sits between ACC (+1.24 / 2.67) and FV1 (+2.13 / 4.44). Its flood also keeps more of its peak
+  down the valley (39,290 cfs at U.S. 151 against FV1's 35,681) and arrives a little sooner.
+- **The cell size, not the scheme, is most of the high bias at 60 m.** FV1 goes from +5.69 ft at
+  60 m to +2.13 ft at 30 m; DG2 from +4.75 to +1.40. At 60 m the Maquoketa's channel is one or two
+  cells wide, so the valley carries less and stands higher. DG2 at 60 m is the pull-request
+  regression gate for DG2; the 30 m numbers are the ones to read against the survey and against
+  ACC / LISFLOOD-FP.
+- **Volume holds:** DG2's volume error is 122 m3 of 1.11e8 m3 put in at 60 m and 62 m3 at 30 m
+  (FV1 at 30 m: -6 m3). As in every run of this case, 62 to 74 percent of the breach volume leaves
+  through the model's downstream edge by 48 h (one domain, the case's setting), so the flow
+  sections read the peak, not the volume.
 - **The Runner flags every one of these runs as a checkerboard** (DG2 at 60 m 1.15 percent of the
-  deep cells, FV1 at 60 m 1.28, FV1 at 30 m 0.72) and asks for a smaller CFL. It does not re-run
-  the FV1 or DG2 engines on its own, as it does ACC. The numbers above are from the first run.
+  deep cells, FV1 at 60 m 1.28, FV1 at 30 m 0.72, DG2 at 30 m 0.61) and asks for a smaller CFL. It
+  does not re-run the FV1 or DG2 engines on its own, as it does ACC. The numbers above are from the
+  first run.
 - DG2's own log line (`lisflood.log`) calls itself "Boann, shock-capturing": `engine_dg2.py` runs
   through `engine_fv.run_par` and keeps its summary text. The run is DG2 (its own kernels, its own
   step count); the label is cosmetic and is left for the engine's owners.
