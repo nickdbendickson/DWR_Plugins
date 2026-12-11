@@ -914,6 +914,110 @@ inline uint mf_fsplit(uint f, uint axis, constant Params& p) {
     return mf_cells(p) + (axis == 0u ? f : p.ny * (p.nx + 1u) + f);
 }
 
+// -- weirs, roads and gates (FV2, Boann 14.10.0; FV1's face structures of 13.4.0) -------------
+//
+// The same structure file, block and laws as kernels_fv.metal: a structure face is a crest face
+// whose word 3 is 1 + its structure's row in the law block after the crest entries. MF_SBLK to
+// the end of mf_structure is a byte-for-byte copy of FV1's (a test guards it). k_faces_fv2
+// reconstructs the face on its crest / sill from the cell averages and takes the law's flux and
+// each side's momentum from mf_structure, called with zero bed terms: it then returns the push
+// each side adds (the - side's rides fxhu, the + side's surplus the face's hs word, as bridges),
+// and k_cont_fv2 takes the crest face depth h* back out on each side. Pumps ride the culvert link.
+#define MF_SBLK 8u
+#define MF_SLIN 0.95f
+#define MF_SSWITCH 0.05f
+
+inline float mf_villemonte(float s, float n) {
+    if (s <= 0.0f) return 1.0f;
+    if (s >= 1.0f) return 0.0f;
+    if (s < MF_SLIN) return pow(1.0f - pow(s, n), 0.385f);
+    return pow(1.0f - pow(MF_SLIN, n), 0.385f) * (1.0f - s) / (1.0f - MF_SLIN);
+}
+
+// series k at time tm without the shared cursor (k_faces runs on many threads): linear between
+// knots, held at the ends
+inline float mf_series_ro(uint k, float tm, device const uint* ser_off,
+                          device const float* ser_t, device const float* ser_q) {
+    uint first = ser_off[k], end = ser_off[k + 1];
+    if (end <= first) return 0.0f;
+    if (tm <= ser_t[first]) return ser_q[first];
+    for (uint a = first + 1u; a < end; ++a) {
+        if (tm <= ser_t[a]) {
+            float span = ser_t[a] - ser_t[a - 1u];
+            float w = span > 0.0f ? (tm - ser_t[a - 1u]) / span : 1.0f;
+            return ser_q[a - 1u] + w * (ser_q[a] - ser_q[a - 1u]);
+        }
+    }
+    return ser_q[end - 1u];
+}
+
+// a structure face's flux. o: its crest entry; zs: its crest / sill (on the bed datum); sL / sR,
+// bL / bR: the face depths and bed terms on it; aL / aR, atL / atR: the depths and tangential
+// velocities of the face's own two cells; eL / eR, nL / nR, tL / tR, hL / hR: the level, normal
+// and tangential velocity and depth of the cells the law reads, one cell further out on each
+// side (the cell next to a crest sits in its drawdown; the face's own cell at the grid's edge)
+inline BF mf_structure(device const float* ser_q, uint o, float zs, float sL, float sR, float bL,
+                       float bR, float aL, float aR, float atL, float atR, float eL, float eR,
+                       float nL, float nR, float tL, float tR, float hL, float hR, float g,
+                       float tm, device const uint* ser_off, device const float* ser_t,
+                       constant Params& p) {
+    BF out;
+    uint w0 = p.zbase + p.n_zface * MF_ZBLK + ((uint)(ser_q[o + 3u] + 0.5f) - 1u) * MF_SBLK;
+    device const float* w = ser_q + w0;
+    float eu = fmax(eL, eR), ed = fmin(eL, eR);
+    float q = 0.0f;
+    float a = 3.0e38f;
+    if (w[0] > 1.5f) {
+        a = fmax(mf_series_ro((uint)(w[5] + 0.5f), tm, ser_off, ser_t, ser_q), 0.0f);
+    }
+    if (eu - zs > p.dry && eL != eR && a > 0.0f) {
+        // upstream energy level: + the read cell's velocity head (moving toward the face only,
+        // at most critical: h / 2), as bridges
+        float sg = eL > eR ? 1.0f : -1.0f;
+        float hu = sg > 0.0f ? hL : hR;
+        float nu = (sg > 0.0f ? nL : nR) * sg, tu = sg > 0.0f ? tL : tR;
+        float E = eu;
+        if (nu > 0.0f && hu > MF_HVEL) {
+            E = eu + fmin((nu * nu + tu * tu) / (2.0f * g), 0.5f * hu);
+        }
+        float H = E - zs, Hd = fmax(ed - zs, 0.0f);
+        q = w[1] * H * sqrt(H) * mf_villemonte(Hd / H, w[4]);
+        if (w[0] > 1.5f && H > a) {
+            float qf = w[2] * a * sqrt(2.0f * g * H) / sqrt(1.0f + w[2] * a / H);
+            float qg = qf;
+            if (Hd > a) {
+                float qs = w[3] * a * sqrt(2.0f * g * fmax(H - Hd, 0.0f));
+                float wb = fmin(fmax((Hd - a) / (MF_SSWITCH * a), 0.0f), 1.0f);
+                qg = qf + wb * (fmin(qs, qf) - qf);
+            }
+            q = fmin(q, qg);
+        }
+        q = q * w[6];
+    }
+    // the law replaces the flux (an HLLC flux reconstructed on a step passes about half the
+    // broad-crest flow, 0.93 against 1.705 H^1.5, so a cap would rarely bind), from the higher
+    // read level to the lower
+    bool fromL = eL > eR;
+    float sgv = fromL ? sL : sR;
+    // no more than the giving cell's own face depth can pass in a step (its wave speed bounds
+    // it, as the CFL step assumes): the read cell one further out can be full while this one is
+    // still filling
+    q = fmin(q, sgv * sqrt(g * sgv));
+    float qc = fromL ? q : -q;
+    // the jet: at most as fast as over the crest / through the opening, no slower than the
+    // receiving cell's own depth carries it (a drowned jet spreads into the pool)
+    float ao = fmax(fromL ? aR : aL, fmin(sgv, a));
+    float mg = sgv > MF_HVEL ? qc * qc / sgv : 0.0f;
+    float mj = ao > MF_HVEL ? qc * qc / ao : mg;
+    out.h = qc;
+    out.mn = fromL ? mg : mj;                    // the - (L) side's view
+    float mo = fromL ? mj : mg;                  // the + (R) side's view
+    out.mt = qc * (fromL ? atL : atR);
+    out.bL = bL + 0.5f * g * sL * sL;
+    out.bR = bR + 0.5f * g * sR * sR + (mo - out.mn);
+    return out;
+}
+
 // -- kernels --------------------------------------------------------------------------------
 
 // one thread each: set the RK2 stage for the dispatches that follow in the plan.
@@ -1123,29 +1227,47 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
                 uint zo = mf_zfind(ser_q, ok[l], f, 0u, p);
                 float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
                 bool crest = zc > fmax(zl, zr);
-                if (crest) {
+                bool sface = zo != 0xFFFFFFFFu && ser_q[zo + 3u] > 0.5f;
+                float zs = fmax(zc, fmax(zl, zr));     // a crest's, or a structure's crest / sill
+                if (crest || sface) {
                     // on the crest from the cell averages (a crest is a step, not a slope);
                     // k_cont_fv2 takes the same h* back out
-                    SRM sc = mf_crest(zl, h[l], zr, h[rr], zc, g);
+                    SRM sc = mf_crest(zl, h[l], zr, h[rr], zs, g);
                     hLs = sc.sL; hRs = sc.sR;
                     uL = mf_vel(hu[l], h[l]); vL = mf_vel(hv[l], h[l]);
                     uR = mf_vel(hu[rr], h[rr]); vR = mf_vel(hv[rr], h[rr]);
                 }
                 fl = mf_hllc(hLs, uL, vL, hRs, uR, vR, g);
-                if (crest) {
+                // a structure or capped bridge face: the push each side adds (FV1's laws, called
+                // with zero bed terms); the - side's rides fxhu, the + side's surplus hs
+                float bxL = 0.0f, bxR = 0.0f;
+                bool split = false;
+                if (sface) {
+                    uint l2 = (c >= 2u && ok[l - 1u] != 0) ? l - 1u : l;
+                    uint r2 = (c + 1u < nx && ok[rr + 1u] != 0) ? rr + 1u : rr;
+                    BF sf2 = mf_structure(ser_q, zo, zs, hLs, hRs, 0.0f, 0.0f, h[l], h[rr], vL, vR,
+                                          z[l2] + h[l2], z[r2] + h[r2], mf_vel(hu[l2], h[l2]),
+                                          mf_vel(hu[r2], h[r2]), mf_vel(hv[l2], h[l2]),
+                                          mf_vel(hv[r2], h[r2]), h[l2], h[r2], g, p.t0 + sf[S_T],
+                                          ser_off, ser_t, p);
+                    fl.h = sf2.h; fl.mn = sf2.mn; fl.mt = sf2.mt; bxL = sf2.bL; bxR = sf2.bR;
+                    split = true;
+                } else if (crest) {
                     fl = mf_crest_cap(fl, zl + h[l], zr + h[rr], zc);
                 }
                 if (p.n_bface != 0u && (ok[l] & MF_OK_BX) != 0u) {
                     uint bo = mf_bface(ser_q, f, 0u, p);
                     if (bo != MF_NOFACE) {
-                        // FV1's cap; called with zero bed terms, it returns the push each side
-                        // adds at a capped face: the - side's rides fxhu, the + side's surplus hs
                         BF bf = mf_bridge_cap(ser_q, bo, zl + h[l], zr + h[rr],
                                               crest ? zc : fmax(zl, zr), hLs, hRs, vL, vR, g, fl,
-                                              0.0f, 0.0f, h[l], h[rr], uL, uR);
-                        fl.h = bf.h; fl.mn = bf.mn + bf.bL; fl.mt = bf.mt;
-                        hs[mf_fsplit(f, 0u, p)] = bf.bR - bf.bL;
+                                              bxL, bxR, h[l], h[rr], uL, uR);
+                        fl.h = bf.h; fl.mn = bf.mn; fl.mt = bf.mt; bxL = bf.bL; bxR = bf.bR;
+                        split = true;
                     }
+                }
+                if (split) {
+                    fl.mn += bxL;
+                    hs[mf_fsplit(f, 0u, p)] = bxR - bxL;
                 }
             } else if (ok[l] != 0 && h[l] > MF_HVEL) {  // NoData on the right: a wall, as at the domain edge
                 float wn = mf_vel(hu[l], h[l]);
@@ -1211,14 +1333,28 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
                 uint zo = mf_zfind(ser_q, ok[u], f, 1u, p);
                 float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
                 bool crest = zc > fmax(zu, zd);
-                if (crest) {
-                    SRM sc = mf_crest(zu, h[u], zd, h[d], zc, g);
+                bool sface = zo != 0xFFFFFFFFu && ser_q[zo + 3u] > 0.5f;
+                float zs = fmax(zc, fmax(zu, zd));
+                if (crest || sface) {
+                    SRM sc = mf_crest(zu, h[u], zd, h[d], zs, g);
                     hUs = sc.sL; hDs = sc.sR;
                     nU = mf_vel(hv[u], h[u]); tU = mf_vel(hu[u], h[u]);
                     nD = mf_vel(hv[d], h[d]); tD = mf_vel(hu[d], h[d]);
                 }
                 fl = mf_hllc(hUs, nU, tU, hDs, nD, tD, g);
-                if (crest) {
+                float byU = 0.0f, byD = 0.0f;
+                bool split = false;
+                if (sface) {
+                    uint u2 = (r >= 2u && ok[u - nx] != 0) ? u - nx : u;
+                    uint d2 = (r + 1u < ny && ok[d + nx] != 0) ? d + nx : d;
+                    BF sf2 = mf_structure(ser_q, zo, zs, hUs, hDs, 0.0f, 0.0f, h[u], h[d], tU, tD,
+                                          z[u2] + h[u2], z[d2] + h[d2], mf_vel(hv[u2], h[u2]),
+                                          mf_vel(hv[d2], h[d2]), mf_vel(hu[u2], h[u2]),
+                                          mf_vel(hu[d2], h[d2]), h[u2], h[d2], g, p.t0 + sf[S_T],
+                                          ser_off, ser_t, p);
+                    fl.h = sf2.h; fl.mn = sf2.mn; fl.mt = sf2.mt; byU = sf2.bL; byD = sf2.bR;
+                    split = true;
+                } else if (crest) {
                     fl = mf_crest_cap(fl, zu + h[u], zd + h[d], zc);
                 }
                 if (p.n_bface != 0u && (ok[u] & MF_OK_BY) != 0u) {
@@ -1226,10 +1362,14 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
                     if (bo != MF_NOFACE) {
                         BF bf = mf_bridge_cap(ser_q, bo, zu + h[u], zd + h[d],
                                               crest ? zc : fmax(zu, zd), hUs, hDs, tU, tD, g, fl,
-                                              0.0f, 0.0f, h[u], h[d], nU, nD);
-                        fl.h = bf.h; fl.mn = bf.mn + bf.bL; fl.mt = bf.mt;
-                        hs[mf_fsplit(f, 1u, p)] = bf.bR - bf.bL;
+                                              byU, byD, h[u], h[d], nU, nD);
+                        fl.h = bf.h; fl.mn = bf.mn; fl.mt = bf.mt; byU = bf.bL; byD = bf.bR;
+                        split = true;
                     }
+                }
+                if (split) {
+                    fl.mn += byU;
+                    hs[mf_fsplit(f, 1u, p)] = byD - byU;
                 }
             } else if (ok[u] != 0 && h[u] > MF_HVEL) {  // NoData on the south: a wall, as at the domain edge
                 float wn = mf_vel(hv[u], h[u]);
@@ -1380,28 +1520,38 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
     float hxL = fmax(0.0f, etaxL - zxL);
     float hyD = fmax(0.0f, etayD - zyD);
     float hyU = fmax(0.0f, etayU - zyU);
+    bool sW = false, sN = false;       // the west / north face is a structure face (its hs word)
     if (p.n_zface != 0u) {
-        // a crest face's h* on the crest from the cell's average depth, as k_faces_fv2 took it
+        // a crest or structure face's h* on its crest / sill from the cell's average depth, as
+        // k_faces_fv2 took it
         float zi = z[i];
         if (hhx) {
             uint zo = mf_zfind(ser_q, ok[i], fx + 1u, 0u, p);
             float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
-            if (zc > fmax(zi, z[i + 1u])) hxR = fmax(0.0f, zi + h0c - zc);
+            float zb = fmax(zi, z[i + 1u]);
+            if (zc > zb || (zo != 0xFFFFFFFFu && ser_q[zo + 3u] > 0.5f))
+                hxR = fmax(0.0f, zi + h0c - fmax(zc, zb));
         }
         if (hlx) {
             uint zo = mf_zfind(ser_q, ok[i - 1u], fx, 0u, p);
             float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
-            if (zc > fmax(z[i - 1u], zi)) hxL = fmax(0.0f, zi + h0c - zc);
+            float zb = fmax(z[i - 1u], zi);
+            sW = zo != 0xFFFFFFFFu && ser_q[zo + 3u] > 0.5f;
+            if (zc > zb || sW) hxL = fmax(0.0f, zi + h0c - fmax(zc, zb));
         }
         if (hhy) {
             uint zo = mf_zfind(ser_q, ok[i], i + nx, 1u, p);
             float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
-            if (zc > fmax(zi, z[i + nx])) hyD = fmax(0.0f, zi + h0c - zc);
+            float zb = fmax(zi, z[i + nx]);
+            if (zc > zb || (zo != 0xFFFFFFFFu && ser_q[zo + 3u] > 0.5f))
+                hyD = fmax(0.0f, zi + h0c - fmax(zc, zb));
         }
         if (hly) {
             uint zo = mf_zfind(ser_q, ok[i - nx], i, 1u, p);
             float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
-            if (zc > fmax(z[i - nx], zi)) hyU = fmax(0.0f, zi + h0c - zc);
+            float zb = fmax(z[i - nx], zi);
+            sN = zo != 0xFFFFFFFFu && ser_q[zo + 3u] > 0.5f;
+            if (zc > zb || sN) hyU = fmax(0.0f, zi + h0c - fmax(zc, zb));
         }
     }
     float half_g = 0.5f * g;
@@ -1418,16 +1568,14 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
     float Scy = g * 0.5f * (hcyU + hcyD) * sye_i;
 
     // the normal momentum flux of the west / north face as this cell (their + side) sees it: a
-    // capped bridge face adds its + side's surplus (mf_fsplit)
+    // structure or capped bridge face adds its + side's surplus (mf_fsplit)
     float fW = fxhu[fx];
     float fN = fyhv[i];
-    if (p.n_bface != 0u) {
-        if (c > 0u && (ok[i - 1u] & MF_OK_BX) != 0u) {
-            fW += hs[mf_fsplit(fx, 0u, p)];
-        }
-        if (r > 0u && (ok[i - nx] & MF_OK_BY) != 0u) {
-            fN += hs[mf_fsplit(i, 1u, p)];
-        }
+    if (sW || (p.n_bface != 0u && c > 0u && (ok[i - 1u] & MF_OK_BX) != 0u)) {
+        fW += hs[mf_fsplit(fx, 0u, p)];
+    }
+    if (sN || (p.n_bface != 0u && r > 0u && (ok[i - nx] & MF_OK_BY) != 0u)) {
+        fN += hs[mf_fsplit(i, 1u, p)];
     }
     float invdx = dt / dx;
     float dh  = -invdx * ((fxh[fx + 1u] - fxh[fx]) + (fyh[i + nx] - fyh[i]));

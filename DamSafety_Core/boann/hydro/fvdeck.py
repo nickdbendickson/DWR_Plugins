@@ -169,7 +169,7 @@ class Deck:
                 raise EngineError(str(e))
             except OSError as e:
                 raise EngineError("cannot read the culvert file: {}".format(e))
-        # weirs, roads, gates and pumps (structure.py): FV1 and DG2 run them; pumps ride on the
+        # weirs, roads, gates and pumps (structure.py): FV1, FV2 and DG2 run them; pumps ride on the
         # culvert link after the culverts; the other FV-family engines refuse them
         self.structures = None
         if has("structurefile"):
@@ -300,11 +300,11 @@ def refuse_breaklines(deck, engine):
 
 
 def refuse_structures(deck, engine):
-    """Only ACC, NIT, FV1 and DG2 run weirs, gates and pumps: stop rather than run without them."""
+    """Only ACC, NIT, FV1, FV2 and DG2 run weirs, gates and pumps: stop rather than run without them."""
     if getattr(deck, "structures", None) is not None:
         raise EngineError(
             "the .par file has a structurefile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT, FV1 or DG2 engine for weirs, gates and pumps.".format(engine))
+            "ACC, NIT, FV1, FV2 or DG2 engine for weirs, gates and pumps.".format(engine))
 
 
 def refuse_bridges(deck, engine):

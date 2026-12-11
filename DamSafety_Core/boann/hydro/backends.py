@@ -158,8 +158,9 @@ def fv2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n
     pumps (Boann 14.10.0) as FV1's: n_culv_src entries (plus one header word) after the sources
     and water-level faces in s_cell, one float each at the end of src, the culvert block (n_cblock
     floats) after the series values in ser_q; without them the layout is the one before. split
-    (bridges, Boann 14.10.0): hs carries one more float per x face then per y face past the cells,
-    the + side's normal momentum surplus at a capped face (kernels_fv2.metal mf_fsplit)."""
+    (bridges, breaklines and structures, Boann 14.10.0): hs carries one more float per x face then
+    per y face past the cells, the + side's normal momentum surplus at a capped bridge or
+    structure face (kernels_fv2.metal mf_fsplit)."""
     cells = ny * nx
     f, u = np.float32, np.uint32
     base = [b for b in fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl,

@@ -1077,7 +1077,7 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   half a metre too low.
 - TOML: `[sources] breaklines` and `breakline_dem`; `breakline_width` goes in `[solver]`.
 
-## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 14.3.0; DG2, Boann 14.9.0)
+## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 14.3.0; DG2, Boann 14.9.0; FV2, Boann 14.10.0)
 
 One GeoJSON file, one feature per structure, the `type` property saying what it is. Weir, road and
 gate lines are snapped to cell edges like breaklines and their law sets the flow on those faces;
@@ -1112,6 +1112,14 @@ structurefile works.geojson
   element averages and held through both SSP-RK2 stages, water into the outlet cell's element
   average only, the intake cell's slopes and discharge modes scaled by the share its average
   keeps. The `.structure` face flow is the last stage's face flux.
+- **FV2 (Boann 14.10.0).** FV1's laws, byte for byte (a test guards the copy), at each SSP-RK2
+  stage: the structure face is reconstructed on its crest or sill from the two cells' averages,
+  the law sets the mass flux and each side's momentum, the - side's push rides the face flux and
+  the + side's surplus the face's `hs` word (as bridges), and `k_cont_fv2` takes the crest face
+  depth back out of each side's Audusse terms. Pumps ride FV2's culvert link. Weir free and
+  drowned within 0.8 % of the law, submerged gate within 0.3 %, a closed gate holds, the pump
+  stops at its off level, still water over a crest stays still. The `.structure` Q is the last
+  stage's face flux.
 - **Share.** A line drawn at an angle runs along more cell edges than its own length; each face's
   law is scaled by (line length) / (staircase length), and a gate by `width` / staircase length.
 - **Output.** `<resroot>.structure`: each structure's signed Q at every mass row, and for a road
@@ -1126,7 +1134,7 @@ structurefile works.geojson
   the weir stands 15 cm lower and drowns the weir less); submerged gate within 0.3 %; closed and
   shut series gates pass nothing; a pump into a closed channel moves its water with a 6e-5 m3 mass
   error; still pools stay still; a road + culvert crossing sums to the inflow within 0.6 %.
-- **Other engines.** FV2, sub-grid FV, `fvq` and `accq` stop with a message on a structure
+- **Other engines.** sub-grid FV, `fvq` and `accq` stop with a message on a structure
   deck. Decks without a structure file run bit for bit as before.
 - **Tests:** tests/test_boann_structure.py. TOML: `[sources] structures`.
 

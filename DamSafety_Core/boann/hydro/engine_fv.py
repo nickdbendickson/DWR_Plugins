@@ -105,8 +105,6 @@ class Engine:
         self.crest = dict(getattr(d, "crest", {}) or {})
         zblock, zbits = np.zeros(0), []
         n_slaw = 0
-        if self.structures is not None and self.scheme == "fv2":
-            mfe.refuse_structures(d, "FV2")
         if self.structures is not None and self.structures.faces:
             # weir / road / gate faces join the crest block, their law rows after it
             zblock, zbits = stc.crest_pack(self.crest, self.structures, nx,
@@ -124,7 +122,7 @@ class Engine:
                      and getattr(d, "losses", None) is not None)
         kw = {"loss": True} if self.loss else {}
         if is_fv2 and bblock.size:
-            kw["split"] = True                    # FV2: the capped faces' + side surplus (hs)
+            kw["split"] = True     # FV2: the bridge / structure faces' + side surplus (hs)
         # depth-varying n (roughness.py, Boann 14.6.0): five curve grids after n2's (k_ndep_*)
         self.dn = getattr(d, "depth_n", None)
         if self.dn is not None:
@@ -377,9 +375,8 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", orde
     deck = Deck(par_path)
     deck.boann_par_path = os.path.abspath(par_path)     # for tracker.py's case keys
     if int(order) >= 2:
-        if int(order) == 2:                # DG2 runs rain+structures+culverts+bridges+breaklines; FV2 gets culverts+bridges+breaklines (14.10.0)
+        if int(order) == 2:                # DG2 runs rain+structures+culverts+bridges+breaklines; FV2 gets structures+culverts+bridges+breaklines (14.10.0)
             mfe.refuse_rain(deck, "FV2")
-            mfe.refuse_structures(deck, "FV2")
     if int(order) < 3:
         rough.refuse_visc(deck.par, "FV1" if int(order) < 2 else "FV2")
     spec = (be.DG2_SPEC if int(order) >= 3 else
