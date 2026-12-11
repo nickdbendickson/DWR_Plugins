@@ -186,18 +186,19 @@ def terrain(box, folder, workers=4, say=print):
 
 
 # -------------------------------------------------------------------------------- build
-def build(out, say=print):
+def build(out, say=print, buffer_m=None):
     """Fetch the Edenville -> Sanford -> Midland corridor terrain at 30 m and write dem.asc."""
     reach.EPSG = EPSG
     from DamSafety_Runner.core.grid import Grid
     os.makedirs(out, exist_ok=True)
+    buf = float(buffer_m or BUFFER_M)
     pts = {k: reach.to_utm(v["lon"], v["lat"]) for k, v in
            (("Edenville", EDENVILLE), ("Sanford", SANFORD), ("Midland", MIDLAND))}
     xs = [p[0] for p in pts.values()]
     ys = [p[1] for p in pts.values()]
-    box = (min(xs) - BUFFER_M, min(ys) - BUFFER_M, max(xs) + BUFFER_M, max(ys) + BUFFER_M)
+    box = (min(xs) - buf, min(ys) - buf, max(xs) + buf, max(ys) + buf)
     say("corridor {:.1f} km N-S x {:.1f} km E-W (+{:.0f} m buffer)".format(
-        (box[3] - box[1]) / 1000, (box[2] - box[0]) / 1000, BUFFER_M))
+        (box[3] - box[1]) / 1000, (box[2] - box[0]) / 1000, buf))
     z, origin = terrain(box, os.path.join(out, "tiles"), say=say)
     dem = Grid(np.where(np.isfinite(z), z, -9999.0), origin[0], origin[1], CELL)
     dem.write_asc(os.path.join(out, "dem.asc"), fmt="%.3f")
@@ -240,25 +241,30 @@ def _dam_data(d):
     return dd
 
 
-def run(folder, exe=None, threads=1, rule="overtop", sim_hr=None, say=print):
+def run(folder, exe=None, threads=1, rule="overtop", sim_hr=None, say=print, cell=None):
     reach.EPSG = EPSG
     import ndbreach_cli as cli
     from DamSafety_Runner.core import workflow, cascade as cascmod
     from DamSafety_Runner.core import breach as brmod, flood as floodmod, impacts as impmod
+    from DamSafety_Runner.core import lisflood as lfmod
     from DamSafety_Runner.core.grid import Grid
     with open(os.path.join(folder, "cascade.json"), encoding="utf-8") as f:
         meta = json.load(f)
     exe = exe or os.environ.get("LISFLOOD_EXE") or os.environ.get("NDBREACH_LISFLOOD")
+    # a Boann engine word (gpu, gpu-fv, gpu-dg2 ...) resolves to its engine file in DamSafety_Core
+    exe = lfmod.resolve_exe(exe) if exe else exe
     if not exe or not os.path.isfile(exe):
-        raise SystemExit("no LISFLOOD-FP executable: pass --lisflood or set LISFLOOD_EXE")
+        raise SystemExit("no LISFLOOD-FP executable: pass --lisflood (a path, or a Boann engine "
+                         "word such as gpu-dg2) or set LISFLOOD_EXE")
+    cell = float(cell or CELL)
     dem_path = os.path.join(folder, "dem.asc")
     terrain_src = cli.AscTerrain(dem_path, "meters", None, 0.06)
     writer = cli.AscWriter("EPSG:{}".format(EPSG))
     midland_xy = tuple(meta["dam_xy"]["Midland"])
 
     st = workflow.RunSettings()
-    st.cell_size_m = CELL
-    st.planning_cell_m = CELL
+    st.cell_size_m = cell
+    st.planning_cell_m = cell
     st.threads = threads
     st.lisflood_exe = exe
     st.manning_n = 0.06                       # the suite default; this case is the dam-break, not n
@@ -297,7 +303,8 @@ def run(folder, exe=None, threads=1, rule="overtop", sim_hr=None, say=print):
         f.write("\n".join(logs) + "\n")
 
     res = {"rule": rule, "wall_s": round(time.time() - t0, 1), "decisions": out.decisions,
-           "warnings": out.warnings, "dams": {}}
+           "warnings": out.warnings, "dams": {}, "engine": lfmod.engine_label(exe),
+           "cell_m": cell, "sim_hr": float(sim_hr) if sim_hr else None}
     for cd, r in out.runs:
         if r is None:
             res["dams"][cd.dam.dam_id] = {"modelled": False}
@@ -407,7 +414,8 @@ def score(root, say=print):
         with open(rp, encoding="utf-8") as f:
             rows.append(json.load(f))
     lines = ["# The 2020 Edenville -> Sanford cascade at the Tittabawassee gauge at Midland", "",
-             "The Runner's own cascade engine at 30 m on USGS 3DEP terrain (LISFLOOD-FP). Edenville "
+             "The Runner's own cascade engine on USGS 3DEP terrain (LISFLOOD-FP at 30 m unless a "
+             "row names a Boann engine and cell). Edenville "
              "fails sunny-day with the breach started at normal pool (a reproducible bound, not the "
              "storm-pool failure); the surge overtops and breaches Sanford; the combined flood is "
              "routed to the USGS Midland gauge. This is a bounding dam-break case, not a validation: "
@@ -423,6 +431,10 @@ def score(root, say=print):
         ref = r.get("references", {})
         def q(v):
             return "{:,.0f} cfs".format(v) if v else "--"
+        if r.get("engine"):
+            lines.append("| _Engine_ | {}, {:.0f} m cells{} | | |".format(
+                r["engine"], r.get("cell_m") or CELL,
+                ", {:.0f} h clock".format(r["sim_hr"]) if r.get("sim_hr") else ""))
         lines.append("| Edenville breach peak | {} | {} | Bista et al. 2026, HEC-RAS 2-D |".format(
             q(eden.get("peak_breach_cfs")), q(ref.get("bista_edenville_breach_cfs"))))
         lines.append("| Wave reaching Sanford | {} | {} | Bista et al. 2026 (~35 % attenuated) |".format(
@@ -468,19 +480,26 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build")
     b.add_argument("--out", required=True)
+    b.add_argument("--buffer", type=float, default=None,
+                   help="terrain room each side of the dams and gauge, m (default {:.0f}). Boann "
+                        "refuses a model whose whole edge is NoData, which the Edenville model "
+                        "is at the default; the Boann gate builds with 7000".format(BUFFER_M))
     r = sub.add_parser("run")
     r.add_argument("folder")
-    r.add_argument("--lisflood", default=None)
+    r.add_argument("--lisflood", default=None,
+                   help="LISFLOOD-FP executable, or a Boann engine word (gpu, gpu-fv, gpu-dg2)")
     r.add_argument("--threads", type=int, default=1)
     r.add_argument("--rule", choices=("overtop", "assume"), default="overtop")
     r.add_argument("--hours", type=float, default=None, help="cap the LISFLOOD sim clock (hr)")
+    r.add_argument("--cell", type=float, default=None,
+                   help="model cell, m (default {:.0f}: the terrain's own cell)".format(CELL))
     s = sub.add_parser("score")
     s.add_argument("root")
     a = ap.parse_args(argv)
     if a.cmd == "build":
-        build(a.out)
+        build(a.out, buffer_m=a.buffer)
     elif a.cmd == "run":
-        run(a.folder, a.lisflood, a.threads, a.rule, a.hours)
+        run(a.folder, a.lisflood, a.threads, a.rule, a.hours, cell=a.cell)
     else:
         score(a.root)
     return 0
