@@ -33,7 +33,7 @@ On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
 | `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT, FV1 and DG2 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
-| `losses.py`, `losses_prep.py` | Rainfall losses for rain on the grid (SCS curve number, Green-Ampt) on ACC, NIT and FV1, and `boann losses`, which writes their grids from land cover and soils. See the rainfall losses section below. |
+| `losses.py`, `losses_prep.py` | Rainfall losses for rain on the grid (SCS curve number, Green-Ampt) on ACC, NIT, FV1 and DG2, and `boann losses`, which writes their grids from land cover and soils. See the rainfall losses section below. |
 | `reservoir.py` | A level-pool reservoir with a breach as a boundary (`reservoirfile`): routes the pool through an overtopping, piping or erosion breach and puts the outflow on the grid as point inflows. See the reservoir section below. |
 | `hazard.py` | ARR 2019 hazard classes H1-H6 from a run's peak depth, speed and depth x speed (`<resroot>_hazard_arr.tif`, and the ensemble's hazard maps). |
 | `case_template.py` | `boann init`: a commented starting TOML case with the recommended settings (everyday = ACC on 4 m cells, final = FV1 on 4 m cells for a result you sign, screen = ACC on 10 m cells). |
@@ -491,7 +491,7 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
   HDS-5 headwater within 3 cm at 1 m cells (float32 within 5 mm of float64).
 
-## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 13.3.0)
+## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 13.3.0; DG2 14.8.0)
 
 Rain on the grid is 100 % runoff unless the deck names a loss method. Off by default: a deck
 without `losses` writes the same files as before. Written from the published methods only
@@ -518,7 +518,8 @@ soaks in never comes back; 13.3.0 adds these, each off unless asked:
 - `runon` (with `losses greenampt`): at the end of every `lossint` the water standing on a cell
   soaks in up to what Green-Ampt lets it over the interval (ponded from the interval's start),
   less what the interval's rain already put in. The engine takes it off the grid (FV1 keeps the
-  velocity, NIT lowers the coarse level through its volume table) and books it, so the mass check
+  velocity, DG2 also scales its depth slopes and discharge modes by the share the element average
+  keeps, NIT lowers the coarse level through its volume table) and books it, so the mass check
   stays exact (run stat `runon_m3`, inside `loss_m3`). Only cells dry at the start: a river or a
   reservoir does not drain into its bed. The split is first order in `lossint`: on a closed box of
   loam it matches a fine integration of the same supply-limited equation within 1 %.
@@ -575,6 +576,28 @@ boann losses table
 reads the soil group per cell (1-4 = A-D; 5-7 = A/D, B/D, C/D take D, or their drained group
 with `--drained`). `greenampt` maps USDA texture classes 1-11 (sand ... clay) through Rawls,
 Brakensiek and Miller (1983) Table 1 means, deficit = effective porosity x (1 - saturation).
+
+## Rain on the grid on DG2 (`rainfall`; FV1 Runner 3.98.0, DG2 Boann 14.8.0)
+
+DG2 adds the `.par` `rainfall` series as FV1 does (the `.rain` file, one rate over every valid
+cell, read at each step's start; ACC-matched). `k_begin_dg2` samples the rate once a step, at
+the predictor, and holds it through both SSP-RK2 stages, as it holds the point sources' rates;
+`k_cont_dg2` adds rate x dt to every valid cell's element average at each stage, so the Heun blend
+`U^{n+1} = 1/2 U^n + 1/2 (U* + dt L(U*))` puts it in once. Rain is a source constant over the cell:
+its projection on the slope basis functions is zero, so the depth slopes and discharge modes are
+left as they are (the rule of a point source and of a culvert's receiving cell, 14.4.0). The batch's
+rain depth is in state word 17 (`S_RAIND`, FV1's word, so the run's `rain_m3`, the `.mass` rain
+column and the volume check are FV1's); the step's rate is in word 20 (`S_RAIN`; word 16 is DG2's
+RK2 stage). The dry-tile skip stays off while it rains. Rainfall losses run on DG2 as on FV1 (the
+cell's share in `n2`'s second grid, Params `rain` 2); a loss interval's last step ends on its end
+time (FV1 keeps the first step past it), so run-on and return flow get the time they were planned
+for. Checks (`test_boann_rain.py`, CPU build): 36 mm/h for 1 h on a closed flat box holds 36 mm x
+the area to float32 rounding and is FV1's volume bit for bit; on the 200 m kinematic plane at 2 % and
+1 % DG2 drains 0.952 / 0.928 of the rain against FV1's 0.955 / 0.930 and the exact kinematic plane's
+0.964 / 0.942, its peak depths within 2 mm of FV1's; a zero rain writes the same files as none; a
+rain run with losses resumes from a restart bit for bit; the losses and return-flow tests pass on
+DG2. A deck without rain runs as before on FV1, FV2 and DG2 (byte-identical to 14.7.0). FV2 and
+sub-grid FV still stop with a message on a rain deck.
 
 ## Ice cover, depth-varying n and DG2 eddy viscosity (Boann 14.6.0)
 
