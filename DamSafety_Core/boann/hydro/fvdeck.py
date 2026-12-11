@@ -301,11 +301,12 @@ def refuse_breaklines(deck, engine):
 
 
 def refuse_structures(deck, engine):
-    """Only ACC, NIT, FV1, FV2 and DG2 run weirs, gates and pumps: stop rather than run without them."""
+    """Only ACC, NIT, FV1, FV2, DG2 and sub-grid FV run weirs, gates and pumps: stop rather
+    than run without them."""
     if getattr(deck, "structures", None) is not None:
         raise EngineError(
             "the .par file has a structurefile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT, FV1, FV2 or DG2 engine for weirs, gates and pumps.".format(engine))
+            "ACC, NIT, FV1, FV2, DG2 or sub-grid FV engine for weirs, gates and pumps.".format(engine))
 
 
 def refuse_bridges(deck, engine):

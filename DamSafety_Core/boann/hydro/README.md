@@ -1135,8 +1135,10 @@ structurefile works.geojson
   the weir stands 15 cm lower and drowns the weir less); submerged gate within 0.3 %; closed and
   shut series gates pass nothing; a pump into a closed channel moves its water with a 6e-5 m3 mass
   error; still pools stay still; a road + culvert crossing sums to the inflow within 0.6 %.
-- **Other engines.** sub-grid FV, `fvq` and `accq` stop with a message on a structure
-  deck. Decks without a structure file run bit for bit as before.
+- **Sub-grid FV (14.11.0)** on its coarse faces, as NIT: see "Structures, culverts, bridges and
+  breaklines on sub-grid FV".
+- **Other engines.** `fvq` and `accq` stop with a message on a structure deck. Decks
+  without a structure file run bit for bit as before.
 - **Tests:** tests/test_boann_structure.py. TOML: `[sources] structures`.
 
 ## NIT, the sub-grid local-inertial scheme (`--solver nit`, Boann 8.6.0)

@@ -48,6 +48,175 @@ def _closed(d):
         f.write("\n")
 
 
+def _weir(run, q, zdn, extra=()):
+    """(upstream level, the weir law's flow at the modelled levels, stats) for a 1 m crest across
+    an 8 m channel, inflow q m2/s, a free (2 m drop) or drowned tailwater."""
+    d = tempfile.mkdtemp(prefix="sfw_")
+    try:
+        dx, W, L = 2.0, 8.0, 160.0
+        ny, nx = int(W / dx), int(L / dx)
+        xc = tst._xc(nx)
+        z = np.zeros((ny, nx))
+        z[:, xc > 82] = zdn
+        par = tst._channel(d, [({"type": "weir", "name": "w1", "crest_z": 1.0},
+                                [[81.0, -5.0], [81.0, W + 5.0]])], q, z, W=W, extra=extra)
+        s = run(par)
+        e = tst._eta(d, z)
+        up = e[:, (xc > 40) & (xc < 70)].mean()
+        dn = e[:, (xc > 90) & (xc < 110)].mean()
+        E = up + (q / up) ** 2 / (2 * G)
+        return up, stc.weir_q(E - 1.0, dn - 1.0), s
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_subfv_structure_weir_matches_fv1_and_the_law():
+    """A weir across the channel, free and drowned: at r = 1 the pool stands where FV1 puts it
+    (within 2 mm); at r = 1, 2 and 4 the weir law at the modelled levels gives back the inflow
+    within 3 %, and the run reports the structure on its coarse faces."""
+    for q, zdn in ((1.0, -2.0), (1.0, 0.0)):
+        up1, _law, _s = _weir(_fv1, q, zdn)
+        for r in (1, 2, 4):
+            up, law, s = _weir(_sfv, q, zdn, extra=("subgrid {}".format(r),))
+            assert abs(law - q) < 0.03 * q, (r, q, zdn, law)
+            if r == 1:
+                assert abs(up - up1) < 2e-3, (q, zdn, up, up1)
+            st = s["structures"][0]
+            assert st["name"] == "w1" and st["faces"] == 4 // r, (r, st)
+            assert abs(st["share"] - 1.0) < 1e-9
+
+
+@test
+def boann_subfv_structure_gate_and_closed_gate():
+    """A gate (sill 0, opening 0.3 m) passes the gate law at the modelled levels within 3 % at
+    r = 1 and 2; a closed gate passes nothing."""
+    for r in (1, 2):
+        d = tempfile.mkdtemp(prefix="sfg_")
+        try:
+            dx, W, L, q, a = 2.0, 10.0, 160.0, 0.5, 0.3
+            ny, nx = int(W / dx), int(L / dx)
+            xc = tst._xc(nx)
+            z = np.zeros((ny, nx))
+            par = tst._channel(d, [({"type": "gate", "name": "g1", "sill": 0.0, "opening": a},
+                                    [[81.0, -5.0], [81.0, W + 5.0]])], q, z, W=W,
+                               extra=("subgrid {}".format(r),), sim=2400.0)
+            _sfv(par)
+            e = tst._eta(d, z)
+            up = e[:, (xc > 40) & (xc < 70)].mean()
+            dn = e[:, (xc > 84) & (xc < 96)].mean()
+            E = up + (q / up) ** 2 / (2 * G)
+            law = stc.gate_q(E, dn, a)
+            assert abs(law - q) < 0.03 * q, (r, up, dn, law)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    d = tempfile.mkdtemp(prefix="sfc_")
+    try:
+        dx, W, L = 2.0, 8.0, 120.0
+        ny, nx = int(W / dx), int(L / dx)
+        xc = tst._xc(nx)
+        z = np.zeros((ny, nx))
+        par = tst._channel(d, [({"type": "gate", "name": "g1", "sill": 0.0, "opening": 0.0},
+                                [[61.0, -5.0], [61.0, W + 5.0]])], 0.2, z, W=W,
+                           extra=("subgrid 2",), sim=900.0)
+        _sfv(par)
+        h = _last(d)
+        assert h[:, xc > 64].sum() < 1e-6, h[:, xc > 64].sum()
+        assert h[:, xc < 58].mean() > 0.5
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_subfv_structure_pump_mass_exact():
+    """A pond walled off by a closed gate, a pump from it into the empty channel, the box closed:
+    the pump runs from its on level, stops near its off level, peaks at the curve's 0.6 m3/s, and
+    the box keeps its volume to float32 rounding (r = 1 and 2)."""
+    for r in (1, 2):
+        d = tempfile.mkdtemp(prefix="sfp_")
+        try:
+            dx, W, L = 2.0, 8.0, 200.0
+            ny, nx = int(W / dx), int(L / dx)
+            xc = tst._xc(nx)
+            z = np.zeros((ny, nx))
+            h0 = np.zeros((ny, nx))
+            h0[:, xc < 60] = 1.0
+            par = tst._channel(d, [({"type": "gate", "name": "wall", "sill": 0.0, "opening": 0.0},
+                                    [[61.0, -5.0], [61.0, W + 5.0]]),
+                                   ({"type": "pump", "name": "p1", "on": 0.8, "off": 0.3,
+                                     "curve": [[0, 0.6], [2, 0.4], [4, 0.0]]},
+                                    [[31.0, 3.0], [151.0, 3.0]])],
+                               0.0, z, W=W, h0=h0, extra=("subgrid {}".format(r),), sim=3600.0)
+            _closed(d)
+            s = _sfv(par)
+            pond = _last(d)[:, xc < 60]
+            assert 0.2 < pond.mean() < 0.4, (r, pond.mean())
+            assert abs(s["mass_error_m3"]) < 1e-6 * 480.0, (r, s["mass_error_m3"])
+            assert s["clipped_m3"] == 0.0, (r, s["clipped_m3"])
+            pk = [c for c in s["culverts"] if c["name"] == "p1"][0]
+            assert pk["pump"] is True and abs(pk["peak_q_m3s"] - 0.6) < 0.05, (r, pk)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_subfv_structure_lake_at_rest():
+    """Still water over a weir crest stays still to the bit, and water below the crest stays
+    behind it (r = 1 and 2)."""
+    for r in (1, 2):
+        d = tempfile.mkdtemp(prefix="sfr_")
+        try:
+            dx, W, L = 2.0, 8.0, 80.0
+            ny, nx = int(W / dx), int(L / dx)
+            xc = tst._xc(nx)
+            z = np.zeros((ny, nx))
+            h0 = np.full((ny, nx), 1.5)
+            par = tst._channel(d, [({"type": "weir", "name": "w", "crest_z": 1.0},
+                                    [[41.0, -5.0], [41.0, W + 5.0]])], 0.0, z, W=W, h0=h0,
+                               east="", extra=("subgrid {}".format(r),), sim=300.0)
+            _closed(d)
+            _sfv(par)
+            e = tst._eta(d, z)
+            assert np.abs(e - 1.5).max() < 1e-5, (r, np.abs(e - 1.5).max())
+            h0 = np.zeros((ny, nx))
+            h0[:, xc < 40] = 0.8
+            _asc(os.path.join(d, "start.asc"), h0, dx)
+            shutil.rmtree(os.path.join(d, "res"), ignore_errors=True)
+            _sfv(par)
+            h = _last(d)
+            assert h[:, xc > 42].sum() < 1e-9, (r, h[:, xc > 42].sum())
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_subfv_structure_road_culvert_crossing():
+    """A road fill with a culvert under it (r = 2): the run writes the crossing column, and culvert
+    plus overtopping carry the inflow once the pond is full."""
+    d = tempfile.mkdtemp(prefix="sfx_")
+    try:
+        dx, W, L, q = 2.0, 8.0, 200.0, 1.0
+        ny, nx = int(W / dx), int(L / dx)
+        xc = tst._xc(nx)
+        z = np.zeros((ny, nx))
+        z[:, (xc > 96) & (xc < 106)] = 2.0
+        cvl = "c1 90 4 112 4 shape=box span=1.5 rise=1.0 inv_up=0 inv_dn=0 barrels=1\n"
+        par = tst._channel(d, [({"type": "road", "name": "rd", "crest_z": 2.0, "culvert": "c1"},
+                                [[101.0, -5.0], [101.0, W + 5.0]])], q, z, W=W,
+                           extra=("culvertfile c.culvert", "subgrid 2"),
+                           files={"c.culvert": cvl}, sim=3600.0)
+        s = _sfv(par)
+        rows = open(os.path.join(d, "res", "run.structure")).read().split("\n")
+        head = rows[0].split()
+        assert head[-1] == "rd_crossing_Q", head
+        last = [float(v) for v in rows[-2].split()]
+        assert abs(last[-1] - q * W) < 0.05 * q * W, last
+        assert last[head.index("rd_Q")] > 0.1, last
+        assert s["structures"][0]["culvert"] == "c1"
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def _sides(d):
     h = _last(d)
     xc = np.arange(h.shape[1]) + 0.5

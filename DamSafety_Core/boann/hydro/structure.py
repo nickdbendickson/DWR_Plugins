@@ -63,9 +63,9 @@ wins there). The share of each face that is structure is w = (structure length) 
 staircase length): a weir drawn at 45 degrees runs along sqrt(2) times its length of cell edges,
 and its law is scaled back to its own length; a 3 m gate on a 10 m cell face passes 3 m of flow.
 
-Engines: ACC, FV1 and NIT (NIT on its coarse faces, the law summed over each face's sub-edges,
-crest = the higher of the structure's and the sub-edge's sill). FV2, DG2, sub-grid FV and the
-quadtree solvers stop with a message on a deck with a structure file.
+Engines: ACC, FV1, NIT and sub-grid FV (NIT and sub-grid FV on their coarse faces, the law summed
+over each face's sub-edges, crest = the higher of the structure's and the sub-edge's sill). FV2,
+DG2 and the quadtree solvers stop with a message on a deck with a structure file.
 
 Written from the textbook weir and sluice-gate equations (Henderson 1966, Open Channel Flow, ch. 6;
 Chow 1959), Villemonte (1947, Engineering News-Record 139) and FHWA HDS-5 (roadway overtopping);
