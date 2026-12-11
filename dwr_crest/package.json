@@ -9,16 +9,16 @@
     "nf3": "0.3.17",
     "seroval": "^1.6.11",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "eslint": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "@eslint/config-array": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     },
     "@eslint/eslintrc": {
-      "minimatch": "^11.0.1"
+      "minimatch": "^11.0.10"
     }
   },
   "scripts": {

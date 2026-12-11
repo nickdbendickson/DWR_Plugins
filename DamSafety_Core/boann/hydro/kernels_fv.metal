@@ -128,6 +128,9 @@ struct Params {
     uint bbase;           // their block's offset in ser_q. Was advect, never read here
     uint n_zface;         // breakline crest faces (FV1, 11.1.0; 0: none), see mf_zface
     uint zbase;           // their block's offset in ser_q
+    float visc3d;         // DG2's eddy viscosity (Boann 14.6.0); 0 here, keeps the layout
+    float visc2d;
+    uint ndep;            // Boann 14.6.0: where the depth-varying n grids start in n2 (0 = off; FV1, DG2)
 };
 
 // Buffer layout for the FV scheme (its own order, 0..27; Params at 28). fxs / fys hold each face's
@@ -712,84 +715,111 @@ inline float mf_pump(device const float* tb, uint nt, float e_in, float e_out, f
     return tb[2u * nt - 1u];
 }
 
-// the culverts' planned rates for this step (k_begin_fv, after the point sources); returns their
-// sum (zero but for rounding), which the step books as inflow
-inline float mf_culverts(device const float* z, device const float* h, device float* src,
-                         device const uint* s_cell, device const float* ser_q, float dt,
-                         constant Params& p) {
+// one culvert's planned rate and state for this step. Split out of the old mf_culverts loop
+// so the culverts run in parallel: this reads only the settled h / z and the culvert's own
+// header, and writes only culvert k's own state words cw[s_st..s_st+6] and its patch entries' rates
+// cw[s] (each entry belongs to one culvert). It never touches a patch cell's src or the inflow sum,
+// which mf_culvert_apply books serially so two culverts sharing a cell settle the same every run.
+// k_begin_fv (CPU) calls this for k = 0..n_culv in order, then mf_culvert_apply; on the GPU it is
+// the n_culv-thread k_culv_rate kernel and mf_culvert_apply the one-thread k_culv_apply kernel.
+inline void mf_culvert_rate(device const float* z, device const float* h, device float* src,
+                            device const uint* s_cell, device const float* ser_q, float dt,
+                            constant Params& p, uint k) {
     uint cb = mf_cbase(p);
     uint ct = mf_ctail(p);
     device const float* blk = ser_q + s_cell[cb - 1u];
     device float* cw = src + ct - cb;          // cw[s]: the float of culvert entry s
     float a = p.dx * p.dx;
-    float net = 0.0f;
-    for (uint k = 0u; k < p.n_culv; ++k) {
-        device const float* hd = blk + k * MF_CBLK;
-        uint nh = (uint)(hd[5] + 0.5f), nt = (uint)(hd[6] + 0.5f);
-        uint s_in = (uint)(hd[9] + 0.5f), n_in = (uint)(hd[10] + 0.5f);
-        uint s_out = (uint)(hd[11] + 0.5f), n_out = (uint)(hd[12] + 0.5f);
-        uint s_st = (uint)(hd[13] + 0.5f);
-        uint l_in = (uint)(hd[17] + 0.5f), m_in = (uint)(hd[18] + 0.5f);
-        uint l_out = (uint)(hd[19] + 0.5f), m_out = (uint)(hd[20] + 0.5f);
-        float e_in = mf_patch_eta(z, h, s_cell, l_in, m_in, p.dry);
-        float e_out = mf_patch_eta(z, h, s_cell, l_out, m_out, p.dry);
-        float d_in = mf_patch_depth(h, s_cell, s_in, n_in);
-        float d_out = mf_patch_depth(h, s_cell, s_out, n_out);
-        float de = e_in - e_out;
-        // blockage scenario (10.12.0): sticky once the inlet headwater reaches the trigger
-        if (cw[s_st + 6u] == 0.0f && e_in - hd[0] >= hd[23]) {
-            cw[s_st + 6u] = 1.0f;
-        }
-        bool bl = cw[s_st + 6u] != 0.0f;
-        float q = 0.0f;
-        if (hd[16] < 0.0f) {
-            q = mf_pump(blk + (uint)(hd[7] + 0.5f), nt, e_in, e_out, hd[2], hd[3], cw + s_st);
-        } else if (de > 0.0f) {
-            q = mf_ctab(blk + (uint)(hd[bl ? 21 : 7] + 0.5f), e_in - hd[0], de, hd[2], hd[3], nh,
-                        nt);
-        } else if (de < 0.0f) {
-            q = -mf_ctab(blk + (uint)(hd[bl ? 22 : 8] + 0.5f), e_out - hd[1], -de, hd[2], hd[4],
-                         nh, nt);
-        }
-        float ain = (float)n_in * a, aout = (float)n_out * a;
-        float m = hd[16];
-        float qeq = m > 0.0f ? m * fabs(de) * (ain * aout / (ain + aout)) / dt : 3.0e38f;
+    device const float* hd = blk + k * MF_CBLK;
+    uint nh = (uint)(hd[5] + 0.5f), nt = (uint)(hd[6] + 0.5f);
+    uint s_in = (uint)(hd[9] + 0.5f), n_in = (uint)(hd[10] + 0.5f);
+    uint s_out = (uint)(hd[11] + 0.5f), n_out = (uint)(hd[12] + 0.5f);
+    uint s_st = (uint)(hd[13] + 0.5f);
+    uint l_in = (uint)(hd[17] + 0.5f), m_in = (uint)(hd[18] + 0.5f);
+    uint l_out = (uint)(hd[19] + 0.5f), m_out = (uint)(hd[20] + 0.5f);
+    float e_in = mf_patch_eta(z, h, s_cell, l_in, m_in, p.dry);
+    float e_out = mf_patch_eta(z, h, s_cell, l_out, m_out, p.dry);
+    float d_in = mf_patch_depth(h, s_cell, s_in, n_in);
+    float d_out = mf_patch_depth(h, s_cell, s_out, n_out);
+    float de = e_in - e_out;
+    // blockage scenario (10.12.0): sticky once the inlet headwater reaches the trigger
+    if (cw[s_st + 6u] == 0.0f && e_in - hd[0] >= hd[23]) {
+        cw[s_st + 6u] = 1.0f;
+    }
+    bool bl = cw[s_st + 6u] != 0.0f;
+    float q = 0.0f;
+    if (hd[16] < 0.0f) {       // a pump on the link (13.4.0): state word 6 is its run flag
+        q = mf_pump(blk + (uint)(hd[7] + 0.5f), nt, e_in, e_out, hd[2], hd[3], cw + s_st);
+    } else if (de > 0.0f) {
+        q = mf_ctab(blk + (uint)(hd[bl ? 21 : 7] + 0.5f), e_in - hd[0], de, hd[2], hd[3], nh, nt);
+    } else if (de < 0.0f) {
+        q = -mf_ctab(blk + (uint)(hd[bl ? 22 : 8] + 0.5f), e_out - hd[1], -de, hd[2], hd[4], nh,
+                     nt);
+    }
+    float ain = (float)n_in * a, aout = (float)n_out * a;
+    float m = hd[16];
+    float qeq = m > 0.0f ? m * fabs(de) * (ain * aout / (ain + aout)) / dt : 3.0e38f;
+    if (fabs(q) > qeq) {
+        q = q > 0.0f ? qeq : -qeq;
+    }
+    float tau = hd[14];
+    if (tau > 0.0f) {
+        float qp = cw[s_st];
+        q = qp + (q - qp) * fmin(1.0f, dt / tau);
         if (fabs(q) > qeq) {
             q = q > 0.0f ? qeq : -qeq;
         }
-        float tau = hd[14];
-        if (tau > 0.0f) {
-            float qp = cw[s_st];
-            q = qp + (q - qp) * fmin(1.0f, dt / tau);
-            if (fabs(q) > qeq) {
-                q = q > 0.0f ? qeq : -qeq;
-            }
-        }
-        float dsrc = q > 0.0f ? d_in : d_out;
-        if (fabs(q) * dt > hd[15] * dsrc * a) {
-            q = (q > 0.0f ? 1.0f : -1.0f) * hd[15] * dsrc * a / dt;
-        }
-        cw[s_st] = q;
-        cw[s_st + 1u] = e_in;
-        cw[s_st + 2u] = e_out;
-        cw[s_st + 3u] = fmax(cw[s_st + 3u], fabs(q));
-        cw[s_st + 4u] = fmax(cw[s_st + 4u], e_in);
-        cw[s_st + 5u] = fmax(cw[s_st + 5u], e_out);
-        float aq = fabs(q);
+    }
+    float dsrc = q > 0.0f ? d_in : d_out;
+    if (fabs(q) * dt > hd[15] * dsrc * a) {
+        q = (q > 0.0f ? 1.0f : -1.0f) * hd[15] * dsrc * a / dt;
+    }
+    cw[s_st] = q;
+    cw[s_st + 1u] = e_in;
+    cw[s_st + 2u] = e_out;
+    cw[s_st + 3u] = fmax(cw[s_st + 3u], fabs(q));
+    cw[s_st + 4u] = fmax(cw[s_st + 4u], e_in);
+    cw[s_st + 5u] = fmax(cw[s_st + 5u], e_out);
+    float aq = fabs(q);
+    uint g0 = q > 0.0f ? s_in : s_out, gn = q > 0.0f ? n_in : n_out;
+    uint r0 = q > 0.0f ? s_out : s_in, rn = q > 0.0f ? n_out : n_in;
+    for (uint s = g0; s < g0 + gn; ++s) {
+        uint c = s_cell[s];
+        float r = (aq > 0.0f && dsrc > 0.0f) ? aq * (fmax(h[c], 0.0f) / dsrc) : 0.0f;
+        cw[s] = -r;
+    }
+    float give = aq / (float)rn;
+    for (uint s = r0; s < r0 + rn; ++s) {
+        cw[s] = give;
+    }
+}
+
+// books every culvert's planned patch sources into src, serially in deck order (one thread). Reads
+// the rates mf_culvert_rate wrote into cw[], adds each to its patch cell's src, and sums them
+// giving-then-receiving per culvert exactly as the old mf_culverts loop did, so a cell shared by
+// two culverts and the returned inflow sum (zero but for rounding) stay bit-for-bit across runs.
+inline float mf_culvert_apply(device float* src, device const uint* s_cell,
+                              device const float* ser_q, constant Params& p) {
+    uint cb = mf_cbase(p);
+    uint ct = mf_ctail(p);
+    device const float* blk = ser_q + s_cell[cb - 1u];
+    device float* cw = src + ct - cb;
+    float net = 0.0f;
+    for (uint k = 0u; k < p.n_culv; ++k) {
+        device const float* hd = blk + k * MF_CBLK;
+        uint s_in = (uint)(hd[9] + 0.5f), n_in = (uint)(hd[10] + 0.5f);
+        uint s_out = (uint)(hd[11] + 0.5f), n_out = (uint)(hd[12] + 0.5f);
+        uint s_st = (uint)(hd[13] + 0.5f);
+        float q = cw[s_st];
         uint g0 = q > 0.0f ? s_in : s_out, gn = q > 0.0f ? n_in : n_out;
         uint r0 = q > 0.0f ? s_out : s_in, rn = q > 0.0f ? n_out : n_in;
         for (uint s = g0; s < g0 + gn; ++s) {
-            uint c = s_cell[s];
-            float r = (aq > 0.0f && dsrc > 0.0f) ? aq * (fmax(h[c], 0.0f) / dsrc) : 0.0f;
-            cw[s] = -r;
-            src[c] -= r;
-            net -= r;
+            src[s_cell[s]] += cw[s];
+            net += cw[s];
         }
-        float give = aq / (float)rn;
         for (uint s = r0; s < r0 + rn; ++s) {
-            cw[s] = give;
-            src[s_cell[s]] += give;
-            net += give;
+            src[s_cell[s]] += cw[s];
+            net += cw[s];
         }
     }
     return net;
@@ -1085,9 +1115,9 @@ kernel void k_begin_fv(MF_ARGS_FV) {
     }
     sf[S_QIN] = qin;
     sf[S_VIN] += qin * dt;
-    if (p.n_culv != 0u) {
-        sf[S_VIN] += mf_culverts(z, h, src, s_cell, ser_q, dt, p) * dt;
-    }
+    // the culverts are planned by k_culv_rate (one thread each, parallel) and booked by
+    // k_culv_apply, dispatched after this kernel when p.n_culv != 0 (backends._fv_plan, the CPU
+    // mf_run_batch): both read the dt and the cleared patch src this kernel just set.
     // rainfall (FV1 only): one rate (m/s) over the whole grid, sampled at the step start like the
     // other series; k_cont_fv adds rate * dt of depth to every valid cell, wet or dry.
     float rr = 0.0f;
@@ -1181,6 +1211,38 @@ inline F3 mf_edge_face(float lev, bool fr, bool has_in, float etain, float zin, 
         }
     }
     return fl;
+}
+
+// -- depth-varying Manning n (Boann 14.6.0, roughness.py; Params.ndep > 0) ----------------------
+// Five grids follow in n2 from n2[ndep]: y1, n1, y2, n2 (the curve: n1 at depth y1 or less, n2 at y2 or
+// more, straight between) and the ice underside n (0: no cover); y1 < 0: the cell has no curve and
+// keeps the n the host wrote. k_ndep_* writes each curve cell's n^2 at its depth at the step's start,
+// under a cover the Belokon-Sabaneev composite of the curve's n and the ice's, times 2^(2/3) for the
+// hydraulic radius h / 2 (ice.py). One step's lag: friction inside the step uses the step-start depth.
+// The kernels declare n2 read-only; this kernel alone writes it (its own cell, before any reader).
+inline float mf_ndep_n(device const float* g, uint i, uint cells, float hh) {
+    float y1 = g[i], n1 = g[cells + i], y2 = g[2u * cells + i], nn = g[3u * cells + i];
+    float ni = g[4u * cells + i];
+    float f = fmin(fmax((hh - y1) / (y2 - y1), 0.0f), 1.0f);
+    float n = n1 + (nn - n1) * f;
+    if (ni > 0.0f) {
+        n = 1.5874011f * pow(0.5f * (pow(n, 1.5f) + pow(ni, 1.5f)), 2.0f / 3.0f);
+    }
+    return n;
+}
+
+kernel void k_ndep_fv(MF_ARGS_FV) {
+    device float* sf = (device float*)st;
+    if (p.ndep == 0u || sf[S_DT] <= 0.0f || gid.x >= p.wc || gid.y >= p.wr) {
+        return;
+    }
+    uint i = (p.r0 + gid.y) * p.nx + p.c0 + gid.x;
+    device const float* g = n2 + p.ndep;
+    if (g[i] < 0.0f) {
+        return;
+    }
+    float n = mf_ndep_n(g, i, p.nx * p.ny, h[i]);
+    ((device float*)n2)[i] = n * n;
 }
 
 // every face of the window: HLLC flux of the hydrostatically reconstructed states. Thread (x, y)
@@ -1563,6 +1625,33 @@ kernel void k_end_fv(MF_ARGS_FV) {
         sf[S_VIN] += qb * dt;
     }
     st[S_WMAX] = st[S_WNEXT];
+}
+
+// one thread per culvert: plan its rate and state for this step (mf_culvert_rate). Runs after
+// k_begin_fv has published dt and cleared the patch src, and before k_culv_apply books the
+// sources. The culverts read only the settled h / z, so they are independent and parallel.
+kernel void k_culv_rate(MF_ARGS_FV) {
+    if (gid.x >= p.n_culv) {
+        return;
+    }
+    device float* sf = (device float*)st;
+    float dt = sf[S_DT];
+    if (dt <= 0.0f) {
+        return;
+    }
+    mf_culvert_rate(z, h, src, s_cell, ser_q, dt, p, gid.x);
+}
+
+// one thread: book every culvert's planned patch sources into src in deck order and add their
+// inflow to Vin (mf_culvert_apply), after k_culv_rate. Serial so a cell two culverts share and
+// the booked inflow stay bit-for-bit, matching the old in-k_begin_fv loop.
+kernel void k_culv_apply(MF_ARGS_FV) {
+    device float* sf = (device float*)st;
+    float dt = sf[S_DT];
+    if (dt <= 0.0f) {
+        return;
+    }
+    sf[S_VIN] += mf_culvert_apply(src, s_cell, ser_q, p) * dt;
 }
 
 // -- dry-tile skip (see MF_TILE) ---------------------------------------------------------------

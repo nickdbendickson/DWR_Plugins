@@ -478,7 +478,7 @@ class Model:
         # [{'name', 'line', 'slope'}] (hecras_solver, outflow)
         self.outflow_lines = []
         self.d1d2_maxiter = 0        # 3.10.85: 'UNET D1D2 MaxIter' (hecras_solver)
-        # 3.158.0: None = Advanced Convergence off; else {'ws_max_tol', 'ws_rms_tol',
+        # 3.159.0: None = Advanced Convergence off; else {'ws_max_tol', 'ws_rms_tol',
         # 'stall_tol'} (hecras_solver adv_*; adv_conv_lines())
         self.adv_conv = None
         # 3.10.85 (hecras_solver): 'UNET D2 Cores' (0 = all), the 2D initial-condition
@@ -864,7 +864,7 @@ def _g(v):
     return "{:g}".format(float(v))
 
 
-# 3.158.0: HEC-RAS 6.6+ Advanced Convergence (2D), plan keys read from the string table of
+# 3.159.0: HEC-RAS 6.6+ Advanced Convergence (2D), plan keys read from the string table of
 # HEC-RAS 6.6's Ras.exe (in this order, between 'UNET D2 Max Iterations=' and 'UNET D2
 # Equation='): 'UNET D2 Advanced Convergence=', 'UNET D2 WS Max Tol=', 'UNET D2 WS RMS Tol=',
 # 'UNET D2 WS Stall Tol='. VERIFIED 2026-12-09 against a plan HEC-RAS saved with the box ticked
@@ -876,7 +876,7 @@ ADV_CONV_ON = "-1"
 
 def adv_conv_lines(m):
     """The four Advanced Convergence plan lines of one D2 block; [] when m.adv_conv is unset
-    (off: the plan is byte-identical to 3.157.0 and earlier)."""
+    (off: the plan is byte-identical to 3.158.0 and earlier)."""
     a = getattr(m, "adv_conv", None)
     if not a:
         return []
@@ -5187,6 +5187,37 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
                                  BARREL_ANCHOR_MAX_CELLS, ", ".join(ba["left"]))
                              if ba["left"] else "", BARREL_ANCHOR_ENV))
             log(notes[-1])
+    # 3.158.0: culvert notches: a known invert well below its end cell's bed gets a graded
+    # ditch cut into the terrain (core/hecras_notch.py) instead of the culvert being raised
+    sinfo["notches"] = None
+    if sinfo["exported"] and o.get("structure_cell_fit", True):
+        from . import hecras_notch as hnotch
+        if hnotch.notch_on():
+            ck0 = hstr.cells_check(pts, perim, sinfo["exported"], hstr.read_raster(terrain_tif))
+            nplan = hnotch.plan(sinfo["exported"], ck0, cell, units, guesses=hnotch.notch_guess())
+            if nplan:
+                hnotch.cut(terrain_tif, nplan, cell, tcell)
+                done = [n for n in nplan if n.get("cells")]
+                sinfo["notches"] = [{k: v for k, v in n.items() if k != "polygon"}
+                                    for n in nplan]
+                if done:
+                    hnotch.write_geojson(os.path.join(out, "GIS", hnotch.NOTCH_FILE), done,
+                                         crs=_epsg_text(srs))
+                notes.append("Culvert notches: {} barrel end(s) with a known invert {:g} {u} or "
+                             "more below their cell's bed; {} got a graded ditch cut into the "
+                             "terrain (bed at the invert, falling away from the barrel at its "
+                             "own slope, {:.0f} {u}3 removed in all; GIS/{}) instead of the "
+                             "culvert being raised: {}. {}=0 turns this off.".format(
+                                 len(nplan), round(units.from_ft(hnotch.NOTCH_MIN_FT), 2),
+                                 len(done), sum(n["volume"] for n in done), hnotch.NOTCH_FILE,
+                                 "; ".join("{} barrel {} {} (was {:.2f} {u} below, cut up to "
+                                           "{:.2f} {u}, {:.0f} {u} long)".format(
+                                               n["name"], n["barrel"],
+                                               "inlet" if n["end"] == "up" else "outlet",
+                                               n["below"], n["cut_max"], n["length"],
+                                               u=units.len_name) for n in done) or "none",
+                                 hnotch.NOTCH_ENV, u=units.len_name))
+                log(notes[-1])
     if sinfo["exported"] and o.get("structure_cell_fit", True):
         traster = hstr.read_raster(terrain_tif)
         sck = hstr.cells_check(pts, perim, sinfo["exported"], traster)
@@ -5988,14 +6019,14 @@ def write_layout(path, m, srs, bc_slope_how="", P=None, skipped=()):
 
 
 def adv_conv_row(info):
-    """3.158.0: the README row of Advanced Convergence, only when it is on (a default package
+    """3.159.0: the README row of Advanced Convergence, only when it is on (a default package
     keeps its README byte for byte)."""
     sv = (info.get("solver") or {}).get("settings") or {}
     if not sv.get("adv_conv"):
         return None
-    return ("| Advanced Convergence (3.158.0) | on (HEC-RAS 6.6+) | WS max tolerance {:g}, RMS "
-            "{:g}, stalling {:g} %; plan key value {} (not yet confirmed against a plan HEC-RAS "
-            "saved). Stops a stalled 2D iteration early; compare a run with it off before "
+    return ("| Advanced Convergence (3.159.0) | on (HEC-RAS 6.6+) | WS max tolerance {:g}, RMS "
+            "{:g}, stalling {:g} %; plan key value {} (matches a plan HEC-RAS saved with the "
+            "box ticked). Stops a stalled 2D iteration early; compare a run with it off before "
             "using it for a breach study |".format(
                 sv["adv_ws_max_tol"], sv["adv_ws_rms_tol"], sv["adv_stall_tol"], ADV_CONV_ON))
 

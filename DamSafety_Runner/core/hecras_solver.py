@@ -82,7 +82,7 @@ courant_min         NDBREACH_HECRAS_COURANT_MIN        0.45 x max
 count_to_double     NDBREACH_HECRAS_COUNT_TO_DOUBLE    4        4
 max_halving         NDBREACH_HECRAS_MAX_HALVING        3        3 (step / 8 at most)
 adv_conv            NDBREACH_HECRAS_ADV_CONV           off      off
-                    3.158.0: HEC-RAS 6.6+ "Advanced Convergence" for the 2D solver. On: the four
+                    3.159.0: HEC-RAS 6.6+ "Advanced Convergence" for the 2D solver. On: the four
                     plan keys 'UNET D2 Advanced Convergence', 'UNET D2 WS Max Tol', 'UNET D2 WS
                     RMS Tol' and 'UNET D2 WS Stall Tol' are written in both D2 blocks (see
                     hecras_model.ADV_CONV_ON). HEC: stops an outer iteration that has stalled
@@ -149,7 +149,7 @@ DEFAULTS = {"max_iter": 20, "dt_mode": "cap", "dt_s": 3.0, "dt_max_s": 24.0, "ma
             "adaptive": True, "courant_max": None, "courant_min": None, "count_to_double": 4,
             "max_halving": 3, "cores": "auto", "cores_small": 4, "cores_small_cells": 10000,
             "ic_time_hr": 0.5, "ic_ramp_frac": 0.5, "breach_progression": "sine",
-            # 3.158.0: HEC-RAS 6.6+ Advanced Convergence (2D); off = the plan is unchanged
+            # 3.159.0: HEC-RAS 6.6+ Advanced Convergence (2D); off = the plan is unchanged
             "adv_conv": False, "adv_ws_max_tol": 0.15, "adv_ws_rms_tol": 0.002,
             "adv_stall_tol": 1.0, "ras_target": "6.6"}
 # the settings of 3.10.84 (for comparisons and the README)

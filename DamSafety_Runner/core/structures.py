@@ -32,6 +32,7 @@ KIND_CULVERT = "culvert"
 KIND_BRIDGE = "bridge"
 KIND_NOTCH = "notch"
 KINDS = (KIND_CULVERT, KIND_BRIDGE, KIND_NOTCH)
+CORRIDOR_MIN_CELLS = 1.45     # 3.157.0: >= sqrt(2) model cells (face-connected cut at any angle)
 
 
 @dataclass
@@ -91,8 +92,16 @@ class Structure:
         return max(cell, self.width_m * max(1, self.barrels) * 1.1)
 
     def notch(self, cell):
-        return cond.Notch(self.cut_line(cell), self.corridor_width(cell), self.invert_up_m,
-                          self.invert_dn_m, name=self.name or self.kind)
+        # 3.157.0 (Absaraka ND00199, guess 148TH AVE SE): the cut corridor is at least
+        # CORRIDOR_MIN_CELLS (sqrt 2) cells wide, so the cut cells form a FACE-connected
+        # (4-neighbour) chain at any line angle. A one-cell corridor on a line that runs along a
+        # cell edge selects a staircase of cells that touch only at corners; the inertial / FV
+        # engines exchange water through faces, so that cut is shut. Only the corridor the cut
+        # lowers widens: corridor_width itself (the search radius of the invert checks) is unchanged.
+        n = cond.Notch(self.cut_line(cell), self.corridor_width(cell), self.invert_up_m,
+                       self.invert_dn_m, name=self.name or self.kind)
+        n.min_half_cells = 0.5 * CORRIDOR_MIN_CELLS
+        return n
 
     def to_dict(self):
         d = {k: getattr(self, k) for k in ("kind", "width_m", "height_m", "barrels", "shape",
@@ -262,7 +271,8 @@ def _near_runs(mask):
     return runs
 
 
-def crossing_barriers(grid, trace, lines, cell, near_m=CROSSING_NEAR_M, tol_m=CROSSING_TOL_M):
+def crossing_barriers(grid, trace, lines, cell, near_m=CROSSING_NEAR_M, tol_m=CROSSING_TOL_M,
+                      local_pass=True, open_lines=None):
     """Road / rail / STRUCTURES crossings still blocked on the flow path after the DEM cuts.
 
     grid  : the model DEM with the structure cuts already applied (core.grid.Grid).
@@ -275,6 +285,17 @@ def crossing_barriers(grid, trace, lines, cell, near_m=CROSSING_NEAR_M, tol_m=CR
     lowest ground already reached. A rise over `tol_m` within max(1 cell, `near_m`) of one of
     `lines` is an embankment the water must still overtop. Returns a dict, or None when there is
     nothing to walk. Report only: nothing is cut and no modelled number changes.
+
+    3.157.0 (QGIS Dev, Absaraka ND00199): local_pass (default on) measures each
+    crossing against the LOCAL bed (lowest trace ground within CROSSING_BED_REACH x reach
+    upstream and downstream of the near run) instead of the running minimum of the whole trace,
+    and takes the lowest of the trace crest and the minimax pass through the embankment on the
+    grid between those two beds (CROSSING_PASS_PAD_M around them). The planning trace is a 30 m
+    D8 line: it often crosses a road 10-45 m beside the 10 m cut, and the running minimum is set
+    by a pit or ditch far upstream, so the old height said "wall" where the cut is open.
+    open_lines: culvert lines modelled as links (Boann ACC): a barrier within reach of one is
+    reported with "link": True, and counted in "linked", not "blocked" (the embankment
+    stands in the DEM, the link carries the flow up to its capacity).
     """
     trace = np.asarray(trace, dtype=float)
     lines = [np.asarray(ln, dtype=float) for ln in (lines or [])
@@ -300,23 +321,101 @@ def crossing_barriers(grid, trace, lines, cell, near_m=CROSSING_NEAR_M, tol_m=CR
     near = good & (dist <= reach)
     seg = np.hypot(*np.diff(pts, axis=0).T)
     stn = np.concatenate([[0.0], np.cumsum(seg)])
-    barriers = []
+    nearest = np.full(len(pts), -1)
+    best = np.full(len(pts), np.inf)
+    for i, ln in enumerate(lines):
+        d, _ = cond.polyline_distance(pts[:, 0], pts[:, 1], ln)
+        m = d < best
+        best[m], nearest[m] = d[m], i
+    opened = [np.asarray(ln, dtype=float) for ln in (open_lines or [])
+              if ln is not None and len(np.asarray(ln)) >= 2]
+    barriers, linked = [], []
     for a, b in _near_runs(near):
         k = a + int(np.argmax(rise[a:b]))
         h = float(rise[k])
         if h <= tol_m:
             continue
-        barriers.append({"height_m": round(h, 3),
-                         "x": round(float(pts[k, 0]), 2), "y": round(float(pts[k, 1]), 2),
-                         "station_m": round(float(stn[k]), 1),
-                         "line_dist_m": round(float(dist[k]), 2),
-                         "crest_z_m": round(float(zf[k]), 3),
-                         "floor_z_m": round(float(floor[k]), 3)})
+        e = {"height_m": round(h, 3),
+             "x": round(float(pts[k, 0]), 2), "y": round(float(pts[k, 1]), 2),
+             "station_m": round(float(stn[k]), 1),
+             "line_dist_m": round(float(dist[k]), 2),
+             "line_index": int(nearest[k]),
+             "crest_z_m": round(float(zf[k]), 3),
+             "floor_z_m": round(float(floor[k]), 3)}
+        if local_pass:
+            h = _local_pass(grid, pts, zf, stn, a, b, k, reach, e)
+            if h <= tol_m:
+                continue
+        if opened:
+            dl = min(float(cond.polyline_distance(np.array([e["x"]]), np.array([e["y"]]), ln)[0][0])
+                     for ln in opened)
+            if dl <= reach:
+                e["link"] = True
+                linked.append(e)
+                continue
+        barriers.append(e)
     barriers.sort(key=lambda e: e["height_m"], reverse=True)
     return {"cell_m": round(float(cell), 3), "near_m": round(reach, 1), "tol_m": float(tol_m),
             "trace_points": int(len(pts)), "blocked": len(barriers),
             "worst_height_m": barriers[0]["height_m"] if barriers else 0.0,
-            "barriers": barriers}
+            "local_pass": bool(local_pass), "linked": len(linked),
+            "barriers": barriers, "linked_barriers": linked}
+
+
+CROSSING_BED_REACH = 3.0     # the local bed: lowest trace ground within this x reach each side
+CROSSING_PASS_PAD_M = 150.0  # the pass search window: the two beds' box padded by this
+
+
+def _local_pass(grid, pts, zf, stn, a, b, k, reach, e):
+    """Height of the crossing near run [a, b) against the LOCAL bed, as the lower of the trace
+    crest and the minimax pass on `grid` between the upstream and downstream beds (4-connected,
+    as the inertial and FV engines exchange water). Updates `e` and returns the height (m)."""
+    import heapq
+    span = CROSSING_BED_REACH * reach
+    up = np.nonzero((stn >= stn[a] - span) & (stn <= stn[a]))[0]
+    dn = np.nonzero((stn >= stn[b - 1]) & (stn <= stn[b - 1] + span))[0]
+    iu = int(up[np.argmin(zf[up])]) if len(up) else a
+    idn = int(dn[np.argmin(zf[dn])]) if len(dn) else b - 1
+    bed = max(float(zf[iu]), float(zf[idn]))
+    h_trace = float(zf[k]) - bed
+    A = grid.masked()
+    x0, x1 = sorted((pts[iu, 0], pts[idn, 0]))
+    y0, y1 = sorted((pts[iu, 1], pts[idn, 1]))
+    pad = max(CROSSING_PASS_PAD_M, reach)
+    r0, c0 = grid.rc(x0 - pad, y1 + pad)
+    r1, c1 = grid.rc(x1 + pad, y0 - pad)
+    r0, c0 = max(r0, 0), max(c0, 0)
+    r1, c1 = min(r1 + 1, grid.ny), min(c1 + 1, grid.nx)
+    sub = A[r0:r1, c0:c1]
+    s = grid.rc(*pts[iu])
+    t = grid.rc(*pts[idn])
+    s, t = (s[0] - r0, s[1] - c0), (t[0] - r0, t[1] - c0)
+    pz = np.nan
+    ok = (0 <= s[0] < sub.shape[0] and 0 <= s[1] < sub.shape[1] and 0 <= t[0] < sub.shape[0]
+          and 0 <= t[1] < sub.shape[1] and np.isfinite(sub[s]) and np.isfinite(sub[t]))
+    if ok:
+        lvl = np.full(sub.shape, np.inf)
+        lvl[s] = sub[s]
+        heap = [(float(sub[s]), s[0], s[1])]
+        while heap:
+            v, r, c = heapq.heappop(heap)
+            if v > lvl[r, c]:
+                continue
+            if (r, c) == t:
+                pz = v
+                break
+            for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                rr, cc = r + dr, c + dc
+                if 0 <= rr < sub.shape[0] and 0 <= cc < sub.shape[1] and np.isfinite(sub[rr, cc]):
+                    nv = max(v, float(sub[rr, cc]))
+                    if nv < lvl[rr, cc]:
+                        lvl[rr, cc] = nv
+                        heapq.heappush(heap, (nv, rr, cc))
+    h = h_trace if not np.isfinite(pz) else min(h_trace, float(pz) - bed)
+    e.update(height_m=round(max(h, 0.0), 3), trace_height_m=round(h_trace, 3),
+             bed_z_m=round(bed, 3), pass_z_m=None if not np.isfinite(pz) else round(float(pz), 3),
+             running_min_height_m=e["height_m"])
+    return max(h, 0.0)
 
 
 def anuga_culverts(structures, dem, mesh_polygon=None, bed_floor="off"):
@@ -742,6 +841,11 @@ def label_source(s, attrs):
     sid = str(a.get("src_id") or "").strip()
     if src.upper() == "OSM":
         s.source = ("OSM " + sid) if sid else "OSM"
+        s.surveyed = False
+    elif src.lower() == "guess" or str(s.name or "").lower().startswith("guess:"):
+        # 3.157.0: a guessed crossing handed in on a STRUCTURES layer (e.g. a kit's
+        # culverts_sized.geojson) is still a guess, not a surveyed inventory culvert
+        s.source = "guess"
         s.surveyed = False
     else:
         s.source = "inventory"

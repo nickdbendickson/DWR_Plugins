@@ -555,6 +555,7 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", leve
             log(msg)
     d = e9.Deck(par_path)
     refuse(d)
+    e9.roughness.refuse(d, "Boann quadtree ACC (accq)")
     for n in d.notes:
         say(n)
     for w in ("tracker", "trackfile", "checkpoint", "restart"):

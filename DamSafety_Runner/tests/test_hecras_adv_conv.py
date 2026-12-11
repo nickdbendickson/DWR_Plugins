@@ -1,4 +1,4 @@
-"""3.158.0: opt-in HEC-RAS Advanced Convergence (2D) in the HEC-RAS export.
+"""3.159.0: opt-in HEC-RAS Advanced Convergence (2D) in the HEC-RAS export.
 
 The setting lives in core/hecras_solver (adv_conv, adv_ws_max_tol, adv_ws_rms_tol,
 adv_stall_tol, ras_target: option, then NDBREACH_HECRAS_*, then default); the four plan lines are
@@ -189,9 +189,9 @@ def hecras_adv_conv_plan_default_is_byte_identical_and_on_writes_both_d2_blocks(
         assert [b[2:5] for b in _d2_blocks(_plan_lines(p_c))] == \
             [["UNET D2 WS Max Tol=0.25", "UNET D2 WS RMS Tol=0.004",
               "UNET D2 WS Stall Tol=2.5"]] * 2
-        # the package README names it, with the unverified value
+        # the package README names it, with the verified HEC-RAS on-value
         txt = open(os.path.join(d, "model", "README_HECRAS.md"), encoding="utf-8").read()
-        assert "Advanced Convergence (3.158.0)" in txt and "not yet confirmed" in txt
+        assert "Advanced Convergence (3.159.0)" in txt and "matches a plan HEC-RAS saved" in txt
         # the record keeps the settings
         assert r1["info"]["solver"]["settings"]["adv_conv"] is True
     finally:

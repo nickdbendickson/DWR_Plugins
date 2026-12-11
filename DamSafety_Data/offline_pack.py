@@ -892,7 +892,8 @@ def read_manifest(path):
         if path.lower().endswith(".zip"):
             with zipfile.ZipFile(path) as z:
                 name = next((n for n in z.namelist()
-                             if n.rsplit("/", 1)[-1] == MANIFEST_NAME), None)
+                             if _safe_member(n) and n.rsplit("/", 1)[-1] == MANIFEST_NAME),
+                            None)
                 return json.loads(z.read(name).decode("utf-8")) if name else None
         folder = os.path.dirname(path) if os.path.isfile(path) else path
         p = os.path.join(folder, MANIFEST_NAME)
@@ -970,6 +971,16 @@ def open_pack(path, log=None):
         return reader
 
 
+def _safe_member(name):
+    """False for a zip member path that could point outside the folder.
+
+    Matches DamSafety_Core.damsuite.offline_pack._safe_member: reject '..', absolute paths, and
+    a colon in any segment (Windows drive-relative escape such as packroot/sub/D:evil.gpkg).
+    """
+    n = name.replace("\\", "/")
+    return not (n.startswith("/") or any(":" in seg for seg in n.split("/")) or ".." in n.split("/"))
+
+
 def _v1_rasters(manifest):
     """damsuite 1.18.3: the format-1 pack's raster files (manifest "rasters", e.g. the NLCD
     land cover GeoPackage), as safe paths relative to the sqlite's folder."""
@@ -1004,14 +1015,14 @@ def _inflate(blob):
     return zipsafe.inflate(blob)
 
 
-def _check_pack_size(z, target):
+def _check_pack_size(z, target, skip=None):
     """Refuse a pack zip that unpacks to more than zipsafe.MAX_PACKAGE_BYTES, holds too many entries,
     is compressed harder than any real pack, or would not fit on the disk - a decompression bomb.
     zipsafe.check also rejects any member that would land outside `target` (path traversal). Sizes
     come from the zip directory; nothing is decompressed to check."""
     from .damsuite import zipsafe
     try:
-        zipsafe.check(z, target, zipsafe.MAX_PACKAGE_BYTES)
+        zipsafe.check(z, target, zipsafe.MAX_PACKAGE_BYTES, skip=skip)
     except zipsafe.ZipRefused as e:
         raise PackError(str(e)) from e
 
@@ -1039,10 +1050,9 @@ def _unzip(zip_path, log):
             os.path.basename(zip_path), target))
         tmp = db + ".part"
         with zipfile.ZipFile(zip_path) as z:
-            _check_pack_size(z, target)
-            names = z.namelist()
-            src = next((n for n in names if n.rsplit("/", 1)[-1] == DB_NAME
-                        and ".." not in n.split("/")), None)
+            _check_pack_size(z, target, skip=lambda n: not _safe_member(n))
+            names = [n for n in z.namelist() if _safe_member(n)]
+            src = next((n for n in names if n.rsplit("/", 1)[-1] == DB_NAME), None)
             if src is None:
                 raise PackError("{} holds no {}".format(zip_path, DB_NAME))
             with z.open(src) as fin, open(tmp, "wb") as fout:

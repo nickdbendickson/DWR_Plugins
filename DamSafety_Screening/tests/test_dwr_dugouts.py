@@ -19,7 +19,7 @@ from qgis.core import QgsGeometry, QgsPointXY, QgsProcessingContext, QgsProcessi
 import _gpkg  # noqa: E402
 from nd_dam_screening.core import dugouts as dg, workflow as wf  # noqa: E402
 from nd_dam_screening.algorithms.prepare_dams import PrepareDams, OUT_FIELDS  # noqa: E402
-from nd_dam_screening.damsuite import suite_fill as SFL, suitecheck as SC  # noqa: E402
+from nd_dam_screening.damsuite import suite_fill as SFL  # noqa: E402
 
 Sx, Dd = "string", "double"
 work = tempfile.mkdtemp(prefix="dugouts_")
@@ -160,10 +160,10 @@ try:
     empty = os.path.join(work, "empty_suite"); os.makedirs(empty)
     p = wf.defaults("1", work, {"suite_folder": empty})
     assert not p.get("DUGOUTS") and not p.get("DUGOUT_POLYS"), p
-    # the suite check says what the file is for
-    txt = " ".join(str(r) for r in SC.FILE_ROLES if r and r[0] == "dwr_dugouts")
-    assert "optional" in txt.lower() and "tool 1" in txt.lower() and "16" in txt, txt
-    print("OK (suite folder names, auto-fill, suite check text)")
+    # suite_fill still lists the dugouts / dugout_polygons slots (suitecheck quarantined, audit F28)
+    assert any(r[0] == "dugouts" for r in SFL.RULES), SFL.RULES
+    assert any(r[0] == "dugout_polygons" for r in SFL.RULES), SFL.RULES
+    print("OK (suite folder names, auto-fill, suite_fill dugout slots)")
 
     # ---- 4. damsuite 1.17.7: the offline pack's dwr/DWR_dugouts*.gpkg when the suite folder has none
     from nd_dam_screening.damsuite import gpkgpack as GP

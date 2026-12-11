@@ -95,7 +95,7 @@ BOANN_PACKAGE = CORE + "/boann"
 # plugin-root files copied verbatim into more than one plugin (not shared via damsuite): they must
 # stay byte-identical so the two tools apply the same rule. {filename: (plugins that carry it)}.
 IDENTICAL_ACROSS_PLUGINS = {
-    "crest_rule.py": ("DamSafety_Runner", "DamSafety_Screening"),  # one top-of-dam number for both
+    # crest_rule.py removed (audit F28): unused after midcrest; file no longer shipped
     # Runner 3.10.43 / Screening 0.17.35: gdal.Warp without the source overviews (-ovr NONE)
     "core/warp_opts.py": ("DamSafety_Runner", "DamSafety_Screening", "DamSafety_Finder"),
     # Finder 0.1.0: the pond engine of Screening tool 16, so a pond is classed the same way by
@@ -111,11 +111,13 @@ IDENTICAL_ACROSS_PLUGINS = {
     # audit R-H1: the Suite status dock's Linux LISFLOOD-FP build applies the same patch
     "scripts/build_lisflood_linux.sh": ("DamSafety_Runner", "DamSafety_Setup"),
     "scripts/patch_lisflood.py": ("DamSafety_Runner", "DamSafety_Setup"),
+    # audit F30: keep the ANUGA env script twin identical with the LISFLOOD build scripts
+    "scripts/create_anuga_env.sh": ("DamSafety_Runner", "DamSafety_Setup"),
     # Data 1.5.0: the Hazard's pack engine, vendored so Data's "Build offline pack…" downloads
     # exactly what the Hazard's build_nd_pack.py does. Suite 1.18.6: build_nd_pack.py and
     # dwr_files.py are shims over damsuite/packengine.py / dwrfiles.py (edit DamSafety_Core/damsuite/)
+    # audit F29: constants.py is no longer gated identical — Data owns its plugin branding
     "build_nd_pack.py": ("DamSafety_Hazard", "DamSafety_Data"),
-    "constants.py": ("DamSafety_Hazard", "DamSafety_Data"),
     "osm_parse.py": ("DamSafety_Hazard", "DamSafety_Data"),
     "dwr_files.py": ("DamSafety_Hazard", "DamSafety_Data"),
     "offline_pack.py": ("DamSafety_Hazard", "DamSafety_Data"),

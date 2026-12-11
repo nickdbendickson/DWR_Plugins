@@ -160,6 +160,30 @@ def is_crs_code(value):
     return bool(_EPSG_RE.match(str(value)))
 
 
+def _read_crs_text(path):
+    """Read a .prj / WKT file as text, honouring a UTF-8, UTF-16 or UTF-32 byte-order mark (some
+    Windows tools write .prj in UTF-16, whose bytes read as UTF-8 split every unit word with NULs
+    and so passed every check). A file with no BOM is read as UTF-8; NUL bytes left after decoding
+    (a BOM-less UTF-16 / UTF-32 file) raise, rather than run as a grid with no readable unit."""
+    import codecs
+    with open(path, "rb") as f:
+        raw = f.read()
+    if raw[:4] in (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE):
+        enc = "utf-32"                                   # the codec strips the BOM and picks the byte order
+    elif raw[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
+        enc = "utf-16"
+    elif raw[:3] == codecs.BOM_UTF8:
+        enc = "utf-8-sig"
+    else:
+        enc = "utf-8"
+    text = raw.decode(enc, errors="replace").strip()
+    if "\x00" in text:
+        raise ValueError(
+            "crs file '{}' has NUL bytes: it may be UTF-16 or UTF-32 with no byte-order mark. Save "
+            "it as UTF-8, or as UTF-16 with a byte-order mark.".format(path))
+    return text
+
+
 def parse_crs(value, base_dir="."):
     """Crs from a case's crs value: 'EPSG:26914', '26914', 'ESRI:102003' (Boann 14.1.0), WKT
     text or a path to a WKT file."""
@@ -190,8 +214,7 @@ def parse_crs(value, base_dir="."):
         return Crs(epsg=code, source="crs key")
     path = s if os.path.isabs(s) else os.path.join(base_dir, s)
     if os.path.isfile(path):
-        with open(path, encoding="utf-8-sig", errors="replace") as f:    # no BOM in the WKT
-            wkt = f.read().strip()
+        wkt = _read_crs_text(path)
         return Crs(epsg=_wkt_epsg(wkt), wkt=wkt, source=path)
     if "[" in s:
         return Crs(epsg=_wkt_epsg(s), wkt=s, source="crs key")

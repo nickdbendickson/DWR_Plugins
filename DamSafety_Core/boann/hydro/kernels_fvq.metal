@@ -610,82 +610,100 @@ inline float mf_pump(device const float* tb, uint nt, float e_in, float e_out, f
     return tb[2u * nt - 1u];
 }
 
-inline float mf_culverts(device const float* z, device const float* h, device float* src,
-                         device const uint* s_cell, device const float* ser_q, float dt,
-                         constant Params& p) {
+inline void mf_culvert_rate(device const float* z, device const float* h, device float* src,
+                            device const uint* s_cell, device const float* ser_q, float dt,
+                            constant Params& p, uint k) {
     uint cb = mf_cbase(p);
     uint ct = mf_ctail(p);
     device const float* blk = ser_q + s_cell[cb - 1u];
     device float* cw = src + ct - cb;          // cw[s]: the float of culvert entry s
     float a = p.dx * p.dx;
-    float net = 0.0f;
-    for (uint k = 0u; k < p.n_culv; ++k) {
-        device const float* hd = blk + k * MF_CBLK;
-        uint nh = (uint)(hd[5] + 0.5f), nt = (uint)(hd[6] + 0.5f);
-        uint s_in = (uint)(hd[9] + 0.5f), n_in = (uint)(hd[10] + 0.5f);
-        uint s_out = (uint)(hd[11] + 0.5f), n_out = (uint)(hd[12] + 0.5f);
-        uint s_st = (uint)(hd[13] + 0.5f);
-        uint l_in = (uint)(hd[17] + 0.5f), m_in = (uint)(hd[18] + 0.5f);
-        uint l_out = (uint)(hd[19] + 0.5f), m_out = (uint)(hd[20] + 0.5f);
-        float e_in = mf_patch_eta(z, h, s_cell, l_in, m_in, p.dry);
-        float e_out = mf_patch_eta(z, h, s_cell, l_out, m_out, p.dry);
-        float d_in = mf_patch_depth(h, s_cell, s_in, n_in);
-        float d_out = mf_patch_depth(h, s_cell, s_out, n_out);
-        float de = e_in - e_out;
-        // blockage scenario (10.12.0): sticky once the inlet headwater reaches the trigger
-        if (cw[s_st + 6u] == 0.0f && e_in - hd[0] >= hd[23]) {
-            cw[s_st + 6u] = 1.0f;
-        }
-        bool bl = cw[s_st + 6u] != 0.0f;
-        float q = 0.0f;
-        if (hd[16] < 0.0f) {
-            q = mf_pump(blk + (uint)(hd[7] + 0.5f), nt, e_in, e_out, hd[2], hd[3], cw + s_st);
-        } else if (de > 0.0f) {
-            q = mf_ctab(blk + (uint)(hd[bl ? 21 : 7] + 0.5f), e_in - hd[0], de, hd[2], hd[3], nh,
-                        nt);
-        } else if (de < 0.0f) {
-            q = -mf_ctab(blk + (uint)(hd[bl ? 22 : 8] + 0.5f), e_out - hd[1], -de, hd[2], hd[4],
-                         nh, nt);
-        }
-        float ain = (float)n_in * a, aout = (float)n_out * a;
-        float m = hd[16];
-        float qeq = m > 0.0f ? m * fabs(de) * (ain * aout / (ain + aout)) / dt : 3.0e38f;
+    device const float* hd = blk + k * MF_CBLK;
+    uint nh = (uint)(hd[5] + 0.5f), nt = (uint)(hd[6] + 0.5f);
+    uint s_in = (uint)(hd[9] + 0.5f), n_in = (uint)(hd[10] + 0.5f);
+    uint s_out = (uint)(hd[11] + 0.5f), n_out = (uint)(hd[12] + 0.5f);
+    uint s_st = (uint)(hd[13] + 0.5f);
+    uint l_in = (uint)(hd[17] + 0.5f), m_in = (uint)(hd[18] + 0.5f);
+    uint l_out = (uint)(hd[19] + 0.5f), m_out = (uint)(hd[20] + 0.5f);
+    float e_in = mf_patch_eta(z, h, s_cell, l_in, m_in, p.dry);
+    float e_out = mf_patch_eta(z, h, s_cell, l_out, m_out, p.dry);
+    float d_in = mf_patch_depth(h, s_cell, s_in, n_in);
+    float d_out = mf_patch_depth(h, s_cell, s_out, n_out);
+    float de = e_in - e_out;
+    // blockage scenario (10.12.0): sticky once the inlet headwater reaches the trigger
+    if (cw[s_st + 6u] == 0.0f && e_in - hd[0] >= hd[23]) {
+        cw[s_st + 6u] = 1.0f;
+    }
+    bool bl = cw[s_st + 6u] != 0.0f;
+    float q = 0.0f;
+    if (hd[16] < 0.0f) {       // a pump on the link (13.4.0): state word 6 is its run flag
+        q = mf_pump(blk + (uint)(hd[7] + 0.5f), nt, e_in, e_out, hd[2], hd[3], cw + s_st);
+    } else if (de > 0.0f) {
+        q = mf_ctab(blk + (uint)(hd[bl ? 21 : 7] + 0.5f), e_in - hd[0], de, hd[2], hd[3], nh, nt);
+    } else if (de < 0.0f) {
+        q = -mf_ctab(blk + (uint)(hd[bl ? 22 : 8] + 0.5f), e_out - hd[1], -de, hd[2], hd[4], nh,
+                     nt);
+    }
+    float ain = (float)n_in * a, aout = (float)n_out * a;
+    float m = hd[16];
+    float qeq = m > 0.0f ? m * fabs(de) * (ain * aout / (ain + aout)) / dt : 3.0e38f;
+    if (fabs(q) > qeq) {
+        q = q > 0.0f ? qeq : -qeq;
+    }
+    float tau = hd[14];
+    if (tau > 0.0f) {
+        float qp = cw[s_st];
+        q = qp + (q - qp) * fmin(1.0f, dt / tau);
         if (fabs(q) > qeq) {
             q = q > 0.0f ? qeq : -qeq;
         }
-        float tau = hd[14];
-        if (tau > 0.0f) {
-            float qp = cw[s_st];
-            q = qp + (q - qp) * fmin(1.0f, dt / tau);
-            if (fabs(q) > qeq) {
-                q = q > 0.0f ? qeq : -qeq;
-            }
-        }
-        float dsrc = q > 0.0f ? d_in : d_out;
-        if (fabs(q) * dt > hd[15] * dsrc * a) {
-            q = (q > 0.0f ? 1.0f : -1.0f) * hd[15] * dsrc * a / dt;
-        }
-        cw[s_st] = q;
-        cw[s_st + 1u] = e_in;
-        cw[s_st + 2u] = e_out;
-        cw[s_st + 3u] = fmax(cw[s_st + 3u], fabs(q));
-        cw[s_st + 4u] = fmax(cw[s_st + 4u], e_in);
-        cw[s_st + 5u] = fmax(cw[s_st + 5u], e_out);
-        float aq = fabs(q);
+    }
+    float dsrc = q > 0.0f ? d_in : d_out;
+    if (fabs(q) * dt > hd[15] * dsrc * a) {
+        q = (q > 0.0f ? 1.0f : -1.0f) * hd[15] * dsrc * a / dt;
+    }
+    cw[s_st] = q;
+    cw[s_st + 1u] = e_in;
+    cw[s_st + 2u] = e_out;
+    cw[s_st + 3u] = fmax(cw[s_st + 3u], fabs(q));
+    cw[s_st + 4u] = fmax(cw[s_st + 4u], e_in);
+    cw[s_st + 5u] = fmax(cw[s_st + 5u], e_out);
+    float aq = fabs(q);
+    uint g0 = q > 0.0f ? s_in : s_out, gn = q > 0.0f ? n_in : n_out;
+    uint r0 = q > 0.0f ? s_out : s_in, rn = q > 0.0f ? n_out : n_in;
+    for (uint s = g0; s < g0 + gn; ++s) {
+        uint c = s_cell[s];
+        float r = (aq > 0.0f && dsrc > 0.0f) ? aq * (fmax(h[c], 0.0f) / dsrc) : 0.0f;
+        cw[s] = -r;
+    }
+    float give = aq / (float)rn;
+    for (uint s = r0; s < r0 + rn; ++s) {
+        cw[s] = give;
+    }
+}
+
+inline float mf_culvert_apply(device float* src, device const uint* s_cell,
+                              device const float* ser_q, constant Params& p) {
+    uint cb = mf_cbase(p);
+    uint ct = mf_ctail(p);
+    device const float* blk = ser_q + s_cell[cb - 1u];
+    device float* cw = src + ct - cb;
+    float net = 0.0f;
+    for (uint k = 0u; k < p.n_culv; ++k) {
+        device const float* hd = blk + k * MF_CBLK;
+        uint s_in = (uint)(hd[9] + 0.5f), n_in = (uint)(hd[10] + 0.5f);
+        uint s_out = (uint)(hd[11] + 0.5f), n_out = (uint)(hd[12] + 0.5f);
+        uint s_st = (uint)(hd[13] + 0.5f);
+        float q = cw[s_st];
         uint g0 = q > 0.0f ? s_in : s_out, gn = q > 0.0f ? n_in : n_out;
         uint r0 = q > 0.0f ? s_out : s_in, rn = q > 0.0f ? n_out : n_in;
         for (uint s = g0; s < g0 + gn; ++s) {
-            uint c = s_cell[s];
-            float r = (aq > 0.0f && dsrc > 0.0f) ? aq * (fmax(h[c], 0.0f) / dsrc) : 0.0f;
-            cw[s] = -r;
-            src[c] -= r;
-            net -= r;
+            src[s_cell[s]] += cw[s];
+            net += cw[s];
         }
-        float give = aq / (float)rn;
         for (uint s = r0; s < r0 + rn; ++s) {
-            cw[s] = give;
-            src[s_cell[s]] += give;
-            net += give;
+            src[s_cell[s]] += cw[s];
+            net += cw[s];
         }
     }
     return net;
@@ -873,7 +891,13 @@ kernel void k_begin_fvq(MF_ARGS_FVQ) {
     sf[S_QIN] = qin;
     sf[S_VIN] += qin * dt;
     if (p.n_culv != 0u) {
-        sf[S_VIN] += mf_culverts(z, h, src, s_cell, ser_q, dt, p) * dt;
+        // rate each culvert then book them in deck order, bit for bit the old mf_culverts loop
+        // (the uniform FV1 runs these as the parallel k_culv_rate / k_culv_apply; the quadtree
+        // keeps them here in the one-thread k_begin_fvq)
+        for (uint k = 0u; k < p.n_culv; ++k) {
+            mf_culvert_rate(z, h, src, s_cell, ser_q, dt, p, k);
+        }
+        sf[S_VIN] += mf_culvert_apply(src, s_cell, ser_q, p) * dt;
     }
     float rr = 0.0f;
     if (p.rain != 0u) {
