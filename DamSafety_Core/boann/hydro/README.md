@@ -693,7 +693,7 @@ deck's `.culvert` file and the engine stay in metres.
 The Runner calls the same code (its crest burn, culvert guesses, LiDAR inverts and culvert
 file writer), so a standalone case and a Runner run burn and guess the same way.
 
-## Bridges (`bridgefile`; ACC 10.8.0, NIT and FV1 10.11.0, DG2 14.4.0)
+## Bridges (`bridgefile`; ACC 10.8.0, NIT and FV1 10.11.0, DG2 14.4.0, FV2 14.10.0)
 
 A bridge stays a terrain opening (bare-earth LiDAR already leaves the deck out). The faces that
 cross the bridge's upstream deck edge, between the abutments, take extra rules (`bridge.py`,
@@ -762,7 +762,16 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   at 2 and 4 m cells; pressure flow and overtopping within 0.5 cm of the rules; the independent
   1D model's free-outlet pressure flow within 0.4 cm (its submerged-outlet case 16 cm low: the
   downstream cell sits in the jet, as on FV1); a still pool over the deck stays still.
-- **Not yet.** FV2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
+- **FV2 (14.10.0).** FV1's rules, copied byte for byte into kernels_fv2.metal (a test guards the
+  copy). `k_faces_fv2` caps an interior bridge face's HLLC flux on the two cells' average levels
+  with the MUSCL face depths and velocities, at each SSP-RK2 stage. FV2 keeps one momentum flux
+  per face, so the - side's kept push rides that flux and the + side's surplus is a per-face word
+  after the cells in `hs` (`mf_fsplit`; allocated only on a bridge or breakline deck), which
+  `k_cont_fv2` adds on the cell's west / north face. The pier drag is FV1's exact implicit loss on
+  each stage's state. B1: low-flow pier loss within 3 mm at 2 and 4 m cells; pressure flow and
+  overtopping within 3 cm of the rules; a still pool over the deck stays still; decks without a
+  bridge file are byte-identical.
+- **Not yet.** Sub-grid FV (it stops with a message on a bridge deck), blockage.
 
 ## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 12.1.0, mesh builder 12.2.0)
 

@@ -96,12 +96,10 @@ class Engine:
         if self.culverts:
             cpack = cv.kernel_pack(self.culverts, d.grid, d.culvert_settings,
                                    len(d.src_cells) + n_wl + 1, zshift=self.zref)
-        # bridges (FV1, DG2): their block after the culverts' in ser_q, levels on the zref datum
+        # bridges (FV1, FV2, DG2): their block after the culverts' in ser_q, levels on the zref datum
         self.bridges = list(getattr(d, "bridges", []) or [])
         bblock, bbits = np.zeros(0), []
         if self.bridges:
-            if self.scheme == "fv2":
-                mfe.refuse_bridges(d, "FV2")
             bblock, bbits = brg.kernel_pack(self.bridges, d.bridge_settings, zshift=self.zref)
         # breaklines (FV1, DG2): their crest block after the bridges' in ser_q, on the zref datum
         self.crest = dict(getattr(d, "crest", {}) or {})
@@ -127,6 +125,8 @@ class Engine:
         self.loss = (self.scheme in ("fv", "dg2") and d.rain is not None
                      and getattr(d, "losses", None) is not None)
         kw = {"loss": True} if self.loss else {}
+        if is_fv2 and bblock.size:
+            kw["split"] = True                    # FV2: the capped faces' + side surplus (hs)
         # depth-varying n (roughness.py, Boann 14.6.0): five curve grids after n2's (k_ndep_*)
         self.dn = getattr(d, "depth_n", None)
         if self.dn is not None:
@@ -379,9 +379,8 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", orde
     deck = Deck(par_path)
     deck.boann_par_path = os.path.abspath(par_path)     # for tracker.py's case keys
     if int(order) >= 2:
-        if int(order) == 2:                # DG2 runs rain, culverts, bridges, breaklines and structures; FV2 gets culverts (14.10.0)
+        if int(order) == 2:                # DG2 runs rain, culverts, bridges, breaklines and structures; FV2 gets culverts+bridges (14.10.0)
             mfe.refuse_rain(deck, "FV2")
-            mfe.refuse_bridges(deck, "FV2")
             mfe.refuse_breaklines(deck, "FV2")
             mfe.refuse_structures(deck, "FV2")
     if int(order) < 3:

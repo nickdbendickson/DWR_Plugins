@@ -149,20 +149,24 @@ def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_
             ("tseed", u, tile_count(ny, nx)), ("ton", u, tile_count(ny, nx))]
 
 
-def fv2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_cblock=0):
+def fv2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_cblock=0,
+                      split=False):
     """[(name, dtype, count)] in the order of kernels_fv2.metal's buffer indices 0..29: the FV1
     layout without its tile buffers (0..23), the previous-step state h0/hu0/hv0 and the
     stage-start depth hs, then tseed/ton. Params is bound at 30 (30 buffers + Params = 31 slots,
     the Metal cap). The minmod slopes are not stored; they are recomputed inline. Culverts and
     pumps (Boann 14.10.0) as FV1's: n_culv_src entries (plus one header word) after the sources
     and water-level faces in s_cell, one float each at the end of src, the culvert block (n_cblock
-    floats) after the series values in ser_q; without them the layout is the one before."""
+    floats) after the series values in ser_q; without them the layout is the one before. split
+    (bridges, Boann 14.10.0): hs carries one more float per x face then per y face past the cells,
+    the + side's normal momentum surplus at a capped face (kernels_fv2.metal mf_fsplit)."""
     cells = ny * nx
     f, u = np.float32, np.uint32
     base = [b for b in fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl,
                                         n_culv_src=n_culv_src, n_cblock=n_cblock)
             if b[0] not in ("tseed", "ton", "fxs", "fys")]
-    return base + [("h0", f, cells), ("hu0", f, cells), ("hv0", f, cells), ("hs", f, cells),
+    nhs = cells + (ny * (nx + 1) + (ny + 1) * nx if split else 0)
+    return base + [("h0", f, cells), ("hu0", f, cells), ("hv0", f, cells), ("hs", f, nhs),
                    ("tseed", u, tile_count(ny, nx)), ("ton", u, tile_count(ny, nx))]
 
 
