@@ -159,7 +159,7 @@ class Deck:
                 raise EngineError(str(e))
             except OSError as e:
                 raise EngineError("cannot read the breakline file: {}".format(e))
-        # culverts (culvert.py): FV1 runs them; the other FV-family engines refuse them
+        # culverts (culvert.py): FV1, FV2 and DG2 run them; sub-grid FV refuses them
         self.culverts, self.culvert_settings = [], None
         if has("culvertfile"):
             try:
@@ -284,11 +284,11 @@ def refuse_rain(deck, engine):
 
 
 def refuse_culverts(deck, engine):
-    """Only ACC, NIT, FV1 and DG2 run culvert links: stop rather than run the fill as a wall."""
+    """Only ACC, NIT, FV1, FV2 and DG2 run culvert links: stop rather than run the fill as a wall."""
     if getattr(deck, "culverts", None):
         raise EngineError(
             "the .par file has a culvertfile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT, FV1 or DG2 engine for culverts.".format(engine))
+            "ACC, NIT, FV1, FV2 or DG2 engine for culverts.".format(engine))
 
 
 def refuse_breaklines(deck, engine):
