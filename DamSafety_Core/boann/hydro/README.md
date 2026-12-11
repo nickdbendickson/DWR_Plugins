@@ -1145,6 +1145,40 @@ structurefile works.geojson
   without a structure file run bit for bit as before.
 - **Tests:** tests/test_boann_structure.py. TOML: `[sources] structures`.
 
+## Structures, culverts, bridges and breaklines on sub-grid FV (`--solver subfv`, Boann 14.11.0)
+
+The same `structurefile`, `culvertfile`, `bridgefile` and `breaklinefile` as FV1, placed on the
+COARSE grid as NIT places them: faces and culvert / pump patches are coarse faces and cells (on
+the coarse bed, each cell's lowest sub-cell); crests, road crests, bridge openings and culvert fill
+heights are read on the deck's own (fine) DEM. A culvert or pump whose two ends share a coarse cell
+is left out with a note in the run's stats.
+
+- **Weirs, roads, gates.** The face's HLLC flux is replaced by FV1's law (`mf_structure`, a
+  byte-for-byte copy) on the two coarse cells' levels, summed over the face's r sub-edges, each on
+  its own sub-sill: the crest (or a gate's sill) is the higher of the structure's and the
+  sub-edge's. Each side keeps its own normal momentum flux (its hydrostatic push on the face), so a
+  pool against a weir stays still. The cells read one further out give the upstream energy level,
+  as on FV1.
+- **Bridges.** FV1's cap and pier drag (`mf_bridge`, `mf_bridge_drag`) on the coarse face, summed
+  over its sub-edges; the drag acts on the coarse cells beside the face, its share of the section
+  below the low chord taken from the face's sub-edge profile.
+- **Culverts and pumps.** FV1's parallel planning (`k_culv_rate`, `k_culv_apply`, 14.7.0) on the
+  coarse cells' volumes: levels from the patch cells' water surface, the draw from each giving
+  cell in proportion to its volume, the receiving cells in equal shares; the positivity limit
+  counts the draw. Mass exact to float32 rounding.
+- **Breaklines.** A crest face has each of its sub-edge sills raised to the crest (the higher of
+  the two): FV1's hydrostatic reconstruction on the crest, sub-edge by sub-edge, so a lake at rest
+  stays at rest and water below the crest meets a wall; FV1's broad-crest cap is summed over the
+  raised sub-edges. A weir / road / gate on the same face wins, as on FV1.
+- **Checks** (`tests/test_boann_subfv_structures.py`): at r 1 each runs as FV1 does on the same
+  deck (weir pool within 2 mm, bridge levels within 1 mm, breakline within the `.wd`'s last
+  digit); at r 2 and 4 a weir and a gate pass their law within 3 % and B1's bridge afflux is FV1's
+  within 10 %; a pump and a culvert keep the volume of a closed box to float32 rounding; still
+  water over a weir, a bridge and a breakline stays still. A deck without these files keeps its
+  kernel plan and buffers and runs bit for bit as before.
+- **Still refused on sub-grid FV:** rainfall, an in-terrain breach (the sub-grid tables are built
+  from the starting bed) and water-level boundaries (HFIX / HVAR).
+
 ## NIT, the sub-grid local-inertial scheme (`--solver nit`, Boann 8.6.0)
 
 The local-inertial scheme run on **coarse cells that keep the DEM's detail**, after Nithila Devi

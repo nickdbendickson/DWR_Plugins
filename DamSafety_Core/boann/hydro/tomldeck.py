@@ -32,11 +32,11 @@ writes that .par so it can be read or kept.
     breach = "breach.txt"        # breachfile
     reservoir = "dam.reservoir.json"  # reservoirfile: level-pool reservoir + breach (reservoir.py)
     gauges = "run.gauge"         # gaugefile
-    culverts = "run.culvert"     # culvertfile (ACC, NIT, FV1; culvert_* tuning words go in [solver])
-    bridges = "run.bridge"       # bridgefile (ACC, NIT, FV1; bridge_rules goes in [solver])
-    breaklines = "fills.geojson" # breaklinefile: crest elevations on cell edges (ACC, FV1)
+    culverts = "run.culvert"     # culvertfile (ACC, NIT, FV1, DG2, subfv; culvert_* in [solver])
+    bridges = "run.bridge"       # bridgefile (ACC, NIT, FV1, DG2, subfv; bridge_rules in [solver])
+    breaklines = "fills.geojson" # breaklinefile: crests on cell edges (ACC, FV1, DG2, subfv)
     breakline_dem = "lidar1m.asc"  # breaklinedem: where crests come from when the lines carry no z
-    structures = "works.geojson" # structurefile: weirs, roads, gates, pumps (ACC, NIT, FV1, DG2)
+    structures = "works.geojson" # structurefile: weirs, roads, gates, pumps (ACC, NIT, FV1, FV2, DG2, subfv)
     ice = "ice.geojson"          # icefile: static ice cover polygons (14.6.0; ice_thickness,
                                  # ice_n, ice_sg go in [solver])
     physicalinflow = true
