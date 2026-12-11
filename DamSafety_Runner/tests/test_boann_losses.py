@@ -26,7 +26,8 @@ P = 0.036
 def _engines():
     from nd_breach_runner.core.metalflood import engine_fv, engine_nit
     return (("acc", mfe.run_par, ()), ("fv1", engine_fv.run_par, ()),
-            ("nit", engine_nit.run_par, ("subgrid 2",)))
+            ("nit", engine_nit.run_par, ("subgrid 2",)),
+            ("dg2", lambda p, **k: engine_fv.run_par(p, order=3, **k), ()))   # Boann 14.8.0
 
 
 def _write_grid(path, a, dx=10.0):

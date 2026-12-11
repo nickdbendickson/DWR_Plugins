@@ -94,7 +94,7 @@ class Params(ctypes.Structure):
                          ("n_zface", ctypes.c_uint32), ("zbase", ctypes.c_uint32),
                          ("visc3d", ctypes.c_float), ("visc2d", ctypes.c_float),
                          ("ndep", ctypes.c_uint32)]
-    # "rain" is the rainfall switch (FV1; FV2 / DG2 declare that word
+    # "rain" is the rainfall switch (FV1, and DG2 from Boann 14.8.0; FV2 declares that word
     # as an unused float pad4, left 0 = 0.0f). "n_wl" (Boann 6.8.0) counts the water-level (HFIX /
     # HVAR) boundary faces, listed in s_cell / s_series after the n_src point sources; 0 in every
     # deck without one. "n_bface" / "bbase" (Boann 10.11.0; were the old ACC engine's src_cfl /
@@ -161,7 +161,7 @@ def fv2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
 
 
 def dg2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_cblock=0,
-                      ndep=False):
+                      loss=False, ndep=False):
     """[(name, dtype, count)] in the order of kernels_dg2.metal's buffer indices 0..29. The three
     conserved variables (Uh, Uhu, Uhv) and their previous-step RK2 copy (Uh0, Uhu0, Uhv0) are stored
     packed, three modal coefficients per cell (3*cells floats): [3 i + 0] element average, [3 i + 1]
@@ -171,8 +171,10 @@ def dg2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n
     30 buffers plus Params at 30 fill Metal's 31-slot cap. Culverts (Boann 14.1.0) as FV1's:
     n_culv_src entries (plus one header word) after the sources and water-level faces in s_cell,
     one float each at the end of src, the culvert block (n_cblock floats) after the series values
-    in ser_q; without them the layout is the one before. ndep (Boann 14.6.0): n2 carries five
-    more grids, the depth-varying n curves (roughness.kernel_grids)."""
+    in ser_q; without them the layout is the one before. loss (Boann 14.8.0, rainfall losses,
+    Params.rain = 2): n2 carries a second grid, each cell's share of the rain, as FV1's. ndep
+    (Boann 14.6.0): five more grids after those, the depth-varying n curves
+    (roughness.kernel_grids)."""
     cells = ny * nx
     nsrcb, n_src = _wl_counts(ny, nx, n_src, n_wl)
     if n_culv_src:
@@ -180,7 +182,8 @@ def dg2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n
         n_src += 1 + n_culv_src
     xf, yf = ny * (nx + 1), (ny + 1) * nx
     f, u = np.float32, np.uint32
-    return [("z", f, cells), ("n2", f, cells * (6 if ndep else 1)), ("Uh", f, 3 * cells),
+    n2_grids = (2 if loss else 1) + (5 if ndep else 0)
+    return [("z", f, cells), ("n2", f, cells * n2_grids), ("Uh", f, 3 * cells),
             ("Uhu", f, 3 * cells),
             ("Uhv", f, 3 * cells), ("src", f, nsrcb), ("hmax", f, cells), ("tmax", f, cells),
             ("arr", f, cells), ("vmax", f, 2 * cells), ("ok", np.uint8, cells),  # vmax: [0:cells) peak speed; [cells:) peak depth x speed
