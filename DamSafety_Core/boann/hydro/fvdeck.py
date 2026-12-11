@@ -284,11 +284,12 @@ def refuse_rain(deck, engine):
 
 
 def refuse_culverts(deck, engine):
-    """Only ACC, NIT, FV1, FV2 and DG2 run culvert links: stop rather than run the fill as a wall."""
+    """Only ACC, NIT, FV1, FV2, DG2 and sub-grid FV run culvert links: stop rather than run the
+    fill as a wall."""
     if getattr(deck, "culverts", None):
         raise EngineError(
             "the .par file has a culvertfile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT, FV1, FV2 or DG2 engine for culverts.".format(engine))
+            "ACC, NIT, FV1, FV2, DG2 or sub-grid FV engine for culverts.".format(engine))
 
 
 def refuse_breaklines(deck, engine):

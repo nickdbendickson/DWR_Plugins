@@ -430,8 +430,9 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
 - **Outputs.** `<resroot>.culvert`: per mass row, each culvert's Q (m3/s, + downstream) and the
   two levels; the run log and stats carry each culvert's peak Q and levels.
 - **Not yet.** GPU runs (Metal/OpenCL compile the same source but are not yet run against the
-  CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), sub-grid FV (it
-  stops with a message on a culvert deck), momentum at the outlet.
+  CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), momentum at the outlet.
+  Sub-grid FV runs culverts since 14.11.0 (see "Structures, culverts, bridges and breaklines on
+  sub-grid FV"); FV2 since 14.10.0.
 - **Blockage scenario (Boann 10.12.0; ACC, NIT, FV1, DG2 14.4.0, FV2 14.10.0; off by default).** After De Vos et al.
   (2026): a blockage ratio (blocked share of the area) per culvert (`br=` on its line) or for all
   (`culvert_blockage BR` in the .par), switched on the first time the inlet headwater reaches a
