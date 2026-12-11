@@ -1,0 +1,10 @@
+{
+ "about": "Boann's Edenville -> Sanford 2020 baseline for boann_gate.py: the cascade (cascade_case.py) with Boann FV1 and DG2 on 90 m cells and a 24 h clock, on the CPU build of the GPU kernels (bit-identical to one core; GPU == CPU is metal-engine.yml's gate). The Midland stage is model minus the USGS gauge's 614.61 ft NAVD88. Recorded 2026-12-11 from DWR_Plugins main ca200b1c (Boann 14.7.0) on a 4-core cloud VM shared with other jobs (OpenMP, 2 threads a run; the wall minutes are that machine's). The terrain was built with --buffer 7000 (at the default 3500 m the Edenville model's north edge is all NoData, which Boann refuses). Both engines overtop and breach Sanford; the Midland stage is a lower bound (no concurrent storm runoff, a 24 h clock shorter than Sanford's breach hydrograph, and flood leaving through the E edge). The Runner flags every run as a checkerboard (FV1 Edenville 1.47%, Sanford 0.60%; DG2 Edenville 1.07%, Sanford 0.40%) and asks for a smaller CFL; the numbers are from the first run. FV1 and DG2 at 30 m over 48 h (leg: full) have no baseline yet: they are the by-hand leg.",
+ "band_ft": 0.5,
+ "peak_band": 0.05,
+ "flow_band": 0.15,
+ "runs": {
+  "boann_fv1_90": {"engine": "gpu-fv", "cell_m": 90, "hours": 24, "midland_diff_ft": -2.69, "sanford_fails": true, "edenville_peak_cfs": 221122, "midland_peak_cfs": 10517, "elapsed_min_cloud": 100.3},
+  "boann_dg2_90": {"engine": "gpu-dg2", "cell_m": 90, "hours": 24, "midland_diff_ft": -3.26, "sanford_fails": true, "edenville_peak_cfs": 221122, "midland_peak_cfs": 11363, "elapsed_min_cloud": 221.9}
+ }
+}
