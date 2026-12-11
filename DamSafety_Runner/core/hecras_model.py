@@ -478,6 +478,9 @@ class Model:
         # [{'name', 'line', 'slope'}] (hecras_solver, outflow)
         self.outflow_lines = []
         self.d1d2_maxiter = 0        # 3.10.85: 'UNET D1D2 MaxIter' (hecras_solver)
+        # 3.159.0: None = Advanced Convergence off; else {'ws_max_tol', 'ws_rms_tol',
+        # 'stall_tol'} (hecras_solver adv_*; adv_conv_lines())
+        self.adv_conv = None
         # 3.10.85 (hecras_solver): 'UNET D2 Cores' (0 = all), the 2D initial-condition
         # ramp-up ('UNET D2 TotalICTime' hours, 0 = off; 'RampUpFraction') and the breach
         # progression curve ('linear' | 'sine')
@@ -861,12 +864,34 @@ def _g(v):
     return "{:g}".format(float(v))
 
 
+# 3.159.0: HEC-RAS 6.6+ Advanced Convergence (2D), plan keys read from the string table of
+# HEC-RAS 6.6's Ras.exe (in this order, between 'UNET D2 Max Iterations=' and 'UNET D2
+# Equation='): 'UNET D2 Advanced Convergence=', 'UNET D2 WS Max Tol=', 'UNET D2 WS RMS Tol=',
+# 'UNET D2 WS Stall Tol='. VERIFIED 2026-12-09 against a plan HEC-RAS saved with the box ticked
+# (Nick's PC, absaraka_hecras_1m/ND00199.p01, Program Version=6.10): HEC writes
+# 'UNET D2 Advanced Convergence=-1', 'UNET D2 WS Max Tol=0.15', 'UNET D2 WS RMS Tol=0.002',
+# 'UNET D2 WS Stall Tol=1' (no padding), right after Max Iterations, in both D2 blocks.
+ADV_CONV_ON = "-1"
+
+
+def adv_conv_lines(m):
+    """The four Advanced Convergence plan lines of one D2 block; [] when m.adv_conv is unset
+    (off: the plan is byte-identical to 3.158.0 and earlier)."""
+    a = getattr(m, "adv_conv", None)
+    if not a:
+        return []
+    return ["UNET D2 Advanced Convergence=" + ADV_CONV_ON,
+            "UNET D2 WS Max Tol={}".format(_g(a["ws_max_tol"])),
+            "UNET D2 WS RMS Tol={}".format(_g(a["ws_rms_tol"])),
+            "UNET D2 WS Stall Tol={}".format(_g(a["stall_tol"]))]
+
+
 def _d2_block(m, eq):
     tol = getattr(m, "tolerances", None) or TOLERANCES["default"]
     return ["UNET D2 Name=" + name16(AREA_NAME), "UNET D2 Theta= 1 ", "UNET D2 Theta Warmup= 1 ",
             "UNET D2 Z Tol= {} ".format(_g(tol["d2_ztol"])),
             "UNET D2 Volume Tol= {} ".format(_g(tol["d2_voltol"])),
-            "UNET D2 Max Iterations= {} ".format(int(tol["d2_maxiter"])),
+            "UNET D2 Max Iterations= {} ".format(int(tol["d2_maxiter"]))] + adv_conv_lines(m) + [
             "UNET D2 Equation= {} ".format(eq),
             "UNET D2 TotalICTime=" + (_g(m.ic_time_hr) if getattr(m, "ic_time_hr", 0) else ""),
             "UNET D2 RampUpFraction=" + _g(getattr(m, "ic_ramp_frac", 0.1)),
@@ -5353,6 +5378,9 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     m.courant = ts
     m.outflow_lines = outflow_lines              # 3.10.85
     m.d1d2_maxiter = int(sv["d1d2_maxiter"])
+    m.adv_conv = ({"ws_max_tol": float(sv["adv_ws_max_tol"]),
+                   "ws_rms_tol": float(sv["adv_ws_rms_tol"]),
+                   "stall_tol": float(sv["adv_stall_tol"])} if sv["adv_conv"] else None)
     m.d2_cores, cores_how = hsol.cores(int(len(pts)), sv)       # 3.10.85
     m.ic_time_hr = float(sv["ic_time_hr"])
     # 3.116.0: the dam connection passes water at the starting pool when its weir (a
@@ -5990,6 +6018,19 @@ def write_layout(path, m, srs, bc_slope_how="", P=None, skipped=()):
     return path
 
 
+def adv_conv_row(info):
+    """3.159.0: the README row of Advanced Convergence, only when it is on (a default package
+    keeps its README byte for byte)."""
+    sv = (info.get("solver") or {}).get("settings") or {}
+    if not sv.get("adv_conv"):
+        return None
+    return ("| Advanced Convergence (3.159.0) | on (HEC-RAS 6.6+) | WS max tolerance {:g}, RMS "
+            "{:g}, stalling {:g} %; plan key value {} (matches a plan HEC-RAS saved with the "
+            "box ticked). Stops a stalled 2D iteration early; compare a run with it off before "
+            "using it for a breach study |".format(
+                sv["adv_ws_max_tol"], sv["adv_ws_rms_tol"], sv["adv_stall_tol"], ADV_CONV_ON))
+
+
 def solver_row(info):
     """3.10.85: the README row of the solver settings (hecras_solver)."""
     sv = (info.get("solver") or {}).get("settings") or {}
@@ -6208,6 +6249,7 @@ def write_readme(path, m, info, notes, dam, params):
             "; " + (info.get("solver") or {}).get("time_step_how")
             if (info.get("solver") or {}).get("time_step_how") else "")),
         solver_row(info),
+    ] + ([adv_conv_row(info)] if adv_conv_row(info) else []) + [
         outflow_row(info, L),
         "| Solver tolerances | {} | UNET ZTol {ztol:g}, ZSATol {zsatol:g}; 2D Z {d2_ztol:g}, "
         "volume {d2_voltol:g}, {d2_maxiter} iterations |".format(
