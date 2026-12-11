@@ -293,11 +293,12 @@ def refuse_culverts(deck, engine):
 
 
 def refuse_breaklines(deck, engine):
-    """ACC, FV1, FV2 and DG2 run breaklines: stop rather than run the deck without its crests."""
+    """ACC, FV1, FV2, DG2 and sub-grid FV run breaklines: stop rather than run the deck without
+    its crests."""
     if getattr(deck, "crest", None):
         raise EngineError(
             "the .par file has a breaklinefile, which Boann's {} engine does not run yet. Use the "
-            "ACC, FV1, FV2 or DG2 engine for breaklines.".format(engine))
+            "ACC, FV1, FV2, DG2 or sub-grid FV engine for breaklines.".format(engine))
 
 
 def refuse_structures(deck, engine):

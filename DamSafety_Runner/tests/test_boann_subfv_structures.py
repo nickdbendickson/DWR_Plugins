@@ -301,6 +301,90 @@ def boann_subfv_bridge_pool_at_rest_stays_still():
             shutil.rmtree(d, ignore_errors=True)
 
 
+@test
+def boann_subfv_breakline_holds_rests_and_levels():
+    """A breakline across a closed box, r = 1, 2 and 4: water below a 1.5 m crest stays on its
+    side; a lake 1 m deep over a 0.5 m crest does not move; with the crest at 0.5 m the water
+    levels across with the volume kept, as FV1 does at r = 1 (within 2 mm: the .wd's last digit)."""
+    ny, nx, dx = 8, 40, 5.0
+    xc = (np.arange(nx) + 0.5) * dx
+    half = np.tile(np.where(xc < 100.0, 1.0, 0.0), (ny, 1))
+    line = [(100.0, -5.0), (100.0, ny * dx + 5.0)]
+    d = tempfile.mkdtemp(prefix="sfl_")
+    try:
+        _fv1(tbl._box(d, half, dx=dx, line=line, crest=0.5))
+        ref = _last(d)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    for r in (1, 2, 4):
+        for h, crest, want in ((half, 1.5, "held"), (np.ones((ny, nx)), 0.5, "rest"),
+                               (half, 0.5, "over")):
+            d = tempfile.mkdtemp(prefix="sfl_")
+            try:
+                par = tbl._box(d, h, dx=dx, line=line, crest=crest,
+                               extra=("subgrid {}".format(r),))
+                s = _sfv(par)
+                hh = _last(d)
+                tag = (r, crest, want)
+                assert s["breaklines"]["faces"] == ny // r, (tag, s["breaklines"])
+                if want == "held":
+                    assert float(hh[:, xc > 100.0].max()) == 0.0, tag
+                    assert abs(float(hh[:, xc < 100.0].mean()) - 1.0) < 1e-3, tag
+                elif want == "rest":
+                    assert float(np.abs(hh - 1.0).max()) < 1e-5, tag
+                else:
+                    e = float(hh[:, xc > 100.0].mean())
+                    w = float(hh[:, xc < 100.0].mean())
+                    assert 0.45 < e < 0.5 < w < 0.55, (tag, w, e)
+                    assert abs(e + w - 1.0) < 2e-3, (tag, w, e)
+                    if r == 1:
+                        assert np.abs(hh - ref).max() < 2e-3, np.abs(hh - ref).max()
+            finally:
+                shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_subfv_inputs_that_place_nothing_change_nothing():
+    """A deck without the four files keeps the sub-grid FV kernel plan and buffers it had before
+    them; and the same deck with an empty culvert file, an empty bridge file, an empty structure
+    file and a breakline below ground runs bit for bit as it."""
+    p = sb.SubFVParams()
+    names = [k for k, _ in sb._subfv_plan(p)]
+    assert names == ["k_begin_subfv", "k_eta_subfv", "k_faces_subfv", "k_limit_subfv",
+                     "k_cont_subfv", "k_end_subfv"], names
+    lay0 = sb.subfv_buffer_layout(5, 7, 2, 1, 4, 2)
+    lay1 = sb.subfv_buffer_layout(5, 7, 2, 1, 4, 2, n_culv_src=0, n_cblock=0, side=False)
+    assert lay0 == lay1
+    ny, nx, dx = 6, 30, 5.0
+    xc = (np.arange(nx) + 0.5) * dx
+    h = np.tile(np.where(xc < 60.0, 1.0, 0.0), (ny, 1))
+    z = np.tile(0.002 * xc, (ny, 1))
+    outs = []
+    for with_files in (False, True):
+        d = tempfile.mkdtemp(prefix="sfn_")
+        try:
+            par = tbl._box(d, h, z=z, dx=dx, sim=300.0,
+                           line=[(75.0, -5.0), (75.0, 40.0)] if with_files else None,
+                           crest=-1.0, extra=("subgrid 2",))
+            if with_files:
+                open(os.path.join(d, "empty.culvert"), "w").close()
+                with open(os.path.join(d, "run.bridge"), "w") as f:
+                    f.write("# no bridges\n")
+                with open(os.path.join(d, "st.geojson"), "w") as f:
+                    json.dump({"type": "FeatureCollection", "features": []}, f)
+                with open(par, "a") as f:
+                    f.write("culvertfile empty.culvert\nbridgefile run.bridge\n"
+                            "structurefile st.geojson\n")
+            _sfv(par)
+            outs.append([open(f, "rb").read() for f in sorted(
+                glob.glob(os.path.join(d, "res", "run*.max*")) +
+                glob.glob(os.path.join(d, "res", "run-*.wd")) +
+                glob.glob(os.path.join(d, "res", "run.mass")))])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    assert outs[0] and outs[0] == outs[1]
+
+
 if __name__ == "__main__":
     from nd_breach_runner.tests.registry import TESTS
     for fn in TESTS:

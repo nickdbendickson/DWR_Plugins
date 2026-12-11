@@ -25,9 +25,11 @@ lowest point, and a gap in the fill (a bridge opening, a low spot) narrower than
 wider than the point spacing stays open. A face where two lines meet takes the higher crest. A
 face whose crest is not above both its cells' ground changes nothing and is dropped.
 
-Engines: ACC (`a9_face`, the face's flow depth is measured from the crest) and FV1 (hydrostatic
-reconstruction on the crest, Audusse et al. 2004). FV2, DG2, sub-grid FV and NIT stop with a
-message on a deck with a breakline file. A deck without one runs bit for bit as before.
+Engines: ACC (`a9_face`, the face's flow depth is measured from the crest), FV1 and DG2
+(hydrostatic reconstruction on the crest, Audusse et al. 2004) and sub-grid FV (Boann 14.11.0: the
+lines placed on the coarse grid, each sub-edge sill of a crest face raised to the crest). FV2 and
+NIT stop with a message on a deck with a breakline file. A deck without one runs bit for bit as
+before.
 
 Deck words: `breaklinefile <path>` (GeoJSON LineString / MultiLineString features, or text lines
 `name x1 y1 x2 y2 ...`), `breaklinedem <path>` (optional crest source), `breakline_width <m>`,
@@ -98,8 +100,8 @@ declared metres can show. And it warns when a line's crest lies more than 15 m b
 under it in the median, whatever the crest's source (its own heights or the breaklinedem) and
 whether or not the line gives faces; the warning names the source, and vertex z that are all 0
 (placeholders, which come before crest_z). Every engine that runs the deck puts the warnings in the
-run's stats (breaklines.warnings): ACC and FV1, uniform and on the quadtree, and FV2, DG2 and
-sub-grid FV when the lines give no crest face (they stop on one). outputs.post_run puts them in
+run's stats (breaklines.warnings): ACC, FV1, DG2 and sub-grid FV, ACC and FV1 on the quadtree,
+and FV2 when the lines give no crest face (it stops on one). outputs.post_run puts them in
 run.json's warnings, and `boann mesh` prints them.
 
 Not caught: a line in decimetres on ground below about 11 m (less under a high fill): a crest in

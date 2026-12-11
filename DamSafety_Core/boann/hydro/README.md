@@ -972,7 +972,9 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   terms (-g/2 h*^2 at that face), so a lake below the crest meets a wall and one above it stays at
   rest. Steady 1 m2/s over a 1 m crest: upstream energy level 1.669 m (FV1 1.667 m). Gate G5: the
   pool within 2.9 cm of the 1 m grid's, arrival 14 % early.
-- **Other engines.** Sub-grid FV and NIT stop with a message on a breakline deck.
+- **Sub-grid FV (14.11.0)**: the crest raises its coarse face's sub-edge sills (see "Structures,
+  culverts, bridges and breaklines on sub-grid FV").
+- **Other engines.** NIT stops with a message on a breakline deck.
 - **Units** (Boann 14.1.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
   breaklines. Crest heights (vertex z, `crest_z`, the `breaklinedem`) are metres on the DEM's
   datum, and the coordinates are in the DEM's CRS.
@@ -1046,7 +1048,7 @@ breakline_heights metres        # optional: keep heights that are metres but rea
       warning names the source, and vertex z that are all 0 (placeholders from a 3-D export,
       which come before `crest_z`).
   - The warnings are in the run's stats (`breaklines.warnings`) on every engine that runs the
-    deck: ACC and FV1, uniform and on the quadtree, FV2 and DG2, and sub-grid FV when the lines
+    deck: ACC and FV1 (uniform and on the quadtree), FV2, DG2 and sub-grid FV when the lines
     give no crest face (it stops on one). They are in `run.json`'s `warnings` too, and
     `boann mesh` prints them.
   - **Not caught:** a line in decimetres on ground below about 11 m (less under a high fill): a
