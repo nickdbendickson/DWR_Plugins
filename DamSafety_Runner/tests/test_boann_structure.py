@@ -228,8 +228,8 @@ def boann_structure_pump_stops_at_off_level():
 @test
 def boann_structure_road_culvert_crossing():
     """A road fill with a culvert under it: the road names the culvert, the run writes a crossing
-    column, and culvert + overtopping carry the inflow once the pond is full."""
-    for engine in ("acc", "nit"):
+    column, and culvert + overtopping carry the inflow once the pond is full (ACC, NIT, DG2)."""
+    for engine in ("acc", "nit", "dg2"):
         d = tempfile.mkdtemp(prefix="str_")
         try:
             dx, W, L, q = 2.0, 8.0, 200.0, 1.0
