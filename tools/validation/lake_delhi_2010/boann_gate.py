@@ -1,17 +1,23 @@
 """Boann's real-dam gate: the Lake Delhi 2010 case run through Boann's engines (the CPU build of
 the GPU kernels) must stay within a band of the recorded baseline at the USGS high-water marks.
 
-    <QGIS python> tools/validation/lake_delhi_2010/boann_gate.py make CASE_FOLDER
-        writes boann_acc.json, boann_subfv.json and boann_subli.json beside the case's
-        as_observed.json (boann_sgc went with Boann's sub-grid-channel engine, retired in 8.8.0)
-    <QGIS python> tools/validation/lake_delhi_2010/boann_gate.py check CASE_FOLDER
+    <QGIS python> tools/validation/lake_delhi_2010/boann_gate.py make CASE_FOLDER [--full]
+        writes boann_acc.json, boann_subfv.json, boann_subli.json and boann_dg2_60.json beside
+        the case's as_observed.json (boann_sgc went with Boann's sub-grid-channel engine, retired
+        in 8.8.0); --full writes boann_fv1.json and boann_dg2.json instead (FV1 and DG2 at the
+        case's 30 m)
+    <QGIS python> tools/validation/lake_delhi_2010/boann_gate.py check CASE_FOLDER [--full]
         reads CASE_FOLDER/Lake_Delhi_2010_Score.json (score.py) and boann_baseline.json here
+
+The pull-request gate runs RUNS. DG2 at the case's 30 m takes hours on one core, so the pull-request
+leg is DG2 at 60 m (boann_dg2_60) and the 30 m FV1 and DG2 runs (FULL_RUNS) are the by-hand leg
+(--full, boann-validation.yml's workflow_dispatch job).
 
 A run FAILS the gate when, over the 8 marks below the dam, its mean size (mean |model - surveyed|)
 or its largest difference grows past the baseline by more than the band, a mark comes out dry,
 or the breach peak moves more than PEAK_BAND. Getting closer to the survey by more than the band
 passes with a note to re-record the baseline (an accuracy change should be seen, then kept).
-The baseline is per engine at the case's 30 m cell; see boann_baseline.json for where each
+The baseline is per engine at the case's 30 m cell (boann_dg2_60 at 60 m); see boann_baseline.json for where each
 number came from. Not LISFLOOD-FP: the LISFLOOD-FP runs are validation.yml's report."""
 import argparse
 import json
@@ -26,18 +32,31 @@ RUNS = {
     "boann_subfv": {"lisflood_exe": "gpu-subfv"},
     # sub-grid local inertial at its default r = 4 as well (flux weighting off, its default)
     "boann_subli": {"lisflood_exe": "gpu-subli"},
+    # DG2 on 60 m cells: the pull-request leg (the 30 m run is in FULL_RUNS)
+    "boann_dg2_60": {"lisflood_exe": "gpu-dg2", "cell_size_m": 60.0},
+}
+FULL_RUNS = {
+    "boann_fv1": {"lisflood_exe": "gpu-fv"},
+    "boann_dg2": {"lisflood_exe": "gpu-dg2"},
 }
 
 
-def make(case):
+def runs(full=False):
+    """The runs of one leg: the pull-request runs, or with full the by-hand 30 m runs."""
+    return dict(FULL_RUNS if full else RUNS)
+
+
+def make(case, full=False):
     with open(os.path.join(case, "as_observed.json"), encoding="utf-8") as f:
         base = json.load(f)
     out = []
-    for name, model in RUNS.items():
+    for name, model in runs(full).items():
         cfg = json.loads(json.dumps(base))
         cfg["model"].update(model)
         cfg["output"]["folder"] = "runs/" + name
         cfg["_run"] = "{} Boann engine: {}".format(base.get("_run", ""), model["lisflood_exe"]).strip()
+        if "cell_size_m" in model:
+            cfg["_run"] += ", {:.0f} m cells".format(model["cell_size_m"])
         p = os.path.join(case, name + ".json")
         with open(p, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=1)
@@ -45,11 +64,20 @@ def make(case):
     return out
 
 
-def check(score, baseline):
-    """[(run, ok, lines)] for every baseline run; a run missing from the score fails."""
+def check(score, baseline, full=False):
+    """[(run, ok, lines)] for every baseline run of the leg (the pull-request runs, or with full
+    the by-hand runs); a run missing from the score fails. A by-hand run with no baseline yet is
+    listed as passing with a note: it is scored, not gated, until one is recorded."""
     runs = {r["run"]: r for r in (score.get("runs") or [])}
     res = []
+    if full:
+        for name in FULL_RUNS:
+            if name not in baseline["runs"]:
+                res.append((name, True, ["no baseline recorded yet: scored, not gated; record it "
+                                         "in boann_baseline.json from this run"]))
     for name, b in baseline["runs"].items():
+        if (b.get("leg") == "full") != bool(full):
+            continue
         band = float(baseline.get("band_ft", 0.5))
         lines, ok = [], True
         r = runs.get(name)
@@ -91,9 +119,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("action", choices=("make", "check"))
     ap.add_argument("case")
+    ap.add_argument("--full", action="store_true",
+                    help="the by-hand leg instead: FV1 and DG2 at the case's 30 m")
     a = ap.parse_args(argv)
     if a.action == "make":
-        for p in make(a.case):
+        for p in make(a.case, a.full):
             print("wrote", p)
         return 0
     with open(os.path.join(a.case, "Lake_Delhi_2010_Score.json"), encoding="utf-8") as f:
@@ -101,7 +131,7 @@ def main(argv=None):
     with open(BASELINE, encoding="utf-8") as f:
         baseline = json.load(f)
     bad = 0
-    for name, ok, lines in check(score, baseline):
+    for name, ok, lines in check(score, baseline, a.full):
         print("{} {}".format("PASS" if ok else "FAIL", name))
         for ln in lines:
             print("    " + ln)
