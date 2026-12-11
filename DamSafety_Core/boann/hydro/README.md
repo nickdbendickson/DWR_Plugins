@@ -772,7 +772,9 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   each stage's state. B1: low-flow pier loss within 3 mm at 2 and 4 m cells; pressure flow and
   overtopping within 3 cm of the rules; a still pool over the deck stays still; decks without a
   bridge file are byte-identical.
-- **Not yet.** Sub-grid FV (it stops with a message on a bridge deck), blockage.
+- **Sub-grid FV (14.11.0)** on its coarse faces: see "Structures, culverts, bridges and
+  breaklines on sub-grid FV".
+- **Not yet.** blockage.
 
 ## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 12.1.0, mesh builder 12.2.0)
 

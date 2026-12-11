@@ -252,6 +252,55 @@ def boann_subfv_culvert_levels_the_box_mass_exact():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def _bridge(run, q, r=None, bridge=True):
+    """(upstream, downstream) depth 8-20 m either side of B1's deck line, the east end FREE (the
+    sub-grid engine does not hold water levels)."""
+    d = tempfile.mkdtemp(prefix="sfb_")
+    try:
+        extra = ["bridge_rules full"] + (["subgrid {}".format(r)] if r else [])
+        par = cc.b1_channel(d, dx=2.0, q=q, tail=2.0, sim=1500.0, bridge=bridge, extra=extra)
+        with open(os.path.join(d, "run.bci")) as f:
+            bci = f.read().replace("HFIX 2", "FREE")
+        with open(os.path.join(d, "run.bci"), "w") as f:
+            f.write(bci)
+        run(par)
+        h = _last(d)
+        xc = (np.arange(h.shape[1]) + 0.5) * 2.0
+        return h[:, (xc > 80) & (xc < 92)].mean(), h[:, (xc > 108) & (xc < 120)].mean()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_subfv_bridge_matches_fv1():
+    """B1 in pressure flow and overtopping (280 m3/s): at r = 1 the levels either side of the deck
+    are FV1's within 1 mm; at r = 2 and 4 the afflux the bridge makes is FV1's within 10 %."""
+    u1, d1 = _bridge(_fv1, 280.0)
+    aff = u1 - d1
+    assert aff > 0.2, aff
+    for r in (1, 2, 4):
+        u, dn = _bridge(_sfv, 280.0, r=r)
+        if r == 1:
+            assert abs(u - u1) < 1e-3 and abs(dn - d1) < 1e-3, (u, dn, u1, d1)
+        assert abs((u - dn) - aff) < 0.1 * aff, (r, u - dn, aff)
+
+
+@test
+def boann_subfv_bridge_pool_at_rest_stays_still():
+    """Still water under and over B1's deck stays still (r = 2)."""
+    for level in (2.0, 3.5):
+        d = tempfile.mkdtemp(prefix="sfbr_")
+        try:
+            par = cc.b1_channel(d, dx=2.0, q=0.0, tail=level, sim=300.0, extra=["subgrid 2"])
+            _closed(d)
+            s = _sfv(par)
+            assert s["bridges"], s
+            h = _last(d)
+            assert np.abs(h - level).max() < 1e-5, (level, np.abs(h - level).max())
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == "__main__":
     from nd_breach_runner.tests.registry import TESTS
     for fn in TESTS:

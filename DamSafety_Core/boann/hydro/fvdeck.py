@@ -310,11 +310,12 @@ def refuse_structures(deck, engine):
 
 
 def refuse_bridges(deck, engine):
-    """Only ACC, NIT, FV1, FV2 and DG2 run bridges: stop rather than run the deck as open sky."""
+    """Only ACC, NIT, FV1, FV2, DG2 and sub-grid FV run bridges: stop rather than run the deck
+    as open sky."""
     if getattr(deck, "bridges", None):
         raise EngineError(
             "the .par file has a bridgefile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT, FV1, FV2 or DG2 engine for bridges.".format(engine))
+            "ACC, NIT, FV1, FV2, DG2 or sub-grid FV engine for bridges.".format(engine))
 
 
 def refuse_breach(deck, engine):
