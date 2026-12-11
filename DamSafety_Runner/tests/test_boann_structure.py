@@ -7,7 +7,13 @@ textbook values; a weir across a 2 m channel holds the upstream energy level the
 for the inflow, free and drowned, on ACC, NIT and FV1; a submerged gate does the same; a closed
 gate passes nothing; a pump drains its pond to the off level and stops, mass exact; a road that
 names a culvert reports one crossing whose total is the inflow; a lake below a crest stays at
-rest; the engines that do not run structures refuse the file."""
+rest; the engines that do not run structures refuse the file.
+
+DG2 (Boann 14.9.0, kernels_dg2.metal): its weir passes the law at its own levels within 3 % and
+holds FV1's upstream level within 1 cm free (5 cm drowned); a submerged gate passes the law and a
+closed one nothing; a gate whose opening is a time series passes nothing while shut and the law
+once open; a pump moves its water mass-exact to float32; still pools stay still; an empty
+structure file writes the same files as none; its structure rules are FV1's byte for byte."""
 import glob
 import json
 import os
@@ -36,7 +42,8 @@ def _quiet(*_a, **_k):
 
 RUN = {"acc": lambda p: e9.run_par(p, backend="cpu", log=_quiet),
        "fv1": lambda p: ef.run_par(p, backend="cpu", log=_quiet),
-       "nit": lambda p: en.run_par(p, backend="cpu", log=_quiet)}
+       "nit": lambda p: en.run_par(p, backend="cpu", log=_quiet),
+       "dg2": lambda p: ef.run_par(p, backend="cpu", log=_quiet, order=3)}
 
 
 def _channel(d, structs, q, z, dx=2.0, W=6.0, east="FREE", sim=1500.0, h0=None, extra=(),
@@ -102,8 +109,9 @@ def boann_structure_reference_laws():
     assert stc.pump_q(curve, -1.0) == 0.6 and stc.pump_q(curve, 9.0) == 0.0
 
 
-def _weir_case(engine, q, zdn):
-    """Upstream energy level over a 1 m weir crest and the weir law's flow at it."""
+def _weir_case(engine, q, zdn, weir=True, up_level=False):
+    """Upstream energy level over a 1 m weir crest and the weir law's flow at it (and the
+    modelled upstream level, with up_level)."""
     d = tempfile.mkdtemp(prefix="stw_")
     try:
         dx, W, L = 2.0, 6.0 if engine != "nit" else 8.0, 160.0
@@ -112,14 +120,16 @@ def _weir_case(engine, q, zdn):
         z = np.zeros((ny, nx))
         z[:, xc > 82] = zdn
         extra = ("subgrid 2",) if engine == "nit" else ()
-        par = _channel(d, [({"type": "weir", "name": "w1", "crest_z": 1.0},
-                            [[81.0, -5.0], [81.0, W + 5.0]])], q, z, W=W, extra=extra)
+        structs = [({"type": "weir", "name": "w1", "crest_z": 1.0},
+                    [[81.0, -5.0], [81.0, W + 5.0]])] if weir else []
+        par = _channel(d, structs, q, z, W=W, extra=extra)
         s = RUN[engine](par)
         e = _eta(d, z)
         up = e[:, (xc > 40) & (xc < 70)].mean()
         dn = e[:, (xc > 90) & (xc < 110)].mean()
         E = up + (q / up) ** 2 / (2 * G)
-        return stc.weir_q(E - 1.0, dn - 1.0), s
+        law = stc.weir_q(E - 1.0, dn - 1.0)
+        return (law, s, up) if up_level else (law, s)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -142,8 +152,8 @@ def boann_structure_weir_matches_law():
 @test
 def boann_structure_gate_submerged_and_closed():
     """A submerged gate (sill 0, opening 0.3 m, tailwater held at 1.2 m) passes the submerged
-    gate law at the modelled levels; a closed gate passes nothing."""
-    for engine in ("acc", "nit", "fv1"):
+    gate law at the modelled levels; a closed gate passes nothing (ACC, NIT, FV1 and DG2)."""
+    for engine in ("acc", "nit", "fv1", "dg2"):
         d = tempfile.mkdtemp(prefix="stg_")
         try:
             # W 10 m: NIT at subgrid 2 sloshes in a still 1.6 m pool 8 m wide even with no
@@ -218,8 +228,8 @@ def boann_structure_pump_stops_at_off_level():
 @test
 def boann_structure_road_culvert_crossing():
     """A road fill with a culvert under it: the road names the culvert, the run writes a crossing
-    column, and culvert + overtopping carry the inflow once the pond is full."""
-    for engine in ("acc", "nit"):
+    column, and culvert + overtopping carry the inflow once the pond is full (ACC, NIT, DG2)."""
+    for engine in ("acc", "nit", "dg2"):
         d = tempfile.mkdtemp(prefix="str_")
         try:
             dx, W, L, q = 2.0, 8.0, 200.0, 1.0
@@ -247,8 +257,8 @@ def boann_structure_road_culvert_crossing():
 @test
 def boann_structure_lake_at_rest():
     """Still water over a weir crest stays still (no flux between equal levels), and water below
-    the crest stays behind it."""
-    for engine in ("acc", "nit", "fv1"):
+    the crest stays behind it (ACC, NIT, FV1 and DG2)."""
+    for engine in ("acc", "nit", "fv1", "dg2"):
         d = tempfile.mkdtemp(prefix="str_")
         try:
             dx, W, L = 2.0, 8.0, 80.0
@@ -279,7 +289,7 @@ def boann_structure_lake_at_rest():
 @test
 def boann_structure_reader_errors_and_refusals():
     """Bad files say what is wrong; a road naming a missing culvert stops; the engines that do not
-    run structures (FV2, DG2, sub-grid FV, quadtree FV1 and ACC) refuse the file."""
+    run structures (FV2, sub-grid FV, quadtree FV1 and ACC) refuse the file."""
     d = tempfile.mkdtemp(prefix="stx_")
     try:
         bad = [({"type": "sluice", "name": "x"}, [[0, 0], [1, 0]]),
@@ -310,7 +320,6 @@ def boann_structure_reader_errors_and_refusals():
         par = _channel(d, [({"type": "weir", "name": "w", "crest_z": 1.0},
                             [[41.0, -5.0], [41.0, 13.0]])], 0.5, z, W=8.0, sim=60.0)
         for name, run in (("FV2", lambda p: ef.run_par(p, backend="cpu", log=_quiet, order=2)),
-                          ("DG2", lambda p: ef.run_par(p, backend="cpu", log=_quiet, order=3)),
                           ("sub-grid FV", lambda p: es.run_par(p, backend="cpu", log=_quiet)),
                           ("fvq", lambda p: efq.run_par(p, backend="cpu", log=_quiet)),
                           ("accq", lambda p: eaq.run_par(p, backend="cpu", log=_quiet))):
@@ -321,6 +330,146 @@ def boann_structure_reader_errors_and_refusals():
                 assert "structurefile" in str(e), (name, str(e))
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_structure_dg2_weir_matches_law_and_fv1():
+    """DG2's weir, free (2 m drop behind it) and drowned: the law at its modelled upstream energy
+    level gives back the inflow within 3 % and within 2 % of FV1's, its upstream level is FV1's
+    within 1 cm free and 5 cm on the higher tailwater (the rule is the same; DG2's jet runs further
+    down the channel, so its tailwater next to the weir stands 15 cm lower than FV1's and drowns
+    the weir less), and its mass error on this deck is the one it has with no weir (DG2's own
+    float32 booking at the FREE edge, not the structure's)."""
+    for q, zdn, tol in ((1.0, -2.0, 0.01), (1.0, 0.0, 0.05)):
+        law, s, up = _weir_case("dg2", q, zdn, up_level=True)
+        law1, _s1, up1 = _weir_case("fv1", q, zdn, up_level=True)
+        assert abs(law - q) < 0.03 * q, (q, zdn, law)
+        assert abs(up - up1) < tol, (q, zdn, up, up1)
+        assert abs(law - law1) < 0.02 * q, (q, zdn, law, law1)
+        st = s["structures"][0]
+        assert st["name"] == "w1" and st["faces"] >= 1 and abs(st["share"] - 1.0) < 1e-9
+        _l0, s0 = _weir_case("dg2", q, zdn, weir=False)
+        assert abs(s["mass_error_m3"] - s0["mass_error_m3"]) < 0.5, (
+            s["mass_error_m3"], s0["mass_error_m3"])
+
+
+@test
+def boann_structure_dg2_gate_opening_series():
+    """A gate whose opening is a time series (shut to 900 s, then 0.3 m) on DG2 and FV1: no water
+    passes while it is shut, then the free gate law at the modelled levels carries the inflow."""
+    for engine in ("fv1", "dg2"):
+        d = tempfile.mkdtemp(prefix="sts_")
+        try:
+            dx, W, L, q, a = 2.0, 8.0, 120.0, 0.2, 0.3
+            ny, nx = int(W / dx), int(L / dx)
+            xc = _xc(nx)
+            z = np.zeros((ny, nx))
+            op = [[0.0, 0.0], [0.25, 0.0], [0.2503, a]]
+            par = _channel(d, [({"type": "gate", "name": "g1", "sill": 0.0, "opening": op},
+                                [[61.0, -5.0], [61.0, W + 5.0]])], q, z, W=W, sim=3000.0)
+            RUN[engine](par)
+            rows = open(os.path.join(d, "res", "run.structure")).read().split("\n")
+            k = rows[0].split().index("g1_Q")
+            vals = [[float(v) for v in r.split()] for r in rows[1:] if r.strip()]
+            shut = [v[k] for v in vals if v[0] <= 900.0]
+            assert len(shut) >= 10 and max(abs(x) for x in shut) == 0.0, (engine, shut)
+            h = read_asc(sorted(glob.glob(os.path.join(d, "res", "run-*.wd")))[-1])
+            e = h + z
+            up = e[:, (xc > 20) & (xc < 50)].mean()
+            dn = e[:, (xc > 66) & (xc < 90)].mean()
+            E = up + (q / up) ** 2 / (2 * G)
+            law = stc.gate_q(E, dn, a)
+            assert abs(law - q) < 0.05 * q, (engine, up, dn, law)
+            assert abs(vals[-1][k] - q * W) < 0.05 * q * W, (engine, vals[-1])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_structure_dg2_pump_moves_exact_volume():
+    """On DG2, a pond walled off by a closed gate and a pump from it into the closed channel: the
+    pump runs from its on level, stops near its off level, and the water it takes from the pond is
+    the water in the channel, mass exact to float32 (the rate is planned once a step and held
+    through both SSP-RK2 stages)."""
+    d = tempfile.mkdtemp(prefix="stq_")
+    try:
+        dx, W, L = 2.0, 8.0, 200.0
+        ny, nx = int(W / dx), int(L / dx)
+        xc = _xc(nx)
+        z = np.zeros((ny, nx))
+        h0 = np.zeros((ny, nx))
+        h0[:, xc < 60] = 1.0
+        par = _channel(d, [({"type": "gate", "name": "wall", "sill": 0.0, "opening": 0.0},
+                            [[61.0, -5.0], [61.0, W + 5.0]]),
+                           ({"type": "pump", "name": "p1", "on": 0.8, "off": 0.3,
+                             "curve": [[0, 0.6], [2, 0.4], [4, 0.0]]},
+                            [[31.0, 3.0], [151.0, 3.0]])], 0.0, z, W=W, h0=h0, sim=3600.0)
+        with open(os.path.join(d, "run.bci"), "w") as f:
+            f.write("\n")
+        s = RUN["dg2"](par)
+        h = read_asc(sorted(glob.glob(os.path.join(d, "res", "run-*.wd")))[-1])
+        pond = h[:, xc < 60]
+        assert 0.2 < pond.mean() < 0.4, pond.mean()
+        taken = (h0.sum() - pond.sum()) * dx * dx
+        moved = h[:, xc > 60].sum() * dx * dx
+        assert taken > 250.0, taken
+        assert abs(taken - moved) < 1e-3, (taken, moved)
+        assert abs(s["mass_error_m3"]) < 1e-3, s["mass_error_m3"]
+        pk = [c for c in s["culverts"] if c["name"] == "p1"][0]
+        assert pk["pump"] is True and abs(pk["peak_q_m3s"] - 0.6) < 0.05, pk
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_structure_dg2_empty_file_is_byte_identical():
+    """An empty structure file on DG2 (and FV1) writes the same result files as no file."""
+    d = tempfile.mkdtemp(prefix="ste_")
+    try:
+        for engine in ("fv1", "dg2"):
+            out = []
+            for with_file in (False, True):
+                f = os.path.join(d, engine + str(int(with_file)))
+                os.makedirs(f)
+                z = np.zeros((3, 40))
+                z[:, _xc(40) > 42] = -1.0
+                par = _channel(f, [], 1.0, z, W=6.0, sim=300.0)
+                if with_file:
+                    with open(os.path.join(f, "st.geojson"), "w") as fh:
+                        json.dump({"type": "FeatureCollection", "features": []}, fh)
+                    with open(par, "a") as fh:
+                        fh.write("structurefile st.geojson\n")
+                RUN[engine](par)
+                out.append({os.path.basename(p): open(p, "rb").read() for p in
+                            glob.glob(os.path.join(f, "res", "*")) if not p.endswith(".json")})
+            assert out[0].keys() == out[1].keys(), (engine, out[0].keys(), out[1].keys())
+            for k in out[0]:
+                assert out[0][k] == out[1][k], (engine, k)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_structure_dg2_rules_are_fv1s_byte_for_byte():
+    """kernels_dg2.metal carries copies of kernels_fv.metal's structure rules (MF_SBLK to the end
+    of mf_structure) and pump (mf_pump): each kernel file is compiled alone, so they cannot share
+    one. The copies must stay byte-identical, so a change to one is a change to both."""
+    from nd_breach_runner.core import lisflood as lf
+
+    def text(name):
+        with open(os.path.join(lf.BOANN_DIR, name), encoding="utf-8") as f:
+            return f.read()
+
+    def block(t, start, fn):
+        a = t.index(start)
+        return t[a:t.index("\n}\n", t.index(fn)) + 3]
+
+    fv, dg = text("kernels_fv.metal"), text("kernels_dg2.metal")
+    rules = [("#define MF_SBLK 8u", "inline BF mf_structure("),
+             ("inline float mf_pump(", "inline float mf_pump(")]
+    for start, fn in rules:
+        a, b = block(fv, start, fn), block(dg, start, fn)
+        assert len(a) > 500 and a == b, start
 
 
 if __name__ == "__main__":

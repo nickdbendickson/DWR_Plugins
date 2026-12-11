@@ -152,7 +152,8 @@ struct Params {
     uint n_wl;            // water-level (HFIX / HVAR) edge faces, s_cell / s_series [n_src ..)
     uint n_bface;         // bridge faces (Boann 14.1.0; 0: none), see mf_bface
     uint bbase;           // their block's offset in ser_q
-    uint n_zface;         // breakline crest faces (FV1's, 11.1.0; DG2 14.4.0), see mf_zfind
+    uint n_zface;         // breakline crest faces (FV1's, 11.1.0; DG2 14.4.0), see mf_zfind; the
+                          // structure law rows follow them (DG2 14.9.0), see mf_structure
     uint zbase;           // their block's offset in ser_q
     float visc3d;         // Boann 14.6.0: Wu eddy viscosity, C3D (0 = off; k_viscn_dg2)
     float visc2d;         // Boann 14.6.0: Wu eddy viscosity, C2D (0 = off)
@@ -783,10 +784,39 @@ inline void mf_culvert_clear(device float* src, device const uint* s_cell,
     }
 }
 
+// a pump on the culvert link (Boann 13.4.0; structure.py; kernels_acc9.metal's a9_pump): eqcap < 0
+// marks it, hd[2] / hd[3] its on / off intake levels, its table (nt lifts, then nt flows) the
+// curve; state word 6 says whether it runs
+inline float mf_pump(device const float* tb, uint nt, float e_in, float e_out, float on, float off,
+                     device float* stw) {
+    float run = stw[6];
+    if (run == 0.0f && e_in >= on) {
+        run = 1.0f;
+    } else if (run != 0.0f && e_in <= off) {
+        run = 0.0f;
+    }
+    stw[6] = run;
+    if (run == 0.0f) {
+        return 0.0f;
+    }
+    float lift = e_out - e_in;
+    if (lift <= tb[0]) {
+        return tb[nt];
+    }
+    for (uint j = 1u; j < nt; ++j) {
+        if (lift <= tb[j]) {
+            float f = (lift - tb[j - 1u]) / (tb[j] - tb[j - 1u]);
+            return tb[nt + j - 1u] + f * (tb[nt + j] - tb[nt + j - 1u]);
+        }
+    }
+    return tb[2u * nt - 1u];
+}
+
 // the culverts' planned rates for this step (k_begin_dg2 at the predictor, after the point
 // sources), FV1's rules on the element averages: HDS-5 table, equalisation cap m, relaxation over
-// tau, at most kcap of the giving patch's water, blockage (10.12.0). Returns their sum (zero but for
-// rounding), which the step books as inflow.
+// tau, at most kcap of the giving patch's water, blockage (10.12.0), pumps (Boann 14.9.0: FV1's
+// mf_pump, byte for byte, on the patches' element-average levels; planned and held like a
+// culvert's rate). Returns their sum (zero but for rounding), which the step books as inflow.
 inline float mf_culverts_dg2(device const float* z, device const float* Uh, device float* src,
                              device const uint* s_cell, device const float* ser_q, float dt,
                              constant Params& p) {
@@ -815,7 +845,9 @@ inline float mf_culverts_dg2(device const float* z, device const float* Uh, devi
         }
         bool bl = cw[s_st + 6u] != 0.0f;
         float q = 0.0f;
-        if (de > 0.0f) {
+        if (hd[16] < 0.0f) {       // a pump on the link: state word 6 is its run flag
+            q = mf_pump(blk + (uint)(hd[7] + 0.5f), nt, e_in, e_out, hd[2], hd[3], cw + s_st);
+        } else if (de > 0.0f) {
             q = mf_ctab(blk + (uint)(hd[bl ? 21 : 7] + 0.5f), e_in - hd[0], de, hd[2], hd[3], nh,
                         nt);
         } else if (de < 0.0f) {
@@ -1058,6 +1090,114 @@ inline float mf_bdrag(device const float* ser_q, uint f, uint axis, float zL, fl
     }
     float below = fmin(fmax((ser_q[o + 2u] - zf) / (eta - zf), 0.0f), 1.0f);
     return ser_q[o + 5u] * ser_q[o + 4u] * below / (4.0f * p.dx);
+}
+
+// -- weirs, roads and gates (DG2, Boann 14.9.0; FV1's structure faces of 13.4.0 carried to the
+// modal state) ------------------------------------------------------------------------------------
+//
+// The same structure file, crest block and law rows as kernels_fv.metal (structure.crest_pack at
+// Params.zbase: a crest entry whose word 3 is 1 + its law row, ok bit 32 / 64 on the face's west /
+// north cell; a gate's opening is a series). MF_SBLK to the end of mf_structure is a byte-for-byte
+// copy of FV1's (test_boann_structure guards it). As a DG2 crest face, a structure face is a step,
+// not a resolved slope: k_faces_dg2 reconstructs it on its crest / sill from the two ELEMENT-AVERAGE
+// depths and velocities (the law's read cells one further out also by their element averages),
+// the law's flux replaces the HLLC flux, and each side's kept hydrostatic push (the BF bed terms)
+// enters BOTH the element-average and the slope equation's bed terms, as the crest's and the
+// bridge cap's do. At rest the law passes nothing and the push is 1/2 g h0^2 on each side, so a
+// still pool behind (or over) a weir stays still. A closed gate is a wall.
+#define MF_SBLK 8u
+#define MF_SLIN 0.95f
+#define MF_SSWITCH 0.05f
+
+inline float mf_villemonte(float s, float n) {
+    if (s <= 0.0f) return 1.0f;
+    if (s >= 1.0f) return 0.0f;
+    if (s < MF_SLIN) return pow(1.0f - pow(s, n), 0.385f);
+    return pow(1.0f - pow(MF_SLIN, n), 0.385f) * (1.0f - s) / (1.0f - MF_SLIN);
+}
+
+// series k at time tm without the shared cursor (k_faces runs on many threads): linear between
+// knots, held at the ends
+inline float mf_series_ro(uint k, float tm, device const uint* ser_off,
+                          device const float* ser_t, device const float* ser_q) {
+    uint first = ser_off[k], end = ser_off[k + 1];
+    if (end <= first) return 0.0f;
+    if (tm <= ser_t[first]) return ser_q[first];
+    for (uint a = first + 1u; a < end; ++a) {
+        if (tm <= ser_t[a]) {
+            float span = ser_t[a] - ser_t[a - 1u];
+            float w = span > 0.0f ? (tm - ser_t[a - 1u]) / span : 1.0f;
+            return ser_q[a - 1u] + w * (ser_q[a] - ser_q[a - 1u]);
+        }
+    }
+    return ser_q[end - 1u];
+}
+
+// a structure face's flux. o: its crest entry; zs: its crest / sill (on the bed datum); sL / sR,
+// bL / bR: the face depths and bed terms on it; aL / aR, atL / atR: the depths and tangential
+// velocities of the face's own two cells; eL / eR, nL / nR, tL / tR, hL / hR: the level, normal
+// and tangential velocity and depth of the cells the law reads, one cell further out on each
+// side (the cell next to a crest sits in its drawdown; the face's own cell at the grid's edge)
+inline BF mf_structure(device const float* ser_q, uint o, float zs, float sL, float sR, float bL,
+                       float bR, float aL, float aR, float atL, float atR, float eL, float eR,
+                       float nL, float nR, float tL, float tR, float hL, float hR, float g,
+                       float tm, device const uint* ser_off, device const float* ser_t,
+                       constant Params& p) {
+    BF out;
+    uint w0 = p.zbase + p.n_zface * MF_ZBLK + ((uint)(ser_q[o + 3u] + 0.5f) - 1u) * MF_SBLK;
+    device const float* w = ser_q + w0;
+    float eu = fmax(eL, eR), ed = fmin(eL, eR);
+    float q = 0.0f;
+    float a = 3.0e38f;
+    if (w[0] > 1.5f) {
+        a = fmax(mf_series_ro((uint)(w[5] + 0.5f), tm, ser_off, ser_t, ser_q), 0.0f);
+    }
+    if (eu - zs > p.dry && eL != eR && a > 0.0f) {
+        // upstream energy level: + the read cell's velocity head (moving toward the face only,
+        // at most critical: h / 2), as bridges
+        float sg = eL > eR ? 1.0f : -1.0f;
+        float hu = sg > 0.0f ? hL : hR;
+        float nu = (sg > 0.0f ? nL : nR) * sg, tu = sg > 0.0f ? tL : tR;
+        float E = eu;
+        if (nu > 0.0f && hu > MF_HVEL) {
+            E = eu + fmin((nu * nu + tu * tu) / (2.0f * g), 0.5f * hu);
+        }
+        float H = E - zs, Hd = fmax(ed - zs, 0.0f);
+        q = w[1] * H * sqrt(H) * mf_villemonte(Hd / H, w[4]);
+        if (w[0] > 1.5f && H > a) {
+            float qf = w[2] * a * sqrt(2.0f * g * H) / sqrt(1.0f + w[2] * a / H);
+            float qg = qf;
+            if (Hd > a) {
+                float qs = w[3] * a * sqrt(2.0f * g * fmax(H - Hd, 0.0f));
+                float wb = fmin(fmax((Hd - a) / (MF_SSWITCH * a), 0.0f), 1.0f);
+                qg = qf + wb * (fmin(qs, qf) - qf);
+            }
+            q = fmin(q, qg);
+        }
+        q = q * w[6];
+    }
+    // the law replaces the flux (an HLLC flux reconstructed on a step passes about half the
+    // broad-crest flow, 0.93 against 1.705 H^1.5, so a cap would rarely bind), from the higher
+    // read level to the lower
+    bool fromL = eL > eR;
+    float sgv = fromL ? sL : sR;
+    // no more than the giving cell's own face depth can pass in a step (its wave speed bounds
+    // it, as the CFL step assumes): the read cell one further out can be full while this one is
+    // still filling
+    q = fmin(q, sgv * sqrt(g * sgv));
+    float qc = fromL ? q : -q;
+    // the jet: at most as fast as over the crest / through the opening, no slower than the
+    // receiving cell's own depth carries it (a drowned jet spreads into the pool)
+    float ao = fmax(fromL ? aR : aL, fmin(sgv, a));
+    float mg = sgv > MF_HVEL ? qc * qc / sgv : 0.0f;
+    float mj = ao > MF_HVEL ? qc * qc / ao : mg;
+    out.h = qc;
+    out.mn = fromL ? mg : mj;                    // the - (L) side's view
+    float mo = fromL ? mj : mg;                  // the + (R) side's view
+    out.mt = qc * (fromL ? atL : atR);
+    out.bL = bL + 0.5f * g * sL * sL;
+    out.bR = bR + 0.5f * g * sR * sR + (mo - out.mn);
+    return out;
 }
 
 // -- kernels --------------------------------------------------------------------------------
@@ -1373,8 +1513,28 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
                 uint zo = mf_zfind(ser_q, ok[l], f, 0u, p);
                 float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
                 bool crest = zc > fmax(zl, zr);
+                bool sface = zo != 0xFFFFFFFFu && ser_q[zo + 3u] > 0.5f;
                 float hLs, hRs, uL, vL, uR, vR;
-                if (crest) {
+                if (sface) {
+                    // a weir, road or gate face: on its crest / sill from the element averages,
+                    // the law's flux (mf_structure); both equations take its bed terms
+                    float zs = fmax(zc, fmax(zl, zr));
+                    SRM sc = mf_crest(zl, h0l, zr, h0r, zs, g);
+                    hLs = sc.sL; hRs = sc.sR;
+                    uL = mf_vel(Uhu[3u * l], h0l);  vL = mf_vel(Uhv[3u * l], h0l);
+                    uR = mf_vel(Uhu[3u * rr], h0r); vR = mf_vel(Uhv[3u * rr], h0r);
+                    uint l2 = (c >= 2u && ok[l - 1u] != 0) ? l - 1u : l;
+                    uint r2 = (c + 1u < nx && ok[rr + 1u] != 0) ? rr + 1u : rr;
+                    float h2l = Uh[3u * l2], h2r = Uh[3u * r2];
+                    BF sw = mf_structure(ser_q, zo, zs, sc.sL, sc.sR, sc.bL, sc.bR, h0l, h0r, vL,
+                                         vR, z[l2] + h2l, z[r2] + h2r, mf_vel(Uhu[3u * l2], h2l),
+                                         mf_vel(Uhu[3u * r2], h2r), mf_vel(Uhv[3u * l2], h2l),
+                                         mf_vel(Uhv[3u * r2], h2r), h2l, h2r, g, p.t0 + sf[S_T],
+                                         ser_off, ser_t, p);
+                    fl.h = sw.h; fl.mn = sw.mn; fl.mt = sw.mt;
+                    fs[f] = sw.bL;          fs[xfn + f] = sw.bR;
+                    fs[2u * xfn + f] = sw.bL; fs[3u * xfn + f] = sw.bR;
+                } else if (crest) {
                     // reconstruct on the crest (Audusse) from the element averages, with the
                     // element-average velocities; both equations take the step's bed terms
                     SRM sc = mf_crest(zl, h0l, zr, h0r, zc, g);
@@ -1466,8 +1626,27 @@ kernel void k_faces_dg2(MF_ARGS_DG2) {
                 uint zo = mf_zfind(ser_q, ok[u], f, 1u, p);
                 float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
                 bool crest = zc > fmax(zu, zd);
+                bool sface = zo != 0xFFFFFFFFu && ser_q[zo + 3u] > 0.5f;
                 float hUs, hDs, nU, tU, nD, tD;
-                if (crest) {
+                if (sface) {
+                    // a weir, road or gate face (mf_structure), as on the x faces
+                    float zs = fmax(zc, fmax(zu, zd));
+                    SRM sc = mf_crest(zu, h0u, zd, h0d, zs, g);
+                    hUs = sc.sL; hDs = sc.sR;
+                    nU = mf_vel(Uhv[3u * u], h0u); tU = mf_vel(Uhu[3u * u], h0u);
+                    nD = mf_vel(Uhv[3u * d], h0d); tD = mf_vel(Uhu[3u * d], h0d);
+                    uint u2 = (r >= 2u && ok[u - nx] != 0) ? u - nx : u;
+                    uint d2 = (r + 1u < ny && ok[d + nx] != 0) ? d + nx : d;
+                    float h2u = Uh[3u * u2], h2d = Uh[3u * d2];
+                    BF sw = mf_structure(ser_q, zo, zs, sc.sL, sc.sR, sc.bL, sc.bR, h0u, h0d, tU,
+                                         tD, z[u2] + h2u, z[d2] + h2d, mf_vel(Uhv[3u * u2], h2u),
+                                         mf_vel(Uhv[3u * d2], h2d), mf_vel(Uhu[3u * u2], h2u),
+                                         mf_vel(Uhu[3u * d2], h2d), h2u, h2d, g, p.t0 + sf[S_T],
+                                         ser_off, ser_t, p);
+                    fl.h = sw.h; fl.mn = sw.mn; fl.mt = sw.mt;
+                    fs[yb + f] = sw.bL;          fs[yb + yfn + f] = sw.bR;
+                    fs[yb + 2u * yfn + f] = sw.bL; fs[yb + 3u * yfn + f] = sw.bR;
+                } else if (crest) {
                     // reconstruct on the crest (a step) from the element averages and velocities
                     SRM sc = mf_crest(zu, h0u, zd, h0d, zc, g);
                     hUs = sc.sL; hDs = sc.sR;
