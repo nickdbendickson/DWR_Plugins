@@ -109,8 +109,8 @@ class Engine:
         self.crest = dict(getattr(d, "crest", {}) or {})
         zblock, zbits = np.zeros(0), []
         n_slaw = 0
-        if self.structures is not None and self.scheme != "fv":
-            mfe.refuse_structures(d, "FV2 / DG2")
+        if self.structures is not None and self.scheme == "fv2":
+            mfe.refuse_structures(d, "FV2")
         if self.structures is not None and self.structures.faces:
             # weir / road / gate faces join the crest block, their law rows after it
             zblock, zbits = stc.crest_pack(self.crest, self.structures, nx,
@@ -381,12 +381,12 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", orde
     deck = Deck(par_path)
     deck.boann_par_path = os.path.abspath(par_path)     # for tracker.py's case keys
     if int(order) >= 2:
-        if int(order) == 2:                # DG2 runs rain, culverts, bridges and breaklines; FV2 not yet
+        if int(order) == 2:                # DG2 runs rain, culverts, bridges, breaklines and structures; FV2 not yet
             mfe.refuse_rain(deck, "FV2")
             mfe.refuse_culverts(deck, "FV2")
             mfe.refuse_bridges(deck, "FV2")
             mfe.refuse_breaklines(deck, "FV2")
-        mfe.refuse_structures(deck, "FV2 / DG2")
+            mfe.refuse_structures(deck, "FV2")
     if int(order) < 3:
         rough.refuse_visc(deck.par, "FV1" if int(order) < 2 else "FV2")
     spec = (be.DG2_SPEC if int(order) >= 3 else

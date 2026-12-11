@@ -36,7 +36,7 @@ writes that .par so it can be read or kept.
     bridges = "run.bridge"       # bridgefile (ACC, NIT, FV1; bridge_rules goes in [solver])
     breaklines = "fills.geojson" # breaklinefile: crest elevations on cell edges (ACC, FV1)
     breakline_dem = "lidar1m.asc"  # breaklinedem: where crests come from when the lines carry no z
-    structures = "works.geojson" # structurefile: weirs, roads, gates, pumps (ACC, NIT, FV1)
+    structures = "works.geojson" # structurefile: weirs, roads, gates, pumps (ACC, NIT, FV1, DG2)
     ice = "ice.geojson"          # icefile: static ice cover polygons (14.6.0; ice_thickness,
                                  # ice_n, ice_sg go in [solver])
     physicalinflow = true
