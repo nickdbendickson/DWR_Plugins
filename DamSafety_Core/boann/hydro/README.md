@@ -1050,7 +1050,7 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   half a metre too low.
 - TOML: `[sources] breaklines` and `breakline_dem`; `breakline_width` goes in `[solver]`.
 
-## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 14.3.0)
+## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 14.3.0; DG2, Boann 14.9.0)
 
 One GeoJSON file, one feature per structure, the `type` property saying what it is. Weir, road and
 gate lines are snapped to cell edges like breaklines and their law sets the flow on those faces;
@@ -1076,6 +1076,15 @@ structurefile works.geojson
 - **FV1.** The face mass flux is the law (HLLC on a step passes too little to reach a cap), from
   the levels one cell further out, at most critical flow of the giving cell; the momentum flux is
   the law's jet, each side keeping its own pressure.
+- **DG2** (Boann 14.9.0). FV1's face law (a byte-for-byte copy of `mf_structure`, guarded by a
+  test) on the modal state: the face is reconstructed on its crest or sill from the two
+  element-average depths and velocities, as a DG2 breakline crest (a structure is a step, not a
+  resolved slope), the law replaces the HLLC flux, and each side's kept hydrostatic push enters
+  both the element-average and the slope equation's bed terms, as the DG2 crest and bridge cap do.
+  Pumps ride the DG2 culvert link (FV1's `mf_pump`): planned once a step at the predictor from the
+  element averages and held through both SSP-RK2 stages, water into the outlet cell's element
+  average only, the intake cell's slopes and discharge modes scaled by the share its average
+  keeps. The `.structure` face flow is the last stage's face flux.
 - **Share.** A line drawn at an angle runs along more cell edges than its own length; each face's
   law is scaled by (line length) / (staircase length), and a gate by `width` / staircase length.
 - **Output.** `<resroot>.structure`: each structure's signed Q at every mass row, and for a road
@@ -1085,7 +1094,12 @@ structurefile works.geojson
   law, FV1 within 1.5 %; submerged gates within 0.5 %; closed gate passes nothing; pump stops at
   its off level, mass exact. A road + culvert crossing reports the culvert and overtopping flow
   summing to the inflow. NIT on a bare 2 m drop surges with or without a gate (a NIT property).
-- **Other engines.** FV2, DG2, sub-grid FV, `fvq` and `accq` stop with a message on a structure
+  DG2: free and drowned weirs within 1.2 % of the law at its own levels, the free weir's upstream
+  level within 1.4 mm of FV1's (drowned, 4 cm lower: DG2's jet runs further, its tailwater next to
+  the weir stands 15 cm lower and drowns the weir less); submerged gate within 0.3 %; closed and
+  shut series gates pass nothing; a pump into a closed channel moves its water with a 6e-5 m3 mass
+  error; still pools stay still; a road + culvert crossing sums to the inflow within 0.6 %.
+- **Other engines.** FV2, sub-grid FV, `fvq` and `accq` stop with a message on a structure
   deck. Decks without a structure file run bit for bit as before.
 - **Tests:** tests/test_boann_structure.py. TOML: `[sources] structures`.
 
