@@ -921,7 +921,7 @@ fine cells only runs the B1 channel (free outfall) to the uniform FV1's bits; on
 channel at 1 m with coarse cells away from the bridge, the steady depths along the channel match
 the uniform FV1's within a few cm in pressure flow (test_boann_qt_structures.py).
 
-## Breaklines (`breaklinefile`; ACC and FV1 Boann 11.1.0, DG2 14.5.0)
+## Breaklines (`breaklinefile`; ACC and FV1 Boann 11.1.0, DG2 14.5.0, FV2 14.10.0)
 
 A model cell holds the mean ground under it, so a road, rail, levee or dam crest narrower than a
 cell is averaged away and a flood sheets across a fill the real ground holds it behind (the
@@ -962,7 +962,14 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   Audusse bed terms replace the surface-reconstruction terms for both the element-average equation
   and the slope equation. Gate G5 (a 1 m road fill on a 10 m grid): the crest holds the 1 m-grid
   pool within 3 cm and the flood's arrival within 13 %.
-- **Other engines.** FV2, sub-grid FV and NIT stop with a message on a breakline deck.
+- **FV2 (Boann 14.10.0).** The same crest rules, byte for byte (`mf_zfind`, `mf_crest`,
+  `mf_crest_cap`, guarded by a test). `k_faces_fv2` reconstructs a crest face on the crest from the
+  two cells' average depths and velocities, not the MUSCL edge values, then takes the broad-crest
+  cap, at each SSP-RK2 stage; `k_cont_fv2` uses the same crest face depth in the cell's Audusse
+  terms (-g/2 h*^2 at that face), so a lake below the crest meets a wall and one above it stays at
+  rest. Steady 1 m2/s over a 1 m crest: upstream energy level 1.669 m (FV1 1.667 m). Gate G5: the
+  pool within 2.9 cm of the 1 m grid's, arrival 14 % early.
+- **Other engines.** Sub-grid FV and NIT stop with a message on a breakline deck.
 - **Units** (Boann 14.1.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
   breaklines. Crest heights (vertex z, `crest_z`, the `breaklinedem`) are metres on the DEM's
   datum, and the coordinates are in the DEM's CRS.
@@ -1036,8 +1043,8 @@ breakline_heights metres        # optional: keep heights that are metres but rea
       warning names the source, and vertex z that are all 0 (placeholders from a 3-D export,
       which come before `crest_z`).
   - The warnings are in the run's stats (`breaklines.warnings`) on every engine that runs the
-    deck: ACC and FV1, uniform and on the quadtree, and FV2, DG2 and sub-grid FV when the lines
-    give no crest face (they stop on one). They are in `run.json`'s `warnings` too, and
+    deck: ACC and FV1, uniform and on the quadtree, FV2 and DG2, and sub-grid FV when the lines
+    give no crest face (it stops on one). They are in `run.json`'s `warnings` too, and
     `boann mesh` prints them.
   - **Not caught:** a line in decimetres on ground below about 11 m (less under a high fill): a
     crest in decimetres stands 9 times the ground plus 10 times its own height above it, short of
