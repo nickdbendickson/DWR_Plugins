@@ -142,6 +142,10 @@ def inventory_record(props, xy):
         main = _nt._pos(p.get("main_unit_spans_045"))
         rec["span_ft"] = round(span / FT, 2) if span else None
         rec["barrels"] = int(round(main)) if main else None
+        # 3.160.0: item 49, the structure length (the HEC-RAS export's bridge opening width,
+        # hecras_bridges.opening_ft); not used for matching or sizing
+        slen = _nt._pos(p.get("structure_len_mt_049"))
+        rec["length_ft"] = round(slen / FT, 2) if slen else None
         return rec
     return None
 

@@ -614,6 +614,8 @@ def geometry_text(m, now=None):
     # --- normal-depth boundary lines (3.10.85: the main one, then the outflow edges) -------
     for name, bc in [(BC_NAME, m.bc_line)] + [(o_["name"], o_["line"]) for o_ in
                                                (getattr(m, "outflow_lines", None) or [])]:
+        if len(bc) < 2:                     # 3.160.0: outflow 'none' (a closed perimeter)
+            continue
         mid = bc[len(bc) // 2]
         L += ["BC Line Name=" + name32(name), "BC Line Storage Area=" + name16(AREA_NAME),
               "BC Line Start Position= {} , {} ".format(num(bc[0][0], 4), num(bc[0][1], 4)),
@@ -809,8 +811,8 @@ def unsteady_text(m):
         L += lines8(vals)
         L += _bc_tail()
     # normal depth where the valley leaves the 2D area
-    for name, slope in [(BC_NAME, m.bc_slope)] + [(o_["name"], o_["slope"]) for o_ in
-                                                  (getattr(m, "outflow_lines", None) or [])]:
+    for name, slope in ([(BC_NAME, m.bc_slope)] if len(m.bc_line) >= 2 else []) + [
+            (o_["name"], o_["slope"]) for o_ in (getattr(m, "outflow_lines", None) or [])]:
         L.append("Boundary Location={},{},{},{},{},{},{},{}".format(
             blank16, blank16, blank8, blank8, blank16, name16(AREA_NAME), blank16, name32(name)))
         L.append("Friction Slope={},0".format(num(slope, 6)))
@@ -1466,7 +1468,7 @@ def hbl_inside(xy, per):
 
 def structure_connection(s, line, ground, perimeter, cell, step, units, name, avoid=(),
                          neighbours=(), clip_ft=None, overflow_2d=None, drop_guess=None,
-                         gis=None, blocked_ft=None):
+                         gis=None, blocked_ft=None, bridge=None):
     """One Runner structure (structures.Structure) as a connection inside the 2D area.
 
     `line` is the structure's line in the model CRS (upstream end first), `ground(xy)` the
@@ -1494,7 +1496,10 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
     * A bridge or a notch is a gap in the weir as wide as its span (times barrels) down to the
       invert (the structure's, else the lowest ground near each end of its line, as the
       Runner's notch cut): an open cut, as LISFLOOD-FP had it - no deck, piers or pressure
-      flow."""
+      flow.
+    * 3.160.0 (Absaraka D2): `bridge` (hecras_bridges.match: an inventory bridge at a guessed
+      culvert's crossing): the guess culvert stays, and the bridge opening is cut into its weir
+      down to the ground outside the deck, never below the bed (hecras_bridges.cut)."""
     line = np.asarray(line, dtype=float).reshape(-1, 2)
     kind = str(s.kind)
     culvert = kind == structmod.KIND_CULVERT
@@ -1605,6 +1610,28 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
                              u=units.len_name))
     label = re.sub(r"[\s,=]+", " ", str(s.name or kind)).strip()
     if culvert:
+        road_el = el
+        if bridge:
+            # 3.160.0 (Absaraka D2): the inventory bridge's opening on the 2D faces
+            from . import hecras_bridges as hbr
+            el, bop = hbr.cut(st, el, A, B, sc, d, line, ground, bridge["width"], units, step)
+            bop.update(bridge="{} {}".format(bridge.get("source") or "", bridge.get("id") or "")
+                       .strip(), spans=bridge.get("spans"), each_ft=bridge.get("each_ft"),
+                       dist_m=bridge.get("dist"))
+            out["bridge_opening"] = bop
+            if bop.get("points_cut"):
+                notes.append("bridge {} at this crossing ({:.0f} m away; {} span(s) of {:.1f} ft): "
+                             "its opening, {:.1f} {u} wide centred at station {:.0f}, cut into the "
+                             "weir down to the ground outside the deck ({} point(s), up to {:.2f} "
+                             "{u}; never below the bed {:.2f} {u}); the guessed culvert is kept"
+                             .format(bop["bridge"], bridge.get("dist") or 0.0, bop["spans"],
+                                     bop["each_ft"] or 0.0, bop["width"], bop["centre"],
+                                     bop["points_cut"], bop["max_cut"], bop["bed"],
+                                     u=units.len_name))
+            else:
+                notes.append("bridge {} at this crossing: the terrain already has its opening "
+                             "(nothing cut{}); the guessed culvert is kept".format(
+                                 bop["bridge"], "; " + bop["why"] if bop.get("why") else ""))
         out["weir"] = _profile(st, el, tol, MAX_WEIR_POINTS)
         zends = ground(line[[0, -1]])
         inv = [units.length(v) if v is not None else float(z)
@@ -1633,10 +1660,10 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
             if blk > BLOCKED_MAX_FRAC * rise_u:
                 notes.append("depth blocked capped at {:g} x the rise ({:.2f} {u})".format(
                     BLOCKED_MAX_FRAC, cv_["depth_blocked"], u=units.len_name))
-        road = el[np.abs(st - sc) <= 0.5 * group + step]
+        road = road_el[np.abs(st - sc) <= 0.5 * group + step]
         no_fill = len(road) and float(road.min()) < max(inv) + rise_u - tol
-        if no_fill and out["guess"] and (drop_guess_no_fill() if drop_guess is None
-                                         else drop_guess):
+        if no_fill and out["guess"] and not bridge and (drop_guess_no_fill() if drop_guess is None
+                                                        else drop_guess):
             return None, ("a guessed culvert (size not surveyed) with no road over it in the "
                           "terrain: the road at the crossing ({:.1f} {u}) is below the top of the "
                           "barrel ({:.1f} {u}), so the DEM already carries the water through the "
@@ -1785,7 +1812,68 @@ DEFAULTS = {"side_buffer_ft": 1000.0, "end_buffer_ft": 2640.0, "cell_ft": 0.0,
             # reservoir_bed setting, else the bowl)
             "reservoir": "2d", "reservoir_carve_hec": "on", "reservoir_bed": None,
             # 3.120.0: False leaves the run's run_report.json as it is (a package export)
-            "record_run": True}
+            "record_run": True,
+            # 3.160.0 (Absaraka A3): None = the NDBREACH_HECRAS_* variables, else the defaults.
+            # bridge_openings ('on'): an inventory bridge at a guessed culvert's crossing cut
+            # into its weir (hecras_bridges; bridge_inventory: point files, else the run's
+            # inventory bridges; bridge_match_m 75); corner_cells ('merge' | 'check' | 'off'):
+            # the corner cells where two line bands meet (hecras_corners; corner_pit_ft 1.0);
+            # domain_extent [xmin, ymin, xmax, ymax] (in domain_extent_crs, else the model's
+            # CRS): the 2D area widened to take in that box (off by default; with the solver
+            # setting outflow='none' the perimeter is a closed wall: no normal-depth line)
+            "bridge_openings": None, "bridge_inventory": None, "bridge_match_m": None,
+            "corner_cells": None, "corner_pit_ft": None,
+            "domain_extent": None, "domain_extent_crs": None}
+
+
+DOMAIN_ENV = "NDBREACH_HECRAS_DOMAIN_EXTENT"
+DOMAIN_CRS_ENV = "NDBREACH_HECRAS_DOMAIN_EXTENT_CRS"
+
+
+def domain_extent(o, environ=None):
+    """3.160.0: (xmin, ymin, xmax, ymax, crs text or None) of the build option domain_extent (a
+    list, or the text 'xmin,ymin,xmax,ymax'), else NDBREACH_HECRAS_DOMAIN_EXTENT; None when
+    unset. Raises HecRasModelError on a bad value."""
+    env = os.environ if environ is None else environ
+    v = (o or {}).get("domain_extent")
+    if v in (None, "", []):
+        v = env.get(DOMAIN_ENV) or None
+    if v is None:
+        return None
+    if isinstance(v, str):
+        v = [t for t in re.split(r"[,;\s]+", v.strip()) if t]
+    try:
+        x0, y0, x1, y1 = (float(t) for t in v)
+    except (TypeError, ValueError):
+        raise HecRasModelError("domain_extent must be four numbers xmin, ymin, xmax, ymax "
+                               "(got {!r})".format(v))
+    if not all(math.isfinite(t) for t in (x0, y0, x1, y1)) or not (x1 > x0 and y1 > y0):
+        raise HecRasModelError("domain_extent needs xmin < xmax and ymin < ymax (got {!r})"
+                               .format(v))
+    crs = (o or {}).get("domain_extent_crs") or env.get(DOMAIN_CRS_ENV) or None
+    return (x0, y0, x1, y1, crs)
+
+
+def widen_domain(dom, ext, srs, step):
+    """3.160.0: the 2D area polygon dom (OGR) united with the box ext (domain_extent, its corners
+    taken into the model CRS srs when it has a CRS of its own; sides every step). Returns (the
+    new polygon, info). Raises HecRasModelError when the box does not touch the 2D area."""
+    x0, y0, x1, y1, crs = ext
+    ring = np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], float)
+    ring = np.asarray(densify(ring, max(float(step), 1e-6), closed=True), float)
+    if crs:
+        ring = np.asarray(transformer(srs_from(crs), srs)(ring), float)
+    box = _polygon([tuple(q) for q in ring])
+    if not dom.Intersects(box):
+        raise HecRasModelError("domain_extent does not touch the 2D area (the buffered flood "
+                               "outline); give a box that overlaps it")
+    a0 = dom.GetArea()
+    new = dom.Union(box)
+    if not new.IsValid():
+        new = new.Buffer(0)
+    gx0, gx1, gy0, gy1 = box.GetEnvelope()
+    return new, {"box": [round(float(v), 2) for v in (gx0, gy0, gx1, gy1)], "crs": crs,
+                 "area_before": round(a0, 1), "area_after": round(new.GetArea(), 1)}
 
 
 def _ogr():
@@ -3703,6 +3791,15 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
         raise HecRasModelError(str(e))
     courant_precheck(o, sv)                       # L04: reject a half-set Courant pair before any
                                                   # file is written (see the function)
+    # 3.160.0: the bridge-opening, corner-cell and domain settings, checked before any work
+    from . import hecras_bridges as hbr
+    from . import hecras_corners as hcorn
+    try:
+        brcfg = hbr.settings(o)
+        ccfg = hcorn.settings(o)
+    except (hbr.BridgeError, hcorn.CornerError) as e:
+        raise HecRasModelError(str(e))
+    dext = domain_extent(o)
     dem_ds = GS.open_raster(dem_path)
     dem_wkt = dem_ds.GetProjection()
     dem_gt = dem_ds.GetGeoTransform()
@@ -3910,6 +4007,20 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
                          "2D area not clipped to an ANUGA mesh: {}; the buffered flood outline "
                          "is used, with normal-depth outflow edges where the flood reaches "
                          "it.".format(why_nc))
+    # 3.160.0 (Absaraka 78 h build): the 2D area widened to take in domain_extent (e.g. the lowland
+    # a longer run fills past the old normal-depth line); the cell size stays the flood outline's
+    domain_info = None
+    if dext is not None:
+        dom, domain_info = widen_domain(dom, dext, srs, cell)
+        dom = dom.Simplify(cell / 4.0)
+        notes.append("2D area widened to take in domain_extent {} ({}): {:,.0f} -> {:,.0f} acres; "
+                     "cell size {:g} {u} as for the flood outline{}.".format(
+                         domain_info["box"], domain_info["crs"] or "model CRS",
+                         domain_info["area_before"] * units.L ** 2 / 4046.8564224,
+                         domain_info["area_after"] * units.L ** 2 / 4046.8564224, cell,
+                         "; closed perimeter (outflow 'none')" if sv["outflow"] == "none"
+                         else "", u=units.len_name))
+        log(notes[-1])
     # v3.10.22: the dam line along the embankment crest, traced from the DEM (dam_axis='crest'),
     # else (or when the trace fails) the straight line through the dam point across the flow
     crest_line, crest_sc, crest_rec = None, None, {"asked": axis_mode, "used": "straight"}
@@ -4770,10 +4881,20 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
         slope = (zr - zmin) / Lr2 if (np.isfinite(zr) and Lr2 > 0) else 0.001
         how = "average fall from the dam toe to the boundary (straight line)"
     slope = float(min(max(slope, 1e-4), 0.05))
+    if sv["outflow"] == "none":
+        # 3.160.0 (Absaraka 78 h build): no outflow at all - the perimeter is a closed wall, so
+        # the water stays in the (widened) 2D area; the slope is only reported
+        bc = np.zeros((0, 2))
+        outflow_info["closed"] = True
+        notes.append("Outflow: none (outflow 'none'): no normal-depth boundary; the whole "
+                     "perimeter is a closed wall and the run's water stays in the 2D area. Make the "
+                     "2D area wide enough (domain_extent) and the simulation long enough "
+                     "(sim_hours) for the flood to come to rest.")
+        log(notes[-1])
     # 3.10.85: normal-depth outflow edges wherever the run's flood reaches the perimeter (away
     # from the dam and from the main line), as the ANUGA run's own edges let water out
     outflow_lines = []
-    if sv["outflow"] != "single":
+    if sv["outflow"] not in ("single", "none"):
         reached = _reached(wet, dx0, dy0, acell, dens)
         blocked = ~ok
         for i in idx:
@@ -5117,11 +5238,31 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     structs, ssrc, s_to_model = _model_structures(o, report, to_model, srs, log)
     if structs:
         progress(84, "culverts and bridges")
+    # 3.160.0 (Absaraka D2): inventory bridges at guessed culverts' crossings
+    bmatch, binfo = {}, {"on": brcfg["on"], "bridges": 0, "source": ""}
+    if structs and brcfg["on"]:
+        brs, bsrc = hbr.inventory(brcfg, report, to_model, srs)
+        bmatch, binfo = hbr.match(structs, s_to_model, brs, units, brcfg["match_m"])
+        binfo.update(on=True, source=bsrc, match_m=brcfg["match_m"])
     drop_dry = str(o.get("drop_dry_structures") or os.environ.get(hstr.DROP_DRY_ENV) or
                    "").strip().lower() in ("1", "on", "true", "yes")         # 3.148.0
     sinfo = dict(hstr.connections(structs, s_to_model, perim, cell, terrain_tif, srs, units, log,
-                                  wet_mask=band_wet, drop_dry=drop_dry),
+                                  wet_mask=band_wet, drop_dry=drop_dry, bridges=bmatch),
                  source=ssrc)
+    binfo["cut"] = [dict(c["bridge_opening"], connection=c["name"])
+                    for c in sinfo["exported"] if c.get("bridge_opening")]
+    sinfo["bridge_openings"] = binfo
+    if binfo.get("matched"):
+        notes.append("Bridge openings: {} inventory bridge(s) at guessed culverts' crossings ({}; "
+                     "within {:g} m): {}. The guessed culvert stays and the opening is carried by "
+                     "the 2D faces ({}=off turns this off).".format(
+                         len(binfo["matched"]), binfo["source"], brcfg["match_m"], "; ".join(
+                             "{} at '{}': {}".format(
+                                 c["bridge"], c["connection"], "{} weir point(s) cut, up to "
+                                 "{:.2f} {}".format(c["points_cut"], c["max_cut"], units.len_name)
+                                 if c.get("points_cut") else "already open in the terrain")
+                             for c in binfo["cut"]) or "none exported", hbr.OPEN_ENV))
+        log(notes[-1])
     # 3.10.56: faces on every connection line (breaklines built into the points), then the
     # weir and culvert inverts no lower than the cells they connect (HEC-RAS refuses them)
     if sinfo["exported"] and o.get("structure_breaklines", True):
@@ -5164,6 +5305,28 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             else:
                 raise HecRasModelError(hstr.PROBLEMS_HEAD + "; ".join(a_fail) + " (build with "
                                        "structure_align_check='warn' to write it anyway)")
+    # 3.160.0 (Absaraka D4): corner cells where two line bands meet, on the points the
+    # structure breaklines left (before the barrel anchor and the cell check read the cells)
+    corner_info = None
+    if ccfg["mode"] != "off" and band_g:
+        progress(85, "corner cells")
+        keep_l = [np.asarray(c_["line"], float) for c_ in (sinfo.get("exported") or [])]
+        keep_l += [np.asarray(dam_poly, float), np.asarray(conn_line, float)] + [
+            np.asarray(b_["line"], float) for b_ in ((bplan or {}).get("lines") or [])
+            if b_.get("kind") == "breach"]
+        try:
+            pts, corner_info = hcorn.run(
+                pts, perim, [b_["line"] for b_ in band_g], units.from_ft(bcfg["cell_ft"]),
+                hstr.read_raster(terrain_tif), units, mode=ccfg["mode"], pit_ft=ccfg["pit_ft"],
+                keep_lines=keep_l, cell=cell)
+        except ImportError:                             # pragma: no cover - no scipy
+            corner_info = None
+        if corner_info and corner_info["points_removed"]:
+            mc = mesh_check(perim, pts, cell)
+        cnote = hcorn.note(corner_info, units)
+        if cnote:
+            notes.append(cnote)
+            log(notes[-1])
     # 3.155.0: barrel GIS ends in full-size cells, on the final points (before the cell check,
     # which seats the inverts on the cells the ends now connect to)
     sinfo["barrel_anchor"] = None
@@ -5537,6 +5700,8 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             "breaklines": bl_info,
             "line_bands": band_info,            # 3.10.76
             "culvert_room": cclear,             # 3.138.0
+            "corner_cells": corner_info,        # 3.160.0 (Absaraka D4)
+            "domain_extent": domain_info,       # 3.160.0 (Absaraka 78 h build)
             "plugin_reference": (None if pref is None else
                                  {k: v for k, v in pref.items() if k not in ("t_hr", "q_cfs")}),
             "model_wkt": srs.ExportToWkt(),
@@ -5986,8 +6151,9 @@ def write_layout(path, m, srs, bc_slope_how="", P=None, skipped=()):
         "name": CONN_NAME, "breach_center_sta": float(b["center_station"]),
         "breach_bottom_width": float(b["bottom_width"]),
         "breach_bottom_elev": float(b["bottom_elev"]), "units": u})])
-    layer("Normal depth boundary", ogr.wkbLineString, [(_line(m.bc_line), {
-        "name": BC_NAME, "friction_slope": float(m.bc_slope), "slope_from": bc_slope_how})] + [
+    layer("Normal depth boundary", ogr.wkbLineString, ([(_line(m.bc_line), {
+        "name": BC_NAME, "friction_slope": float(m.bc_slope), "slope_from": bc_slope_how})]
+        if len(m.bc_line) >= 2 else []) + [
         (_line(q["line"]), {"name": q["name"], "friction_slope": float(q["slope"]),
                             "slope_from": "as " + BC_NAME})
         for q in (getattr(m, "outflow_lines", None) or [])])
@@ -6233,8 +6399,11 @@ def write_readme(path, m, info, notes, dam, params):
                 "; inflow {:,.0f} {} until the breach starts keeps the pool".format(
                     info["spillway"]["warmup_inflow"], u.q_name)
                 if info["spillway"].get("warmup_inflow") else "")),
-        "| Downstream boundary | normal depth, slope {:.5f} | {} |".format(
-            info["bc_slope"], info["bc_slope_how"]),
+        ("| Downstream boundary | none: closed perimeter (outflow 'none') | the valley slope "
+         "{:.5f} is only reported |".format(info["bc_slope"])
+         if (info.get("outflow") or {}).get("closed") else
+         "| Downstream boundary | normal depth, slope {:.5f} | {} |".format(
+             info["bc_slope"], info["bc_slope_how"])),
         "| Boundary vs flooded receptors (HEC TD-39) | {} | the normal-depth boundary should be "
         "below every place whose stage is counted |".format(
             "nearest flooded {receptor}: {nearest_ft:,.0f} ft".format(
