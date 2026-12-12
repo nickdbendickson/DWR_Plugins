@@ -305,7 +305,7 @@ def boann_breakline_other_engines_refuse_the_file():
         h = np.zeros((6, 12))
         h[:, :4] = 1.0
         par = _box(d, h, line=[(30.0, -5.0), (30.0, 40.0)], crest=2.0, sim=60.0)
-        for name, run in (("NIT", lambda p: en.run_par(p, backend="cpu", log=_quiet))):
+        for name, run in (("NIT", lambda p: en.run_par(p, backend="cpu", log=_quiet)),):
             try:
                 run(par)
                 raise AssertionError("{} ran a breakline deck".format(name))

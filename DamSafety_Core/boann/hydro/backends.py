@@ -68,7 +68,7 @@ def tile_count(ny, nx):
 # calls them (the profiler lists none).
 OPTIONAL_KERNELS = frozenset(("k_ndep", "k_ndep_fv", "k_ndep_dg2", "k_viscn_dg2", "k_viscf_dg2",
                               "k_visca_dg2", "k_culv_rate", "k_culv_apply", "k_culv_rate_fv2",
-                              "k_culv_apply_fv2"))
+                              "k_culv_apply_fv2", "k_culv_rate_subfv", "k_culv_apply_subfv"))
 FV_KERNELS = ("k_begin_fv", "k_culv_rate", "k_culv_apply", "k_ndep_fv", "k_faces_fv", "k_cont_fv", "k_end_fv",
               "k_tclear_fv", "k_tseed_fv", "k_tgrow_fv")
 FV2_KERNELS = ("k_stage_p_fv2", "k_begin_fv2", "k_culv_rate_fv2", "k_culv_apply_fv2", "k_save_fv2",
