@@ -273,9 +273,13 @@ def _ensure_step(c, step):
 def _snap_edges(xy, dem, lowered, bed):
     """The line's Boann faces: (axis, row, col, x_mid, y_mid, open, bed_m).
 
-    `open` is a face whose two cells were both lowered. `bed_m` is the lower of those two
-    final beds (a crest at that level does not stand above either cell, so the face is
-    dropped). A face with one uncut cell keeps the road."""
+    A face opens when the notch lowered at least one of its cells and the other cell is
+    already at or below that cut. The channel beside a road is often below the invert, so
+    the notch never changes it; requiring both cells to have been lowered left the crest
+    on the face between the cut road and that channel, and Boann held the crest above both
+    beds. A neighbour that still stands above the cut (the next road cell) does not open:
+    its bed is the embankment the crest is there to hold. `bed_m` is the higher of the two
+    final beds, which does not stand above either cell, so the face is dropped."""
     from .metalflood import breakline as bl
     edges = bl.snap(np.asarray(xy, float), dem.nx, dem.ny, float(dem.dx), dem.x0, dem.y0)
     out = []
@@ -284,14 +288,19 @@ def _snap_edges(xy, dem, lowered, bed):
             pair = ((r, c - 1), (r, c))
         else:
             pair = ((r - 1, c), (r, c))
-        ok = True
-        beds = []
+        beds, cut = [], []
+        on_grid = True
         for rr, cc in pair:
-            if not (0 <= rr < dem.ny and 0 <= cc < dem.nx) or not lowered[rr, cc]:
-                ok = False
+            if not (0 <= rr < dem.ny and 0 <= cc < dem.nx) or not np.isfinite(bed[rr, cc]):
+                on_grid = False
                 break
             beds.append(float(bed[rr, cc]))
-        out.append((ax, r, c, float(xm), float(ym), ok, min(beds) if ok else np.inf))
+            if lowered[rr, cc]:
+                cut.append(float(bed[rr, cc]))
+        # a standing road is well above the cut; a channel already at the invert is not
+        open_face = on_grid and bool(cut) and all(b <= max(cut) + 1e-4 for b in beds)
+        out.append((ax, r, c, float(xm), float(ym), open_face,
+                    max(beds) if open_face else np.inf))
     return out
 
 
@@ -299,7 +308,7 @@ def _sample_beds(samples, dem, lowered, bed):
     """The cut bed a crest sample may take, else +inf.
 
     A sample is lowered only when the Boann face it falls on (the snapped edge it is nearest,
-    the same rule as breakline.place) has both cells cut, and the sample sits more than a
+    the same rule as breakline.place) was opened by the notch, and the sample sits more than a
     quarter cell inside that face. Boann then densifies at dx/4 and keeps the lowest sample on
     a face: a low sample on the boundary is interpolated onto the next road face and drops it.
     The quarter-cell rim stays at the road crest, so that interpolation never reaches an uncut
@@ -333,9 +342,10 @@ def _sample_beds(samples, dem, lowered, bed):
 
 
 def open_for_cuts(lines, dem_before, notches):
-    """(lines, n_lowered). Crest samples on a face whose two cells a fallback notch cut are
-    lowered to that cut's final bed. Samples on any other face, and the quarter-cell rim of an
-    opened face, keep the road crest.
+    """(lines, n_lowered). Crest samples on a face the notch opened are lowered to the higher
+    of that face's final beds. A neighbour already at or below the cut counts as open; a
+    neighbour that still stands above the cut keeps the road crest. Samples on any other face,
+    and the quarter-cell rim of an opened face, keep the road crest.
 
     Notches are applied in order, so a later notch that takes its invert from ground an earlier
     notch already lowered opens at that deeper bed. A line that crosses no opened face is
@@ -369,9 +379,10 @@ def open_for_cuts(lines, dem_before, notches):
 
 def crest_seals(lines, dem_before, notches, tol=0.05):
     """Breaklines that still stand more than `tol` metres above the final notch bed on a face
-    both of whose cells were cut. One dict per line. Empty once open_for_cuts has lowered
-    those samples. Samples kept at the road crest on purpose (the next face, the rim of the
-    opening) are not counted: they are what holds the road beside the culvert."""
+    the notch opened (a cell it lowered, and a neighbour already at or below that cut). One
+    dict per line. Empty once open_for_cuts has lowered those samples. Samples kept at the
+    road crest on purpose (a face against a cell that still stands above the cut, the rim of
+    the opening) are not counted: they are what holds the road beside the culvert."""
     if not lines or not notches:
         return []
     bed, lowered = _final_bed(dem_before, notches)

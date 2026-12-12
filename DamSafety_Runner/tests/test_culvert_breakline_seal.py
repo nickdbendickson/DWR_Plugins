@@ -234,6 +234,44 @@ def _depth(folder):
 
 
 @test
+def crest_opens_between_a_cut_road_and_a_channel_already_below_the_invert():
+    """The channel cell beside the road is already below the invert, so the notch lowers only
+    the road cell. The breakline face between them used to keep the road crest (only a face
+    whose two cells were both lowered was opened), and Boann held that crest above both beds.
+    The next road face, against a cell that still stands above the cut, keeps its crest."""
+    ny, nx = 8, 20
+    z = np.zeros((ny, nx))
+    z[:, 10] = 4.0                                 # road on the east side of the x=100 edge
+    before = _grid(z)
+    notch = cond.Notch(np.array([[70.0, 35.0], [130.0, 35.0]]), width_m=16.0,
+                       invert_up_m=0.2, invert_dn_m=0.2, min_half_cells=0.725,
+                       name="35TH")
+    cut, _, n = cond.Edits(notches=[notch]).apply(before)
+    assert n["notches:35TH"] > 0
+    assert cut.data[4, 9] == 0.0, "the channel was already below the invert"
+    assert abs(cut.data[4, 10] - 0.2) < 1e-6, cut.data[4, 10]
+    assert cut.data[3, 10] == 4.0, "the road one cell along stays"
+    ys = np.arange(-5.0, ny * DX + 5.0, 2.0)
+    road = [("35TH", np.column_stack([np.full(len(ys), 100.0), ys, np.full(len(ys), 4.5)]))]
+    assert bls.crest_seals(road, before, [notch]), "the uncut crest seals the channel face"
+    opened, n_low = bls.open_for_cuts(road, before, [notch])
+    assert n_low > 0 and bls.crest_seals(opened, before, [notch]) == []
+    g = _boann(cut.masked())
+    ln = bl.Line("35TH", dict(opened)["35TH"][:, :2], z=dict(opened)["35TH"][:, 2])
+    faces = bl.place([ln], g, cut.masked())
+    ytop = g.ytop
+
+    def at(y):
+        return [k for k in faces if abs(_face_xy(k, g.nx, DX, ytop)[0] - 100.0) < 1.0
+                and abs(_face_xy(k, g.nx, DX, ytop)[1] - y) < 3.0]
+
+    assert at(35.0) == [], "the face between the cut road and the low channel must drop"
+    for y in (25.0, 45.0):
+        got = at(y)
+        assert got and all(faces[k] > 4.0 for k in got), (y, [faces[k] for k in got])
+
+
+@test
 def overlapping_notches_open_at_the_deeper_sequential_bed():
     """A second notch with no invert of its own reads ground the first notch already lowered,
     and cuts deeper than the invert it would take from the uncut road. The crest follows that
