@@ -169,8 +169,10 @@ def open_for_cuts_lowers_only_the_notch_and_place_drops_that_face():
     assert bls.crest_seals(opened, before, [notch]) == []
     by = dict(opened)
     on = by["35TH"]
-    gap = np.abs(on[:, 1] - 35.0) <= 4.0          # the cut row (y 30 to 40)
-    assert gap.any() and np.allclose(on[gap, 2], 0.2), on[gap]
+    # the middle of the cut face is the notch bed; the rim stays at the road crest so the
+    # next face, one cell along the road, is not pulled down by the interpolation
+    mid = np.abs(on[:, 1] - 35.0) <= 1.5
+    assert mid.any() and np.allclose(on[mid, 2], 0.2), on[mid]
     assert np.allclose(on[np.abs(on[:, 1] - 35.0) > 20.0, 2], 4.5)
     assert len(by["levee"]) == 2 and np.allclose(by["levee"][:, 2], 9.0)
     # the input lines were not modified
@@ -200,6 +202,15 @@ def open_for_cuts_lowers_only_the_notch_and_place_drops_that_face():
     assert at_gap(open_) == [], "the lowered crest must drop the face through the notch"
     assert off_gap(open_), "the road off the notch must still hold a crest"
     assert all(open_[k] > 4.0 for k in off_gap(open_))
+    # the face one cell along the road (Boann keeps the lowest interpolated sample) stays at
+    # the road crest. A low sample on the notch boundary used to drop this face too.
+    def beside(crest, y):
+        return [k for k in crest if abs(_face_xy(k, g.nx, DX, ytop)[0] - 100.0) < 1.0
+                and abs(_face_xy(k, g.nx, DX, ytop)[1] - y) < 3.0]
+    for y in (25.0, 45.0):
+        got = beside(open_, y)
+        assert got, (y, sorted(_face_xy(k, g.nx, DX, ytop)[1] for k in open_))
+        assert all(open_[k] > 4.0 for k in got), (y, [open_[k] for k in got])
     # no notches: nothing is lowered, and the same list comes back
     same, n = bls.open_for_cuts(lines, before, [])
     assert n == 0 and same is lines
@@ -220,6 +231,47 @@ def _deck(folder, dem, h, road, extra=()):
 
 def _depth(folder):
     return read_asc(sorted(glob.glob(os.path.join(folder, "res", "run-*.wd")))[-1])
+
+
+@test
+def overlapping_notches_open_at_the_deeper_sequential_bed():
+    """A second notch with no invert of its own reads ground the first notch already lowered,
+    and cuts deeper than the invert it would take from the uncut road. The crest follows that
+    deeper bed. Computed on the uncut grid, the crest stayed at the higher invert and Boann
+    kept a face over the deeper cut."""
+    ny, nx = 8, 20
+    z = np.zeros((ny, nx))
+    z[:, 9:11] = 4.0
+    before = _grid(z)
+    first = cond.Notch(np.array([[80.0, 35.0], [120.0, 35.0]]), width_m=12.0,
+                       invert_up_m=1.0, invert_dn_m=1.0, min_half_cells=0.5, name="first")
+    # one end sits on the cells `first` cuts, so the auto invert becomes 1.0 and the corridor
+    # (a fresh row of the road) is cut to 1.0. On the uncut road the same end reads 4.0 and
+    # this notch cuts nothing.
+    second = cond.Notch(np.array([[100.0, 35.0], [100.0, 55.0]]), width_m=12.0,
+                        min_half_cells=0.5, name="second")
+    cut, _, counts = cond.Edits(notches=[first, second]).apply(before)
+    assert counts["notches:second"] > 0, counts
+    assert float(np.min(cut.data[:, 9:11])) <= 1.0 + 1e-6
+    ys = np.arange(-5.0, ny * DX + 5.0, 2.0)
+    road = [("road", np.column_stack([np.full(len(ys), 100.0), ys, np.full(len(ys), 4.5)]))]
+    opened, n_low = bls.open_for_cuts(road, before, [first, second])
+    assert n_low > 0
+    assert bls.crest_seals(opened, before, [first, second]) == []
+    g = _boann(cut.masked())
+    ln = bl.Line("road", dict(opened)["road"][:, :2], z=dict(opened)["road"][:, 2])
+    faces = bl.place([ln], g, cut.masked())
+    ytop = g.ytop
+    # every face Boann kept stands above the cut bed; a face over the deeper cut is gone
+    for key, crest in faces.items():
+        ax, f = key
+        if ax == 0:
+            r, c = divmod(f, g.nx + 1)
+            beds = [cut.data[r, c - 1], cut.data[r, c]]
+        else:
+            r, c = divmod(f, g.nx)
+            beds = [cut.data[r - 1, c], cut.data[r, c]]
+        assert crest > max(beds) + 1e-6, (crest, beds, _face_xy(key, g.nx, DX, ytop))
 
 
 @test
