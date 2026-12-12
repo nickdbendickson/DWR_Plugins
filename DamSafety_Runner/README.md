@@ -273,6 +273,20 @@ HEC-RAS 6.6 and later can stop a 2D outer iteration that has stalled, instead of
 - It does not repair a mesh problem: a cell that hits the iteration limit over and over (a perched culvert-outlet cell, a sliver cell) is a geometry fault to fix in the mesh. Compare a run with and without it before you use it for breach studies: it can end an iteration earlier with a looser water-surface error.
 - The on-value written for the check box (`ADV_CONV_ON` in `core/hecras_model.py`) is `-1`, matching a plan HEC-RAS 6.6+ saved with Advanced Convergence ticked (`ND00199.p01`). Tolerances are written unpadded.
 
+## HEC-RAS export: bridge openings, corner cells and a wider closed domain (3.160.0)
+The fixes made by hand for the Absaraka HEC-RAS comparison (A3 and the 78 h run, December 2026) are part of the export. Each is a build option of `build_model` (the option wins over the environment variable).
+
+- **Bridge openings** (`bridge_openings`, `NDBREACH_HECRAS_BRIDGE_OPENINGS`, default on). A guessed culvert (`guess:` in its name, or a guess the run sized) within `bridge_match_m` (`NDBREACH_HECRAS_BRIDGE_MATCH_M`, default 75 m) of an inventory bridge keeps its guessed box; the bridge opening W = spans x min(max span, structure length / spans) (NBI items 45, 48, 49) is cut into the road weir, centred on the lowest ground beside the road near the crossing, down to the ground 20-45 ft outside the deck and never below the channel bed. Bridges come from `bridge_inventory` (`NDBREACH_HECRAS_BRIDGE_INVENTORY`: GeoPackage, GeoJSON or shapefile paths separated by `;;`) or, without it, from `run_report.json` `inventory_bridges` (written by runs from 3.160.0). Without either, nothing changes. A bridge that is already a run bridge structure is left alone. The cuts are in `info["structures"]["bridge_openings"]` and in the build notes.
+- **Corner cells** (`corner_cells`: `merge` (default), `check` or `off`, `NDBREACH_HECRAS_CORNER_CELLS`; `corner_pit_ft`, `NDBREACH_HECRAS_CORNER_PIT_FT`, default 1 ft). Where two banded lines (roads, embankments) meet, the cell inside the corner is checked: when its 10th-percentile ground is more than `corner_pit_ft` above its minimum (a pit cell that holds the iteration), its corner block is removed so the cell merges with it, if that makes the pit shallower and keeps the cell within 8 faces. Points near a structure connection, the dam or breach lines or the perimeter never go. `check` only reports (`info["corner_cells"]`).
+- **A wider domain** (`domain_extent`, `NDBREACH_HECRAS_DOMAIN_EXTENT`: `xmin,ymin,xmax,ymax`; `domain_extent_crs`, `NDBREACH_HECRAS_DOMAIN_EXTENT_CRS`, default the model CRS, for example `EPSG:2266`). The 2D area (the buffered flood outline) is united with the box at the same cell size; a box that does not touch the 2D area is refused. Off when unset.
+- **A closed perimeter** (`"solver": {"outflow": "none"}`, `NDBREACH_HECRAS_OUTFLOW=none`). No downstream normal-depth line is written: the water stays in the 2D area (the 78 h build). Use it with a domain wide enough to hold the flood. For a longer run, `sim_hours` already extends the hydrograph with zero flow.
+
+Example for a comparison run (feet, ND South):
+
+    NDBREACH_HECRAS_DOMAIN_EXTENT=2806000,450500,2832000,478000
+    NDBREACH_HECRAS_DOMAIN_EXTENT_CRS=EPSG:2266
+    NDBREACH_HECRAS_OUTFLOW=none
+
 ## DEM resampling onto the model grid
 
 The DEM is warped onto the model grid with the **DEM resampling** setting: the advanced

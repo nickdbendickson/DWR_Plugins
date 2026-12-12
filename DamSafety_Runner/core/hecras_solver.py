@@ -65,6 +65,9 @@ outflow             NDBREACH_HECRAS_OUTFLOW            auto     single
                     run's flood reaches gets a normal-depth outflow line besides the main
                     downstream one. 'anuga': the same, but a WARNING when there is no mesh.
                     'edges': no clip, outflow edges. 'single': the old single downstream line.
+                    3.160.0 'none': no normal-depth line at all, a closed perimeter (the
+                    Absaraka 78 h build: with the build option domain_extent widening the 2D
+                    area and sim_hours long enough for the flood to come to rest).
 outflow_min_cells   NDBREACH_HECRAS_OUTFLOW_MIN_CELLS  1.0      -
                     an outflow stretch shorter than this x the cell is dropped (0.5-20).
 anuga_mesh          NDBREACH_HECRAS_ANUGA_MESH         ''       -
@@ -134,7 +137,7 @@ import os
 MAX_ITER_LIMIT = 40          # HEC-RAS 2D editor: 0 - 40
 D1D2_LIMIT = 20              # HEC-RAS 1D/2D options: 0 - 20
 DT_MODES = ("cap", "fixed", "courant")
-OUTFLOW_MODES = ("auto", "anuga", "edges", "single")
+OUTFLOW_MODES = ("auto", "anuga", "edges", "single", "none")
 PROGRESSIONS = ("sine", "linear")
 SINE_POINTS = 11
 ANUGA_MESH_CSV = os.path.join("anuga", "mesh_boundary.csv")

@@ -3680,6 +3680,13 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         report["structures_used"] = [s.to_dict() for s in st.structures]
         json.dump([s.to_dict() for s in st.structures],
                   open(os.path.join(model_dir, "structures.json"), "w", encoding="utf-8"), indent=2)
+    # 3.160.0: the inventory's bridges (NBI / NDDOT, work CRS), for the HEC-RAS export's bridge
+    # openings at guessed culverts (hecras_bridges; Absaraka D2). Report only: the run key and
+    # the flood are unchanged
+    from . import hecras_bridges as _hbr
+    _ibr = _hbr.report_records(getattr(st, "culvert_inventory", None))
+    if _ibr:
+        report["inventory_bridges"] = _ibr
 
     # --- S7 (3.22.x): road / rail / STRUCTURES crossings still blocked after the cuts ------
     # Report only; never fails a run. Walk the flow path on the model DEM AFTER the culvert,

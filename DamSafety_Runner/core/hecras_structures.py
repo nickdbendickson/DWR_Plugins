@@ -148,13 +148,16 @@ def is_dry(line_u, wet_mask):
 
 
 def connections(structs, to_model, perim, cell, terrain_tif, srs, units, log=None,
-                used=None, wet_mask=None, drop_dry=False):
+                used=None, wet_mask=None, drop_dry=False, bridges=None):
     """The build loop of build_model: each structure as a connection inside the 2D area.
     Returns {'exported': [...], 'skipped': [...]} (the sinfo of build_model, less 'source').
     3.148.0 (HEC TD-39: a structure the water never reaches need not be modelled, and
     structures are a main source of instability): drop_dry leaves out a structure the run's
-    flood (wet_mask) never reached, as skipped with the reason."""
+    flood (wet_mask) never reached, as skipped with the reason.
+    3.160.0: bridges {structure index: hecras_bridges.match record}: the inventory bridge at a
+    guessed culvert's crossing, its opening cut into that connection's weir (Absaraka D2)."""
     log = log or (lambda m: None)
+    bridges = bridges or {}
     used = set(used or (hm.CONN_NAME, hm.AREA_NAME, hm.SA_NAME))
     out = {"exported": [], "skipped": [], "renamed": []}
     todo = []
@@ -193,11 +196,13 @@ def connections(structs, to_model, perim, cell, terrain_tif, srs, units, log=Non
             ground = (lambda xy, g=g: hm._sample(g[0], g[1], g[2], g[3], xy))
             avoid = [(e["name"], e["line"]) for e in out["exported"]]
             c, whynot = hm.structure_connection(s, line_u, ground, perim, cell, g[3], units, "",
-                                                avoid, [(lab, q) for j, lab, q in crests if j != i])
+                                                avoid, [(lab, q) for j, lab, q in crests if j != i],
+                                                bridge=bridges.get(i))
             if whynot and any(j > i for j, _, _ in crests):
                 c, whynot = hm.structure_connection(s, line_u, ground, perim, cell, g[3], units,
                                                     "", avoid, [(lab, q) for j, lab, q in crests
-                                                                if j in done])
+                                                                if j in done],
+                                                    bridge=bridges.get(i))
         if whynot and g is not None and s.kind != "culvert" and "too close to" in whynot:
             # 3.10.56: a bridge / notch on the same road crossing as a connection already
             # placed (an NBI bridge on a guessed culvert's crossing): its gap goes into that
@@ -775,6 +780,14 @@ def parse_g01(path):
             if name == hm.CONN_NAME and L[i + 2].startswith("Connection Line="):
                 out["dam_line"], _ = _xy_block(L, i + 3, int(L[i + 2].split("=")[1]))
         elif s.startswith("BC Line Name=") and "bc_line" not in out:
+            out["bc_line"] = i
+    if "bc_line" not in out:
+        # 3.160.0: a closed perimeter (outflow 'none') has no BC line: the connections go before
+        # the IC points, else before the closing LCMann lines
+        i = next((i for i, s in enumerate(L) if s.startswith("IC Point Name=")), None)
+        if i is None:
+            i = next((i for i, s in enumerate(L) if s.startswith("LCMann Time=")), None)
+        if i is not None:
             out["bc_line"] = i
     for k in ("perimeter", "points", "bc_line"):
         if k not in out:
