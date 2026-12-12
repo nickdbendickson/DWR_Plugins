@@ -229,3 +229,135 @@ def key(lines):
     zs = float(sum(float(np.sum(c[:, 2])) for _n, c in lines))
     xs = float(sum(float(np.sum(c[:, 0]) + np.sum(c[:, 1])) for _n, c in lines))
     return {"lines": len(lines), "points": int(pts), "z_sum": round(zs, 1), "xy_sum": round(xs, 0)}
+
+
+# --- 3.160.0: a fallback culvert cut must open the breakline that crosses it ---------------
+# The crest is sampled from the uncut terrain. Boann keeps a face whose crest stands above both
+# cells, and on sub-grid FV raises every sub-edge sill of that face to the crest. A notch that
+# has already lowered the DEM is sealed again: the water ponds at the road crest. Lowering the
+# crest points that sit on the notch to the notch invert drops that face (the crest is no longer
+# above the cut cells) and leaves the sub-edge sills at the cut bed.
+
+def _cut_targets(dem, notches):
+    """Notch invert on each cell the notches would cut, +inf elsewhere. `dem` is the grid
+    before the cut (the one Notch.apply reads)."""
+    z = dem.masked()
+    target = np.full(z.shape, np.inf)
+    for n in notches or []:
+        got = n.opening(dem, z)
+        if got is None:
+            continue
+        (r0, r1, c0, c1), corridor, tgt = got
+        sub = target[r0:r1, c0:c1]
+        m = corridor & np.isfinite(tgt)
+        sub[m] = np.minimum(sub[m], tgt[m])
+        target[r0:r1, c0:c1] = sub
+    return target
+
+
+def _ensure_step(c, step):
+    """Points every `step` along a crest polyline, z interpolated. A line whose segments are
+    already that short is returned unchanged (a 0.5 m crest line is not coarsened)."""
+    c = np.asarray(c, float)
+    if len(c) < 2 or c.shape[1] < 3:
+        return c
+    seg = np.hypot(np.diff(c[:, 0]), np.diff(c[:, 1]))
+    if float(seg.max()) <= step * 1.01:
+        return c
+    pts = [c[0]]
+    for a, b, L in zip(c[:-1], c[1:], seg):
+        n = max(1, int(math.ceil(float(L) / step))) if L > 0.0 else 1
+        for k in range(1, n + 1):
+            pts.append(a + (b - a) * (k / float(n)))
+    return np.asarray(pts, float)
+
+
+def _vertex_targets(c, dem, target):
+    """The lowest notch invert of the cut cells a vertex sits on (within half a cell diagonal
+    of a cut-cell centre, so a vertex on the shared edge of a cut cell counts), else +inf."""
+    dx = float(dem.dx)
+    jj, ii = np.nonzero(np.isfinite(target) & (target < np.inf))
+    out = np.full(len(c), np.inf)
+    if len(jj) == 0 or len(c) == 0:
+        return out
+    cx = dem.x0 + (ii.astype(float) + 0.5) * dx
+    cy = dem.y0 - (jj.astype(float) + 0.5) * dx
+    cz = target[jj, ii]
+    reach2 = (0.5 * math.sqrt(2.0) * dx + 1e-3) ** 2
+    xy = np.asarray(c[:, :2], float)
+    for a in range(0, len(xy), 4096):
+        p = xy[a:a + 4096]
+        d2 = (p[:, None, 0] - cx[None, :]) ** 2 + (p[:, None, 1] - cy[None, :]) ** 2
+        vals = np.where(d2 <= reach2, cz[None, :], np.inf)
+        out[a:a + 4096] = vals.min(axis=1)
+    return out
+
+
+def open_for_cuts(lines, dem_before, notches):
+    """(lines, n_lowered). Crest points that sit on a fallback-notch cut are lowered to the
+    notch invert; every other point is unchanged.
+
+    A line that does not cross a cut is returned with its own vertices (not densified), so a
+    run whose culverts all placed as links writes the same breakline file as before. A sparse
+    line that does cross is densified to half a cell first: two vertices outside the notch
+    would otherwise interpolate the uncut crest straight across the opening. The input list
+    is not modified."""
+    if not lines or not notches:
+        return lines, 0
+    target = _cut_targets(dem_before, notches)
+    if not np.any(np.isfinite(target) & (target < np.inf)):
+        return lines, 0
+    step = max(0.5 * float(dem_before.dx), 0.5)
+    out, n_low = [], 0
+    for name, c in lines:
+        c = np.asarray(c, float)
+        if c.ndim != 2 or c.shape[1] < 3 or len(c) < 2:
+            out.append((name, np.array(c, dtype=float, copy=True)))
+            continue
+        sampled = _ensure_step(c, step)
+        tv = _vertex_targets(sampled, dem_before, target)
+        m = np.isfinite(tv) & (tv < sampled[:, 2] - 1e-9)
+        if not m.any():
+            out.append((name, np.array(c, dtype=float, copy=True)))
+            continue
+        sampled = np.array(sampled, dtype=float, copy=True)
+        n_low += int(m.sum())
+        sampled[m, 2] = tv[m]
+        out.append((name, sampled))
+    return out, n_low
+
+
+def crest_seals(lines, dem_before, notches, tol=0.05):
+    """Breaklines that still stand more than `tol` metres above a fallback-notch invert where
+    they cross the cut. One dict per line: name, the worst point, crest_m, invert_m, above_m,
+    points. Empty when the crest has been lowered to the invert (open_for_cuts) or the line
+    misses the cut. Boann would keep that face, and sub-grid FV would raise every sub-edge
+    sill of it back to the crest, so the DEM notch passes no water."""
+    if not lines or not notches:
+        return []
+    target = _cut_targets(dem_before, notches)
+    if not np.any(np.isfinite(target) & (target < np.inf)):
+        return []
+    step = max(0.5 * float(dem_before.dx), 0.5)
+    seals = []
+    for name, c in lines:
+        c = np.asarray(c, float)
+        if c.ndim != 2 or c.shape[1] < 3 or len(c) < 2:
+            continue
+        sampled = _ensure_step(c, step)
+        tv = _vertex_targets(sampled, dem_before, target)
+        above = np.isfinite(tv) & (sampled[:, 2] > tv + float(tol))
+        if not above.any():
+            continue
+        k = int(np.argmax(np.where(above, sampled[:, 2] - tv, -np.inf)))
+        seals.append({
+            "name": str(name),
+            "x": round(float(sampled[k, 0]), 2),
+            "y": round(float(sampled[k, 1]), 2),
+            "crest_m": round(float(sampled[k, 2]), 3),
+            "invert_m": round(float(tv[k]), 3),
+            "above_m": round(float(sampled[k, 2] - tv[k]), 3),
+            "points": int(above.sum()),
+        })
+    seals.sort(key=lambda e: e["above_m"], reverse=True)
+    return seals

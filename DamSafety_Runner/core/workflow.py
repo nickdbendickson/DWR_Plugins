@@ -2972,6 +2972,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         links the culverts stay uncut and go to the deck as links; one the link cannot be
         placed for is cut as before. Otherwise every structure is cut and there are no links."""
         if not boann_links_on(st):           # read per pass: guessed culverts join later
+            _cut_open["before"] = None
+            _cut_open["notches"] = ()
             return dem_for("lisflood", bnds, cell), []
         g = dem_for(structmod.MODEL_BOANN_LINKS, bnds, cell)
         specs, fallback, notes = structmod.boann_culverts(st.structures, g)
@@ -2981,8 +2983,16 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                     notes.append("Culvert {}: left out (culvert_cut is off, so it is not cut "
                                  "into the DEM instead).".format(nm))
             fallback = [(s, nm) for s, nm in fallback if not getattr(s, "no_cut", False)]
+        _cut_open["before"] = None
+        _cut_open["notches"] = ()
         if fallback:
-            g, _, _ = cond.Edits(notches=[s.notch(cell) for s, _nm in fallback]).apply(g)
+            # 3.160.0: remember the grid BEFORE the cut and the notches, so the breakline
+            # crest through each cut can be lowered to the same invert (opened_breaklines).
+            # The road crest is sampled from the uncut terrain; left alone it seals the notch.
+            _notches = [s.notch(cell) for s, _nm in fallback]
+            _cut_open["before"] = g.like(g.data.copy())
+            _cut_open["notches"] = _notches
+            g, _, _ = cond.Edits(notches=_notches).apply(g)
         for n in notes:
             if n not in warnings:
                 warnings.append(n)
@@ -2994,6 +3004,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         return g, specs
 
     _bl_cache = {}
+    _cut_open = {"before": None, "notches": ()}
 
     def breaklines_for(dem):
         """3.153.0: the Boann breaklines of this run ([(name, (m, 3) x y crest_m)] in the model
@@ -3033,6 +3044,32 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                           width_m=float(getattr(st, "breakline_width_m", None)
                                                         or blmod.WIDTH_DEFAULT_M))
         return _bl_cache["lines"]
+
+    def opened_breaklines(dem):
+        """The run's breaklines, with the crest lowered to the notch invert where a fallback
+        culvert was cut into the DEM. A line that crosses no such cut is unchanged."""
+        lines = breaklines_for(dem)
+        before, notches = _cut_open["before"], _cut_open["notches"]
+        if not lines or not notches or before is None:
+            return lines
+        opened, n_low = blmod.open_for_cuts(lines, before, notches)
+        left = blmod.crest_seals(opened, before, notches)
+        report["boann_breakline_openings"] = {
+            "vertices": int(n_low), "cuts": len(notches), "still_sealed": len(left)}
+        if n_low:
+            log("Opened the breakline crest through {} fallback culvert cut(s) ({} crest "
+                "point(s) lowered to the notch invert) so the road or rail crest does not "
+                "seal the DEM cut.".format(len(notches), n_low))
+        if left:
+            w = ("{} breakline(s) still seal a fallback culvert cut after the crest was "
+                 "lowered (worst {:.2f} m above the notch invert, {}). The DEM notch is open "
+                 "but Boann holds that crest on the cell edge, and on sub-grid FV raises "
+                 "every sub-edge sill of the face back up to it.".format(
+                     len(left), left[0]["above_m"], left[0]["name"]))
+            if w not in warnings:
+                warnings.append(w)
+                log(w)
+        return opened
 
     # --- 3.10.90: inventory bridges checked against the road they carry (DWR-3034) -----
     # moved to the road's opening only on evidence (core/bridge_snap); every move is a warning
@@ -3695,17 +3732,30 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             # culverts are NOT cut (flood_dem); a crossing at a linked culvert is listed as
             # "linked" (capacity-limited), not as a wall. LISFLOOD-FP keeps the all-cut DEM.
             _open = []
+            _fb_left = []
             if boann_links_on(st):
                 _cc_dem = dem_for(structmod.MODEL_BOANN_LINKS, bounds, cs)
                 _sp, _fb, _nt = structmod.boann_culverts(st.structures, _cc_dem)
-                if _fb:
-                    _cc_dem, _, _ = cond.Edits(notches=[s.notch(cs) for s, _n in _fb
-                                                        if not getattr(s, "no_cut", False)]
+                _fb_left = [(s, nm) for s, nm in _fb if not getattr(s, "no_cut", False)]
+                if _fb_left:
+                    _cc_dem, _, _ = cond.Edits(notches=[s.notch(cs) for s, _n in _fb_left]
                                                ).apply(_cc_dem)
                 _open = [np.array([sp["up"], sp["dn"]], dtype=float) for sp in _sp]
             else:
                 _cc_dem = dem_for("lisflood", bounds, cs)
+                # every culvert was cut into this DEM; one the planning trace misses is
+                # still a wall if the cut did not open it
+                _fb_left = [(s, s.name or "culvert") for s in (st.structures or [])
+                            if s.kind == structmod.KIND_CULVERT and not getattr(s, "no_cut", False)]
             _cc = structmod.crossing_barriers(_cc_dem, path, _cross_lines, cs, open_lines=_open)
+            # 3.160.0: the planning trace is one steepest-descent line. A fallback culvert
+            # off it (Absaraka 35TH ST SE: the trace had already left the channel) was never
+            # measured. Walk each fallback culvert as well; a barrier already listed is kept.
+            if _fb_left:
+                _cc = structmod.merge_crossing_checks(
+                    _cc, _cc_dem,
+                    [structmod.extended_trace(s.line, cs) for s, _nm in _fb_left],
+                    _cross_lines, cs, open_lines=_open)
             if _cc:
                 for _b in _cc["barriers"] + _cc.get("linked_barriers", []):
                     _i = _b.get("line_index", -1)
@@ -3716,9 +3766,10 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 if _cc["blocked"]:
                     _what = ("road/rail" if (getattr(st, "road_lines", None)
                                              or getattr(st, "rail_lines", None)) else "structure")
-                    _cw = ("{} " + _what + " crossing(s) on the flow path are still blocked after "
+                    _cw = ("{} " + _what + " crossing(s) are still blocked after "
                            "the culvert and bridge cuts (worst residual embankment {:.2f} m "
-                           "above the upstream channel, at {:g} m cells). The model holds that "
+                           "above the upstream channel, at {:g} m cells), on the flow path or "
+                           "at a culvert the flow path does not cross. The model holds that "
                            "embankment as a wall there; add or widen a culvert, bridge or "
                            "notch, or model at a finer cell. Report only; the run is "
                            "unchanged.").format(_cc["blocked"], _cc["worst_height_m"],
@@ -3909,7 +3960,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 terrain_breach=tb_spec,
                 culverts=cv_links,
                 storm=stormmod.settings_storm(st),
-                breaklines=breaklines_for(dem),
+                breaklines=opened_breaklines(dem),
                 **stable_kw())
         lst = settings()
         wd = os.path.join(model_dir, "lisflood" + tag)
@@ -4114,7 +4165,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                      terrain_breach=tb_spec,
                                      culverts=cv_links,
                                      storm=stormmod.settings_storm(st),
-                                     breaklines=breaklines_for(dem),
+                                     breaklines=opened_breaklines(dem),
                                      **stable_kw())
         wd = os.path.join(model_dir, "lisflood" + tag)
         lfmod.breaklines_on_grid(lst, dem)       # 3.154.0: the lines its deck held
@@ -6852,6 +6903,19 @@ def render_report(r):
         if bl.get("cut_instead"):
             lines += ["", "Cut into the DEM instead (no link could be placed): {}.".format(
                 ", ".join(bl["cut_instead"]))]
+        op = r.get("boann_breakline_openings") or {}
+        if op.get("vertices"):
+            lines += ["",
+                      "The breakline crest was lowered to the notch invert through {} of those "
+                      "cuts ({} crest point(s)), so the road or rail crest does not seal the "
+                      "DEM notch. A crest left at the road would hold the water there: Boann "
+                      "keeps a face above both cut cells, and on sub-grid FV raises every "
+                      "sub-edge sill of that face back up to the crest.".format(
+                          op.get("cuts"), op.get("vertices"))]
+        if op.get("still_sealed"):
+            lines += ["",
+                      "{} breakline(s) still stand above a fallback cut after that lowering; "
+                      "see Things to check.".format(op["still_sealed"])]
         lines += [""]
     if r.get("boann_breaklines"):                     # 3.153.0
         bk = r["boann_breaklines"]
