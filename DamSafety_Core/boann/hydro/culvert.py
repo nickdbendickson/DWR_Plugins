@@ -461,7 +461,7 @@ def _neighborhood_below(grid, z, end, outward, soffit):
     return [(j, i) for dist, j, i in found if dist <= nearest + 0.5 * dx]
 
 
-def _end_patch(c, grid, z, end, outward, coupling, depth=0.0, shift=0.0):
+def _end_patch(c, grid, z, end, outward, coupling, depth=0.0, shift=0.0, wide=True):
     """(rows, cols) of the cells a culvert end draws from or feeds.
 
     'patch' (design candidate C2): one layer of cells across the barrel direction at the end,
@@ -469,8 +469,10 @@ def _end_patch(c, grid, z, end, outward, coupling, depth=0.0, shift=0.0):
     (at least the one layer); 'cell' (C1): the one cell holding the end point. `shift` moves
     the layer that many metres further out (the cells a culvert reads its levels from).
     Only valid cells whose bed is below the soffit (end invert + rise) count; with none, the
-    layer steps one cell further out, up to PATCH_TRIES times, and then the same reach is
-    searched off the barrel axis (a channel cell beside the road fill)."""
+    layer steps one cell further out, up to PATCH_TRIES times. With `wide` (the exchange
+    patch), the same reach is then searched off the barrel axis for the channel cell beside
+    the road fill. The level layer leaves `wide` off: a side pit out there is not the gauge,
+    and the caller reads the level from the inlet cell instead."""
     dx = grid.dx
     upstream = end is c.up
     inv = c.inv_up if upstream else c.inv_dn
@@ -506,19 +508,25 @@ def _end_patch(c, grid, z, end, outward, coupling, depth=0.0, shift=0.0):
             return keep
     # 14.11.2: the strip missed. A fill cell on the barrel axis is above the soffit; the
     # channel cell beside it, within the same reach, is the one the link can draw from.
-    wide = _neighborhood_below(grid, z, end, outward, soffit)
+    # 14.11.3: not for the level layer. That search is already a cell outward, and this
+    # neighbourhood drops the inlet (it lies back toward the barrel), so a different low
+    # cell would become the gauge and the road would stay uncut.
     if wide:
-        return wide
+        found = _neighborhood_below(grid, z, end, outward, soffit)
+        if found:
+            return found
     raise CulvertError("culvert {}: no valid cell with bed below the soffit ({:.2f} m) within {} "
                        "cells of its {} end".format(c.name, soffit, PATCH_TRIES,
                                                     "upstream" if upstream else "downstream"))
 
 
 def _end_patch_or_none(c, grid, z, end, outward, coupling, depth=0.0, shift=0.0):
-    """_end_patch, or None when no cell below the soffit is in reach (the caller then reads
-    levels from the exchange patch)."""
+    """The on-axis level layer, or None when it is all above the soffit.
+
+    No off-axis search: the inlet cell is behind this layer, and a side pit in the window
+    is not its gauge. The caller then reads the level from the exchange patch."""
     try:
-        return _end_patch(c, grid, z, end, outward, coupling, depth, shift)
+        return _end_patch(c, grid, z, end, outward, coupling, depth, shift, wide=False)
     except CulvertError:
         return None
 
@@ -526,9 +534,9 @@ def _end_patch_or_none(c, grid, z, end, outward, coupling, depth=0.0, shift=0.0)
 def patches(c, grid, z, coupling="patch", depth=0.0, sense=0.0):
     """(inlet cells, outlet cells, inlet level cells, outlet level cells) as lists of (row, col);
     the level cells are the patches themselves when sense is 0, else the layer `sense` metres
-    (at least one cell) further out. When that further layer is all above the soffit (the bank
-    one cell past a ditch, on a grid coarser than the ditch), the levels are read from the
-    patches: a dry bank cell is not the barrel's gauge, and the inlet cell is."""
+    (at least one cell) further out, on the barrel axis only. When that layer is all above
+    the soffit (the bank one cell past a ditch, or only a side pit further out), the levels
+    are read from the patches: the inlet cell is the gauge."""
     ux = (c.dn[0] - c.up[0])
     uy = (c.dn[1] - c.up[1])
     L = math.hypot(ux, uy)

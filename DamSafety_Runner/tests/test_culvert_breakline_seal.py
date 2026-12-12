@@ -105,6 +105,24 @@ def soffit_bank_above_the_crown_senses_from_the_inlet():
 
 
 @test
+def soffit_sense_ignores_a_side_pit_and_reads_the_inlet():
+    """The on-axis bank past the ditch is above the crown, and a pit sits beside that outward
+    cell, also below the soffit. The level search is centred a cell out and drops anything
+    back toward the barrel, so the pit used to become the gauge and the inlet was skipped.
+    The link still reads its level from the inlet cell."""
+    ny, nx = 12, 16
+    up, dn = (45.0, 65.0), (105.0, 65.0)
+    z = _fill(ny, nx, [(5, 4), (5, 10), (6, 2)])   # ditch ends, plus a pit west and south
+    g = _boann(z)
+    c = _culvert("ditch", up, dn, span=1.2, barrels=1)
+    pin, pout, sin, sout = cv.patches(c, g, z, "patch", 0.0, c.rise)
+    assert pin == [(5, 4)], pin
+    assert pout == [(5, 10)], pout
+    assert sin == pin and sout == pout, (sin, sout)
+    assert (6, 2) not in sin and (6, 2) not in sout
+
+
+@test
 def soffit_still_refuses_when_every_cell_is_above_the_crown():
     """No cell within 3 of either end is below the soffit: the link is still refused, with the
     same error, and the Runner cuts it into the DEM instead."""
