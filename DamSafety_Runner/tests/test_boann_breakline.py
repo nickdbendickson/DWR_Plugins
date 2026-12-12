@@ -61,6 +61,7 @@ def _box(d, h, z=None, dx=5.0, line=None, crest=None, sim=600.0, extra=()):
 
 def _run(par, engine, backend="cpu"):
     run = {"acc": e9.run_par, "fv1": ef.run_par,
+           "fv2": lambda p, **kw: ef.run_par(p, order=2, **kw),
            "dg2": lambda p, **kw: ef.run_par(p, order=3, **kw)}[engine]
     s = run(par, backend=backend, log=_quiet)
     d = os.path.dirname(par)
@@ -73,7 +74,7 @@ def _run(par, engine, backend="cpu"):
 def boann_breakline_snap_is_watertight():
     """A line at any angle becomes a connected staircase of cell edges: a diagonal crest holds
     the water on its side of the box with not a drop through."""
-    for engine in ("acc", "fv1"):
+    for engine in ("acc", "fv1", "fv2"):
         d = tempfile.mkdtemp(prefix="blw_")
         try:
             ny = nx = 24
@@ -100,14 +101,15 @@ def boann_breakline_snap_is_watertight():
 
 @test
 def boann_breakline_holds_still_water_and_keeps_a_lake_at_rest():
-    """ACC, FV1, DG2 and the float32 ACC build: water below a 1.5 m crest stays on its side; a
+    """ACC, FV1, FV2, DG2 and the float32 ACC build: water below a 1.5 m crest stays on its side; a
     lake 1 m deep over a 0.5 m crest does not move; with the crest at 0.5 m the water levels
     across."""
     ny, nx, dx = 8, 40, 5.0
     xc = (np.arange(nx) + 0.5) * dx
     half = np.tile(np.where(xc < 100.0, 1.0, 0.0), (ny, 1))
     line = [(100.0, -5.0), (100.0, ny * dx + 5.0)]
-    for engine, backend in (("acc", "cpu"), ("acc", "cpu32"), ("fv1", "cpu"), ("dg2", "cpu")):
+    for engine, backend in (("acc", "cpu"), ("acc", "cpu32"), ("fv1", "cpu"), ("fv2", "cpu"),
+                            ("dg2", "cpu")):
         for h, crest, want in ((half, 1.5, "held"), (np.ones((ny, nx)), 0.5, "rest"),
                                (half, 0.5, "over")):
             d = tempfile.mkdtemp(prefix="bls_")
@@ -132,12 +134,12 @@ def boann_breakline_holds_still_water_and_keeps_a_lake_at_rest():
 @test
 def boann_breakline_below_ground_changes_nothing():
     """A breakline whose crest is not above both cells' ground places no face, and the run is
-    bit for bit the run without the file (ACC, FV1 and DG2)."""
+    bit for bit the run without the file (ACC, FV1, FV2 and DG2)."""
     ny, nx, dx = 6, 30, 5.0
     xc = (np.arange(nx) + 0.5) * dx
     h = np.tile(np.where(xc < 60.0, 1.0, 0.0), (ny, 1))
     z = np.tile(0.002 * xc, (ny, 1))
-    for engine in ("acc", "fv1", "dg2"):
+    for engine in ("acc", "fv1", "fv2", "dg2"):
         outs = []
         for line in (None, [(75.0, -5.0), (75.0, 40.0)]):
             d = tempfile.mkdtemp(prefix="bln_")
@@ -222,6 +224,7 @@ def _fill_series(engine, dx, breakline):
     try:
         par, xc = _fill_case(d, dx, breakline)
         {"acc": e9.run_par, "fv1": ef.run_par,
+         "fv2": lambda p, **kw: ef.run_par(p, order=2, **kw),
          "dg2": lambda p, **kw: ef.run_par(p, order=3, **kw)}[engine](par, backend="cpu",
                                                                       log=_quiet)
         t, up, dn = [], [], []
@@ -243,8 +246,9 @@ def boann_breakline_road_fill_gate_g5():
     within 6 cm at 5, 15 and 30 min, and the flood reaches x = 700 m within 25 % of the 1 m time
     (measured 2026-12-07: ACC 0-5 cm and 0 %, FV1 3-4 cm and 21 % early; FV1's crest cap
     leaves that arrival unchanged: the HLLC flux over this crest stays under the cap). Without the breakline the 10 m
-    grid drains the pool half a metre too low. DG2 holds it too (err 3 cm, arrival within 13 %)."""
-    for engine in ("acc", "fv1", "dg2"):
+    grid drains the pool half a metre too low. DG2 holds it too (err 3 cm, arrival within 13 %),
+    and FV2 (Boann 14.10.0: err 2.9 cm, arrival 14 % early)."""
+    for engine in ("acc", "fv1", "fv2", "dg2"):
         ref, t_ref = _fill_series(engine, 1.0, False)
         with_bl, t_bl = _fill_series(engine, 10.0, True)
         without, _t = _fill_series(engine, 10.0, False)
@@ -258,13 +262,14 @@ def boann_breakline_road_fill_gate_g5():
 def boann_breakline_steady_weir_head_on_acc_and_fv1():
     """The crest's broad-crest cap: 1 m2/s over a 1 m crest across a 2 m grid channel, steady after
     90 min. The upstream energy level (depth + velocity head, 10-40 m before the crest) is within
-    5 cm of the critical-flow weir E = crest + (q / 1.705)^(2/3) = 1.701 m on ACC and on FV1
-    (measured 2026-12-07: ACC 1.742, FV1 1.667; FV1 without its cap, before 11.1.0's audit, 1.602)."""
+    5 cm of the critical-flow weir E = crest + (q / 1.705)^(2/3) = 1.701 m on ACC, FV1 and FV2
+    (measured 2026-12-07: ACC 1.742, FV1 1.667; FV1 without its cap, before 11.1.0's audit, 1.602;
+    FV2, Boann 14.10.0: 1.669)."""
     dx, W, L, q = 2.0, 10.0, 300.0, 1.0
     nx, ny = int(L / dx), int(W / dx)
     xc = (np.arange(nx) + 0.5) * dx
     weir = 1.0 + (q / 1.7046) ** (2.0 / 3.0)
-    for engine in ("acc", "fv1"):
+    for engine in ("acc", "fv1", "fv2"):
         d = tempfile.mkdtemp(prefix="blw_")
         try:
             _asc(os.path.join(d, "dem.asc"), np.zeros((ny, nx)), dx)
@@ -281,8 +286,9 @@ def boann_breakline_steady_weir_head_on_acc_and_fv1():
                                    "bdyfile run.bdy", "breaklinefile bl.geojson",
                                    "sim_time 5400", "saveint 5400", "massint 60",
                                    "fpfric 0.01", "dirroot res", "resroot run"]) + "\n")
-            {"acc": e9.run_par, "fv1": ef.run_par}[engine](os.path.join(d, "run.par"),
-                                                           backend="cpu", log=_quiet)
+            {"acc": e9.run_par, "fv1": ef.run_par,
+             "fv2": lambda p, **kw: ef.run_par(p, order=2, **kw)}[engine](
+                os.path.join(d, "run.par"), backend="cpu", log=_quiet)
             h = read_asc(sorted(glob.glob(os.path.join(d, "res", "run-*.wd")))[-1])
             up = float(h[:, (xc > 110.0) & (xc < 140.0)].mean())
             e = up + (q / up) ** 2 / (2.0 * 9.81)
@@ -293,15 +299,14 @@ def boann_breakline_steady_weir_head_on_acc_and_fv1():
 
 @test
 def boann_breakline_other_engines_refuse_the_file():
-    """FV2, sub-grid FV and NIT stop with a message instead of running without the crests (ACC,
-    FV1 and DG2 run them)."""
+    """Sub-grid FV and NIT stop with a message instead of running without the crests (ACC, FV1,
+    FV2 and DG2 run them)."""
     d = tempfile.mkdtemp(prefix="blr_")
     try:
         h = np.zeros((6, 12))
         h[:, :4] = 1.0
         par = _box(d, h, line=[(30.0, -5.0), (30.0, 40.0)], crest=2.0, sim=60.0)
-        for name, run in (("FV2", lambda p: ef.run_par(p, backend="cpu", log=_quiet, order=2)),
-                          ("sub-grid FV", lambda p: es.run_par(p, backend="cpu", log=_quiet)),
+        for name, run in (("sub-grid FV", lambda p: es.run_par(p, backend="cpu", log=_quiet)),
                           ("NIT", lambda p: en.run_par(p, backend="cpu", log=_quiet))):
             try:
                 run(par)

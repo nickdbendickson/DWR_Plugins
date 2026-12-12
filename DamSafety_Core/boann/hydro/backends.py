@@ -67,11 +67,13 @@ def tile_count(ny, nx):
 # DG2's eddy viscosity; Boann 14.7.0: FV1 culvert rate/apply); a run without the words never
 # calls them (the profiler lists none).
 OPTIONAL_KERNELS = frozenset(("k_ndep", "k_ndep_fv", "k_ndep_dg2", "k_viscn_dg2", "k_viscf_dg2",
-                              "k_visca_dg2", "k_culv_rate", "k_culv_apply"))
+                              "k_visca_dg2", "k_culv_rate", "k_culv_apply", "k_culv_rate_fv2",
+                              "k_culv_apply_fv2"))
 FV_KERNELS = ("k_begin_fv", "k_culv_rate", "k_culv_apply", "k_ndep_fv", "k_faces_fv", "k_cont_fv", "k_end_fv",
               "k_tclear_fv", "k_tseed_fv", "k_tgrow_fv")
-FV2_KERNELS = ("k_stage_p_fv2", "k_begin_fv2", "k_save_fv2", "k_faces_fv2", "k_cont_fv2",
-               "k_stage_c_fv2", "k_end_fv2", "k_tclear_fv2", "k_tseed_fv2", "k_tgrow_fv2")
+FV2_KERNELS = ("k_stage_p_fv2", "k_begin_fv2", "k_culv_rate_fv2", "k_culv_apply_fv2", "k_save_fv2",
+               "k_faces_fv2", "k_cont_fv2", "k_stage_c_fv2", "k_end_fv2", "k_tclear_fv2",
+               "k_tseed_fv2", "k_tgrow_fv2")
 DG2_KERNELS = ("k_stage_p_dg2", "k_begin_dg2", "k_ndep_dg2", "k_save_dg2", "k_limit_dg2",
                "k_faces_dg2",
                "k_cont_dg2", "k_stage_c_dg2", "k_end_dg2", "k_viscn_dg2", "k_viscf_dg2",
@@ -94,7 +96,7 @@ class Params(ctypes.Structure):
                          ("n_zface", ctypes.c_uint32), ("zbase", ctypes.c_uint32),
                          ("visc3d", ctypes.c_float), ("visc2d", ctypes.c_float),
                          ("ndep", ctypes.c_uint32)]
-    # "rain" is the rainfall switch (FV1, and DG2 from Boann 14.8.0; FV2 declares that word
+    # "rain" is the rainfall switch (FV1, FV2 14.10.0, DG2 14.8.0; each engine declares that word
     # as an unused float pad4, left 0 = 0.0f). "n_wl" (Boann 6.8.0) counts the water-level (HFIX /
     # HVAR) boundary faces, listed in s_cell / s_series after the n_src point sources; 0 in every
     # deck without one. "n_bface" / "bbase" (Boann 10.11.0; were the old ACC engine's src_cfl /
@@ -147,16 +149,26 @@ def fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_
             ("tseed", u, tile_count(ny, nx)), ("ton", u, tile_count(ny, nx))]
 
 
-def fv2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0):
+def fv2_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl=0, n_culv_src=0, n_cblock=0,
+                      split=False, loss=False):
     """[(name, dtype, count)] in the order of kernels_fv2.metal's buffer indices 0..29: the FV1
     layout without its tile buffers (0..23), the previous-step state h0/hu0/hv0 and the
     stage-start depth hs, then tseed/ton. Params is bound at 30 (30 buffers + Params = 31 slots,
-    the Metal cap). The minmod slopes are not stored; they are recomputed inline."""
+    the Metal cap). The minmod slopes are not stored; they are recomputed inline. Culverts and
+    pumps (Boann 14.10.0) as FV1's: n_culv_src entries (plus one header word) after the sources
+    and water-level faces in s_cell, one float each at the end of src, the culvert block (n_cblock
+    floats) after the series values in ser_q; without them the layout is the one before. split
+    (bridges, breaklines and structures, Boann 14.10.0): hs carries one more float per x face then
+    per y face past the cells, the + side's normal momentum surplus at a capped bridge or
+    structure face (kernels_fv2.metal mf_fsplit). loss (rainfall losses, Boann 14.10.0): n2
+    carries FV1's second grid, each cell's share of the rain (Params.rain 2)."""
     cells = ny * nx
     f, u = np.float32, np.uint32
-    base = [b for b in fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl)
+    base = [b for b in fv_buffer_layout(ny, nx, n_src, n_series, n_values, n_wl,
+                                        n_culv_src=n_culv_src, n_cblock=n_cblock, loss=loss)
             if b[0] not in ("tseed", "ton", "fxs", "fys")]
-    return base + [("h0", f, cells), ("hu0", f, cells), ("hv0", f, cells), ("hs", f, cells),
+    nhs = cells + (ny * (nx + 1) + (ny + 1) * nx if split else 0)
+    return base + [("h0", f, cells), ("hu0", f, cells), ("hv0", f, cells), ("hs", f, nhs),
                    ("tseed", u, tile_count(ny, nx)), ("ton", u, tile_count(ny, nx))]
 
 
@@ -260,7 +272,11 @@ def _fv2_plan(p):
     # one SSP-RK2 step: predictor sweep (stage 0), then corrector sweep (stage 1), then close.
     # k_save_fv2 saves the stage-start depth hs at both stages and U^n once at stage 0; the slopes are
     # recomputed inline in faces/cont (cont reads its neighbours from hs, not the h it overwrites).
-    return [("k_stage_p_fv2", one), ("k_begin_fv2", one), ("k_save_fv2", cells),
+    # Culverts and pumps (Boann 14.10.0): planned once a step from U^n, after the predictor's
+    # k_begin_fv2, only when the deck has them (a culvert-free run keeps its dispatches).
+    nc = int(getattr(p, "n_culv", 0))
+    culv = [("k_culv_rate_fv2", (nc, 1, 1)), ("k_culv_apply_fv2", one)] if nc else []
+    return [("k_stage_p_fv2", one), ("k_begin_fv2", one)] + culv + [("k_save_fv2", cells),
             ("k_faces_fv2", faces), ("k_cont_fv2", cells),
             ("k_stage_c_fv2", one), ("k_begin_fv2", one), ("k_save_fv2", cells),
             ("k_faces_fv2", faces), ("k_cont_fv2", cells), ("k_end_fv2", one)]

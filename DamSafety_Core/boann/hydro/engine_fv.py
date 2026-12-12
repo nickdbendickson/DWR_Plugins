@@ -89,46 +89,37 @@ class Engine:
         lay = (be.dg2_buffer_layout if self.is_dg2 else
                be.fv2_buffer_layout if is_fv2 else be.fv_buffer_layout)
         n_wl = len(mfe.wl_faces(d))
-        # culverts (FV1, DG2): entries after the sources, the water-level faces, one header word
+        # culverts (FV1, FV2, DG2): entries after the sources, the water-level faces, one header word
         self.culverts = list(getattr(d, "culverts", []) or [])
         self.c_state = []
         cpack = None
         if self.culverts:
-            if self.scheme == "fv2":
-                mfe.refuse_culverts(d, "FV2")
             cpack = cv.kernel_pack(self.culverts, d.grid, d.culvert_settings,
                                    len(d.src_cells) + n_wl + 1, zshift=self.zref)
-        # bridges (FV1, DG2): their block after the culverts' in ser_q, levels on the zref datum
+        # bridges (FV1, FV2, DG2): their block after the culverts' in ser_q, levels on the zref datum
         self.bridges = list(getattr(d, "bridges", []) or [])
         bblock, bbits = np.zeros(0), []
         if self.bridges:
-            if self.scheme == "fv2":
-                mfe.refuse_bridges(d, "FV2")
             bblock, bbits = brg.kernel_pack(self.bridges, d.bridge_settings, zshift=self.zref)
-        # breaklines (FV1, DG2): their crest block after the bridges' in ser_q, on the zref datum
+        # breaklines (FV1, FV2, DG2): their crest block after the bridges' in ser_q, on the zref datum
         self.crest = dict(getattr(d, "crest", {}) or {})
         zblock, zbits = np.zeros(0), []
         n_slaw = 0
-        if self.structures is not None and self.scheme == "fv2":
-            mfe.refuse_structures(d, "FV2")
         if self.structures is not None and self.structures.faces:
             # weir / road / gate faces join the crest block, their law rows after it
             zblock, zbits = stc.crest_pack(self.crest, self.structures, nx,
                                            lambda op: gate_series[id(op)], zshift=self.zref)
             n_slaw = len(self.structures.rows)
         elif self.crest:
-            if self.scheme == "fv2":
-                mfe.refuse_breaklines(d, "FV2")
             zblock, zbits = brk.kernel_pack(self.crest, nx, zshift=self.zref)
         bblock = np.concatenate([bblock, zblock]) if zblock.size else bblock
         n_cb = cpack[3].size if cpack is not None else 0
-        # rainfall (FV1, DG2 from Boann 14.8.0); FV2 does not add it yet
-        if d.rain is not None and self.scheme == "fv2":
-            mfe.refuse_rain(d, "FV2")
-        # rainfall losses (losses.py): FV1 and DG2, as rain; n2 carries each cell's share
-        self.loss = (self.scheme in ("fv", "dg2") and d.rain is not None
+        # rainfall losses (losses.py): FV1, FV2 and DG2, as rain; n2 carries each cell's share
+        self.loss = (self.scheme in ("fv", "fv2", "dg2") and d.rain is not None
                      and getattr(d, "losses", None) is not None)
         kw = {"loss": True} if self.loss else {}
+        if is_fv2 and bblock.size:
+            kw["split"] = True     # FV2: the bridge / structure faces' + side surplus (hs)
         # depth-varying n (roughness.py, Boann 14.6.0): five curve grids after n2's (k_ndep_*)
         self.dn = getattr(d, "depth_n", None)
         if self.dn is not None:
@@ -219,7 +210,7 @@ class Engine:
             p.zbase = b0 + n_bf * brg.BLOCK
         p.dx, p.dt0, p.alpha, p.g = d.dx, d.dt0, d.cfl, G
         p.dry, p.arr_depth = DRY_M, d.arr_depth
-        p.rain = int(d.rain is not None)          # FV1 / DG2 rainfall (ACC-matched); FV2 refuses it
+        p.rain = int(d.rain is not None)          # FV1 / FV2 / DG2 rainfall (ACC-matched)
         self.rain_area = float(d.valid.sum()) * d.dx * d.dx
         self.gross_area = self.rain_area
         if self.loss:
@@ -380,13 +371,6 @@ def run_par(par_path, progress=None, cancel=None, log=None, backend="auto", orde
 
     deck = Deck(par_path)
     deck.boann_par_path = os.path.abspath(par_path)     # for tracker.py's case keys
-    if int(order) >= 2:
-        if int(order) == 2:                # DG2 runs rain, culverts, bridges, breaklines and structures; FV2 not yet
-            mfe.refuse_rain(deck, "FV2")
-            mfe.refuse_culverts(deck, "FV2")
-            mfe.refuse_bridges(deck, "FV2")
-            mfe.refuse_breaklines(deck, "FV2")
-            mfe.refuse_structures(deck, "FV2")
     if int(order) < 3:
         rough.refuse_visc(deck.par, "FV1" if int(order) < 2 else "FV2")
     spec = (be.DG2_SPEC if int(order) >= 3 else
@@ -457,8 +441,9 @@ def _run(d, bk, progress, cancel, say, limiter=False):
     vin = vout = clip = vrain = 0.0
     qin = qout = 0.0
     lo = getattr(d, "losses", None)
-    if lo is not None and eng.scheme == "fv2":
-        raise EngineError("losses run on FV1 and DG2 (and ACC, NIT), not on FV2")
+    if lo is not None and eng.scheme not in ("fv", "fv2", "dg2"):
+        raise EngineError("losses run on FV1, FV2 and DG2 (and ACC, NIT), not on {}".format(
+            eng.scheme.upper()))
     loss_tot = {"rain_gross": 0.0, "loss": 0.0, "t_next": 0.0, "melt": 0.0, "runon": 0.0,
                 "ret": 0.0}
     if lo is not None:

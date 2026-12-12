@@ -32,8 +32,8 @@ On a Mac with a Metal GPU it runs there; elsewhere on OpenCL or the CPU build of
 | `backends.py` | `MetalBackend` / `CpuBackend`, parameterised by a `Spec`: one Metal/`ctypes` and one C++ build path. |
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
-| `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT, FV1 and DG2 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
-| `losses.py`, `losses_prep.py` | Rainfall losses for rain on the grid (SCS curve number, Green-Ampt) on ACC, NIT, FV1 and DG2, and `boann losses`, which writes their grids from land cover and soils. See the rainfall losses section below. |
+| `culvert.py`, `culvert_cases.py` | Culverts for the ACC, NIT, FV1, FV2 and DG2 engines: the culvert file reader, HDS-5 rating tables, the patches a culvert draws from and feeds, and the test decks (flat channel, closed box, valley with a road fill). See the culverts section below. |
+| `losses.py`, `losses_prep.py` | Rainfall losses for rain on the grid (SCS curve number, Green-Ampt) on ACC, NIT, FV1, FV2 and DG2, and `boann losses`, which writes their grids from land cover and soils. See the rainfall losses section below. |
 | `reservoir.py` | A level-pool reservoir with a breach as a boundary (`reservoirfile`): routes the pool through an overtopping, piping or erosion breach and puts the outflow on the grid as point inflows. See the reservoir section below. |
 | `hazard.py` | ARR 2019 hazard classes H1-H6 from a run's peak depth, speed and depth x speed (`<resroot>_hazard_arr.tif`, and the ensemble's hazard maps). |
 | `case_template.py` | `boann init`: a commented starting TOML case with the recommended settings (everyday = ACC on 4 m cells, final = FV1 on 4 m cells for a result you sign, screen = ACC on 10 m cells). |
@@ -391,7 +391,7 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
   against Boann 8.4: max depth P99 1 mm, P99 3 mm beyond 300 m of the breach, breach inflow cells
   the same at cfl 0.5 and 0.7).
 
-## Culverts (`culvertfile`; ACC Boann 10.6.0, NIT and FV1 10.7.0, DG2 14.4.0)
+## Culverts (`culvertfile`; ACC Boann 10.6.0, NIT and FV1 10.7.0, DG2 14.4.0, FV2 14.10.0)
 
 A culvert is a link that moves water from one patch of cells to another; the embankment it runs
 under stays in the DEM, so water that tops the embankment flows over it in 2-D as before.
@@ -430,9 +430,9 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
 - **Outputs.** `<resroot>.culvert`: per mass row, each culvert's Q (m3/s, + downstream) and the
   two levels; the run log and stats carry each culvert's peak Q and levels.
 - **Not yet.** GPU runs (Metal/OpenCL compile the same source but are not yet run against the
-  CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), FV2 and
-  sub-grid FV (they stop with a message on a culvert deck), momentum at the outlet.
-- **Blockage scenario (Boann 10.12.0; ACC, NIT, FV1, DG2 14.4.0; off by default).** After De Vos et al.
+  CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), sub-grid FV (it
+  stops with a message on a culvert deck), momentum at the outlet.
+- **Blockage scenario (Boann 10.12.0; ACC, NIT, FV1, DG2 14.4.0, FV2 14.10.0; off by default).** After De Vos et al.
   (2026): a blockage ratio (blocked share of the area) per culvert (`br=` on its line) or for all
   (`culvert_blockage BR` in the .par), switched on the first time the inlet headwater reaches a
   trigger (`tr=` / `culvert_blockage_trigger TR`, headwater over rise; 0 = blocked from the
@@ -486,12 +486,23 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   1 m and 3.3 m cells; blockage (area and energy) within 1 cm; road-fill valley 4 m: peak culvert
   Q / pool 11.31 / 11.057 m (the independent 2-D model's 11.23 / 11.060). Decks without culverts
   are byte-identical to 14.0.0 on FV1, FV2 and DG2.
+- **FV2 (Boann 14.10.0).** The same culvert file, keys, tables, limits, blockage and pumps as FV1,
+  on FV1's rule functions copied byte for byte (`mf_ctab` to `mf_culvert_apply`; a test guards
+  the copy). `k_culv_rate_fv2` (one thread per culvert) and `k_culv_apply_fv2` (one thread, deck
+  order) plan the rates once a step from the cell averages of U^n, after the predictor's
+  `k_begin_fv2`, and both SSP-RK2 stages keep them as they keep the point sources, so the Heun
+  blend moves exactly the planned volume. An outlet cell gets water only; a giving cell keeps the
+  share of its stage momentum its depth keeps (velocity unchanged). The MUSCL slopes need nothing:
+  they are rebuilt from the cell averages every stage. Checked: closed box levels both sides
+  (float32 rounding) and stays still at rest; flat channel within 1 cm of the HDS-5 headwater and
+  within 1 mm of FV1's pool at 1 m and 3.3 m cells; blockage (area and energy) within 1 cm. Decks
+  without culverts are byte-identical to 14.7.0 on FV1, FV2 and DG2.
 - **Checked** (`DamSafety_Runner/tests/test_boann_culvert.py`): table vs direct solve; reader
   errors; a closed box split by a wall levels both sides with exact mass and stays still at rest
   (float64 and float32); an empty culvert file is bit for bit no file; the flat channel holds the
   HDS-5 headwater within 3 cm at 1 m cells (float32 within 5 mm of float64).
 
-## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 13.3.0; DG2 14.8.0)
+## Rainfall losses (`losses`; ACC, NIT and FV1, Boann 11.2.0; run-on, frozen ground, snowmelt, recovery 13.3.0; DG2 14.8.0; FV2 14.10.0)
 
 Rain on the grid is 100 % runoff unless the deck names a loss method. Off by default: a deck
 without `losses` writes the same files as before. Written from the published methods only
@@ -682,7 +693,7 @@ deck's `.culvert` file and the engine stay in metres.
 The Runner calls the same code (its crest burn, culvert guesses, LiDAR inverts and culvert
 file writer), so a standalone case and a Runner run burn and guess the same way.
 
-## Bridges (`bridgefile`; ACC 10.8.0, NIT and FV1 10.11.0, DG2 14.4.0)
+## Bridges (`bridgefile`; ACC 10.8.0, NIT and FV1 10.11.0, DG2 14.4.0, FV2 14.10.0)
 
 A bridge stays a terrain opening (bare-earth LiDAR already leaves the deck out). The faces that
 cross the bridge's upstream deck edge, between the abutments, take extra rules (`bridge.py`,
@@ -751,7 +762,16 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   at 2 and 4 m cells; pressure flow and overtopping within 0.5 cm of the rules; the independent
   1D model's free-outlet pressure flow within 0.4 cm (its submerged-outlet case 16 cm low: the
   downstream cell sits in the jet, as on FV1); a still pool over the deck stays still.
-- **Not yet.** FV2 and sub-grid FV (they stop with a message on a bridge deck), blockage.
+- **FV2 (14.10.0).** FV1's rules, copied byte for byte into kernels_fv2.metal (a test guards the
+  copy). `k_faces_fv2` caps an interior bridge face's HLLC flux on the two cells' average levels
+  with the MUSCL face depths and velocities, at each SSP-RK2 stage. FV2 keeps one momentum flux
+  per face, so the - side's kept push rides that flux and the + side's surplus is a per-face word
+  after the cells in `hs` (`mf_fsplit`; allocated only on a bridge or breakline deck), which
+  `k_cont_fv2` adds on the cell's west / north face. The pier drag is FV1's exact implicit loss on
+  each stage's state. B1: low-flow pier loss within 3 mm at 2 and 4 m cells; pressure flow and
+  overtopping within 3 cm of the rules; a still pool over the deck stays still; decks without a
+  bridge file are byte-identical.
+- **Not yet.** Sub-grid FV (it stops with a message on a bridge deck), blockage.
 
 ## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 12.1.0, mesh builder 12.2.0)
 
@@ -901,7 +921,7 @@ fine cells only runs the B1 channel (free outfall) to the uniform FV1's bits; on
 channel at 1 m with coarse cells away from the bridge, the steady depths along the channel match
 the uniform FV1's within a few cm in pressure flow (test_boann_qt_structures.py).
 
-## Breaklines (`breaklinefile`; ACC and FV1 Boann 11.1.0, DG2 14.5.0)
+## Breaklines (`breaklinefile`; ACC and FV1 Boann 11.1.0, DG2 14.5.0, FV2 14.10.0)
 
 A model cell holds the mean ground under it, so a road, rail, levee or dam crest narrower than a
 cell is averaged away and a flood sheets across a fill the real ground holds it behind (the
@@ -942,7 +962,14 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   Audusse bed terms replace the surface-reconstruction terms for both the element-average equation
   and the slope equation. Gate G5 (a 1 m road fill on a 10 m grid): the crest holds the 1 m-grid
   pool within 3 cm and the flood's arrival within 13 %.
-- **Other engines.** FV2, sub-grid FV and NIT stop with a message on a breakline deck.
+- **FV2 (Boann 14.10.0).** The same crest rules, byte for byte (`mf_zfind`, `mf_crest`,
+  `mf_crest_cap`, guarded by a test). `k_faces_fv2` reconstructs a crest face on the crest from the
+  two cells' average depths and velocities, not the MUSCL edge values, then takes the broad-crest
+  cap, at each SSP-RK2 stage; `k_cont_fv2` uses the same crest face depth in the cell's Audusse
+  terms (-g/2 h*^2 at that face), so a lake below the crest meets a wall and one above it stays at
+  rest. Steady 1 m2/s over a 1 m crest: upstream energy level 1.669 m (FV1 1.667 m). Gate G5: the
+  pool within 2.9 cm of the 1 m grid's, arrival 14 % early.
+- **Other engines.** Sub-grid FV and NIT stop with a message on a breakline deck.
 - **Units** (Boann 14.1.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
   breaklines. Crest heights (vertex z, `crest_z`, the `breaklinedem`) are metres on the DEM's
   datum, and the coordinates are in the DEM's CRS.
@@ -1016,8 +1043,8 @@ breakline_heights metres        # optional: keep heights that are metres but rea
       warning names the source, and vertex z that are all 0 (placeholders from a 3-D export,
       which come before `crest_z`).
   - The warnings are in the run's stats (`breaklines.warnings`) on every engine that runs the
-    deck: ACC and FV1, uniform and on the quadtree, and FV2, DG2 and sub-grid FV when the lines
-    give no crest face (they stop on one). They are in `run.json`'s `warnings` too, and
+    deck: ACC and FV1, uniform and on the quadtree, FV2 and DG2, and sub-grid FV when the lines
+    give no crest face (it stops on one). They are in `run.json`'s `warnings` too, and
     `boann mesh` prints them.
   - **Not caught:** a line in decimetres on ground below about 11 m (less under a high fill): a
     crest in decimetres stands 9 times the ground plus 10 times its own height above it, short of
@@ -1050,7 +1077,7 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   half a metre too low.
 - TOML: `[sources] breaklines` and `breakline_dem`; `breakline_width` goes in `[solver]`.
 
-## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 14.3.0; DG2, Boann 14.9.0)
+## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 14.3.0; DG2, Boann 14.9.0; FV2, Boann 14.10.0)
 
 One GeoJSON file, one feature per structure, the `type` property saying what it is. Weir, road and
 gate lines are snapped to cell edges like breaklines and their law sets the flow on those faces;
@@ -1085,6 +1112,14 @@ structurefile works.geojson
   element averages and held through both SSP-RK2 stages, water into the outlet cell's element
   average only, the intake cell's slopes and discharge modes scaled by the share its average
   keeps. The `.structure` face flow is the last stage's face flux.
+- **FV2 (Boann 14.10.0).** FV1's laws, byte for byte (a test guards the copy), at each SSP-RK2
+  stage: the structure face is reconstructed on its crest or sill from the two cells' averages,
+  the law sets the mass flux and each side's momentum, the - side's push rides the face flux and
+  the + side's surplus the face's `hs` word (as bridges), and `k_cont_fv2` takes the crest face
+  depth back out of each side's Audusse terms. Pumps ride FV2's culvert link. Weir free and
+  drowned within 0.8 % of the law, submerged gate within 0.3 %, a closed gate holds, the pump
+  stops at its off level, still water over a crest stays still. The `.structure` Q is the last
+  stage's face flux.
 - **Share.** A line drawn at an angle runs along more cell edges than its own length; each face's
   law is scaled by (line length) / (staircase length), and a gate by `width` / staircase length.
 - **Output.** `<resroot>.structure`: each structure's signed Q at every mass row, and for a road
@@ -1099,7 +1134,7 @@ structurefile works.geojson
   the weir stands 15 cm lower and drowns the weir less); submerged gate within 0.3 %; closed and
   shut series gates pass nothing; a pump into a closed channel moves its water with a 6e-5 m3 mass
   error; still pools stay still; a road + culvert crossing sums to the inflow within 0.6 %.
-- **Other engines.** FV2, sub-grid FV, `fvq` and `accq` stop with a message on a structure
+- **Other engines.** sub-grid FV, `fvq` and `accq` stop with a message on a structure
   deck. Decks without a structure file run bit for bit as before.
 - **Tests:** tests/test_boann_structure.py. TOML: `[sources] structures`.
 
@@ -1299,6 +1334,10 @@ forward Euler in time:
   over-damped whenever friction was strong (thin films on slopes, long steps). Unconditionally
   stable as before. A velocity desingularisation floor far finer than the 1 mm output "dry" keeps
   a dam-break film's momentum at the front.
+- **Rainfall on FV2 (Boann 14.10.0)**: FV1's single-rate series, sampled at the step start, adds
+  rate x dt of depth to every valid cell at each SSP-RK2 stage (so the blend books rate x dt),
+  times each cell's share under `losses`. A flat closed box matches ACC within 1e-6 m. DG2 and
+  sub-grid FV stop with a message on a rainfall deck.
 - **FV2 friction inside each RK2 stage (Boann 8.11.0)**: `U* = F(U^n + dt L(U^n))`,
   `U^{n+1} = ½ U^n + ½ F(U* + dt L(U*))`. With friction only on the blended step, the frictionless
   predictor drove a thin sheet on a slope 10–20× past its steady speed and the corrector's fluxes

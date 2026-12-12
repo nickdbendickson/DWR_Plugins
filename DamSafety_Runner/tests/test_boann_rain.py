@@ -200,6 +200,55 @@ def boann_rain_fv1_runs_off_a_slope_and_balances():
 
 
 @test
+def boann_rain_fv2_fills_a_closed_box_and_matches_acc():
+    """FV2 (Boann 14.10.0) adds rain like FV1: 36 mm/hr for 1 h on a flat closed box gives 36 mm
+    on every valid cell, none on a NoData cell, the balance closes, and the depths are ACC's
+    within 1e-6 m (no fluxes: the only term is the rain source, added at each SSP-RK2 stage)."""
+    _need_cpu_build()
+    from nd_breach_runner.core.metalflood import engine_fv
+    d = tempfile.mkdtemp()
+    da = tempfile.mkdtemp()
+    try:
+        z = np.full((12, 15), 50.0)
+        z[3, 4] = np.nan
+        rain = ((36.0, 0.0), (36.0, 0.9999), (0.0, 1.0), (0.0, 1.5))
+        st = engine_fv.run_par(_deck(d, z, rain=rain, sim=int(1.5 * 3600)), backend="cpu",
+                               order=2)
+        h = _res(d, "max")
+        valid = np.isfinite(z)
+        want = 0.036
+        assert np.allclose(h[valid], want, atol=2e-5), (h[valid].min(), h[valid].max())
+        assert h[~valid].max() == -9999.0
+        assert abs(st["rain_m3"] - want * valid.sum() * 100.0) < 1e-3 * want * valid.sum() * 100.0
+        assert st["outflow_m3"] == 0.0 and st["clipped_m3"] == 0.0
+        assert abs(st["mass_error_m3"]) < 1e-4 * st["rain_m3"], st
+        mfe.run_par(_deck(da, z, rain=rain, sim=int(1.5 * 3600)), backend="cpu")   # ACC reference
+        ha = _res(da, "max")
+        assert np.abs(h[valid] - ha[valid]).max() < 1e-6, np.abs(h[valid] - ha[valid]).max()
+    finally:
+        shutil.rmtree(d, True)
+        shutil.rmtree(da, True)
+
+
+@test
+def boann_rain_fv2_runs_off_a_slope_and_balances():
+    """FV2 rain on the sloping plane with an open edge: the rain volume is right, most of it runs
+    off through the FREE edge, and the balance closes as FV1's does."""
+    _need_cpu_build()
+    from nd_breach_runner.core.metalflood import engine_fv
+    d = tempfile.mkdtemp()
+    try:
+        st = engine_fv.run_par(_deck(d, _slope(), free="E"), backend="cpu", order=2)
+        rain = (0.036 + 0.5 * 0.01 * 0.036) * 40 * 60 * 100.0
+        assert abs(st["rain_m3"] - rain) < 1e-3 * rain, (st["rain_m3"], rain)
+        assert st["outflow_m3"] > 0.5 * rain, st
+        assert st["final_volume_m3"] > 0.0
+        assert abs(st["mass_error_m3"]) < 1e-3 * (rain + st["outflow_m3"]), st
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
 def boann_rain_mass_log_is_a_running_total_and_the_csv_reads_it_once():
     """Boann 11.2.0 (first numbered 11.0.1): the .mass rain column is the rain added so far (m3), a running total, in ACC,
     FV1 and NIT alike (NIT wrote the interval's rate before), and outputs.mass_csv takes it as
@@ -213,6 +262,7 @@ def boann_rain_mass_log_is_a_running_total_and_the_csv_reads_it_once():
     z[3, 4] = np.nan
     rain = ((36.0, 0.0), (36.0, 0.9999), (0.0, 1.0), (0.0, 1.5))
     runs = (("acc", mfe.run_par, ()), ("fv1", engine_fv.run_par, ()),
+            ("fv2", lambda p, **k: engine_fv.run_par(p, order=2, **k), ()),
             ("nit", engine_nit.run_par, ("subgrid 2",)))
     for name, run, extra in runs:
         d = tempfile.mkdtemp(prefix="rain_mass_" + name + "_")
@@ -419,16 +469,14 @@ def boann_rain_dg2_with_losses_resumes_bit_for_bit():
 
 @test
 def boann_rain_other_engines_refuse_it():
-    """FV1 and (Boann 14.8.0) DG2 add rain; the FV2 and sub-grid FV engines do not yet (Boann
-    9.0.0: the old sub-grid local-inertial engine that also refused it is gone; NIT's rain is its
-    own test): they stop with a message rather than run a deck without its rain. FV2's message
-    names FV2 alone and the engines that do add it."""
+    """FV1, FV2 (Boann 14.10.0) and DG2 (Boann 14.8.0) add rain; the sub-grid FV engine does not yet
+    (Boann 9.0.0: the old sub-grid local-inertial engine that also refused it is gone; NIT's rain is its
+    own test): it stops with a message rather than run a deck without its rain."""
     from nd_breach_runner.core.metalflood import engine_fv, engine_subfv
     d = tempfile.mkdtemp()
     try:
         par = _deck(d, _slope(12, 16), free="E")
-        refusers = [("FV2", lambda p, **k: engine_fv.run_par(p, order=2, **k)),
-                    ("sub-grid FV", engine_subfv.run_par)]
+        refusers = [("sub-grid FV", engine_subfv.run_par)]
         for name, run in refusers:
             try:
                 run(par, backend="cpu")
@@ -538,7 +586,9 @@ if __name__ == "__main__":
                boann_rain_dg2_drains_a_tilted_plane_like_the_kinematic_plane_and_fv1,
                boann_rain_dg2_runs_off_a_slope_and_balances,
                boann_rain_dg2_zero_rain_writes_the_same_files_as_no_rain,
-               boann_rain_dg2_with_losses_resumes_bit_for_bit, boann_rain_other_engines_refuse_it,
+               boann_rain_dg2_with_losses_resumes_bit_for_bit,
+               boann_rain_fv2_fills_a_closed_box_and_matches_acc,
+               boann_rain_fv2_runs_off_a_slope_and_balances, boann_rain_other_engines_refuse_it,
                boann_rain_gpu_matches_cpu_build, boann_rain_fv1_gpu_matches_cpu_build,
                boann_rain_dg2_gpu_matches_cpu_build,
                boann_rain_matches_lisflood_fp):

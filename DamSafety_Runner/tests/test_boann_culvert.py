@@ -185,6 +185,10 @@ def _run_dg2(par):
     return _run_fv(par, 3)
 
 
+def _run_fv2(par):
+    return _run_fv(par, 2)
+
+
 def _sides(par):
     h = np.loadtxt(os.path.join(os.path.dirname(par), "res", "run-0001.wd"), skiprows=6)
     xc = np.arange(h.shape[1]) + 0.5
@@ -243,8 +247,9 @@ def boann_culvert_nit_ends_in_one_coarse_cell_are_left_out():
 
 @test
 def boann_culvert_nit_and_fv1_empty_file_change_nothing():
-    """NIT, FV1 and DG2: a deck with an empty culvert file runs bit for bit as the deck with none."""
-    for runner in (_run_nit, _run_fv, _run_dg2):
+    """NIT, FV1, FV2 and DG2: a deck with an empty culvert file runs bit for bit as the deck with
+    none."""
+    for runner in (_run_nit, _run_fv, _run_fv2, _run_dg2):
         d = tempfile.mkdtemp(prefix="culv_")
         try:
             outs = []
@@ -348,6 +353,69 @@ def boann_culvert_dg2_channel_holds_hds5_headwater():
 
 
 @test
+def boann_culvert_fv2_box_levels_and_rests():
+    """FV2 (float32): the culvert levels the closed box to 1 m each side with the volume kept to
+    float32 rounding and nothing clipped; with equal water both sides nothing flows and nothing
+    moves (Boann 14.10.0)."""
+    d = tempfile.mkdtemp(prefix="culv_")
+    try:
+        par = cc.u2_box(d, dx=1.0, sim=2400.0)
+        s = _run_fv2(par)
+        assert abs(s["mass_error_m3"]) < 1e-3 and s["clipped_m3"] == 0.0, s
+        west, east = _sides(par)
+        assert abs(west - 1.0) < 0.01 and abs(east - 1.0) < 0.01, (west, east)
+        d2 = os.path.join(d, "rest")
+        par = cc.u2_box(d2, dx=1.0, sim=600.0, level=1.0, east=1.0)
+        s = _run_fv2(par)
+        a = np.loadtxt(_res(par, ".culvert"), skiprows=1, ndmin=2)
+        assert np.abs(a[:, 1]).max() == 0.0, a[:, 1]
+        assert np.nanmax(np.loadtxt(_res(par, ".maxVc"), skiprows=6)) == 0.0
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def boann_culvert_fv2_channel_holds_hds5_headwater_and_fv1s_pool():
+    """FV2, the flat channel at 1 m and 3.3 m cells: Q settles at 3 m3/s, the upstream pool is
+    within 1 cm of the HDS-5 headwater for that flow and tailwater and within 5 mm of FV1's pool
+    (Boann 14.10.0)."""
+    for dx in (1.0, 10.0 / 3.0):
+        pools = []
+        for order in (1, 2):
+            d = tempfile.mkdtemp(prefix="culv_")
+            try:
+                par = cc.g1_channel(d, dx, sim=1800.0, massint=2.0)
+                _run_fv(par, order)
+                a = np.loadtxt(_res(par, ".culvert"), skiprows=1)
+                a = a[a[:, 0] > 1100.0]
+                q, up, dn = a[:, 1].mean(), a[:, 2].mean(), a[:, 3].mean()
+                hw = _box().headwater(q, dn - 0.5, False)[0] + 0.5
+                assert abs(q - 3.0) < 0.02, (order, dx, q)
+                assert abs(up - hw) < 0.01, (order, dx, up, hw)
+                pools.append(up)
+            finally:
+                shutil.rmtree(d, ignore_errors=True)
+        assert abs(pools[0] - pools[1]) < 0.005, (dx, pools)
+
+
+@test
+def boann_culvert_fv2_link_is_fv1s_byte_for_byte():
+    """kernels_fv2.metal (Boann 14.10.0) carries copies of kernels_fv.metal's whole culvert and pump
+    link (MF_CBLK to the end of mf_culvert_apply): each kernel file is compiled alone, so they
+    cannot share one. The code of the copy (every line but the comment lines between the
+    functions) must stay byte-identical."""
+    from nd_breach_runner.core import lisflood as lf
+
+    def code(name):
+        with open(os.path.join(lf.BOANN_DIR, name), encoding="utf-8") as f:
+            s = f.read()
+        s = s[s.index("#define MF_CBLK"):s.index("\n}\n", s.index("inline float mf_culvert_apply(")) + 3]
+        return [ln for ln in s.split("\n") if not ln.startswith("//")]
+    fv, f2 = code("kernels_fv.metal"), code("kernels_fv2.metal")
+    assert len(fv) > 180 and fv == f2
+
+
+@test
 def boann_culvert_dg2_rating_lookup_is_fv1s_byte_for_byte():
     """kernels_dg2.metal carries copies of kernels_fv.metal's culvert table lookup (mf_ctab) and
     patch clear (mf_culvert_clear): each kernel file is compiled alone, so they cannot share one.
@@ -366,15 +434,14 @@ def boann_culvert_dg2_rating_lookup_is_fv1s_byte_for_byte():
 
 @test
 def boann_culvert_other_fv_solvers_refuse_the_file():
-    """FV2 and sub-grid FV do not run culverts yet: they stop with a message instead of running
-    the fill as a wall (DG2 runs them since Boann 14.1.0)."""
+    """Sub-grid FV does not run culverts yet: it stops with a message instead of running the fill
+    as a wall (DG2 runs them since Boann 14.1.0, FV2 since 14.10.0)."""
     from nd_breach_runner.core.metalflood import engine_subfv as es
     from nd_breach_runner.core.metalflood.deckio import EngineError
     d = tempfile.mkdtemp(prefix="culv_")
     try:
         par = cc.u2_box(d, dx=1.0, sim=60.0)
-        for name, fn in (("FV2", lambda: _run_fv(par, 2)),
-                         ("subfv", lambda: es.run_par(par, backend="cpu", log=_quiet))):
+        for name, fn in (("subfv", lambda: es.run_par(par, backend="cpu", log=_quiet)),):
             try:
                 fn()
             except EngineError as e:
@@ -425,13 +492,13 @@ def _g1_blocked(d, run, br, tr, extra=()):
 def boann_culvert_blockage_raises_the_pool_to_the_blocked_hds5():
     """The flat channel with the culvert blocked half (culvert_blockage 0.5, from the start): the
     steady pool stands at the blocked culvert's HDS-5 headwater (rise 0.5 m on 0.5 m of sediment)
-    within 1 cm on ACC, FV1 and DG2, about 20 cm above the open culvert's, and the run reports the
-    culvert blocked."""
+    within 1 cm on ACC, FV1, FV2 and DG2, about 20 cm above the open culvert's, and the run reports
+    the culvert blocked."""
     from nd_breach_runner.core.metalflood import engine_fv as ef
     for name, run, extra in (("acc", lambda p: e9.run_par(p, backend="cpu", log=_quiet),
                               ["theta 0.7"]),
                              ("fv1", lambda p: ef.run_par(p, backend="cpu", log=_quiet), []),
-                             ("dg2", _run_dg2, [])):
+                             ("fv2", _run_fv2, []), ("dg2", _run_dg2, [])):
         d = tempfile.mkdtemp(prefix="culvb_")
         try:
             _par, s, q, up, dn = _g1_blocked(d, run, 0.5, 0.0, extra)
@@ -447,12 +514,12 @@ def boann_culvert_blockage_raises_the_pool_to_the_blocked_hds5():
 @test
 def boann_culvert_blockage_not_triggered_changes_nothing():
     """A blockage whose trigger the water never reaches (50 rises) leaves every output file as
-    the open culvert's, on ACC, NIT, FV1 and DG2, and the run reports it not blocked."""
+    the open culvert's, on ACC, NIT, FV1, FV2 and DG2, and the run reports it not blocked."""
     from nd_breach_runner.core.metalflood import engine_fv as ef
     for name, run, extra in (("acc", lambda p: e9.run_par(p, backend="cpu", log=_quiet), []),
                              ("nit", lambda p: _run_nit(p), ["subgrid 2"]),
                              ("fv1", lambda p: ef.run_par(p, backend="cpu", log=_quiet), []),
-                             ("dg2", _run_dg2, [])):
+                             ("fv2", _run_fv2, []), ("dg2", _run_dg2, [])):
         d0, d1 = tempfile.mkdtemp(prefix="culv0_"), tempfile.mkdtemp(prefix="culv1_")
         try:
             p0 = cc.g1_channel(d0, 1.0, sim=300.0, extra=extra)
@@ -495,12 +562,12 @@ def boann_culvert_energy_blockage_matches_the_published_loss():
 def boann_culvert_energy_blockage_raises_the_pool_to_the_blocked_hds5():
     """The flat channel (outlet control) with the culvert's entrance half blocked
     (culvert_blockage_method energy): the steady pool stands at the HDS-5 headwater with the
-    blocked entrance loss within 1 cm on ACC, FV1 and DG2."""
+    blocked entrance loss within 1 cm on ACC, FV1, FV2 and DG2."""
     from nd_breach_runner.core.metalflood import engine_fv as ef
     for name, run, extra in (("acc", lambda p: e9.run_par(p, backend="cpu", log=_quiet),
                               ["theta 0.7"]),
                              ("fv1", lambda p: ef.run_par(p, backend="cpu", log=_quiet), []),
-                             ("dg2", _run_dg2, [])):
+                             ("fv2", _run_fv2, []), ("dg2", _run_dg2, [])):
         d = tempfile.mkdtemp(prefix="culve_")
         try:
             _par, s, q, up, dn = _g1_blocked(d, run, 0.5, 0.0,
