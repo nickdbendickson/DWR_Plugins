@@ -128,15 +128,28 @@ def volume_error_frac(mass):
     return float(np.abs(mass[:, 10]).max() / max(vol, 1.0))
 
 
+def solver_tol(cfg, solver):
+    """The case's tolerances for one solver: ``tol``, with that solver's ``tol_by_solver`` entry
+    over it (a second solver scored against a reference another scheme made needs its own band)."""
+    tol = dict(cfg["tol"])
+    tol.update((cfg.get("tol_by_solver") or {}).get(solver) or {})
+    return tol
+
+
+def solver_reference(cfg, solver):
+    """The case's reference for one solver: its ``reference_by_solver`` entry, else ``reference``."""
+    return (cfg.get("reference_by_solver") or {}).get(solver) or cfg["reference"]
+
+
 def check_case(name, keep=None):
     case_dir = os.path.join(CASES, name)
     cfg = json.load(open(os.path.join(case_dir, "case.json")))
-    tol = cfg["tol"]
     thr = cfg["wet_threshold_m"]
-    ref = reference_grid(case_dir, cfg["reference"])
     rows = []
     ok = True
     for solver in cfg["solvers"]:
+        tol = solver_tol(cfg, solver)
+        ref = reference_grid(case_dir, solver_reference(cfg, solver))
         wd = keep and os.path.join(keep, name, solver)
         tmp = wd or tempfile.mkdtemp(prefix="bench_")
         os.makedirs(tmp, exist_ok=True)
@@ -159,7 +172,7 @@ def check_case(name, keep=None):
                 speed = float(np.nan_to_num(read_asc(mvc)[0]).max())
                 if speed > tol["max_speed_ms"]:
                     fail.append("speed %.4f>%.4f" % (speed, tol["max_speed_ms"]))
-        vcap = cfg.get("max_volume_error_frac")
+        vcap = tol.get("max_volume_error_frac", cfg.get("max_volume_error_frac"))
         if vcap is not None and verr > vcap:
             fail.append("vol %.4f>%.4f" % (verr, vcap))
         ok = ok and not fail

@@ -1,12 +1,23 @@
 name: Boann real-dam gate
 
-# Boann's engines (ACC, sub-grid FV and sub-grid local inertial) on the Lake Delhi 2010 failure, on the CPU build of
-# the GPU kernels (the same arithmetic as the Apple GPU; GPU == CPU is metal-engine.yml's gate).
-# Unlike validation.yml (a report), this is a GATE: the job is red when a run's mean or largest
-# difference at the 8 USGS high-water marks below the dam grows past the recorded baseline by more
-# than the band, a mark comes out dry, or the breach peak moves (tools/validation/lake_delhi_2010/
-# boann_gate.py, boann_baseline.json). Runs on a pull request that changes Boann or the case, and
-# by hand. Downloads 21 MB of USGS 3DEP terrain; about 40 to 60 minutes.
+# Boann's engines on two real dam failures, on the CPU build of the GPU kernels (the same arithmetic
+# as the Apple GPU; GPU == CPU is metal-engine.yml's gate). Unlike validation.yml and
+# edenville-2020.yml (reports), these are GATES:
+#
+#   * Lake Delhi 2010: ACC, sub-grid FV, sub-grid local inertial and DG2 (on 60 m cells). The job
+#     is red when a run's mean or largest difference at the 8 USGS high-water marks below the dam
+#     grows past the recorded baseline by more than the band, a mark comes out dry, or the breach
+#     peak moves (tools/validation/lake_delhi_2010/boann_gate.py, boann_baseline.json).
+#     Downloads 21 MB of USGS 3DEP terrain.
+#   * Edenville -> Sanford 2020: FV1 and DG2 on 90 m cells with a 24 h clock. Red when the peak
+#     stage at the Midland gauge moves further from the gauge by more than the band, Sanford's
+#     fail-or-hold decision changes, or the breach or Midland peak flow moves
+#     (tools/validation/edenville_2020/boann_gate.py, boann_baseline.json). Downloads the corridor's
+#     USGS 3DEP terrain.
+#
+# Runs on a pull request that changes Boann or a case, and by hand. By hand there is also a full
+# leg: FV1 and DG2 at each case's 30 m (DG2 at 30 m takes hours on one core, too long for every
+# pull request), scored and gated where a baseline is recorded.
 on:
   workflow_dispatch:
   pull_request:
@@ -15,7 +26,9 @@ on:
       - "DamSafety_Runner/core/lisflood.py"
       - "DamSafety_Runner/core/breach.py"
       - "DamSafety_Runner/core/flood.py"
+      - "DamSafety_Runner/core/cascade.py"
       - "tools/validation/lake_delhi_2010/**"
+      - "tools/validation/edenville_2020/**"
       - ".github/workflows/boann-validation.yml"
 
 permissions:
@@ -27,7 +40,7 @@ concurrency:
 
 jobs:
   lake-delhi-boann:
-    name: Lake Delhi Dam 2010 (Boann ACC + sub-grid FV + sub-grid LI, CPU build)
+    name: Lake Delhi Dam 2010 (Boann ACC + sub-grid FV + sub-grid LI + DG2 at 60 m, CPU build)
     runs-on: ubuntu-latest
     timeout-minutes: 150
     defaults:
@@ -56,18 +69,19 @@ jobs:
         run: |
           python tools/validation/lake_delhi_2010/build_case.py --out "$RUNNER_TEMP/delhi" --cell 30 --threads 1
           python tools/validation/lake_delhi_2010/boann_gate.py make "$RUNNER_TEMP/delhi"
-      # three runs side by side (the two sub-grid solvers take a few minutes each); each Boann run uses the CPU build (OpenMP where the compiler has it)
-      - name: Run the observed breach with Boann ACC, sub-grid FV and sub-grid local inertial
+      # four runs side by side, one core each (the CPU build; OpenMP where the compiler has it)
+      - name: Run the observed breach with Boann ACC, sub-grid FV, sub-grid local inertial and DG2
         run: |
           cli="$GITHUB_WORKSPACE/DamSafety_Runner/scripts/ndbreach_cli.py"
           cd "$RUNNER_TEMP/delhi"
-          export DAMSAFETY_MF_THREADS=2
-          for n in boann_acc boann_subfv boann_subli; do
+          export DAMSAFETY_MF_THREADS=1
+          runs="boann_acc boann_subfv boann_subli boann_dg2_60"
+          for n in $runs; do
             ( rc=0; python "$cli" run "$n.json" > "$n.log" 2>&1 || rc="$?"; echo "$rc" > "$n.rc" ) &
           done
           wait
           bad=0
-          for n in boann_acc boann_subfv boann_subli; do
+          for n in $runs; do
             echo "::group::$n (exit $(cat "$n.rc"))"
             grep -v "^\[ *[0-9]*%\]" "$n.log" | tail -n 60
             echo "::endgroup::"
@@ -77,7 +91,7 @@ jobs:
       - name: Score against the surveyed high-water marks
         if: always()
         run: |
-          python tools/validation/lake_delhi_2010/score.py "$RUNNER_TEMP/delhi" --runs boann_acc,boann_subfv,boann_subli
+          python tools/validation/lake_delhi_2010/score.py "$RUNNER_TEMP/delhi" --runs boann_acc,boann_subfv,boann_subli,boann_dg2_60
           cat "$RUNNER_TEMP/delhi/Lake_Delhi_2010_Score.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Gate on the baseline
         run: |
@@ -96,3 +110,151 @@ jobs:
             ${{ runner.temp }}/delhi/boann_*.json
             ${{ runner.temp }}/delhi/*.log
             ${{ runner.temp }}/delhi/runs/*/*/_breach_model/run_report.*
+
+  edenville-boann:
+    name: Edenville-Sanford 2020 cascade (Boann FV1 + DG2 at 90 m, CPU build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash -el {0}
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Engine cache folder
+        run: echo "DAMSAFETY_MF_CACHE=$RUNNER_TEMP/mfcache" >> "$GITHUB_ENV"
+      - name: Provision QGIS + a scipy-compatible numpy
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: qgis
+          create-args: >-
+            python=3.12 qgis numpy<2 scipy gdal
+      - name: The gate's own tests and the case's
+        run: |
+          python -W error tools/validation/edenville_2020/test_boann_gate.py
+          python -W error tools/validation/edenville_2020/test_case.py
+      # --buffer 7000: at the default 3500 m the Edenville model's north edge is all NoData, which
+      # Boann refuses ("the N edge line covers no valid edge cell")
+      - name: Build the corridor terrain (3DEP, 30 m, 7 km buffer)
+        run: |
+          python tools/validation/edenville_2020/cascade_case.py build --out "$RUNNER_TEMP/eden_built" --buffer 7000
+          python tools/validation/edenville_2020/boann_gate.py make "$RUNNER_TEMP/eden_built" "$RUNNER_TEMP/eden"
+      - name: Run the cascade with Boann FV1 and DG2 (90 m, 24 h)
+        run: |
+          gate="$GITHUB_WORKSPACE/tools/validation/edenville_2020/boann_gate.py"
+          export DAMSAFETY_MF_THREADS=2
+          runs="boann_fv1_90 boann_dg2_90"
+          for n in $runs; do
+            ( rc=0; python "$gate" run "$RUNNER_TEMP/eden/$n" > "$RUNNER_TEMP/eden/$n.log" 2>&1 || rc="$?"
+              echo "$rc" > "$RUNNER_TEMP/eden/$n.rc" ) &
+          done
+          wait
+          bad=0
+          for n in $runs; do
+            echo "::group::$n (exit $(cat "$RUNNER_TEMP/eden/$n.rc"))"
+            tail -n 60 "$RUNNER_TEMP/eden/$n.log"
+            echo "::endgroup::"
+            [ "$(cat "$RUNNER_TEMP/eden/$n.rc")" = "0" ] || bad=1
+          done
+          [ "$bad" = "0" ]
+      - name: Score against the ASCE model and the Midland gauge
+        if: always()
+        run: |
+          python tools/validation/edenville_2020/cascade_case.py score "$RUNNER_TEMP/eden" || true
+          cat "$RUNNER_TEMP/eden/Edenville_Sanford_2020_Score.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Gate on the baseline
+        run: |
+          python tools/validation/edenville_2020/boann_gate.py check "$RUNNER_TEMP/eden" | tee gate.txt
+          rc="${PIPESTATUS[0]}"
+          { echo; echo '## Gate'; echo; echo '```'; cat gate.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$rc" = "0" ]
+      - name: Keep the score and the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: edenville-2020-boann
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/eden/Edenville_Sanford_2020_Score.*
+            ${{ runner.temp }}/eden/*.log
+            ${{ runner.temp }}/eden/*/result.json
+            ${{ runner.temp }}/eden/*/cascade_run.log
+            ${{ runner.temp }}/eden/*/Cascade_*/Cascade_Report.md
+
+  # By hand only: FV1 and DG2 at each case's own 30 m cell. DG2 at 30 m is several times slower
+  # than FV1 on one core; each case gets its own runner and all four cores.
+  full-30m:
+    name: ${{ matrix.case }} (Boann FV1 + DG2 at 30 m, by hand)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [lake-delhi, edenville]
+    defaults:
+      run:
+        shell: bash -el {0}
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUNBUFFERED: "1"
+      DAMSAFETY_MF_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Engine cache folder
+        run: echo "DAMSAFETY_MF_CACHE=$RUNNER_TEMP/mfcache" >> "$GITHUB_ENV"
+      - name: Provision QGIS + a scipy-compatible numpy
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: qgis
+          create-args: >-
+            python=3.12 qgis numpy<2 scipy gdal
+      - name: Lake Delhi, FV1 and DG2 at 30 m
+        if: matrix.case == 'lake-delhi'
+        run: |
+          d="$RUNNER_TEMP/work"
+          python tools/validation/lake_delhi_2010/build_case.py --out "$d" --cell 30 --threads 1
+          python tools/validation/lake_delhi_2010/boann_gate.py make "$d" --full
+          cli="$GITHUB_WORKSPACE/DamSafety_Runner/scripts/ndbreach_cli.py"
+          cd "$d"
+          for n in boann_fv1 boann_dg2; do
+            ( rc=0; python "$cli" run "$n.json" > "$n.log" 2>&1 || rc="$?"; echo "$rc" > "$n.rc" ) &
+          done
+          wait
+          for n in boann_fv1 boann_dg2; do
+            echo "::group::$n (exit $(cat "$n.rc"))"; grep -v "^\[ *[0-9]*%\]" "$n.log" | tail -n 60; echo "::endgroup::"
+          done
+          cd "$GITHUB_WORKSPACE"
+          python tools/validation/lake_delhi_2010/score.py "$d" --runs boann_fv1,boann_dg2
+          cat "$d/Lake_Delhi_2010_Score.md" >> "$GITHUB_STEP_SUMMARY"
+          python tools/validation/lake_delhi_2010/boann_gate.py check "$d" --full | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Edenville, FV1 and DG2 at 30 m over 48 h
+        if: matrix.case == 'edenville'
+        run: |
+          d="$RUNNER_TEMP/work"
+          python tools/validation/edenville_2020/cascade_case.py build --out "$RUNNER_TEMP/eden_built" --buffer 7000
+          python tools/validation/edenville_2020/boann_gate.py make "$RUNNER_TEMP/eden_built" "$d" --full
+          gate="$GITHUB_WORKSPACE/tools/validation/edenville_2020/boann_gate.py"
+          for n in boann_fv1 boann_dg2; do
+            ( rc=0; python "$gate" run "$d/$n" > "$d/$n.log" 2>&1 || rc="$?"; echo "$rc" > "$d/$n.rc" ) &
+          done
+          wait
+          for n in boann_fv1 boann_dg2; do
+            echo "::group::$n (exit $(cat "$d/$n.rc"))"; tail -n 60 "$d/$n.log"; echo "::endgroup::"
+          done
+          python tools/validation/edenville_2020/cascade_case.py score "$d" || true
+          cat "$d/Edenville_Sanford_2020_Score.md" >> "$GITHUB_STEP_SUMMARY" || true
+          python tools/validation/edenville_2020/boann_gate.py check "$d" --full | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the scores and the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: boann-full-30m-${{ matrix.case }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/work/*_Score.*
+            ${{ runner.temp }}/work/*.log
+            ${{ runner.temp }}/work/*/result.json
+            ${{ runner.temp }}/work/runs/*/*/_breach_model/run_report.*
