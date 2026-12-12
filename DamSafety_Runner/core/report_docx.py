@@ -2664,10 +2664,16 @@ class _Report(object):
         self.kv(rows, head=("Setting", "Value"), caption="Hydraulic model settings")
         if runs:
             self.sub("Model domain and downstream extent")
+            ext = st.get("outflow_extend_pct")
             d.paragraph("Each run checks the deepest water on every domain edge. An edge "
-                        "deeper than {} ft moves out by {} mi and the model runs again.".format(
+                        "deeper than {} ft moves out by {} mi and the model runs again.{}".format(
                             fmt_val(st.get("edge_tolerance_ft", 1.0)),
-                            fmt_val(st.get("expand_step_mi", 3.0))))
+                            fmt_val(st.get("expand_step_mi", 3.0)),
+                            (" Once {}% of the breach volume has left the model, an edge the "
+                             "water leaves through moves out too, however shallow (the outflow "
+                             "rule). The table names which rule flagged each edge.".format(ext)
+                             if ext else "")))
+            from .workflow import edge_flag_lines, edge_over_labels
             table = [["Pass", "Domain run", "Size (mi)", "Cells", "Hours",
                       "Edge depth N/S/E/W (ft)", "Edges over", "Vol. error (%)", "Min"]]
             for i, it in enumerate(runs):
@@ -2679,12 +2685,14 @@ class _Report(object):
                               "{} x {}".format(*size[:2]),
                               fmt_val(it.get("cells")), fmt_val(it.get("sim_time_hr")),
                               "/".join(fmt_val(e.get(k)) for k in "NSEW"),
-                              ", ".join(over) or "none",
+                              edge_over_labels(it, over),
                               fmt_val((it.get("stats") or {}).get("max_volume_error_pct")),
                               fmt_val(it.get("runtime_min"))])
             d.table(table, align=[None, None, None, "right", "right", None, None, "right",
                                   "right"],
                     caption="{} passes".format(rep.get("flood_engine_short") or "LISFLOOD-FP"))
+            for line in edge_flag_lines(runs, pass_number):
+                d.paragraph(line)
             dec = rep.get("receptor_edge_decisions") or []
             drows = []
             for rec in dec:
