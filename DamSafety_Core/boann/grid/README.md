@@ -85,6 +85,10 @@ NoData-ringed basin drains finitely (the Phase-A bug), the `TParams`/buffer layo
 kernel, and the backend is metalflood's. On a Mac with a Metal GPU the Apple-GPU fill is also
 checked against the CPU build.
 
+Standalone Boann ships a small grid smoke test in `tests/test_grid.py` (pure-Python priority-flood
+fallback and synthetic DEMs); the fuller suite above lives with the Runner / Core checkout that
+lends `priority_flood` through `hydro/host.py`.
+
 ## Status
 
 Depression-fill is the reference, correct, GPU-and-CPU piece. Built on it in Python decision logic

@@ -128,8 +128,8 @@ def runner_breaklines_crest_from_a_finer_raster():
 
 @test
 def runner_breaklines_go_to_the_engines_that_take_them():
-    """Boann ACC, FV1, DG2, fvq and accq get the breakline file; FV2, NIT and LISFLOOD-FP do
-    not."""
+    """Boann ACC, FV1, DG2, fvq, accq, FV2 and sub-grid FV get the breakline file; NIT and
+    LISFLOOD-FP do not."""
     dem = _model_dem()
     hy = Hydrograph(np.array([0.0, 600.0]), np.array([5.0, 5.0]), "t")
     lines = [("l", np.array([[X0 + 301.0, Y0, 12.0], [X0 + 301.0, Y0 + 200.0, 12.0]]))]
@@ -137,12 +137,12 @@ def runner_breaklines_go_to_the_engines_that_take_them():
     try:
         for k, exe in enumerate((lfmod.GPU_EXE, lfmod.GPU_FV_EXE, lfmod.GPU_DG2_EXE,
                                  lfmod.GPU_FVQ_EXE, lfmod.GPU_ACCQ_EXE, lfmod.GPU_FV2_EXE,
-                                 lfmod.GPU_SUBLI_EXE, "lisflood")):
+                                 lfmod.GPU_SUBFV_EXE, lfmod.GPU_SUBLI_EXE, "lisflood")):
             par = lfmod.write_inputs(os.path.join(t, str(k)), dem, (X0 + 5, Y0 + 100), hy,
                                      lfmod.LisfloodSettings(exe, sim_time_s=600.0,
                                                             breaklines=lines))
             has = "breaklinefile run.breakline" in open(par).read()
-            assert has == bl.takes(exe) == (k < 5), (exe, has)
+            assert has == bl.takes(exe) == (k < 7), (exe, has)
             if has:
                 g = json.load(open(os.path.join(t, str(k), "run.breakline")))
                 xyz = g["features"][0]["geometry"]["coordinates"]
@@ -154,13 +154,16 @@ def runner_breaklines_go_to_the_engines_that_take_them():
 @test
 def runner_fv1_culvert_links_opt_in():
     """NDBREACH_BOANN_CULVERT_LINKS=all gives Boann FV1, fvq and DG2 culvert links; unset or 1,
-    they keep their cuts, as before; ACC and accq take links either way; FV2 never."""
+    they keep their cuts, as before; ACC and accq take links either way. FV2 (Boann 14.10.0) and
+    sub-grid FV (14.11.0) join the opt-in."""
     for exe, base in ((lfmod.GPU_EXE, True), (lfmod.GPU_ACCQ_EXE, True),
                       (lfmod.GPU_FV_EXE, False), (lfmod.GPU_FVQ_EXE, False),
-                      (lfmod.GPU_DG2_EXE, False), (lfmod.GPU_FV2_EXE, False)):
+                      (lfmod.GPU_DG2_EXE, False), (lfmod.GPU_FV2_EXE, False),
+                      (lfmod.GPU_SUBFV_EXE, False)):
         assert lfmod.takes_culvert_links(exe) == base, exe
         assert lfmod.takes_culvert_links(exe, fv=True) == (base or exe in (
-            lfmod.GPU_FV_EXE, lfmod.GPU_FVQ_EXE, lfmod.GPU_DG2_EXE)), exe
+            lfmod.GPU_FV_EXE, lfmod.GPU_FVQ_EXE, lfmod.GPU_DG2_EXE, lfmod.GPU_FV2_EXE,
+            lfmod.GPU_SUBFV_EXE)), exe
     assert structmod.boann_links_fv_setting({}) is False
     assert structmod.boann_links_fv_setting({"NDBREACH_BOANN_CULVERT_LINKS": "1"}) is False
     assert structmod.boann_links_fv_setting({"NDBREACH_BOANN_CULVERT_LINKS": "all"}) is True
