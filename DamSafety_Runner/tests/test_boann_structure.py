@@ -27,7 +27,6 @@ from nd_breach_runner.core.metalflood import engine_accq as eaq
 from nd_breach_runner.core.metalflood import engine_fv as ef
 from nd_breach_runner.core.metalflood import engine_fvq as efq
 from nd_breach_runner.core.metalflood import engine_nit as en
-from nd_breach_runner.core.metalflood import engine_subfv as es
 from nd_breach_runner.core.metalflood import structure as stc
 from nd_breach_runner.core.metalflood.cases import read_asc
 from nd_breach_runner.core.metalflood.culvert_cases import _asc
@@ -290,7 +289,7 @@ def boann_structure_lake_at_rest():
 @test
 def boann_structure_reader_errors_and_refusals():
     """Bad files say what is wrong; a road naming a missing culvert stops; the engines that do not
-    run structures (sub-grid FV, quadtree FV1 and ACC) refuse the file."""
+    run structures (quadtree FV1 and ACC) refuse the file."""
     d = tempfile.mkdtemp(prefix="stx_")
     try:
         bad = [({"type": "sluice", "name": "x"}, [[0, 0], [1, 0]]),
@@ -320,8 +319,7 @@ def boann_structure_reader_errors_and_refusals():
             assert "culvert" in str(e), str(e)
         par = _channel(d, [({"type": "weir", "name": "w", "crest_z": 1.0},
                             [[41.0, -5.0], [41.0, 13.0]])], 0.5, z, W=8.0, sim=60.0)
-        for name, run in (("sub-grid FV", lambda p: es.run_par(p, backend="cpu", log=_quiet)),
-                          ("fvq", lambda p: efq.run_par(p, backend="cpu", log=_quiet)),
+        for name, run in (("fvq", lambda p: efq.run_par(p, backend="cpu", log=_quiet)),
                           ("accq", lambda p: eaq.run_par(p, backend="cpu", log=_quiet))):
             try:
                 run(par)

@@ -230,24 +230,6 @@ def boann_bridge_empty_file_changes_nothing():
         shutil.rmtree(d1, ignore_errors=True)
 
 
-@test
-def boann_bridge_other_engines_refuse_the_file():
-    """Sub-grid FV does not run bridges yet: it stops with a message naming ACC (DG2 runs them
-    since Boann 14.1.0, FV2 since 14.10.0)."""
-    from nd_breach_runner.core.metalflood import engine_subfv as es
-    d = tempfile.mkdtemp(prefix="b1x_")
-    try:
-        par = cc.b1_channel(d, dx=4.0, q=80.0, tail=2.0, sim=60.0)
-        for run in (lambda: es.run_par(par, backend="cpu", log=_quiet),):
-            try:
-                run()
-            except Exception as e:                       # noqa: BLE001  (EngineError either way)
-                assert "bridgefile" in str(e) and "ACC" in str(e), str(e)
-                continue
-            raise AssertionError("ran a bridge deck")
-    finally:
-        shutil.rmtree(d, ignore_errors=True)
-
 
 @test
 def boann_bridge_nit_matches_acc():

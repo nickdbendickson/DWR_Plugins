@@ -284,35 +284,39 @@ def refuse_rain(deck, engine):
 
 
 def refuse_culverts(deck, engine):
-    """Only ACC, NIT, FV1, FV2 and DG2 run culvert links: stop rather than run the fill as a wall."""
+    """Only ACC, NIT, FV1, FV2, DG2 and sub-grid FV run culvert links: stop rather than run the
+    fill as a wall."""
     if getattr(deck, "culverts", None):
         raise EngineError(
             "the .par file has a culvertfile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT, FV1, FV2 or DG2 engine for culverts.".format(engine))
+            "ACC, NIT, FV1, FV2, DG2 or sub-grid FV engine for culverts.".format(engine))
 
 
 def refuse_breaklines(deck, engine):
-    """ACC, FV1, FV2 and DG2 run breaklines: stop rather than run the deck without its crests."""
+    """ACC, FV1, FV2, DG2 and sub-grid FV run breaklines: stop rather than run the deck without
+    its crests."""
     if getattr(deck, "crest", None):
         raise EngineError(
             "the .par file has a breaklinefile, which Boann's {} engine does not run yet. Use the "
-            "ACC, FV1, FV2 or DG2 engine for breaklines.".format(engine))
+            "ACC, FV1, FV2, DG2 or sub-grid FV engine for breaklines.".format(engine))
 
 
 def refuse_structures(deck, engine):
-    """Only ACC, NIT, FV1, FV2 and DG2 run weirs, gates and pumps: stop rather than run without them."""
+    """Only ACC, NIT, FV1, FV2, DG2 and sub-grid FV run weirs, gates and pumps: stop rather
+    than run without them."""
     if getattr(deck, "structures", None) is not None:
         raise EngineError(
             "the .par file has a structurefile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT, FV1, FV2 or DG2 engine for weirs, gates and pumps.".format(engine))
+            "ACC, NIT, FV1, FV2, DG2 or sub-grid FV engine for weirs, gates and pumps.".format(engine))
 
 
 def refuse_bridges(deck, engine):
-    """Only ACC, NIT, FV1, FV2 and DG2 run bridges: stop rather than run the deck as open sky."""
+    """Only ACC, NIT, FV1, FV2, DG2 and sub-grid FV run bridges: stop rather than run the deck
+    as open sky."""
     if getattr(deck, "bridges", None):
         raise EngineError(
             "the .par file has a bridgefile, which Boann's {} engine does not run yet. Use the "
-            "ACC, NIT, FV1, FV2 or DG2 engine for bridges.".format(engine))
+            "ACC, NIT, FV1, FV2, DG2 or sub-grid FV engine for bridges.".format(engine))
 
 
 def refuse_breach(deck, engine):

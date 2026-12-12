@@ -432,24 +432,6 @@ def boann_culvert_dg2_rating_lookup_is_fv1s_byte_for_byte():
         assert len(fv) > 40 and fv == dg, fn
 
 
-@test
-def boann_culvert_other_fv_solvers_refuse_the_file():
-    """Sub-grid FV does not run culverts yet: it stops with a message instead of running the fill
-    as a wall (DG2 runs them since Boann 14.1.0, FV2 since 14.10.0)."""
-    from nd_breach_runner.core.metalflood import engine_subfv as es
-    from nd_breach_runner.core.metalflood.deckio import EngineError
-    d = tempfile.mkdtemp(prefix="culv_")
-    try:
-        par = cc.u2_box(d, dx=1.0, sim=60.0)
-        for name, fn in (("subfv", lambda: es.run_par(par, backend="cpu", log=_quiet)),):
-            try:
-                fn()
-            except EngineError as e:
-                assert "culvert" in str(e), (name, e)
-                continue
-            raise AssertionError(name + " ran a culvert deck")
-    finally:
-        shutil.rmtree(d, ignore_errors=True)
 
 
 # -- blockage scenario (10.12.0: reduced area, bottom-up) ------------------------------------------

@@ -430,8 +430,9 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
 - **Outputs.** `<resroot>.culvert`: per mass row, each culvert's Q (m3/s, + downstream) and the
   two levels; the run log and stats carry each culvert's peak Q and levels.
 - **Not yet.** GPU runs (Metal/OpenCL compile the same source but are not yet run against the
-  CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), sub-grid FV (it
-  stops with a message on a culvert deck), momentum at the outlet.
+  CPU build; `tools/boann_culvert_gpu_check.py` does that on a GPU computer), momentum at the outlet.
+  Sub-grid FV runs culverts since 14.11.0 (see "Structures, culverts, bridges and breaklines on
+  sub-grid FV"); FV2 since 14.10.0.
 - **Blockage scenario (Boann 10.12.0; ACC, NIT, FV1, DG2 14.4.0, FV2 14.10.0; off by default).** After De Vos et al.
   (2026): a blockage ratio (blocked share of the area) per culvert (`br=` on its line) or for all
   (`culvert_blockage BR` in the .par), switched on the first time the inlet headwater reaches a
@@ -771,7 +772,9 @@ cross the bridge's upstream deck edge, between the abutments, take extra rules (
   each stage's state. B1: low-flow pier loss within 3 mm at 2 and 4 m cells; pressure flow and
   overtopping within 3 cm of the rules; a still pool over the deck stays still; decks without a
   bridge file are byte-identical.
-- **Not yet.** Sub-grid FV (it stops with a message on a bridge deck), blockage.
+- **Sub-grid FV (14.11.0)** on its coarse faces: see "Structures, culverts, bridges and
+  breaklines on sub-grid FV".
+- **Not yet.** blockage.
 
 ## Quadtree FV1 (`--solver fvq`, alias `quadtree`; Boann 12.1.0, mesh builder 12.2.0)
 
@@ -969,7 +972,9 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   terms (-g/2 h*^2 at that face), so a lake below the crest meets a wall and one above it stays at
   rest. Steady 1 m2/s over a 1 m crest: upstream energy level 1.669 m (FV1 1.667 m). Gate G5: the
   pool within 2.9 cm of the 1 m grid's, arrival 14 % early.
-- **Other engines.** Sub-grid FV and NIT stop with a message on a breakline deck.
+- **Sub-grid FV (14.11.0)**: the crest raises its coarse face's sub-edge sills (see "Structures,
+  culverts, bridges and breaklines on sub-grid FV").
+- **Other engines.** NIT stops with a message on a breakline deck.
 - **Units** (Boann 14.1.0, the DEM unit contract). The deck's `z_units` / `xy_units` cover the
   breaklines. Crest heights (vertex z, `crest_z`, the `breaklinedem`) are metres on the DEM's
   datum, and the coordinates are in the DEM's CRS.
@@ -1043,7 +1048,7 @@ breakline_heights metres        # optional: keep heights that are metres but rea
       warning names the source, and vertex z that are all 0 (placeholders from a 3-D export,
       which come before `crest_z`).
   - The warnings are in the run's stats (`breaklines.warnings`) on every engine that runs the
-    deck: ACC and FV1, uniform and on the quadtree, FV2 and DG2, and sub-grid FV when the lines
+    deck: ACC and FV1 (uniform and on the quadtree), FV2, DG2 and sub-grid FV when the lines
     give no crest face (it stops on one). They are in `run.json`'s `warnings` too, and
     `boann mesh` prints them.
   - **Not caught:** a line in decimetres on ground below about 11 m (less under a high fill): a
@@ -1134,9 +1139,45 @@ structurefile works.geojson
   the weir stands 15 cm lower and drowns the weir less); submerged gate within 0.3 %; closed and
   shut series gates pass nothing; a pump into a closed channel moves its water with a 6e-5 m3 mass
   error; still pools stay still; a road + culvert crossing sums to the inflow within 0.6 %.
-- **Other engines.** sub-grid FV, `fvq` and `accq` stop with a message on a structure
-  deck. Decks without a structure file run bit for bit as before.
+- **Sub-grid FV (14.11.0)** on its coarse faces, as NIT: see "Structures, culverts, bridges and
+  breaklines on sub-grid FV".
+- **Other engines.** `fvq` and `accq` stop with a message on a structure deck. Decks
+  without a structure file run bit for bit as before.
 - **Tests:** tests/test_boann_structure.py. TOML: `[sources] structures`.
+
+## Structures, culverts, bridges and breaklines on sub-grid FV (`--solver subfv`, Boann 14.11.0)
+
+The same `structurefile`, `culvertfile`, `bridgefile` and `breaklinefile` as FV1, placed on the
+COARSE grid as NIT places them: faces and culvert / pump patches are coarse faces and cells (on
+the coarse bed, each cell's lowest sub-cell); crests, road crests, bridge openings and culvert fill
+heights are read on the deck's own (fine) DEM. A culvert or pump whose two ends share a coarse cell
+is left out with a note in the run's stats.
+
+- **Weirs, roads, gates.** The face's HLLC flux is replaced by FV1's law (`mf_structure`, a
+  byte-for-byte copy) on the two coarse cells' levels, summed over the face's r sub-edges, each on
+  its own sub-sill: the crest (or a gate's sill) is the higher of the structure's and the
+  sub-edge's. Each side keeps its own normal momentum flux (its hydrostatic push on the face), so a
+  pool against a weir stays still. The cells read one further out give the upstream energy level,
+  as on FV1.
+- **Bridges.** FV1's cap and pier drag (`mf_bridge`, `mf_bridge_drag`) on the coarse face, summed
+  over its sub-edges; the drag acts on the coarse cells beside the face, its share of the section
+  below the low chord taken from the face's sub-edge profile.
+- **Culverts and pumps.** FV1's parallel planning (`k_culv_rate`, `k_culv_apply`, 14.7.0) on the
+  coarse cells' volumes: levels from the patch cells' water surface, the draw from each giving
+  cell in proportion to its volume, the receiving cells in equal shares; the positivity limit
+  counts the draw. Mass exact to float32 rounding.
+- **Breaklines.** A crest face has each of its sub-edge sills raised to the crest (the higher of
+  the two): FV1's hydrostatic reconstruction on the crest, sub-edge by sub-edge, so a lake at rest
+  stays at rest and water below the crest meets a wall; FV1's broad-crest cap is summed over the
+  raised sub-edges. A weir / road / gate on the same face wins, as on FV1.
+- **Checks** (`tests/test_boann_subfv_structures.py`): at r 1 each runs as FV1 does on the same
+  deck (weir pool within 2 mm, bridge levels within 1 mm, breakline within the `.wd`'s last
+  digit); at r 2 and 4 a weir and a gate pass their law within 3 % and B1's bridge afflux is FV1's
+  within 10 %; a pump and a culvert keep the volume of a closed box to float32 rounding; still
+  water over a weir, a bridge and a breakline stays still. A deck without these files keeps its
+  kernel plan and buffers and runs bit for bit as before.
+- **Still refused on sub-grid FV:** rainfall, an in-terrain breach (the sub-grid tables are built
+  from the starting bed) and water-level boundaries (HFIX / HVAR).
 
 ## NIT, the sub-grid local-inertial scheme (`--solver nit`, Boann 8.6.0)
 

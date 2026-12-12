@@ -21,7 +21,6 @@ from nd_breach_runner.core.metalflood import breakline as bl
 from nd_breach_runner.core.metalflood import engine_acc9 as e9
 from nd_breach_runner.core.metalflood import engine_fv as ef
 from nd_breach_runner.core.metalflood import engine_nit as en
-from nd_breach_runner.core.metalflood import engine_subfv as es
 from nd_breach_runner.core.metalflood.cases import read_asc
 from nd_breach_runner.core.metalflood.culvert_cases import _asc
 from nd_breach_runner.tests.registry import test
@@ -299,15 +298,14 @@ def boann_breakline_steady_weir_head_on_acc_and_fv1():
 
 @test
 def boann_breakline_other_engines_refuse_the_file():
-    """Sub-grid FV and NIT stop with a message instead of running without the crests (ACC, FV1,
-    FV2 and DG2 run them)."""
+    """NIT stops with a message instead of running without the crests (ACC, FV1, FV2, DG2 and
+    sub-grid FV run them)."""
     d = tempfile.mkdtemp(prefix="blr_")
     try:
         h = np.zeros((6, 12))
         h[:, :4] = 1.0
         par = _box(d, h, line=[(30.0, -5.0), (30.0, 40.0)], crest=2.0, sim=60.0)
-        for name, run in (("sub-grid FV", lambda p: es.run_par(p, backend="cpu", log=_quiet)),
-                          ("NIT", lambda p: en.run_par(p, backend="cpu", log=_quiet))):
+        for name, run in (("NIT", lambda p: en.run_par(p, backend="cpu", log=_quiet)),):
             try:
                 run(par)
                 raise AssertionError("{} ran a breakline deck".format(name))
