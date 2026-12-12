@@ -1488,11 +1488,9 @@ def hecras_time_limit_line(lim):
 
 
 def _fmt_pct(value):
-    """A percentage for an edge-flag sentence: 5 and 30 stay whole, 22.85 keeps two decimals."""
-    value = float(value)
-    if abs(value - round(value)) < 0.05:
-        return "{:.0f}".format(value)
-    return "{:.2f}".format(value).rstrip("0").rstrip(".")
+    """A percentage for an edge-flag sentence, to two decimals, trailing zeros dropped.
+    5 and 30 stay whole; 22.85 and 22.96 keep the decimals (a near-integer is not rounded)."""
+    return "{:.2f}".format(float(value)).rstrip("0").rstrip(".")
 
 
 def _comma(edges):

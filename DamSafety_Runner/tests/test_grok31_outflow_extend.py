@@ -180,6 +180,10 @@ def edge_extension_reason_names_depth_outflow_or_both():
     assert shallow == ("E over the 5% outflow rule (22.85% of the breach volume left the model; "
                        "max depth 0.95 ft, not over 1.0 ft)"), shallow
     assert "deeper than" not in shallow
+    # a near-integer percentage is not rounded to a whole number
+    near = wf.edge_extension_reason([], ["E"], 1.0, 22.96, 5.04, {"E": 0.95})
+    assert near == ("E over the 5.04% outflow rule (22.96% of the breach volume left the model; "
+                    "max depth 0.95 ft, not over 1.0 ft)"), near
 
     deep = wf.edge_extension_reason(["E"], [], 1.0, 2.0, 5.0, {"E": 2.0})
     assert deep == "E deeper than 1.0 ft", deep
