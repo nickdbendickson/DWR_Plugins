@@ -54,7 +54,9 @@ def gauges():
         return {g["id"]: g for g in json.load(f)["gauges"]}
 
 
-def fetch(url, timeout=180, tries=4):
+def fetch(url, timeout=180, tries=6):
+    """GET url; a 5xx, 429 or network error is retried with a growing wait (10, 20, ... 50 s: the
+    3DEP service answered 502 for longer than the old 30 s of retries), a real 4xx is not."""
     for k in range(tries):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=UA),
@@ -65,11 +67,11 @@ def fetch(url, timeout=180, tries=4):
                 raise
             if k == tries - 1:
                 raise
-            time.sleep(5 * (k + 1))
+            time.sleep(10 * (k + 1))
         except OSError:                            # timeout, reset, DNS, URLError
             if k == tries - 1:
                 raise
-            time.sleep(5 * (k + 1))
+            time.sleep(10 * (k + 1))
 
 
 def _ct(src, dst):
