@@ -180,9 +180,10 @@ def write(workdir, name, storm, exe):
         raise ModelError("a storm on the grid (storm_rain) runs on Boann engines only; this run's "
                          "engine is {}".format(lf.engine_label(exe)))
     lo = storm.get("losses")
-    if lo and not (lf.is_gpu(exe) or lf.is_gpu_fv(exe) or lf.is_gpu_subli(exe)
-                   or lf.is_gpu_quadtree(exe)):
-        raise ModelError("storm losses run on Boann ACC, FV1, NIT and the quadtree FV1 / ACC; "
+    if lo and not (lf.is_gpu(exe) or lf.is_gpu_fv(exe) or lf.is_gpu_fv2(exe)
+                   or lf.is_gpu_dg2(exe) or lf.is_gpu_subli(exe) or lf.is_gpu_quadtree(exe)):
+        raise ModelError("storm losses run on Boann ACC, FV1, FV2, DG2, NIT and the quadtree "
+                         "FV1 / ACC; "
                          "this run's engine is {}".format(lf.engine_label(exe)))
     if lo and lo.get("runon") and lf.is_gpu_quadtree(exe):
         raise ModelError("storm losses: ponded water soaking in (runon) does not run on the "

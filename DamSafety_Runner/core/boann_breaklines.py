@@ -30,9 +30,11 @@ MIN_STEP_M = 0.5
 
 
 def takes(exe):
-    """Whether this flood engine takes Boann breaklines."""
+    """Whether this flood engine takes Boann breaklines (FV2 since Boann 14.10.0, sub-grid FV
+    since 14.11.0)."""
     return bool(exe) and (lfmod.is_gpu(exe) or lfmod.is_gpu_fv(exe) or lfmod.is_gpu_fvq(exe)
-                          or lfmod.is_gpu_accq(exe) or lfmod.is_gpu_dg2(exe))
+                          or lfmod.is_gpu_accq(exe) or lfmod.is_gpu_dg2(exe)
+                          or lfmod.is_gpu_fv2(exe) or lfmod.is_gpu_subfv(exe))
 
 
 class CrestSource:

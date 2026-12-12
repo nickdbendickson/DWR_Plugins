@@ -188,14 +188,18 @@ def runner_storm_return_flow_and_engines():
                                  lfmod.LisfloodSettings(lfmod.GPU_FV2_EXE, sim_time_s=600.0,
                                                         storm={"rain": storm["rain"]}))
         assert "rainfall run.rain" in open(par).read()
+        par = lfmod.write_inputs(os.path.join(d, "fv2b"), dem, (X0 + 5, Y0 + 100), hy,
+                                 lfmod.LisfloodSettings(lfmod.GPU_FV2_EXE, sim_time_s=600.0,
+                                                        storm=storm))
+        assert "rainfall run.rain" in open(par).read()
         try:
-            lfmod.write_inputs(os.path.join(d, "fv2b"), dem, (X0 + 5, Y0 + 100), hy,
-                               lfmod.LisfloodSettings(lfmod.GPU_FV2_EXE, sim_time_s=600.0,
+            lfmod.write_inputs(os.path.join(d, "subfvb"), dem, (X0 + 5, Y0 + 100), hy,
+                               lfmod.LisfloodSettings(lfmod.GPU_SUBFV_EXE, sim_time_s=600.0,
                                                       storm=storm))
         except ModelError as e:
-            assert "ACC, FV1, NIT and the quadtree" in str(e), e
+            assert "ACC, FV1, FV2, DG2, NIT and the quadtree" in str(e), e
         else:
-            raise AssertionError("FV2 took storm losses")
+            raise AssertionError("sub-grid FV took storm losses")
     finally:
         shutil.rmtree(d, True)
 

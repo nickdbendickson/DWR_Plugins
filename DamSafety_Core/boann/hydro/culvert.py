@@ -504,7 +504,7 @@ def _end_patch(c, grid, z, end, outward, coupling, depth=0.0, shift=0.0):
         keep = _below_soffit(grid, z, cand, soffit)
         if keep:
             return keep
-    # 14.11.1: the strip missed. A fill cell on the barrel axis is above the soffit; the
+    # 14.11.2: the strip missed. A fill cell on the barrel axis is above the soffit; the
     # channel cell beside it, within the same reach, is the one the link can draw from.
     wide = _neighborhood_below(grid, z, end, outward, soffit)
     if wide:
