@@ -1854,10 +1854,26 @@ def domain_extent(o, environ=None):
     return (x0, y0, x1, y1, crs)
 
 
+def _surface_area(g):
+    """The area of the polygons in an OGR geometry (0 for points and lines, which an
+    intersection of two touching polygons can be)."""
+    if g is None:
+        return 0.0
+    name = g.GetGeometryName()
+    if name in ("POLYGON", "MULTIPOLYGON"):
+        return float(g.GetArea())
+    if name == "GEOMETRYCOLLECTION":
+        return sum(_surface_area(g.GetGeometryRef(i)) for i in range(g.GetGeometryCount()))
+    return 0.0
+
+
 def widen_domain(dom, ext, srs, step):
     """3.162.0: the 2D area polygon dom (OGR) united with the box ext (domain_extent, its corners
     taken into the model CRS srs when it has a CRS of its own; sides every step). Returns (the
-    new polygon, info). Raises HecRasModelError when the box does not touch the 2D area."""
+    new polygon, info). 3.166.0: the box must overlap the 2D area by more than a cell (a shared
+    corner or edge, or a sliver, left the union in two pieces and the mesh kept only the one
+    with the dam, so the box was silently dropped); raises HecRasModelError when it does not,
+    and when the union is not one polygon."""
     x0, y0, x1, y1, crs = ext
     ring = np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], float)
     ring = np.asarray(densify(ring, max(float(step), 1e-6), closed=True), float)
@@ -1867,11 +1883,24 @@ def widen_domain(dom, ext, srs, step):
     if not dom.Intersects(box):
         raise HecRasModelError("domain_extent does not touch the 2D area (the buffered flood "
                                "outline); give a box that overlaps it")
+    gx0, gx1, gy0, gy1 = box.GetEnvelope()
+    shared_area = _surface_area(dom.Intersection(box))
+    cell2 = max(float(step), 1e-6) ** 2
+    if shared_area < min(cell2, 0.5 * box.GetArea()):
+        raise HecRasModelError(
+            "domain_extent only touches the 2D area (the two overlap by {:,.0f} square model "
+            "units; more than one cell, {:,.0f}, is needed), so it would not join it: the mesh "
+            "keeps only the part of the area with the dam. Give a box that overlaps the buffered "
+            "flood outline by a few cells.".format(shared_area, cell2))
     a0 = dom.GetArea()
     new = dom.Union(box)
     if not new.IsValid():
         new = new.Buffer(0)
-    gx0, gx1, gy0, gy1 = box.GetEnvelope()
+    if new.GetGeometryCount() > 1 and new.GetGeometryName() != "POLYGON":
+        raise HecRasModelError(
+            "domain_extent and the 2D area do not make one connected area ({} pieces); the mesh "
+            "would keep only the part with the dam and drop the box. Give a box that overlaps the "
+            "buffered flood outline.".format(new.GetGeometryCount()))
     return new, {"box": [round(float(v), 2) for v in (gx0, gy0, gx1, gy1)], "crs": crs,
                  "area_before": round(a0, 1), "area_after": round(new.GetArea(), 1)}
 
@@ -5113,8 +5142,8 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     # a cell edge; for the grid and the gmsh points alike
     ptol = (units.from_ft(hbl.PERIM_SHORT_MIN), units.from_ft(hbl.PERIM_VERTEX_MIN))
     try:
-        pts, _, vfix = hbl.fix_faces(pts, perim, prot, clip=perimeter_clip(perim),
-                                     perimeter_tol=ptol)
+        pts, prot, vfix = hbl.fix_faces(pts, perim, prot, clip=perimeter_clip(perim),
+                                        perimeter_tol=ptol)
     except ImportError:                                 # pragma: no cover - no scipy
         vfix = None
     if vfix is not None:
@@ -5265,6 +5294,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
         log(notes[-1])
     # 3.10.56: faces on every connection line (breaklines built into the points), then the
     # weir and culvert inverts no lower than the cells they connect (HEC-RAS refuses them)
+    pts_pre_sbl, prot_pre_sbl = np.array(pts, float), prot
     if sinfo["exported"] and o.get("structure_breaklines", True):
         pts, sbl = hstr.connection_breaklines(pts, perim, sinfo["exported"], cell, units,
                                               conn_line, clip=perimeter_clip(perim),
@@ -5283,10 +5313,37 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
                          "'{}' = {}".format(x["name"], x["source_name"])
                          for x in sinfo["renamed"])))
         log(notes[-1])
+    # 3.162.0 (Absaraka D4): corner cells where two line bands meet, on the points the
+    # structure breaklines left (before the barrel anchor and the cell check read the cells).
+    # 3.166.0: before the alignment check, so it reads the final points; the protected points
+    # (breaklines, dam row, bands' first rows) never go
+    corner_info = None
+    if ccfg["mode"] != "off" and band_g:
+        progress(85, "corner cells")
+        keep_l = [np.asarray(c_["line"], float) for c_ in (sinfo.get("exported") or [])]
+        keep_l += [np.asarray(dam_poly, float), np.asarray(conn_line, float)] + [
+            np.asarray(b_["line"], float) for b_ in ((bplan or {}).get("lines") or [])
+            if b_.get("kind") == "breach"]
+        prot_corner = hcorn.carry_protected(pts_pre_sbl, prot_pre_sbl, pts)
+        try:
+            pts, corner_info = hcorn.run(
+                pts, perim, [b_["line"] for b_ in band_g], units.from_ft(bcfg["cell_ft"]),
+                hstr.read_raster(terrain_tif), units, mode=ccfg["mode"], pit_ft=ccfg["pit_ft"],
+                keep_lines=keep_l, protected=prot_corner, cell=cell)
+        except ImportError:                             # pragma: no cover - no scipy
+            corner_info = None
+        if corner_info and corner_info["points_removed"]:
+            mc = mesh_check(perim, pts, cell)
+        cnote = hcorn.note(corner_info, units)
+        if cnote:
+            notes.append(cnote)
+            log(notes[-1])
     if sinfo["exported"]:
         # 3.10.75: each connection line on the cell faces HEC-RAS would make (DWR-2801: lines
         # 10-90 % on its faces where the old check said 100 %)
-        aligned = (sinfo.get("breaklines") or {}).get("aligned") or hstr.alignment(
+        # (3.166.0: read again when the corner merge removed points after the breaklines)
+        aligned = (None if (corner_info or {}).get("points_removed") else
+                   (sinfo.get("breaklines") or {}).get("aligned")) or hstr.alignment(
             pts, sinfo["exported"], units, cell=cell)
         sinfo["aligned"] = aligned
         a_warn, a_fail = hstr.alignment_notes(aligned)
@@ -5305,28 +5362,6 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             else:
                 raise HecRasModelError(hstr.PROBLEMS_HEAD + "; ".join(a_fail) + " (build with "
                                        "structure_align_check='warn' to write it anyway)")
-    # 3.162.0 (Absaraka D4): corner cells where two line bands meet, on the points the
-    # structure breaklines left (before the barrel anchor and the cell check read the cells)
-    corner_info = None
-    if ccfg["mode"] != "off" and band_g:
-        progress(85, "corner cells")
-        keep_l = [np.asarray(c_["line"], float) for c_ in (sinfo.get("exported") or [])]
-        keep_l += [np.asarray(dam_poly, float), np.asarray(conn_line, float)] + [
-            np.asarray(b_["line"], float) for b_ in ((bplan or {}).get("lines") or [])
-            if b_.get("kind") == "breach"]
-        try:
-            pts, corner_info = hcorn.run(
-                pts, perim, [b_["line"] for b_ in band_g], units.from_ft(bcfg["cell_ft"]),
-                hstr.read_raster(terrain_tif), units, mode=ccfg["mode"], pit_ft=ccfg["pit_ft"],
-                keep_lines=keep_l, cell=cell)
-        except ImportError:                             # pragma: no cover - no scipy
-            corner_info = None
-        if corner_info and corner_info["points_removed"]:
-            mc = mesh_check(perim, pts, cell)
-        cnote = hcorn.note(corner_info, units)
-        if cnote:
-            notes.append(cnote)
-            log(notes[-1])
     # 3.155.0: barrel GIS ends in full-size cells, on the final points (before the cell check,
     # which seats the inverts on the cells the ends now connect to)
     sinfo["barrel_anchor"] = None
