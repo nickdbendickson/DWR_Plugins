@@ -211,6 +211,11 @@ def edge_extension_reason_names_depth_outflow_or_both():
     assert wf.edge_over_labels({"edges_over_outflow": [], "edges_over_both": []},
                                ["N"]) == "N (depth)"
     assert wf.edge_over_labels({}, ["E"]) == "E"          # a record from before the labels
+    # edges_over_outflow predates edges_over_both and listed only the shallow edges, so a
+    # rebuilt report of an older run keeps the bare letters
+    assert wf.edge_over_labels(
+        {"edges_over_outflow": ["E"], "edges_over_tolerance": ["N", "E"]},
+        ["N", "E"]) == "N, E"
     assert wf.edge_over_labels({"edges_over_outflow": []}, []) == "none"
 
 
