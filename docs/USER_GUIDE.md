@@ -4,6 +4,8 @@ Start with **Your first dam** and **Which flood engine to pick**: together they 
 
 The opening sections were rewritten on 2026-12-08 (Runner 3.150.0, Boann 13.5.0). Reference sections keep the version they were written for; where an older section and the opening sections disagree, the opening sections are current.
 
+Brought up to date on 2026-12-12 for the versions on main that day: Runner 3.160.0, Boann 14.11.1 (in Core 1.21.0), Screening 0.79.0, Hazard 2.28.0, Hazard Lite 0.3.0, Setup 1.3.4 and Data 1.11.5. That pass changed *Culverts and bridges with Boann*, the rain row of *Which flood engine to pick*, the cell bands under *HEC-RAS: bands of small cells* (the defaults moved in Runner 3.137.0) and *Coordinate systems and units of the files*. It added six sections before *Offline runs use the Oct 29 offline pack*: *Breaklines for Boann*, *A storm on the model grid, with losses*, *HEC-RAS export: what changed since Runner 3.137.0*, *Breach equations and the weir coefficient*, *Culvert crossings and the "still blocked" check* and *Boann 14: what else changed*. Every name and default in them was read from the code on main; nothing was tried in a running QGIS (see the last section).
+
 ## The windows
 
 The pictures in this guide are made by `tools/guide_shots.py` from the real windows, on Linux, with the sample dam. Your windows have the same fields in the same places; the frame, fonts and buttons take your system's look.
@@ -43,19 +45,20 @@ A county or a list of dams goes through DamSafety Screening (*Screen a county…
 
 ## Culverts and bridges with Boann
 
-What each flood engine does with the culverts and bridges the Runner finds (the STRUCTURES layer, inventory-matched culverts and guessed road crossings):
+What each flood engine does with the culverts and bridges the Runner finds (the STRUCTURES layer, inventory-matched culverts and guessed road crossings). The middle column is the Runner's default; the right one is what `NDBREACH_BOANN_CULVERT_LINKS=all` adds (Runner 3.153.0; DG2 from 3.156.0, FV2 and sub-grid FV from 3.160.0):
 
-| Engine | Culverts | Bridges |
-|---|---|---|
-| Boann, fast (ACC), and fast on a quadtree | **Culvert links**: water moves through the barrel by the FHWA HDS-5 inlet- and outlet-control equations; the road fill stays in the DEM and overtopping is the 2-D flow's | Opening cut into the DEM |
-| Boann, shock-capturing (FV1), sub-grid local inertial (NIT) | Cut into the DEM, or left out (*Culvert guesses* options) | Opening cut into the DEM |
-| Boann FV2, DG2, sub-grid FV | Cut into the DEM, or left out | Opening cut into the DEM |
-| LISFLOOD-FP | Cut into the DEM, or left out | Opening cut into the DEM |
-| ANUGA | ANUGA culvert operators | ANUGA bridge operators, or a cut |
+| Engine | Culverts, default | Culverts, `NDBREACH_BOANN_CULVERT_LINKS=all` | Bridges |
+|---|---|---|---|
+| Boann, fast (ACC), and fast on a quadtree | **Culvert links**: water moves through the barrel by the FHWA HDS-5 inlet- and outlet-control equations; the road fill stays in the DEM and overtopping is the 2-D flow's | the same | Opening cut into the DEM |
+| Boann, shock-capturing (FV1), and shock-capturing on a quadtree | Cut into the DEM, or left out (*Culvert guesses* options) | Culvert links | Opening cut into the DEM |
+| Boann DG2, FV2 and sub-grid FV | Cut into the DEM, or left out | Culvert links | Opening cut into the DEM |
+| Boann, sub-grid local inertial (NIT) | Cut into the DEM, or left out | Cut into the DEM, or left out (the Runner never hands NIT links) | Opening cut into the DEM |
+| LISFLOOD-FP | Cut into the DEM, or left out | the same | Opening cut into the DEM |
+| ANUGA | ANUGA culvert operators | the same | ANUGA bridge operators, or a cut |
 
-`NDBREACH_BOANN_CULVERT_LINKS=0` makes a Boann ACC run cut its culverts instead of linking them. The *Culvert guesses* settings (cut matched or unmatched guesses, the matching distance, crossing points) apply to every engine; see *Culvert matching* below.
+`NDBREACH_BOANN_CULVERT_LINKS=0` makes a Boann ACC run cut its culverts instead of linking them; unset or `1` keeps the links on ACC. Only the word `all` turns them on for the other engines in the table. The *Culvert guesses* settings (cut matched or unmatched guesses, the matching distance, crossing points) apply to every engine; see *Culvert matching* below.
 
-Boann itself (its command line and case files, in DamSafety Core) also models culverts on NIT and FV1, bridges as links on ACC, NIT and FV1 (pressure, orifice and deck overtopping from the upstream energy level, checked against HEC-RAS within about 1 cm in pressure flow), and culvert blockage (reduced area or energy loss). The Runner does not hand those to Boann yet: in a Runner run, only ACC links culverts and every engine cuts bridges.
+Boann itself (its command line and case files, in DamSafety Core) goes further than the Runner does. It models culverts (`culvertfile`) on ACC, NIT and FV1, DG2 (Boann 14.4.0), FV2 (14.10.0), sub-grid FV (14.11.0) and the quadtree engines; bridges (`bridgefile`: pressure, orifice and deck overtopping from the upstream energy level, checked against HEC-RAS within about 1 cm in pressure flow) on the same list; and weirs, roads, gates and pumps (`structurefile`) on ACC, NIT, FV1 (14.3.0), DG2 (14.9.0), FV2 (14.10.0) and sub-grid FV (14.11.0). It also models culvert blockage (reduced area or energy loss). The Runner does not hand bridges or `structurefile` to Boann: in a Runner run every engine cuts bridges, and Runner 3.160.0 still does not write weirs, roads, gates or pumps. Road and rail crests do reach Boann through breaklines (see *Breaklines for Boann*).
 
 ## Standard work-folder layout (#18)
 The Screening window, run_chain, the 7b hand-off and Setup's Dams-folder picker all create the same empty folders:
@@ -79,7 +82,7 @@ The Screening window, run_chain, the 7b hand-off and Setup's Dams-folder picker 
 - **Road-fill warning (#84):** if a road from the receptor road layer is within 30 m of the dam point and no DWR dam line (`DAM_LINES`) was given, the Runner warns that the embankment in the DEM may be the road's fill (`dam_point_checks` in `run_report.json`).
 - **Peak depth x velocity (Boann, off unless asked):** Boann writes `<root>.maxDV`, the largest depth times speed in each cell at one moment (m2/s). The depth is the total water depth, not the depth above the arrival depth, and the value is not shifted by the breach-initiation time. With **Write peak depth x velocity raster** on (`WRITE_PEAK_DV`, or `model.write_peak_dv` on the command line) a Boann run also writes `D x V (Max).tif` in ft2/s next to the other final rasters. It is off by default, so a run that does not ask for it writes no such file, and turning it on does not change the flood. Other engines do not write `.maxDV`; asking for the raster then writes nothing and the log says so. A resume of a run from before the file existed does the same. A near-dam refine does not write it. The classification still uses peak depth times peak speed.
 
-## Which flood engine to pick (Runner 3.150.0, Boann 13.5.0)
+## Which flood engine to pick (Runner 3.150.0, Boann 13.5.0; rain row and capabilities checked again for Runner 3.160.0, Boann 14.11.1)
 
 The Runner's **Flood engine** list (`FLOOD_ENGINE`; `model.lisflood_exe` on the command line) offers LISFLOOD-FP and Boann's solvers. They answer different questions. This is the order we use, from the benchmark and field-dam checks to date (Lake Delhi 2010, Absaraka, Soukup, the EA 2D tests, Toce, Thacker; HEC-RAS, LISFLOOD-FP 8.3, TRITON and BASEMENT cross-checks).
 
@@ -89,9 +92,9 @@ The Runner's **Flood engine** list (`FLOOD_ENGINE`; `model.lisflood_exe` on the 
 | **Everyday dam-break screen** | Boann, sub-grid local inertial (NIT) | 8-30 m coarse cells over a 2 m DEM | Keeps the fine terrain inside each coarse cell; close to a plain 2 m run at a fraction of the time. |
 | **Quick look, flat valleys** | Boann, fast (ACC) | 4-10 m | Fastest. Local inertial: it leaves out part of the momentum, so it arrives early in steep narrow ravines and overshoots on very fast flow. Screening only; confirm with FV1 before a class rests on it. |
 | **Sharpest fronts, research** | Advanced: discontinuous Galerkin (DG2) | 2-4 m | Best front timing in the lab benchmarks (Toce peak depths within 1-3 cm at all 9 gauges). Slower than FV1. |
-| **Rain on the grid (storm, PMP on the basin)** | Boann, fast (ACC) to screen; FV1 to confirm | as above | ACC, NIT and FV1 take rain; FV2, DG2 and sub-grid FV refuse it. |
+| **Rain on the grid (storm, PMP on the basin)** | Boann, fast (ACC) to screen; FV1 to confirm | as above | ACC, NIT, FV1, FV2 (Boann 14.10.0) and DG2 (14.8.0) take rain; sub-grid FV refuses it. Rainfall losses run on all of those and on the two quadtree engines, but ponded-water soak-in (run-on) not on the quadtree. See *A storm on the model grid, with losses*. |
 | **Matching an existing LISFLOOD-FP model** | LISFLOOD-FP | as that model | Same program and deck. Needs the patched `lisflood` executable. |
-| **Large domains with small detail** | Advanced: Boann on a quadtree (fast or shock-capturing) | fine cells only where the ground needs them | New. Fine cells along channels, roads and the breach, coarse cells on flat ground. |
+| **Large domains with small detail** | Advanced: Boann on a quadtree (fast or shock-capturing) | fine cells only where the ground needs them | Fine cells along channels, roads and the breach, coarse cells on flat ground. The breach can sit inside the terrain on the quadtree (Boann 13.6.0). |
 | **Not for production** | Advanced: FV2 (MUSCL), sub-grid finite volume | | Research solvers. Sub-grid FV can over-pond narrow channels. |
 
 **Starting values.** The Runner starts at "Boann, fast" on 4 m cells; the **Final run (EAP)** switch runs FV1 on 4 m cells (or the model cell when that is finer). Screening runs Boann fast on 10 m cells. The same three presets are `boann init --preset everyday|final|screen` on Boann's own command line.
@@ -635,7 +638,7 @@ To check from a terminal: `python3 -c "import json,sys; print(json.load(open(sys
 - **Hazard's own HEC-RAS import** (`DamSafety_Hazard/rasimport.py`) wasn't part of #173. Since Hazard 2.18.61 its arrival time uses the same depth as its depth raster, and since 2.18.63 the newest current Runner re-export of the plan decides when no terrain raster is given (previous section).
 
 ## HEC-RAS: bands of small cells along roads, rail, structures and breaklines (Runner 3.10.76)
-**What it does.** The HEC-RAS 2D area gets rows of small cells, with cell faces on the line, each side of every road, railway, culvert / bridge connection line and extra breakline: by default 3 rows of 20 ft cells each side, then the cells grow by at most 1.5x per row (never more than 2:1) to the normal cell size. Each banded road / rail / breakline is written to the `.g` as a BreakLine (`Band road 1`, `Band rail 1`, ...) with CellSize Min = the band cell and Near Repeats = the rows, so HEC-RAS keeps them if you regenerate the mesh. Structures keep their Connection line (and the 3.10.75 face check).
+**What it does.** The HEC-RAS 2D area gets rows of small cells, with cell faces on the line, each side of every road, railway, culvert / bridge connection line and extra breakline: by default 2 rows of 50 ft cells each side (3 rows of 20 ft before Runner 3.137.0), then the cells grow by at most 1.5x per row (never more than 2:1) to the normal cell size. Each banded road / rail / breakline is written to the `.g` as a BreakLine (`Band road 1`, `Band rail 1`, ...) with CellSize Min = the band cell and Near Repeats = the rows, so HEC-RAS keeps them if you regenerate the mesh. Structures keep their Connection line (and the 3.10.75 face check).
 
 - **Where.** Only in the area the Runner run flooded plus 500 ft (`NDBREACH_BAND_EXTENT=all` for the whole 2D area). Pieces stop short of the perimeter, the dam line and the breach cut, whose own rows are unchanged. Where lines cross, the structure keeps its rows over the road, the road over rail and breaklines; two lines closer than the band share one set of rows.
 - **Settings** (run options or environment variables; a run option wins):
@@ -643,16 +646,16 @@ To check from a terminal: `python3 -c "import json,sys; print(json.load(open(sys
 | Option | Variable | Default | |
 |---|---|---|---|
 | `line_bands` | `NDBREACH_BAND` | `on` | `off` = the 3.10.75 geometry |
-| `band_cell_ft` | `NDBREACH_BAND_CELL_FT` | 20 | the band cell (ft) |
-| `band_rows` | `NDBREACH_BAND_ROWS` | 3 | rows each side (0 = off) |
+| `band_cell_ft` | `NDBREACH_BAND_CELL_FT` | 50 (20 before 3.137.0) | the band cell (ft) |
+| `band_rows` | `NDBREACH_BAND_ROWS` | 2 (3 before 3.137.0) | rows each side (0 = off) |
 | `band_grading` | `NDBREACH_BAND_GRADING` | 1.5 | growth per row after the band (above 1, at most 2) |
 | `band_classes` | `NDBREACH_BAND_CLASSES` | `road,rail,structure,breakline` | also `channel` (the flow path, in place of the channel breaklines) |
 | `band_extent` | `NDBREACH_BAND_EXTENT` | `wet` | or `all` |
 | `band_wet_pad_ft` | `NDBREACH_BAND_WET_PAD_FT` | 500 | the pad around the wet area |
 | `band_lines` | `NDBREACH_BAND_LINES` | none | line files (shp, gpkg, ...) of more breaklines, `;;` between files |
 
-- **The 2 rows x 50 ft option:** `NDBREACH_BAND_CELL_FT=50` and `NDBREACH_BAND_ROWS=2` (a band about 290 ft each side in all, cells 50 ft along the line).
-- **Cost.** More cells and smaller cells: on DWR-2801 (421,317 cells) the default (wet area, roads + rail + structures) adds about 52 % (643k cells); 2 x 50 ft adds about 12 %. On Absaraka (65,478 cells) +121 % and +28 %. Over the whole 2D area (`all`) DWR-2801 would be 2.0M cells with 3 x 20 ft. The 20 ft cells are no smaller than the breach cells (about 20 ft), so the smallest cell does not change; a run takes longer about in proportion to the cells.
+- **The 2 rows x 50 ft band is the default from Runner 3.137.0** (a band about 290 ft each side in all, cells 50 ft along the line). `NDBREACH_BAND_CELL_FT=20` with `NDBREACH_BAND_ROWS=3` brings back the earlier 3 rows x 20 ft band.
+- **Cost.** More cells and smaller cells. These figures were measured when 3 rows x 20 ft was the default: on DWR-2801 (421,317 cells) 3 x 20 ft (wet area, roads + rail + structures) adds about 52 % (643k cells) and 2 x 50 ft, now the default, about 12 %. On Absaraka (65,478 cells) +121 % and +28 %. Over the whole 2D area (`all`) DWR-2801 would be 2.0M cells with 3 x 20 ft. The 20 ft cells are no smaller than the breach cells (about 20 ft), so the smallest cell does not change; a run takes longer about in proportion to the cells.
 - **ANUGA (gmsh meshes only, off by default).** `NDBREACH_ANUGA_BAND=on` asks gmsh for 6.1 m triangles within 18.3 m of the road / rail embankment lines, breaklines and culverts (`NDBREACH_ANUGA_BAND_CELL_M`, `NDBREACH_ANUGA_BAND_DIST_M`). On DWR-2801 that is about +184k triangles (+58 %) and a ~3x smaller smallest triangle, so ANUGA's time step falls to about 2/3 and the run takes about 2.4x as long. 15.2 m / 30.5 m (the 2 x 50 ft equivalent) costs almost nothing.
 - A HEC-RAS package built before 3.10.76 has no bands: rebuild it to get them.
 
@@ -984,6 +987,8 @@ The suite computes in metres and SI units and writes its results in US customary
 
 **Boann stops on a grid in feet or degrees.** `boann run` reads a case's cell size and heights as metres. From Boann 12.5.0 it stops with a message when the case's coordinate system is in feet or in degrees, instead of running and giving a wrong flood. The Runner always hands Boann a metre grid, so this matters only for cases you build yourself.
 
+**Boann also stops on a DEM declared in feet (Boann 14.1.0).** A Boann case can declare its DEM's units with `z_units` and `xy_units` (in a TOML case: `[domain] z_units` and `xy_units`). Boann solves in metres and does not convert, and an ESRI ASCII grid has no unit field, so a grid in feet read as metres inflates every elevation and depth about 3.28 times and can flip the hazard class. A feet declaration now stops `boann run` before any solver work, and the stop message says how to convert the heights once. The check comes after the coordinate-system check. Boann 14.6.1 closed twelve more `.prj` and WKT shapes that used to reach the solver in feet or degrees (unusual `Units` spellings, a foot axis followed by a metre unit, a bound system whose target is in metres, a `.prj` saved as UTF-16 without a byte-order mark, and others), and its message no longer tells you to shrink heights that are already in metres. A `.prj` or WKT in metres still runs. Again this concerns cases you build yourself; the Runner's grids are in metres.
+
 ## Files from somewhere else: checkpoints, zips and downloads (Runner 3.20.3, Core 1.5.0, Screening 0.20.1, Hazard 2.25.2)
 
 Three kinds of file can reach the suite from outside your computer: an ANUGA checkpoint in a dam folder someone gave you, a zip (a LiDAR tile, an updater data set, a submittal or DSS-WISE package), and the NSI structures the updater downloads. Each is now checked before it is used. Nothing here changes a result.
@@ -1083,11 +1088,86 @@ Every long job of the Hazard window now runs in the background, the way Classify
 - Check inputs with no network reports the services as not reachable after the usual network timeout, without freezing QGIS meanwhile.
 - The self-test's print-layout / PDF and Processing-provider checks run at the end on the main thread (a short pause while the bar sits at 99 %), the rest in the background.
 
+## Breaklines for Boann: road, rail and levee crests (Runner 3.153.0 to 3.160.0, Boann 11.1.0 to 14.11.0)
+
+**What it is.** A road, rail, levee or dam crest thinner than a model cell is averaged away in a 10 m grid, so water crosses a fill that in life holds it back. A *breakline* gives each cell edge it runs along a crest elevation: water crosses that edge only above the crest, and the cells keep their own ground. It is off unless you give it lines, and without lines no result moves.
+
+**How to use it.** Breaklines are a Runner command-line feature; the run tools have no field for them. In the model file (see `ndbreach_cli.py --help`):
+- `layers.breaklines`: the road, rail or levee lines, in any coordinate system the other layers take.
+- `model.breakline_dem`: the raster the crest is read from. A finer terrain, such as 1 m lidar, is better; empty means the run's own DEM.
+- `model.breakline_dem_z`: that raster's height unit (`auto`, `meters`, `feet` or `us_feet`); `auto` reads it from the file.
+- `model.breakline_width_m`: the width across the line searched for the crest, 8 m by default. The Runner takes the highest ground across that width, at right angles to the line, every raster cell along the line (at least every 0.5 m), and writes it as the line's crest.
+
+**Which engines.** Boann fast (ACC), shock-capturing (FV1), DG2, FV2 (from Boann 14.10.0, Runner 3.160.0), sub-grid FV (from Boann 14.11.0, Runner 3.160.0) and the two quadtree engines. NIT, LISFLOOD-FP, ANUGA and HEC-RAS run without them, with a warning. Boann caps the flow over a crest at critical (broad-crested) flow.
+
+**What you see.** The run report has a section **Breaklines (Boann)** with how many lines the final pass held; the run log and `boann_breaklines.json` keep Boann's warnings. A pass writes only the lines that meet its own grid (the first pass is small), and the log says how many were left out. Two warnings to read: a crest more than 15 m below the ground under the line (another datum, or ellipsoidal heights) and one more than 350 m above it. If the heights read as feet the run stops, and the message names `model.breakline_dem_z` (or the DEM's own height unit) first.
+
+**Checking it.** The Runner's tests check that a 2 m fill averaged into a 10 m cell still holds a breach flood once the line is on (Boann fast and the quadtree). Compare a run with and without the lines before you trust either; `docs/RESULTS_LOG.md` records such comparisons.
+
+## A storm on the model grid, with losses (Runner 3.147.0, 3.152.0, 3.160.0)
+
+**What it does.** The Runner's flood is a breach hydrograph at the dam. This optionally adds rain on every cell of the model during the same run, as in a PMF scenario where a storm falls downstream while the dam fails, with the ground soaking up part of it. Off unless you name a rain file; without one nothing is written and no result moves.
+
+**Run tool settings (all under Advanced, empty by default).**
+- **"Storm on the model grid: CSV of hour, mm/h (or a .rain file; Boann engines only)"** (`STORM_RAIN`; command line `model.storm_rain`).
+- **"Storm losses (the ground soaks up part of the rain)"** (`STORM_LOSSES`; `model.storm_losses`): *None (all of it runs off)*, *SCS curve number* or *Green-Ampt (soil texture)*.
+- **"Storm losses: curve number (SCS)"** (`STORM_CN`, 75 by default) and **"Green-Ampt soil texture (Rawls et al. 1983)"** (`STORM_TEXTURE`).
+- **"Storm losses (Green-Ampt): ponded water soaks in too"** (`STORM_RUNON`, off).
+- **"Storm losses: share of the soaked-in water that comes back (return flow, 0 = none)"** (`STORM_RETURN`, 0) and **"Storm losses: return flow time constant (hours)"** (`STORM_RETURN_HOURS`, 12).
+
+**Which engines.** Rain runs only on Boann engines; LISFLOOD-FP, ANUGA and HEC-RAS stop with a message rather than drop the storm. Losses run on Boann ACC, FV1, FV2, DG2, NIT and the quadtree FV1 and ACC (3.152.0); ponded-water soak-in (`STORM_RUNON`) is refused on the quadtree. Sub-grid FV refuses rain. On NIT the Runner also sets Boann's `nitfloor 1` (NIT's depth floor for thin rain sheets). FV2 and DG2 losses need Runner 3.160.0 with Boann 14.10.0 / 14.8.0 or later.
+
+**Reading the result.** Boann's run statistics give the gross rain (`rain_gross_m3`), the volume the ground took (`loss_m3`) and the rain that reached the grid (`rain_m3`, also the `.mass` rain column); the new output `<resroot>.infil` is the lost depth in metres. The Boann README (*Rainfall losses*) gives the curve-number and Green-Ampt method references.
+
+## HEC-RAS export: what changed since Runner 3.137.0
+
+These changes moved the HEC-RAS export (the model the Runner writes for HEC-RAS 6.6, the default target, or later). They change HEC-RAS results and compute time; none of them touches Boann, LISFLOOD-FP or ANUGA runs. Compare a re-export with an earlier one before treating a difference as physics. Unless a row says "off" or "opt-in", it is on by default.
+
+| Runner | What changed | Setting and default |
+|---|---|---|
+| 3.137.0 | The adaptive step may double up to 24 s once the Courant number allows (it used to stay at 0.375-3 s). Hydrograph output every 5 min (was 1 min). Road, rail and breakline bands are 2 rows x 50 ft (see the bands section above). | `dt_max_s` / `NDBREACH_HECRAS_DT_MAX_S`, 24; `max_doubling` 3 |
+| 3.137.1 | A Windows run whose `Ras.exe -c` and `RasUnsteady.exe` fallback both stop keeps its computed hours as `<name>.p##.partial.hdf` (named in the error) instead of deleting them. | none |
+| 3.142.0 | No computation point within 1.25 x a culvert's total opening of its barrels, so the cells a culvert discharges into are not smaller than its opening. The build report gains `culvert_room`. | `NDBREACH_HECRAS_CULVERT_CLEAR`, 1.25; 0 = off |
+| 3.148.0 | HEC TD-39 items: the adaptive step never halves below 1 s (`dt_min_s`); reservoir-to-2D iterations 10 (was 3); README rows for Fread's level-pool error and the boundary's distance from flooded receptors. New settings: a second model where HEC-RAS computes the breach (opt-in), base flow given as a share of the peak (for example `'1%'`), and leaving out structures the flood never reaches (opt-in). | `NDBREACH_HECRAS_BREACH_CHECK` (opt-in); `NDBREACH_HECRAS_DROP_DRY_STRUCTURES` (opt-in) |
+| 3.149.0 | Culvert connections that do not cycle the time step: flow over a structure's road uses the 2D equations; the connection line ends where the road stands less than 1 ft above the ground; a guessed culvert is left out when the road in the terrain is lower than its barrel top; terrain or guessed inverts sit on their cell beds with no adverse barrel; each barrel gets its own GIS line ending in the channel. Opt-in: Depth Blocked (sediment) in ft. | `NDBREACH_HECRAS_STRUCT_OVERFLOW_2D`, `..._STRUCT_CLIP_FT` (1), `..._DROP_GUESS_NO_FILL`, `..._SEAT_INVERTS`, `..._BARREL_GIS` (0 turns each off); `..._CULVERT_DEPTH_BLOCKED` (off) |
+| 3.150.0 | **boannmesh**: HEC-RAS's mesh limits are checked again on the final points, after the structure breaklines have moved them (over 8 sides, face points over 8 cells, perimeter cuts, points outside, perimeter corners under 20 degrees), and the build stops if one fails. The README lists tiny cells, size jumps over 4x across a face and short faces; they are mapped in `GIS/mesh_cells.geojson`. | `NDBREACH_HECRAS_MESH_CELLS`: `flagged` (default), `all` or `0` |
+| 3.155.0 | A barrel's GIS end in a cell under half the nominal area moves outward along the barrel to the lowest ground in a full-size cell. | `NDBREACH_HECRAS_BARREL_ANCHOR`, 0 = off |
+| 3.158.0 | **Culvert notches.** Where a surveyed barrel invert is more than 0.5 ft below the lowest ground of its end cell, the export cuts a graded ditch into the HEC terrain (a level apron at the invert, then the barrels' total span wide, 2:1 sides, at most 3 cells out to a ditch or a ramp to ground, never above the barrel crown on the road side) instead of raising the culvert. Cuts are listed in `GIS/culvert_notches.geojson`. Guessed culverts are not notched. | `NDBREACH_HECRAS_CULVERT_NOTCH`, 0 = off; `..._CULVERT_NOTCH_GUESS=1` also notches guessed culverts |
+| 3.159.0 | **Advanced Convergence**, off by default: writes HEC-RAS 6.6+'s four plan keys so an outer iteration whose water-surface error has stopped falling ends instead of running to the limit. | `NDBREACH_HECRAS_ADV_CONV=1`; tolerances `..._ADV_WS_MAX_TOL` 0.15, `..._ADV_WS_RMS_TOL` 0.002, `..._ADV_STALL_TOL` 1 %; `NDBREACH_HECRAS_RAS_TARGET` 6.6 (Advanced Convergence is refused below 6.6) |
+
+Advanced Convergence does not fix a mesh or culvert-outlet problem (the Absaraka case is a perched culvert-outlet cell): fix the geometry, and compare a run with it off before using it for a breach study. A HEC-RAS package built before the version in a row does not have that change: rebuild it.
+
+## Breach equations and the weir coefficient (HEC TD-39; Runner 3.148.0, Screening 0.79.0)
+
+HEC's *Using HEC-RAS for Dam Break Studies* (TD-39, 2014) moved some breach rules. The default breach (Froehlich 2008) and the default breach weir are unchanged, so an everyday run does not move. What changed:
+- **MacDonald and Langridge-Monopolis:** side slopes 0.5H:1V, and a bottom width from the State of Washington relation using the assumed embankment. Results move for that method.
+- **Von Thun and Gillette:** side slopes 1H:1V. The new advanced switch **"Von Thun & Gillette: cohesive soils"** (`VTG_COHESIVE`, off) makes them 0.5H:1V. Results move for that method.
+- **"Breach weir coefficient (3.148.0)"** (`BREACH_WEIR_C`, Advanced): *Fread broad-crested 3.1 (sides 2.45) - the standing default*; *HEC TD-39: 2.6 widening phase / 3.2 still cutting down, by the breach phase at the peak*; *2.6 (TD-39 broad-crested, large storage)*; or *3.2 (TD-39 sharp-crested, small storage or clay)*. The changelog also lists 2.6 and 3.2 sensitivity cases.
+- **End-of-formation check:** a breach that forms too small and fast, or too big and slow, is flagged (an added check in 3.148.0).
+- **Near-dam roughness** (command line, `manning.near_dam_factor`, 1 = off, up to 3): multiplies Manning's n within `manning.near_dam_full_ft` of the dam (1,000 ft by default) and brings it back to normal by `manning.near_dam_end_ft` (5,280 ft). TD-39 suggests a factor of 2. Off unless set.
+- **Screening 0.79.0** uses the same MLM and Von Thun & Gillette equations, so only those two sensitivity cases move there.
+
+## Culvert crossings and the "still blocked" check (Runner 3.138.0, 3.157.0)
+
+**Crossing points (3.138.0).** The switch **"Culvert guesses: use the pack's SARP / USGS stream crossings"** (`CULVERT_PACK_CROSSINGS`, on) uses three layers of the offline pack, `ABI_small_barriers_surveyed`, `ABI_road_crossings_unsurveyed` and `USGS_stream_crossings`. A point within 75 m of a road-crossing guess tags it with its type; a point on the flow path with no road crossing there becomes a guess of its own; a crossing typed bridge, ford or no crossing is not cut as a culvert unless an inventory culvert sized it, and a bridge is left open by the crest burn. The points never give a size: sizes still come from the NDDOT, Center Line Pipes and NBI inventories. A SARP point counts as field-surveyed only on an explicit yes. Each model folder gets `culverts.geojson`, Boann's shared culvert file, and `culvert_candidates.csv` gains `crossing_*` columns. Advanced switches (`CULVERT_XING_TAG`, `CULVERT_XING_ADD`, `CULVERT_XING_MINOR_TAG`, `CULVERT_XING_MINOR_ADD`, `CULVERT_XING_MODEL`, `CULVERT_CUT`) turn each part on or off; the defaults keep the behaviour above.
+
+**The check (3.157.0).** The Runner lists crossings that are still blocked after the cuts. It now measures each crossing against the local bed (the lowest trace ground within 3 x 60 m each side) rather than the lowest ground of the whole 30 m planning trace, and takes the lower of the trace crest and the lowest 4-connected pass through the embankment on the model grid. A Boann ACC run with culvert links is checked on the DEM Boann gets, and a crossing at a linked culvert is listed as `linked`, not blocked. Each barrier names its structure. The cut corridor beside a structure line is at least 1.45 cells wide, so the cut cells connect through faces at any angle. A culvert in the STRUCTURES layer named `guess:` is labelled guess / not surveyed, which changes `structures_used` and the run key. Model DEMs at culvert cuts move with this version. On Absaraka (ND00199) the same all-cut DEM went from 8 blocked crossings to 1, and Boann's own DEM showed 0 blocked and 5 linked.
+
+## Boann 14: what else changed (Core 1.21.0)
+
+Boann's own command line and case files (DamSafety Core) gained a lot between 13.5 and 14.11. The Runner uses only part of it (see the sections above); this is what matters when you work with Boann directly.
+- **Open (FREE) edges, Boann 14.0.0: results move.** A grid edge left open now passes normal-depth flow on FV1, FV2, DG2, sub-grid FV and the quadtree FV1. Before, FV1 and its relatives could back water up against a free edge (on a test channel with a normal depth of 1.42 m, FV1 held 2.6 m at 2 m cells). ACC, NIT and the quadtree ACC were not affected. A run whose flood never reaches the model edge is unchanged (the Soukup 6 h Runner run is bit for bit the same). Re-baseline any run of those engines whose flood leaves the grid before comparing it with an older one.
+- **New solver inputs on existing engines (all off unless asked, so no result moves):** weirs, roads, gates and pumps (`structurefile`) on ACC, NIT, FV1, DG2, FV2 and sub-grid FV (see *Culverts and bridges with Boann*); breaklines on DG2, FV2 and sub-grid FV; rain on DG2 (14.8.0) and FV2 (14.10.0), with rainfall losses on both; `icefile` (static ice cover with a composite Manning n), `ndepth` or `nclassfile` with `ndepthfile` (Manning n recomputed from depth every step on ACC, FV1 and DG2) and `visc wu` (Wu eddy viscosity on DG2), all from 14.6.0.
+- **NIT, opt-in (14.2.0).** `nitdownscale` (bare = `bilinear`; `costgrow`, `nearest`) writes `<resroot>.ds.max` and `.ds.mxe`, the peak surface of the wet coarse cells interpolated onto the fine DEM; `boann downscale` does the same for any coarse result on any fine DEM. `nitsubn 1` lets each face sub-edge convey at its own Manning n. Both stay off by default: the first gains little beside the choice of coarse cell, and the second can over-convey on a meandering channel.
+- **Parallel FV1 culverts, 14.7.0:** the culvert planning runs in parallel with no change to a result.
+- **Standalone kit, 14.11.1:** the CPU build picks its compiler by compiling and linking a tiny program (`$CXX`, then `g++`, `clang++`, `c++`), so a `c++` on the path that is a clang without the C++ standard headers no longer makes `boann check` report ready while every CPU solver fails.
+
 ## Offline runs use the Oct 29 offline pack
 
 Offline runs now use `offline_packs_20261029_full`. The older `offline_packs_20261021` pack no longer exists, so point any saved "Pack:" setting or script at the Oct 29 pack.
 
 ## Not verified in this guide
+- The 2026-12-12 update (Runner 3.160.0, Boann 14.11.1, Screening 0.79.0) was written from `docs/CHANGELOG.md`, each plugin's `metadata.txt` and the source on main at 9fb359d (`DamSafety_Runner/algorithms.py`, `core/lisflood.py`, `core/structures.py`, `core/boann_breaklines.py`, `core/storm_grid.py`, `core/hecras_*.py`, `scripts/ndbreach_cli.py`, the Boann README). No QGIS window was opened, no model was run, and no HEC-RAS export was rebuilt for it. The Runner's menu labels are quoted from the code; the environment variables and defaults are the ones in the code.
 - These descriptions come from PR text and source code. None of the window steps were checked in a running QGIS.
 - The exact list of fixes in #27 and the details of #11 and #16 are summarized from PR titles and commit headlines only.
 - No window steps for #22, #30, #32, #76, #84, #92, #93 or #96 were tried in QGIS. The #93 labels were checked in main's source at d217ec2, and the #92 `WATER_MASK` label and lookup order and the #96 names at b0c2ad5.
