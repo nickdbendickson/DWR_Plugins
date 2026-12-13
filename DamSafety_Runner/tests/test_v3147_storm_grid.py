@@ -204,9 +204,46 @@ def runner_storm_return_flow_and_engines():
         shutil.rmtree(d, True)
 
 
+@test
+def runner_storm_losses_dg2_fv2_take_subgrid_fv_refuses():
+    """Boann DG2 (14.8.0) and FV2 (14.10.0) get the rain file and every losses method; the
+    quadtree's run-on refusal does not reach them; sub-grid FV has no rainfall (Boann's engine
+    stops on a deck with rain, as test_boann_rain.boann_rain_other_engines_refuse_it checks), so
+    the Runner keeps refusing its losses and names the engines that take them."""
+    dem = _valley()
+    hy = Hydrograph(np.array([0.0, 3600.0]), np.array([5.0, 5.0]), "t")
+    d = tempfile.mkdtemp()
+    try:
+        rain = _csv(d, ((0, 30), (1, 30)))
+        specs = ({"method": "scs", "cn": 80},
+                 {"method": "scs", "cn": 80, "return_frac": 0.4, "return_hours": 6},
+                 {"method": "greenampt", "texture": "loam", "runon": True})
+        for k, exe in enumerate((lfmod.GPU_DG2_EXE, lfmod.GPU_FV2_EXE)):
+            for j, lo in enumerate(specs):
+                par = lfmod.write_inputs(
+                    os.path.join(d, "{}_{}".format(k, j)), dem, (X0 + 5, Y0 + 100), hy,
+                    lfmod.LisfloodSettings(exe, sim_time_s=600.0,
+                                           storm={"rain": rain, "losses": lo}))
+                text = open(par).read()
+                assert "rainfall run.rain" in text, (exe, lo, text)
+                assert "losses {}".format(lo["method"]) in text, (exe, lo, text)
+                assert "nitfloor" not in text, (exe, text)
+        try:
+            lfmod.write_inputs(os.path.join(d, "sub"), dem, (X0 + 5, Y0 + 100), hy,
+                               lfmod.LisfloodSettings(lfmod.GPU_SUBFV_EXE, sim_time_s=600.0,
+                                                      storm={"rain": rain, "losses": specs[0]}))
+        except ModelError as e:
+            assert "FV2, DG2" in str(e) and "sub-grid finite volume" in str(e), e
+        else:
+            raise AssertionError("sub-grid FV took storm losses")
+    finally:
+        shutil.rmtree(d, True)
+
+
 if __name__ == "__main__":
     for fn in (runner_storm_reads_csv_and_rain_files, runner_storm_losses_words,
                runner_storm_off_and_boann_only, runner_storm_with_losses_runs_on_boann,
-               runner_storm_return_flow_and_engines):
+               runner_storm_return_flow_and_engines,
+               runner_storm_losses_dg2_fv2_take_subgrid_fv_refuses):
         fn()
         print("ok  ", fn.__name__)
