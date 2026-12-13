@@ -21,6 +21,7 @@ from nd_breach_runner.core import anuga_model as AM
 from nd_breach_runner.core import anuga_worker as AW
 from nd_breach_runner.core import workflow as W
 from nd_breach_runner.tests import test_anuga_checkpoint as TC
+from nd_breach_runner.tests.anuga_no_worker import worker_fails
 from nd_breach_runner.tests.registry import test, model_test
 
 
@@ -64,7 +65,8 @@ def anuga_threads_resolve_rule():
 
 @test
 def anuga_threads_job_file_gets_the_resolved_count():
-    """Through anuga_model.run (the worker fails without ANUGA after the job is written)."""
+    """Through anuga_model.run up to the job file (worker_fails stands in for the launch, so no
+    solve starts whether or not ANUGA is installed)."""
     from nd_breach_runner.tests.test_gmsh_mesher import _case
     from nd_breach_runner.core.lisflood import ModelError
     got = {}
@@ -80,8 +82,9 @@ def anuga_threads_job_file_gets_the_resolved_count():
             logs = []
             try:
                 try:
-                    AM.run(d, dem, flooded, inflow, (1.0, 0.0), 60.0, hy, st,
-                           refine_lines=roads, log=logs.append)
+                    with worker_fails():
+                        AM.run(d, dem, flooded, inflow, (1.0, 0.0), 60.0, hy, st,
+                               refine_lines=roads, log=logs.append)
                 except ModelError:
                     pass
                 with np.load(os.path.join(d, "anuga_job.npz")) as z:
