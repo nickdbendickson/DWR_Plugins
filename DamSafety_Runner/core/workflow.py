@@ -688,7 +688,9 @@ def _check_solver(st, model_dir, log=None):
     the arrival-depth patch (inittm_depth): ACC, FV2 or MWDG2 (PierreD, 2026-11-06). A bad name in
     NDBREACH_LISFLOOD_SOLVER, a solver other than ACC on the built-in engine, or a LISFLOOD-FP
     build that does not give FV2 / MWDG2 a velocity and a patched arrival time stops the run
-    here - it never falls back to another solver. FV2 / MWDG2 are tried once per executable on
+    here - it never falls back to another solver. FV2 / MWDG2 are CUDA-only in LISFLOOD-FP 8.3
+    (3.165.0): a build without CUDA would run the legacy solver instead, so it is refused before
+    anything is run. FV2 / MWDG2 are tried once per executable on
     the 20-minute synthetic channel (lfmod.check_lisflood) before the first real run."""
     err = getattr(st, "lisflood_solver_error", "")
     if err:
@@ -742,6 +744,9 @@ def _check_solver(st, model_dir, log=None):
         raise brmod.BreachInputError(
             "{} runs only ACC; {} needs LISFLOOD-FP. Choose ACC or set the LISFLOOD-FP "
             "executable.".format(lfmod.engine_name(st.lisflood_exe).capitalize(), name))
+    why = lfmod.cuda_only_solver_problem(st.lisflood_exe, solver)
+    if why:
+        raise brmod.BreachInputError(why)
     key = (os.path.abspath(str(st.lisflood_exe or "")), solver)
     chk = _SOLVER_CHECKED.get(key)
     if chk is None:
