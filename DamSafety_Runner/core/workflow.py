@@ -6,9 +6,12 @@
 2. Initial domain: a steepest-descent trace from the breach inflow point,
    buffered on both sides.
 3. LISFLOOD-FP over that domain. Wherever the flood leaves an edge of the
-   domain deeper than the tolerance, that edge moves out and the model runs
-   again (ND 5.1.1(f): extend downstream until further impacts would not
-   change the hazard classification). With receptor layers the extension stops
+   domain deeper than the tolerance, or, once outflow_extend_pct of the breach
+   volume has left, an edge that carries a real share of that outflow even when
+   its max depth is not over the tolerance, that edge moves out and the model
+   runs again (ND 5.1.1(f): extend downstream until further impacts would not
+   change the hazard classification). The log and the report name which rule
+   flagged the edge (depth, the outflow percentage, or both). With receptor layers the extension stops
    where no structure, road or rail lies in the flood's path. v3.2.0, optional
    (st.class_stop, stoprule.py): an edge is also accepted where the breach
    flood's depth, or its rise over the no-breach baseline, has died out along
@@ -1484,14 +1487,140 @@ def hecras_time_limit_line(lim):
     return txt
 
 
-def max_extent_warning(max_extent_mi, over):
+def _fmt_pct(value):
+    """A percentage for an edge-flag sentence, to two decimals, trailing zeros dropped.
+    5 and 30 stay whole; 22.85 and 22.96 keep the decimals (a near-integer is not rounded)."""
+    return "{:.2f}".format(float(value)).rstrip("0").rstrip(".")
+
+
+def _comma(edges):
+    return ", ".join(str(e) for e in edges)
+
+
+def _unique(edges):
+    out, seen = [], set()
+    for e in edges or ():
+        if not e or e in seen:
+            continue
+        seen.add(e)
+        out.append(e)
+    return out
+
+
+def _shallow_depth_text(edges, depth_ft, tol_ft):
+    """Name the max depth of edges the depth rule did not flag, and that it is not over the
+    tolerance. 'under' would be wrong for a depth equal to the tolerance (the depth rule is a
+    strict greater-than)."""
+    tol = "{:.1f} ft".format(float(tol_ft))
+    bits = []
+    if isinstance(depth_ft, dict):
+        for e in edges:
+            if e not in depth_ft or depth_ft[e] is None:
+                bits = None
+                break
+            bits.append((e, float(depth_ft[e])))
+    if not bits:
+        return "max depth not over {}".format(tol)
+    if len(bits) == 1:
+        return "max depth {:.2f} ft, not over {}".format(bits[0][1], tol)
+    return "max depth {}, not over {}".format(
+        ", ".join("{} {:.2f} ft".format(e, d) for e, d in bits), tol)
+
+
+def _outflow_clause(outflow_pct, extend_pct, shallow, tol_ft, edges, depth_ft):
+    """The outflow-percentage half of an edge-flag reason. outflow_extend_pct is `extend_pct`."""
+    if extend_pct is not None:
+        rule = "over the {}% outflow rule".format(_fmt_pct(extend_pct))
+    else:
+        rule = "over the outflow rule"
+    extra = []
+    if outflow_pct is not None:
+        extra.append("{}% of the breach volume left the model".format(_fmt_pct(outflow_pct)))
+    if shallow:
+        extra.append(_shallow_depth_text(edges, depth_ft, tol_ft))
+    if extra:
+        return "{} ({})".format(rule, "; ".join(extra))
+    return rule
+
+
+def edge_extension_reason(depth_edges, outflow_edges, tol_ft, outflow_pct=None,
+                          extend_pct=None, depth_ft=None):
+    """Why these edges extend the domain. Completes 'the flood leaves through ...'.
+
+    depth_edges: max depth over tol_ft (the depth tolerance).
+    outflow_edges: flagged because the boundary outflow is at least extend_pct
+    (RunSettings.outflow_extend_pct) and the edge carries a real share of it. An edge in both
+    lists met both rules. An edge only in outflow_edges is not over the depth tolerance, so the
+    phrase does not call it deeper than tol_ft.
+    depth_ft: optional {edge: max depth in feet} so a shallow edge's real depth is named.
+    '' when nothing was flagged."""
+    depth = _unique(depth_edges)
+    outflow = _unique(outflow_edges)
+    outflow_set = set(outflow)
+    depth_set = set(depth)
+    depth_only = [e for e in depth if e not in outflow_set]
+    both = [e for e in depth if e in outflow_set]
+    outflow_only = [e for e in outflow if e not in depth_set]
+    tol = float(tol_ft)
+    parts = []
+    if depth_only:
+        parts.append("{} deeper than {:.1f} ft".format(_comma(depth_only), tol))
+    if both:
+        parts.append("{} deeper than {:.1f} ft and {}".format(
+            _comma(both), tol,
+            _outflow_clause(outflow_pct, extend_pct, False, tol, both, depth_ft)))
+    if outflow_only:
+        parts.append("{} {}".format(
+            _comma(outflow_only),
+            _outflow_clause(outflow_pct, extend_pct, True, tol, outflow_only, depth_ft)))
+    return "; ".join(parts)
+
+
+def edge_over_labels(it, edges):
+    """The report's Over cell. A shallow edge the outflow rule flagged is not left as a bare
+    letter under a sentence that defines 'over' as deeper than the depth tolerance. Records
+    from before this field keep the bare letters."""
+    edges = list(edges or [])
+    if not edges:
+        return "none"
+    if not isinstance(it, dict) or ("edges_over_outflow" not in it and "edges_over_both" not in it):
+        return ", ".join(str(e) for e in edges)
+    leak = set(it.get("edges_over_outflow") or [])
+    both = set(it.get("edges_over_both") or [])
+    labels = []
+    for e in edges:
+        if e in both:
+            labels.append("{} (depth and outflow)".format(e))
+        elif e in leak:
+            labels.append("{} (outflow)".format(e))
+        else:
+            labels.append("{} (depth)".format(e))
+    return ", ".join(labels)
+
+
+def edge_flag_lines(runs, number_of):
+    """One sentence per pass that flagged an edge, in the same words as the run log.
+    number_of(it, i) is the pass number."""
+    out = []
+    for i, it in enumerate(runs or []):
+        if not isinstance(it, dict):
+            continue
+        why = str(it.get("edge_extend_reason") or "").strip()
+        if why:
+            out.append("Pass {}: the flood leaves through {}.".format(number_of(it, i), why))
+    return out
+
+
+def max_extent_warning(max_extent_mi, over, why=""):
     """The warning when the domain hits the largest-domain cap with the flood still leaving.
     The default cap is 20 mi (60 mi before 2026-10); say so, so a large dam's truncated run is
-    not read as complete (audit 2026-10-15)."""
+    not read as complete (audit 2026-10-15). `why` is edge_extension_reason's phrase when the
+    caller has it, so the warning names depth, the outflow rule, or both."""
+    leaving = why or ", ".join(over)
     return ("TRUNCATED: the domain reached the maximum extent ({:.0f} mi) with the flood still "
             "leaving through {}; results (extent, depths, consequences) are cut off there and the "
             "hazard may be understated. Raise 'Largest domain side (mi)' (the default was 60 mi "
-            "before 2026-10) and re-run.".format(float(max_extent_mi or 0), ", ".join(over)))
+            "before 2026-10) and re-run.".format(float(max_extent_mi or 0), leaving))
 
 
 # The domain-growth loop stops for one of two caps while the flood is still leaving the model.
@@ -4299,25 +4428,39 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if init_grid is not None:
             depth_eff = np.clip(depth_eff - np.nan_to_num(init_grid.data), 0.0, None)
         edges = terrain.edge_depths(depth_eff, dem.valid())
-        over = [e for e in terrain.EDGES if edges[e] > tol_m]
+        depth_over = [e for e in terrain.EDGES if edges[e] > tol_m]
         # Grok audit 3.1 (3.16.8; ND 3.26.5): the depth rule alone let a wide sheet under the
         # tolerance carry 36-40% of the breach volume out of the model at Absaraka (DWR-2801)
         # with the domain never growing there. When outflow_extend_pct or more of the volume
         # has left, every edge that carries a real share of it (and is wet past the arrival
-        # depth) moves out too.
+        # depth) moves out too. outflow_hit includes a deep edge that also meets the share, so
+        # the log can say both rules; leak is only the edges the depth rule did not already flag.
+        outflow_hit = []
         leak = []
         out_now = lf_env.stats.get("boundary_outflow_pct")
         ext_pct = getattr(st, "outflow_extend_pct", 0.0) or 0.0
+        depth_ft = {k: round(v / FT, 2) for k, v in edges.items()}
+
+        def edge_why(current):
+            if not current:
+                return ""
+            return edge_extension_reason(
+                [e for e in depth_over if e in current],
+                [e for e in outflow_hit if e in current],
+                st.edge_tolerance_ft, out_now, ext_pct if ext_pct else None, depth_ft)
+
         if plan is None and ext_pct > 0 and out_now is not None and out_now >= ext_pct:
             shares = terrain.edge_flux_shares(depth_eff, dem.valid())
-            leak = [e for e in terrain.EDGES if e not in over and edges[e] > arrival_m
-                    and shares[e] >= OUTFLOW_EDGE_SHARE]
+            outflow_hit = [e for e in terrain.EDGES if edges[e] > arrival_m
+                           and shares[e] >= OUTFLOW_EDGE_SHARE]
+            leak = [e for e in outflow_hit if e not in depth_over]
             if leak:
-                log("{:.0f}% of the breach volume left the model; the water leaves through {} "
-                    "under {:g} ft, so {} moves out too.".format(
-                        out_now, ", ".join(leak), st.edge_tolerance_ft,
-                        "that edge" if len(leak) == 1 else "those edges"))
-                over = over + leak
+                log("Flood leaves through {}; {} moves out too.".format(
+                    edge_extension_reason([], leak, st.edge_tolerance_ft, out_now,
+                                          ext_pct, depth_ft),
+                    "that edge" if len(leak) == 1 else "those edges"))
+        over = depth_over + leak
+        phrase = edge_why(over)
         arr_max = float(np.nanmax(lf_env.arrival_hr.data)) if np.isfinite(
             lf_env.arrival_hr.data).any() else 0.0
         # v3.20.9: the area-based spread rule (spread_still_moving) replaces "any one cell
@@ -4342,8 +4485,10 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                            round((bounds[3] - bounds[1]) / MILE, 2)],
                "cells": int(dem.data.size), "dem_coverage": round(cover, 4),
                "sim_time_hr": round(sim_time / 3600.0, 2), "runtime_min": round(runtime / 60, 1),
-               "edge_max_depth_ft": {k: round(v / FT, 2) for k, v in edges.items()},
+               "edge_max_depth_ft": depth_ft,
                "edges_over_tolerance": over, "edges_over_outflow": leak,
+               "edges_over_both": [e for e in depth_over if e in set(outflow_hit)],
+               "edge_extend_reason": phrase,
                "latest_arrival_hr": round(arr_max, 2),
                "spread": spread, "stable_settings": stable_now,
                "stats": lf_env.stats}
@@ -4515,11 +4660,17 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             class_stop_all.append({"run": it, "edges": decs})
             over = [e for e in over if not decs[e]["accept"]]
             rec["edges_over_after_class_stop"] = over
+        # Name the rule that still applies after receptors and the class-stop rule. A shallow
+        # edge the outflow rule added must not be called deeper than the depth tolerance.
+        phrase = edge_why(over)
+        if phrase:
+            rec["edge_extend_reason"] = phrase
+        else:
+            rec.pop("edge_extend_reason", None)
         if plan is not None:
             if over:
-                warnings.append("The flood leaves the base domain through {} deeper than "
-                                "{:.1f} ft in this case.".format(", ".join(over),
-                                                                 st.edge_tolerance_ft))
+                warnings.append("The flood leaves the base domain through {} in this case.".format(
+                    phrase or ", ".join(over)))
             elif still_moving:
                 # v3.20.9 review: a plan run never lengthens its clock; say when it should have
                 warnings.append(fixed_clock_spreading_warning(sim_time / 3600.0,
@@ -4546,15 +4697,15 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if hit_run_cap(it, st.max_iterations, over):
             stop_reason = "domain-run limit"
             warnings.append(
-                "Stopped after {} domain runs with the flood leaving through {} deeper than "
-                "{:.1f} ft. A clock extension is not counted as a run. The duration cap did "
-                "not stop this run.".format(it, ", ".join(over), st.edge_tolerance_ft))
+                "Stopped after {} domain runs with the flood leaving through {}. A clock "
+                "extension is not counted as a run. The duration cap did "
+                "not stop this run.".format(it, phrase or ", ".join(over)))
             break
         new_bounds = terrain.expand_bounds(bounds, over, step)
         w, h = terrain.bounds_size(new_bounds)
         if hit_extent_cap(w, h, max_extent, over):
             stop_reason = "maximum extent ({:.0f} mi)".format(st.max_extent_mi)
-            warnings.append(max_extent_warning(st.max_extent_mi, over))
+            warnings.append(max_extent_warning(st.max_extent_mi, over, phrase))
             break
         # audit P2: the cumulative wall-clock budget of the growth loop. Every pass so far ran
         # under its own limit; when their wall time together has used the budget, the next
@@ -4575,14 +4726,12 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                     len(iterations), spent / 3600.0, budget / 3600.0,
                     "the setting" if getattr(st, "max_total_wall_s", 0.0) else
                     "{} runs x the per-run limit".format(st.max_iterations),
-                    "leaving through {} deeper than {:.1f} ft".format(
-                        ", ".join(over), st.edge_tolerance_ft) if over
+                    "leaving through {}".format(phrase or ", ".join(over)) if over
                     else "still spreading inside the domain"))
             log(warnings[-1])
             break
         if over:
-            log("Flood leaves through {} deeper than {:.1f} ft; extending.".format(
-                ", ".join(over), st.edge_tolerance_ft))
+            log("Flood leaves through {}; extending.".format(phrase or ", ".join(over)))
             bounds = new_bounds
         new_sim = sim_time
         cap_s = MAX_SIM_S if not st.sim_max_hr else min(MAX_SIM_S, float(st.sim_max_hr) * 3600.0)
@@ -6824,9 +6973,12 @@ def render_report(r):
             pass_number(it, i), domain_run_text(r["lisflood_runs"], i),
             it["size_mi"][0], it["size_mi"][1], it["cells"], it["sim_time_hr"],
             e["N"], e["S"], e["E"], e["W"],
-            ", ".join(it.get("edges_over_after_class_stop", it.get(
-                "edges_over_after_receptors", it["edges_over_tolerance"]))) or "none",
+            edge_over_labels(it, it.get("edges_over_after_class_stop", it.get(
+                "edges_over_after_receptors", it.get("edges_over_tolerance"))) or []),
             it["runtime_min"]))
+    flagged = edge_flag_lines(r["lisflood_runs"], pass_number)
+    if flagged:
+        lines += [""] + ["- " + ln for ln in flagged]
     # v3.20.9: why each pass did or did not lengthen the clock (the area-based spread rule)
     runs_ = r["lisflood_runs"]
 
