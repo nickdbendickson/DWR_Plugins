@@ -165,14 +165,14 @@ def runner_breakline_deck_gets_only_the_lines_on_its_grid():
         g = json.load(open(os.path.join(t, "a", "run.breakline")))
         assert [f["properties"].get("name") for f in g["features"]] == ["CR 10"], g["features"]
         assert st.breaklines_written == (1, 3) and st.breakline_origin == (X0, Y0)
-        for exe in (lfmod.GPU_FVQ_EXE, lfmod.GPU_FV_EXE):
+        for exe in (lfmod.GPU_FVQ_EXE, lfmod.GPU_FV_EXE, lfmod.GPU_FV2_EXE, lfmod.GPU_SUBFV_EXE):
             st = lfmod.LisfloodSettings(exe, sim_time_s=600.0,
                                         breaklines=[_far(), _road(x=-4.0, name="just west")])
             par = lfmod.write_inputs(os.path.join(t, "b"), dem, (X0 + 5, Y0 + 100), _hy(), st)
             assert "breakline" not in open(par).read()
             assert not os.path.exists(os.path.join(t, "b", "run.breakline"))
             assert st.breaklines_written == (0, 2)
-        st = lfmod.LisfloodSettings(lfmod.GPU_FV2_EXE, sim_time_s=600.0,
+        st = lfmod.LisfloodSettings(lfmod.GPU_SUBLI_EXE, sim_time_s=600.0,
                                     breaklines=[_far(), _road()])
         par = lfmod.write_inputs(os.path.join(t, "c"), dem, (X0 + 5, Y0 + 100), _hy(), st)
         assert "breakline" not in open(par).read() and st.breaklines_written is None
@@ -267,7 +267,7 @@ def runner_breakline_notes_of_a_pass_replace_the_last_ones_in_its_folder():
 def runner_boann_notes_file_read_only_for_a_taking_engine_with_breaklines():
     """_boann_notes reads a pass's kept Boann breakline notes from BOANN_NOTES_FILE, but only
     for a run that has breaklines on an engine that takes them. A resumed read with a non-taking
-    engine (FV2, NIT), or with no breaklines, leaves a stale file alone, so old notes never
+    engine (NIT, LISFLOOD-FP), or with no breaklines, leaves a stale file alone, so old notes never
     surface under the wrong engine; a missing or unreadable file gives []."""
     notes = ["Boann breaklines (lisflood): 1 breakline(s) lie more than 15 m below",
              "Boann breaklines (lisflood): "
@@ -278,7 +278,7 @@ def runner_boann_notes_file_read_only_for_a_taking_engine_with_breaklines():
             json.dump(notes, f)
         assert lfmod._boann_notes(t, lfmod.LisfloodSettings(lfmod.GPU_EXE,
                                                             breaklines=[_road()])) == notes
-        for exe in (lfmod.GPU_FV2_EXE, lfmod.GPU_SUBLI_EXE):
+        for exe in (lfmod.GPU_SUBLI_EXE, "lisflood"):
             assert lfmod._boann_notes(t, lfmod.LisfloodSettings(exe, breaklines=[_road()])) == []
         assert lfmod._boann_notes(t, lfmod.LisfloodSettings(lfmod.GPU_EXE)) == []  # no breaklines
         assert lfmod._boann_notes(tempfile.mkdtemp(dir=t),

@@ -1,4 +1,4 @@
-"""3.160.0: the three fixes of the Absaraka HEC-RAS comparison (A3 / 78 h, 2026-12-09..11) made
+"""3.162.0: the three fixes of the Absaraka HEC-RAS comparison (A3 / 78 h, 2026-12-09..11) made
 part of the Runner's HEC-RAS export, so the next comparison needs no hand edits:
 
 * bridge openings (core/hecras_bridges, Absaraka D2): a guessed culvert that sits on an inventory

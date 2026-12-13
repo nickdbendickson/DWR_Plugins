@@ -154,7 +154,7 @@ def connections(structs, to_model, perim, cell, terrain_tif, srs, units, log=Non
     3.148.0 (HEC TD-39: a structure the water never reaches need not be modelled, and
     structures are a main source of instability): drop_dry leaves out a structure the run's
     flood (wet_mask) never reached, as skipped with the reason.
-    3.160.0: bridges {structure index: hecras_bridges.match record}: the inventory bridge at a
+    3.162.0: bridges {structure index: hecras_bridges.match record}: the inventory bridge at a
     guessed culvert's crossing, its opening cut into that connection's weir (Absaraka D2)."""
     log = log or (lambda m: None)
     bridges = bridges or {}
@@ -782,7 +782,7 @@ def parse_g01(path):
         elif s.startswith("BC Line Name=") and "bc_line" not in out:
             out["bc_line"] = i
     if "bc_line" not in out:
-        # 3.160.0: a closed perimeter (outflow 'none') has no BC line: the connections go before
+        # 3.162.0: a closed perimeter (outflow 'none') has no BC line: the connections go before
         # the IC points, else before the closing LCMann lines
         i = next((i for i, s in enumerate(L) if s.startswith("IC Point Name=")), None)
         if i is None:

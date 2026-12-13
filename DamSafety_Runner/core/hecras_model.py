@@ -614,7 +614,7 @@ def geometry_text(m, now=None):
     # --- normal-depth boundary lines (3.10.85: the main one, then the outflow edges) -------
     for name, bc in [(BC_NAME, m.bc_line)] + [(o_["name"], o_["line"]) for o_ in
                                                (getattr(m, "outflow_lines", None) or [])]:
-        if len(bc) < 2:                     # 3.160.0: outflow 'none' (a closed perimeter)
+        if len(bc) < 2:                     # 3.162.0: outflow 'none' (a closed perimeter)
             continue
         mid = bc[len(bc) // 2]
         L += ["BC Line Name=" + name32(name), "BC Line Storage Area=" + name16(AREA_NAME),
@@ -1497,7 +1497,7 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
       invert (the structure's, else the lowest ground near each end of its line, as the
       Runner's notch cut): an open cut, as LISFLOOD-FP had it - no deck, piers or pressure
       flow.
-    * 3.160.0 (Absaraka D2): `bridge` (hecras_bridges.match: an inventory bridge at a guessed
+    * 3.162.0 (Absaraka D2): `bridge` (hecras_bridges.match: an inventory bridge at a guessed
       culvert's crossing): the guess culvert stays, and the bridge opening is cut into its weir
       down to the ground outside the deck, never below the bed (hecras_bridges.cut)."""
     line = np.asarray(line, dtype=float).reshape(-1, 2)
@@ -1612,7 +1612,7 @@ def structure_connection(s, line, ground, perimeter, cell, step, units, name, av
     if culvert:
         road_el = el
         if bridge:
-            # 3.160.0 (Absaraka D2): the inventory bridge's opening on the 2D faces
+            # 3.162.0 (Absaraka D2): the inventory bridge's opening on the 2D faces
             from . import hecras_bridges as hbr
             el, bop = hbr.cut(st, el, A, B, sc, d, line, ground, bridge["width"], units, step)
             bop.update(bridge="{} {}".format(bridge.get("source") or "", bridge.get("id") or "")
@@ -1813,7 +1813,7 @@ DEFAULTS = {"side_buffer_ft": 1000.0, "end_buffer_ft": 2640.0, "cell_ft": 0.0,
             "reservoir": "2d", "reservoir_carve_hec": "on", "reservoir_bed": None,
             # 3.120.0: False leaves the run's run_report.json as it is (a package export)
             "record_run": True,
-            # 3.160.0 (Absaraka A3): None = the NDBREACH_HECRAS_* variables, else the defaults.
+            # 3.162.0 (Absaraka A3): None = the NDBREACH_HECRAS_* variables, else the defaults.
             # bridge_openings ('on'): an inventory bridge at a guessed culvert's crossing cut
             # into its weir (hecras_bridges; bridge_inventory: point files, else the run's
             # inventory bridges; bridge_match_m 75); corner_cells ('merge' | 'check' | 'off'):
@@ -1831,7 +1831,7 @@ DOMAIN_CRS_ENV = "NDBREACH_HECRAS_DOMAIN_EXTENT_CRS"
 
 
 def domain_extent(o, environ=None):
-    """3.160.0: (xmin, ymin, xmax, ymax, crs text or None) of the build option domain_extent (a
+    """3.162.0: (xmin, ymin, xmax, ymax, crs text or None) of the build option domain_extent (a
     list, or the text 'xmin,ymin,xmax,ymax'), else NDBREACH_HECRAS_DOMAIN_EXTENT; None when
     unset. Raises HecRasModelError on a bad value."""
     env = os.environ if environ is None else environ
@@ -1855,7 +1855,7 @@ def domain_extent(o, environ=None):
 
 
 def widen_domain(dom, ext, srs, step):
-    """3.160.0: the 2D area polygon dom (OGR) united with the box ext (domain_extent, its corners
+    """3.162.0: the 2D area polygon dom (OGR) united with the box ext (domain_extent, its corners
     taken into the model CRS srs when it has a CRS of its own; sides every step). Returns (the
     new polygon, info). Raises HecRasModelError when the box does not touch the 2D area."""
     x0, y0, x1, y1, crs = ext
@@ -3791,7 +3791,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
         raise HecRasModelError(str(e))
     courant_precheck(o, sv)                       # L04: reject a half-set Courant pair before any
                                                   # file is written (see the function)
-    # 3.160.0: the bridge-opening, corner-cell and domain settings, checked before any work
+    # 3.162.0: the bridge-opening, corner-cell and domain settings, checked before any work
     from . import hecras_bridges as hbr
     from . import hecras_corners as hcorn
     try:
@@ -4007,7 +4007,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
                          "2D area not clipped to an ANUGA mesh: {}; the buffered flood outline "
                          "is used, with normal-depth outflow edges where the flood reaches "
                          "it.".format(why_nc))
-    # 3.160.0 (Absaraka 78 h build): the 2D area widened to take in domain_extent (e.g. the lowland
+    # 3.162.0 (Absaraka 78 h build): the 2D area widened to take in domain_extent (e.g. the lowland
     # a longer run fills past the old normal-depth line); the cell size stays the flood outline's
     domain_info = None
     if dext is not None:
@@ -4882,7 +4882,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
         how = "average fall from the dam toe to the boundary (straight line)"
     slope = float(min(max(slope, 1e-4), 0.05))
     if sv["outflow"] == "none":
-        # 3.160.0 (Absaraka 78 h build): no outflow at all - the perimeter is a closed wall, so
+        # 3.162.0 (Absaraka 78 h build): no outflow at all - the perimeter is a closed wall, so
         # the water stays in the (widened) 2D area; the slope is only reported
         bc = np.zeros((0, 2))
         outflow_info["closed"] = True
@@ -5238,7 +5238,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     structs, ssrc, s_to_model = _model_structures(o, report, to_model, srs, log)
     if structs:
         progress(84, "culverts and bridges")
-    # 3.160.0 (Absaraka D2): inventory bridges at guessed culverts' crossings
+    # 3.162.0 (Absaraka D2): inventory bridges at guessed culverts' crossings
     bmatch, binfo = {}, {"on": brcfg["on"], "bridges": 0, "source": ""}
     if structs and brcfg["on"]:
         brs, bsrc = hbr.inventory(brcfg, report, to_model, srs)
@@ -5305,7 +5305,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             else:
                 raise HecRasModelError(hstr.PROBLEMS_HEAD + "; ".join(a_fail) + " (build with "
                                        "structure_align_check='warn' to write it anyway)")
-    # 3.160.0 (Absaraka D4): corner cells where two line bands meet, on the points the
+    # 3.162.0 (Absaraka D4): corner cells where two line bands meet, on the points the
     # structure breaklines left (before the barrel anchor and the cell check read the cells)
     corner_info = None
     if ccfg["mode"] != "off" and band_g:
@@ -5700,8 +5700,8 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             "breaklines": bl_info,
             "line_bands": band_info,            # 3.10.76
             "culvert_room": cclear,             # 3.138.0
-            "corner_cells": corner_info,        # 3.160.0 (Absaraka D4)
-            "domain_extent": domain_info,       # 3.160.0 (Absaraka 78 h build)
+            "corner_cells": corner_info,        # 3.162.0 (Absaraka D4)
+            "domain_extent": domain_info,       # 3.162.0 (Absaraka 78 h build)
             "plugin_reference": (None if pref is None else
                                  {k: v for k, v in pref.items() if k not in ("t_hr", "q_cfs")}),
             "model_wkt": srs.ExportToWkt(),

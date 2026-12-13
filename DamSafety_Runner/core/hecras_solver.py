@@ -65,7 +65,7 @@ outflow             NDBREACH_HECRAS_OUTFLOW            auto     single
                     run's flood reaches gets a normal-depth outflow line besides the main
                     downstream one. 'anuga': the same, but a WARNING when there is no mesh.
                     'edges': no clip, outflow edges. 'single': the old single downstream line.
-                    3.160.0 'none': no normal-depth line at all, a closed perimeter (the
+                    3.162.0 'none': no normal-depth line at all, a closed perimeter (the
                     Absaraka 78 h build: with the build option domain_extent widening the 2D
                     area and sim_hours long enough for the flood to come to rest).
 outflow_min_cells   NDBREACH_HECRAS_OUTFLOW_MIN_CELLS  1.0      -

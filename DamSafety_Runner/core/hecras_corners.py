@@ -1,4 +1,4 @@
-"""3.160.0: corner cells where two line bands meet (Absaraka A3 / D4, HEC-RAS 7.0.2, 2026-12-09).
+"""3.162.0: corner cells where two line bands meet (Absaraka A3 / D4, HEC-RAS 7.0.2, 2026-12-09).
 
 Where two banded lines (hecras_bands: roads, rail, structures, breaklines) meet at a corner - one
 line ending on the other, or two lines sharing an end point - the cell just inside the corner sits

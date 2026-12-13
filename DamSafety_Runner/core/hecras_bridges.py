@@ -1,4 +1,4 @@
-"""3.160.0: inventory bridges on guessed culverts in the HEC-RAS export (Absaraka A3 / D2,
+"""3.162.0: inventory bridges on guessed culverts in the HEC-RAS export (Absaraka A3 / D2,
 HEC-RAS 7.0.2, 2026-12-09).
 
 A road crossing the Runner guessed a culvert at (a 'guess:' culvert, size not surveyed) is
@@ -36,7 +36,7 @@ Where the DEM already has the opening (the deck is not in bare-earth LiDAR) noth
 
 Inventory: the build option bridge_inventory / NDBREACH_HECRAS_BRIDGE_INVENTORY (vector point
 files, ';;' between them, NBI or NDDOT bridge fields), else the inventory bridges the run
-recorded (run_report.json 'inventory_bridges', written by runs from 3.160.0 that had a culvert
+recorded (run_report.json 'inventory_bridges', written by runs from 3.162.0 that had a culvert
 inventory). Settings: bridge_openings / NDBREACH_HECRAS_BRIDGE_OPENINGS ('on' | 'off', default
 'on'; off = the weirs of 3.159.0), bridge_match_m / NDBREACH_HECRAS_BRIDGE_MATCH_M (75 m, as
 culvert_guess.MATCH_M). Deck and low chord are ignored (an open cut, as for any bridge here).

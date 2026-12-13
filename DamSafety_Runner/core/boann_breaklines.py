@@ -30,9 +30,11 @@ MIN_STEP_M = 0.5
 
 
 def takes(exe):
-    """Whether this flood engine takes Boann breaklines."""
+    """Whether this flood engine takes Boann breaklines (FV2 since Boann 14.10.0, sub-grid FV
+    since 14.11.0)."""
     return bool(exe) and (lfmod.is_gpu(exe) or lfmod.is_gpu_fv(exe) or lfmod.is_gpu_fvq(exe)
-                          or lfmod.is_gpu_accq(exe) or lfmod.is_gpu_dg2(exe))
+                          or lfmod.is_gpu_accq(exe) or lfmod.is_gpu_dg2(exe)
+                          or lfmod.is_gpu_fv2(exe) or lfmod.is_gpu_subfv(exe))
 
 
 class CrestSource:
@@ -229,3 +231,185 @@ def key(lines):
     zs = float(sum(float(np.sum(c[:, 2])) for _n, c in lines))
     xs = float(sum(float(np.sum(c[:, 0]) + np.sum(c[:, 1])) for _n, c in lines))
     return {"lines": len(lines), "points": int(pts), "z_sum": round(zs, 1), "xy_sum": round(xs, 0)}
+
+
+# --- 3.160.0: a fallback culvert cut must open the breakline that crosses it ---------------
+# The crest is sampled from the uncut terrain. Boann keeps a face whose crest stands above both
+# cells, and on sub-grid FV raises every sub-edge sill of that face to the crest. A notch that
+# has already lowered the DEM is sealed again: the water ponds at the road crest. Lowering the
+# crest points that sit on the notch to the notch invert drops that face (the crest is no longer
+# above the cut cells) and leaves the sub-edge sills at the cut bed.
+
+def _final_bed(dem, notches):
+    """(bed, lowered) after the notches are cut in order, the same sequence Edits.apply uses.
+
+    A later notch with no invert of its own reads the ground the earlier notches already
+    lowered. Computing every notch on the uncut grid leaves the crest at that higher invert
+    over a deeper cut, and Boann keeps the face."""
+    z0 = dem.masked()
+    z = z0.copy()
+    init = np.zeros_like(z)
+    for n in notches or []:
+        n.apply(dem, z, init)
+    lowered = np.isfinite(z0) & np.isfinite(z) & (z < z0 - 1e-6)
+    return z, lowered
+
+
+def _ensure_step(c, step):
+    """Points every `step` along a crest polyline, z interpolated. A line whose segments are
+    already that short is returned unchanged (a 0.5 m crest line is not coarsened)."""
+    c = np.asarray(c, float)
+    if len(c) < 2 or c.shape[1] < 3:
+        return c
+    seg = np.hypot(np.diff(c[:, 0]), np.diff(c[:, 1]))
+    if len(seg) == 0 or float(seg.max()) <= step * 1.01:
+        return c
+    pts = [c[0]]
+    for a, b, L in zip(c[:-1], c[1:], seg):
+        n = max(1, int(math.ceil(float(L) / step))) if L > 0.0 else 1
+        for k in range(1, n + 1):
+            pts.append(a + (b - a) * (k / float(n)))
+    return np.asarray(pts, float)
+
+
+def _snap_edges(xy, dem, lowered, bed):
+    """The line's Boann faces: (axis, row, col, x_mid, y_mid, open, bed_m).
+
+    A face opens when the notch lowered at least one of its cells and the other cell is
+    already at or below that cut. The channel beside a road is often below the invert, so
+    the notch never changes it; requiring both cells to have been lowered left the crest
+    on the face between the cut road and that channel, and Boann held the crest above both
+    beds. A neighbour that still stands above the cut (the next road cell) does not open:
+    its bed is the embankment the crest is there to hold. `bed_m` is the higher of the two
+    final beds, which does not stand above either cell, so the face is dropped."""
+    from .metalflood import breakline as bl
+    edges = bl.snap(np.asarray(xy, float), dem.nx, dem.ny, float(dem.dx), dem.x0, dem.y0)
+    out = []
+    for ax, r, c, xm, ym in edges:
+        if ax == 0:
+            pair = ((r, c - 1), (r, c))
+        else:
+            pair = ((r - 1, c), (r, c))
+        beds, cut = [], []
+        on_grid = True
+        for rr, cc in pair:
+            if not (0 <= rr < dem.ny and 0 <= cc < dem.nx) or not np.isfinite(bed[rr, cc]):
+                on_grid = False
+                break
+            beds.append(float(bed[rr, cc]))
+            if lowered[rr, cc]:
+                cut.append(float(bed[rr, cc]))
+        # a standing road is well above the cut; a channel already at the invert is not
+        open_face = on_grid and bool(cut) and all(b <= max(cut) + 1e-4 for b in beds)
+        out.append((ax, r, c, float(xm), float(ym), open_face,
+                    max(beds) if open_face else np.inf))
+    return out
+
+
+def _sample_beds(samples, dem, lowered, bed):
+    """The cut bed a crest sample may take, else +inf.
+
+    A sample is lowered only when the Boann face it falls on (the snapped edge it is nearest,
+    the same rule as breakline.place) was opened by the notch, and the sample sits more than a
+    quarter cell inside that face. Boann then densifies at dx/4 and keeps the lowest sample on
+    a face: a low sample on the boundary is interpolated onto the next road face and drops it.
+    The quarter-cell rim stays at the road crest, so that interpolation never reaches an uncut
+    face, and the middle of the cut face is still the notch bed, which drops the opening."""
+    xy = np.asarray(samples[:, :2], float)
+    out = np.full(len(xy), np.inf)
+    if len(xy) == 0:
+        return out
+    edges = _snap_edges(xy, dem, lowered, bed)
+    if not edges:
+        return out
+    em = np.array([(e[3], e[4]) for e in edges], float)
+    is_open = np.array([e[5] for e in edges], bool)
+    beds = np.array([e[6] for e in edges], float)
+    if not is_open.any():
+        return out
+    margin = 0.25 * float(dem.dx)
+    for a in range(0, len(xy), 4096):
+        p = xy[a:a + 4096]
+        d = np.hypot(p[:, None, 0] - em[None, :, 0], p[:, None, 1] - em[None, :, 1])
+        near = np.argmin(d, axis=1)
+        d_near = d[np.arange(len(p)), near]
+        d_closed = np.min(np.where(is_open[None, :], np.inf, d), axis=1)
+        # half the gap to the nearest closed face is how far inside the open face this point is
+        inside = np.where(np.isfinite(d_closed), 0.5 * (d_closed - d_near), np.inf)
+        take = is_open[near] & (inside > margin)
+        sl = out[a:a + 4096]
+        sl[take] = beds[near[take]]
+        out[a:a + 4096] = sl
+    return out
+
+
+def open_for_cuts(lines, dem_before, notches):
+    """(lines, n_lowered). Crest samples on a face the notch opened are lowered to the higher
+    of that face's final beds. A neighbour already at or below the cut counts as open; a
+    neighbour that still stands above the cut keeps the road crest. Samples on any other face,
+    and the quarter-cell rim of an opened face, keep the road crest.
+
+    Notches are applied in order, so a later notch that takes its invert from ground an earlier
+    notch already lowered opens at that deeper bed. A line that crosses no opened face is
+    returned with its own vertices. A sparse line that does is densified to an eighth of a cell
+    first, so the uncut crest is not interpolated across the opening or onto the next road
+    face. The input list is not modified."""
+    if not lines or not notches:
+        return lines, 0
+    bed, lowered = _final_bed(dem_before, notches)
+    if not lowered.any():
+        return lines, 0
+    step = max(0.125 * float(dem_before.dx), 0.5)
+    out, n_low = [], 0
+    for name, c in lines:
+        c = np.asarray(c, float)
+        if c.ndim != 2 or c.shape[1] < 3 or len(c) < 2:
+            out.append((name, np.array(c, dtype=float, copy=True)))
+            continue
+        sampled = _ensure_step(c, step)
+        tv = _sample_beds(sampled, dem_before, lowered, bed)
+        m = np.isfinite(tv) & (tv < sampled[:, 2] - 1e-9)
+        if not m.any():
+            out.append((name, np.array(c, dtype=float, copy=True)))
+            continue
+        sampled = np.array(sampled, dtype=float, copy=True)
+        n_low += int(m.sum())
+        sampled[m, 2] = tv[m]
+        out.append((name, sampled))
+    return out, n_low
+
+
+def crest_seals(lines, dem_before, notches, tol=0.05):
+    """Breaklines that still stand more than `tol` metres above the final notch bed on a face
+    the notch opened (a cell it lowered, and a neighbour already at or below that cut). One
+    dict per line. Empty once open_for_cuts has lowered those samples. Samples kept at the
+    road crest on purpose (a face against a cell that still stands above the cut, the rim of
+    the opening) are not counted: they are what holds the road beside the culvert."""
+    if not lines or not notches:
+        return []
+    bed, lowered = _final_bed(dem_before, notches)
+    if not lowered.any():
+        return []
+    step = max(0.125 * float(dem_before.dx), 0.5)
+    seals = []
+    for name, c in lines:
+        c = np.asarray(c, float)
+        if c.ndim != 2 or c.shape[1] < 3 or len(c) < 2:
+            continue
+        sampled = _ensure_step(c, step)
+        tv = _sample_beds(sampled, dem_before, lowered, bed)
+        above = np.isfinite(tv) & (sampled[:, 2] > tv + float(tol))
+        if not above.any():
+            continue
+        k = int(np.argmax(np.where(above, sampled[:, 2] - tv, -np.inf)))
+        seals.append({
+            "name": str(name),
+            "x": round(float(sampled[k, 0]), 2),
+            "y": round(float(sampled[k, 1]), 2),
+            "crest_m": round(float(sampled[k, 2]), 3),
+            "invert_m": round(float(tv[k]), 3),
+            "above_m": round(float(sampled[k, 2] - tv[k]), 3),
+            "points": int(above.sum()),
+        })
+    seals.sort(key=lambda e: e["above_m"], reverse=True)
+    return seals
