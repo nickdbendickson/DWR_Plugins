@@ -248,15 +248,21 @@ def _real_exe():
 
 @model_test
 def v3160_every_solver_runs_on_the_real_lisflood():
-    """The bundled LISFLOOD-FP passes the FV2 / MWDG2 check (patched, velocity) and the run
-    writes depth and velocity with each offered solver; FV1 fails the velocity check."""
+    """The LISFLOOD-FP build passes the check (patched, velocity) and the run writes depth and
+    velocity with each solver it can run; FV1 fails the velocity check. FV2 / MWDG2 are CUDA-only
+    in LISFLOOD-FP 8.3: a CUDA build runs them here; a build without CUDA (3.165.0) must refuse
+    them, because it would run the legacy solver and still write the output files (so the
+    output files alone prove nothing about which solver ran; v3165 covers the refusal)."""
     from nd_breach_runner.core import lisflood as lf, workflow
     from nd_breach_runner.tests.synthetic import SyntheticTerrain, npy_writer
     exe = _real_exe()
     assert exe, "set NDBREACH_LISFLOOD"
+    cuda = lf.lisflood_has_cuda(exe)
+    assert cuda is not None, "{} is not a recognised LISFLOOD-FP 8.x build".format(exe)
+    solvers = [s for s in lf.MAIN_SOLVERS if cuda or s not in lf.CUDA_ONLY_SOLVERS]
     d = _tmp()
     try:
-        for s in (lf.SOLVER_FV2, lf.SOLVER_MWDG2):
+        for s in [x for x in solvers if x in lf.CUDA_ONLY_SOLVERS]:
             chk = lf.check_lisflood(exe, os.path.join(d, "chk_" + s), s)
             assert chk["ok"] and chk["patched"] and chk["velocity"], (s, chk)
         chk = lf.check_lisflood(exe, os.path.join(d, "chk_fv1"), lf.SOLVER_FV1)
@@ -265,7 +271,7 @@ def v3160_every_solver_runs_on_the_real_lisflood():
         shutil.rmtree(d, ignore_errors=True)
     workflow._SOLVER_CHECKED.clear()
     out = {}
-    for s in lf.MAIN_SOLVERS:
+    for s in solvers:
         d = _tmp()
         try:
             st = workflow.RunSettings(cell_size_m=20.0, initial_length_mi=1.0,
@@ -282,4 +288,4 @@ def v3160_every_solver_runs_on_the_real_lisflood():
             assert np.nanmax(dep) > 0.5 and np.nanmax(vel) > 0.1, (s, out[s])
         finally:
             shutil.rmtree(d, ignore_errors=True)
-    assert [v[0] for v in out.values()] == ["ACC", "FV2", "MWDG2"], out
+    assert [v[0] for v in out.values()] == [lf.SOLVER_SHORT[s] for s in solvers], out

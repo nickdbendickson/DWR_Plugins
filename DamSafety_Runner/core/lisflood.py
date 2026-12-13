@@ -101,8 +101,77 @@ SOLVER_ALIASES = {"acc": SOLVER_ACC, "acceleration": SOLVER_ACC, "inertial": SOL
                   "mwdg2ll": SOLVER_MWDG2}
 SOLVER_REFUSED = {"fv1": "FV1 writes no maximum velocity or arrival time",
                   "dg2": "DG2 needs slope-coefficient DEMs this plugin does not make",
-                  "hwfv1": "HWFV1 is not tested with this plugin"}
+                  "hwfv1": "HWFV1 is CUDA-only in LISFLOOD-FP 8.3 and is not tested with this "
+                           "plugin",
+                  "acc_nugrid": "ACC_NUGRID is CUDA-only in LISFLOOD-FP 8.3"}
 SOLVER_ENV = "NDBREACH_LISFLOOD_SOLVER"
+
+# 3.165.0: in LISFLOOD-FP 8.3 the FV2, MWDG2, HWFV1 and ACC_NUGRID solvers exist only in the CUDA
+# code (source/lisflood.cpp dispatches them inside "#ifdef CUDA", and only for a .par that has
+# the "cuda" keyword). A build without CUDA (every build scripts/build_lisflood_*.sh makes) still
+# parses the keywords and prints no warning, then runs the legacy explicit solver (IterateQ) with
+# time steps of 1e-4 to 1e-5 s: an FV2 run that takes hours, with the legacy solver's answer
+# (Windows PC run, 2026-12-13; docs/CHANGELOG.md). Such a run is refused, never swapped.
+CUDA_ONLY_SOLVERS = (SOLVER_FV2, SOLVER_MWDG2)
+# printed by every LISFLOOD-FP 8.x build when pars.cpp reads "fv2" (so: this file is LISFLOOD-FP)
+LISFLOOD_FV2_MARKER = b"Using FV2 2D SWE solver"
+# printed by lisflood 8.x cuda/cuda_simulate.cu only: the build has the CUDA solvers
+LISFLOOD_CUDA_MARKER = b"Using CUDA device"
+_CUDA_PROBED = {}
+
+
+def lisflood_has_cuda(exe):
+    """Whether the LISFLOOD-FP executable `exe` was built with CUDA: True / False, or None when
+    that cannot be told (no such file, unreadable, or not a LISFLOOD-FP 8.x program). The file
+    is only read (a few hundred KB to a few MB, once per path, size and time stamp), never run,
+    so no GPU is touched. A LISFLOOD-FP build without "Using CUDA device" in it was compiled
+    without the CUDA solvers."""
+    try:
+        path = os.path.abspath(str(exe))
+        stt = os.stat(path)
+    except (OSError, TypeError, ValueError):
+        return None
+    key = (path, stt.st_size, stt.st_mtime_ns)
+    if key in _CUDA_PROBED:
+        return _CUDA_PROBED[key]
+    is_lisflood = has_cuda = False
+    tail = max(len(LISFLOOD_FV2_MARKER), len(LISFLOOD_CUDA_MARKER)) - 1
+    try:
+        with open(path, "rb") as f:
+            prev = b""
+            while True:
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    break
+                buf = prev + chunk
+                is_lisflood = is_lisflood or LISFLOOD_FV2_MARKER in buf
+                has_cuda = has_cuda or LISFLOOD_CUDA_MARKER in buf
+                if is_lisflood and has_cuda:
+                    break
+                prev = buf[-tail:]
+    except OSError:
+        return None
+    res = (has_cuda if is_lisflood else None)
+    if len(_CUDA_PROBED) > 64:
+        _CUDA_PROBED.clear()
+    _CUDA_PROBED[key] = res
+    return res
+
+
+def cuda_only_solver_problem(exe, solver):
+    """The message that refuses `solver` on the LISFLOOD-FP build `exe`, or "" when the build
+    can run it (a CUDA build, a solver that has a CPU code path, or a build that cannot be told:
+    check_lisflood still tries it). 3.165.0: a CPU build would run the legacy solver instead."""
+    if solver not in CUDA_ONLY_SOLVERS or is_inprocess(exe) or lisflood_has_cuda(exe) is not False:
+        return ""
+    return ("LISFLOOD-FP {} needs a CUDA build: in LISFLOOD-FP 8.3 the FV2, MWDG2, HWFV1 and "
+            "ACC_NUGRID solvers exist only in the CUDA code, and {} has no CUDA, so it would "
+            "ignore the {} keyword and silently run the legacy solver with tiny time steps (hours, "
+            "and not {}'s answer). Choose ACC (the solver this build runs on the CPU; FV1 and DG2 also "
+            "have CPU code but are not offered for the main run), or a Boann engine "
+            "(Boann FV2 or DG2 run on any CPU or GPU).".format(
+                SOLVER_SHORT.get(solver, solver), exe, SOLVER_SHORT.get(solver, solver),
+                SOLVER_SHORT.get(solver, solver)))
 
 
 def solver_from_text(text, default=SOLVER_ACC):
@@ -2125,6 +2194,9 @@ def check_lisflood(exe, workdir, solver=SOLVER_ACC, sgc=False):
     run). 3.26.0: `sgc` runs it with sub-grid channels (full at the start), which also needs
     the SGC part of the patch (SGC_PATCH_MARKER in the log)."""
     from .breach import Hydrograph
+    why = cuda_only_solver_problem(exe, solver)
+    if why:
+        return {"ok": False, "patched": False, "velocity": False, "message": why}
     os.makedirs(workdir, exist_ok=True)
     nr, nc, dx = 20, 100, 20.0
     X, Y = np.meshgrid((np.arange(nc) + 0.5) * dx, (np.arange(nr) + 0.5) * dx)

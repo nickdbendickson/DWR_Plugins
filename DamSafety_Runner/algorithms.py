@@ -1056,7 +1056,9 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   "(about 100 times ACC). Only solvers that write the maximum velocity and honour "
                   "the arrival-depth patch are offered (FV1 and DG2 are not); before an FV2 / "
                   "MWDG2 run the tool checks that the LISFLOOD-FP build does both, and stops if "
-                  "not. The ACC stability re-run and the near-dam refine apply to ACC runs only.")
+                  "not. FV2 and MWDG2 exist only in the CUDA code of LISFLOOD-FP 8.3, so a "
+                  "build without CUDA (every build the build scripts make) is refused: use "
+                  "ACC or a Boann engine there. The ACC stability re-run and the near-dam refine apply to ACC runs only.")
         self.addParameter(set_advanced(p))
         # 3.26.0: LISFLOOD-FP sub-grid river channels (core/sgc.py)
         self._bool("SGC", "Sub-grid river channels (LISFLOOD-FP SGC, ACC only)", False,
