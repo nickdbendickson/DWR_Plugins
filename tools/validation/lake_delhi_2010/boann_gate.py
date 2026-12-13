@@ -64,17 +64,30 @@ def make(case, full=False):
     return out
 
 
-def check(score, baseline, full=False):
+def _no_baseline(name, allowed, ran):
+    """A by-hand run with no recorded baseline: a failure, unless the caller asked for the skip
+    by name and the run produced its result (ok None: nothing was gated, and the report says so)."""
+    if allowed and not ran:
+        return (name, False, ["no result for this run (did it finish?); with no baseline "
+                              "either, nothing was checked"])
+    if allowed:
+        return (name, None, ["SKIPPED, NOT GATED: no baseline recorded in boann_baseline.json "
+                             "(--allow-missing-baseline); record one from this run"])
+    return (name, False, ["no baseline recorded in boann_baseline.json, so nothing was gated: "
+                          "record one from a run, or pass --allow-missing-baseline to skip it "
+                          "explicitly"])
+
+
+def check(score, baseline, full=False, allow_missing_baseline=False):
     """[(run, ok, lines)] for every baseline run of the leg (the pull-request runs, or with full
-    the by-hand runs); a run missing from the score fails. A by-hand run with no baseline yet is
-    listed as passing with a note: it is scored, not gated, until one is recorded."""
+    the by-hand runs); a run missing from the score fails. A by-hand run with no baseline yet
+    fails, or with allow_missing_baseline is listed with ok None (skipped, not gated)."""
     runs = {r["run"]: r for r in (score.get("runs") or [])}
     res = []
     if full:
         for name in FULL_RUNS:
             if name not in baseline["runs"]:
-                res.append((name, True, ["no baseline recorded yet: scored, not gated; record it "
-                                         "in boann_baseline.json from this run"]))
+                res.append(_no_baseline(name, allow_missing_baseline, name in runs))
     for name, b in baseline["runs"].items():
         if (b.get("leg") == "full") != bool(full):
             continue
@@ -121,6 +134,9 @@ def main(argv=None):
     ap.add_argument("case")
     ap.add_argument("--full", action="store_true",
                     help="the by-hand leg instead: FV1 and DG2 at the case's 30 m")
+    ap.add_argument("--allow-missing-baseline", action="store_true",
+                    help="check: list a by-hand run with no baseline as SKIP (not gated) "
+                         "instead of FAIL")
     a = ap.parse_args(argv)
     if a.action == "make":
         for p in make(a.case, a.full):
@@ -131,11 +147,11 @@ def main(argv=None):
     with open(BASELINE, encoding="utf-8") as f:
         baseline = json.load(f)
     bad = 0
-    for name, ok, lines in check(score, baseline, a.full):
-        print("{} {}".format("PASS" if ok else "FAIL", name))
+    for name, ok, lines in check(score, baseline, a.full, a.allow_missing_baseline):
+        print("{} {}".format("SKIP" if ok is None else "PASS" if ok else "FAIL", name))
         for ln in lines:
             print("    " + ln)
-        bad += not ok
+        bad += ok is False
     return 1 if bad else 0
 
 

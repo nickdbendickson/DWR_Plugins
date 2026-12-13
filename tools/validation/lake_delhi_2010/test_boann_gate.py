@@ -45,9 +45,22 @@ def test_full_leg_runs_only_with_full():
     assert [r[0] for r in G.check(score, base)] == ["boann_acc"]    # the pull-request leg
     res = G.check(score, base, full=True)
     got = dict((r[0], r[1]) for r in res)
-    assert got == {"boann_fv1": True, "boann_dg2": False}, got      # by hand: DG2 must be scored
-    assert any("not gated" in ln for r in res if r[0] == "boann_fv1" for ln in r[2])
+    assert got == {"boann_fv1": False, "boann_dg2": False}, got     # no baseline fails; DG2 must be scored
+    assert any("no baseline" in ln for r in res if r[0] == "boann_fv1" for ln in r[2])
+    # an explicit skip, and only for a run that produced a score
+    skip = dict((r[0], r) for r in G.check(score, base, full=True, allow_missing_baseline=True))
+    assert skip["boann_fv1"][1] is False and any("did it finish" in ln for ln in skip["boann_fv1"][2])
+    both = dict(score, runs=score["runs"] + run(1.0, 2.0, name="boann_fv1")["runs"])
+    skip = dict((r[0], r) for r in G.check(both, base, full=True, allow_missing_baseline=True))
+    assert skip["boann_fv1"][1] is None and any("SKIPPED" in ln for ln in skip["boann_fv1"][2])
+    assert skip["boann_dg2"][1] is False
 
+
+def test_main_exit_codes():
+    d = tempfile.mkdtemp(prefix="gate_main_")
+    with open(os.path.join(d, "Lake_Delhi_2010_Score.json"), "w") as f:
+        json.dump(run(1.30, 2.70, name="boann_fv1"), f)
+    assert G.main(["check", d, "--full"]) == 1      # boann_dg2 was not scored
 
 def test_make_and_baseline_file():
     d = tempfile.mkdtemp(prefix="gate_")
@@ -85,5 +98,6 @@ def test_make_and_baseline_file():
 if __name__ == "__main__":
     test_rules()
     test_full_leg_runs_only_with_full()
+    test_main_exit_codes()
     test_make_and_baseline_file()
     print("ok")

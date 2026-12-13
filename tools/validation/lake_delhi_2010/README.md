@@ -249,7 +249,8 @@ worse by more than the band.
 at the case's 30 m. DG2 at 30 m takes hours on one core, so these are the by-hand leg (the
 workflow's `full-30m` job, from the Actions tab only), scored with `--runs boann_fv1,boann_dg2`
 and checked with `check CASE --full`. Both by-hand runs have a baseline; a new by-hand run
-without one would be scored and not gated until it is recorded.
+without one fails the check until it is recorded (or is listed as a marked `SKIP`, not gated, with
+`--allow-missing-baseline`). The job's shell stops on any solver exit code and on `pipefail`.
 
 ### DG2 (11 December 2026)
 
