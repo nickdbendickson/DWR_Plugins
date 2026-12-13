@@ -30,6 +30,7 @@ from nd_breach_runner.core import anuga_worker as AW  # noqa: E402
 from nd_breach_runner.core import workflow as W  # noqa: E402
 from nd_breach_runner.core.grid import Grid  # noqa: E402
 from nd_breach_runner.tests import fake_anuga as FA  # noqa: E402
+from nd_breach_runner.tests.anuga_no_worker import worker_fails  # noqa: E402
 from nd_breach_runner.tests.registry import test, model_test  # noqa: E402
 
 ENV_KEYS = ("NDBREACH_ANUGA_CHECKPOINT_MIN", "NDBREACH_ANUGA_CHECKPOINT_STEPS",
@@ -623,7 +624,8 @@ def anuga_checkpoint_auto_resume_with_the_run_only_when_on():
 
 @test
 def anuga_checkpoint_auto_job_file_short_run_unchanged_long_run_has_keys():
-    """Through anuga_model.run (the worker fails without ANUGA after the job is written)."""
+    """Through anuga_model.run up to the job file (worker_fails stands in for the launch, so no
+    solve starts whether or not ANUGA is installed)."""
     from nd_breach_runner.tests.test_gmsh_mesher import _case
     from nd_breach_runner.core.lisflood import ModelError
     out = {}
@@ -634,7 +636,9 @@ def anuga_checkpoint_auto_job_file_short_run_unchanged_long_run_has_keys():
         d = tempfile.mkdtemp()
         try:
             try:
-                AM.run(d, dem, flooded, inflow, (1.0, 0.0), 60.0, hy, st, refine_lines=roads)
+                with worker_fails():
+                    AM.run(d, dem, flooded, inflow, (1.0, 0.0), 60.0, hy, st,
+                           refine_lines=roads)
             except ModelError:
                 pass
             with np.load(os.path.join(d, "anuga_job.npz")) as z:
