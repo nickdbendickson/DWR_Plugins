@@ -15,7 +15,9 @@ end:
   is cut the same way; a culvert stays in the DEM and becomes a culvert link in
   the deck's culvert file (HDS-5 inlet and outlet control between a patch of
   cells at each end). A culvert the link cannot be placed for (ends too close
-  for the cell, no cell below its soffit) is cut as before, with a note.
+  for the cell, no cell below its soffit) is cut as before, with a note, and the
+  road or rail breakline crest through that cut is lowered to the notch invert
+  so the crest cannot seal the opening (3.160.0).
 
 The report says which representation each structure got.
 """
@@ -360,6 +362,69 @@ def crossing_barriers(grid, trace, lines, cell, near_m=CROSSING_NEAR_M, tol_m=CR
             "worst_height_m": barriers[0]["height_m"] if barriers else 0.0,
             "local_pass": bool(local_pass), "linked": len(linked),
             "barriers": barriers, "linked_barriers": linked}
+
+
+def extended_trace(line, cell, extend_cells=2.0):
+    """The culvert line extended `extend_cells` model cells past each end, upstream first.
+
+    The planning trace is one steepest-descent line. A fallback culvert off that line (Absaraka
+    35TH ST SE) is never measured unless the crossing check walks the culvert itself."""
+    line = np.asarray(line, dtype=float)
+    if len(line) < 2:
+        return None
+    a, b = line[0], line[-1]
+    v = b - a
+    L = float(np.hypot(v[0], v[1]))
+    if L <= 0.0:
+        return None
+    u = v / L
+    ext = float(extend_cells) * float(cell)
+    if len(line) > 2:
+        return np.vstack([a - u * ext, line[1:-1], b + u * ext])
+    return np.vstack([a - u * ext, b + u * ext])
+
+
+def _near_listed(e, others, near):
+    return any(float(np.hypot(e["x"] - o["x"], e["y"] - o["y"])) <= near for o in others)
+
+
+def merge_crossing_checks(base, grid, traces, lines, cell, open_lines=None):
+    """Add barriers from each extra trace that the planning-trace check did not already list.
+
+    `base` is a crossing_barriers result, or None. A barrier within one search reach of one
+    already listed is the same crossing. Returns base (possibly None) when the extra traces
+    add nothing and base was None."""
+    near = max(float(cell), CROSSING_NEAR_M)
+    barriers = list((base or {}).get("barriers") or [])
+    linked = list((base or {}).get("linked_barriers") or [])
+    added = False
+    for tr in traces or []:
+        if tr is None or len(np.asarray(tr)) < 2:
+            continue
+        cc = crossing_barriers(grid, tr, lines, cell, open_lines=open_lines)
+        if not cc:
+            continue
+        for e in cc["barriers"]:
+            if not _near_listed(e, barriers, near):
+                barriers.append(e)
+                added = True
+        for e in cc.get("linked_barriers") or []:
+            if not _near_listed(e, linked, near):
+                linked.append(e)
+                added = True
+    if base is None and not added:
+        return None
+    out = dict(base or {})
+    barriers.sort(key=lambda e: e.get("height_m", 0.0), reverse=True)
+    out["barriers"] = barriers
+    out["linked_barriers"] = linked
+    out["blocked"] = len(barriers)
+    out["linked"] = len(linked)
+    out["worst_height_m"] = barriers[0]["height_m"] if barriers else 0.0
+    out.setdefault("cell_m", round(float(cell), 3))
+    out.setdefault("local_pass", True)
+    out["fallback_traces"] = int(sum(1 for t in (traces or []) if t is not None and len(t) >= 2))
+    return out
 
 
 CROSSING_BED_REACH = 3.0     # the local bed: lowest trace ground within this x reach each side

@@ -282,15 +282,21 @@ class Notch:
                                         # many cells (0.5 = the old one-cell corridor; structure cuts
                                         # set sqrt(2)/2); the auto-invert search keeps the old width
 
-    def apply(self, grid, z, init):
+    def opening(self, grid, z):
+        """The corridor and invert profile this notch would cut on `z`, without changing it.
+
+        Returns ((r0, r1, c0, c1), corridor mask, target elevations) for the window, or None
+        when the line misses the grid or no finite cell lies in the corridor. `apply` lowers
+        the same cells to the same target, so a breakline opened from this profile meets the
+        DEM cut exactly."""
         line = np.asarray(self.line, dtype=float)
         if len(line) < 2:
-            return 0
+            return None
         half = 0.5 * max(self.width_m, grid.dx)
         w = _window(grid, line[:, 0], line[:, 1], max(half, float(self.min_half_cells) * grid.dx)
                     + grid.dx)
         if w is None:
-            return 0
+            return None
         r0, r1, c0, c1 = w
         X, Y = _xy_window(grid, w)
         sub = z[r0:r1, c0:c1]
@@ -304,7 +310,7 @@ class Notch:
         else:
             corridor = (d <= half) & np.isfinite(sub)
         if not corridor.any():
-            return 0
+            return None
         inv_up, inv_dn = self.invert_up_m, self.invert_dn_m
         if inv_up is None or inv_dn is None:
             end = 2.0 * half
@@ -318,6 +324,14 @@ class Notch:
             if inv_dn is None:
                 inv_dn = float(sub[hi].min()) if hi.any() else float(sub[inv_corr].min())
         target = inv_up + (inv_dn - inv_up) * np.clip(s / total, 0.0, 1.0)
+        return (r0, r1, c0, c1), corridor, target
+
+    def apply(self, grid, z, init):
+        got = self.opening(grid, z)
+        if got is None:
+            return 0
+        (r0, r1, c0, c1), corridor, target = got
+        sub = z[r0:r1, c0:c1]
         cut = corridor & (target < sub)
         sub[cut] = target[cut]
         z[r0:r1, c0:c1] = sub
