@@ -1579,11 +1579,13 @@ def edge_extension_reason(depth_edges, outflow_edges, tol_ft, outflow_pct=None,
 def edge_over_labels(it, edges):
     """The report's Over cell. A shallow edge the outflow rule flagged is not left as a bare
     letter under a sentence that defines 'over' as deeper than the depth tolerance. Records
-    from before this field keep the bare letters."""
+    from before edges_over_both keep the bare letters. edges_over_outflow is older and lists
+    only the shallow edges, so a deep edge that also met the outflow share cannot be told
+    from a depth-only edge."""
     edges = list(edges or [])
     if not edges:
         return "none"
-    if not isinstance(it, dict) or ("edges_over_outflow" not in it and "edges_over_both" not in it):
+    if not isinstance(it, dict) or "edges_over_both" not in it:
         return ", ".join(str(e) for e in edges)
     leak = set(it.get("edges_over_outflow") or [])
     both = set(it.get("edges_over_both") or [])
