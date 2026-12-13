@@ -74,17 +74,31 @@ def _sanford_fails(res):
     return None
 
 
-def check(results, baseline, full=False):
+def _no_baseline(name, allowed, ran):
+    """A by-hand run with no recorded baseline: a failure, unless the caller asked for the skip
+    by name and the run produced its result (ok None: nothing was gated, and the report says so)."""
+    if allowed and not ran:
+        return (name, False, ["no result for this run (did it finish?); with no baseline "
+                              "either, nothing was checked"])
+    if allowed:
+        return (name, None, ["SKIPPED, NOT GATED: no baseline recorded in boann_baseline.json "
+                             "(--allow-missing-baseline); record one from this run"])
+    return (name, False, ["no baseline recorded in boann_baseline.json, so nothing was gated: "
+                          "record one from a run, or pass --allow-missing-baseline to skip it "
+                          "explicitly"])
+
+
+def check(results, baseline, full=False, allow_missing_baseline=False):
     """[(run, ok, lines)] for every baseline run of the leg (the pull-request runs, or with full
     the by-hand runs); results maps run -> result.json, and a run without one fails. A by-hand run
-    with no baseline yet is listed as passing with a note: scored, not gated."""
+    with no baseline yet fails, or with allow_missing_baseline is listed with ok None (skipped,
+    not gated)."""
     band = float(baseline.get("band_ft", 0.5))
     res = []
     if full:
         for name in FULL_RUNS:
             if name not in baseline["runs"]:
-                res.append((name, True, ["no baseline recorded yet: scored, not gated; record it "
-                                         "in boann_baseline.json from this run"]))
+                res.append(_no_baseline(name, allow_missing_baseline, name in results))
     for name, b in baseline["runs"].items():
         if (b.get("leg") == "full") != bool(full):
             continue
@@ -151,6 +165,8 @@ def main(argv=None):
     c = sub.add_parser("check")
     c.add_argument("root")
     c.add_argument("--full", action="store_true")
+    c.add_argument("--allow-missing-baseline", action="store_true",
+                   help="list a by-hand run with no baseline as SKIP (not gated) instead of FAIL")
     a = ap.parse_args(argv)
     if a.action == "make":
         for p in make(a.built, a.root, a.full):
@@ -168,11 +184,11 @@ def main(argv=None):
             with open(p, encoding="utf-8") as f:
                 results[name] = json.load(f)
     bad = 0
-    for name, ok, lines in check(results, baseline, a.full):
-        print("{} {}".format("PASS" if ok else "FAIL", name))
+    for name, ok, lines in check(results, baseline, a.full, a.allow_missing_baseline):
+        print("{} {}".format("SKIP" if ok is None else "PASS" if ok else "FAIL", name))
         for ln in lines:
             print("    " + ln)
-        bad += not ok
+        bad += ok is False
     return 1 if bad else 0
 
 

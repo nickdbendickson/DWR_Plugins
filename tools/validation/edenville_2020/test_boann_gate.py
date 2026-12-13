@@ -46,8 +46,27 @@ def test_full_leg_runs_only_with_full():
     assert [r[0] for r in G.check(rs, base)] == ["boann_dg2_90"]
     res = G.check(rs, base, full=True)
     got = dict((r[0], r[1]) for r in res)
-    assert got == {"boann_fv1": True, "boann_dg2": False}, got   # by hand: DG2 must have run
-    assert any("not gated" in ln for r in res if r[0] == "boann_fv1" for ln in r[2])
+    assert got == {"boann_fv1": False, "boann_dg2": False}, got   # no baseline fails; DG2 must have run
+    assert any("no baseline" in ln for r in res if r[0] == "boann_fv1" for ln in r[2])
+    # an explicit skip, and only for a run that produced a result
+    skip = dict((r[0], r) for r in G.check(rs, base, full=True, allow_missing_baseline=True))
+    assert skip["boann_fv1"][1] is False and any("did it finish" in ln for ln in skip["boann_fv1"][2])
+    rs2 = dict(rs, boann_fv1=result())
+    skip = dict((r[0], r) for r in G.check(rs2, base, full=True, allow_missing_baseline=True))
+    assert skip["boann_fv1"][1] is None and any("SKIPPED" in ln for ln in skip["boann_fv1"][2])
+    assert skip["boann_dg2"][1] is False
+
+
+def test_main_exit_codes():
+    root = tempfile.mkdtemp(prefix="eden_main_")
+    for name in G.FULL_RUNS:
+        os.makedirs(os.path.join(root, name))
+        with open(os.path.join(root, name, "result.json"), "w") as f:
+            json.dump(result(), f)
+    assert G.main(["check", root, "--full"]) == 1                              # no baseline: red
+    assert G.main(["check", root, "--full", "--allow-missing-baseline"]) == 0  # explicit skip
+    os.remove(os.path.join(root, "boann_dg2", "result.json"))
+    assert G.main(["check", root, "--full", "--allow-missing-baseline"]) == 1  # a run that died
 
 
 def test_make_and_baseline_file():
@@ -76,5 +95,6 @@ def test_make_and_baseline_file():
 if __name__ == "__main__":
     test_rules()
     test_full_leg_runs_only_with_full()
+    test_main_exit_codes()
     test_make_and_baseline_file()
     print("ok")

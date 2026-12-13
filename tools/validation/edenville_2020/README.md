@@ -42,7 +42,9 @@ line that covers no valid edge cell. LISFLOOD-FP does not, so the study job keep
 The pull-request legs (`RUNS`) are FV1 and DG2 on 90 m cells with a 24 h clock (the peak passes
 Midland well inside a day). FV1 and DG2 at 30 m over 48 h (`--full`) are the by-hand leg
 (`.github/workflows/boann-validation.yml`'s `full-30m` job, from the Actions tab only). A by-hand
-run with no baseline yet is scored and not gated.
+run with no baseline yet fails the gate (`check --full`), unless `--allow-missing-baseline` asks
+for a marked `SKIP` that is not gated; the `full-30m` job passes it for Edenville, whose 30 m
+baseline is not recorded yet, and raises a warning. A run that did not finish fails either way.
 
 ## Results (11 December 2026)
 
@@ -70,7 +72,7 @@ What it says:
   the Midland stage are the flood engine.
 - **The 90 m cell and the 24 h clock are the gate, not a reconstruction.** They keep the
   pull-request job under two hours. FV1 and DG2 at 30 m over 48 h are the by-hand leg and have no
-  baseline yet.
+  baseline yet (the gate skips them by an explicit flag, with a warning).
 - **The Runner flags every one of these runs as a checkerboard** (FV1 Edenville 1.47 percent of
   the deep cells, Sanford 0.60; DG2 Edenville 1.07, Sanford 0.40) and asks for a smaller CFL. It
   does not re-run FV1 or DG2 on its own, as it does ACC. The numbers above are from the first run.

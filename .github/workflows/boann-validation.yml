@@ -214,6 +214,7 @@ jobs:
       - name: Lake Delhi, FV1 and DG2 at 30 m
         if: matrix.case == 'lake-delhi'
         run: |
+          set -eo pipefail
           d="$RUNNER_TEMP/work"
           python tools/validation/lake_delhi_2010/build_case.py --out "$d" --cell 30 --threads 1
           python tools/validation/lake_delhi_2010/boann_gate.py make "$d" --full
@@ -223,9 +224,12 @@ jobs:
             ( rc=0; python "$cli" run "$n.json" > "$n.log" 2>&1 || rc="$?"; echo "$rc" > "$n.rc" ) &
           done
           wait
+          failed=0
           for n in boann_fv1 boann_dg2; do
-            echo "::group::$n (exit $(cat "$n.rc"))"; grep -v "^\[ *[0-9]*%\]" "$n.log" | tail -n 60; echo "::endgroup::"
+            echo "::group::$n (exit $(cat "$n.rc"))"; grep -v "^\[ *[0-9]*%\]" "$n.log" | tail -n 60 || true; echo "::endgroup::"
+            if [ "$(cat "$n.rc")" != "0" ]; then echo "::error::$n exited $(cat "$n.rc")"; failed=1; fi
           done
+          if [ "$failed" != "0" ]; then exit 1; fi
           cd "$GITHUB_WORKSPACE"
           python tools/validation/lake_delhi_2010/score.py "$d" --runs boann_fv1,boann_dg2
           cat "$d/Lake_Delhi_2010_Score.md" >> "$GITHUB_STEP_SUMMARY"
@@ -233,6 +237,7 @@ jobs:
       - name: Edenville, FV1 and DG2 at 30 m over 48 h
         if: matrix.case == 'edenville'
         run: |
+          set -eo pipefail
           d="$RUNNER_TEMP/work"
           python tools/validation/edenville_2020/cascade_case.py build --out "$RUNNER_TEMP/eden_built" --buffer 7000
           python tools/validation/edenville_2020/boann_gate.py make "$RUNNER_TEMP/eden_built" "$d" --full
@@ -241,12 +246,20 @@ jobs:
             ( rc=0; python "$gate" run "$d/$n" > "$d/$n.log" 2>&1 || rc="$?"; echo "$rc" > "$d/$n.rc" ) &
           done
           wait
+          failed=0
           for n in boann_fv1 boann_dg2; do
             echo "::group::$n (exit $(cat "$d/$n.rc"))"; tail -n 60 "$d/$n.log"; echo "::endgroup::"
+            if [ "$(cat "$d/$n.rc")" != "0" ]; then echo "::error::$n exited $(cat "$d/$n.rc")"; failed=1; fi
           done
-          python tools/validation/edenville_2020/cascade_case.py score "$d" || true
-          cat "$d/Edenville_Sanford_2020_Score.md" >> "$GITHUB_STEP_SUMMARY" || true
-          python tools/validation/edenville_2020/boann_gate.py check "$d" --full | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" != "0" ]; then exit 1; fi
+          python tools/validation/edenville_2020/cascade_case.py score "$d"
+          cat "$d/Edenville_Sanford_2020_Score.md" >> "$GITHUB_STEP_SUMMARY"
+          # No 30 m Edenville baseline is recorded yet: the gate is skipped on purpose, by flag,
+          # and says so (SKIP lines and a warning). Delete the flag once boann_baseline.json has it.
+          python tools/validation/edenville_2020/boann_gate.py check "$d" --full --allow-missing-baseline | tee -a "$GITHUB_STEP_SUMMARY" "$d/gate.log"
+          if grep -q "^SKIP" "$d/gate.log"; then
+            echo "::warning title=Edenville 30 m is not gated::boann_baseline.json has no 30 m / 48 h baseline; the runs were scored and checked to have finished, not compared."
+          fi
       - name: Keep the scores and the reports
         if: always()
         uses: actions/upload-artifact@v7
