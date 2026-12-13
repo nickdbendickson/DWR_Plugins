@@ -1867,13 +1867,24 @@ def _surface_area(g):
     return 0.0
 
 
-def widen_domain(dom, ext, srs, step):
+def _dam_piece(g, dam_xy):
+    """The polygon of an OGR (multi)polygon the mesh keeps (as _rings does for the dam): the one
+    holding dam_xy, else the nearest to it, else the largest."""
+    polys = [(abs(p.GetArea()), p) for _, _, p in _rings(g)]
+    if len(polys) <= 1 or dam_xy is None:
+        return polys[0][1] if polys else g
+    pt = _point(float(dam_xy[0]), float(dam_xy[1]))
+    return min((p for _, p in polys), key=lambda q: q.Distance(pt))
+
+
+def widen_domain(dom, ext, srs, step, dam_xy=None):
     """3.162.0: the 2D area polygon dom (OGR) united with the box ext (domain_extent, its corners
     taken into the model CRS srs when it has a CRS of its own; sides every step). Returns (the
-    new polygon, info). 3.166.0: the box must overlap the 2D area by more than a cell (a shared
-    corner or edge, or a sliver, left the union in two pieces and the mesh kept only the one
-    with the dam, so the box was silently dropped); raises HecRasModelError when it does not,
-    and when the union is not one polygon."""
+    new polygon, info). 3.166.0: the mesh keeps only the piece of the area with the dam (dam_xy;
+    the largest piece without it), so the box must overlap that piece by more than a cell and
+    end up in one polygon with it; a shared corner or edge, or a sliver, left the box in a piece
+    of its own and it was silently dropped. Raises HecRasModelError when it does not. Other
+    pieces of a multi-piece area are left as they are (the mesh drops them either way)."""
     x0, y0, x1, y1, crs = ext
     ring = np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], float)
     ring = np.asarray(densify(ring, max(float(step), 1e-6), closed=True), float)
@@ -1884,23 +1895,25 @@ def widen_domain(dom, ext, srs, step):
         raise HecRasModelError("domain_extent does not touch the 2D area (the buffered flood "
                                "outline); give a box that overlaps it")
     gx0, gx1, gy0, gy1 = box.GetEnvelope()
-    shared_area = _surface_area(dom.Intersection(box))
+    ref = _dam_piece(dom, dam_xy)
+    shared_area = _surface_area(ref.Intersection(box))
     cell2 = max(float(step), 1e-6) ** 2
     if shared_area < min(cell2, 0.5 * box.GetArea()):
         raise HecRasModelError(
-            "domain_extent only touches the 2D area (the two overlap by {:,.0f} square model "
-            "units; more than one cell, {:,.0f}, is needed), so it would not join it: the mesh "
-            "keeps only the part of the area with the dam. Give a box that overlaps the buffered "
-            "flood outline by a few cells.".format(shared_area, cell2))
+            "domain_extent only touches the part of the 2D area with the dam (the two overlap by "
+            "{:,.0f} square model units; more than one cell, {:,.0f}, is needed), so it would "
+            "not join it: the mesh keeps only the part of the area with the dam. Give a box that "
+            "overlaps the buffered flood outline there by a few cells.".format(shared_area, cell2))
     a0 = dom.GetArea()
     new = dom.Union(box)
     if not new.IsValid():
         new = new.Buffer(0)
-    if new.GetGeometryCount() > 1 and new.GetGeometryName() != "POLYGON":
+    joined = _dam_piece(new, dam_xy)
+    if _surface_area(joined.Intersection(box)) < (1.0 - 1e-6) * box.GetArea():
         raise HecRasModelError(
-            "domain_extent and the 2D area do not make one connected area ({} pieces); the mesh "
-            "would keep only the part with the dam and drop the box. Give a box that overlaps the "
-            "buffered flood outline.".format(new.GetGeometryCount()))
+            "domain_extent and the part of the 2D area with the dam do not make one connected "
+            "area; the mesh would keep only that part and drop the box. Give a box that overlaps "
+            "the buffered flood outline there.")
     return new, {"box": [round(float(v), 2) for v in (gx0, gy0, gx1, gy1)], "crs": crs,
                  "area_before": round(a0, 1), "area_after": round(new.GetArea(), 1)}
 
@@ -4040,7 +4053,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     # a longer run fills past the old normal-depth line); the cell size stays the flood outline's
     domain_info = None
     if dext is not None:
-        dom, domain_info = widen_domain(dom, dext, srs, cell)
+        dom, domain_info = widen_domain(dom, dext, srs, cell, dam_xy=P)
         dom = dom.Simplify(cell / 4.0)
         notes.append("2D area widened to take in domain_extent {} ({}): {:,.0f} -> {:,.0f} acres; "
                      "cell size {:g} {u} as for the flood outline{}.".format(

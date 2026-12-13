@@ -215,7 +215,9 @@ def local_faces(points, centre, radius, margin):
     each one's Voronoi cell, from the Voronoi diagram (as hecras_breaklines.voronoi_precheck
     counts them: centred, so near-cocircular points do not make round-off faces) of the points
     within radius + margin of centre (margin: a few point spacings, so every inner cell is
-    closed). None when it cannot be built: fewer than four points, or a neighbourhood that is
+    closed; four far frame points close the cells on the hull, as voronoi_precheck's do, so a cell
+    on the edge of the point set counts its sides, unclipped, before and after a merge alike).
+    None when it cannot be built: fewer than four points, or a neighbourhood that is
     collinear or all duplicates (QhullError)."""
     from scipy.spatial import cKDTree
     from . import hecras_breaklines as hbl
@@ -227,8 +229,12 @@ def local_faces(points, centre, radius, margin):
                        dtype=np.int64)
     if len(outer) < 4:
         return None
+    lo, hi = pts[outer].min(axis=0), pts[outer].max(axis=0)
+    pad = 10.0 * float(max(max(hi - lo), 1e-6))
+    frame = np.array([[lo[0] - pad, lo[1] - pad], [hi[0] + pad, lo[1] - pad],
+                      [hi[0] + pad, hi[1] + pad], [lo[0] - pad, hi[1] + pad]])
     try:
-        vor = hbl._CentredVoronoi(pts[outer], centre)
+        vor = hbl._CentredVoronoi(np.vstack([pts[outer], frame]), centre)
     except (_qhull_error(), ValueError):
         return None
     inner = np.flatnonzero(np.hypot(*(pts[outer] - centre).T) <= float(radius))

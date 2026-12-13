@@ -2,8 +2,9 @@
 
 * domain_extent: a box that only touches the 2D area (a shared corner or edge, or a sliver
   thinner than a cell) left the union in two pieces; the mesh keeps only the ring with the dam,
-  so the box was dropped without a word. widen_domain now raises unless the box overlaps the area
-  by more than a cell and the union is one polygon;
+  so the box was dropped without a word. widen_domain now raises unless the box overlaps the piece
+  of the area with the dam by more than a cell and ends up in one polygon with it (an area that is
+  several pieces already is fine: the mesh keeps the dam's piece);
 * corner merge: the protected-point mask (breaklines, dam row, bands' first rows) is handed to it
   (it was not: it could delete breakline points), carried through the structure breaklines;
 * corner merge: every cell near the merge is held to the 8-face limit (not the merged cell
@@ -89,6 +90,33 @@ def _block(pts):
 
 
 @test
+def v3166_widen_domain_takes_a_box_on_the_dam_piece_of_a_multipolygon_area():
+    need_osgeo()
+    from osgeo import ogr
+    srs = hm.srs_from("EPSG:2266")
+    far = hm._polygon([(5000.0, 0.0), (6000.0, 0.0), (6000.0, 1000.0), (5000.0, 1000.0)])
+    dom = ogr.Geometry(ogr.wkbMultiPolygon)
+    dom.AddGeometry(_square())
+    dom.AddGeometry(far)
+    dam = (500.0, 500.0)
+    # joins the piece with the dam: accepted although the area stays two pieces
+    new, info = hm.widen_domain(dom, (500.0, 250.0, 3000.0, 750.0, None), srs, 250.0, dam_xy=dam)
+    assert new.GetGeometryCount() == 2 and abs(info["area_after"] - info["area_before"] - 1.0e6) < 1
+    # without the dam it is the largest piece (the first when equal): the same answer
+    hm.widen_domain(dom, (500.0, 250.0, 3000.0, 750.0, None), srs, 250.0)
+    # joins only the piece away from the dam: the mesh would drop it, so it is refused
+    try:
+        hm.widen_domain(dom, (4000.0, 250.0, 5500.0, 750.0, None), srs, 250.0, dam_xy=dam)
+    except hm.HecRasModelError as e:
+        assert "dam" in str(e)
+    else:
+        raise AssertionError("a box that joins only the piece without the dam must be refused")
+    # a box bridging both pieces joins them: one polygon with the dam, accepted
+    new, _ = hm.widen_domain(dom, (500.0, 250.0, 5500.0, 750.0, None), srs, 250.0, dam_xy=dam)
+    assert new.GetGeometryName() == "POLYGON", new.GetGeometryName()
+
+
+@test
 def v3166_corner_merge_never_removes_a_protected_point():
     units = hm.Units(False)
     pts = _corner_points()
@@ -160,19 +188,31 @@ def _grid(n=11, h=50.0):
 
 
 @test
-def v3166_local_faces_counts_every_cell_and_survives_degenerate_points():
+def v3166_local_faces_counts_every_cell_and_survives_collinear_points():
     g = _grid()
     got = hco.local_faces(g, [250.0, 250.0], 120.0, 150.0)
     assert got is not None
     idx, faces = got
     centre = int(np.flatnonzero((g[:, 0] == 250.0) & (g[:, 1] == 250.0))[0])
     assert centre in idx and int(faces[list(idx).index(centre)]) in (4, 8), faces
-    # collinear points: Qhull cannot build a triangulation (it used to abort the export)
+    # collinear points: the frame points give Qhull a 2D diagram (it used to abort the export)
     line = np.column_stack([np.arange(30) * 10.0, np.zeros(30)])
-    assert hco.local_faces(line, [100.0, 0.0], 80.0, 100.0) is None
-    # all the same point, and too few points
-    assert hco.local_faces(np.tile([5.0, 5.0], (20, 1)), [5.0, 5.0], 10.0, 10.0) is None
+    got = hco.local_faces(line, [100.0, 0.0], 80.0, 100.0)
+    assert got is not None and int(got[1].min()) >= 3, got
+    # too few points
     assert hco.local_faces(g[:3], [0.0, 0.0], 100.0, 100.0) is None
+
+
+@test
+def v3166_local_faces_closes_the_cells_on_the_edge_of_the_point_set():
+    g = _grid()
+    # every cell of the set, hull included: none is left at 0 faces ("open" = not limited)
+    idx, faces = hco.local_faces(g, g.mean(axis=0), 1.0e6, 10.0)
+    assert len(idx) == len(g) and int(faces.min()) >= 3, faces
+    # a cell on the hull of a neighbourhood that is not the whole mesh is counted too
+    corner = np.flatnonzero((g[:, 0] == g[:, 0].min()) & (g[:, 1] == g[:, 1].min()))[0]
+    idx, faces = hco.local_faces(g, g[corner], 1.0, 120.0)
+    assert list(idx) == [corner] and int(faces[0]) >= 3, faces
 
 
 def _jittered_corner_points():
