@@ -4,6 +4,16 @@ Absaraka = DWR-2801. Unless noted, these runs used the old trusted baseline sett
 
 The Soukup deck kit (`make_decks.py`, `section_check.py`) now lives in `tools/soukup_kit/`; its strip deck draws the 200 m channel with 20 % banks at every dx (the old 8 m deck was 208 m wide, +2.4 % conveyance).
 
+## Boann 14.0.0 FREE-edge change: which logged runs it touches (audit added 2026-12-12)
+
+Boann 14.0.0 (PR #696, `d86e6cee`, merged 9:27 PM CST on 2026-12-08) changed how an open (`FREE`) grid edge passes water on the shock-capturing solvers: FV1, FV2, DG2, quadtree FV1 (`fvq`) and sub-grid FV. Before it, the cells on a FREE edge that water was leaving could back up or run nearly dry. ACC, NIT and quadtree ACC (`accq`) are not changed, and neither are closed edges, water-level (HFIX / QFIX) edges, or runs whose water never reaches a FREE edge. In the PR's Soukup check the old and new rules agreed within 1 cm from 40 m inside the edge, so the change is mostly at the edge itself and in the outflow through it.
+
+Checked every entry in this log and every file in `docs/results/`:
+
+- **Soukup real-lidar window, dam to about 3 mi (Boann 8.0.0, before 14.0.0): water left through a FREE edge, so the FV-family runs there are affected at the edge.** The PC runs of 2026-11-30 (FV1, FV2, DG2, sub-grid FV r4, ACC) and the round 4 Test 2 runs (FV1, ACC) used this window. On the round 4 deck the east edge is `FREE`, and the FV1 run sent 1,233,054 of 1,374,191 m³ injected (90 %) out of the domain, with up to 0.43 m on that edge. If one of these FV1, FV2, DG2 or sub-grid FV runs is rerun on Boann 14.0.0 or later, expect different depths in the edge cells and a different outflow at the 3 mi end; the arrivals and ravine volumes further upstream should barely move. The ACC runs are not affected.
+- **Soukup whole domain, 24 h (B24, F, A, D, E; Boann 8.0.0): not checked.** B24 (FV1, 2 m) is named as the reference for Soukup EAP timing. Those PC outputs are not on the box, so whether water reached a FREE edge is unknown. Check the edge depths and boundary outflow before comparing B24 or F with a run on Boann 14.0.0 or later.
+- **Not affected:** the Soukup strip, rectangle, ravine and 45° valley decks (rounds 3 and 4, Dec 3 FV2 bed v2 and mile-14 runs) have closed edges; the outputs on the box show 0 outflow, and the log describes mile 14 as the pond against the closed end wall. The Absaraka G7 `fv1_bl` and `fvq_bl` runs (Boann 13.7.0) kept the flood off every edge (0.00 ft on the edge, 0 % outflow, front 120 m short of the east edge). The Absaraka G7 `acc`, `acc_bl`, ext1m ACC, #710, acc8fix and PR #724 wide runs are ACC. The PR #724 wide, #710 and acc8fix runs are also on Boann 14.5.0 or later. Segais HYB had 0 outflow. The LISFLOOD-FP, ANUGA and HEC-RAS runs and the Hazard re-baselines do not use Boann's FREE-edge rule.
+
 ## Absaraka ND00199: PR #724 wider-domain Boann run (78.69 h, 23.7 × 17.42 mi) vs #710 and the 79 h HEC-RAS 7.0.2 run; candidate re-baseline, run health FAIL (added 2026-12-12)
 
 Source: `/workspace/absaraka_boann_pr724_wide_20261212/` (read-only; PC run of Runner 3.160.0, Boann 14.11.1, PR #724 commit `690494e5`, 2:10:55 to 3:47:05 PM CST on 2026-12-12, 96.2 min). Detail, run metadata and mechanism checks: [`docs/results/absaraka_pr724_wide_20261212.md`](results/absaraka_pr724_wide_20261212.md). Engineering review: Docs & QA, 2026-12-12 (`/workspace/docs_qa/absaraka_pr724_qa/QA_NOTES.md`).
@@ -185,6 +195,8 @@ Arrival with the fix is within 0.05 h of FV1 through mile 5, then late (+0.10 / 
 - **Packing bug (Q1):** the kit zip's `stations_boann.csv` was last written at 8:00 AM CST on Nov 30 (Test 1 only), because `analyze_boann.py` crashes on the real deck (`KeyError: 'angle'`) and `pack()` hides the error. Test 3–4 station tables were rebuilt for the supplement zip. The kit's `store_boann.md` "final Verror" is the last 5-min interval, not the run total.
 - Missing runs: no full `ravine_bd` FV2, no full `ravine_b` DG2, no `ravine_d` DG2, no real-deck FV2 or DG2, no `valley_45_dx2`.
 
+**Boann 14.0.0 note (2026-12-12):** Test 2's real-lidar deck has a FREE east edge, and its FV1 run drained about 90 % of the inflow through it. FV1 there is before Boann 14.0.0, so a rerun on 14.0.0 or later can differ at the edge and in the outflow; ACC is not affected. See 'Boann 14.0.0 FREE-edge change' near the top.
+
 ## Soukup: ACC under-stores the steep ravine; FV1 at 4 m against FV1 at 2 m (added 2026-11-30)
 
 Source: PierreD's PC (DESKTOP-1HFP7IE, Intel Arc 140T), `C:\New folder\soukup\runs\compare_F.txt` and `soukup\ravine_test\analysis_all.txt` / `analysis_coarse.txt`. Soukup Dam DWR-2653, USGS 3DEP 1 m lidar, Boann 8.0.0. Basis of Runner 3.106.0 (fast-flow warning) and 3.112.0 (`steep_fv1`).
@@ -218,6 +230,8 @@ Area wetter than 0.1 ft, whole domain: B24 2,037 ac, F 2,116 ac (+4%), A 1,893, 
 - B24 is the reference for Soukup EAP timing. F is 2–7% early on the 5–10 mi plain, on the safe side for warning time; A, D and E are 23–39% early at 9–10 mi.
 - One site. FV1 at 4 m against 2 m is not checked on another dam, and cells coarser than 4 m were not run.
 - The fast-flow check (Runner 3.106.0) is calibrated on this site and synthetic ravines only. How often it fires on ordinary dams is unknown, which is why `steep_fv1` (3.112.0) is off by default.
+
+**Boann 14.0.0 note (2026-12-12):** the real-lidar window runs (FV1, FV2, DG2, sub-grid FV r4) are before Boann 14.0.0 and drain through the downstream end of the window, so a rerun on 14.0.0 or later can differ at that edge and in the outflow there. The whole-domain runs B24 and F are not checked for edge contact. The strip decks have a closed end wall. See 'Boann 14.0.0 FREE-edge change' near the top.
 
 ## Soukup Boann round 3: FV2/DG2 friction fix, ACC CFL 0.6, sub-grid arrival (added 2026-11-29)
 
