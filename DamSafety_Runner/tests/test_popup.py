@@ -606,7 +606,7 @@ def popup_adds_the_dams_results_styled_and_the_suite_home_opens():
         import xml.etree.ElementTree as ET
         for qml in SS.available():
             ET.parse(os.path.join(SS.styles_folder(), qml))
-        assert len(SS.available()) == 15 and SS.style_for_path("Incremental Depth (Max).tif") == "depth_ft.qml"
+        assert len(SS.available()) == 22 and SS.style_for_path("Incremental Depth (Max).tif") == "depth_ft.qml"
         # the home window from this plugin's menu
         class Iface(object):
             def __init__(self): self.menu, self.removed = [], []

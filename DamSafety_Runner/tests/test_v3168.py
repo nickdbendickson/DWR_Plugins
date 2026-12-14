@@ -113,3 +113,26 @@ def v3168_boann_acc_is_not_called_lisflood_fp_scheme():
     src = inspect.getsource(workflow)
     assert "confirm a final hazard classification with a LISFLOOD-FP run" not in src
     assert "Run now" in wl.finish_text({}) and "Open the tool" in wl.finish_text({"open_tool": 1})
+
+
+@test
+def v3168_every_runner_result_has_a_style():
+    """Core 1.23.0: WSE, model terrain, the DEM edits and the polygon layers were grey or one
+    colour; each now has a style (an elevation is stretched over the layer's own range)."""
+    from nd_breach_runner import suite_styles as SS
+    want = {"WSE (Max).tif": SS.DYNAMIC_WSE, "Baseline WSE (Max).tif": SS.DYNAMIC_WSE,
+            "Model Terrain (LISFLOOD).tif": SS.DYNAMIC_TERRAIN,
+            "DWR-2801_dem_edits.tif": "dem_edits.qml",
+            "Flood Polygons (Max Depth).geojson": "depth_classes.qml",
+            "Velocity Polygons.geojson": "velocity_classes.qml",
+            "Arrival Zones.geojson": "arrival_zones.qml",
+            "Water Body Mask.geojson": "water_mask.qml",
+            "Breach Products.gpkg|layername=arrival_zones": "arrival_zones.qml",
+            "Breach Products.gpkg|layername=flow_path": "flow_path.qml",
+            "Breach Products.gpkg|layername=max_depth_classes": "depth_classes.qml",
+            "Breach Products.gpkg|layername=dem_edits": "dem_edits_areas.qml",
+            "0_data_package.gpkg|layername=arrival_zones": None}
+    for name, qml in want.items():
+        assert SS.style_for_path("/d/DWR-2801/" + name) == qml, (name, SS.style_for_path(name))
+        if qml and not qml.startswith("dynamic:"):
+            assert qml in SS.available(), qml
