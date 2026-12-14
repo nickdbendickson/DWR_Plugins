@@ -628,6 +628,12 @@ class NDBreachRunnerDialog(QDialog):
         # buttons - in one row the five set a minimum width (about 800 px) wider than the window
         # on an 800 x 600 screen, and the dam rows' buttons were clipped ("Brow…", "Fil…")
         row2 = QHBoxLayout()
+        # 3.168.0: Classify straight from the run (DamSafety Hazard's window on this dam folder)
+        self.classify_btn = QPushButton("Classify this run…")
+        self.classify_btn.setToolTip("DamSafety Hazard's Classify window with this dam folder "
+                                     "filled in. Needs a finished run (Depth, Velocity, Arrival).")
+        self.classify_btn.clicked.connect(lambda _c=False: self._open_classify())
+        row2.addWidget(self.classify_btn)
         row2.addStretch(1)
         row2.addWidget(self.wizard_btn)
         lay.addLayout(row2)
@@ -938,7 +944,16 @@ class NDBreachRunnerDialog(QDialog):
         return out
 
     def _apply(self, s):
-        self.dams_edit.setText(s.get("dams_folder", ""))
+        # 3.168.0: a project that never chose a Dams folder shows the suite's one (Suite setup
+        # / status, default ~/DamSafety/Dams) instead of a blank field
+        dams = s.get("dams_folder", "") or ""
+        if not dams.strip():
+            try:
+                from .damsuite import suite_config as _sc
+                dams = _sc.safe_dams_folder()
+            except Exception:                                    # noqa - Core older
+                dams = ""
+        self.dams_edit.setText(dams)
         self.dam_edit.setText(s.get("dam_id", ""))
         self._pending_dem = s.get("dem", "") or ""
         sf = (s.get("settings_file") or "").strip()
@@ -1152,7 +1167,8 @@ class NDBreachRunnerDialog(QDialog):
             self.record_label.setText("")
             self.suggest_label.setText("")
             self._suggested = None
-            for b in (self.suggest_btn, self.folder_btn, self.results_btn, self.add_btn):
+            for b in (self.suggest_btn, self.folder_btn, self.results_btn, self.add_btn,
+                      self.classify_btn):
                 b.setEnabled(False)
             return
         folder = self.folder()
@@ -1175,6 +1191,7 @@ class NDBreachRunnerDialog(QDialog):
         self.folder_btn.setEnabled(have)
         self.results_btn.setEnabled(have)
         self.add_btn.setEnabled(have and bool(pl.result_files(folder)))
+        self.classify_btn.setEnabled(have and bool(pl.result_files(folder)))
         self.status_label.setVisible(not have)           # the chips and Folder contents show it
         self._fill_card(s, folder, have, rows, text, has_json)
         self._show_datum()
@@ -1305,8 +1322,13 @@ class NDBreachRunnerDialog(QDialog):
         if alg == pl.WIZARD:
             try:
                 from . import wizard
-                wizard.run_wizard(self.iface)
+                params = wizard.run_wizard(self.iface)
                 self._log(">>> Opened the guided wizard")
+                if params and params.get("DAMS_FOLDER") and params.get("DAM_ID"):
+                    # 3.168.0: this window follows the dam the wizard ran
+                    self.dams_edit.setText(params["DAMS_FOLDER"])
+                    self.dam_edit.setText(str(params["DAM_ID"]))
+                self.refresh()
                 return True
             except Exception as e:                               # noqa
                 self._log("!!! The wizard could not be opened: {}".format(e))
@@ -1323,6 +1345,7 @@ class NDBreachRunnerDialog(QDialog):
             except ImportError:
                 from qgis import processing
             exec_tool_dialog(processing, aid, params, parent=self)
+            self.refresh()          # 3.168.0: the chips and Folder contents show the new run
         except Exception as e:                                   # noqa
             self._log("!!! {} could not be opened: {}".format(aid, e))
             QMessageBox.information(
@@ -1401,6 +1424,19 @@ class NDBreachRunnerDialog(QDialog):
             QMessageBox.information(self, TITLE, "The breach-results dock is not available.")
             return
         opener(self.folder())
+
+    def _open_classify(self):
+        folder = self.folder()
+        try:
+            from . import run_now
+            if run_now.open_classify(folder):
+                self._log(">>> Opened Classify on {}".format(folder))
+                return True
+        except Exception as e:                                   # noqa
+            self._log("!!! Classify could not be opened: {}".format(e))
+        QMessageBox.information(self, TITLE, "Classify is in DamSafety Hazard: enable it under "
+                                "Plugins, then press Classify this run again.")
+        return False
 
     def _open_dam_folder(self):
         folder = self.folder()

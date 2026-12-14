@@ -14,6 +14,8 @@ wizard, docs/gui-grammar.md).
 nid_fill, dam_filter and dem_estimate have no Qt; dams() needs qgis.core only for a dam line.
 """
 
+import re
+
 from . import nid_fill
 
 ND_COUNTIES = (
@@ -125,6 +127,21 @@ def match_count_text(rows, county="", name="", limit=None):
         " - only the first {} are listed; narrow the search".format(limit) if n >= limit else "")
 
 
+def name_matches(needle, dam_name, sid, *others):
+    """3.168.0: True when the search text is in the dam name, another name or the NID ID, or
+    is the DWR number (2801, DWR-2801). `needle` is lower case."""
+    needle = (needle or "").strip().lower()
+    if not needle:
+        return True
+    for v in (dam_name,) + others:
+        if v not in (None, "") and needle in str(v).lower():
+            return True
+    m = re.match(r"^(?:dwr[-_ ]?)?0*(\d+)$", needle)
+    if m and sid not in (None, ""):
+        return str(sid).strip().split(".")[0].lstrip("0") == m.group(1)
+    return False
+
+
 def dams(uri, name="", county="", limit=DAM_LIMIT, lines_uri=None, hidden=None):
     """Dams in one county. Read the GeoPackage directly so a QGIS filter cannot
     return an empty list, and do not scan every dam line before the list shows.
@@ -161,8 +178,21 @@ def dams(uri, name="", county="", limit=DAM_LIMIT, lines_uri=None, hidden=None):
                 args.append(county.lower())
             ncol = col("dam_name")
             if name and ncol:
-                where.append('lower("{}") LIKE ?'.format(ncol))
+                # 3.168.0: the name box also finds the other reservoir name ("Absaraka Dam"),
+                # the NID ID (ND00199) and the DWR number (2801 or DWR-2801)
+                ors = ['lower("{}") LIKE ?'.format(ncol)]
                 args.append("%{}%".format(name.lower()))
+                for extra in ("other_reservoir_name", "national_id", "nidid"):
+                    ec = col(extra)
+                    if ec:
+                        ors.append('lower("{}") LIKE ?'.format(ec))
+                        args.append("%{}%".format(name.lower()))
+                num = re.match(r"^\s*(?:dwr[-_ ]?)?0*(\d+)\s*$", name, re.I)
+                scol = col("structure_id") or col("structure_")
+                if num and scol:
+                    ors.append('CAST("{}" AS TEXT) = ?'.format(scol))
+                    args.append(num.group(1))
+                where.append("(" + " OR ".join(ors) + ")")
             sql = 'SELECT * FROM "{}"'.format(table)
             if where:
                 sql += " WHERE " + " AND ".join(where)
@@ -236,9 +266,11 @@ def dams(uri, name="", county="", limit=DAM_LIMIT, lines_uri=None, hidden=None):
             dam_name = str(feat[low["dam_name"]] or "") if "dam_name" in low else ""
             if want and got.lower() != want:
                 continue
-            if needle and needle not in dam_name.lower():
-                continue
             sid = feat[low["structure_id"]] if "structure_id" in low else feat[low.get("structure_", "")] if "structure_" in low else ""
+            if needle and not name_matches(needle, dam_name, sid, *[
+                    feat[low[k]] for k in ("other_reservoir_name", "national_id", "nidid")
+                    if k in low]):
+                continue
             def pick(*keys):
                 for key in keys:
                     if key in low:

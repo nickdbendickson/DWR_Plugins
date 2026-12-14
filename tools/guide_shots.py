@@ -10,7 +10,7 @@ with the real Qt of QGIS, with a scratch home folder, so nothing is read from or
 your own QGIS profile and nothing is run.
 
 --dams is a Dams folder that already holds the sample dam (DWR-2801). Without it the sample is
-built into a scratch folder first, which downloads its terrain from the USGS (about 29 MB).
+built into a scratch folder first, which downloads its terrain from the USGS (up to about 29 MB).
 
 On a real screen (no xvfb) the pictures take that system's look; the committed ones are made
 on the virtual 1080p display above, the one tools/gui_lint.py uses, so that a new set differs

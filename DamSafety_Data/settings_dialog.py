@@ -156,8 +156,16 @@ class SettingsDialog(QDialog):
                                           "newer layers are left alone.")
                 src_form.addRow("    Refresh layers older than:", self.pack_days)
                 where = settings.pack_out
+                in_use = ""
+                if not where:     # 1.11.6: a pack chosen in Start here / Suite setup counts too
+                    try:
+                        from .damsuite import suitedata as _sd
+                        in_use = _sd.active_pack() or ""
+                    except Exception:                            # noqa: BLE001 - Core older
+                        in_use = ""
                 self.pack_where = QLabel(
                     "Pack folder: " + where if where else
+                    "Pack in use (from the suite data folder): " + in_use if in_use else
                     "No pack yet: build one with Build offline pack\u2026 first.")
                 self.pack_where.setWordWrap(True)
                 self.pack_where.setToolTip("The folder chosen in the Build offline pack "

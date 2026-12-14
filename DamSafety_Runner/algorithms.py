@@ -97,7 +97,7 @@ FLOOD_ENGINES = ("lisflood", "gpu", "gpu-fv", "gpu-fv2", "gpu-dg2", "gpu-sgc", "
 # models and scripts keep their indices. 3.121.0: the default index is 1, Boann fast, not 0.
 FLOOD_ENGINES_TEXT = [
     "LISFLOOD-FP (the standard engine)",
-    "Boann, fast (LISFLOOD-FP's ACC scheme; Mac GPU or any CPU)",
+    "Boann, fast (ACC local inertial; Mac GPU, OpenCL GPU or any CPU)",
     "Boann, shock-capturing (HLLC; sharp dam-break fronts and jumps)",
     "Advanced: Boann, shock-capturing 2nd order (MUSCL + SSP-RK2)",
     "Advanced: Boann, discontinuous Galerkin 2nd order (RKDG2)",
@@ -2177,6 +2177,11 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         if path and os.path.exists(path):
             context.addLayerToLoadOnCompletion(
                 path, QgsProcessingContext.LayerDetails(name, context.project(), name))
+            try:                 # 3.168.0: the suite's depth / velocity / arrival styles, not grey
+                from . import suite_styles
+                suite_styles.attach(context, path, path_hint=path)
+            except Exception:                                     # noqa: BLE001 - a look only
+                pass
 
     def point_info(self, pt, crs, work, dam_xy, context):
         """{"lon", "lat", "x", "y", "crs"} of the dam point for dam.json. x / y / crs are left
@@ -2233,13 +2238,20 @@ class RunDamAlgorithm(_Base):
         return "Run breach model for one dam"
 
     def shortHelpString(self):
-        return ("Dam breach flood for one dam per the North Dakota Dam Safety Standards Policy "
+        return ("What to fill in for an everyday run: the Dam ID, the dam point (or let the dam "
+                "folder's dam.json give it), the DEM and the Dams folder. Keep the rest. The flood "
+                "engine is Boann, fast (ACC) on 4 m cells, on a Mac GPU, an OpenCL GPU or every "
+                "CPU core; nothing else needs installing. Tick 'Final run (EAP)' for an EAP map or "
+                "a class you sign. With no dam line given, the DWR dam line comes from the "
+                "offline pack (3.168.0).\n\n"
+                "Dam breach flood for one dam per the North Dakota Dam Safety Standards Policy "
                 "(REG_05.2026, Section 5.1). Sunny day: starting at the top of dam or the PMF "
                 "maximum level if lower, no inflow. Flood: the PMF inflow is routed through the "
                 "reservoir with and without the breach and the flood is modelled both ways, "
                 "giving the incremental depth and WSE rise (Section 6.4). The breach comes "
                 "from Froehlich (2008 or 1995), MacDonald & Langridge-Monopolis, Von Thun & "
-                "Gillette, TR-60 or your CSV. LISFLOOD-FP runs on the DEM and the domain grows "
+                "Gillette, TR-60 or your CSV. The flood engine (Boann unless you pick LISFLOOD-FP) "
+                "runs on the DEM and the domain grows "
                 "until the flood no longer leaves it deeper than the tolerance, or until no "
                 "structure, road or rail lies in its path if you give those layers; ANUGA "
                 "can then re-run it on a mesh refined near the dam.\n\n"
@@ -2287,7 +2299,7 @@ class RunDamAlgorithm(_Base):
                 "information only, and the log and run report say so.")
 
     def initAlgorithm(self, config=None):
-        self.addParameter(QgsProcessingParameterString("DAM_ID", "Dam ID (NID ID)"))
+        self.addParameter(QgsProcessingParameterString("DAM_ID", "Dam ID (names the dam folder, e.g. DWR-2801)"))
         self._text("DAM_NAME", "Dam name (for the map title; empty = from dam.json)",
                    optional=True)
         self._text("NID_ID", "NID ID, when it differs from the dam ID (empty = from dam.json)",
@@ -2415,18 +2427,83 @@ class RunDamAlgorithm(_Base):
                     sflags.ENV_ALLOW)))
         return sflags.overridden_text(entry, dam_id)
 
+    def _pack_dam_lines(self, parameters, context):
+        """3.168.0: (layer, where) of the offline pack's DWR dam lines for a single-dam run that
+        gives no DAM_LINES and no CREST_LINE, the same file the batch tool reads (3.20.13,
+        dwr_lines.pack_source); (None, why not) otherwise. NDBREACH_NO_DWR_LINES=1 turns it off.
+        Never raises: a run without the pack goes on as before, from the dam point."""
+        if self.parameterDefinition("CREST_LINE") is not None and parameters.get("CREST_LINE"):
+            return None, "a crest line is given"
+        if dwr_lines.env_off():
+            return None, "off ({})".format(dwr_lines.ENV)
+        try:
+            path, label = dwr_lines.pack_source()
+        except Exception as e:                                    # noqa: BLE001
+            return None, "{}: {}".format(type(e).__name__, e)
+        if not path:
+            return None, label
+        try:
+            from qgis.core import QgsVectorLayer
+            lyr = QgsVectorLayer(path, "DWR dam lines", "ogr")
+        except Exception as e:                                    # noqa: BLE001
+            return None, "{}: {}".format(type(e).__name__, e)
+        if not lyr.isValid():
+            return None, "{} did not open".format(path)
+        self.__dict__.setdefault("_keep_layers", []).append(lyr)
+        return lyr, label or path
+
+    def _dam_line_ids(self, parameters, context):
+        """The structure ids to match the dam line by: STRUCTURE_ID, else the DWR number of the
+        dam (dam.json's dwr_structure_id, a 'DWR-2801' Dam ID or a Dam ID that is all digits)."""
+        sid = self._str(parameters, "STRUCTURE_ID", context) if self.parameterDefinition("STRUCTURE_ID") else ""
+        if sid:
+            return [sid]
+        dam_id = self._str(parameters, "DAM_ID", context) if self.parameterDefinition("DAM_ID") else ""
+        ids = sorted(_dwr_ids(dam_id, getattr(self, "_dam_rec", None)))
+        if not ids and re.match(r"^\s*\d+\s*$", dam_id or ""):
+            ids = [dam_id.strip().lstrip("0") or "0"]
+        return [i for i in ids if i.isdigit()]
+
     def _crest_from_dam_line(self, parameters, context, work, dam_xy):
-        """The crest is the dam line, not the inventory point. Returns (xy, note) or (None, "")."""
+        """The crest is the dam line, not the inventory point. Returns (xy, note) or (None, "").
+        3.168.0: with no DAM_LINES the offline pack's DWR dam lines are used, matched by the
+        dam's DWR structure number, else the nearest line within 500 m."""
+        pack_note = ""
+        self.__dict__["_dam_line_why"] = ""
         if self.parameterDefinition("DAM_LINES") is None or not parameters.get("DAM_LINES"):
-            return None, "", None
-        lines = self.parameterAsSource(parameters, "DAM_LINES", context)
+            lines, where = self._pack_dam_lines(parameters, context)
+            if lines is None:
+                self.__dict__["_dam_line_why"] = where
+                return None, "", None
+            pack_note = " (the offline pack's DWR dam lines, {})".format(where)
+            ids = self._dam_line_ids(parameters, context)
+        else:
+            lines = self.parameterAsSource(parameters, "DAM_LINES", context)
+            ids = None
         if lines is None:
             return None, "", None
+        if ids is not None:
+            for sid in ids + [""]:
+                got = self._nearest_dam_line(lines, sid, context, work, dam_xy)
+                # the pack's line must be near the point: a matched id far away is a typo
+                if got[0] is not None and got[3] <= dwr_lines.NEAR_M:
+                    return got[0], got[1].rstrip(".") + pack_note + ".", got[2]
+            self.__dict__["_dam_line_why"] = "no DWR dam line within {:.0f} m{}".format(
+                dwr_lines.NEAR_M, pack_note)
+            return None, "", None
         sid = self._str(parameters, "STRUCTURE_ID", context) if self.parameterDefinition("STRUCTURE_ID") else ""
+        return self._nearest_dam_line(lines, sid, context, work, dam_xy)[:3]
+
+    def _nearest_dam_line(self, lines, sid, context, work, dam_xy):
+        """(xy, note, line, distance m) of the dam line with structure id `sid` (any line when
+        empty: the nearest, within 500 m of the point) or (None, "", None, inf)."""
         tf = QgsCoordinateTransform(lines.sourceCrs(), work, context.transformContext())
         best = None
+        key = dwr_lines.sid_key(sid) if sid else ""
         for feat in lines.getFeatures():
-            if sid and "structure_id" in feat.fields().names() and str(feat["structure_id"]) != str(sid):
+            if sid and "structure_id" in feat.fields().names() and \
+                    str(feat["structure_id"]) != str(sid) and \
+                    dwr_lines.sid_key(feat["structure_id"]) != key:
                 continue
             g = feat.geometry()
             if g is None or g.isEmpty():
@@ -2444,11 +2521,11 @@ class RunDamAlgorithm(_Base):
             if sid:
                 break
         if best is None:
-            return None, "", None
+            return None, "", None, float("inf")
         if not sid and best[0] > 500:
-            return None, "", None
+            return None, "", None, float("inf")
         return best[1], ("Crest taken from the dam line ({:.0f} m from the inventory point)."
-                         .format(best[0])), best[2]
+                         .format(best[0])), best[2], best[0]
 
     def dam_point(self, parameters, context, crs):
         """The dam point in `crs`: the parameter, else dam.json's point (v3.2.0)."""
@@ -2482,6 +2559,8 @@ class RunDamAlgorithm(_Base):
             feedback.pushInfo(note)
             feedback.pushInfo("Dam line will be raised to the inventory crest ({} vertices).".format(
                 0 if not line else len(line)))
+        elif getattr(self, "_dam_line_why", ""):
+            feedback.pushInfo("DWR dam lines: not used ({}).".format(self._dam_line_why))
         info = self.__dict__.setdefault("_rec_info", {})
         info["point"] = self.point_info(pt, dem.crs(), work, (dam_xy.x(), dam_xy.y()), context)
         for n in info.get("read") or []:

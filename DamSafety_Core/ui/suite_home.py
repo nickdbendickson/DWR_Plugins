@@ -208,7 +208,14 @@ class SuiteHomeDialog(QDialog):
         except Exception:                                        # noqa
             pass
         self._project_override = bool((project or "").strip())
-        text = resolve_dams_folder(project, computer)
+        # Core 1.23.0: else the suite's one Dams folder (Suite setup / status, the wizard),
+        # so Home no longer opens blank on a computer that chose it elsewhere
+        suite = ""
+        try:
+            suite = SC.safe_dams_folder()
+        except Exception:                                        # noqa
+            pass
+        text = resolve_dams_folder(project, computer, suite)
         if text:
             self.dams_edit.setText(text)
 
@@ -219,6 +226,11 @@ class SuiteHomeDialog(QDialog):
             QgsSettings().setValue(DAMS_KEY, value)
         except Exception as e:                                   # noqa
             note_error("Dams folder not remembered: {}".format(e))
+        try:              # Core 1.23.0: the suite's setting too (Runner window, wizard, Setup)
+            if value and not SC.in_suite_pack(value):
+                SC.set("dams_folder", value)
+        except Exception:                                        # noqa
+            pass
         if getattr(self, "_project_override", False):
             # an older project stores its own Dams folder: keep it in step so it does not mask
             # the choice just made
@@ -469,8 +481,8 @@ class SuiteHomeDialog(QDialog):
             return self._sample_ready(done["folder"], "Copied from the offline pack.")
         if not self._ask(
                 "The sample dam is {} ({}), {}\n\nIts terrain is not in an offline pack on this "
-                "computer, so it has to be downloaded from the USGS elevation service: about "
-                "{} MB, usually a minute or two. It is written to {}.".format(
+                "computer, so it has to be downloaded from the USGS elevation service: up to "
+                "{} MB (less when compressed), usually a minute or two. It is written to {}.".format(
                     sm.name, sm.dam_id, sm.about, SD.download_mb(),
                     os.path.join(dams, sm.dam_id)),
                 "Download", "Cancel"):

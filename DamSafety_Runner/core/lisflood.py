@@ -951,7 +951,7 @@ def describe_exe(exe):
     if is_builtin(exe):
         return "the built-in engine (local inertial, in numpy; NOT LISFLOOD-FP)"
     if is_gpu(exe):
-        return "Boann (LISFLOOD-FP 8.3's ACC scheme on the GPU; NOT LISFLOOD-FP)"
+        return "Boann, fast (ACC local inertial; NOT LISFLOOD-FP)"
     if is_gpu_fvq(exe):
         return ("Boann, shock-capturing on a quadtree (HLLC finite volume, fine cells where the "
                 "ground needs them; NOT LISFLOOD-FP)")
@@ -985,7 +985,7 @@ def engine_label(exe):
     if is_builtin(exe):
         return "built-in engine (local inertial, numpy; NOT LISFLOOD-FP)"
     if is_gpu(exe):
-        return "Boann (ACC scheme on the GPU; NOT LISFLOOD-FP)"
+        return "Boann, fast (ACC local inertial; NOT LISFLOOD-FP)"
     if is_gpu_fvq(exe):
         return "Boann, shock-capturing on a quadtree (HLLC finite volume; NOT LISFLOOD-FP)"
     if is_gpu_accq(exe):

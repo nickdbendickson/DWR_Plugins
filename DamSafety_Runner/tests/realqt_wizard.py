@@ -106,7 +106,7 @@ def main():
     assert n0 == 1 and len(w.strips) == 5, (n0, len(w.strips))
     assert strip.text() == WZ.steps_html(1, True), strip.text()
     assert "✓ Data folder" in strip.text() and "▶ Dam" in strip.text()
-    assert "○ Run tool" in strip.text() and strip.wordWrap()
+    assert "○ Run" in strip.text() and strip.wordWrap()
     # 1. the suite folder's dams are the source, with a county filter and 'Name (ID)' labels
     assert pg.layer.currentText() == "DWR dams (suite data folder)", pg.layer.currentText()
     counties = [pg.county.itemText(i) for i in range(pg.county.count())]

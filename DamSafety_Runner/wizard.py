@@ -43,7 +43,7 @@ TITLE = "DamSafety Runner"
 # Style A (2026-11-02): the steps of DamSafety Setup's Start here\u2026 end to end, shown as a
 # step line on every page (DamSafety_Setup/plugin.py WIZARD_STEPS, the same names). Index 0 is
 # Setup's folder page; the wizard's pages are 1-5; the run tool's dialog is last.
-WIZARD_STEPS = ("Data folder", "Dam", "Terrain", "Scenario", "Models", "Review", "Run tool")
+WIZARD_STEPS = ("Data folder", "Dam", "Terrain", "Scenario", "Models", "Review", "Run")
 
 # Plain-language help on the jargon fields. User-tested wording: keep it as written.
 FIELD_TIPS = {
@@ -136,6 +136,26 @@ def _project_layers(kind):
 def _layer(layer_id):
     from qgis.core import QgsProject
     return QgsProject.instance().mapLayer(layer_id) if layer_id else None
+
+
+def _dem_cell_m(dem_id):
+    """3.168.0: the DEM's cell in metres (a project layer id or a file path), or None."""
+    if not dem_id:
+        return None
+    try:
+        from qgis.core import QgsRasterLayer, QgsUnitTypes
+        lyr = _layer(dem_id)
+        if lyr is None and os.path.exists(str(dem_id)):
+            lyr = QgsRasterLayer(str(dem_id), "dem", "gdal")
+        if lyr is None or not lyr.isValid():
+            return None
+        px = abs(float(lyr.rasterUnitsPerPixelX()))
+        f = QgsUnitTypes.fromUnitToUnitFactor(lyr.crs().mapUnits(),
+                                              QgsUnitTypes.DistanceMeters)
+        return px * f if px > 0 and f > 0 else None
+    except Exception as e:                                         # noqa: BLE001 - a hint only
+        _log("DEM cell not read: {}".format(e))
+        return None
 
 
 def _find_models():
@@ -326,6 +346,8 @@ def _classes():
                    ("CREST_WIDTH", "crest_width"), ("US_SLOPE", "us_slope"),
                    ("DS_SLOPE", "ds_slope"), ("CREST_LENGTH", "crest_length"))
 
+    PICK_A_DAM = "\u2014 type a name or number above, or pick a dam here \u2014"
+
     class DamPage(Page):
         """The DamCard summary on top; then the source (a project layer, or the DWR dams of the
         suite data folder Setup scanned), the county and the dam; then the values in two
@@ -360,7 +382,8 @@ def _classes():
             self.layer = W.QComboBox()
             self.county = W.QComboBox()
             self.search = W.QLineEdit()
-            self.search.setPlaceholderText("Type part of the dam name, then press Enter")
+            self.search.setPlaceholderText("Part of the name, the NID ID or the DWR number, "
+                                           "then press Enter")
             self.show_all = W.QCheckBox("Show all records")
             self.show_all.setToolTip("Also list the DWR records that are not a dam to model: "
                                      "status Removed, Breached, Not Built or Submerged, or "
@@ -573,6 +596,9 @@ def _classes():
             nid_fill.fill_rows(self.rows, found.get("nid"))
             self.feature.blockSignals(True)
             self.feature.clear()
+            if not county and not name and self.rows:
+                # 3.168.0: no dam is picked for the user: the list opens on this line
+                self.feature.addItem(PICK_A_DAM, None)
             for i, r in enumerate(self.rows):
                 if r.get("error"):
                     continue
@@ -619,6 +645,9 @@ def _classes():
                     filled = dict(RECORD_ROWS)
                     for param, key in RECORD_ROWS:
                         self.put(param, r.get(key))
+                    # 3.168.0: a DWR record's dam is 'DWR-2801', the sample dam's and the
+                    # batch's name for it, so its folder and DEM are the same ones
+                    self.put("DAM_ID", wl.dwr_dam_id(r.get("id")))
                     for _key, param, _l, _k, _r in wl.DAM_FIELDS:
                         if param not in filled:
                             self.put(param, None)
@@ -696,11 +725,12 @@ def _classes():
             dam, pt, _problems = self.read()
             src = self.sources(dam)
             notes = []
+            nothing_yet = self.suite() and not self.row()     # 3.168.0: no red before a pick
             for _key, param, label, kind, req in wl.DAM_FIELDS:
                 t = self.value_edit[param].text().strip()
                 where = src.get(param, "")
                 if not t:
-                    set_mark(self.mark[param], "bad" if req else "empty",
+                    set_mark(self.mark[param], "bad" if req and not nothing_yet else "empty",
                              "Required" if req else "Optional: improves the estimate")
                 elif param not in dam:
                     set_mark(self.mark[param], "bad", "Not a number")
@@ -714,7 +744,8 @@ def _classes():
             if pt is not None:
                 set_mark(self.mark["point"], "ok")
             else:
-                set_mark(self.mark["point"], "bad", "Required: x, y of a point on the crest")
+                set_mark(self.mark["point"], "empty" if nothing_yet else "bad",
+                         "Required: x, y of a point on the crest")
             parts = [dam.get("DAM_NAME") or dam.get("DAM_ID") or ""]
             if getattr(self, "_county_value", ""):
                 parts.append(self._county_value)
@@ -728,7 +759,7 @@ def _classes():
             sub = []
             r = self.row()
             if dam.get("DAM_ID") and dam.get("DAM_NAME"):
-                sub.append("DWR record {}".format(dam["DAM_ID"]) if r else
+                sub.append("DWR record {}".format(r.get("id") or dam["DAM_ID"]) if r else
                            "ID {}".format(dam["DAM_ID"]))
             if r.get("nid"):
                 sub.append("NID {}".format(r["nid"]))
@@ -933,6 +964,12 @@ def _classes():
             a["dam"] = dam
             a["point"] = (pt[0], pt[1], self.layer_crs) if pt else None
             a["sources"] = self.sources(dam)   # shown on the Review page
+            # 3.168.0: the DWR dam line Setup found, matched by the record's structure id (the
+            # run puts the dam point at mid-crest and the inflow at the downstream toe)
+            r = self.row()
+            found = getattr(self.wizard(), "found", None) or {}
+            a["dam_lines"] = (found.get("dam_lines") or "") if r else ""
+            a["structure_id"] = str(r.get("structure_id") or r.get("id") or "") if r else ""
             return self.check("dam")
 
     # -- 2. the terrain -----------------------------------------------------------------
@@ -1097,7 +1134,13 @@ def _classes():
             dams = a.get("dams_folder") or ""
             if wl._in_suite_pack(dams):        # the pack is read-only: never default to it
                 dams = ""
-            self.folder.setText(dams or os.path.join(os.path.expanduser("~"), "ndbreach_dams"))
+            if not dams:              # 3.168.0: the suite's one Dams folder (was ~/ndbreach_dams)
+                try:
+                    from .damsuite import suite_config as _sc
+                    dams = _sc.safe_dams_folder()
+                except Exception:                                # noqa - Core older
+                    dams = os.path.join(os.path.expanduser("~"), "DamSafety", "Dams")
+            self.folder.setText(dams)
             self.sync_advanced()
             self.show_coverage()
 
@@ -1113,6 +1156,13 @@ def _classes():
             a["manning_name"] = self.manning.currentText()
             a["manning_n"] = self.n.value()
             a["dams_folder"] = self.folder.text().strip()
+            try:                      # 3.168.0: the next window (Home, Runner) shows the same one
+                from .damsuite import suite_config as _sc
+                if a["dams_folder"] and not _sc.get("dams_folder") \
+                        and not wl._in_suite_pack(a["dams_folder"]):
+                    _sc.set("dams_folder", a["dams_folder"])
+            except Exception:                                    # noqa - Core older
+                pass
             wl.apply_dam_record(a)       # v3.2.0: empty dam values from the dam's dam.json
             return self.check("terrain")
 
@@ -1224,14 +1274,24 @@ def _classes():
     class ModelPage(Page):
         def __init__(self):
             Page.__init__(self)
-            self.setTitle("Models and cell size")
-            self.setSubTitle("A finer cell is more accurate and much slower: LISFLOOD-FP's "
-                             "run time grows about with the cube of 1/cell size.")
+            self.setTitle("Flood engine and cell size")
+            self.setSubTitle("A finer cell is more accurate and much slower: the run time grows "
+                             "about with the cube of 1/cell size.")
             outer = W.QVBoxLayout(self)
             form = W.QFormLayout()
+            # 3.168.0: the engine is chosen here (it was the tool's 151st parameter)
+            self.engine = W.QComboBox()
+            for idx, text in wl.ENGINE_CHOICES:
+                self.engine.addItem(text, idx)
+            self.final_run = W.QCheckBox("Final run (EAP): Boann FV1 on 4 m cells, for an EAP "
+                                         "map or a class you sign")
+            self.final_run.setToolTip("Sets the engine to Boann shock-capturing (FV1) and the "
+                                      "cell to 4 m. Slower than the everyday run.")
             self.tier = W.QComboBox()
             for t in wl.TIER_IDS:
                 self.tier.addItem(wl.TIER_LABELS[t], t)
+            form.addRow("Flood engine", self.engine)
+            form.addRow("", self.final_run)
             self.cell = W.QDoubleSpinBox()
             self.cell.setDecimals(1)
             self.cell.setRange(1.0, 200.0)
@@ -1243,6 +1303,10 @@ def _classes():
             self.cell.setToolTip(FIELD_TIPS["cell"])
             self.cell.setWhatsThis(FIELD_TIPS["cell"])
             outer.addLayout(form)
+            self.dem_note = W.QLabel("")           # 3.168.0: a DEM coarser than the cell
+            self.dem_note.setWordWrap(True)
+            self.dem_note.setStyleSheet("color: {};".format(TOKENS["warn"]))
+            outer.addWidget(self.dem_note)
             self.button = W.QPushButton("Estimate the run time")
             self.result = W.QLabel("")
             self.result.setWordWrap(True)
@@ -1253,18 +1317,36 @@ def _classes():
             self.button.clicked.connect(self.estimate)
             self.cell.valueChanged.connect(self.rescale)
             self.tier.currentIndexChanged.connect(self.rescale)
+            self.final_run.toggled.connect(self.final_toggled)
+            self.engine.currentIndexChanged.connect(self.rescale)
+
+        def final_toggled(self, on):
+            self.engine.setEnabled(not on)
+            if on:
+                self.engine.setCurrentIndex(max(self.engine.findData(2), 0))
+                self.cell.setValue(4.0)
+            self.rescale()
 
         def collect(self):
             a = self.answers()
             a["tier"] = self.tier.currentData()
             a["cell_m"] = float(self.cell.value())
+            a["engine"] = self.engine.currentData()
+            a["final_run"] = bool(self.final_run.isChecked())
             return a
+
+        def show_dem_note(self, a):
+            dem_m = _dem_cell_m(a.get("dem_id"))
+            self.dem_note.setText(wl.dem_cell_note(dem_m, a.get("cell_m")))
 
         @_safe(what="the models page")
         def initializePage(self):
             a = self.answers()
             self.tier.setCurrentIndex(max(self.tier.findData(a.get("tier")), 0))
             self.cell.setValue(a.get("cell_m", 4.0))
+            eng = a.get("engine")
+            self.engine.setCurrentIndex(max(self.engine.findData(1 if eng is None else eng), 0))
+            self.final_run.setChecked(bool(a.get("final_run")))
             self.result.setText("Press the button to time a small test flood on this computer "
                                 "and estimate this dam's run.")
             self.rescale()
@@ -1272,6 +1354,7 @@ def _classes():
         @_safe(what="the run-time estimate")
         def rescale(self, *_):
             a = self.collect()
+            self.show_dem_note(a)
             lines = self.wizard().session.cache.lines(a)
             if lines is not None:
                 self.result.setText("\n".join(lines))
@@ -1300,13 +1383,30 @@ def _classes():
         def __init__(self):
             Page.__init__(self)
             self.setTitle("Review")
-            self.setSubTitle("Check the values, then open the tool.")
+            self.setSubTitle("Check the values, then press Run now.")
             lay = W.QVBoxLayout(self)
             self.text = W.QPlainTextEdit()
             self.text.setReadOnly(True)
             lay.addWidget(self.text)
+            # 3.168.0: the run starts from here; the full tool stays one tick away
+            self.full_tool = W.QCheckBox("Open the full tool instead (every option, "
+                                         "then press Run there)")
+            self.full_tool.toggled.connect(self.set_finish_text)
+            lay.addWidget(self.full_tool)
             self.problems = red_label()
             lay.addWidget(self.problems)
+
+        def set_finish_text(self, *args):
+            wiz = self.wizard()
+            if wiz is None:
+                return
+            wiz.answers["open_tool"] = bool(self.full_tool.isChecked())
+            try:
+                finish = getattr(W.QWizard, "FinishButton", None) or \
+                    W.QWizard.WizardButton.FinishButton
+                wiz.setButtonText(finish, wl.finish_text(wiz.answers))
+            except Exception as e:
+                _log("Finish button label not set: {}".format(e))
 
         @_safe(what="the review page")
         def initializePage(self):
@@ -1324,12 +1424,8 @@ def _classes():
             if errors:
                 text = "PROBLEMS TO FIX (go Back):\n  - " + "\n  - ".join(errors) + "\n\n" + text
             self.text.setPlainText(text)
-            try:
-                finish = getattr(W.QWizard, "FinishButton", None) or \
-                    W.QWizard.WizardButton.FinishButton
-                wiz.setButtonText(finish, "Open the tool\u2026")
-            except Exception as e:
-                _log("'Open the tool\u2026' label not set: {}".format(e))
+            self.full_tool.setChecked(bool(a.get("open_tool")))
+            self.set_finish_text()
 
         @_safe(default=False, what="the review page")
         def validatePage(self):
@@ -1412,7 +1508,8 @@ def _trigger_label():
 
 
 def run_wizard(iface=None, found=None, data_folder=""):
-    """Show the wizard; on Finish open the tool's dialog. Returns the parameters given to the
+    """Show the wizard; on Finish run the tool in the background (Run now, 3.168.0), or open
+    its dialog when the review page's "Open the full tool" is ticked. Returns the parameters given to the
     tool, or None when the wizard was cancelled or could not run.
 
     found / data_folder: DamSafety Setup's scan of the suite data folder (Start here\u2026 asks
@@ -1431,6 +1528,14 @@ def run_wizard(iface=None, found=None, data_folder=""):
     except Exception as e:
         _message("critical", "The wizard could not start: {}".format(e), traceback.format_exc())
         return None
+    if not wiz.answers.get("open_tool"):
+        try:                  # 3.168.0: Run now, in the background, results on the map
+            from . import run_now
+            run_now.start(params, iface)
+            return params
+        except Exception as e:
+            _log("Run now did not start, the tool's dialog opens instead: {}\n{}".format(
+                e, traceback.format_exc()))
     try:
         open_tool(wiz.answers)
     except Exception as e:
