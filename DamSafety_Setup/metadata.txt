@@ -10,7 +10,7 @@ experimental=False
 plugin_dependencies=DamSafety Core
 icon=damit.svg
 category=Plugins
-changelog=1.6.0 - (2026-12-14) One menu entry for setup: the status dock opens from a Show status dock button in Suite setup / status, not from a second Suite status dock entry beside it. No setup result changes.
+changelog=1.6.0 - (2026-12-14) One menu entry for setup: the status dock opens from a Save and show status dock button in Suite setup / status, not from a second Suite status dock entry beside it. No setup result changes.
     1.5.0 - (2026-12-14) Start here with no offline pack is no longer a dead end: Try the sample dam (Dam suite home's sample, which needs no pack) and Build an offline pack (DamSafety Data). Suite setup / status has a Browse button on each row and says where the other settings are. Numbered above 1.4.0 of the open menu PR.
     1.3.4 - (2026-12-08) Marked stable (experimental=False): Start here is the first step of every install, so QGIS lists it in the Plugin Manager browse list without ticking Show also experimental plugins. New README.md. No tool, default or number changes.
     1.3.3 - (2026-12-05) The Runner-missing message no longer says the Runner is hidden from the Plugin Manager list: Runner, Screening, Hazard and Core are now marked stable. Setup itself stays experimental. No setup result changes.

@@ -198,13 +198,18 @@ class SetupPlugin(object):
                       "safety); the offline pack's sources in DamSafety Data's Settings.")
         note.setWordWrap(True)
         lay.addRow(note)
-        dock_btn = QPushButton("Show status dock")
-        dock_btn.setToolTip("The always-on suite status panel: folders, models, pack conversion "
-                            "and the LISFLOOD-FP build.")
-        # Suite setup / status is modal: close it first, or the dock opens behind it, unusable
-        dock_btn.clicked.connect(lambda _c=False: (dlg.reject(), self.show_dock()))
+        dock_btn = QPushButton("Save and show status dock")
+        dock_btn.setToolTip("Saves the values above, closes this window and opens the always-on "
+                            "suite status panel: folders, models, pack conversion and the "
+                            "LISFLOOD-FP build.")
+        # Not the default button: Enter keeps saving with Save
+        dock_btn.setAutoDefault(False)
+        # Suite setup / status is modal: it closes first (saving, so no edit is lost), or the
+        # dock opens behind it, unusable; _save is defined below and closes the dialog
+        dock_btn.clicked.connect(lambda _c=False: (_save(), self.show_dock()))
         lay.addRow(dock_btn)
         save = QPushButton("Save")
+        save.setDefault(True)
         def _save():
             set("data_folder", data.text().strip())
             set("dams_folder", dams.text().strip())

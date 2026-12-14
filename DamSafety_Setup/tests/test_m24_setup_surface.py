@@ -84,12 +84,27 @@ def test_setup_dialog_opens_the_status_dock():
         "Suite setup / status never reaches self.show_dock (status dock)"
 
 
-def test_status_dock_button_closes_the_modal_dialog_first():
-    """open_status runs dlg.exec(): a dock shown behind it cannot be used until it closes."""
+def test_status_dock_button_saves_and_closes_the_modal_dialog_first():
+    """open_status runs dlg.exec(): a dock shown behind it cannot be used until it closes. The
+    button closes it through _save, so the edits in the dialog are kept, not thrown away."""
     fn = _method("open_status")
-    assert any(isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
-               and c.func.attr == "reject" for c in ast.walk(fn)), \
-        "the Show status dock button never closes the modal Suite setup / status dialog"
+    lambdas = [n for n in ast.walk(fn) if isinstance(n, ast.Lambda)]
+    assert any(any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                   and c.func.id == "_save" for c in ast.walk(lam))
+               and any(isinstance(c, ast.Attribute) and c.attr == "show_dock"
+                       for c in ast.walk(lam)) for lam in lambdas), \
+        "the status dock button never saves (closing the modal dialog) before show_dock"
+    assert not any(isinstance(c, ast.Attribute) and c.attr == "reject" for c in ast.walk(fn)), \
+        "the status dock button must not reject the dialog (that drops the edits)"
+
+
+def test_save_stays_the_default_button():
+    """Enter in Suite setup / status saves: the dock button is not auto-default, Save is."""
+    calls = [(c.func.value.id, c.func.attr) for c in ast.walk(_method("open_status"))
+             if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+             and isinstance(c.func.value, ast.Name)]
+    assert ("dock_btn", "setAutoDefault") in calls, "the dock button can become the default"
+    assert ("save", "setDefault") in calls, "Save is not the default button"
 
 
 def test_initgui_adds_the_setup_action_only_once():
@@ -141,17 +156,14 @@ def test_unload_releases_and_clears_the_dock():
 
 
 if __name__ == "__main__":
+    tests = [f for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0
-    for fn in (test_initgui_wires_the_setup_dialog,
-               test_initgui_wires_the_status_dock,
-               test_initgui_adds_both_actions_to_the_menu,
-               test_unload_removes_both_actions_and_the_dock,
-               test_unload_releases_and_clears_the_dock):
+    for fn in tests:
         try:
             fn()
             print("ok    ", fn.__name__)
         except AssertionError as e:
             failed += 1
             print("FAIL  ", fn.__name__, ":", e)
-    print("\n{} tests, {} failed".format(5, failed))
+    print("\n{} tests, {} failed".format(len(tests), failed))
     raise SystemExit(failed)
