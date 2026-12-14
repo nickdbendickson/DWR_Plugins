@@ -1,0 +1,80 @@
+name: Model tests
+
+# The Runner's whole --models suite: the fast tests plus every test that runs a real model, on a
+# patched LISFLOOD-FP 8.3 and a conda ANUGA 4.0.1. About an hour of CPU, so it runs every night on
+# main and on demand (Actions > Model tests > Run workflow), not on every pull request. It was a
+# per-PR job (`model-tests`, 60-90 min) until 2026-12-14; ci.yml's `model-tests` job now runs only
+# the cheap subset (gmsh tests + LISFLOOD-FP-only model tests) on a pull request.
+# A red nightly run is mailed by GitHub to whoever last changed the schedule line below.
+# The conda environment is the one ci.yml's model-tests job builds (same create-args, same cache).
+
+on:
+  schedule:
+    - cron: "17 7 * * *"   # 07:17 UTC, a quiet hour (01:17 in Chicago)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  model-tests:
+    name: model-tests (full)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Week of the conda environment caches
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - name: Provision QGIS + a scipy-compatible numpy
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: qgis
+          # Same key and create-args as ci.yml's model-tests job, so they share one cache; the
+          # key carries the ISO week because numpy<2, scipy and gdal are not pinned.
+          cache-environment: true
+          cache-environment-key: model-tests-${{ steps.week.outputs.week }}
+          # qgis=4.2.3 draco=1.5.7 is a TEMPORARY pin pair. 2026-11-22: conda-forge published
+          # draco 1.5.9 while its qgis 4.2.3 build still linked libdraco.so.9, so draco was pinned
+          # to 1.5.7. 2026-11-23: conda-forge published qgis 4.4.0, which links libdraco.so.11, and
+          # the solver paired it with the pinned draco 1.5.7 (`import qgis.core`: ImportError:
+          # libdraco.so.11), so qgis is pinned to the last green pair too. Lift both together once
+          # a qgis 4.4 env is checked green (the unpinned validation workflows show it).
+          create-args: >-
+            python=3.12 qgis=4.2.3 numpy<2 scipy gdal python-gmsh draco=1.5.7
+      - name: Cache the ANUGA environment
+        id: anuga-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/micromamba/envs/anuga
+          key: anuga-4.0.1-py312-${{ runner.os }}-${{ steps.week.outputs.week }}
+      - name: ANUGA environment (conda-forge)
+        if: steps.anuga-cache.outputs.cache-hit != 'true'
+        run: micromamba create -y -n anuga -c conda-forge python=3.12 anuga=4.0.1 scipy
+      - name: Point the Runner at the ANUGA environment
+        run: echo "NDBREACH_ANUGA_PYTHON=$(micromamba run -n anuga python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
+      - name: Cache the patched LISFLOOD-FP
+        id: lisflood-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/lisflood-nd
+          key: lisflood-8.3-${{ runner.os }}-${{ hashFiles('DamSafety_Runner/scripts/patch_lisflood.py', 'DamSafety_Runner/scripts/build_lisflood_linux.sh') }}
+      - name: Build the patched LISFLOOD-FP
+        if: steps.lisflood-cache.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o lisflood.zip https://zenodo.org/api/records/13121119/files/LISFLOOD-FP-8.3.zip/content
+          echo "abaa2e41b58f6c7df4443274bf130d4a  lisflood.zip" | md5sum -c -
+          unzip -q lisflood.zip
+          bash "$GITHUB_WORKSPACE/DamSafety_Runner/scripts/build_lisflood_linux.sh" \
+            "$RUNNER_TEMP/LISFLOOD-FP-8.3/source" "$HOME/lisflood-nd"
+      - name: Runner model suite (LISFLOOD-FP + ANUGA)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          export NDBREACH_LISFLOOD="$HOME/lisflood-nd/lisflood"
+          python -m nd_breach_runner.tests.run_tests --models

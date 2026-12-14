@@ -129,7 +129,7 @@ class Workflow(unittest.TestCase):
     def setUp(self):
         with open(os.path.join(os.path.dirname(HERE), ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
             text = f.read()
-        start = text.index("\n  plugin-suites-ltr:")
+        start = text.index("\n  plugin-suites-ltr-run:")
         nxt = [m for m in __import__("re").finditer(r"\n  [a-z][a-z0-9-]*:\n", text) if m.start() > start]
         self.job = text[start:nxt[0].start()] if nxt else text[start:]
 
