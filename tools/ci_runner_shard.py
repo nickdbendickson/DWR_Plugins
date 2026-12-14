@@ -11,15 +11,21 @@ of each other, so CI cuts that into slices that run as parallel jobs:
     python3 tools/ci_runner_shard.py --verify 4             # slices 1..4 are disjoint and complete
 
 It imports run_tests.py, lets it register every test (the same import path as the unsplit run),
-keeps the tests whose position in the registry is congruent to the slice (round robin, so the few
-slow tests do not all land in one slice), and then calls run_tests.main() unchanged: same
-output, same Skip handling, same non-zero exit on a failure. Slices are computed from the
-registry order, which is deterministic (run_tests.py's own tests first, then tests/test_*.py by
-module name), so every slice of a run agrees on the split. `--verify` is a fast-checks gate: it
-fails if the slices overlap or do not add up to the whole registry, so a test can never fall
+keeps the tests assigned to the slice, and then calls run_tests.main() unchanged: same output,
+same Skip handling, same non-zero exit on a failure.
+
+The split balances run time: tests are taken slowest first and each goes to the slice with the
+least load so far. The load of a test is its entry in ci_runner_shard_weights.json (seconds, the
+tests of 1 s or more, measured on 2026-12-14) or a small default, so a test not listed there
+still lands somewhere, and the split only gets uneven, never incomplete, as the suite grows.
+Re-measure when a slice drifts far from the others (the file is plain data; nothing else reads
+it). The registry order is deterministic (run_tests.py's own tests first, then tests/test_*.py by
+module name), so every slice of a run computes the same split. `--verify` is a fast-checks gate:
+it fails if the slices overlap or do not add up to the whole registry, so a test can never fall
 between two slices.
 """
 import argparse
+import json
 import os
 import sys
 
@@ -54,9 +60,35 @@ def parse_slice(text):
     return i, n
 
 
+DEFAULT_WEIGHT = 0.05   # seconds: what a test not in the weights file is assumed to take
+
+
+def _weights():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ci_runner_shard_weights.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        return {}
+
+
+def _key(fn):
+    return fn.__module__.rsplit(".", 1)[-1] + "." + fn.__name__
+
+
 def pick(tests, i, n):
-    """Slice i of n (1-based): positions i-1, i-1+n, i-1+2n, ..."""
-    return [fn for pos, fn in enumerate(tests) if pos % n == i - 1]
+    """Slice i of n (1-based): longest-processing-time-first over the tests' weights."""
+    weights = _weights()
+    order = sorted(range(len(tests)),
+                   key=lambda pos: (-weights.get(_key(tests[pos]), DEFAULT_WEIGHT), pos))
+    load = [0.0] * n
+    mine = []
+    for pos in order:
+        k = min(range(n), key=lambda s: (load[s], s))
+        load[k] += weights.get(_key(tests[pos]), DEFAULT_WEIGHT)
+        if k == i - 1:
+            mine.append(pos)
+    return [tests[pos] for pos in sorted(mine)]
 
 
 def load():

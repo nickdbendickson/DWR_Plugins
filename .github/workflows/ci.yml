@@ -16,7 +16,7 @@ name: CI
 #
 # Sharding (2026-12-14). The Runner's own suite is ~2,300 tests and took 35-45 minutes in each of
 # the three jobs above, one test after another. It now runs as parallel slices
-# (tools/ci_runner_shard.py, round robin over the registry; `--verify` in fast-checks-core fails
+# (tools/ci_runner_shard.py, balanced by measured test time; `--verify` in fast-checks-core fails
 # if the slices ever stop adding up to the whole suite), and the other suites are split in two
 # groups beside it. So that the ruleset on main keeps working, the names it requires —
 # fast-checks, plugin-suites, plugin-suites-ltr — are small aggregator jobs at the end of this

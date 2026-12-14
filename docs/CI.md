@@ -17,8 +17,7 @@ below.)
 ## Sharding, caches and the required check names (2026-12-14)
 
 The Runner's own suite is about 2,300 tests run one after another, and it was 35-45 of the 60-70
-minutes of each of three jobs. `tools/ci_runner_shard.py` runs one slice of it (round robin over
-the registry, so the few slow tests spread out), then hands over to `run_tests.main()` unchanged.
+minutes of each of three jobs. `tools/ci_runner_shard.py` runs one slice of it (slowest tests first, each to the slice with the least load so far; the loads are the measured seconds in `tools/ci_runner_shard_weights.json`, and a test not listed there still gets a slice, so a new test is never dropped, only possibly unevenly placed), then hands over to `run_tests.main()` unchanged.
 The three jobs that ran it each became a matrix of parallel jobs: four Runner slices plus the
 other suites in two groups. The ruleset on `main` matches checks **by name**
 (`fast-checks`, `plugin-suites`, `plugin-suites-ltr`, from GitHub Actions), and a matrix job's
