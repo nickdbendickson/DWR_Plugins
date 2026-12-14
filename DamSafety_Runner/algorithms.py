@@ -295,6 +295,21 @@ def _nearest_on_line(line, xy):
     return best
 
 
+def _distance_to_line(xy, line):
+    """Shortest distance (m) from point xy to the polyline `line` [(x, y), ...]."""
+    px, py = float(xy[0]), float(xy[1])
+    best = float("inf")
+    for (ax, ay), (bx, by) in zip(line[:-1], line[1:]):
+        dx, dy = bx - ax, by - ay
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 <= 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
+        cx, cy = ax + t * dx, ay + t * dy
+        best = min(best, ((px - cx) ** 2 + (py - cy) ** 2) ** 0.5)
+    if len(line) == 1:
+        best = ((px - line[0][0]) ** 2 + (py - line[0][1]) ** 2) ** 0.5
+    return best
+
+
 def _dwr_ids(dam_id, rec):
     """The DWR structure numbers a dam may carry: dam.json's dwr_structure_id and the digits of
     a 'DWR-2801' style dam ID. Strings without leading zeros. A Finder candidate id
@@ -2453,16 +2468,26 @@ class RunDamAlgorithm(_Base):
         return lyr, label or path
 
     def _dam_line_ids(self, parameters, context):
-        """The structure ids to match the dam line by: STRUCTURE_ID, else the DWR number of the
-        dam (dam.json's dwr_structure_id, a 'DWR-2801' Dam ID or a Dam ID that is all digits)."""
+        """The structure ids to match the dam line by: STRUCTURE_ID, else what the batch tool
+        uses (dwr_lines.structure_ids): the DWR number of a 'DWR-2801' Dam ID, dam.json's
+        dwr_structure_id, then a NID (ND00199, dam.json nid_id) looked up in the pack's DWR
+        dams."""
         sid = self._str(parameters, "STRUCTURE_ID", context) if self.parameterDefinition("STRUCTURE_ID") else ""
         if sid:
             return [sid]
         dam_id = self._str(parameters, "DAM_ID", context) if self.parameterDefinition("DAM_ID") else ""
-        ids = sorted(_dwr_ids(dam_id, getattr(self, "_dam_rec", None)))
+        try:
+            nid_lookup = dwr_lines.nid_lookup_for(dwr_lines.dams_source())
+        except Exception:                                        # noqa - no pack dams file
+            nid_lookup = None
+        ids = [k for k, _how in dwr_lines.structure_ids(
+            dam_id, rec=getattr(self, "_dam_rec", None), nid_lookup=nid_lookup)]
+        for k in sorted(_dwr_ids(dam_id, getattr(self, "_dam_rec", None))):
+            if k not in ids:
+                ids.append(k)
         if not ids and re.match(r"^\s*\d+\s*$", dam_id or ""):
             ids = [dam_id.strip().lstrip("0") or "0"]
-        return [i for i in ids if i.isdigit()]
+        return ids
 
     def _crest_from_dam_line(self, parameters, context, work, dam_xy):
         """The crest is the dam line, not the inventory point. Returns (xy, note) or (None, "").
@@ -2500,10 +2525,16 @@ class RunDamAlgorithm(_Base):
         tf = QgsCoordinateTransform(lines.sourceCrs(), work, context.transformContext())
         best = None
         key = dwr_lines.sid_key(sid) if sid else ""
+        # 3.168.0: the id field by the batch tool's names (structure_id, structure_ of a
+        # shapefile, ...); a layer with none cannot be matched by id
+        try:
+            idf = dwr_lines.id_field_of(lines.fields().names())
+        except Exception:                                        # noqa
+            idf = ""
+        if sid and not idf:              # no id field to match: the nearest line, as with no id
+            sid = key = ""
         for feat in lines.getFeatures():
-            if sid and "structure_id" in feat.fields().names() and \
-                    str(feat["structure_id"]) != str(sid) and \
-                    dwr_lines.sid_key(feat["structure_id"]) != key:
+            if sid and str(feat[idf]) != str(sid) and dwr_lines.sid_key(feat[idf]) != key:
                 continue
             g = feat.geometry()
             if g is None or g.isEmpty():
@@ -2514,18 +2545,21 @@ class RunDamAlgorithm(_Base):
             if len(part) < 2:
                 continue
             mid = _line_midpoint(part)
-            d = ((mid.x() - dam_xy[0]) ** 2 + (mid.y() - dam_xy[1]) ** 2) ** 0.5
             line = [(p.x(), p.y()) for p in part]
+            # 3.168.0: how far the point is from the line itself (dwr_lines.NEAR_M is that
+            # distance), not from its midpoint: a long dam's own line has a far midpoint
+            d = _distance_to_line(dam_xy, line)
+            dm = ((mid.x() - dam_xy[0]) ** 2 + (mid.y() - dam_xy[1]) ** 2) ** 0.5
             if best is None or d < best[0]:
-                best = (d, (mid.x(), mid.y()), line)
+                best = (d, (mid.x(), mid.y()), line, dm)
             if sid:
                 break
         if best is None:
             return None, "", None, float("inf")
         if not sid and best[0] > 500:
             return None, "", None, float("inf")
-        return best[1], ("Crest taken from the dam line ({:.0f} m from the inventory point)."
-                         .format(best[0])), best[2], best[0]
+        return best[1], ("Crest taken from the dam line ({:.0f} m from the inventory point; "
+                         "its middle {:.0f} m).".format(best[0], best[3])), best[2], best[0]
 
     def dam_point(self, parameters, context, crs):
         """The dam point in `crs`: the parameter, else dam.json's point (v3.2.0)."""

@@ -136,3 +136,22 @@ def v3168_every_runner_result_has_a_style():
         assert SS.style_for_path("/d/DWR-2801/" + name) == qml, (name, SS.style_for_path(name))
         if qml and not qml.startswith("dynamic:"):
             assert qml in SS.available(), qml
+
+
+@test
+def v3168_dam_line_distance_is_to_the_line_not_its_middle():
+    """Bugbot on #748: NEAR_M is the distance to the line; a 1.7 km dam's own line has its
+    middle 850 m from a point on one end."""
+    from nd_breach_runner import algorithms as alg
+    line = [(0.0, 0.0), (1700.0, 0.0)]
+    assert alg._distance_to_line((1650.0, 20.0), line) == 20.0
+    assert abs(alg._distance_to_line((1800.0, 0.0), line) - 100.0) < 1e-9
+    assert alg._distance_to_line((-30.0, 40.0), line) == 50.0
+
+
+@test
+def v3168_nid_dam_id_finds_its_structure_id():
+    """Bugbot on #748: a NID Dam ID (ND00199) is looked up in the DWR dams, as the batch does."""
+    from nd_breach_runner.core import dwr_lines
+    assert [k for k, _h in dwr_lines.structure_ids("ND00199", nid_lookup=lambda n: "2801")] == ["2801"]
+    assert dwr_lines.id_field_of(["fid", "Structure_"]) == "Structure_"

@@ -190,8 +190,9 @@ def dams(uri, name="", county="", limit=DAM_LIMIT, lines_uri=None, hidden=None):
                 num = re.match(r"^\s*(?:dwr[-_ ]?)?0*(\d+)\s*$", name, re.I)
                 scol = col("structure_id") or col("structure_")
                 if num and scol:
-                    ors.append('CAST("{}" AS TEXT) = ?'.format(scol))
-                    args.append(num.group(1))
+                    # an id stored as 2801, 2801.0 or '02801' (the integer value), or as text
+                    ors.append('(CAST("{0}" AS INTEGER) = ? OR CAST("{0}" AS TEXT) = ?)'.format(scol))
+                    args += [int(num.group(1)), num.group(1)]
                 where.append("(" + " OR ".join(ors) + ")")
             sql = 'SELECT * FROM "{}"'.format(table)
             if where:
