@@ -6,7 +6,7 @@ The opening sections were rewritten on 2026-12-08 (Runner 3.150.0, Boann 13.5.0)
 
 Brought up to date on 2026-12-12 for the versions on main that day: Runner 3.160.0, Boann 14.11.1 (in Core 1.21.0), Screening 0.79.0, Hazard 2.28.0, Hazard Lite 0.3.0, Setup 1.3.4 and Data 1.11.5. That pass changed *Culverts and bridges with Boann*, the rain row of *Which flood engine to pick*, the cell bands under *HEC-RAS: bands of small cells* (the defaults moved in Runner 3.137.0) and *Coordinate systems and units of the files*. It added six sections before *Offline runs use the Oct 29 offline pack*: *Breaklines for Boann*, *A storm on the model grid, with losses*, *HEC-RAS export: what changed since Runner 3.137.0*, *Breach equations and the weir coefficient*, *Culvert crossings and the "still blocked" check* and *Boann 14: what else changed*. Every name and default in them was read from the code on main; nothing was tried in a running QGIS (see the last section).
 
-Brought up to date again on 2026-12-14 for Runner 3.167.0 and Boann 14.11.3 (Boann's version string in Core; Core's own plugin version is still 1.21.0). That pass covers every user-visible change from Runner 3.161.0 through 3.167.0. It added, before *Offline runs use the Oct 29 offline pack*: *A fallback culvert cut and the road breakline*, *Why a domain edge was flagged*, *A domain edge with no terrain is a closed wall*, *The by-hand Boann 30 m job* and *LISFLOOD-FP FV2 and MWDG2 need a CUDA build*. It extended *HEC-RAS export: what changed since Runner 3.137.0* through 3.166.0 and added *HEC-RAS: a wider domain has to overlap the flood*. Names and defaults were read from the code on main at 105f5091. Nothing was tried in a running QGIS.
+Brought up to date again on 2026-12-14 for Runner 3.167.0 and Boann 14.11.3 (Boann's version string is in DamSafety Core). These sections describe `main`, not the latest published release: the latest release, v2026.12.09.1, ships Runner 3.154.0 with an older Boann, so an install from the plugin repository does not have the changes from Runner 3.161.0 on until the next release. That pass covers every user-visible change from Runner 3.161.0 through 3.167.0 (3.164.0 changed only a by-hand validation job in CI, so it has no section here). It added, before *Offline runs use the Oct 29 offline pack*: *A fallback culvert cut and the road breakline*, *Why a domain edge was flagged*, *A domain edge with no terrain is a closed wall* and *LISFLOOD-FP FV2 and MWDG2 need a CUDA build*. It extended *HEC-RAS export: what changed since Runner 3.137.0* through 3.166.0 and added *HEC-RAS: a wider domain has to overlap the flood*. Names and defaults were read from the code on main at 105f5091. Nothing was tried in a running QGIS.
 
 ## The windows
 
@@ -84,7 +84,7 @@ The Screening window, run_chain, the 7b hand-off and Setup's Dams-folder picker 
 - **Road-fill warning (#84):** if a road from the receptor road layer is within 30 m of the dam point and no DWR dam line (`DAM_LINES`) was given, the Runner warns that the embankment in the DEM may be the road's fill (`dam_point_checks` in `run_report.json`).
 - **Peak depth x velocity (Boann, off unless asked):** Boann writes `<root>.maxDV`, the largest depth times speed in each cell at one moment (m2/s). The depth is the total water depth, not the depth above the arrival depth, and the value is not shifted by the breach-initiation time. With **Write peak depth x velocity raster** on (`WRITE_PEAK_DV`, or `model.write_peak_dv` on the command line) a Boann run also writes `D x V (Max).tif` in ft2/s next to the other final rasters. It is off by default, so a run that does not ask for it writes no such file, and turning it on does not change the flood. Other engines do not write `.maxDV`; asking for the raster then writes nothing and the log says so. A resume of a run from before the file existed does the same. A near-dam refine does not write it. The classification still uses peak depth times peak speed.
 
-## Which flood engine to pick (Runner 3.150.0, Boann 13.5.0; rain row and capabilities checked again for Runner 3.160.0, Boann 14.11.1)
+## Which flood engine to pick (Runner 3.150.0, Boann 13.5.0; rain row and capabilities checked again for Runner 3.160.0, Boann 14.11.1; LISFLOOD-FP row for Runner 3.165.0)
 
 The Runner's **Flood engine** list (`FLOOD_ENGINE`; `model.lisflood_exe` on the command line) offers LISFLOOD-FP and Boann's solvers. They answer different questions. This is the order we use, from the benchmark and field-dam checks to date (Lake Delhi 2010, Absaraka, Soukup, the EA 2D tests, Toce, Thacker; HEC-RAS, LISFLOOD-FP 8.3, TRITON and BASEMENT cross-checks).
 
@@ -1090,7 +1090,7 @@ Every long job of the Hazard window now runs in the background, the way Classify
 - Check inputs with no network reports the services as not reachable after the usual network timeout, without freezing QGIS meanwhile.
 - The self-test's print-layout / PDF and Processing-provider checks run at the end on the main thread (a short pause while the bar sits at 99 %), the rest in the background.
 
-## Breaklines for Boann: road, rail and levee crests (Runner 3.153.0 to 3.160.0, Boann 11.1.0 to 14.11.0)
+## Breaklines for Boann: road, rail and levee crests (Runner 3.153.0 to 3.161.0, Boann 11.1.0 to 14.11.2)
 
 **What it is.** A road, rail, levee or dam crest thinner than a model cell is averaged away in a 10 m grid, so water crosses a fill that in life holds it back. A *breakline* gives each cell edge it runs along a crest elevation: water crosses that edge only above the crest, and the cells keep their own ground. It is off unless you give it lines, and without lines no result moves.
 
@@ -1104,7 +1104,7 @@ Every long job of the Hazard window now runs in the background, the way Classify
 
 **What you see.** The run report has a section **Breaklines (Boann)** with how many lines the final pass held; the run log and `boann_breaklines.json` keep Boann's warnings. A pass writes only the lines that meet its own grid (the first pass is small), and the log says how many were left out. Two warnings to read: a crest more than 15 m below the ground under the line (another datum, or ellipsoidal heights) and one more than 350 m above it. If the heights read as feet the run stops, and the message names `model.breakline_dem_z` (or the DEM's own height unit) first.
 
-**A cut under the crest (Runner 3.161.0).** When Boann cannot place a culvert link, the Runner cuts the barrel into the DEM. Before 3.161.0 the breakline crest stayed at the uncut road, and Boann kept that face shut (on sub-grid FV the crest is also written onto every sub-edge sill), so the notch passed no water. From 3.161.0 the crest on a face the notch opened is lowered to the cut bed. A line that crosses no opened face is written unchanged, including a run whose culverts all placed as links. See *A fallback culvert cut and the road breakline*.
+**A cut under the crest (Runner 3.161.0).** Where the Runner cuts a culvert barrel into the DEM, the breakline crest on a face the cut opened is lowered to the cut bed, so the notch passes water. See *A fallback culvert cut and the road breakline*.
 
 **Checking it.** The Runner's tests check that a 2 m fill averaged into a 10 m cell still holds a breach flood once the line is on (Boann fast and the quadtree). Compare a run with and without the lines before you trust either; `docs/RESULTS_LOG.md` records such comparisons.
 
@@ -1153,13 +1153,13 @@ HEC's *Using HEC-RAS for Dam Break Studies* (TD-39, 2014) moved some breach rule
 - **Near-dam roughness** (command line, `manning.near_dam_factor`, 1 = off, up to 3): multiplies Manning's n within `manning.near_dam_full_ft` of the dam (1,000 ft by default) and brings it back to normal by `manning.near_dam_end_ft` (5,280 ft). TD-39 suggests a factor of 2. Off unless set.
 - **Screening 0.79.0** uses the same MLM and Von Thun & Gillette equations, so only those two sensitivity cases move there.
 
-## Culvert crossings and the "still blocked" check (Runner 3.138.0, 3.157.0)
+## Culvert crossings and the "still blocked" check (Runner 3.138.0, 3.157.0, 3.161.0)
 
 **Crossing points (3.138.0).** The switch **"Culvert guesses: use the pack's SARP / USGS stream crossings"** (`CULVERT_PACK_CROSSINGS`, on) uses three layers of the offline pack, `ABI_small_barriers_surveyed`, `ABI_road_crossings_unsurveyed` and `USGS_stream_crossings`. A point within 75 m of a road-crossing guess tags it with its type; a point on the flow path with no road crossing there becomes a guess of its own; a crossing typed bridge, ford or no crossing is not cut as a culvert unless an inventory culvert sized it, and a bridge is left open by the crest burn. The points never give a size: sizes still come from the NDDOT, Center Line Pipes and NBI inventories. A SARP point counts as field-surveyed only on an explicit yes. Each model folder gets `culverts.geojson`, Boann's shared culvert file, and `culvert_candidates.csv` gains `crossing_*` columns. Advanced switches (`CULVERT_XING_TAG`, `CULVERT_XING_ADD`, `CULVERT_XING_MINOR_TAG`, `CULVERT_XING_MINOR_ADD`, `CULVERT_XING_MODEL`, `CULVERT_CUT`) turn each part on or off; the defaults keep the behaviour above.
 
 **The check (3.157.0).** The Runner lists crossings that are still blocked after the cuts. It now measures each crossing against the local bed (the lowest trace ground within 3 x 60 m each side) rather than the lowest ground of the whole 30 m planning trace, and takes the lower of the trace crest and the lowest 4-connected pass through the embankment on the model grid. A Boann ACC run with culvert links is checked on the DEM Boann gets, and a crossing at a linked culvert is listed as `linked`, not blocked. Each barrier names its structure. The cut corridor beside a structure line is at least 1.45 cells wide, so the cut cells connect through faces at any angle. A culvert in the STRUCTURES layer named `guess:` is labelled guess / not surveyed, which changes `structures_used` and the run key. Model DEMs at culvert cuts move with this version. On Absaraka (ND00199) the same all-cut DEM went from 8 blocked crossings to 1, and Boann's own DEM showed 0 blocked and 5 linked.
 
-**Fallback cuts (3.161.0).** The check also walks each fallback culvert (and, when culverts are cuts rather than links, each culvert), not only the steepest-descent planning trace, so a wall off that trace is reported. A crest that still stands above a cut after the lowering in *A fallback culvert cut and the road breakline* is a warning.
+**Fallback cuts (3.161.0).** The check also walks each fallback culvert, not only the steepest-descent planning trace, so a wall off that trace is reported; a crest that still stands above a cut is a warning. See *A fallback culvert cut and the road breakline*.
 
 ## Boann 14: what else changed (Core 1.21.0)
 
@@ -1177,18 +1177,18 @@ Boann's own command line and case files (DamSafety Core) gained a lot between 13
 
 **What 3.161.0 does.** Crest samples are lowered to the final notch bed on a face the notch opened, and only more than a quarter cell inside that face, so the next road face keeps its crest. A neighbour already at or below the cut counts as open (the channel beside the road is often below the invert, so the notch never changes it). A neighbour that still stands above the cut keeps the road crest. Notches are applied in order, so a later notch that takes its invert from ground an earlier notch already lowered opens at that deeper bed. On an opened face the crest is the cut bed, so the face is dropped and, on sub-grid FV, the sub-edge sills stay at the cut bed. A line that crosses no opened face is written unchanged, including a run whose culverts all placed as links.
 
-**Boann 14.11.2, in the same fix.** The on-axis strip is still tried first. When it is road fill above the soffit, the same 3-cell reach is searched off the barrel axis, and the nearest cell below the soffit becomes the link. Needs DamSafety Core with Boann 14.11.2 or later (14.11.3 on main on 2026-12-14; the level-layer detail is in *Boann 14: what else changed*). A culvert with no cell below the soffit in that reach is still cut into the DEM.
+**Boann 14.11.2, in the same fix.** The Boann side (an off-axis search for the cell below the soffit, and in 14.11.3 the level layer) is described in *Boann 14: what else changed*. Needs DamSafety Core with Boann 14.11.2 or later. A culvert with no cell below the soffit in that reach is still cut into the DEM.
 
 **What moves.** Results move where a fallback cut meets a breakline, and where a culvert the wider search now places used to be cut. The blocked-crossing check walks each fallback culvert, so a wall off the steepest-descent trace is reported (*Culvert crossings and the "still blocked" check*).
 
-## Why a domain edge was flagged (Runner 3.163.0; first numbered 3.161.0)
+## Why a domain edge was flagged (Runner 3.163.0)
 
 **Where you meet it.** The run log, the warnings when the domain hits a cap, `run_report.md` (section **Downstream extent (ND 5.1.1(f))**, the **Over** column and the lines under the pass table) and the Word submittal report. The two settings are on the run tool:
 
 - **"Extend the domain while the flood leaves an edge deeper than (ft; starting value 1 is the engineer's, a screening value you choose)"** (`EDGE_TOL_FT`, 1.0 ft). An edge whose deepest water is over this grows by the **"Extension step (mi)"** (`STEP_MI`, Advanced, 3).
 - **"Also extend the edges the water leaves through (under the edge tolerance too) once this % of the breach volume has left the model (0 = off; starting value 5 is the engineer's, a screening value you choose)"** (`OUTFLOW_EXTEND_PCT`, Advanced, 5; 0 turns the outflow rule off). Once that share of the breach volume has left, an edge that is wet past the arrival depth and carries at least 10% of the water leaving the model grows too, however shallow it is.
 
-**What the words used to say.** Before 3.163.0 an edge grown for the outflow rule was still logged and reported as "deeper than 1.0 ft". On Absaraka (ND00199) pass 1 the east edge was 0.95 ft deep with 22.85% of the breach volume leaving, and the extending line still said the edge was deeper than 1.0 ft. The flood itself did not move; only the sentence did. This change was opened as Runner 3.161.0 (#728) and shipped as 3.163.0 after the culvert-breakline fix took 3.161.0 and the HEC-RAS export took 3.162.0.
+**What the words used to say.** Before 3.163.0 an edge grown for the outflow rule was still logged and reported as "deeper than 1.0 ft". On Absaraka (ND00199) pass 1 the east edge was 0.95 ft deep with 22.85% of the breach volume leaving, and the extending line still said the edge was deeper than 1.0 ft. The flood itself did not move; only the sentence did.
 
 **What you read now.** The log line is `Flood leaves through ...; extending.` The phrase names the rule:
 
@@ -1200,25 +1200,9 @@ The pass table's **Over** cell labels each edge `(depth)`, `(outflow)`, or `(dep
 
 ## A domain edge with no terrain is a closed wall (Runner 3.167.0)
 
-**Where you meet it.** The run log and the run warnings, on a domain that has grown past the DEM. The Edenville-Sanford 30 m / 48 h Boann FV1 run (the by-hand `full-30m` job, on a Windows PC) stopped after 203 min at the Sanford stage with `run.bci line 8: the W edge line covers no valid edge cell`. The Sanford domain had grown past the corridor DEM on the west, so the whole west column was NoData. Boann refuses a boundary line that covers no valid cell. LISFLOOD-FP ignores such a line. No water can cross an all-NoData edge.
+**Where you meet it.** The run log and the run warnings, on a domain that has grown past the DEM. The Edenville-Sanford 30 m / 48 h Boann FV1 run (run by hand on a Windows PC) stopped after 203 min at the Sanford stage with `run.bci line 8: the W edge line covers no valid edge cell`. The Sanford domain had grown past the corridor DEM on the west, so the whole west column was NoData. Boann refuses a boundary line that covers no valid cell. LISFLOOD-FP ignores such a line. No water can cross an all-NoData edge.
 
 **What 3.167.0 does.** That edge is left out of the `.bci`, the same way a closed edge is, and the run goes on. The log and the warnings say, for a west edge: `The W edge of the model domain has no terrain (all NoData: the domain runs past the DEM), so it is written as a closed wall instead of a free boundary. Water cannot leave there; extend the DEM if the flood should.` An edge that is only partly NoData keeps its open line (Boann covers the valid cells). A run whose four edges all had valid cells is unchanged. The 90 m legs, which gate every pull request, never hit this. Extend the DEM when the flood should be allowed to leave that side.
-
-## The by-hand Boann 30 m job (Runner 3.164.0)
-
-**Where you meet it.** GitHub Actions, workflow **Boann real-dam gate** (`.github/workflows/boann-validation.yml`), job `full-30m`. It is started by hand from the Actions tab (it is not part of the pull-request gate). It runs Boann FV1 and DG2 at 30 m for Lake Delhi 2010 and the Edenville-Sanford 2020 cascade. Plugin runs and flood results are unchanged: this is the validation job only.
-
-**What used to stay green.** A solver that exited non-zero wrote its exit code to a file and the step still passed. Lake Delhi's gate was `boann_gate.py check --full | tee`, so a failing gate was hidden. Edenville's score step ended in `|| true`. A by-hand run with no recorded baseline was listed as passing.
-
-**What 3.164.0 does.**
-
-- A solver that exits non-zero fails the step. The logs are still printed and still uploaded.
-- The step shell runs with `pipefail`, so Lake Delhi's `check --full | tee` fails when the gate does.
-- Edenville's score step fails when the score does.
-- `boann_gate.py check --full` fails a by-hand run that has no recorded baseline. `--allow-missing-baseline` lists that run as a marked `SKIP` (the line says SKIPPED, NOT GATED) and still fails when the run produced no result.
-- Edenville 30 m has no baseline yet, so the job passes `--allow-missing-baseline` and raises a warning annotation. Lake Delhi's 30 m baselines are recorded, so that leg stays strict: a run with no baseline fails.
-
-The case notes are in [the Edenville README](../tools/validation/edenville_2020/README.md) and [the Lake Delhi README](../tools/validation/lake_delhi_2010/README.md). The job itself is hours long and was not run for this guide.
 
 ## LISFLOOD-FP FV2 and MWDG2 need a CUDA build (Runner 3.165.0)
 
@@ -1253,7 +1237,7 @@ Results move only for an export whose `domain_extent` only touched the area (it 
 Offline runs now use `offline_packs_20261029_full`. The older `offline_packs_20261021` pack no longer exists, so point any saved "Pack:" setting or script at the Oct 29 pack.
 
 ## Not verified in this guide
-- The 2026-12-14 update (Runner 3.161.0 through 3.167.0, Boann 14.11.2 and 14.11.3) was written from `docs/CHANGELOG.md`, the merged pull requests (#724, #728, #723, #732, #736, #737, #738) and the source on main at 105f5091 (`DamSafety_Runner/algorithms.py`, `core/workflow.py`, `core/lisflood.py`, `core/hecras_model.py`, `core/hecras_corners.py`, `core/hecras_bridges.py`, `core/hecras_solver.py`, `DamSafety_Core/boann/hydro/version.py`, `tools/validation/edenville_2020/README.md`, `tools/validation/lake_delhi_2010/README.md`). No QGIS window was opened, no model was run, no HEC-RAS export was rebuilt, and the `full-30m` Actions job was not started. Menu labels, environment variables, defaults and the log sentences are the ones in that source.
+- The 2026-12-14 update (Runner 3.161.0 through 3.167.0, Boann 14.11.2 and 14.11.3) was written from `docs/CHANGELOG.md`, the merged pull requests (#724, #728, #723, #736, #737, #738) and the source on main at 105f5091 (`DamSafety_Runner/algorithms.py`, `core/workflow.py`, `core/lisflood.py`, `core/hecras_model.py`, `core/hecras_corners.py`, `core/hecras_bridges.py`, `core/hecras_solver.py`, `DamSafety_Core/boann/hydro/version.py`). No QGIS window was opened, no model was run, and no HEC-RAS export was rebuilt. Menu labels, environment variables, defaults and the log sentences are the ones in that source.
 - The 2026-12-12 update (Runner 3.160.0, Boann 14.11.1, Screening 0.79.0) was written from `docs/CHANGELOG.md`, each plugin's `metadata.txt` and the source on main at 9fb359d (`DamSafety_Runner/algorithms.py`, `core/lisflood.py`, `core/structures.py`, `core/boann_breaklines.py`, `core/storm_grid.py`, `core/hecras_*.py`, `scripts/ndbreach_cli.py`, the Boann README). No QGIS window was opened, no model was run, and no HEC-RAS export was rebuilt for it. The Runner's menu labels are quoted from the code; the environment variables and defaults are the ones in the code.
 - These descriptions come from PR text and source code. None of the window steps were checked in a running QGIS.
 - The exact list of fixes in #27 and the details of #11 and #16 are summarized from PR titles and commit headlines only.
