@@ -484,9 +484,17 @@ s.setValue("Processing/Configuration/NDBREACH_LISFLOOD_EXE", lisflood_exe)
 s.setValue("ndsuite/anuga_python", anuga_py)
 old = str(s.value("ndsuite/dams_folder") or "").rstrip("/")
 if not old or old.endswith("/absaraka-run/Dams") or os.environ.get("DS_DAMS_FOLDER"):
-    s.setValue("ndsuite/dams_folder", dams_folder)
+    # the folder first: if it cannot be made, the setting is not written either, so the
+    # next run still sees the old value and tries again
     os.makedirs(dams_folder, exist_ok=True)
+    s.setValue("ndsuite/dams_folder", dams_folder)
 else:
+    if old == dams_folder.rstrip("/") and not os.path.isdir(old):
+        # the default saved by an earlier run whose folder is gone (or was never made)
+        try:
+            os.makedirs(old, exist_ok=True)
+        except OSError as e:
+            print("  could not create the Dams folder", old, ":", e)
     dams_folder = old + "  (your earlier choice, kept)"
 s.setValue("ndsuite/setup_version", "mac-install 2026-10-26")
 s.setValue("ndsuite/lisflood_exe", lisflood_exe)
