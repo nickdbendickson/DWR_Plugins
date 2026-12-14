@@ -15,6 +15,8 @@ Boann ACC, 1,613 ac-ft, a flood that reaches 24 mi down a nearly level valley):
 This module holds the arithmetic, with no terrain, files or flood engine, so it is cheap to test:
 
   first_domain(volume_m3, ...)   the first domain's length and half-width from the breach volume
+  first_bounds(path, ...)        the first domain's box round the trace, carried on past the
+                                 trace's end in the flow direction (3.169.0)
   cap_bounds(bounds, ...)        the first domain cut to max_extent_mi (pass 1 obeys the cap)
   growth_steps(over, ...)        how far each flagged edge moves, in proportion to the share of
                                  the breach volume that left through it
@@ -45,10 +47,29 @@ DEPTH_FT = 0.4
 # trace is about twice as long as the straight reach. 100 puts the trace at 25 mi before MARGIN.
 ASPECT = 100.0
 # the first domain is this many times the estimate (the estimate is the reach; the domain must
-# hold it with room beyond: Absaraka's flood reaches 23.9 mi east, 1.5 x puts the edge 28 mi east)
-MARGIN = 1.5
+# hold it with room beyond: Absaraka's 96 h flood reaches 23.9 mi east; the 168 h flood of run 4
+# is still moving past a 48 mi trace). 3.167.0 had 1.5 (a 37.6 mi trace); 3.169.0 1.8 (45.2 mi).
+MARGIN = 1.8
 # the half-width of the domain is this fraction of the trace length
-WIDTH_FRACTION = 0.2
+WIDTH_FRACTION = 0.17   # 3.167.0: 0.2; the room goes to the flow direction (TAIL_FRACTION)
+# 3.169.0: the trace is a steepest-descent line, and on flat ground the flood does not stop where
+# it stops. Absaraka run 4 (trace 48 mi, domain 39 x 24 mi, 168 h): the flood front reached the
+# north edge, N 5,217,700, at E 665.6 km, 15 km north and 6 km east of the trace's end, the way the
+# trace was heading there (NNE, 0.51 / 0.86). So the first domain goes on past the trace's end
+# for TAIL_FRACTION x the trace length, straight on in the direction of the trace's last
+# HEADING_MI, and the box is drawn round that too.
+TAIL_FRACTION = 0.25
+HEADING_MI = 3.0
+# a trace that stopped short of the length asked for (a pit, a closed basin) has no flow
+# direction to go on in: it is carried on only when it is at least this share of the length
+TAIL_MIN_TRACE_SHARE = 0.9
+# the sides the flow runs away from (the trace's overall direction, dam to the end of the carried
+# on trace, points away from the side by at least UPSTREAM_COS) get this fraction of the buffer,
+# but never less than UPSTREAM_FLOOR_MI. The flood does not go upstream; the room is spent
+# downstream, inside max_extent_mi (Absaraka run 4: nothing at the west edge).
+UPSTREAM_FRACTION = 0.25
+UPSTREAM_FLOOR_MI = 2.0
+UPSTREAM_COS = 0.5
 # the dialog's first domain, and the least the estimate may give
 FLOOR_LENGTH_MI = 4.0
 FLOOR_HALF_WIDTH_MI = 1.0
@@ -91,14 +112,17 @@ def first_domain(volume_m3, depth_ft=DEPTH_FT, max_extent_mi=None,
             half_mi, capped = HALF_WIDTH_CAP_OF_EXTENT * cap, True
     length_mi, half_mi = round(length_mi, 2), round(half_mi, 2)
     return {"length_mi": length_mi, "half_width_mi": half_mi,
+            "tail_mi": round(TAIL_FRACTION * length_mi, 2),
             "area_ac": round(area_m2 / ACRE, 1), "reach_mi": round(reach_m / MILE, 2),
             "capped": capped, "depth_ft": float(depth_ft), "volume_acft": round(v / ACFT, 1),
             "basis": ("breach volume {:,.0f} ac-ft over {:g} ft = {:,.0f} ac; reach "
                       "sqrt(area x {:g}) = {:.1f} mi; trace {:g} x reach, half-width {:g} x "
-                      "trace: {:.1f} mi and {:.1f} mi{}").format(
+                      "trace: {:.1f} mi and {:.1f} mi{}; carried on {:.1f} mi past the trace's "
+                      "end").format(
                 v / ACFT, depth_ft, area_m2 / ACRE, ASPECT, reach_m / MILE, MARGIN,
                 WIDTH_FRACTION, length_mi, half_mi,
-                " (held to the largest domain)" if capped else "")}
+                " (held to the largest domain)" if capped else "",
+                TAIL_FRACTION * length_mi)}
 
 
 def resolve_first_domain(st, volume_m3):
@@ -118,6 +142,79 @@ def resolve_first_domain(st, volume_m3):
                length_from="estimate" if auto_l else "setting",
                half_width_from="estimate" if auto_w else "setting")
     return length, half, est
+
+
+def tail_heading(path, span_m):
+    """The unit vector (dx, dy) the trace is heading at its end: from the point span_m of arc
+    length before the end to the end. None for a path with no length."""
+    pts = [(float(p[0]), float(p[1])) for p in path]
+    if len(pts) < 2:
+        return None
+    acc, j = 0.0, len(pts) - 1
+    while j > 0 and acc < span_m:
+        acc += math.hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1])
+        j -= 1
+    dx, dy = pts[-1][0] - pts[j][0], pts[-1][1] - pts[j][1]
+    n = math.hypot(dx, dy)
+    return None if n < 1e-9 else (dx / n, dy / n)
+
+
+def trace_tail(path, trace_len_m, length_m, tail_fraction=TAIL_FRACTION, heading_mi=HEADING_MI):
+    """The trace carried on past its end: (points, heading), points the straight line from the
+    end for tail_fraction x length_m at the trace's end heading, one every ~1/20 of it, the last
+    one the tail's end. ([], None) when the trace stopped short of the length asked for
+    (trace_len_m under TAIL_MIN_TRACE_SHARE x length_m: a pit, a closed basin), has no
+    heading, or tail_fraction is 0."""
+    if not path or tail_fraction <= 0 or length_m <= 0 or \
+            trace_len_m < TAIL_MIN_TRACE_SHARE * length_m:
+        return [], None
+    h = tail_heading(path, min(heading_mi * MILE, 0.15 * length_m))
+    if h is None:
+        return [], None
+    end, tail = path[-1], tail_fraction * length_m
+    return [(float(end[0]) + h[0] * tail * k / 20.0, float(end[1]) + h[1] * tail * k / 20.0)
+            for k in range(1, 21)], h
+
+
+def first_bounds(path, dam_xy, buffer_m, length_m, trace_len_m, snap=1.0,
+                 tail_fraction=TAIL_FRACTION, upstream_fraction=UPSTREAM_FRACTION):
+    """(bounds, info): the first domain round the flow trace, as terrain.path_bounds(path +
+    [dam_xy], buffer_m, snap) but 3.169.0 (a) carried on past the trace's end in its heading
+    (trace_tail) and (b) with a shorter buffer on the side(s) the flow runs away from. info:
+    tail_mi, heading, tail_end, upstream_sides, buffer_mi {side: mi}, plain bounds without
+    either (bounds_plain)."""
+    pts = [(float(p[0]), float(p[1])) for p in path] + [(float(dam_xy[0]), float(dam_xy[1]))]
+    tail, heading = trace_tail(path, trace_len_m, length_m, tail_fraction)
+    allp = pts + tail
+    xs, ys = [p[0] for p in allp], [p[1] for p in allp]
+    buf = {"W": float(buffer_m), "S": float(buffer_m), "E": float(buffer_m), "N": float(buffer_m)}
+    up = []
+    if upstream_fraction is not None and upstream_fraction < 1.0:
+        end = allp[-1]
+        dx, dy = end[0] - float(dam_xy[0]), end[1] - float(dam_xy[1])
+        n = math.hypot(dx, dy)
+        if n > 0.0:
+            dx, dy = dx / n, dy / n
+            short = min(float(buffer_m), max(upstream_fraction * float(buffer_m),
+                                              UPSTREAM_FLOOR_MI * MILE))
+            for side, c in (("W", dx), ("E", -dx), ("S", dy), ("N", -dy)):
+                if c >= UPSTREAM_COS:
+                    buf[side] = short
+                    up.append(side)
+    b = [min(xs) - buf["W"], min(ys) - buf["S"], max(xs) + buf["E"], max(ys) + buf["N"]]
+    sn = snap if snap and snap > 0 else 1.0
+    bounds = tuple(math.floor(v / sn) * sn if i < 2 else math.ceil(v / sn) * sn
+                   for i, v in enumerate(b))
+    xs0, ys0 = [p[0] for p in pts], [p[1] for p in pts]
+    plain = tuple(math.floor(v / sn) * sn if i < 2 else math.ceil(v / sn) * sn
+                  for i, v in enumerate([min(xs0) - buffer_m, min(ys0) - buffer_m,
+                                         max(xs0) + buffer_m, max(ys0) + buffer_m]))
+    return bounds, {"tail_mi": round(tail_fraction * length_m / MILE, 2) if tail else 0.0,
+                    "heading": None if heading is None else [round(heading[0], 3), round(heading[1], 3)],
+                    "tail_end": None if not tail else [round(tail[-1][0], 1), round(tail[-1][1], 1)],
+                    "tail_points": tail, "upstream_sides": up,
+                    "buffer_mi": {k: round(v / MILE, 2) for k, v in buf.items()},
+                    "bounds_plain": plain}
 
 
 def _axis_window(lo, hi, cap, keep_lo, keep_hi, pts, margin, snap):

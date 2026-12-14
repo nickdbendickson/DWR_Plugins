@@ -33,7 +33,8 @@ relative to the file. Keys that start with an underscore are ignored, null means
              meters_tag_wrong: that unit although the raster's unit tag says otherwise),
              crs (ASCII DEMs), work_crs, reader,
              resample (GDAL name, e.g. average; null = NDBREACH_DEM_RESAMPLE, else average)
-  dam        dam_id, name, point [x, y] and inflow_point in the DEM's CRS, and the fields of
+  dam        dam_id, name, point [x, y], inflow_point and breach_point (where the breach
+             starts on the crest; not moved to mid-crest) in the DEM's CRS, and the fields of
              breach.DamData (dam_height_ft, storage_top_acft, top_of_dam_ft, ...); the short
              names id, height_ft, storage_acft, top_ft, area_ac, pmf_ft, bottom_ft also work
   breach     method, user_csv, overrides (BreachOverrides fields: avg_width_ft, ...)
@@ -244,6 +245,9 @@ MODEL_KEYS = {
     "grid_check_cell_m": ("grid_check_cell_m", ("num", 0.0, None)),
     # 3.20.11: the dam point checked on the DEM (core/dam_point_check.py)
     "dam_point_check": ("dam_point_check", ("enum", ("off", "warn", "move"))),
+    # 3.169.0: where the breach goes on a dam line: midcrest (default), toe (opposite the toe
+    # inflow: the maximum section) or highest (the highest crest on the line)
+    "breach_site": ("breach_site", ("enum", ("midcrest", "toe", "highest"))),
     # 3.16.0: ACC (default), FV2, MWDG2 (any case); NDBREACH_LISFLOOD_SOLVER sets the default
     "lisflood_solver": ("lisflood_solver", ("str",)),
     "lisflood_limit_slopes": ("lisflood_limit_slopes", ("bool",)),
@@ -428,7 +432,7 @@ class Config(object):
     def _section(self, name, raw):
         out = {}
         if name == "dam":
-            allowed = set(DAM_KEYS) | set(DAM_ALIASES) | {"point", "inflow_point"}
+            allowed = set(DAM_KEYS) | set(DAM_ALIASES) | {"point", "inflow_point", "breach_point"}
         else:
             allowed = set(SECTIONS[name])
         for k, v in raw.items():
@@ -447,7 +451,7 @@ class Config(object):
                 if key in out and v is not None and out[key] is not None:
                     raise CliError("dam.{} and dam.{} are the same value; give one".format(
                         k, key))
-                if k in ("point", "inflow_point"):
+                if k in ("point", "inflow_point", "breach_point"):
                     spec = ("point",)
                 elif key in ("dam_id", "name"):
                     spec = ("str",)
@@ -530,7 +534,8 @@ TEMPLATE = {
         "_help": "point is the dam crest in the DEM's CRS; the rest are the fields of "
                  "breach.DamData (ft, ac-ft, acres, H in H:1V).",
         "dam_id": "ND00001", "name": "Example Dam", "point": [350000.0, 5230000.0],
-        "inflow_point": None, "dam_height_ft": 25.0, "storage_top_acft": 500.0,
+        "inflow_point": None, "breach_point": None, "dam_height_ft": 25.0,
+        "storage_top_acft": 500.0,
         "top_of_dam_ft": None, "surface_area_top_ac": 60.0, "pmf_max_wse_ft": None,
         "breach_bottom_ft": None, "crest_width_ft": None, "us_slope_h": None,
         "ds_slope_h": None, "valley_width_ft": None, "crest_length_ft": None},
@@ -626,6 +631,8 @@ TEMPLATE = {
         "crest_burn": True, "crest_burn_dem": None, "grid_refine": True,
         "breakline_dem": None, "breakline_dem_z": "auto", "breakline_width_m": None,
         "grid_check_cell_m": workflow.GRID_CHECK_CELL_M, "dam_point_check": workflow.dpc.DEFAULT_MODE,
+        "breach_site": "midcrest",
+        "breach_site": "midcrest",
         "max_wall_s": 0.0, "max_total_wall_s": 0.0, "lisflood_rate": None},
     "output": {
         "_help": "Each dam goes to <folder>/<Dam ID>/, as in the QGIS tools.",
@@ -1610,6 +1617,12 @@ def prepare(cfg, opts, row=None, cache=None, layers=None, need_models=True, scen
         check_in_dem(ip, setup.dem_bounds, "the breach inflow point")
         inflow_xy = setup.frame.xy(ip[0], ip[1])
     st = build_settings(cfg, opts, need_models)
+    if d.get("breach_point"):
+        # 3.169.0: the QGIS tool's BREACH_POSITION for the command line - the breach starts here
+        # (st.breach_xy): the dam point is not moved to mid-crest or by the check
+        bp = d["breach_point"]
+        check_in_dem(bp, setup.dem_bounds, "the breach point")
+        st.breach_xy = setup.frame.xy(bp[0], bp[1])
     # 3.10.90 (as the QGIS tools' _record("DEM", ...)): run_report.json settings.input_files.DEM
     # is the road surface the ND 5.2 tool reads overtopping against (and the run manifest's)
     dem_path = cfg.path_of(cfg.section("dem").get("path"))
@@ -2267,8 +2280,17 @@ def cmd_batch(args):
             _dwr_line_cli(cfg, p, row, dam_id, dwr, layers)
             # 3.20.11: the table's other dams near this one, for the dam point check
             p.st.dam_point_others = _batch_others(all_points, i, (x, y), p.setup.frame)
+            # 3.169.0: dam.inflow_point (and dam.breach_point) reach the run as they do in
+            # "run" (batch passed None and ignored them). They are one point, so a table of
+            # several dams cannot use them: they are dropped, and said.
+            inflow_xy = p.inflow_xy
+            if len(rows) > 1 and (inflow_xy is not None or p.st.breach_xy is not None):
+                say("Check ({}): dam.inflow_point / dam.breach_point are one point and the table "
+                    "has {} dams: not used (a batch of one dam uses them).".format(
+                        dam_id, len(rows)))
+                inflow_xy, p.st.breach_xy = None, None
             res = workflow.run_dam(p.dam, p.dam_xy, p.st, p.setup.terrain, p.setup.writer,
-                                   p.folder, None, pr.progress, pr.log, pr.cancel)
+                                   p.folder, inflow_xy, pr.progress, pr.log, pr.cancel)
             _hecras_stage(p, res, pr.log, unattended=True)       # audit R6
             s = res.summary
             out["Dam_Point_Check"] = s.get("dam_point_check", "")       # 3.20.11

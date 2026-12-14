@@ -13,6 +13,9 @@ coordinates (EPSG:5070 or the run's working CRS).
   midcrest(line_xy, z_fn, original_xy=None, half_width_m=25.0, step_m=0.1) -> dict or None
   bilinear(arr, gt, row0=0, col0=0) -> z_fn (cell-centre bilinear, NaN outside / no data)
   summary_line(rec) -> one plain-text line for the reports
+  foot_station(line_xy, xy) -> the station on the line nearest xy
+  toe_site(line_xy, z_fn, toe_xy, ...) -> the crest opposite the toe inflow (the maximum section)
+  highest_site(line_xy, z_fn, ...) -> the highest crest on the line (not the length midpoint)
 
 Edge check (PierreD 2026-10-29, "change them"; the method is unchanged): when the highest point
 is at the end of the profile (|offset| within half a step of +-25 m) the crest may be beyond
@@ -238,6 +241,99 @@ def midcrest(line_xy, z_fn, original_xy=None, half_width_m=HALF_WIDTH_M, step_m=
     return out
 
 
+def foot_station(line_xy, xy):
+    """Distance along the line of the point on it nearest xy (None for a degenerate line)."""
+    p = _pts(line_xy)
+    if len(p) < 2:
+        return None
+    best, cum = None, 0.0
+    for a, b in zip(p[:-1], p[1:]):
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        if L <= 0:
+            continue
+        t = max(0.0, min(1.0, ((xy[0] - a[0]) * (b[0] - a[0]) + (xy[1] - a[1]) * (b[1] - a[1]))
+                         / (L * L)))
+        d = math.hypot(a[0] + t * (b[0] - a[0]) - xy[0], a[1] + t * (b[1] - a[1]) - xy[1])
+        if best is None or d < best[0]:
+            best = (d, cum + t * L)
+        cum += L
+    return None if best is None else best[1]
+
+
+TOE_SITE_NOTE = ("breach at the maximum section: the crest opposite the breach inflow at the "
+                 "downstream toe ({:.0f} m along the {:.0f} m dam line, {:.0f} m from the "
+                 "line's midpoint)")
+HIGHEST_SITE_NOTE = ("breach at the highest crest on the dam line ({:.0f} m along the {:.0f} m "
+                     "line, {:.0f} m from the line's midpoint)")
+
+
+def _site(line_xy, z_fn, s, site, note, original_xy=None, half_width_m=HALF_WIDTH_M,
+          step_m=STEP_M):
+    """A midcrest()-shaped record for the crest at station s: the highest point across the line
+    there. {"site", "station_m", "note"} are added; None without DEM data on the profile."""
+    p = _pts(line_xy)
+    L = line_length(p)
+    if len(p) < 2 or L <= 0 or s is None:
+        return None
+    s = max(0.0, min(L, float(s)))
+    c, n = point_at(p, s)
+    best = _across(z_fn, c, n, half_width_m, step_m)
+    if best is None:
+        return None
+    o, z = best
+    xy = (c[0] + o * n[0], c[1] + o * n[1])
+    orig = c if original_xy is None else (float(original_xy[0]), float(original_xy[1]))
+    zm = _ok(z_fn(c[0], c[1]))
+    edge = abs(o) >= half_width_m - 0.5 * step_m
+    out = {"xy": [round(xy[0], 3), round(xy[1], 3)], "z_m": round(z, 4), "z_ft": round(z / FT, 2),
+           "midpoint_xy": [round(c[0], 3), round(c[1], 3)],
+           "midpoint_z_m": None if zm is None else round(zm, 4),
+           "offset_m": round(o, 2), "line_length_m": round(L, 2),
+           "original_xy": [round(orig[0], 3), round(orig[1], 3)],
+           "moved_m": round(math.hypot(xy[0] - orig[0], xy[1] - orig[1]), 2),
+           "method": METHOD.format(half_width_m, step_m), "site": site, "station_m": round(s, 1),
+           "note": note.format(s, L, abs(s - 0.5 * L)), "_z_m": z, "_xy": xy, "at_edge": edge}
+    if edge:
+        out["review"] = EDGE_REVIEW.format(half_width_m, o)
+    return out
+
+
+def toe_site(line_xy, z_fn, toe_xy, original_xy=None, half_width_m=HALF_WIDTH_M, step_m=STEP_M):
+    """Runner 3.169.0 (breach_site "toe"): the dam point on the crest opposite the toe inflow - the
+    station of the line nearest toe_xy, then the highest point across it (+-half_width_m). The
+    toe band picks the lowest ground below the whole line, i.e. the tallest (maximum) section,
+    the usual breach location; the length midpoint can sit on a low wing dike (ND00199: the
+    midpoint is 45 m up the 4-8 ft north/east dike, the 27 ft section is at the outlet).
+    A midcrest()-shaped record ("site": "toe", "station_m", "note"), or None."""
+    return _site(line_xy, z_fn, foot_station(line_xy, toe_xy), "toe", TOE_SITE_NOTE,
+                 original_xy, half_width_m, step_m)
+
+
+def highest_station(line_xy, z_fn, half_width_m=HALF_WIDTH_M, station_m=1.0,
+                    step_m=DIP_STEP_M, smooth=2):
+    """The station of the highest crest on the line, or None. The crest is the highest point
+    across the line every station_m (crest_profile); the pick is the station whose crest is the
+    highest as a running median over 2 x smooth + 1 stations (5 m at the defaults), so one spike
+    in the DEM (a tree, a vehicle, a bad cell) is not taken for the top. The first on a tie."""
+    prof = crest_profile(line_xy, z_fn, half_width_m, station_m, step_m)
+    best = None
+    for i, (s, z) in enumerate(prof):
+        if z is None:
+            continue
+        win = sorted(q[1] for q in prof[max(0, i - smooth):i + smooth + 1] if q[1] is not None)
+        zs = win[len(win) // 2] if len(win) >= 3 else z
+        if best is None or zs > best[1] + 1e-9:
+            best = (s, zs)
+    return None if best is None else best[0]
+
+
+def highest_site(line_xy, z_fn, original_xy=None, half_width_m=HALF_WIDTH_M, step_m=STEP_M):
+    """Runner 3.169.0 (breach_site "highest"): the dam point at the highest crest on the line -
+    not the length midpoint. A midcrest()-shaped record ("site": "highest"), or None."""
+    return _site(line_xy, z_fn, highest_station(line_xy, z_fn, half_width_m), "highest",
+                 HIGHEST_SITE_NOTE, original_xy, half_width_m, step_m)
+
+
 def public(rec):
     return None if rec is None else {k: v for k, v in rec.items() if not k.startswith("_")}
 
@@ -249,6 +345,12 @@ def summary_line(rec):
     if rec.get("warning"):
         return "Dam point NOT moved to mid-crest: " + str(rec["warning"])
     rv = " REVIEW: " + str(rec["review"]) + "." if rec.get("review") else ""
+    if rec.get("site") and rec.get("moved") is not False:
+        return ("Dam point: {}: ({:.3f}, {:.3f}), DEM crest {:.2f} ft NAVD88; moved {:.2f} m from "
+                "({:.3f}, {:.3f}) ({}).".format(
+                    rec["note"], rec["xy"][0], rec["xy"][1], rec["z_ft"], rec["moved_m"],
+                    rec["original_xy"][0], rec["original_xy"][1],
+                    rec.get("method") or METHOD)) + rv
     if rec.get("moved") is False:
         return ("Dam point kept at the breach position ({:.3f}, {:.3f}); DEM crest at mid-crest "
                 "({:.3f}, {:.3f}) {:.2f} ft NAVD88 ({}).".format(
