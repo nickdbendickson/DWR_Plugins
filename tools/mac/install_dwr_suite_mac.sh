@@ -457,6 +457,9 @@ RUN="$PREFIX/absaraka-run"
 # sample folder (installs before 2026-12-14 set $RUN/Dams). An earlier choice of the user's is kept;
 # only an empty value or the old Absaraka default is replaced. DS_DAMS_FOLDER overrides it.
 DAMS_FOLDER="${DS_DAMS_FOLDER:-$HOME/DamSafety/Dams}"
+# QGIS needs an absolute path: expand a leading ~ (a quoted "~/x" is not expanded by the shell)
+# and make a relative override absolute from the folder the installer was started in
+case "$DAMS_FOLDER" in "~") DAMS_FOLDER="$HOME" ;; "~/"*) DAMS_FOLDER="$HOME/${DAMS_FOLDER#"~/"}" ;; /*) ;; *) DAMS_FOLDER="$PWD/$DAMS_FOLDER" ;; esac
 # (the env's python is called directly: `conda run` does not reliably pass stdin)
 # The script is read from stdin (python -) via the heredoc; the DamSafety plugin
 # names ride along as argv after the five fixed arguments.
