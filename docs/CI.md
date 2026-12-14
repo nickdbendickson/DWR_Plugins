@@ -6,12 +6,34 @@ manually started workflow; `os-tests.yml` runs the suites on Windows and macOS b
 and every Monday, see "Windows and macOS" below; `release.yml` runs on a `v*` tag, see "Release"
 below.)
 
-| Job | What it runs | Time |
+| Check (job) | What it runs | Time |
 |---|---|---|
-| `fast-checks` | `tools/ci_checks.py` (damsuite drift and pin, shared/ui drift, versions and changelogs vs `main`, the 12 KB cap on each `metadata.txt` `changelog=`, no template value in a metadata.txt, files kept identical across plugins, zone and window colours, Qt6 enum spellings, compile, golden baseline), `tools/test_ci_checks.py`, `tools/soukup_kit/tests/test_strip_section.py` (strip deck section vs design, no model), the fingerprint nested-VRT test, and the Runner fast suite (`python3 -m nd_breach_runner.tests.run_tests`, stub Qt) on **numpy 2** + scipy. No QGIS, no GDAL: the GDAL-backed Runner tests skip there (see below). | 14-26 min |
-| `plugin-suites` | Screening `run_all.py`, Runner fast suite, Hazard `run_all.py`, Hazard Lite, `tools/gui_lint.py` on a 1080p xvfb display (offscreen fallback), the Runner wizard and batch-chain real-Qt scripts, pytest for suite dams, Setup, Data and PMP, on the newest QGIS from conda-forge: **QGIS 4.x / Qt6 / numpy 2** (4.2.3, GDAL 3.13 in November 2026; nothing pinned). | 10-20 min |
-| `plugin-suites-ltr` | The same suites in the official `qgis/qgis:release-3_34` container (the job's `container:`): **QGIS 3.34 LTR / Qt5 / GDAL 3.4 / numpy 1.x** on Ubuntu 22.04's system `python3`, pytest and scipy from pip, nothing from conda. This is the line `metadata.txt`'s `qgisMinimumVersion=3.28` promises and what the owner runs on macOS. | 10-20 min |
-| `model-tests` | `python -m nd_breach_runner.tests.run_tests --models` on LISFLOOD-FP 8.3 built from the Zenodo source with `DamSafety_Runner/scripts/build_lisflood_linux.sh` (cached), and ANUGA 4.0.1 in its own conda env (QGIS from conda, `numpy<2`). | 10-17 min |
+| `fast-checks` | Aggregator, **required on `main`**: passes when `fast-checks-core` and the four `runner-stub-suite` slices pass. `fast-checks-core` is `tools/ci_checks.py` (damsuite drift and pin, shared/ui drift, versions and changelogs vs `main`, the 12 KB cap on each `metadata.txt` `changelog=`, no template value in a metadata.txt, files kept identical across plugins, zone and window colours, Qt6 enum spellings, compile, golden baseline), `tools/test_ci_checks.py`, `tools/soukup_kit/tests/test_strip_section.py` (strip deck section vs design, no model), the fingerprint nested-VRT test, and `tools/ci_runner_shard.py --verify 4` (the slices add up to the whole Runner suite). `runner-stub-suite` is the Runner fast suite (`tools/ci_runner_shard.py --shard I/4`, stub Qt) on **numpy 2** + scipy, no QGIS, no GDAL: the GDAL-backed Runner tests skip there (see below). | about 11 min |
+| `plugin-suites` | Aggregator, **required on `main`**, for the six `plugin-suites-qt6` jobs: four Runner fast-suite slices, "Screening, Hazard, Data, PMP" (Screening `run_all.py`, Hazard `run_all.py`, Hazard Lite, pytest for suite dams, Setup, Data and PMP) and "Finder, GUI lint, wizard, chain" (Finder, `tools/gui_lint.py` on a 1080p xvfb display with an offscreen fallback, the Runner wizard and batch-chain real-Qt scripts), on the newest QGIS from conda-forge: **QGIS 4.x / Qt6 / numpy 2** (4.2.3, GDAL 3.13 in November 2026). | about 13 min |
+| `plugin-suites-ltr` | Aggregator, **required on `main`**, for the six `plugin-suites-ltr-run` jobs: the same slices in the official `qgis/qgis:release-3_34` container (the job's `container:`): **QGIS 3.34 LTR / Qt5 / GDAL 3.4 / numpy 1.x** on Ubuntu 22.04's system `python3`, pytest and scipy from pip, nothing from conda. This is the line `metadata.txt`'s `qgisMinimumVersion=3.28` promises and what the owner runs on macOS. | about 13 min |
+| `model-tests` | Follows `model-tests-smoke`, the cheap LISFLOOD-FP subset of the model tests (`MODEL_SMOKE` in `tools/ci_runner_shard.py`) run by `.github/workflows/model-tests.yml` with `scope: smoke`: LISFLOOD-FP 8.3 built from the Zenodo source with `DamSafety_Runner/scripts/build_lisflood_linux.sh` (cached), no ANUGA. The whole `--models` suite (ANUGA 4.0.1 in its own conda env, QGIS from conda, `numpy<2`) runs from the same file **every night at 07:17 UTC** and on demand (Actions > Model tests > Run workflow, scope `full`). | smoke: a few min; nightly: 60-90 min |
+| `release-lag` (`release-lag.yml`) | Daily, not a PR check: warns (annotation + run summary, never fails) when `main` is more than 30 commits ahead of the latest published release. It publishes nothing. | under 1 min |
+
+## Sharding, caches and the required check names (2026-12-14)
+
+The Runner's own suite is about 2,300 tests run one after another, and it was 35-45 of the 60-70
+minutes of each of three jobs. `tools/ci_runner_shard.py` runs one slice of it (round robin over
+the registry, so the few slow tests spread out), then hands over to `run_tests.main()` unchanged.
+The three jobs that ran it each became a matrix of parallel jobs: four Runner slices plus the
+other suites in two groups. The ruleset on `main` matches checks **by name**
+(`fast-checks`, `plugin-suites`, `plugin-suites-ltr`, from GitHub Actions), and a matrix job's
+name carries its matrix values, so those three names now belong to small aggregator jobs that
+`need:` every job of their leg and fail unless all of them succeeded (a skipped or cancelled one
+fails it too). Rules for editing `ci.yml`: never give a matrix job one of those three names,
+never make an aggregator conditional on anything but `always()`, and add a new job to the
+`needs:` of the aggregator for its leg. `python3 tools/ci_runner_shard.py --verify 4` (in
+`fast-checks-core`) fails when the slices stop adding up to the registry. To change the number of
+slices, change `4` in the matrix entries, the `--shard` arguments and the `--verify` call together.
+
+Caches: the conda environments (`plugin-suites-qt6`, `model-tests`) use `setup-micromamba`'s
+environment cache, keyed by the ISO week because numpy, scipy and gdal are not pinned (a changed
+`create-args` is a new cache by itself); the patched LISFLOOD-FP build and the ANUGA environment
+(nightly) are `actions/cache` entries. A cache miss only costs the time the job always took.
 
 Every job fails the run when it fails. A newer push to a PR cancels that PR's older run.
 
@@ -89,9 +111,10 @@ numpy 2 (`plugin-suites`, QGIS 4.x) and plain Python + numpy 2 without QGIS or G
 ## Making the checks required (repository owner)
 
 Settings > Rules > Rulesets > New branch ruleset: target the default branch, turn on
-"Require status checks to pass", and add `fast-checks`, `plugin-suites`, `plugin-suites-ltr` and
-`model-tests` (the Qt6 and the LTR legs are both required: a plugin that loads on one and not the
-other is a release blocker).
+"Require status checks to pass", and add `fast-checks`, `plugin-suites` and `plugin-suites-ltr`
+(the Qt6 and the LTR legs are both required: a plugin that loads on one and not the other is a
+release blocker). `model-tests` can be added too: it is only the smoke subset on a pull request,
+and the whole model suite runs nightly (a red nightly run is not a PR check).
 Without a ruleset (or a classic branch protection rule) that requires them, GitHub lets a PR
 merge while its checks are red or have not run.
 
