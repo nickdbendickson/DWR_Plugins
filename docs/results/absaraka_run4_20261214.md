@@ -115,6 +115,94 @@ Everything in this section is **reported by Grok Bot (its report and `README_HEC
 - **Timeline (CST):** preprocessing started **12:28 AM Dec 14**, then sat stuck until about **7:00 AM** on HEC-RAS's first-run Terms and Conditions dialog, which Grok Bot accepted at Nick's request; **RasUnsteady started the solve at 7:03 AM**. ETA about 2 to 3 PM CST (Grok Bot's README estimates 7 to 16 h from the 79 h run's 3 h 34 min). **Results pending** in `ND00199.p01.hdf`. [P]
 - **To do when it finishes (Docs & QA):** copy the HDF to the box, rasterise on the Run 4 10 m grid, compare against Run 4 with the template in `/workspace/docs_qa/absaraka_main_baseline_qa/hec168/` (extent, depth, velocity, arrival, IoU, Casselton, outflow through the north line, and the comparison restricted to south of N 5,217,700), then log the result here.
 
+*Update 2026-12-14 (afternoon, CST): the run finished at 2:10 PM CST [G] and has been read and compared by Docs & QA; see the next section, "HEC-RAS 7.0.2 168 h run: verification".*
+
+## HEC-RAS 7.0.2 168 h run: verification [V] (added 2026-12-14, after the run finished)
+
+The run in the previous section is finished. Docs & QA read the result HDF read-only (`/workspace/hec168_results/ND00199.p01.hdf` on the box, 2,730,043,224 bytes; SHA-256 matches the laptop copy per Grok Bot [G]). **Finished 2:10 PM CST Dec 14 [G]**; the HDF run-window stamps (05:03:07 to 12:10:37 on the PC's Pacific clock) are 7:03 AM to 2:10 PM CST, consistent. HEC-RAS 7.0.2, 2D area "Downstream", SWE-ELM, theta 1.0, 01JAN2000 00:00 to 08JAN2000 00:00 (168 h), **2,017 output steps** at 5 min, "Unsteady Finished Successfully". Box files: `/workspace/docs_qa/absaraka_main_baseline_qa/run_hec168_verification.md` and `hec168/out/compare168/` (report, tables, figures), `hec168/out/checks168.json`, `hec168/out/lag_reconcile/`. Figures are not stored in the repo for results pages, so they are referenced by box path only (see the end of this section).
+
+**Cell count.** The plan's 289,276 cells is right. The HDF arrays have **293,532 rows = 289,276 real cells + 4,256 zero-area ghost cells** (one per perimeter face: 170 on the North Normal Depth line, 4,086 closed-wall faces). Ghost rows have NaN minimum elevation; results are written for all rows. The comparison uses only the real cells, so the ghost cells have no effect.
+
+**Volume accounting (HDF).** In **1,613.0**, out **296.3**, end **1,344.0 ac-ft**; error **27.3 ac-ft = 1.693 %**, over the usual 1 % rule of thumb (79 h run 0.74 % [G]). Docs & QA rebuilt stored volume from the cell volume tables (it reproduces "Volume Ending" exactly) and compared it with cumulative boundary flux: the error is about 0 at 2 h, 5.8 ac-ft at 24 h, 10.6 at 48, 18.6 at 72, 24.9 at 96, 28.2 at 120 and **flat after about 120 h** (27.3 at 168 h). It is created while the front spreads over the flat floodplain, not at the inflow or the outflow line, and it is about 0.1 ft over 270 ac, so it cannot explain the thin-fringe difference below.
+
+**Inflow.** The Breach Inflow series equals Boann's `breach_hydrograph.csv` at every 5-minute sample (max difference 0.0 cfs). The HDF stores only 5-minute samples, so its sampled peak is 27,543 cfs at 0.917 h against the CSV peak 28,671 cfs at 0.944 h; the integrated boundary flux, 1,613.02 ac-ft, matches the CSV's 1,612.59 ac-ft to 0.03 %, so the full hydrograph was applied. The peak itself cannot be confirmed from the 5-minute output.
+
+**North line.** 296.3 ac-ft (**18 %** of the volume) leaves through the 170-face North Normal Depth line (E 662,203–668,661): first flow above 1 cfs at 132.25 h (the front reached N 5,217,700 at 126.2 h), 33.8 ac-ft out by 138 h, 87.6 by 144, 198.3 by 156, 296.3 by 168; peak 113.9 cfs at 146.2 h, still 90.7 cfs at 168 h. At the end only two faces carry flow (E about 665,147 and 665,185, 14.6 and 76.1 cfs, depth about 1.4 ft): one low channel draining while everything else is dry. The wave is still leaving the model at 168 h. Boann is cut off at N 5,217,700 (its front arrives there at 167.6 h), so it cannot be compared with this volume.
+
+**Other physical checks.** Closed walls: no ponding or truncation on the south, east or west walls. 37 wall-adjacent cells at the breach toe are wet to 12.3 ft (the injection mound against the upstream wall), and 94 are small ponds (mostly under 1.7 ft, three cells 4.6 ft) around holes or obstacles. Velocity: P50 / P95 / P99 over wet cells 0.6 / 3.1 / 4.8 ft/s; the 169 cells above 8 ft/s are all in the jet just below the breach (cell maximum 10.0 ft/s at 622,475 / 5,204,495, face maximum 11.3 ft/s at 627,475 / 5,202,175; the 79 h run had 13.6). **30TH ST SE (NBI 9117181) culvert: HEC peak 497 cfs at 1.42 h against Boann Run 4's 12.998 m³/s = 459 cfs (HEC 8 % higher)**; the other connection, "guess_ 30TH ST S", peaks at 47.6 cfs.
+
+**IoU against HEC 168 h** (wet = maximum depth ≥ threshold, nodata dry; ≥0.1 / ≥1 / ≥2 ft):
+
+| Region | Boann Run 4 | Boann Run 3 |
+|---|---|---|
+| Window (E < 645,840) | 0.625 / 0.721 / 0.815 | 0.614 / 0.693 / 0.794 |
+| Window, inside the HEC footprint | 0.627 / 0.724 / 0.816 | 0.616 / 0.693 / 0.794 |
+| South of N 5,217,700, inside the HEC footprint | 0.657 / 0.757 / 0.804 | 0.602 / 0.659 / 0.759 |
+| Within 1 km of Run 4's dam point | 0.705 / 0.803 / 0.790 | 0.671 / 0.610 / 0.689 |
+
+Wet area, south of N 5,217,700 and inside the footprint, ≥0.1 / ≥1 / ≥2 ft: **HEC 5,295 / 2,450 / 1,320 ac; Run 4 4,514 / 2,438 / 1,374 ac; Run 3 4,366 / 2,265 / 1,289 ac**. Window: HEC 4,679 / 1,961 / 1,043; Run 4 3,925 / 1,948 / 1,085. At ≥1 ft the models nearly agree; the disagreement is the 0.1–0.5 ft fringe (HEC-only 1,407 ac against Boann-only 626 ac at ≥0.1 ft). **Run 4 is closer to HEC 168 h than Run 3 in every region and at every threshold measured.**
+
+**Near-dam block** (E 622,520–623,520, N 5,204,700–5,205,700, 10 m cells):
+
+| Model | Wet ≥0.1 / ≥1 / ≥2 ft (ac) | Max depth (ft) | Mean depth, wet (ft) | Arrival, median (min / p90) (h) |
+|---|---|---|---|---|
+| HEC 168 h | 39.6 / 3.2 / 0.0 | 1.79 | 0.48 | 1.00 (0.30 / 1.28) |
+| Boann Run 4 | 19.5 / 5.0 / 0.0 | 1.64 | 0.66 | 0.95 (0.63 / 1.23) |
+| HEC 79 h (old inflow point) | 123.9 / 60.5 / 5.4 | 4.32 | 1.03 | 0.81 (0.13 / 1.16) |
+| Boann Run 3 (old inflow point) | 140.0 / 70.2 / 9.3 | 5.29 | 1.07 | 0.93 (0.14 / 1.25) |
+
+With the inflow at Run 4's point, HEC also has almost no water in the block, which confirms Grok Bot's explanation that the near-dam difference came from the moved injection point [G, now checked [V]]. Block IoU against HEC 168 h: Run 4 0.41 / 0.59 (≥0.1 / ≥1 ft), Run 3 0.28 / 0.05.
+
+**Casselton 911.** HEC wets **6** of the 1,300 points (IDs 215, 515, 630, 1165, 1471, 1679; depths 1.35 / 0.99 / 0.47 / 0.40 / 0.92 / 0.22 ft, arrival 30.5–34.5 h; **max 1.35 ft**, one point ≥1 ft: the 79 h run had two, with ID 515 at 1.012 ft against 0.993 ft now). **Boann Run 4: 0**; its nearest wet cell to those six points is 924–1,132 m away (**about 1 km**). Casselton box wet area: HEC 125.5 ac, Boann 76.8 ac.
+
+**HEC 168 h against HEC 79 h.** Window IoU 0.948 / 0.922 / 0.927 (≥0.1 / ≥1 / ≥2 ft); arrival at 5–25 km within 0.04 h. The two runs differ near the dam only because the inflow point moved (the block drops from 123.9 to 39.6 ac at ≥0.1 ft, 84 ac of the 88 ac the window loses; maximum velocity 13.6 to 10.0 ft/s) and downstream of 79 h, where the 79 h run had not yet arrived (earliest wet cell beyond 30 / 35 / 40 / 45 km at 39 / 48 / 81 / 120 h; north line reached at 126 h; 296 ac-ft out; mass error 0.74 % to 1.69 %). Casselton: the same six points within 0.02 ft. Not like-for-like in extent: the 168 h mesh is the extended one (289,276 cells against 150,536).
+
+### Arrival lag: the agreed measure (Docs & QA and Flood Sim, 2026-12-14)
+
+**Headline measure, agreed with Flood Sim on Dec 14:** the **median of per-cell (Boann minus HEC) first-wet times** (first time depth ≥ 0.1 ft; HEC arrival from the 168 h HDF), over **cells wet in both runs**, in **1 km rings of straight-line distance from the Run 4 breach point (E 622,415, N 5,204,585)**, inside the HEC footprint and south of N 5,217,700. Each ring is printed with **n** (cells wet in both) and the **% of HEC-wet cells in the ring that Boann never wets** (nodata counted dry), because the both-wet mask drops exactly those cells. Positive = Boann later. Flood Sim's computation reproduces these numbers (rings 9–10, 10–11, 14–15, 15–16, 19–20, 20–21 km agree on n and median; HEC-wet counts differ by at most 2 cells); the reconciliation is in `/workspace/absaraka_hec168_compare/LAG_MEASURE_RECONCILE.md` (box).
+
+| Ring (km) | HEC-wet cells | n (wet in both) | **Run 4 median lag (h)** | HEC-wet never wet in Run 4 | Run 3 median lag (h) / never wet |
+|---|---|---|---|---|---|
+| 5–6 | 11,655 | 11,136 | **+0.16** | 4.5 % | +0.17 / 5.4 % |
+| 9–10 | 14,369 | 8,088 | **+1.03** | 43.7 % | not tabulated |
+| 10–11 | 15,851 | 8,837 | **+3.03** | 44.2 % | +2.83 / 43.7 % |
+| 11–12 | 17,768 | 10,128 | **+5.58** | 43.0 % | not tabulated |
+| 14–15 | 8,851 | 2,619 | **+2.69** | 70.4 % | not tabulated |
+| 15–16 | 1,344 | 455 | **+2.93** | 66.1 % | +2.91 / 65.9 % |
+| 20–21 | 284 | 261 | **+4.59** | 8.1 % | +4.56 / 8.1 % |
+| 25–26 | 4,286 | 3,586 | **+6.85** | 16.3 % | +6.85 / 16.9 % |
+| 30–31 | 363 | 363 | **+11.0** | 0.0 % | +11.15 / 0.0 % |
+| 35–36 | 801 | 761 | **+15.99** | 5.0 % | +16.23 / 5.0 % |
+| 40–41 | 412 | 412 | **+27.37** | 0.0 % | never reached (100 % never wet) |
+| 45–46 | 302 | 260 | **+40.28** | 13.9 % | never reached |
+
+All rings (0 to 50 km, Run 4, Run 3 and HEC 79 h) with the 25th and 75th percentile lag and the share of Boann-wet cells that are dry in HEC are in `hec168_lag_rings.csv` (box path at the end of this section).
+
+How to read it: in the 9–12 km rings **about 44 % of the cells HEC wets are never wetted by Boann**, and at 14–16 km **66–70 %**. The median covers only the cells Boann does wet, and those are the ones its front reached early, so the 14–16 km medians (+2.7 to +2.9 h) are **not** good agreement; read the never-wet share together with the median. Rings of a few hundred cells (19–21, 30–31, 40–41 km) follow a single channel crossing and are cleaner. Run 3 lags the same as Run 4, so the lag is not the near-dam fix. The cause is untested (candidates: SWE-ELM against local inertial, roughness mapping, 125 ft mesh with sub-grid terrain against a 10 m DEM, wet-dry thresholds).
+
+**Footnote: front lag (earliest single wet cell; a minimum, not a median).** The lag first quoted by Docs & QA for this run (+1.21 / +2.69 / +4.77 h at 10 / 15 / 20 km) is the arrival of the **earliest single wet cell at or beyond D km** (straight-line from the old dam point 622,352.12 / 5,204,572.24, nothing paired, nothing binned), Boann minus HEC. It is the leading edge only, one 10 m cell per model, and was wrongly described as a lag "at 10 km"; it is not a ring median. Values, with the arrival of each model:
+
+| D (km) | 5 | 10 | 15 | 20 | 25 | 30 | 35 | 40 | 45 |
+|---|---|---|---|---|---|---|---|---|---|
+| HEC earliest wet cell (h) | 2.21 | 5.07 | 7.21 | 10.78 | 16.69 | 39.04 | 48.09 | 80.92 | 120.26 |
+| Boann Run 4 earliest wet cell (h) | 2.40 | 6.28 | 9.90 | 15.55 | 21.78 | 49.99 | 63.81 | 106.67 | 159.46 |
+| **Front lag (h)** | 0.19 | 1.21 | 2.69 | 4.77 | 5.09 | 10.95 | 15.72 | 25.75 | 39.20 |
+
+Moving the origin to the breach point changes the 10 km front lag by 0.02 h (1.22 h). Flood Sim's earlier figure of +4.10 h at 10–12 km was a paired median in a 2 km ring from the old dam point; the 1 km ring from the breach point at 10–11 km is +3.03 h, and the two ring widths and origins are not interchangeable (9–10 km +1.03 h, 10–12 km +4.1 to +4.2 h, 12–14 km +17.8 to +18.4 h from either origin). Half of the paired cells in the 10–14 km range lag by more than 6 h: shallow interior ground (median depth 0.67 ft) around E 634 km, N 5,200 km that HEC wets at a median 12.9 h and Boann at 33.0 h (area filling, not the flood front).
+
+### Caveats
+
+- **Compare only south of N 5,217,700.** The HEC model runs 2.0 km further north and 296.3 ac-ft (18 %) leaves it through the north line; Run 4 is cut off at its north edge.
+- **Mass error** 1.693 % (27.3 ac-ft) is over the 1 % rule of thumb; it is created in the first five days and stays flat after about 120 h.
+- **Boann arrival lag grows with distance, cause untested** (above): ring-median lag +0.16 h at 5–6 km, +3.03 h at 10–11 km (44 % of HEC-wet cells never wet in Boann), +4.59 h at 20–21 km, +11.0 h at 30–31 km, +40.3 h at 45–46 km. The earlier "3 to 7 h" and "mean lag 3.37 h" figures were measured against the 79 h HEC run with other statistics and are not the same quantity.
+- The 28,671 cfs peak cannot be read from the HDF's 5-minute output; the volume matches.
+- Thin fringe: HEC wets more at 0.1–0.5 ft (HEC-only 1,407 ac against 626 ac at ≥0.1 ft).
+
+**Recommendation.** Run 4 is the closest Boann run to the HEC 168 h reference (every region, every threshold), and it is closer than Run 3. **Still hold the baseline unless Nick decides otherwise:** the arrival lag is unchanged from Run 3 and grows with distance, Casselton is 0 against HEC's 6, and Run 4 is cut off at the north edge.
+
+Lag tables and rings: `hec168_lag_rings.csv`, `hec168_report.md` (headline and front-lag sections), `lag_reconcile.py` output in `hec168/out/lag_reconcile/`. Box figures (`/workspace/docs_qa/absaraka_main_baseline_qa/hec168/out/compare168/`): `hec168_depth_max_side_by_side.png` (maximum depth, three zooms), `hec168_arrival_difference.png` (Boann minus HEC first arrival where both wet), `hec168_extent_difference.png` (extent agreement and disagreement). Tables: `hec168_iou_table.csv`, `hec168_pair_iou_table.csv`, `hec168_block_metric.csv`, `hec168_report.md`.
+
+
 ## Status recommendation
 
 **Hold: do not promote Run 4. Run 3 remains the best verified candidate for the Boann-window comparison, and neither run is a baseline.**
@@ -126,6 +214,8 @@ Everything in this section is **reported by Grok Bot (its report and `README_HEC
 - A longer clock does not change the Boann-window numbers (79 h lower-bound IoU 0.589 against 0.617).
 
 Needed from Nick: the correct breach location (old point 622,352 / 5,204,572, or main embankment 622,399.5 / 5,204,618.4). Next Boann run for his decision: the chosen breach point, the dam line over the whole 394 m crest, a larger north margin (the Runner margin `half_width_mi` 8.0 gives 12.88 km around the flow trace; about 14.5 mi would put the north edge about 10 km past the 168 h tip at roughly 50 M cells and about twice the run time, an estimate), 168 to 240 h. Promote only a run with 0 % outflow, all edges 0.00 ft and the front inside the domain. Carried flags: Casselton 0 vs HEC 6 (unconservative); Boann channel timing 3 to 7 h behind HEC; Boann window about 3,925 ac against HEC's 4,768 ac at ≥0.1 ft; NGVD29 assumed.
+
+*Update after the HEC 168 h verification (2026-12-14): Run 4 is the closest Boann run to HEC 168 h and closer than Run 3, but the arrival lag (ring-median measure agreed with Flood Sim on 2026-12-14) is unchanged from Run 3 and grows with distance, so the hold stands unless Nick decides otherwise.*
 
 ## Not verified
 
