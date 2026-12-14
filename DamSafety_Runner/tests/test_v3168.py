@@ -139,7 +139,6 @@ def v3168_every_runner_result_has_a_style():
 
 
 @test
-@test
 def v3168_nid_dam_id_finds_its_structure_id():
     """Bugbot on #748: a NID Dam ID (ND00199) is looked up in the DWR dams, as the batch does."""
     from nd_breach_runner.core import dwr_lines
