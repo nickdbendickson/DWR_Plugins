@@ -7,7 +7,7 @@ of each other, so CI cuts that into slices that run as parallel jobs:
 
     python3 tools/ci_runner_shard.py --shard 2/4            # the 2nd of 4 slices (the fast tests)
     python3 tools/ci_runner_shard.py --models --shard 1/1   # as run_tests.py --models
-    python3 tools/ci_runner_shard.py --models-smoke         # a handful of cheap real-model tests
+    python3 tools/ci_runner_shard.py --models-smoke         # the gmsh tests + a few cheap model tests
     python3 tools/ci_runner_shard.py --verify 4             # slices 1..4 are disjoint and complete
 
 It imports run_tests.py, lets it register every test (the same import path as the unsplit run),
@@ -25,9 +25,12 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Real-model tests that are cheap (LISFLOOD-FP only: no ANUGA, no multi-minute run). The pull
-# request lane runs these; the nightly workflow runs every model test. Names must exist: a rename
-# in the suite fails this script instead of silently shrinking the smoke run.
+# The pull request model lane (ci.yml `model-tests`) runs two things: the fast tests that need
+# gmsh (python-gmsh is only installed in that lane's conda environment, so nowhere else do they
+# run; they are the tests whose name or module mentions gmsh), and these real-model tests, which
+# are cheap (LISFLOOD-FP only: no ANUGA, no multi-minute run). The nightly workflow
+# (model-tests.yml) runs every model test. Names must exist: a rename in the suite fails this
+# script instead of silently shrinking the smoke run.
 MODEL_SMOKE = (
     "lisflood_check",
     "stock_lisflood_is_refused",
@@ -35,6 +38,10 @@ MODEL_SMOKE = (
     "short_breach_reaches_lisflood",
     "workflow_lisflood_extends_domain",
 )
+
+
+def is_gmsh_test(fn):
+    return "gmsh" in fn.__name__ or "gmsh" in fn.__module__
 
 
 def parse_slice(text):
@@ -91,7 +98,7 @@ def main(argv):
     ap.add_argument("--shard", type=parse_slice, default=(1, 1), metavar="I/N")
     ap.add_argument("--models", action="store_true", help="also run the real-model tests")
     ap.add_argument("--models-smoke", action="store_true",
-                    help="run only the cheap real-model tests (no fast tests)")
+                    help="run only the gmsh tests of the fast suite and the cheap real-model tests")
     ap.add_argument("--verify", type=int, metavar="N", help="check N slices cover the registry")
     args = ap.parse_args(argv)
     if args.verify:
@@ -110,7 +117,7 @@ def main(argv):
             print("FATAL: MODEL_SMOKE names no model test: " + ", ".join(missing))
             return 1
         models[:] = [fn for fn in models if fn.__name__ in MODEL_SMOKE]
-        tests[:] = []
+        tests[:] = [fn for fn in tests if is_gmsh_test(fn)]
         sys.argv = [sys.argv[0], "--models"]
     else:
         tests[:] = pick(tests, i, n)

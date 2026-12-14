@@ -10,8 +10,9 @@ name: CI
 #                plugin-suites provisions the newest QGIS from conda (4.x on Qt6, numpy 2);
 #                plugin-suites-ltr runs the same suites in the official qgis/qgis:release-3_34
 #                image (the LTR line metadata's qgisMinimumVersion=3.28 promises: Qt5, numpy 1.x).
-# model-tests  — a fast subset of the Runner's --models suite (LISFLOOD-FP 8.3). The whole suite,
-#                ANUGA included, runs nightly in model-tests.yml.
+# model-tests  — a fast subset of the Runner's --models suite: the gmsh tests plus the LISFLOOD-FP
+#                8.3 model tests that need no ANUGA. The whole suite, ANUGA included, runs
+#                nightly in model-tests.yml.
 #
 # Sharding (2026-12-14). The Runner's own suite is ~2,300 tests and took 35-45 minutes in each of
 # the three jobs above, one test after another. It now runs as parallel slices
@@ -466,25 +467,58 @@ jobs:
         run: |
           echo "$NEEDS" | python3 -c "import json, sys; n = json.load(sys.stdin); [print(k, v['result']) for k, v in n.items()]; sys.exit(0 if all(v['result'] == 'success' for v in n.values()) else 1)"
 
-  # The Runner's real-model tests (LISFLOOD-FP, ANUGA) are an hour of CPU. A pull request runs the
-  # cheap LISFLOOD-FP subset (tools/ci_runner_shard.py MODEL_SMOKE); the whole suite runs every
-  # night, and on demand, from model-tests.yml (the same workflow, scope=full).
-  model-tests-smoke:
-    uses: ./.github/workflows/model-tests.yml
-    with:
-      scope: smoke
-
   model-tests:
-    # Keeps the check name `model-tests` that docs/CI.md tells the owner to require: it follows the
-    # smoke subset above. (The ruleset on main does not require it today.)
-    if: ${{ always() }}
-    needs: [model-tests-smoke]
+    # The Runner's real-model tests (LISFLOOD-FP, ANUGA) are an hour of CPU. A pull request runs a
+    # cheap subset (tools/ci_runner_shard.py --models-smoke): the gmsh tests of the fast suite, which
+    # only run where python-gmsh is installed (this job), and the LISFLOOD-FP model tests that need
+    # no ANUGA. The whole `--models` suite runs every night, and on demand, from model-tests.yml.
+    # (DamSafety_Runner/tests/test_gmsh_ci.py reads this job's conda line, so it stays in this file.)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash -el {0}
     steps:
-      - name: The model smoke subset passed
-        env:
-          RESULT: ${{ needs.model-tests-smoke.result }}
+      - uses: actions/checkout@v7
+      - name: Week of the conda environment cache
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - name: Provision QGIS + a scipy-compatible numpy
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: qgis
+          # Cached like plugin-suites-qt6: the key carries the ISO week because numpy<2, scipy and
+          # gdal are not pinned (a changed create-args is a new cache by itself). model-tests.yml
+          # builds the same environment and shares this cache.
+          cache-environment: true
+          cache-environment-key: model-tests-${{ steps.week.outputs.week }}
+          # qgis=4.2.3 draco=1.5.7 is a TEMPORARY pin pair. 2026-11-22: conda-forge published
+          # draco 1.5.9 while its qgis 4.2.3 build still linked libdraco.so.9, so draco was pinned
+          # to 1.5.7. 2026-11-23: conda-forge published qgis 4.4.0, which links libdraco.so.11, and
+          # the solver paired it with the pinned draco 1.5.7 (`import qgis.core`: ImportError:
+          # libdraco.so.11), so qgis is pinned to the last green pair too. Lift both together once
+          # a qgis 4.4 env is checked green (the unpinned validation workflows show it).
+          create-args: >-
+            python=3.12 qgis=4.2.3 numpy<2 scipy gdal python-gmsh draco=1.5.7
+      - name: Cache the patched LISFLOOD-FP
+        id: lisflood-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/lisflood-nd
+          key: lisflood-8.3-${{ runner.os }}-${{ hashFiles('DamSafety_Runner/scripts/patch_lisflood.py', 'DamSafety_Runner/scripts/build_lisflood_linux.sh') }}
+      - name: Build the patched LISFLOOD-FP
+        if: steps.lisflood-cache.outputs.cache-hit != 'true'
         run: |
-          echo "model-tests-smoke: $RESULT"
-          [ "$RESULT" = "success" ]
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o lisflood.zip https://zenodo.org/api/records/13121119/files/LISFLOOD-FP-8.3.zip/content
+          echo "abaa2e41b58f6c7df4443274bf130d4a  lisflood.zip" | md5sum -c -
+          unzip -q lisflood.zip
+          bash "$GITHUB_WORKSPACE/DamSafety_Runner/scripts/build_lisflood_linux.sh" \
+            "$RUNNER_TEMP/LISFLOOD-FP-8.3/source" "$HOME/lisflood-nd"
+      - name: Runner model smoke (gmsh tests + LISFLOOD-FP model tests)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          export NDBREACH_LISFLOOD="$HOME/lisflood-nd/lisflood"
+          python tools/ci_runner_shard.py --models-smoke

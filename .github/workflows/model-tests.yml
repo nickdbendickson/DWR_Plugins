@@ -1,42 +1,29 @@
 name: Model tests
 
-# The Runner's --models suite: the fast tests plus every test that runs a real model.
-#   scope=smoke  the cheap LISFLOOD-FP tests only (tools/ci_runner_shard.py MODEL_SMOKE); no ANUGA
-#                environment. ci.yml calls this on every pull request and push to main.
-#   scope=full   the whole suite on a patched LISFLOOD-FP 8.3 and a conda ANUGA 4.0.1, about an
-#                hour of CPU. Runs every night on main and on demand (Actions > Model tests >
-#                Run workflow); it was a per-PR job (`model-tests`, 60-90 min) until 2026-12-14.
+# The Runner's whole --models suite: the fast tests plus every test that runs a real model, on a
+# patched LISFLOOD-FP 8.3 and a conda ANUGA 4.0.1. About an hour of CPU, so it runs every night on
+# main and on demand (Actions > Model tests > Run workflow), not on every pull request. It was a
+# per-PR job (`model-tests`, 60-90 min) until 2026-12-14; ci.yml's `model-tests` job now runs only
+# the cheap subset (gmsh tests + LISFLOOD-FP-only model tests) on a pull request.
 # A red nightly run is mailed by GitHub to whoever last changed the schedule line below.
+# The conda environment is the one ci.yml's model-tests job builds (same create-args, same cache).
 
 on:
   schedule:
     - cron: "17 7 * * *"   # 07:17 UTC, a quiet hour (01:17 in Chicago)
   workflow_dispatch:
-    inputs:
-      scope:
-        description: "smoke (cheap LISFLOOD-FP tests) or full (all model tests, ~1 h)"
-        type: choice
-        options: [full, smoke]
-        default: full
-  workflow_call:
-    inputs:
-      scope:
-        type: string
-        default: smoke
 
 permissions:
   contents: read
 
 jobs:
   model-tests:
-    name: model-tests (${{ inputs.scope || 'full' }})
+    name: model-tests (full)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     defaults:
       run:
         shell: bash -el {0}
-    env:
-      SCOPE: ${{ inputs.scope || 'full' }}
     steps:
       - uses: actions/checkout@v7
       - name: Week of the conda environment caches
@@ -46,9 +33,8 @@ jobs:
         uses: mamba-org/setup-micromamba@v3
         with:
           environment-name: qgis
-          # The solved environment is cached; the key carries the ISO week because numpy<2, scipy
-          # and gdal are not pinned (setup-micromamba also hashes create-args, so a pin change is a
-          # new cache).
+          # Same key and create-args as ci.yml's model-tests job, so they share one cache; the
+          # key carries the ISO week because numpy<2, scipy and gdal are not pinned.
           cache-environment: true
           cache-environment-key: model-tests-${{ steps.week.outputs.week }}
           # qgis=4.2.3 draco=1.5.7 is a TEMPORARY pin pair. 2026-11-22: conda-forge published
@@ -60,17 +46,15 @@ jobs:
           create-args: >-
             python=3.12 qgis=4.2.3 numpy<2 scipy gdal python-gmsh draco=1.5.7
       - name: Cache the ANUGA environment
-        if: ${{ env.SCOPE == 'full' }}
         id: anuga-cache
         uses: actions/cache@v6
         with:
           path: ~/micromamba/envs/anuga
           key: anuga-4.0.1-py312-${{ runner.os }}-${{ steps.week.outputs.week }}
       - name: ANUGA environment (conda-forge)
-        if: ${{ env.SCOPE == 'full' && steps.anuga-cache.outputs.cache-hit != 'true' }}
+        if: steps.anuga-cache.outputs.cache-hit != 'true'
         run: micromamba create -y -n anuga -c conda-forge python=3.12 anuga=4.0.1 scipy
       - name: Point the Runner at the ANUGA environment
-        if: ${{ env.SCOPE == 'full' }}
         run: echo "NDBREACH_ANUGA_PYTHON=$(micromamba run -n anuga python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
       - name: Cache the patched LISFLOOD-FP
         id: lisflood-cache
@@ -87,16 +71,7 @@ jobs:
           unzip -q lisflood.zip
           bash "$GITHUB_WORKSPACE/DamSafety_Runner/scripts/build_lisflood_linux.sh" \
             "$RUNNER_TEMP/LISFLOOD-FP-8.3/source" "$HOME/lisflood-nd"
-      - name: Runner model suite, smoke subset (LISFLOOD-FP)
-        if: ${{ env.SCOPE == 'smoke' }}
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          export NDBREACH_LISFLOOD="$HOME/lisflood-nd/lisflood"
-          python tools/ci_runner_shard.py --models-smoke
       - name: Runner model suite (LISFLOOD-FP + ANUGA)
-        if: ${{ env.SCOPE == 'full' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
