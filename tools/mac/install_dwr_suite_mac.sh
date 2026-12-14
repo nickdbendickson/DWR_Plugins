@@ -136,7 +136,9 @@ if [ -z "${DS_PREFIX:-}" ] && [ -d "$OLD_PREFIX" ] && [ ! -L "$OLD_PREFIX" ] && 
       PREFIX="$OLD_PREFIX"
     fi
   elif [ "$MODE" = "check" ]; then
-    printf 'WARNING: both %s and %s hold files; reporting on %s.\n' "$OLD_PREFIX" "$PREFIX" "$PREFIX" >&2
+    # report on the folder the tools/mac scripts actually use (the one holding damsafety_env.sh)
+    if [ ! -f "$PREFIX/damsafety_env.sh" ]; then PREFIX="$OLD_PREFIX"; fi
+    printf 'WARNING: both %s and %s hold files; reporting on %s (the one the Mac scripts use).\n' "$OLD_PREFIX" "$HOME/damit-dam-suite" "$PREFIX" >&2
   else
     die "Both $OLD_PREFIX and $PREFIX hold files. Nothing was moved. Merge them into $PREFIX by hand (or move one away), then run this again."
   fi
