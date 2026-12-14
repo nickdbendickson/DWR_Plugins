@@ -211,8 +211,12 @@ class SuiteHomeDialog(QDialog):
         # Core 1.23.0: else the suite's one Dams folder (Suite setup / status, the wizard),
         # so Home no longer opens blank on a computer that chose it elsewhere
         suite = ""
-        try:
-            suite = SC.safe_dams_folder()
+        try:              # the saved one, or the default when it is already on disk
+            suite = SC.get("dams_folder") or ""
+            if not suite and os.path.isdir(SC.default_dams_folder()):
+                suite = SC.default_dams_folder()
+            if SC.in_suite_pack(suite):
+                suite = ""
         except Exception:                                        # noqa
             pass
         text = resolve_dams_folder(project, computer, suite)

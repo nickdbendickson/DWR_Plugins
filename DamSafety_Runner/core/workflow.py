@@ -1870,7 +1870,7 @@ def latest_arrival_lower_bound(iterations, t_ref_hr=0.0):
         return False, clock, ""
     return True, clock, (
         "a lower bound: {:.2f} ac ({} of the wet area) was first wet in the last {:.0f}% of the "
-        "{:.1f} h LISFLOOD-FP clock".format(
+        "{:.1f} h model clock".format(
             late, _spread_pct(float(sp.get("late_frac") or 0.0)),
             100.0 * (1.0 - SPREAD_LATE_WINDOW), float(last.get("sim_time_hr") or 0.0)))
 
