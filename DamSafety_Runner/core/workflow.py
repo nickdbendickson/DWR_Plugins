@@ -5309,7 +5309,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                               if _builtin_run else
                               lfmod.engine_label(st.lisflood_exe)
                               if lfmod.is_gpu_quadtree(st.lisflood_exe) else
-                              "Boann, fast (ACC local inertial; NOT LISFLOOD-FP)"
+                              "Boann, fast (ACC scheme; NOT LISFLOOD-FP)"
                               if lfmod.is_gpu(st.lisflood_exe) else
                               "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells; "
                               "NOT LISFLOOD-FP)"
