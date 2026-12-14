@@ -60,7 +60,7 @@ def wizard_maps_fields_by_name():
     assert set(m) <= set(wl.FIELD_KEYS)
     r = wl.field_mapping(["FID", "SOMETHING"])
     assert r["mapping"] == {} and r["missing"] == [
-        "Dam ID (NID ID)", "Dam height (ft)", "Storage at the top of dam (ac-ft)"]
+        "Dam ID (names the dam folder)", "Dam height (ft)", "Storage at the top of dam (ac-ft)"]
     assert wl.field_mapping([])["missing"]
 
 
@@ -371,10 +371,13 @@ def wizard_review_text_lists_what_will_be_filled_in():
     for want in ("ND00123", "Test Dam", "25", "500", "350000.000,5230000.000 [EPSG:26914]",
                  "DEM: DEM", "US survey feet", "NLCD land cover: NLCD 2021", "/x/in.csv",
                  "Normal pool: 1845 ft", "when the pool reaches an elevation", "(1851.5)",
-                 "LISFLOOD-FP for the extent, then ANUGA", "Cell size: 15 m",
+                 "then ANUGA for the final results", "Cell size: 15 m",
                  "First domain 7.0 x 2.0 mi", "Check before running", "No spillway rating",
-                 "Open the tool"):
+                 "Run now", "Open the full tool instead", "Flood engine: Boann, fast"):
         assert want in t, want
+    assert "Final run (EAP)" in wl.review_text(valid_answers(final_run=True))
+    assert wl.finish_text({}) == "Run now"
+    assert wl.finish_text({"open_tool": True}).startswith("Open the tool")
     sunny = wl.review_text(valid_answers())
     assert "Inflow" not in sunny and "Run time" not in sunny and "Check before" not in sunny
 

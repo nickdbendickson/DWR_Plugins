@@ -102,7 +102,7 @@ def _engine_block(engine, manifest):
         "Boann, sub-grid channels (ACC + LISFLOOD-FP sub-grid channels; NOT LISFLOOD-FP)" if sgc else
         "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells; NOT LISFLOOD-FP)" if subfv else
         "Boann, sub-grid local inertial (coarse ACC with LiDAR sub-cells; NOT LISFLOOD-FP)" if subli else
-        "Boann (ACC scheme on the GPU; NOT LISFLOOD-FP)" if gpu else
+        "Boann, fast (ACC scheme; NOT LISFLOOD-FP)" if gpu else
         "Boann, discontinuous Galerkin 2nd order (RKDG2; NOT LISFLOOD-FP)" if dg2 else
         "Boann, shock-capturing 2nd order (MUSCL + SSP-RK2 HLLC finite volume; NOT LISFLOOD-FP)"
         if fv2 else

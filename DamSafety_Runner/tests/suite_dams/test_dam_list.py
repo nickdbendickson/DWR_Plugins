@@ -168,3 +168,15 @@ def test_dwr_record_fills_the_embankment_but_not_its_elevations(tmp_path):
         w.hide()
         w.deleteLater()
         _pump()
+
+
+@pytest.mark.parametrize("stored", ["2801", "02801", "2801.0"])
+def test_dwr_number_search_finds_the_dam_whatever_the_id_is_stored_as(stored):
+    """3.168.0 review: the DWR number in the search box (2801, DWR-2801, 02801) matched only the
+    id stored exactly as the text "2801", not "02801" or "2801.0" (a real column)."""
+    uri = _suite([("Absaraka", stored, "Cass", 18.0, 410.0, -97.4, 46.9),
+                  ("Other", "4000", "Barnes", 12.0, 90.0, -98.0, 46.9)])
+    for text in ("2801", "DWR-2801", "dwr 02801"):
+        rows = SD.dams(uri, name=text)
+        assert [r["name"] for r in rows] == ["Absaraka"], (stored, text, rows)
+    assert [r for r in SD.dams(uri, name="2800") if r["name"] == "Absaraka"] == []

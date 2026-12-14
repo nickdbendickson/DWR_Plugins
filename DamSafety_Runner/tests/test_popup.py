@@ -435,8 +435,13 @@ def popup_window_shows_the_dam_and_opens_tools():
         assert not dlg.suggest_btn.isEnabled() and not dlg.folder_btn.isEnabled()
         RUN = {"CELL": 4.0, "DURATION_HR": 12.0, "DURATION_MAX_HR": 96.0,
                "FLOOD_ENGINE": 1}    # the window's run fields; Boann, fast
+        # 3.168.0: a project with no Dams folder shows the suite's (Suite setup / status)
+        from nd_breach_runner.damsuite import suite_config as _sc
+        assert dlg.dams_edit.text() == _sc.safe_dams_folder()
+        RUN["DAMS_FOLDER"] = _sc.safe_dams_folder()
         # a tool can be opened before a dam is chosen: the dialog's own empty fields
-        assert dlg._open_tool("rundam") is True and q.proc.DIALOGS[-1] == ("ndbreach:rundam", RUN)
+        assert dlg._open_tool("rundam") is True and q.proc.DIALOGS[-1] == ("ndbreach:rundam", RUN), \
+            q.proc.DIALOGS[-1]
         dlg.dams_edit.setText(dams)
         dlg._changed()
         assert "Choose the Dams folder" in dlg.status_label.text()
@@ -503,7 +508,7 @@ def popup_window_shows_the_dam_and_opens_tools():
         assert dlg2.settings()["dams_folder"] == dams and dlg2.settings()["dem"] == "dem1"
         q.project.entries[("NDBreachRunner", "state")] = "{oops"
         assert q.dialog.NDBreachRunnerDialog().settings() == {
-            "dams_folder": "", "dam_id": "", "dem": "", "settings_file": "",
+            "dams_folder": _sc.safe_dams_folder(), "dam_id": "", "dem": "", "settings_file": "",
             "grid_m": 4.0, "simh": 12.0, "simmax": 96.0, "force_anuga": False,
             "engine": 1, "scenario": 0}
         # a layer that is gone from the project is kept, shown by its id
@@ -601,7 +606,7 @@ def popup_adds_the_dams_results_styled_and_the_suite_home_opens():
         import xml.etree.ElementTree as ET
         for qml in SS.available():
             ET.parse(os.path.join(SS.styles_folder(), qml))
-        assert len(SS.available()) == 15 and SS.style_for_path("Incremental Depth (Max).tif") == "depth_ft.qml"
+        assert len(SS.available()) == 22 and SS.style_for_path("Incremental Depth (Max).tif") == "depth_ft.qml"
         # the home window from this plugin's menu
         class Iface(object):
             def __init__(self): self.menu, self.removed = [], []

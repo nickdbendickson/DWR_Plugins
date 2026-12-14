@@ -208,7 +208,18 @@ class SuiteHomeDialog(QDialog):
         except Exception:                                        # noqa
             pass
         self._project_override = bool((project or "").strip())
-        text = resolve_dams_folder(project, computer)
+        # Core 1.23.0: else the suite's one Dams folder (Suite setup / status, the wizard),
+        # so Home no longer opens blank on a computer that chose it elsewhere
+        suite = ""
+        try:              # the saved one, or the default when it is already on disk
+            suite = SC.get("dams_folder") or ""
+            if not suite and os.path.isdir(SC.default_dams_folder()):
+                suite = SC.default_dams_folder()
+            if SC.in_suite_pack(suite):
+                suite = ""
+        except Exception:                                        # noqa
+            pass
+        text = resolve_dams_folder(project, computer, suite)
         if text:
             self.dams_edit.setText(text)
 
@@ -219,6 +230,11 @@ class SuiteHomeDialog(QDialog):
             QgsSettings().setValue(DAMS_KEY, value)
         except Exception as e:                                   # noqa
             note_error("Dams folder not remembered: {}".format(e))
+        try:              # Core 1.23.0: the suite's setting too (Runner window, wizard, Setup)
+            if value and not SC.in_suite_pack(value):
+                SC.set("dams_folder", value)
+        except Exception:                                        # noqa
+            pass
         if getattr(self, "_project_override", False):
             # an older project stores its own Dams folder: keep it in step so it does not mask
             # the choice just made
@@ -469,8 +485,8 @@ class SuiteHomeDialog(QDialog):
             return self._sample_ready(done["folder"], "Copied from the offline pack.")
         if not self._ask(
                 "The sample dam is {} ({}), {}\n\nIts terrain is not in an offline pack on this "
-                "computer, so it has to be downloaded from the USGS elevation service: about "
-                "{} MB, usually a minute or two. It is written to {}.".format(
+                "computer, so it has to be downloaded from the USGS elevation service: up to "
+                "{} MB (less when compressed), usually a minute or two. It is written to {}.".format(
                     sm.name, sm.dam_id, sm.about, SD.download_mb(),
                     os.path.join(dams, sm.dam_id)),
                 "Download", "Cancel"):
@@ -644,7 +660,7 @@ HOME_ACTION = ("Dam suite home\u2026", "NDSuiteHome")   # (label, object name) o
 def _dam_safety_menus(iface):
     """Every QMenu titled "Dam safety" under Plugins. QGIS makes a plugin submenu with the main
     window as its Qt parent (QgisApp::getPluginMenu: new QMenu(name, this)), not the Plugins
-    menu, so pluginMenu().findChildren(QMenu) never finds it: until 1.22.0 each of Hazard,
+    menu, so pluginMenu().findChildren(QMenu) never finds it: until 1.24.0 each of Hazard,
     Runner and Screening saw no home entry and added its own, and the menu showed "Dam suite
     home..." and "Suite settings..." three times. The submenu is found through the Plugins
     menu's actions (QAction.menu()); findChildren stays as a fallback."""
@@ -840,7 +856,7 @@ def add_suite_action(iface, label, object_name, slot):
 
 
 def _remember_suite_plugin(plugin, iface):
-    """1.22.0: the suite plugins loaded now (Hazard, Runner, Screening), so the shared entries
+    """1.24.0: the suite plugins loaded now (Hazard, Runner, Screening), so the shared entries
     can move to another one when the plugin that added them is unloaded."""
     reg = _shared()
     plugins = getattr(reg, "suite_plugins", None)
@@ -862,7 +878,7 @@ def _owns(plugin, actions, owned):
 def _hand_over_shared_actions(actions):
     """The plugin owning `actions` is unloading. Forget it, and when it held the one Dam suite
     home / Suite settings entry, let the first suite plugin still loaded add it again, so the
-    entry stays while any of the three is on (1.22.0)."""
+    entry stays while any of the three is on (1.24.0)."""
     reg = _shared()
     plugins = getattr(reg, "suite_plugins", None) or []
     owned = list(actions or [])
@@ -890,7 +906,7 @@ def _hand_over_shared_actions(actions):
 
 def remove_suite_actions(iface, actions):
     """Take a plugin's shared entries out of the menu on unload; the home and settings entries
-    then move to a suite plugin that is still loaded (1.22.0)."""
+    then move to a suite plugin that is still loaded (1.24.0)."""
     for a in list(actions or []):
         try:
             if getattr(a, "_nd_toolbar", False):

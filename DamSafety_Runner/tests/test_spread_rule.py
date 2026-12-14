@@ -392,7 +392,7 @@ def spread_latest_arrival_lower_bound_helper():
     lb, clock, note = f([last], t_ref_hr=0.5)
     assert lb is True and clock == 9.2, (lb, clock)
     assert note == ("a lower bound: 0.20 ac (0.4% of the wet area) was first wet in the last 10% "
-                    "of the 9.7 h LISFLOOD-FP clock"), note
+                    "of the 9.7 h model clock"), note
     assert f([dict(last, spread={"late_ac": 0.0})])[0] is False
     assert f([{"sim_time_hr": 4.0}])[0] is False             # a pre-3.20.9 record
 

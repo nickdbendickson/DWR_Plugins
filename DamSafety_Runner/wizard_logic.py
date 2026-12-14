@@ -11,6 +11,7 @@ import copy
 import json
 import math
 import os
+import re
 
 from .core import breach as brmod
 from .core import damjson
@@ -35,10 +36,19 @@ START_POOL_LABELS = {brmod.START_TOP: "Top of dam (ND 5.1.1; the default)",
 Z_IDS = tuple(gdal_io.Z_CHOICES)
 TRIGGER_IDS = tuple(floodmod.TRIGGERS)
 
-TIER_LABELS = {workflow.TIER_LISFLOOD: "LISFLOOD-FP only",
-               workflow.TIER_BOTH: "LISFLOOD-FP for the extent, then ANUGA for the final results",
-               workflow.TIER_HECRAS: "LISFLOOD-FP, then HEC-RAS 2D for the final results "
+# 3.168.0: the wizard names the flood engine on its own line (ENGINE_CHOICES), so the tiers no
+# longer say LISFLOOD-FP; the tool's TIERS keep their text (Crest hands --TIER over by text)
+TIER_LABELS = {workflow.TIER_LISFLOOD: "One flood model: the engine below",
+               workflow.TIER_BOTH: "The engine below for the extent, then ANUGA for the final "
+                                   "results",
+               workflow.TIER_HECRAS: "The engine below, then HEC-RAS 2D for the final results "
                                      "(needs HEC-RAS 6.6)"}
+# 3.168.0: the wizard's engine choice, as the run tool's FLOOD_ENGINE index (algorithms.
+# FLOOD_ENGINES): the everyday choices only; the full tool lists the research solvers
+ENGINE_CHOICES = ((1, "Boann, fast (ACC): everyday runs, Mac GPU, OpenCL GPU or any CPU"),
+                  (2, "Boann, shock-capturing (FV1): sharper fronts, slower"),
+                  (7, "Recommended (auto): picks for this computer"),
+                  (0, "LISFLOOD-FP (needs the LISFLOOD-FP program)"))
 SCENARIO_LABELS = {workflow.SCENARIO_SUNNY: "Sunny day: no inflow, breach at the top of dam",
                    workflow.SCENARIO_FLOOD: "Flood (PMF): inflow with and without the breach",
                    workflow.SCENARIO_FLOOD_NO_BREACH:
@@ -52,7 +62,7 @@ TRIGGER_LABELS = {floodmod.TRIGGER_PEAK: "at the highest pool level",
 
 # (nd_data field key, tool parameter, label, kind, required)
 DAM_FIELDS = (
-    ("F_ID", "DAM_ID", "Dam ID (NID ID)", "text", True),
+    ("F_ID", "DAM_ID", "Dam ID (names the dam folder)", "text", True),
     ("F_NAME", "DAM_NAME", "Dam name", "text", False),
     ("F_HEIGHT", "HEIGHT_FT", "Dam height (ft)", "number", True),
     ("F_STORAGE", "STORAGE_ACFT", "Storage at the top of dam (ac-ft)", "number", True),
@@ -137,6 +147,30 @@ def dam_values_from_attrs(attrs, mapping):
             if x is not None:
                 out[param] = x
     return out
+
+
+def dem_cell_note(dem_cell_m, cell_m):
+    """3.168.0: a line for the Models page when the model cell is finer than the DEM (a 10 m
+    download under 4 m cells: about 6 times the cells and no more ground detail), else ''."""
+    try:
+        d, c = float(dem_cell_m), float(cell_m)
+    except (TypeError, ValueError):
+        return ""
+    if d <= 0 or c <= 0 or c >= d * 0.9:
+        return ""
+    return ("The DEM has {:g} m cells, coarser than the {:g} m model cell: the run takes about "
+            "{:.0f} times the cells of a {:g} m run and gains no ground detail. Go Back and "
+            "download the 1 m DEM (Terrain page: pick 1 m beside Download DEM for this dam), "
+            "or use {:g} m cells.".format(
+                round(d, 1), c, (d / c) ** 2, round(d, 1), round(d, 1)))
+
+
+def dwr_dam_id(structure_id):
+    """3.168.0: 'DWR-2801' for a DWR structure number (2801, '02801', 2801.0), the Dam ID the
+    sample dam, the batch and Screening give it; anything else is returned as text."""
+    t = "" if structure_id is None else str(structure_id).strip()
+    m = re.match(r"^(?:DWR[-_ ]?)?0*(\d+)(?:\.0+)?$", t, re.I)
+    return "DWR-{}".format(m.group(1) or "0") if m else t
 
 
 def point_text(x, y, authid=""):
@@ -356,6 +390,13 @@ def build_rundam_params(a):
     p["FLOOD_ENGINE"] = int(a["engine"]) if a.get("engine") is not None else 1
     if a.get("dams_folder"):
         p["DAMS_FOLDER"] = a["dams_folder"]
+    # 3.168.0: the DWR dam line of the suite data folder (Setup's scan), by structure id
+    if a.get("dam_lines"):
+        p["DAM_LINES"] = a["dam_lines"]
+        if a.get("structure_id"):
+            p["STRUCTURE_ID"] = str(a["structure_id"])
+    if a.get("final_run"):                     # 3.168.0: the Models page's Final run tick
+        p["FINAL_RUN"] = True
     return p
 
 
@@ -648,6 +689,7 @@ def review_text(a, estimate=None, warnings=()):
             a["start_wse_ft"]))
     lines += ["", "Models",
               "  {}".format(TIER_LABELS.get(a.get("tier"), a.get("tier"))),
+              "  Flood engine: {}".format(engine_text(a)),
               "  Cell size: {:g} m".format(a.get("cell_m", 4.0))]
     if estimate:
         lines += ["", "Run time"] + ["  " + ln for ln in estimate]
@@ -655,7 +697,25 @@ def review_text(a, estimate=None, warnings=()):
         lines += ["", "From the dam's dam.json"] + ["  " + n for n in a["record_notes"]]
     if warnings:
         lines += ["", "Check before running"] + ["  - " + w for w in warnings]
-    lines += ["", "'Open the tool' opens 'Run breach model for one dam' with these values filled "
-              "in. Everything else (structures, roads, DEM conditioning, ANUGA settings) is in "
-              "its dialog, in the advanced section."]
+    lines += ["", "'Run now' runs 'Run breach model for one dam' with these values in the "
+              "background; the results are added to the map when it ends. Tick 'Open the full "
+              "tool instead' for everything else (structures, roads, DEM conditioning, ANUGA "
+              "settings): 'Open the tool' then opens its dialog with these values filled in."]
     return "\n".join(lines)
+
+
+def engine_text(a):
+    """3.168.0: the review page's flood engine line."""
+    if a.get("final_run"):
+        return "Final run (EAP): Boann FV1 on 4 m cells"
+    eng = int(a["engine"]) if a.get("engine") is not None else 1
+    for i, label in ENGINE_CHOICES:
+        if i == eng:
+            return label
+    return str(eng)
+
+
+def finish_text(a):
+    """3.168.0: the wizard's last button: Run now, or Open the tool... when the full tool is
+    asked for."""
+    return "Open the tool\u2026" if a.get("open_tool") else "Run now"

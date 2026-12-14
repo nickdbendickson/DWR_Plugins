@@ -1,4 +1,4 @@
-"""Core 1.22.0: Plugins > Dam safety shows "Dam suite home..." and "Suite settings..." once,
+"""Core 1.24.0: Plugins > Dam safety shows "Dam suite home..." and "Suite settings..." once,
 not once per suite plugin (Hazard, Runner, Screening each added its own copy).
 
 QGIS makes a plugin submenu with the main window as its Qt parent (QgisApp::getPluginMenu:

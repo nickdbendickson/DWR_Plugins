@@ -19,6 +19,15 @@ import re
 
 STYLES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "styles")
 
+# Core 1.23.0: an absolute elevation (water surface, model terrain) has no fixed breaks: its
+# colours are stretched over the layer's own 2-98 % range when it is styled (apply)
+DYNAMIC_WSE = "dynamic:wse"
+DYNAMIC_TERRAIN = "dynamic:terrain"
+DYNAMIC_RAMPS = {
+    DYNAMIC_WSE: ("#c6dbef", "#6baed6", "#2171b5", "#08306b"),
+    DYNAMIC_TERRAIN: ("#1a9641", "#a6d96a", "#ffffbf", "#fdae61", "#a6611a"),
+}
+
 # output file name (lower case, regex) -> QML
 BY_NAME = (
     (r"^depth \(max\)\.tif$", "depth_ft.qml"),                  # the Runner (ft)
@@ -42,8 +51,20 @@ BY_NAME = (
     (r"^(4|16_pond|18|19)_flow_arrows(_all)?\.gpkg$", "flow_arrows.qml"),
     (r"^(1_dams|3_dams_storage|5_dams_breach|13_changed_dams|16_ponds|18_dams_all|19_proposed)\.gpkg$", "dams_points.qml"),
     (r"^flood extent\.geojson$", "flood_extent.qml"),
-    (r"^flood polygons \(max depth\)\.geojson$", "flood_extent.qml"),
+    # Core 1.23.0: the Runner's other outputs had no style and loaded grey / one colour
+    (r"^flood polygons \(max depth\)\.geojson$", "depth_classes.qml"),
+    (r"^velocity polygons\.geojson$", "velocity_classes.qml"),
+    (r"^arrival zones\.geojson$", "arrival_zones.qml"),
+    (r"^water body mask\.geojson$", "water_mask.qml"),
+    (r"_dem_edits\.tif$", "dem_edits.qml"),
+    (r"^(baseline )?wse \(max\)\.tif$", DYNAMIC_WSE),
+    (r"^lisflood_wsemax_ft\.tif$", DYNAMIC_WSE),
+    (r"^model terrain \(lisflood\)\.tif$", DYNAMIC_TERRAIN),
 )
+# Core 1.23.0: layers of the Runner's Breach Products.gpkg, by layer name
+BY_LAYERNAME = (("max_depth_classes", "depth_classes.qml"), ("flood_extent", "flood_extent.qml"),
+                ("arrival_zones", "arrival_zones.qml"), ("flow_path", "flow_path.qml"),
+                ("dem_edits", "dem_edits_areas.qml"))
 HECRAS = {"depth": "depth_ft.qml", "velocity": "velocity_fps.qml", "arrival": "arrival_h.qml"}
 # a vector layer with one of these fields gets that style (when the name says nothing)
 BY_FIELD = (("hz_class", "hazard_class_points.qml"), ("ND_Class", "hazard_class_points_nd.qml"),
@@ -65,8 +86,15 @@ def available():
 
 def style_for_path(path):
     """QML file name for an output file by its name, or None."""
-    name = os.path.basename(str(path or "").split("|")[0]).lower()
+    text = str(path or "")
+    name = os.path.basename(text.split("|")[0]).lower()
     if not name:
+        return None
+    m = re.search(r"\|layername=([^|]+)", text)
+    if m and name == "breach products.gpkg":
+        for layer_name, qml in BY_LAYERNAME:
+            if m.group(1).strip().lower() == layer_name:
+                return qml
         return None
     m = re.match(r"^hecras (depth|velocity|arrival)", name)
     if m:
@@ -125,11 +153,67 @@ def relabel_legend(layer):
         return 0
 
 
+def _stretch(layer, colours, log=None):
+    """A pseudocolour ramp of `colours` over the raster's own 2-98 % range (min / max when the
+    histogram cannot be read). Returns True when the renderer was set; never raises."""
+    try:
+        from qgis.core import (QgsColorRampShader, QgsRasterShader,
+                               QgsSingleBandPseudoColorRenderer)
+        from qgis.PyQt.QtGui import QColor
+        prov = layer.dataProvider()
+        lo = hi = None
+        try:
+            from qgis.core import QgsRasterBandStats
+            st = prov.bandStatistics(1, QgsRasterBandStats.Min | QgsRasterBandStats.Max)
+            lo, hi = st.minimumValue, st.maximumValue
+            hist = prov.histogram(1, 256)
+            counts = list(hist.histogramVector or [])
+            total = float(sum(counts))
+            if total > 0 and hi > lo:
+                step = (hi - lo) / len(counts)
+                acc, q2, q98 = 0.0, None, None
+                for i, c in enumerate(counts):
+                    acc += c
+                    if q2 is None and acc >= 0.02 * total:
+                        q2 = lo + i * step
+                    if q98 is None and acc >= 0.98 * total:
+                        q98 = lo + (i + 1) * step
+                if q2 is not None and q98 is not None and q98 > q2:
+                    lo, hi = q2, q98
+        except Exception:                                        # noqa
+            pass
+        if lo is None or hi is None or not hi > lo:
+            return False
+        n = len(colours) - 1
+        items = [QgsColorRampShader.ColorRampItem(lo + (hi - lo) * i / n, QColor(c),
+                                                  "{:.1f}".format(lo + (hi - lo) * i / n))
+                 for i, c in enumerate(colours)]
+        ramp = QgsColorRampShader(lo, hi)
+        ramp.setColorRampType(QgsColorRampShader.Interpolated)
+        ramp.setColorRampItemList(items)
+        shader = QgsRasterShader()
+        shader.setRasterShaderFunction(ramp)
+        renderer = QgsSingleBandPseudoColorRenderer(prov, 1, shader)
+        renderer.setClassificationMin(lo)
+        renderer.setClassificationMax(hi)
+        layer.setRenderer(renderer)
+        layer.triggerRepaint()
+        if log:
+            log("colours stretched over {:.1f} to {:.1f} on {}".format(lo, hi, layer.name()))
+        return True
+    except Exception as e:                                       # noqa - a test double, an old QGIS
+        if log:
+            log("colours not stretched ({})".format(e))
+        return False
+
+
 def apply(layer, qml=None, log=None):
     """Load a QML onto a layer. Returns True when applied; never raises."""
     qml = qml or style_for_layer(layer)
     if not qml:
         return False
+    if qml in DYNAMIC_RAMPS:
+        return _stretch(layer, DYNAMIC_RAMPS[qml], log=log)
     path = os.path.join(STYLES_DIR, qml)
     if not os.path.isfile(path):
         return False

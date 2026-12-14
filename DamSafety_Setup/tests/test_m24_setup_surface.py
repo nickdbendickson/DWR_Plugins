@@ -76,7 +76,7 @@ def test_initgui_wires_the_setup_dialog():
 
 
 def test_setup_dialog_opens_the_status_dock():
-    """Setup 1.4.0: the dock opens from a button of Suite setup / status (one menu entry for
+    """Setup 1.6.0: the dock opens from a button of Suite setup / status (one menu entry for
     the job, not a second "Suite status dock..." entry beside it)."""
     fn = _method("open_status")
     assert any(isinstance(c, ast.Attribute) and c.attr == "show_dock"
