@@ -126,7 +126,7 @@ pick the file or folder with the **…** button.
 | Dam ID (NID ID) | `DWR-2801` (the DWR ID, not the NID ID: the Runner finds the dam's folder in the Dams folder by it) |
 | Dam name | Swan Buffalo Detention Dam 12 |
 | NID ID (advanced) | `ND00199` |
-| Dams folder | `/Users/<you>/damit-dam-suite/absaraka-run/Dams` (the installer sets it as the suite's Dams folder; the results go to its `DWR-2801` folder, not to the Terminal run's). Its `DWR-2801/dam.json` is the NickReview screening record plus `dam_length_ft` = 1,700 ft (the NID dam length) |
+| Dams folder | `/Users/<you>/damit-dam-suite/absaraka-run/Dams` (the Absaraka sample folder the installer fills; type or pick it here, since the suite's own Dams folder is `~/DamSafety/Dams`. The results go to its `DWR-2801` folder, not to the Terminal run's). Its `DWR-2801/dam.json` is the NickReview screening record plus `dam_length_ft` = 1,700 ft (the NID dam length) |
 | Crest length (ft) | the `dam_length_ft` of the dam's Screening 7b record, the crest length the box and Terminal runs use: `grep -m1 dam_length_ft ~/damit-dam-suite/Dams/NickReview_mac/dams/DWR-2801/dam.json`. Option B's `--stages record` line writes that record (after option A, run that line once; it runs no model). Left empty, the Runner takes the Dams folder's 1,700 ft (its log says "Crest length (ft) from dam.json"); with no crest length anywhere it uses 400 ft |
 | Dam point | -106343.832, 2666591.505 [EPSG:5070] |
 | Height / storage / area | 27.5 ft / 1615.496 ac-ft / **154.5 ac** (DWR max pool area) |

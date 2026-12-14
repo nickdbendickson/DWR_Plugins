@@ -442,13 +442,17 @@ mkdir -p "$PROFILE_DIR/qgis.org"
 INI="$PROFILE_DIR/qgis.org/QGIS3.ini"
 THREADS="${DS_THREADS:-$(pcores)}"
 RUN="$PREFIX/absaraka-run"
-DAMS_FOLDER="$RUN/Dams"
+# The suite's Dams folder (results) is the suite's own default ~/DamSafety/Dams, not the Absaraka
+# sample folder (installs before 2026-12-14 set $RUN/Dams). An earlier choice of the user's is kept;
+# only an empty value or the old Absaraka default is replaced. DS_DAMS_FOLDER overrides it.
+DAMS_FOLDER="${DS_DAMS_FOLDER:-$HOME/DamSafety/Dams}"
+mkdir -p "$DAMS_FOLDER"
 # (the env's python is called directly: `conda run` does not reliably pass stdin)
 # The script is read from stdin (python -) via the heredoc; the DamSafety plugin
 # names ride along as argv after the five fixed arguments.
 qpy - \
     "$INI" "$ANUGA_PY" "$LISFLOOD_EXE" "$THREADS" "$DAMS_FOLDER" "${DS_PLUGINS[@]}" <<'PY'
-import sys
+import os, sys
 from qgis.PyQt.QtCore import QSettings
 ini, anuga_py, lisflood_exe, threads, dams_folder = sys.argv[1:6]
 plugins = sys.argv[6:]
@@ -468,7 +472,11 @@ s.setValue("Processing/Configuration/NDBREACH_THREADS", threads)
 s.setValue("Processing/Configuration/NDBREACH_LISFLOOD_EXE", lisflood_exe)
 # the DamSafety "suite" store (what Setup normally writes): group ndsuite/
 s.setValue("ndsuite/anuga_python", anuga_py)
-s.setValue("ndsuite/dams_folder", dams_folder)
+old = str(s.value("ndsuite/dams_folder") or "").rstrip("/")
+if not old or old.endswith("/absaraka-run/Dams") or os.environ.get("DS_DAMS_FOLDER"):
+    s.setValue("ndsuite/dams_folder", dams_folder)
+else:
+    dams_folder = old + "  (your earlier choice, kept)"
 s.setValue("ndsuite/setup_version", "mac-install 2026-10-26")
 s.setValue("ndsuite/lisflood_exe", lisflood_exe)
 s.sync()
