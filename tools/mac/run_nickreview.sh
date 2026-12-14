@@ -51,10 +51,10 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for a in "$@"; do case "$a" in -h|--help) sed -n '2,49p' "$0"; exit 0 ;; *) ;; esac; done
-# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, still used while it is a
-# real folder and the new one holds no damsafety_env.sh, i.e. the installer has not renamed it yet)
+# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, a folder or a link to one,
+# still used while the new one holds no damsafety_env.sh, i.e. the installer has not moved it yet)
 SUITE_HOME="$HOME/damit-dam-suite"
-if [[ ! -f "$SUITE_HOME/damsafety_env.sh" && -d "$HOME/dwr-dam-suite" && ! -L "$HOME/dwr-dam-suite" ]]; then SUITE_HOME="$HOME/dwr-dam-suite"; fi
+if [[ ! -f "$SUITE_HOME/damsafety_env.sh" && -d "$HOME/dwr-dam-suite" ]]; then SUITE_HOME="$HOME/dwr-dam-suite"; fi
 ENVF="${DAMSAFETY_ENV_FILE:-$SUITE_HOME/damsafety_env.sh}"
 if [[ ! -f "$ENVF" ]]; then
   echo "ERROR: $ENVF not found. Run install_dwr_suite_mac.sh first." >&2; exit 1

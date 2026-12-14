@@ -52,6 +52,7 @@
 #
 # Overrides (environment variables): DS_PREFIX, DS_MINIFORGE, DS_QGIS_ENV,
 # DS_ANUGA_ENV, DS_QGIS_VER, DS_QGIS_PROFILE, DS_PLUGIN_DIR, DS_SUBDIR,
+# DS_DAMS_FOLDER (the suite's Dams folder written to the QGIS profile; default ~/DamSafety/Dams),
 # DS_LISFLOOD (a patched binary), DS_LISFLOOD_ZIP (a local LISFLOOD-FP-8.3.zip,
 # still sha256-checked), DS_MINIFORGE_SH (a local copy of the pinned Miniforge
 # installer, still sha256-checked), DS_THREADS, DS_JOBS (compile jobs),
@@ -121,39 +122,49 @@ pcores() { if [ "$OS" = Darwin ]; then sysctl -n hw.perflevel0.physicalcpu 2>/de
 # --- the suite folder was ~/dwr-dam-suite before 2026-12-14 ------------------
 # An install there is renamed to ~/damit-dam-suite (its data, runs and LISFLOOD-FP come along)
 # and the old name is left as a link to it, so older scripts, kits and saved projects still work.
+# If ~/dwr-dam-suite is itself a link (to another disk, say), nothing is moved: ~/damit-dam-suite
+# is made a link to the same folder, so the install stays where it is under both names.
 # A new folder that holds nothing but Finder files (.DS_Store, .localized, ._*) is taken away
 # first so the rename can run. If both folders hold files, the installer stops without moving
 # anything, so the LISFLOOD-FP build, runs and data are never split between two folders and the
 # tools/mac scripts (which use the folder that holds damsafety_env.sh) agree with it.
+# (tools/mac/test_suite_folder.py runs this block between the two marker lines.)
+# >>> suite folder
 OLD_PREFIX="$HOME/dwr-dam-suite"
+NEW_PREFIX="$PREFIX"
 suite_files() { ls -A "$1" 2>/dev/null | grep -v -e '^\.DS_Store$' -e '^\.localized$' -e '^\._' || true; }
-if [ -z "${DS_PREFIX:-}" ] && [ -d "$OLD_PREFIX" ] && [ ! -L "$OLD_PREFIX" ] && [ -d "$PREFIX" ] && [ ! -L "$PREFIX" ]; then
-  if [ -z "$(suite_files "$PREFIX")" ]; then
-    if [ "$MODE" = "install" ]; then
-      rm -f "$PREFIX/.DS_Store" "$PREFIX/.localized" "$PREFIX"/._*
-      rmdir "$PREFIX" || die "Could not remove the empty $PREFIX before renaming $OLD_PREFIX."
+phys() { ( cd -P "$1" 2>/dev/null && pwd ) || true; }   # the folder a path really is, links followed
+if [ -z "${DS_PREFIX:-}" ] && [ -d "$OLD_PREFIX" ] && [ "$(phys "$OLD_PREFIX")" != "$(phys "$PREFIX")" ]; then
+  if [ -d "$PREFIX" ]; then
+    if [ -z "$(suite_files "$PREFIX")" ] && [ ! -L "$PREFIX" ]; then
+      if [ "$MODE" = "install" ]; then
+        rm -f "$PREFIX/.DS_Store" "$PREFIX/.localized" "$PREFIX"/._*
+        rmdir "$PREFIX" || die "Could not remove the empty $PREFIX before renaming $OLD_PREFIX."
+      else
+        PREFIX="$OLD_PREFIX"
+      fi
+    elif [ "$MODE" = "check" ]; then
+      # report on the folder the tools/mac scripts actually use (the one holding damsafety_env.sh)
+      if [ ! -f "$PREFIX/damsafety_env.sh" ]; then PREFIX="$OLD_PREFIX"; fi
+      printf 'WARNING: both %s and %s hold files; reporting on %s (the one the Mac scripts use).\n' "$OLD_PREFIX" "$NEW_PREFIX" "$PREFIX" >&2
     else
-      PREFIX="$OLD_PREFIX"
+      die "Both $OLD_PREFIX and $PREFIX hold files. Nothing was moved. Merge them into $PREFIX by hand (or move one away), then run this again."
     fi
-  elif [ "$MODE" = "check" ]; then
-    # report on the folder the tools/mac scripts actually use (the one holding damsafety_env.sh)
-    if [ ! -f "$PREFIX/damsafety_env.sh" ]; then PREFIX="$OLD_PREFIX"; fi
-    printf 'WARNING: both %s and %s hold files; reporting on %s (the one the Mac scripts use).\n' "$OLD_PREFIX" "$HOME/damit-dam-suite" "$PREFIX" >&2
-  else
-    die "Both $OLD_PREFIX and $PREFIX hold files. Nothing was moved. Merge them into $PREFIX by hand (or move one away), then run this again."
+  fi
+  if [ ! -e "$PREFIX" ]; then
+    if [ "$MODE" = "check" ]; then
+      PREFIX="$OLD_PREFIX"
+    elif [ -L "$OLD_PREFIX" ]; then
+      ln -s "$(phys "$OLD_PREFIX")" "$PREFIX" || die "Could not link $PREFIX to $(phys "$OLD_PREFIX")."
+      echo "$OLD_PREFIX is a link to $(phys "$OLD_PREFIX"); $PREFIX now links to the same folder."
+    else
+      mv "$OLD_PREFIX" "$PREFIX" || die "Could not rename $OLD_PREFIX to $PREFIX."
+      ln -s "$PREFIX" "$OLD_PREFIX" || warn "Could not leave $OLD_PREFIX as a link to $PREFIX."
+      echo "Renamed $OLD_PREFIX to $PREFIX; $OLD_PREFIX now links to it."
+    fi
   fi
 fi
-if [ -z "${DS_PREFIX:-}" ] && [ ! -e "$PREFIX" ] && [ -d "$OLD_PREFIX" ] && [ ! -L "$OLD_PREFIX" ]; then
-  if [ "$MODE" = "check" ]; then
-    PREFIX="$OLD_PREFIX"
-  else
-    mv "$OLD_PREFIX" "$PREFIX" || die "Could not rename $OLD_PREFIX to $PREFIX."
-    ln -s "$PREFIX" "$OLD_PREFIX" || warn "Could not leave $OLD_PREFIX as a link to $PREFIX."
-    echo "Renamed $OLD_PREFIX to $PREFIX; $OLD_PREFIX now links to it."
-  fi
-elif [ -z "${DS_PREFIX:-}" ] && [ "$MODE" = "install" ] && [ ! -e "$OLD_PREFIX" ] && [ ! -L "$OLD_PREFIX" ]; then
-  mkdir -p "$PREFIX" && ln -s "$PREFIX" "$OLD_PREFIX" 2>/dev/null || true
-fi
+# <<< suite folder
 
 # --- log everything to a file as well as the screen -------------------------
 mkdir -p "$PREFIX/logs"
@@ -446,7 +457,6 @@ RUN="$PREFIX/absaraka-run"
 # sample folder (installs before 2026-12-14 set $RUN/Dams). An earlier choice of the user's is kept;
 # only an empty value or the old Absaraka default is replaced. DS_DAMS_FOLDER overrides it.
 DAMS_FOLDER="${DS_DAMS_FOLDER:-$HOME/DamSafety/Dams}"
-mkdir -p "$DAMS_FOLDER"
 # (the env's python is called directly: `conda run` does not reliably pass stdin)
 # The script is read from stdin (python -) via the heredoc; the DamSafety plugin
 # names ride along as argv after the five fixed arguments.
@@ -475,6 +485,7 @@ s.setValue("ndsuite/anuga_python", anuga_py)
 old = str(s.value("ndsuite/dams_folder") or "").rstrip("/")
 if not old or old.endswith("/absaraka-run/Dams") or os.environ.get("DS_DAMS_FOLDER"):
     s.setValue("ndsuite/dams_folder", dams_folder)
+    os.makedirs(dams_folder, exist_ok=True)
 else:
     dams_folder = old + "  (your earlier choice, kept)"
 s.setValue("ndsuite/setup_version", "mac-install 2026-10-26")
