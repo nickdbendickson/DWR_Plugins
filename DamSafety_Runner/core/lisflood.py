@@ -1315,6 +1315,29 @@ def breaklines_on_grid(st, dem_real):
     return on
 
 
+def nodata_edge_letters(dem):
+    """3.167.0: the edges of `dem` whose every cell is NoData, e.g. ("W",) for a domain that runs
+    past the terrain's footprint on the west. No water can cross such an edge, so write_inputs
+    leaves it out of the .bci (a wall); Boann refuses a FREE line that covers no valid edge cell
+    (bc9.load_boundaries), which stopped the Edenville-Sanford 30 m run at Sanford."""
+    v = dem.valid()
+    return tuple(e for e, cells in (("N", v[0, :]), ("S", v[-1, :]), ("E", v[:, -1]),
+                                    ("W", v[:, 0])) if not cells.any())
+
+
+def nodata_edges_message(st):
+    """The log line for the edges write_inputs left out because they are all NoData (None when
+    there are none)."""
+    edges = tuple(getattr(st, "nodata_edges", ()) or ())
+    if not edges:
+        return None
+    return ("The {} edge{} of the model domain {} no terrain (all NoData: the domain runs past the "
+            "DEM), so {} written as a closed wall instead of a free boundary. Water cannot leave "
+            "there; extend the DEM if the flood should.".format(
+                "/".join(edges), "s" if len(edges) > 1 else "",
+                "have" if len(edges) > 1 else "has", "they are" if len(edges) > 1 else "it is"))
+
+
 def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflow_line=None):
     os.makedirs(workdir, exist_ok=True)
     tb = getattr(st, "terrain_breach", None)
@@ -1327,10 +1350,15 @@ def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflo
             px, py = dem.xy(rr, cc)
             f.write("P {:.3f} {:.3f} QVAR breach\n".format(px, py))
         closed = getattr(st, "closed_edges", ())      # a closed edge is simply not listed
+        nodata_edges = nodata_edge_letters(dem)
         for edge, lo, hi in (("N", xmin, xmax), ("S", xmin, xmax),
                              ("E", ymin, ymax), ("W", ymin, ymax)):
-            if edge not in closed:
+            if edge not in closed and edge not in nodata_edges:
                 f.write("{} {:.3f} {:.3f} FREE\n".format(edge, lo, hi))
+    try:
+        st.nodata_edges = nodata_edges
+    except AttributeError:
+        pass
     # QVAR at a point source is per unit width (m2/s); the code multiplies by
     # dx. Each of the n inflow cells carries 1/n of the breach outflow.
     t, q = hydrograph.resampled(30.0)      # keeps every original breakpoint

@@ -4226,6 +4226,11 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if not stability["on"] and os.path.exists(marker):
             os.remove(marker)
         par = lfmod.write_inputs(wd, dem, inflow_xy, hyd, lst, inflow_line=inline)
+        _nd_msg = lfmod.nodata_edges_message(lst)
+        if _nd_msg:
+            log(_nd_msg)
+            if _nd_msg not in warnings:
+                warnings.append(_nd_msg)
         if model_terrain.enabled(st):            # 3.17.7: the grid this pass runs on
             model_terrain.write_lisflood_terrain(dem, wd, log)
         runtime = lfmod.run(wd, par, lst, prog, cancel, log)
