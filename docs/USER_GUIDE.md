@@ -1232,11 +1232,35 @@ The pass table's **Over** cell labels each edge `(depth)`, `(outflow)`, or `(dep
 
 Results move only for an export whose `domain_extent` only touched the area (it stops), a corner whose merge would have broken the face limit or removed a protected point (it is left), and a bridge opening on terrain coarser than 3 ft.
 
+## The first domain, growth in proportion to the outflow, and the breach site (Runner 3.169.0)
+
+**Where you meet it.** The command line (`ndbreach_cli.py run` and `batch`, with a run configuration). The QGIS run tool, the wizard and the Processing tools always send the domain sizes they show, so they run as before. Results move only for a configuration that leaves `model.initial_length_mi` / `model.half_width_mi` out, for a domain that grows with more than a small share of the breach volume leaving, and for a run that sets `model.breach_site` or `dam.breach_point`.
+
+**The first domain is estimated from the breach volume.** Leave `initial_length_mi` and/or `half_width_mi` out of the `model` block (or set them to null) and the Runner sizes the first domain itself: the volume is spread over a nominal mean depth (`model.first_domain_depth_ft`, 0.4 ft), which gives a flooded area, a reach, a trace length (1.8 x the reach) and a half-width (0.17 x the trace length). The domain is never smaller than the dialog's 4 mi / 1 mi, and never larger than 1.25 x (length) and 0.3 x (half-width) of `max_extent_mi`. A number you write, including 4, is used as written, and the two are estimated one at a time. On Absaraka (ND00199, 1,613 ac-ft) the estimate is 45.2 mi / 7.7 mi. The log and `run_report.json` (`first_domain`) show the working. An estimated domain is also carried on past the end of the flow trace (0.25 x the trace length, in the trace's last heading) and gets a wider buffer on the side the flow runs away from, because the flood front can pass the trace's end; `first_domain.carried_on` has the numbers. A length you give keeps the box round the trace as before.
+
+**`max_extent_mi` caps the first domain too.** Before 3.169.0 it was checked only when a domain grew. A first domain over the cap is cut to a window of the cap's size that holds the dam, the inflow point and as much of the trace as fits; the run warns and `run_report.json` gets `first_domain_cut_to_max_extent`. The last growth pass now runs on the cap instead of stopping short of it.
+
+**An edge the flood leaves through moves out in proportion to the volume that left.** Each pass moves a flagged edge by its distance from the dam x ((1 - f) ^ -2 - 1), f being the share of the breach volume that left through that edge, but at least `expand_step_mi` and at most `model.expand_max_step_factor` (5) x it. On Absaraka run 2, pass 1, 22.7 % left through an edge 14.6 mi out and the flood went 9.3 mi further; this rule gives 9.8 mi where the fixed 3 mi step gave 3. `model.proportional_growth` false keeps the fixed step and the old stop at the cap. This applies to every run that goes through the domain-growth loop, not only the command line.
+
+**Where the breach goes on the dam line (`model.breach_site`).**
+
+- `midcrest` (default, unchanged): the dam line's length midpoint, moved to the highest ground across the line.
+- `toe`: the crest opposite the breach inflow at the downstream toe (the line station nearest the inflow, then the highest point across it), the tallest section. The inflow does not move.
+- `highest`: the highest crest on the line (the highest point across the line every 1 m, as a 5 m running median, so one DEM spike is not taken for the top).
+
+On the Absaraka line the length midpoint sits on the 4 to 8 ft north dike (1070.17 ft); `toe` gives the 27 ft main embankment (1070.83 ft) and `highest` the south abutment (1071.54 ft). `dam.breach_point` `[x, y]` starts the breach exactly there and nothing moves it; it wins over every site. The report's settings list `breach_site` only when it is not `midcrest`.
+
+**The command line reads the dam line layer and the inflow point.** `ndbreach_cli.py run` now reads `layers.dam_lines` (the line matched by `dam.dam_id` becomes the dam line and the point moves to its centre; `batch.use_dwr_lines` false turns it off). `batch` used to ignore `dam.inflow_point`; a batch of one dam now passes it, and `dam.breach_point`, to the run. A table of several dams drops both, because one point cannot serve them all, and the run says so.
+
+**Not covered.** The estimate is a rule of thumb from the dams' earlier run reports (a mean depth of 0.15 to 1.3 ft); a dam whose flood is much deeper or shallower than that will still grow its domain by passes. No QGIS window is involved in this section.
+
 ## Offline runs use the Oct 29 offline pack
 
 Offline runs now use `offline_packs_20261029_full`. The older `offline_packs_20261021` pack no longer exists, so point any saved "Pack:" setting or script at the Oct 29 pack.
 
 ## Not verified in this guide
+
+- The Runner 3.169.0 section (*The first domain, growth in proportion to the outflow, and the breach site*) was written from `docs/CHANGELOG.md`, `DamSafety_Runner/core/domain_sizing.py`, `core/workflow.py`, `scripts/ndbreach_cli.py` and `DamSafety_Core/damsuite/midcrest.py` on the PR branch, and from `tests/test_v3169.py`. The Absaraka figures are the PR's. No QGIS window was opened and no model was run for the guide.
 - The 2026-12-14 update (Runner 3.161.0 through 3.167.0, Boann 14.11.2 and 14.11.3) was written from `docs/CHANGELOG.md`, the merged pull requests (#724, #728, #723, #736, #737, #738) and the source on main at 105f5091 (`DamSafety_Runner/algorithms.py`, `core/workflow.py`, `core/lisflood.py`, `core/hecras_model.py`, `core/hecras_corners.py`, `core/hecras_bridges.py`, `core/hecras_solver.py`, `DamSafety_Core/boann/hydro/version.py`). No QGIS window was opened, no model was run, and no HEC-RAS export was rebuilt. Menu labels, environment variables, defaults and the log sentences are the ones in that source.
 - The 2026-12-12 update (Runner 3.160.0, Boann 14.11.1, Screening 0.79.0) was written from `docs/CHANGELOG.md`, each plugin's `metadata.txt` and the source on main at 9fb359d (`DamSafety_Runner/algorithms.py`, `core/lisflood.py`, `core/structures.py`, `core/boann_breaklines.py`, `core/storm_grid.py`, `core/hecras_*.py`, `scripts/ndbreach_cli.py`, the Boann README). No QGIS window was opened, no model was run, and no HEC-RAS export was rebuilt for it. The Runner's menu labels are quoted from the code; the environment variables and defaults are the ones in the code.
 - These descriptions come from PR text and source code. None of the window steps were checked in a running QGIS.
