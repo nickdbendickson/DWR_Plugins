@@ -140,6 +140,55 @@ def v3166_widen_domain_checks_the_union_after_simplifying_it():
         ogr.Geometry.Simplify = orig
 
 
+@test
+def v3166_widen_domain_simplify_moving_an_edge_is_not_a_split():
+    need_osgeo()
+    srs = hm.srs_from("EPSG:2265")
+    # the area's top edge climbs 131 ft over 2,000; the box crosses it at a shallow angle, so
+    # Simplify(25) drops that corner and moves the box's edge in by up to 25 ft: still one polygon
+    dom = hm._polygon([(0.0, 0.0), (2000.0, 0.0), (2000.0, 1131.2), (0.0, 1000.0)])
+    box = (358.76, 1033.69, 2003.55, 1359.12, None)
+    plain, _ = hm.widen_domain(dom, box, srs, 100.0, dam_xy=(100.0, 100.0))
+    new, info = hm.widen_domain(dom, box, srs, 100.0, dam_xy=(100.0, 100.0), simplify=25.0)
+    assert new.GetGeometryName() == "POLYGON" and plain.GetGeometryName() == "POLYGON"
+    assert abs(new.GetArea() - plain.GetArea()) < 0.01 * plain.GetArea(), info
+    # the same over a sweep of slopes and boxes: never refused, never more than one piece
+    rs = np.random.RandomState(2)
+    kept = 0
+    for _ in range(150):
+        sl = rs.uniform(0.01, 0.12)
+        d = hm._polygon([(0.0, 0.0), (2000.0, 0.0), (2000.0, 1000.0 + sl * 2000.0),
+                         (0.0, 1000.0)])
+        bx0, by0 = rs.uniform(300.0, 1200.0), rs.uniform(1000.0, 1000.0 + sl * 1200.0)
+        b = (bx0, by0, bx0 + rs.uniform(1500.0, 3000.0), by0 + rs.uniform(300.0, 500.0), None)
+        try:
+            n, _ = hm.widen_domain(d, b, srs, 100.0, dam_xy=(100.0, 100.0), simplify=25.0)
+        except hm.HecRasModelError as e:
+            assert "only touches" in str(e), (b, str(e))      # too thin an overlap: fair
+            continue
+        kept += 1
+        assert n.GetGeometryCount() == 1, b
+    assert kept > 100, kept
+
+
+@test
+def v3166_widen_domain_takes_a_box_given_in_another_crs_after_simplifying():
+    need_osgeo()
+    srs = hm.srs_from("EPSG:2265")
+    c = hm.transformer(hm.srs_from("EPSG:4326"), srs)(
+        np.array([[-100.5, 47.5], [-100.3, 47.5], [-100.3, 47.7], [-100.5, 47.7]]))
+    x0, y0 = c.min(axis=0)
+    x1, y1 = c.max(axis=0)
+    xm = 0.5 * (x0 + x1)
+    dom = hm._polygon([(x0 - 3000.0, y0 - 3000.0), (xm, y0 - 3000.0), (xm, y1 + 3000.0),
+                       (x0 - 3000.0, y1 + 3000.0)])
+    for simp in (None, 125.0, 500.0):
+        new, info = hm.widen_domain(dom, (-100.5, 47.5, -100.3, 47.7, "EPSG:4326"), srs, 500.0,
+                                    dam_xy=(x0, y0), simplify=simp)
+        assert new.GetGeometryName() == "POLYGON" and info["crs"] == "EPSG:4326", simp
+        assert new.Intersects(hm._point(x1 - 1000.0, y1 - 1000.0)), simp
+
+
 def _split_in_two(g):
     from osgeo import ogr
     out = ogr.Geometry(ogr.wkbMultiPolygon)
