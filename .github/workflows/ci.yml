@@ -2,16 +2,28 @@ name: CI
 
 # Merge gate for the DamSafety plugin suite.
 #
-# fast-checks  — no QGIS/GDAL needed, fully deterministic, a few minutes (damsuite drift,
-#                version sanity, py_compile of every source, the built-in engine golden baseline,
-#                and the Runner's stub-Qt suite on numpy 2: its GDAL tests skip).
+# fast-checks  — no QGIS/GDAL needed, fully deterministic (damsuite drift, version sanity,
+#                py_compile of every source, the built-in engine golden baseline, and the Runner's
+#                stub-Qt suite on numpy 2: its GDAL tests skip).
 # plugin-suites — the fuller per-plugin test suites. These need a real QGIS/GDAL (Hazard, Runner)
 #                and a numpy the vendored scipy supports. Two legs (audit CI matrix 2026-11-07):
 #                plugin-suites provisions the newest QGIS from conda (4.x on Qt6, numpy 2);
 #                plugin-suites-ltr runs the same suites in the official qgis/qgis:release-3_34
 #                image (the LTR line metadata's qgisMinimumVersion=3.28 promises: Qt5, numpy 1.x).
-# model-tests  — the Runner's --models suite on a patched LISFLOOD-FP 8.3 and a conda ANUGA.
-# All four should be required checks on main (see docs/CI.md, which also has the local recipe).
+# model-tests  — a fast subset of the Runner's --models suite: the gmsh tests plus the LISFLOOD-FP
+#                8.3 model tests that need no ANUGA. The whole suite, ANUGA included, runs
+#                nightly in model-tests.yml.
+#
+# Sharding (2026-12-14). The Runner's own suite is ~2,300 tests and took 35-45 minutes in each of
+# the three jobs above, one test after another. It now runs as parallel slices
+# (tools/ci_runner_shard.py, balanced by measured test time; `--verify` in fast-checks-core fails
+# if the slices ever stop adding up to the whole suite), and the other suites are split in two
+# groups beside it. So that the ruleset on main keeps working, the names it requires —
+# fast-checks, plugin-suites, plugin-suites-ltr — are small aggregator jobs at the end of this
+# file that pass only when every slice of their leg passed. Do not rename them, and do not give a
+# matrix job one of those names: a required check is matched by name.
+# fast-checks, plugin-suites and plugin-suites-ltr are required on main (see docs/CI.md, which
+# also has the local recipe).
 
 on:
   pull_request:
@@ -23,13 +35,15 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
-  fast-checks:
+  fast-checks-core:
+    # Everything the required `fast-checks` check ran except the Runner suite, which is
+    # runner-stub-suite below (4 slices). The `fast-checks` aggregator at the end needs both.
     runs-on: ubuntu-latest
-    # the Runner fast suite has grown (several GPU-tile byte-identity checks run on the CPU build);
-    # it is 11-16 min on main already, so 20 left no room for a slow/contended runner. 30 gives
-    # headroom without turning the fast lane into a long one.
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: No compiled Python bytecode committed (*.pyc, *.pyo, __pycache__)
@@ -121,28 +135,82 @@ jobs:
           python3 DamSafety_Core/tests/test_suite_config_exe_keys.py
       - name: Soukup deck kit - strip channel section vs the design section (QGIS-free, builds short decks, runs no model)
         run: python3 -W error tools/soukup_kit/tests/test_strip_section.py
-      - name: Runner fast suite (stub Qt, numpy 2, no GDAL - its osgeo tests skip)
-        # the same suite plugin-suites runs on a real QGIS; here the GDAL-backed tests raise the
-        # harness's Skip (tests/registry.need_osgeo) and the numerics run on numpy 2
+      - name: Runner test slices cover the whole suite (tools/ci_runner_shard.py --verify)
+        # Every sharded job below runs slice I of 4 (and the model lane its own subset). This fails
+        # if a test is registered twice or falls between slices, so sharding cannot drop one.
+        run: python3 tools/ci_runner_shard.py --verify 4
+
+  runner-stub-suite:
+    # The Runner fast suite on plain Python + numpy 2 + scipy (stub Qt, no GDAL): the same suite
+    # plugin-suites runs on a real QGIS; here the GDAL-backed tests raise the harness's Skip
+    # (tests/registry.need_osgeo) and the numerics run on numpy 2. Split in 4 parallel slices.
+    name: runner-stub-suite (slice ${{ matrix.slice }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install numpy 2 and scipy (no QGIS/GDAL here)
+        run: python -m pip install "numpy>=2" scipy
+      - name: Runner fast suite, slice ${{ matrix.slice }} of 4
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python3 -m nd_breach_runner.tests.run_tests
+        run: python3 tools/ci_runner_shard.py --shard ${{ matrix.slice }}/4
 
-  plugin-suites:
+  fast-checks:
+    # The required check of this name: passes only when fast-checks-core and every
+    # runner-stub-suite slice passed. A skipped or cancelled dependency is a failure here.
+    if: ${{ always() }}
+    needs: [fast-checks-core, runner-stub-suite]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every fast lane passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | python3 -c "import json, sys; n = json.load(sys.stdin); [print(k, v['result']) for k, v in n.items()]; sys.exit(0 if all(v['result'] == 'success' for v in n.values()) else 1)"
+
+  plugin-suites-qt6:
     # The Qt6 / QGIS 4.x leg: conda-forge's unpinned qgis (4.2.x on Qt6, GDAL 3.13, numpy 2 in
     # November 2026). numpy is not pinned: conda-forge's scipy resolves with numpy 2.
+    name: plugin-suites-qt6 (${{ matrix.label }})
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {group: runner, slice: 1, label: "Runner suite 1/4"}
+          - {group: runner, slice: 2, label: "Runner suite 2/4"}
+          - {group: runner, slice: 3, label: "Runner suite 3/4"}
+          - {group: runner, slice: 4, label: "Runner suite 4/4"}
+          - {group: a, slice: 0, label: "Screening, Hazard, Data, PMP"}
+          - {group: b, slice: 0, label: "Finder, GUI lint, wizard, chain"}
     defaults:
       run:
         shell: bash -el {0}
     steps:
       - uses: actions/checkout@v7
+      - name: Week of the conda environment cache
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - name: Provision QGIS (newest conda-forge, Qt6) + scipy
         id: provision
         uses: mamba-org/setup-micromamba@v3
         with:
           environment-name: qgis
+          # The solved environment is cached (setup-micromamba appends a hash of create-args, so
+          # a changed pin is a new cache). numpy/scipy/gdal are not pinned, so the key carries the
+          # ISO week: a stale cache is at most a week old and the next week solves afresh.
+          cache-environment: true
+          cache-environment-key: plugin-suites-qt6-${{ steps.week.outputs.week }}
           # qgis=4.2.3 draco=1.5.7 is a TEMPORARY pin pair. 2026-11-22: conda-forge published
           # draco 1.5.9 while its qgis 4.2.3 build still linked libdraco.so.9, so draco was pinned
           # to 1.5.7. 2026-11-23: conda-forge published qgis 4.4.0, which links libdraco.so.11, and
@@ -152,6 +220,7 @@ jobs:
           create-args: >-
             python=3.12 qgis=4.2.3 numpy scipy gdal pytest draco=1.5.7
       - name: Xvfb for the 1080p GUI lint
+        if: matrix.group == 'b'
         # docs/gui-grammar.md: the "no page scrolls sideways" rule needs a 1920x1080 display;
         # offscreen Qt is 800x600 and skips it. Best effort: when xvfb or the xcb platform
         # plugin is not usable here, the lint runs offscreen in the fallback step below.
@@ -168,6 +237,7 @@ jobs:
           python -c "from qgis.core import Qgis; from qgis.PyQt.QtCore import QT_VERSION_STR; print('QGIS', Qgis.QGIS_VERSION, 'Qt', QT_VERSION_STR)"
           python -c "from osgeo import gdal; print('GDAL', gdal.__version__)"
       - name: Screening suite (mock-QGIS)
+        if: matrix.group == 'a'
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
@@ -177,14 +247,14 @@ jobs:
       # Every suite step below runs even when an earlier suite failed, so one red suite does not
       # hide the others' results (they are skipped only if QGIS could not be provisioned).
       - name: Runner fast suite
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'runner' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           cd "$GITHUB_WORKSPACE"
-          python -m nd_breach_runner.tests.run_tests
+          python tools/ci_runner_shard.py --shard ${{ matrix.slice }}/4
       - name: Hazard suite (real QGIS)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'a' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
@@ -194,24 +264,24 @@ jobs:
           # status under micromamba's `bash -el` even when every script exited 0.
           python DamSafety_Hazard/tests/run_all.py
       - name: Hazard Lite (GDAL + numpy)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'a' }}
         run: |
           cd "$GITHUB_WORKSPACE"
           python DamSafety_HazardLite/tests/test_core.py
       - name: Finder (synthetic terrain, GDAL runs, the three tools in real QGIS)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           cd "$GITHUB_WORKSPACE"
           python -m unittest -v DamSafety_Finder.tests.test_core DamSafety_Finder.tests.test_finder DamSafety_Finder.tests.test_qgis
       - name: Statewide Finder script (tools/mac, made-up tiles and terrain, the Finder's own seam rules)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
         run: |
           cd "$GITHUB_WORKSPACE"
           python tools/mac/test_run_finder_statewide.py -v
       - name: GUI lint on a 1080p display (xvfb, all rules incl. no sideways scroll)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' && steps.xvfb.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && steps.xvfb.outcome == 'success' && matrix.group == 'b' }}
         env:
           QT_QPA_PLATFORM: xcb
         run: |
@@ -219,7 +289,7 @@ jobs:
           # the second form in docs/gui-grammar.md; -a picks a free display number
           xvfb-run -a -s "-screen 0 1920x1080x24" python tools/gui_lint.py
       - name: GUI lint offscreen (fallback when xvfb is unavailable)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' && steps.xvfb.outcome != 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && steps.xvfb.outcome != 'success' && matrix.group == 'b' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
@@ -228,21 +298,21 @@ jobs:
           echo "::warning::xvfb could not be installed; gui_lint ran offscreen (800x600), the sideways-scroll rule was not checked"
           python tools/gui_lint.py
       - name: Runner dam wizard (real QGIS)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           cd "$GITHUB_WORKSPACE"
           python DamSafety_Runner/tests/realqt_wizard.py
       - name: Runner batch chain (real QGIS, stages mocked)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           cd "$GITHUB_WORKSPACE"
           python DamSafety_Runner/tests/realqt_chain.py
       - name: Suite dam data and Setup (real QGIS, pytest)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'a' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
@@ -251,7 +321,7 @@ jobs:
           # every test has passed (the realqt scripts end the same way)
           python -c "import os, sys, pytest; rc = pytest.main(['-q', '-p', 'no:cacheprovider', 'DamSafety_Runner/tests/suite_dams', 'DamSafety_Setup/tests', 'DamSafety_Core/tests/test_suite_menu_once.py', 'DamSafety_Data/tests/test_pack_build.py', 'DamSafety_Data/tests/test_packengine_shared.py', 'DamSafety_Data/tests/test_updater_shared.py', 'DamSafety_Data/tests/test_pack_refresh.py', 'DamSafety_Data/tests/test_sources_m21_m23_p1.py', 'DamSafety_Data/tests/test_pack_build_v1_nlcd.py', 'DamSafety_Data/tests/test_imagery.py', 'DamSafety_Data/tests/test_security_pass3.py']); sys.stdout.flush(); os._exit(int(rc))"
       - name: PMP light tests + StreamStats (offline, real QGIS)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'a' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
@@ -260,14 +330,25 @@ jobs:
           python DamSafety_PMP/tests/run_tests.py
           python -c "import os, sys, pytest; rc = pytest.main(['-q', '-p', 'no:cacheprovider', 'DamSafety_PMP/tests/test_streamstats.py', 'DamSafety_PMP/tests/test_streamstats_dialog.py', 'DamSafety_PMP/tests/test_qgis_transport.py']); sys.stdout.flush(); os._exit(int(rc))"
 
-  plugin-suites-ltr:
+  plugin-suites-ltr-run:
     # The LTR / Qt5 leg (audit CI matrix 2026-11-07): the same suites as plugin-suites on the
     # official QGIS 3.34 image (Ubuntu 22.04, PyQGIS on the system python3, Qt5, GDAL 3.4,
     # pip numpy 1.x; xvfb is in the image). Nothing comes from conda here. The image is rebuilt
     # by the QGIS project from the release-3_34 branch; should Docker Hub retire the tag, switch
     # `image:` to a `final-3_34_*` point-release tag (same layout) - see docs/CI.md.
+    name: plugin-suites-ltr-run (${{ matrix.label }})
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {group: runner, slice: 1, label: "Runner suite 1/4"}
+          - {group: runner, slice: 2, label: "Runner suite 2/4"}
+          - {group: runner, slice: 3, label: "Runner suite 3/4"}
+          - {group: runner, slice: 4, label: "Runner suite 4/4"}
+          - {group: a, slice: 0, label: "Screening, Hazard, Data, PMP"}
+          - {group: b, slice: 0, label: "Finder, GUI lint, wizard, chain"}
     container:
       image: qgis/qgis:release-3_34
     env:
@@ -306,73 +387,111 @@ jobs:
             || echo "::warning::blas_selfcheck could not finish with this runner's own OpenBLAS kernels (see the lines above)"
           python3 tools/blas_selfcheck.py
       - name: Screening suite (mock-QGIS)
+        if: matrix.group == 'a'
         run: python3 DamSafety_Screening/tests/run_all.py
       - name: Runner fast suite
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
-        run: python3 -m nd_breach_runner.tests.run_tests
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'runner' }}
+        run: python3 tools/ci_runner_shard.py --shard ${{ matrix.slice }}/4
       - name: Hazard suite (real QGIS)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'a' }}
         run: python3 DamSafety_Hazard/tests/run_all.py
       - name: Hazard Lite (GDAL + numpy)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'a' }}
         run: python3 DamSafety_HazardLite/tests/test_core.py
       - name: Finder (synthetic terrain, GDAL runs, the three tools in real QGIS)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
         env:
           QT_QPA_PLATFORM: offscreen
         run: python3 -m unittest -v DamSafety_Finder.tests.test_core DamSafety_Finder.tests.test_finder DamSafety_Finder.tests.test_qgis
       - name: Statewide Finder script (tools/mac, made-up tiles and terrain, the Finder's own seam rules)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
         run: python3 tools/mac/test_run_finder_statewide.py -v
       - name: Xvfb probe for the 1080p GUI lint
         # xvfb ships in the image (the apt line above makes sure); the probe checks that Qt5's
         # xcb plugin sees the 1920x1080 virtual screen, else the lint runs offscreen below
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
         id: xvfb
         continue-on-error: true
         run: xvfb-run -a -s "-screen 0 1920x1080x24" env QT_QPA_PLATFORM=xcb python3 -c "from qgis.PyQt.QtWidgets import QApplication; a = QApplication([]); g = a.primaryScreen().availableGeometry(); print('xvfb screen', g.width(), 'x', g.height()); raise SystemExit(0 if g.width() >= 1280 else 1)"
       - name: GUI lint on a 1080p display (xvfb, all rules incl. no sideways scroll)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' && steps.xvfb.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && steps.xvfb.outcome == 'success' && matrix.group == 'b' }}
         env:
           QT_QPA_PLATFORM: xcb
         run: xvfb-run -a -s "-screen 0 1920x1080x24" python3 tools/gui_lint.py
       - name: GUI lint offscreen (fallback when xvfb is unavailable)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' && steps.xvfb.outcome != 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && steps.xvfb.outcome != 'success' && matrix.group == 'b' }}
         run: |
           echo "::warning::xvfb / xcb not usable in the LTR image; gui_lint ran offscreen (800x600), the sideways-scroll rule was not checked"
           python3 tools/gui_lint.py
       - name: Runner dam wizard (real QGIS)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
         run: python3 DamSafety_Runner/tests/realqt_wizard.py
       - name: Runner batch chain (real QGIS, stages mocked)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
         run: python3 DamSafety_Runner/tests/realqt_chain.py
       - name: Suite dam data and Setup (real QGIS, pytest)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'a' }}
         run: |
           python3 -c "import os, sys, pytest; rc = pytest.main(['-q', '-p', 'no:cacheprovider', 'DamSafety_Runner/tests/suite_dams', 'DamSafety_Setup/tests', 'DamSafety_Data/tests/test_pack_build.py', 'DamSafety_Data/tests/test_packengine_shared.py', 'DamSafety_Data/tests/test_updater_shared.py', 'DamSafety_Data/tests/test_pack_refresh.py', 'DamSafety_Data/tests/test_sources_m21_m23_p1.py', 'DamSafety_Data/tests/test_pack_build_v1_nlcd.py', 'DamSafety_Data/tests/test_imagery.py', 'DamSafety_Data/tests/test_security_pass3.py']); sys.stdout.flush(); os._exit(int(rc))"
       - name: PMP light tests + StreamStats (offline, real QGIS)
-        if: ${{ !cancelled() && steps.provision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'a' }}
         run: |
           python3 DamSafety_PMP/tests/run_tests.py
           python3 -c "import os, sys, pytest; rc = pytest.main(['-q', '-p', 'no:cacheprovider', 'DamSafety_PMP/tests/test_streamstats.py', 'DamSafety_PMP/tests/test_streamstats_dialog.py', 'DamSafety_PMP/tests/test_qgis_transport.py']); sys.stdout.flush(); os._exit(int(rc))"
 
-  model-tests:
-    # The Runner's --models suite: the fast tests plus every test that runs a real model.
-    # LISFLOOD-FP is built from the official 8.3 source (Zenodo) with the Runner's own patch
-    # script, cached until that script changes; ANUGA gets its own conda env, as on a user's
-    # machine (NDBREACH_ANUGA_PYTHON).
+  plugin-suites:
+    # The required check of this name (Qt6 / QGIS 4.x leg): passes only when every
+    # plugin-suites-qt6 slice passed.
+    if: ${{ always() }}
+    needs: [plugin-suites-qt6]
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 5
+    steps:
+      - name: Every slice passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | python3 -c "import json, sys; n = json.load(sys.stdin); [print(k, v['result']) for k, v in n.items()]; sys.exit(0 if all(v['result'] == 'success' for v in n.values()) else 1)"
+
+  plugin-suites-ltr:
+    # The required check of this name (QGIS 3.34 LTR / Qt5 leg): passes only when every
+    # plugin-suites-ltr-run slice passed.
+    if: ${{ always() }}
+    needs: [plugin-suites-ltr-run]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every slice passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | python3 -c "import json, sys; n = json.load(sys.stdin); [print(k, v['result']) for k, v in n.items()]; sys.exit(0 if all(v['result'] == 'success' for v in n.values()) else 1)"
+
+  model-tests:
+    # The Runner's real-model tests (LISFLOOD-FP, ANUGA) are an hour of CPU. A pull request runs a
+    # cheap subset (tools/ci_runner_shard.py --models-smoke): the gmsh tests of the fast suite, which
+    # only run where python-gmsh is installed (this job), and the LISFLOOD-FP model tests that need
+    # no ANUGA. The whole `--models` suite runs every night, and on demand, from model-tests.yml.
+    # (DamSafety_Runner/tests/test_gmsh_ci.py reads this job's conda line, so it stays in this file.)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash -el {0}
     steps:
       - uses: actions/checkout@v7
+      - name: Week of the conda environment cache
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - name: Provision QGIS + a scipy-compatible numpy
         uses: mamba-org/setup-micromamba@v3
         with:
           environment-name: qgis
+          # Cached like plugin-suites-qt6: the key carries the ISO week because numpy<2, scipy and
+          # gdal are not pinned (a changed create-args is a new cache by itself). model-tests.yml
+          # builds the same environment and shares this cache.
+          cache-environment: true
+          cache-environment-key: model-tests-${{ steps.week.outputs.week }}
           # qgis=4.2.3 draco=1.5.7 is a TEMPORARY pin pair. 2026-11-22: conda-forge published
           # draco 1.5.9 while its qgis 4.2.3 build still linked libdraco.so.9, so draco was pinned
           # to 1.5.7. 2026-11-23: conda-forge published qgis 4.4.0, which links libdraco.so.11, and
@@ -381,10 +500,6 @@ jobs:
           # a qgis 4.4 env is checked green (the unpinned validation workflows show it).
           create-args: >-
             python=3.12 qgis=4.2.3 numpy<2 scipy gdal python-gmsh draco=1.5.7
-      - name: ANUGA environment (conda-forge)
-        run: |
-          micromamba create -y -n anuga -c conda-forge python=3.12 anuga=4.0.1 scipy
-          echo "NDBREACH_ANUGA_PYTHON=$(micromamba run -n anuga python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
       - name: Cache the patched LISFLOOD-FP
         id: lisflood-cache
         uses: actions/cache@v6
@@ -400,10 +515,10 @@ jobs:
           unzip -q lisflood.zip
           bash "$GITHUB_WORKSPACE/DamSafety_Runner/scripts/build_lisflood_linux.sh" \
             "$RUNNER_TEMP/LISFLOOD-FP-8.3/source" "$HOME/lisflood-nd"
-      - name: Runner model suite (LISFLOOD-FP + ANUGA)
+      - name: Runner model smoke (gmsh tests + LISFLOOD-FP model tests)
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           cd "$GITHUB_WORKSPACE"
           export NDBREACH_LISFLOOD="$HOME/lisflood-nd/lisflood"
-          python -m nd_breach_runner.tests.run_tests --models
+          python tools/ci_runner_shard.py --models-smoke
