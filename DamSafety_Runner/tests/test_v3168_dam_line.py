@@ -245,11 +245,13 @@ def v3168_prepare_puts_the_dam_at_its_pack_line_and_none_for_a_neighbour():
         d = tempfile.mkdtemp(prefix="ndbr_v3168_d_")
         try:
             fb = fq.QgsProcessingFeedback()
+            exe = os.path.join(d, "lisflood")       # run_settings wants a real file here
+            open(exe, "w").close()
             params = {"DAM_ID": dam_id, "DAM_POINT": fq.QgsPointXY(*pt), "HEIGHT_FT": 25,
                       "STORAGE_ACFT": 500, "TOP_FT": 1850, "AREA_AC": 60,
                       "DEM": _FakeRaster(), "CELL": 20.0, "LENGTH_MI": 1.0,
                       "HALF_WIDTH_MI": 0.5, "STEP_MI": 1.0, "MAX_RUNS": 1,
-                      "LISFLOOD_EXE": "x", "DAMS_FOLDER": d}
+                      "LISFLOOD_EXE": exe, "DAMS_FOLDER": d}
             dam, _st, _src, _w, xy, _inflow, _folder = a.prepare(params, fq.QgsProcessingContext(),
                                                                   fb)
             return dam, xy, list(fb.info)
