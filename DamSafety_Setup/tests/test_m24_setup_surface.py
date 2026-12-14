@@ -75,23 +75,25 @@ def test_initgui_wires_the_setup_dialog():
         "initGui never connects a menu action to self.open_status (setup/status dialog)"
 
 
-def test_initgui_wires_the_status_dock():
-    fn = _method("initGui")
-    assert "show_dock" in _connected_slots(fn), \
-        "initGui never connects a menu action to self.show_dock (status dock)"
+def test_setup_dialog_opens_the_status_dock():
+    """Setup 1.4.0: the dock opens from a button of Suite setup / status (one menu entry for
+    the job, not a second "Suite status dock..." entry beside it)."""
+    fn = _method("open_status")
+    assert any(isinstance(c, ast.Attribute) and c.attr == "show_dock"
+               for c in ast.walk(fn)), \
+        "Suite setup / status never reaches self.show_dock (status dock)"
 
 
-def test_initgui_adds_both_actions_to_the_menu():
+def test_initgui_adds_the_setup_action_only_once():
     added = _added_to_menu(_method("initGui"))
     assert "setup_action" in added, "initGui never adds the setup dialog action to the menu"
-    assert "dock_action" in added, "initGui never adds the status dock action to the menu"
+    assert "dock_action" not in added, "the status dock is a button of the setup dialog now"
 
 
-def test_unload_removes_both_actions_and_the_dock():
+def test_unload_removes_the_action_and_the_dock():
     fn = _method("unload")
     removed = _removed_from_menu(fn)
     assert "setup_action" in removed, "unload never removes the setup dialog action"
-    assert "dock_action" in removed, "unload never removes the status dock action"
     assert any(isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
                and c.func.attr == "removeDockWidget" for c in ast.walk(fn)), \
         "unload never removes the dock widget"
