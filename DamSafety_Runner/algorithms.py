@@ -295,21 +295,6 @@ def _nearest_on_line(line, xy):
     return best
 
 
-def _distance_to_line(xy, line):
-    """Shortest distance (m) from point xy to the polyline `line` [(x, y), ...]."""
-    px, py = float(xy[0]), float(xy[1])
-    best = float("inf")
-    for (ax, ay), (bx, by) in zip(line[:-1], line[1:]):
-        dx, dy = bx - ax, by - ay
-        L2 = dx * dx + dy * dy
-        t = 0.0 if L2 <= 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
-        cx, cy = ax + t * dx, ay + t * dy
-        best = min(best, ((px - cx) ** 2 + (py - cy) ** 2) ** 0.5)
-    if len(line) == 1:
-        best = ((px - line[0][0]) ** 2 + (py - line[0][1]) ** 2) ** 0.5
-    return best
-
-
 def _dwr_ids(dam_id, rec):
     """The DWR structure numbers a dam may carry: dam.json's dwr_structure_id and the digits of
     a 'DWR-2801' style dam ID. Strings without leading zeros. A Finder candidate id
@@ -2325,7 +2310,7 @@ class RunDamAlgorithm(_Base):
         self.addParameter(QgsProcessingParameterFeatureSource(
             "DAM_LINES", "DWR dam lines (crest; used instead of the inventory point)",
             [SOURCE_LINE], optional=True))
-        self._text("STRUCTURE_ID", "DWR structure id for the dam line (empty = nearest line)",
+        self._text("STRUCTURE_ID", "DWR structure id for the dam line (empty = the DWR number in the Dam ID or dam.json, else the NID looked up in the DWR dams)",
                    optional=True)
         self._num("HEIGHT_FT", "Dam height (ft; empty = from dam.json)", optional=True,
                   minimum=0.1)
@@ -2442,124 +2427,85 @@ class RunDamAlgorithm(_Base):
                     sflags.ENV_ALLOW)))
         return sflags.overridden_text(entry, dam_id)
 
-    def _pack_dam_lines(self, parameters, context):
-        """3.168.0: (layer, where) of the offline pack's DWR dam lines for a single-dam run that
-        gives no DAM_LINES and no CREST_LINE, the same file the batch tool reads (3.20.13,
-        dwr_lines.pack_source); (None, why not) otherwise. NDBREACH_NO_DWR_LINES=1 turns it off.
-        Never raises: a run without the pack goes on as before, from the dam point."""
-        if self.parameterDefinition("CREST_LINE") is not None and parameters.get("CREST_LINE"):
-            return None, "a crest line is given"
-        if dwr_lines.env_off():
-            return None, "off ({})".format(dwr_lines.ENV)
-        try:
-            path, label = dwr_lines.pack_source()
-        except Exception as e:                                    # noqa: BLE001
-            return None, "{}: {}".format(type(e).__name__, e)
-        if not path:
-            return None, label
-        try:
-            from qgis.core import QgsVectorLayer
-            lyr = QgsVectorLayer(path, "DWR dam lines", "ogr")
-        except Exception as e:                                    # noqa: BLE001
-            return None, "{}: {}".format(type(e).__name__, e)
-        if not lyr.isValid():
-            return None, "{} did not open".format(path)
-        self.__dict__.setdefault("_keep_layers", []).append(lyr)
-        return lyr, label or path
-
-    def _dam_line_ids(self, parameters, context):
-        """The structure ids to match the dam line by: STRUCTURE_ID, else what the batch tool
-        uses (dwr_lines.structure_ids): the DWR number of a 'DWR-2801' Dam ID, dam.json's
-        dwr_structure_id, then a NID (ND00199, dam.json nid_id) looked up in the pack's DWR
-        dams."""
-        sid = self._str(parameters, "STRUCTURE_ID", context) if self.parameterDefinition("STRUCTURE_ID") else ""
-        if sid:
-            return [sid]
-        dam_id = self._str(parameters, "DAM_ID", context) if self.parameterDefinition("DAM_ID") else ""
-        try:
-            nid_lookup = dwr_lines.nid_lookup_for(dwr_lines.dams_source())
-        except Exception:                                        # noqa - no pack dams file
-            nid_lookup = None
-        ids = [k for k, _how in dwr_lines.structure_ids(
-            dam_id, rec=getattr(self, "_dam_rec", None), nid_lookup=nid_lookup)]
-        for k in sorted(_dwr_ids(dam_id, getattr(self, "_dam_rec", None))):
-            if k not in ids:
-                ids.append(k)
-        if not ids and re.match(r"^\s*\d+\s*$", dam_id or ""):
-            ids = [dam_id.strip().lstrip("0") or "0"]
-        return ids
-
-    def _crest_from_dam_line(self, parameters, context, work, dam_xy):
-        """The crest is the dam line, not the inventory point. Returns (xy, note) or (None, "").
-        3.168.0: with no DAM_LINES the offline pack's DWR dam lines are used, matched by the
-        dam's DWR structure number, else the nearest line within 500 m."""
-        pack_note = ""
-        self.__dict__["_dam_line_why"] = ""
-        if self.parameterDefinition("DAM_LINES") is None or not parameters.get("DAM_LINES"):
-            lines, where = self._pack_dam_lines(parameters, context)
-            if lines is None:
-                self.__dict__["_dam_line_why"] = where
-                return None, "", None
-            pack_note = " (the offline pack's DWR dam lines, {})".format(where)
-            ids = self._dam_line_ids(parameters, context)
+    def _dwr_dam_line(self, dam, parameters, context, work, dam_xy, log):
+        """3.168.0: the dam line of a one-dam run, found the way the batch finds it
+        (core/dwr_lines: resolve, find, find_in_lines). From the DAM_LINES layer when one is
+        given, else from the offline pack's DWR dam lines (not when a CREST_LINE is given or
+        NDBREACH_DWR_LINES is off). The line is the one of the dam's structure id (STRUCTURE_ID,
+        the DWR number of the Dam ID or dam.json, or the NID looked up in the DWR dams); a dam
+        with no line of its own gets none, never a neighbour's. A line is used only when it
+        passes the guard (its nearest point within NEAR_M of the dam point, its centre within
+        CENTRE_M); parts that meet are one line. Returns the new dam point (the line's length
+        midpoint; dam.crest_line_xy is set) or None; dam._dam_line_info is the record
+        (run_report.json: dam_line). Never raises for a missing or unreadable pack."""
+        layer = index = to_work = None
+        why = ""
+        tctx = context.transformContext()
+        if self.parameterDefinition("DAM_LINES") is not None and parameters.get("DAM_LINES"):
+            lay = self.parameterAsSource(parameters, "DAM_LINES", context)
+            if lay is None:
+                return None
+            try:
+                fid = dwr_lines.id_field_of(qio.field_names(lay))
+                to_lay = QgsCoordinateTransform(lay.sourceCrs(), work, tctx)
+                to_src = QgsCoordinateTransform(work, lay.sourceCrs(), tctx)
+                layer = (qio.lines(lay, to_lay, to_src, dam_xy, dwr_lines.LAYER_RADIUS_M,
+                                   fields=[fid] if fid else ()), fid)
+            except Exception as e:                            # noqa: BLE001 - never fail the run
+                dwr_lines.not_used(dam, "DWR dam lines layer not read ({}: {})".format(
+                    type(e).__name__, e))
+                log("DWR dam lines: not used ({}).".format(dam._dam_line_info["why"]))
+                return None
         else:
-            lines = self.parameterAsSource(parameters, "DAM_LINES", context)
-            ids = None
-        if lines is None:
-            return None, "", None
-        if ids is not None:
-            for sid in ids + [""]:
-                got = self._nearest_dam_line(lines, sid, context, work, dam_xy)
-                # the pack's line must be near the point: a matched id far away is a typo
-                if got[0] is not None and got[3] <= dwr_lines.NEAR_M:
-                    return got[0], got[1].rstrip(".") + pack_note + ".", got[2]
-            self.__dict__["_dam_line_why"] = "no DWR dam line within {:.0f} m{}".format(
-                dwr_lines.NEAR_M, pack_note)
-            return None, "", None
-        sid = self._str(parameters, "STRUCTURE_ID", context) if self.parameterDefinition("STRUCTURE_ID") else ""
-        return self._nearest_dam_line(lines, sid, context, work, dam_xy)[:3]
+            if self.parameterDefinition("CREST_LINE") is not None and parameters.get("CREST_LINE"):
+                dwr_lines.not_used(dam, "a crest line (CREST_LINE) is given")
+                return None
+            if dwr_lines.env_off():
+                dwr_lines.not_used(dam, "off ({})".format(dwr_lines.ENV))
+                log("DWR dam lines: not used ({}).".format(dam._dam_line_info["why"]))
+                return None
+            index, path, label = dwr_lines.open_lines()                    # never raises
+            if index is not None:
+                crs = QgsCoordinateReferenceSystem(index.crs) if index.crs else None
+                if crs is None or not crs.isValid():
+                    index, label = None, dwr_lines.unknown_crs_text(path, index.crs)
+            if index is None:
+                dwr_lines.not_used(dam, label)
+                log("DWR dam lines: not used ({}).".format(label))
+                return None
+            ct = QgsCoordinateTransform(crs, work, tctx)
 
-    def _nearest_dam_line(self, lines, sid, context, work, dam_xy):
-        """(xy, note, line, distance m) of the dam line with structure id `sid` (any line when
-        empty: the nearest, within 500 m of the point) or (None, "", None, inf)."""
-        tf = QgsCoordinateTransform(lines.sourceCrs(), work, context.transformContext())
-        best = None
-        key = dwr_lines.sid_key(sid) if sid else ""
-        # 3.168.0: the id field by the batch tool's names (structure_id, structure_ of a
-        # shapefile, ...); a layer with none cannot be matched by id
-        try:
-            idf = dwr_lines.id_field_of(lines.fields().names())
-        except Exception:                                        # noqa
-            idf = ""
-        if sid and not idf:              # no id field to match: the nearest line, as with no id
-            sid = key = ""
-        for feat in lines.getFeatures():
-            if sid and str(feat[idf]) != str(sid) and dwr_lines.sid_key(feat[idf]) != key:
-                continue
-            g = feat.geometry()
-            if g is None or g.isEmpty():
-                continue
-            g.transform(tf)
-            parts = g.asMultiPolyline() if g.isMultipart() else [g.asPolyline()]
-            part = max(parts, key=lambda pl: len(pl))
-            if len(part) < 2:
-                continue
-            mid = _line_midpoint(part)
-            line = [(p.x(), p.y()) for p in part]
-            # 3.168.0: how far the point is from the line itself (dwr_lines.NEAR_M is that
-            # distance), not from its midpoint: a long dam's own line has a far midpoint
-            d = _distance_to_line(dam_xy, line)
-            dm = ((mid.x() - dam_xy[0]) ** 2 + (mid.y() - dam_xy[1]) ** 2) ** 0.5
-            if best is None or d < best[0]:
-                best = (d, (mid.x(), mid.y()), line, dm)
-            if sid:
-                break
-        if best is None:
-            return None, "", None, float("inf")
-        if not sid and best[0] > 500:
-            return None, "", None, float("inf")
-        return best[1], ("Crest taken from the dam line ({:.0f} m from the inventory point; "
-                         "its middle {:.0f} m).".format(best[0], best[3])), best[2], best[0]
+            def to_work(pts, ct=ct):
+                out = []
+                for x, y in pts:
+                    q = ct.transform(QgsPointXY(float(x), float(y)))
+                    out.append((q.x(), q.y()))
+                return out
+            why = label
+        sid = (self._str(parameters, "STRUCTURE_ID", context)
+               if self.parameterDefinition("STRUCTURE_ID") else "")
+
+        def nid(v):
+            found = dwr_lines.nid_lookup_for(dwr_lines.dams_source())
+            return found(v) if found else ""
+        nid_id = (self._str(parameters, "NID_ID", context)
+                  if self.parameterDefinition("NID_ID") is not None else "")
+        attrs = {}
+        if sid:
+            attrs["structure_id"] = sid
+        if nid_id:
+            attrs["nid_id"] = nid_id
+        ids = dwr_lines.structure_ids(dam.dam_id, attrs, getattr(self, "_dam_rec", None),
+                                      nid_lookup=nid)
+        new, info, warn = dwr_lines.resolve(dam, dam_xy, ids, index, to_work, layer, why)
+        if info and info.get("used"):
+            log("Dam line: " + info.get("text", ""))
+            return new
+        if warn:
+            log(warn)
+        elif info and info.get("why"):
+            log("DWR dam lines: not used ({}).".format(info["why"]))
+        return None
 
     def dam_point(self, parameters, context, crs):
         """The dam point in `crs`: the parameter, else dam.json's point (v3.2.0)."""
@@ -2586,15 +2532,12 @@ class RunDamAlgorithm(_Base):
         # 3.12.5: the point as given, before the snap to the dam line and the mid-crest move
         # (workflow.place_midcrest records it and the move)
         dam._point_original = (dam_xy.x(), dam_xy.y())
-        snapped, note, line = self._crest_from_dam_line(parameters, context, work, (dam_xy.x(), dam_xy.y()))
+        snapped = self._dwr_dam_line(dam, parameters, context, work, (dam_xy.x(), dam_xy.y()),
+                                     feedback.pushInfo)
         if snapped is not None:
             dam_xy = QgsPointXY(snapped[0], snapped[1])
-            dam.crest_line_xy = line
-            feedback.pushInfo(note)
             feedback.pushInfo("Dam line will be raised to the inventory crest ({} vertices).".format(
-                0 if not line else len(line)))
-        elif getattr(self, "_dam_line_why", ""):
-            feedback.pushInfo("DWR dam lines: not used ({}).".format(self._dam_line_why))
+                len(dam.crest_line_xy)))
         info = self.__dict__.setdefault("_rec_info", {})
         info["point"] = self.point_info(pt, dem.crs(), work, (dam_xy.x(), dam_xy.y()), context)
         for n in info.get("read") or []:

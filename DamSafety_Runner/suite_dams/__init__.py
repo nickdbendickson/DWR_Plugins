@@ -191,7 +191,8 @@ def dams(uri, name="", county="", limit=DAM_LIMIT, lines_uri=None, hidden=None):
                 scol = col("structure_id") or col("structure_")
                 if num and scol:
                     # an id stored as 2801, 2801.0 or '02801' (the integer value), or as text
-                    ors.append('(CAST("{0}" AS INTEGER) = ? OR CAST("{0}" AS TEXT) = ?)'.format(scol))
+                    ors.append('((CAST("{0}" AS INTEGER) = ? AND CAST("{0}" AS INTEGER) > 0) '
+                               'OR CAST("{0}" AS TEXT) = ?)'.format(scol))
                     args += [int(num.group(1)), num.group(1)]
                 where.append("(" + " OR ".join(ors) + ")")
             sql = 'SELECT * FROM "{}"'.format(table)

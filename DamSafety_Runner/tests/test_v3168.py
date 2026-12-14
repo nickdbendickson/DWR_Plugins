@@ -139,19 +139,61 @@ def v3168_every_runner_result_has_a_style():
 
 
 @test
-def v3168_dam_line_distance_is_to_the_line_not_its_middle():
-    """Bugbot on #748: NEAR_M is the distance to the line; a 1.7 km dam's own line has its
-    middle 850 m from a point on one end."""
-    from nd_breach_runner import algorithms as alg
-    line = [(0.0, 0.0), (1700.0, 0.0)]
-    assert alg._distance_to_line((1650.0, 20.0), line) == 20.0
-    assert abs(alg._distance_to_line((1800.0, 0.0), line) - 100.0) < 1e-9
-    assert alg._distance_to_line((-30.0, 40.0), line) == 50.0
-
-
 @test
 def v3168_nid_dam_id_finds_its_structure_id():
     """Bugbot on #748: a NID Dam ID (ND00199) is looked up in the DWR dams, as the batch does."""
     from nd_breach_runner.core import dwr_lines
     assert [k for k, _h in dwr_lines.structure_ids("ND00199", nid_lookup=lambda n: "2801")] == ["2801"]
     assert dwr_lines.id_field_of(["fid", "Structure_"]) == "Structure_"
+
+
+@test
+def v3168_quick_try_report_end_to_end_from_the_sample_folder():
+    """The sample's report as run_dam writes it: _quick_try(model_dir, st) decides (a sample.json
+    beside the model folder and a clock of 6 h or less), the run report records it as
+    quick_try, and render_report headlines QUICK TRY instead of "NOT RELIABLE FOR A SUBMITTAL"
+    when only the extent and spreading checks fail. A report with a real problem, or from a
+    folder that is not the sample, keeps FAIL. (run_dam itself is not run here.)"""
+    import copy
+    from nd_breach_runner.tests.test_culvert_match import _MIN_REPORT
+
+    class St(object):
+        sim_max_hr = 6.0
+
+    def report(**kw):
+        r = copy.deepcopy(_MIN_REPORT)
+        r["cut_off"] = {"reason": "duration cap"}
+        r["lisflood_runs"][0]["spread"] = {"still_spreading": True}
+        r.update(kw)
+        r["health"] = rh.assess(r)
+        return r
+
+    tmp = tempfile.mkdtemp()
+    try:
+        model = os.path.join(tmp, "DWR-2801", "_breach_model")
+        os.makedirs(model)
+        open(os.path.join(tmp, "DWR-2801", "sample.json"), "w").write("{}")
+        quick = workflow._quick_try(model, St())
+        assert quick is True
+        md = workflow.render_report(report(quick_try=quick))
+        assert "QUICK TRY" in md and "NOT RELIABLE FOR A SUBMITTAL" not in md, md[:600]
+        assert "extent" in md.split("## Result")[0], md[:600]
+        # the same flood in a folder that is not the sample, or with a long clock: FAIL as before
+        other = os.path.join(tmp, "DWR-9999", "_breach_model")
+        os.makedirs(other)
+        md = workflow.render_report(report(quick_try=workflow._quick_try(other, St())))
+        assert "QUICK TRY" not in md and "NOT RELIABLE FOR A SUBMITTAL" in md, md[:600]
+        St.sim_max_hr = 48.0
+        md = workflow.render_report(report(quick_try=workflow._quick_try(model, St())))
+        assert "QUICK TRY" not in md and "NOT RELIABLE FOR A SUBMITTAL" in md, md[:600]
+        # a real problem in a sample run is still a FAIL: mass balance off
+        St.sim_max_hr = 6.0
+        r = report(quick_try=True)
+        r["lisflood_runs"][0]["stats"]["max_volume_error_pct"] = 3.0
+        r["health"] = rh.assess(r)
+        md = workflow.render_report(r)
+        assert "QUICK TRY" not in md and "NOT RELIABLE FOR A SUBMITTAL" in md, md[:600]
+        # the health status itself stays fail: only its wording changes
+        assert report(quick_try=True)["health"]["status"] == "fail"
+    finally:
+        shutil.rmtree(tmp)

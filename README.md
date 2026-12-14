@@ -11,8 +11,13 @@ They install separately and work together through a shared suite data folder.
 2. Download the plugin zips of the [latest release](https://github.com/nickdbendickson/DWR_Plugins/releases/latest)
    (route 4: nothing to compile) and, in QGIS, *Plugins → Manage and Install Plugins… → Install from
    ZIP* each one, **DamSafety Core first**, then Setup, Data, Runner and Hazard.
-3. *Plugins → Dam safety → Start here…*: pick the offline pack folder, or press *Try the sample
-   dam…* when you have no pack yet.
+3. *Plugins → Dam safety → Start here…*: pick the offline pack folder.
+
+**Until the next release:** the newest release at the time of writing (v2026.12.09.1: Core 1.21.0,
+Setup 1.3.4, Runner 3.154.0) does not have *Try the sample dam…* or *Build an offline pack…* on
+*Start here…* (Setup 1.5.0), *Run now* in the dam wizard, or the Dams-folder default described in the
+changelog. To use them now, install from a checkout of `main` (route 1) or from a release newer than
+v2026.12.09.1; with the older zips, build or download the offline pack first.
 
 | Plugin | Folder | What it does |
 |---|---|---|
