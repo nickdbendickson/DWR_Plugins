@@ -1890,7 +1890,7 @@ def latest_arrival_lower_bound(iterations, t_ref_hr=0.0):
         return False, clock, ""
     return True, clock, (
         "a lower bound: {:.2f} ac ({} of the wet area) was first wet in the last {:.0f}% of the "
-        "{:.1f} h LISFLOOD-FP clock".format(
+        "{:.1f} h model clock".format(
             late, _spread_pct(float(sp.get("late_frac") or 0.0)),
             100.0 * (1.0 - SPREAD_LATE_WINDOW), float(last.get("sim_time_hr") or 0.0)))
 
@@ -4444,14 +4444,14 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             warnings.append(bmsg)
             log(bmsg)
     if lfmod.is_gpu(st.lisflood_exe):
-        gmsg = ("This run uses Boann (LISFLOOD-FP 8.3's ACC scheme rewritten as GPU "
-                "kernels, on {}), not LISFLOOD-FP itself. It matched LISFLOOD-FP 8.3 within "
-                "millimetres across the test cases (DWR-2801 at 30 m, Lake Delhi 2010), the "
-                "breach-inflow cell included: the point source enters in LISFLOOD-FP's order by "
-                "default ('physicalinflow' in the .par keeps a mass-conserving order instead - a "
-                "lower, CFL-independent breach-cell depth, differing from LISFLOOD-FP only at the "
-                "breach cell and its near field). It is new: confirm a final hazard classification "
-                "with a LISFLOOD-FP run.".format(lfmod.gpu_backend_note()))
+        # 3.168.0: Boann's ACC is the suite's own clean-room local-inertial solver (Boann 8.7.0+),
+        # and the final run for a result you sign is Boann FV1 (Runner 3.136.0), not LISFLOOD-FP
+        gmsg = ("This run uses Boann, fast (ACC: the local-inertial scheme of Bates et al. 2010, "
+                "on {}), not LISFLOOD-FP itself. It matches LISFLOOD-FP 8.3 within millimetres "
+                "across the test cases (DWR-2801 at 30 m, Lake Delhi 2010). ACC is for "
+                "screening and everyday runs: for an EAP map or a class you sign, run it again "
+                "with 'Final run (EAP): Boann FV1 on 4 m cells' ticked.".format(
+                    lfmod.gpu_backend_note()))
         if gmsg not in warnings:
             warnings.append(gmsg)
             log(gmsg)
@@ -4486,9 +4486,9 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             _scheme = "shock-capturing (an HLLC finite-volume solver of"
         fmsg = ("This run uses Boann, {} the 2-D shallow-water equations, on {}), not LISFLOOD-FP "
                 "itself. It is well balanced (lake at rest to machine precision) and reproduces the "
-                "analytical dam-break (Ritter) solution, but it is a different numerical scheme from "
-                "LISFLOOD-FP and is new: confirm a final hazard classification with a LISFLOOD-FP "
-                "run.".format(_scheme, lfmod.gpu_backend_note()))
+                "analytical dam-break (Ritter) solution; it is a different numerical scheme from "
+                "LISFLOOD-FP, checked against HEC-RAS 2D, TRITON and laboratory dam breaks (see "
+                "docs/USER_GUIDE.md, Which flood engine to pick).".format(_scheme, lfmod.gpu_backend_note()))
         if fmsg not in warnings:
             warnings.append(fmsg)
             log(fmsg)
@@ -5439,7 +5439,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                               if _builtin_run else
                               lfmod.engine_label(st.lisflood_exe)
                               if lfmod.is_gpu_quadtree(st.lisflood_exe) else
-                              "Boann (ACC scheme on the GPU; NOT LISFLOOD-FP)"
+                              "Boann, fast (ACC scheme; NOT LISFLOOD-FP)"
                               if lfmod.is_gpu(st.lisflood_exe) else
                               "Boann, sub-grid finite volume (coarse HLLC with LiDAR sub-cells; "
                               "NOT LISFLOOD-FP)"
@@ -5529,6 +5529,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     report["run_finished"] = datetime.datetime.now().isoformat(timespec="seconds")
     report["elapsed_min"] = round((time.time() - t_start) / 60.0, 1)
     res.report_json = os.path.join(model_dir, "run_report.json")
+    report["quick_try"] = _quick_try(model_dir, st)          # 3.168.0: the sample's first try
     report["health"] = run_health.assess(report)             # 3.46.0: the run health card
     _write_json(res.report_json, report)
     res.report_md = os.path.join(model_dir, "run_report.md")
@@ -6910,6 +6911,18 @@ def _breaklines_final_pass(r):
             "meet its grid.".format(wr[0]))
 
 
+def _quick_try(model_dir, st):
+    """3.168.0: True for the sample dam's quick first try (sample.json in the dam folder and the
+    clock held to the first try's 6 h or less), whose cut-off flood is expected."""
+    try:
+        folder = os.path.dirname(os.path.normpath(model_dir))
+        cap = getattr(st, "sim_max_hr", None)
+        return bool(os.path.isfile(os.path.join(folder, "sample.json")) and cap is not None
+                    and float(cap) <= 6.0 + 1e-6)
+    except Exception:                                          # noqa: BLE001 - a label only
+        return False
+
+
 def render_report(r):
     from .report_docx import (pass_number, domain_run_text, peak_inflow_text,   # stdlib only
                               run_assumption_lines, headline_peak_inputs)
@@ -6918,12 +6931,14 @@ def render_report(r):
     lines = ["# Breach model run: {}".format(s["dam_id"]), "",
              "{} · {} · finished {}".format(r["tool"], r["policy"], r["run_finished"]), ""]
     # 3.46.0: one pass / warn / fail line before anything else (core/run_health.py)
-    _card = run_health.card_line(r.get("health") or run_health.assess(r))
+    _card = run_health.card_line(r.get("health") or run_health.assess(r),
+                                 quick_try=bool(r.get("quick_try")))
     if _card:
         lines += [_card, ""]
     # 3.111.0: a run whose volume balance, edge depth, mass balance or extent is off gets a
     # warning a reviewer cannot miss (the manifest's extra.run_health carries the same flags)
-    _banner = run_health.banner_lines(r.get("health") or run_health.assess(r))
+    _banner = run_health.banner_lines(r.get("health") or run_health.assess(r),
+                                      quick_try=bool(r.get("quick_try")))
     if _banner:
         lines += _banner + [""]
     _bed = run_health.reservoir_lines(r)           # 3.113.0: fitted curve beside the curve
