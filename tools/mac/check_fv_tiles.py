@@ -42,7 +42,8 @@ SLOWER = 1.02
 SEARCH = (
     "~/DamSafety/Validation",
     "~/DamSafety",
-    "~/dwr-dam-suite",
+    "~/damit-dam-suite",
+    "~/dwr-dam-suite",  # the folder's name before 2026-12-14
     "~/lisflood-benchmarks-2026-11-24",
     "/mnt/project-files/lisflood-benchmarks-2026-11-24",
 )

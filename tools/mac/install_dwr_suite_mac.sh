@@ -26,7 +26,7 @@
 #   * damsafety_env.sh + a headless QGIS config for run_nickreview.sh
 #
 # No sudo, no Homebrew. Everything goes under your home folder. A log is
-# written to ~/dwr-dam-suite/logs/. Safe to re-run: finished steps are skipped.
+# written to ~/damit-dam-suite/logs/. Safe to re-run: finished steps are skipped.
 #
 # WHY A SEPARATE PROFILE: the DamSafety and ND plugins register the SAME
 # Processing provider ids (nddam / ndbreach / ndhazard), so if both load in one
@@ -73,7 +73,7 @@ PLUGIN_DIR="${DS_PLUGIN_DIR:-$HERE/plugins}"   # the DamSafety plugin zips ship 
 ABSARAKA_SRC="$HERE/absaraka"                  # the seeded Absaraka folder ships here too
 
 # --- things you can override with environment variables ---------------------
-PREFIX="${DS_PREFIX:-$HOME/dwr-dam-suite}"     # LISFLOOD-FP binary + run folder
+PREFIX="${DS_PREFIX:-$HOME/damit-dam-suite}"     # LISFLOOD-FP binary + run folder
 MINIFORGE_DIR="${DS_MINIFORGE:-$HOME/miniforge3}"
 QGIS_ENV="${DS_QGIS_ENV:-ndqgis}"              # shared with the ND installer (reused if present)
 ANUGA_ENV="${DS_ANUGA_ENV:-ndanuga}"
@@ -117,6 +117,22 @@ fi
 ncpu() { if [ "$OS" = Darwin ]; then sysctl -n hw.ncpu; else nproc; fi; }
 # performance cores (M2 Pro: 6 or 8); E-cores slow OpenMP solvers down
 pcores() { if [ "$OS" = Darwin ]; then sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || sysctl -n hw.ncpu; else nproc; fi; }
+
+# --- the suite folder was ~/dwr-dam-suite before 2026-12-14 ------------------
+# An install there is renamed to ~/damit-dam-suite (its data, runs and LISFLOOD-FP come along)
+# and the old name is left as a link to it, so older scripts, kits and saved projects still work.
+OLD_PREFIX="$HOME/dwr-dam-suite"
+if [ -z "${DS_PREFIX:-}" ] && [ ! -e "$PREFIX" ] && [ -d "$OLD_PREFIX" ] && [ ! -L "$OLD_PREFIX" ]; then
+  if [ "$MODE" = "check" ]; then
+    PREFIX="$OLD_PREFIX"
+  else
+    mv "$OLD_PREFIX" "$PREFIX" || die "Could not rename $OLD_PREFIX to $PREFIX."
+    ln -s "$PREFIX" "$OLD_PREFIX" || warn "Could not leave $OLD_PREFIX as a link to $PREFIX."
+    echo "Renamed $OLD_PREFIX to $PREFIX; $OLD_PREFIX now links to it."
+  fi
+elif [ -z "${DS_PREFIX:-}" ] && [ "$MODE" = "install" ] && [ ! -e "$OLD_PREFIX" ] && [ ! -L "$OLD_PREFIX" ]; then
+  mkdir -p "$PREFIX" && ln -s "$PREFIX" "$OLD_PREFIX" 2>/dev/null || true
+fi
 
 # --- log everything to a file as well as the screen -------------------------
 mkdir -p "$PREFIX/logs"
@@ -524,7 +540,7 @@ chmod +x "$LAUNCH"
 [ "$OS" = Darwin ] && xattr -d com.apple.quarantine "$LAUNCH" 2>/dev/null || true
 
 # damsafety_env.sh: the same environment the Grok Bot box runs use (env_nr.sh), for
-# run_nickreview.sh and for Terminal use:  source ~/dwr-dam-suite/damsafety_env.sh
+# run_nickreview.sh and for Terminal use:  source ~/damit-dam-suite/damsafety_env.sh
 HEADLESS="$PREFIX/qgis_headless_config"
 mkdir -p "$HEADLESS/profiles"
 if [ ! -L "$HEADLESS/profiles/default" ]; then

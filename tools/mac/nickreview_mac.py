@@ -166,7 +166,14 @@ OLD_SESSIONS = "redo_sessions"    # under --out: kept by older versions of this 
 STREAMS_MARK = "streams_source.json"                # which streams file prepare made, and why
 SOURCES_MARK = "prepare_sources.json"               # the files prepare's extracts were cut from
 # the data lists (--list-data): header and the "source" column
-LIST_HEADER = "bytes\tcopy_to (under ~/dwr-dam-suite/NickReview_data/)\tsource\n"
+def suite_home():
+    """~/damit-dam-suite; before 2026-12-14 the folder was ~/dwr-dam-suite, still used when it
+    is the only one."""
+    new, old = os.path.expanduser("~/damit-dam-suite"), os.path.expanduser("~/dwr-dam-suite")
+    return old if not os.path.exists(new) and os.path.isdir(old) else new
+
+
+LIST_HEADER = "bytes\tcopy_to (under ~/damit-dam-suite/NickReview_data/)\tsource\n"
 LIDAR_SOURCE = "live download possible (USGS 3DEP 1 m, The National Map) or copy"
 
 
@@ -881,8 +888,7 @@ def run_command(a, ctx, redo=True, stages=None, dams=None, no_kits=None, offline
     command that finishes a stopped --redo); stages, dams, --no-kits and --offline as given,
     else this run's."""
     here = os.path.dirname(os.path.abspath(__file__))
-    work = os.path.abspath(os.path.expanduser(os.environ.get("DAMSAFETY_WORK")
-                                              or "~/dwr-dam-suite"))
+    work = os.path.abspath(os.path.expanduser(os.environ.get("DAMSAFETY_WORK") or suite_home()))
     c = ["bash", os.path.join(here, "run_nickreview.sh")] + (["--redo"] if redo else [])
     stages = [s for s in STAGES if s in (a.stages if stages is None else stages)]
     if stages != STAGES:
@@ -1710,7 +1716,7 @@ def write_data_lists(tsv, rows, dams):
     size = lambda b: "{:.2f} GB".format(b / 1e9) if b >= 1e8 else "{:.1f} MB".format(b / 1e6)
     lines = ["# Data to copy for {}".format(dams[0] if len(dams) == 1 else
                                             "all {} NickReview dams".format(len(dams))), "",
-             "Put every file at `~/dwr-dam-suite/NickReview_data/<copy_to>` (same sub-folders). "
+             "Put every file at `~/damit-dam-suite/NickReview_data/<copy_to>` (same sub-folders). "
              "The scripts only read this folder.", "",
              "- **{} files, {:.2f} GB** in total.".format(len(rows), total / 1e9)]
     if lidar:

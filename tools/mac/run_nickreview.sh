@@ -7,8 +7,8 @@
 #   ./run_nickreview.sh                           # all dams in nickreview_dams.txt (resumes)
 #
 # Options:
-#   --data DIR       NickReview data copied from the box (read only)  [~/dwr-dam-suite/NickReview_data]
-#   --out DIR        results                                          [~/dwr-dam-suite/Dams/NickReview_mac]
+#   --data DIR       NickReview data copied from the box (read only)  [~/damit-dam-suite/NickReview_data]
+#   --out DIR        results                                          [~/damit-dam-suite/Dams/NickReview_mac]
 #   --dam ID         only this dam (repeat for more)
 #   --dams FILE      dam list                                         [nickreview_dams.txt]
 #   --threads N      CPU threads for LISFLOOD-FP / ANUGA              [8]
@@ -51,15 +51,18 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for a in "$@"; do case "$a" in -h|--help) sed -n '2,49p' "$0"; exit 0 ;; *) ;; esac; done
-ENVF="${DAMSAFETY_ENV_FILE:-$HOME/dwr-dam-suite/damsafety_env.sh}"
+# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, still used when it is the only one)
+SUITE_HOME="$HOME/damit-dam-suite"
+if [[ ! -e "$SUITE_HOME" && -d "$HOME/dwr-dam-suite" ]]; then SUITE_HOME="$HOME/dwr-dam-suite"; fi
+ENVF="${DAMSAFETY_ENV_FILE:-$SUITE_HOME/damsafety_env.sh}"
 if [[ ! -f "$ENVF" ]]; then
   echo "ERROR: $ENVF not found. Run install_dwr_suite_mac.sh first." >&2; exit 1
 fi
 # shellcheck source=/dev/null
 source "$ENVF"
 
-DATA="${DAMSAFETY_WORK:-$HOME/dwr-dam-suite}/NickReview_data"
-OUT="${DAMSAFETY_WORK:-$HOME/dwr-dam-suite}/Dams/NickReview_mac"
+DATA="${DAMSAFETY_WORK:-$SUITE_HOME}/NickReview_data"
+OUT="${DAMSAFETY_WORK:-$SUITE_HOME}/Dams/NickReview_mac"
 DAMS="$HERE/nickreview_dams.txt"
 THREADS=8
 DRY=0

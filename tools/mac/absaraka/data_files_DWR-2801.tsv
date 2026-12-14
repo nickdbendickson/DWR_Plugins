@@ -1,4 +1,4 @@
-bytes	copy_to (under ~/dwr-dam-suite/NickReview_data/)	source
+bytes	copy_to (under ~/damit-dam-suite/NickReview_data/)	source
 252372308	DEM/Cass_runner_10m/dam_-97.17_46.91_10m_5070.tif	copy (box-made DEM: 3DEP averaged/clipped)
 43041746	DEM/NickReview_runner_10m/DWR-10633/dam_-97.731387_47.246472_10m_5070.tif	copy (box-made DEM: 3DEP averaged/clipped)
 43444090	DEM/NickReview_runner_10m/DWR-2899/dam_-97.96932_46.79269_10m_5070.tif	copy (box-made DEM: 3DEP averaged/clipped)

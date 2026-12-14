@@ -5,14 +5,14 @@ fixtures are not on this machine the script says so and exits 0. The runs themse
 are long, so they stay here for a Mac and are not started unless --run is given.
 
 Looks for a dam folder that already holds dam.json and a DEM, under
-$DAMSAFETY_TB_ROOT, ~/dwr-dam-suite, or a --root you pass. A finished pair is
+$DAMSAFETY_TB_ROOT, ~/damit-dam-suite, or a --root you pass. A finished pair is
 <folder>/routed and <folder>/terrain (each a Runner output with run_report.json).
 --run writes two configs from --config (a Runner config json whose dem.path exists)
 and starts them with the command-line runner. Pass --town X,Y (the work CRS) to
 also print depth and arrival there, which needs GDAL.
 
     python3 tools/mac/check_terrain_breach.py
-    python3 tools/mac/check_terrain_breach.py --root ~/dwr-dam-suite --town -106000,2667000
+    python3 tools/mac/check_terrain_breach.py --root ~/damit-dam-suite --town -106000,2667000
     python3 tools/mac/check_terrain_breach.py --run --config ~/dwr/DWR-2801.json --root ~/dwr/out
 """
 import argparse
@@ -31,7 +31,8 @@ def _roots(given):
     env = os.environ.get("DAMSAFETY_TB_ROOT")
     if env:
         out.append(os.path.expanduser(env))
-    out.append(os.path.expanduser("~/dwr-dam-suite"))
+    out.append(os.path.expanduser("~/damit-dam-suite"))
+    out.append(os.path.expanduser("~/dwr-dam-suite"))  # the folder's name before 2026-12-14
     return out
 
 
