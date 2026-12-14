@@ -108,6 +108,8 @@ jobs:
       - name: Statewide Finder script, the tests that need no GDAL (tiles, time estimate, --out refusal)
         # the same file runs whole in the two QGIS jobs below, where GDAL and the Finder plugin are
         run: python3 tools/mac/test_run_finder_statewide.py -v
+      - name: Mac suite folder (~/damit-dam-suite, the ~/dwr-dam-suite migration and fallbacks, the Dams-folder step)
+        run: python3 tools/mac/test_suite_folder.py -v
       - name: Lake Delhi 2010 validation case (published numbers, inputs, the Runner's routing, scoring)
         run: python3 -W error tools/validation/lake_delhi_2010/test_case.py
       - name: ND bankfull hydraulic geometry (fit statistics, gauge rules, the Runner carries the curve)
