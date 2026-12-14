@@ -209,6 +209,11 @@ MODEL_KEYS = {
     "initial_length_mi": ("initial_length_mi", ("num", 0.25, None)),
     "half_width_mi": ("half_width_mi", ("num", 0.1, None)),
     "expand_step_mi": ("expand_step_mi", ("num", 0.1, None)),
+    # 3.167.0: first domain from the breach volume when initial_length_mi / half_width_mi are left
+    # out (or null); growth in proportion to the volume that left through the edge
+    "first_domain_depth_ft": ("first_domain_depth_ft", ("num", 0.01, None)),
+    "proportional_growth": ("proportional_growth", ("bool",)),
+    "expand_max_step_factor": ("expand_max_step_factor", ("num", 1.0, None)),
     "max_extent_mi": ("max_extent_mi", ("num", 1.0, None)),
     "qa_maps": ("qa_maps", ("enum", ("off", "inflow", "inflow+depth"))),
     "qa_basemap": ("qa_basemap", ("enum", ("auto", "imagery", "hillshade"))),
@@ -590,9 +595,17 @@ TEMPLATE = {
                  "whole domain-growth loop, in seconds (0 = automatic: 6 x the run-time "
                  "estimate when lisflood_rate - the cell-seconds per second `estimate` "
                  "measures - is given, else 24 h; the budget is max_iterations x that). "
-                 "initial_length_mi: first domain downstream length (mi); the dialog starts at "
-                 "4, and so does a config that leaves this out. sim_max_hr: longest simulated "
-                 "time (hr) while the flood is still spreading; the dialog starts at 96, and so "
+                 "initial_length_mi / half_width_mi: first domain downstream length and "
+                 "half-width (mi); the dialog starts at 4 / 1. Leave a key out (or null) and the "
+                 "first domain is sized from the breach volume (3.167.0: a nominal mean depth "
+                 "first_domain_depth_ft, default 0.4 ft, spreads the volume over an area; the "
+                 "domain is about 1.5 x the reach that area implies, never under 4 / 1 mi and "
+                 "held to max_extent_mi); a number you give is used as written. "
+                 "max_extent_mi also caps the first domain. proportional_growth (default true): "
+                 "an edge the flood leaves through moves out by the share of the breach volume "
+                 "that left through it (at least expand_step_mi, at most expand_max_step_factor "
+                 "x it) and growth stops at max_extent_mi; false = the fixed expand_step_mi. "
+                 "sim_max_hr: longest simulated time (hr) while the flood is still spreading; the dialog starts at 96, and so "
                  "does a config that leaves this out. 0 or null keeps the built-in 336 h cap. "
                  "breakline_dem / breakline_dem_z / breakline_width_m: the crest raster of "
                  "layers.breaklines (null = the DEM; a 1 m lidar raster is better), its "
@@ -1255,6 +1268,8 @@ def build_settings(cfg, opts, need_models=True):
             v = cfg.get("model", key)
             if key in ("lisflood_exe", "anuga_python"):
                 continue                                   # resolved by find_models
+            if v is None and key in ("initial_length_mi", "half_width_mi"):
+                continue                                   # null = left out: sized from the volume
             if key == "sim_time_hr" and not v:
                 v = None                                   # 0 = automatic, as in QGIS
             if key == "sim_max_hr" and not v:
@@ -1284,8 +1299,14 @@ def build_settings(cfg, opts, need_models=True):
     # 336 h cap). QGIS always sends LENGTH_MI and DURATION_MAX_HR, so this is the CLI only.
     # A config that sets the key, including initial_length_mi 5, is left as written.
     model = cfg.section("model")
-    if "initial_length_mi" not in model:
+    # 3.167.0: a first-domain size the config leaves out (or sets to null) is estimated from the
+    # breach volume (core/domain_sizing.py); the 4 mi / 1 mi stay the floor of that estimate. A
+    # number in the config, including 4, is the domain as written.
+    if model.get("initial_length_mi") is None:
         st.initial_length_mi = 4.0
+        st.initial_length_auto = True
+    if model.get("half_width_mi") is None:
+        st.half_width_auto = True
     if "sim_max_hr" not in model:
         st.sim_max_hr = 96.0
     st.manning_n = cfg.get("manning", "n", st.manning_n)
@@ -1823,6 +1844,7 @@ def cmd_run(args):
                                                     getattr(p.setup.terrain, "z_note", "?")))
     for n in p.notes:
         say(n)
+    _dwr_line_run(cfg, p)                                     # 3.167.0: as the batch does
     say("Dam {}: LISFLOOD-FP {}{}; scenario {}; cell {:g} m; output {}".format(
         p.dam.dam_id, p.st.lisflood_exe,
         " + ANUGA" if p.st.tier == workflow.TIER_BOTH else "", p.st.scenario,
@@ -2548,6 +2570,19 @@ def _dwr_line_cli(cfg, p, row, dam_id, dwr, layers):
             say("{}: {}".format(dam_id, warn))
         if getattr(dam, "_record_point", None):           # 3.73.0: moved to the DWR record x/y
             p.dam_xy = (float(new[0]), float(new[1]))
+
+
+def _dwr_line_run(cfg, p):
+    """3.167.0: the single-dam 'run' reads layers.dam_lines as the batch does (it ignored the
+    layer; only 'batch' took it): the dam's line, matched by its structure id (dam.dam_id, a
+    DWR-NNNN id or the NID), is the dam line and the point goes to its centre. The same code as
+    the batch's (_dwr_sources, _dwr_line_cli). Only when layers.dam_lines names a file: unlike the
+    batch, 'run' does not go to the offline pack's DWR dam lines, so a run without the layer is
+    unchanged. batch.use_dwr_lines false (or NDBREACH_DWR_LINES off) turns it off here too."""
+    if not cfg.section("layers").get("dam_lines"):
+        return
+    dwr = _dwr_sources(cfg)
+    _dwr_line_cli(cfg, p, {}, p.dam.dam_id, dwr, LayerCache())
 
 
 def _batch_point_to_dem(cfg, cache, crs_text, x, y):

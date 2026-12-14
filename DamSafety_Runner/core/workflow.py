@@ -65,6 +65,7 @@ from . import stoprule
 from . import vdatum_run as vdrun
 from . import dam_point_check as dpc             # 3.20.11
 from . import dwr_lines                          # 3.20.13
+from . import domain_sizing as dsz                  # 3.167.0
 from ..damsuite import midcrest as mcmod
 from .units import FT, MILE, ACFT, CFS, ARRIVAL_DEPTH_FT
 
@@ -219,6 +220,17 @@ class RunSettings:
         self.half_width_mi = 1.0
         self.expand_step_mi = 3.0
         self.max_extent_mi = 20.0      # = algorithms.DEFAULT_MAX_EXTENT_MI (was 60 before 2026-10)
+        # 3.167.0: the first domain from the breach volume (core/domain_sizing.py). False = the two
+        # numbers above, as before. The command line sets these when the config leaves the key
+        # out (or null); a number the user gave is never replaced.
+        self.initial_length_auto = False
+        self.half_width_auto = False
+        self.first_domain_depth_ft = dsz.DEPTH_FT
+        # 3.167.0: a flagged edge moves out in proportion to the share of the breach volume that
+        # left through it (expand_step_mi is the least, expand_max_step_factor x it the most),
+        # and growth stops AT max_extent_mi instead of past it. False = the fixed step.
+        self.proportional_growth = True
+        self.expand_max_step_factor = dsz.MAX_STEP_FACTOR
         self.qa_maps = "inflow+depth"  # QA PNGs: off | inflow | inflow+depth (core/qa_maps.py)
         self.qa_basemap = "auto"       # 3.11.0: under the QA maps: auto | imagery | hillshade
         self.qa_basemap_labels = True  # 3.11.0: Esri street / town labels over the QA maps
@@ -3614,8 +3626,16 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
 
     # --- initial domain from a flow trace --------------------------------------
     progress(3, "tracing the flow path")
-    L = st.initial_length_mi * MILE
-    W = st.half_width_mi * MILE
+    # 3.167.0: a first domain the user did not size comes from the breach volume
+    _len_mi, _hw_mi, _first = dsz.resolve_first_domain(st, hy.volume_m3) if plan is None else (
+        st.initial_length_mi, st.half_width_mi, None)
+    L = _len_mi * MILE
+    W = _hw_mi * MILE
+    if _first:
+        report["first_domain"] = _first
+        log("First domain sized from the breach volume: {}. Length from the {}, half-width from "
+            "the {}; a number in the settings is used as given.".format(
+                _first["basis"], _first["length_from"], _first["half_width_from"]))
     if plan is not None:
         path, direction, bounds = plan["path"], plan["direction"], tuple(plan["bounds"])
         plen = plan.get("trace_length_m", 0.0)
@@ -3648,6 +3668,21 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if _tb_note and _tb_note not in warnings:
             warnings.append(_tb_note)
             log(_tb_note)
+    _b0 = bounds
+    if plan is None and st.max_extent_mi:
+        # 3.167.0: the first domain obeys max_extent_mi too (it was checked only when a domain
+        # grew). The window keeps the dam and the inflow point and as much of the trace as fits.
+        bounds, _cut = dsz.cap_bounds(
+            bounds, st.max_extent_mi * MILE, [dam_xy, inflow_xy], path, cs,
+            min(W, 0.05 * st.max_extent_mi * MILE))
+        if _cut:
+            _msg = ("The first domain was cut to the largest domain ({:.0f} mi, {}): it would "
+                    "have been {:.0f} mi. The flood may leave it; raise max_extent_mi to give "
+                    "it room.".format(st.max_extent_mi, " and ".join(_cut), max(
+                        terrain.bounds_size(tuple(_b0))) / MILE))
+            warnings.append(_msg)
+            log(_msg)
+            report["first_domain_cut_to_max_extent"] = {"axes": _cut, "max_extent_mi": st.max_extent_mi}
     if burner is not None:
         # 3.15.0: from here on the model reads are burned; the traced main channel and the
         # bridges stay as the DEM has them (crestburn.guard_cells)
@@ -4708,12 +4743,32 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 "extension is not counted as a run. The duration cap did "
                 "not stop this run.".format(it, phrase or ", ".join(over)))
             break
-        new_bounds = terrain.expand_bounds(bounds, over, step)
-        w, h = terrain.bounds_size(new_bounds)
-        if hit_extent_cap(w, h, max_extent, over):
-            stop_reason = "maximum extent ({:.0f} mi)".format(st.max_extent_mi)
-            warnings.append(max_extent_warning(st.max_extent_mi, over, phrase))
-            break
+        if over and getattr(st, "proportional_growth", True):
+            # 3.167.0: each flagged edge moves out by the share of the breach volume that left
+            # through it (core/domain_sizing.py), and growth stops at max_extent_mi
+            _evol = dsz.edge_volumes(terrain.edge_flux_shares(depth_eff, dem.valid()),
+                                     lf_env.stats.get("boundary_outflow_acft"),
+                                     lf_env.stats.get("boundary_outflow_pct"), hy.volume_m3)
+            _steps = dsz.growth_steps(over, bounds, dam_xy, step, hy.volume_m3, _evol,
+                                      getattr(st, "expand_max_step_factor", dsz.MAX_STEP_FACTOR))
+            new_bounds, _grow_cap, _moved = dsz.grow_bounds(
+                bounds, _steps, max_extent if st.max_extent_mi else None, cs)
+            rec["growth_mi"] = {e: round(v / MILE, 2) for e, v in _steps.items()}
+            rec["edge_volume_pct"] = {e: round(100.0 * _evol.get(e, 0.0) / hy.volume_m3, 1)
+                                      for e in over} if hy.volume_m3 > 0 else {}
+            if not _moved:
+                stop_reason = "maximum extent ({:.0f} mi)".format(st.max_extent_mi)
+                warnings.append(max_extent_warning(st.max_extent_mi, over, phrase))
+                break
+            if _grow_cap:
+                log("Growth held to the largest domain ({:.0f} mi).".format(st.max_extent_mi))
+        else:
+            new_bounds = terrain.expand_bounds(bounds, over, step)
+            w, h = terrain.bounds_size(new_bounds)
+            if hit_extent_cap(w, h, max_extent, over):
+                stop_reason = "maximum extent ({:.0f} mi)".format(st.max_extent_mi)
+                warnings.append(max_extent_warning(st.max_extent_mi, over, phrase))
+                break
         # audit P2: the cumulative wall-clock budget of the growth loop. Every pass so far ran
         # under its own limit; when their wall time together has used the budget, the next
         # (larger or longer) pass is not started: this pass's results stand, labelled. Checked
@@ -4739,6 +4794,12 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             break
         if over:
             log("Flood leaves through {}; extending.".format(phrase or ", ".join(over)))
+            if rec.get("growth_mi"):
+                log("Edges move out: {}.".format(", ".join(
+                    "{} {:.1f} mi{}".format(e, v, " ({:.0f}% of the breach volume left through it)"
+                                            .format(rec["edge_volume_pct"][e])
+                                            if rec.get("edge_volume_pct", {}).get(e) else "")
+                    for e, v in sorted(rec["growth_mi"].items()))))
             bounds = new_bounds
         new_sim = sim_time
         cap_s = MAX_SIM_S if not st.sim_max_hr else min(MAX_SIM_S, float(st.sim_max_hr) * 3600.0)
