@@ -7,7 +7,7 @@ stay aligned with DamSafety Hazard's build_nd_pack.py. Plugin branding below is 
 Pure data - no QGIS imports needed here."""
 
 PLUGIN_NAME = "DamSafety Data"
-PLUGIN_VERSION = "1.11.5"
+PLUGIN_VERSION = "1.11.6"
 # Kept for pack-engine callers that still read DISCLAIMER from this module; the Data plugin
 # itself does not show a hazard-class disclaimer banner.
 DISCLAIMER = ("Offline data pack and local structure copies for the DamSafety suite. "

@@ -56,7 +56,7 @@ SCAN_ENOUGH = "\u2713 Enough to continue \u2014 missing layers only reduce detai
 
 # The steps of Start here\u2026 end to end: this page, then DamSafety Runner's dam wizard
 # (DamSafety_Runner/wizard.py WIZARD_STEPS, the same names), then the run tool's dialog.
-WIZARD_STEPS = ("Data folder", "Dam", "Terrain", "Scenario", "Models", "Review", "Run tool")
+WIZARD_STEPS = ("Data folder", "Dam", "Terrain", "Scenario", "Models", "Review", "Run")
 
 
 def steps_html(current, folder_done):
@@ -178,9 +178,11 @@ class SetupPlugin(object):
         data = QLineEdit(get("data_folder"))
         dams = QLineEdit(get("dams_folder") or dams_folder())
         flood = QLineEdit(get("lisflood_exe"))
-        lay.addRow("Suite data folder", data)
-        lay.addRow("Dams folder (results)", dams)
-        lay.addRow("LISFLOOD-FP", flood)
+        flood.setPlaceholderText("Optional: only for LISFLOOD-FP runs (Boann needs nothing)")
+        # 1.5.0: a Browse button on each row (they were plain fields to type a path into)
+        lay.addRow("Suite data folder", browse_row(dlg, data, "Suite data folder"))
+        lay.addRow("Dams folder (results)", browse_row(dlg, dams, "Dams folder"))
+        lay.addRow("LISFLOOD-FP", browse_row(dlg, flood, "LISFLOOD-FP program", file=True))
         # Core 1.1.0: the unit system the suite's windows show and accept (display only)
         try:
             from .damsuite import display_units as DU
@@ -195,7 +197,9 @@ class SetupPlugin(object):
             units.setCurrentIndex(max(0, units.findData(DU.system())))
             units.setToolTip(UNITS_TIP)
             lay.addRow("Units shown in windows", units)
-        note = QLabel("Choose each folder once. Results never go in the suite data folder.")
+        note = QLabel("Choose each folder once. Results never go in the suite data folder. "
+                      "Every tool's own defaults are in Suite settings… (Plugins > Dam "
+                      "safety); the offline pack's sources in DamSafety Data's Settings.")
         note.setWordWrap(True)
         lay.addRow(note)
         save = QPushButton("Save")
@@ -248,6 +252,8 @@ NO_RUNNER = ("DamSafety Runner is not installed \u2014 it provides the modelling
              "tools/mac/install_dwr_suite_mac.sh), Install from ZIP, or the Plugin "
              "Manager (DamSafety repository). Then Start here\u2026 again.")
 NEXT_LINE = "The Runner's dam wizard opens next; your folder choice carries over."
+NO_PACK_LINE = ("No offline pack yet? Try the sample dam first (it needs no pack), or build "
+                "the pack.")
 
 
 def runner_wizard_module():
@@ -314,6 +320,25 @@ class FolderPage(QWizardPage):
         self.note = QLabel("")
         self.note.setWordWrap(True)
         lay.addWidget(self.note)
+        # 1.5.0: no pack yet is not a dead end: the sample dam needs none, and the pack
+        # builder is one click away
+        self.no_pack = QLabel(NO_PACK_LINE)
+        self.no_pack.setWordWrap(True)
+        lay.addWidget(self.no_pack)
+        alt = QHBoxLayout()
+        sample = QPushButton("Try the sample dam…")
+        sample.setToolTip("Dam suite home's sample dam (DWR-2801, Absaraka): copied from a pack, "
+                          "or its terrain downloaded from the USGS after asking. Then Run the "
+                          "sample from there.")
+        sample.clicked.connect(lambda _c=False: self._alt(open_sample))
+        build = QPushButton("Build an offline pack…")
+        build.setToolTip("DamSafety Data's Build offline pack window. Then Start here… "
+                         "again and pick the pack folder.")
+        build.clicked.connect(lambda _c=False: self._alt(open_pack_builder))
+        alt.addWidget(sample)
+        alt.addWidget(build)
+        alt.addStretch(1)
+        lay.addLayout(alt)
         lay.addStretch(1)
         from .ui_widgets import InfoBanner
         self.next_banner = InfoBanner(NEXT_LINE)
@@ -338,6 +363,19 @@ class FolderPage(QWizardPage):
             self.path.setText(saved)     # the folder chosen last time, checked now
             self._scan()
         _set_reason(self.reason, self.problem())
+
+    def _alt(self, opener):
+        """Close Start here and open the sample dam or the pack builder instead."""
+        iface = None
+        try:
+            from qgis.utils import iface
+        except Exception:                                        # noqa
+            pass
+        self.wiz.reject()
+        try:
+            opener(iface)
+        except Exception as e:                                   # noqa
+            _msg("That window could not be opened: {}".format(e))
 
     def _browse(self):
         folder = QFileDialog.getExistingDirectory(self, "Suite data folder", self.path.text())
@@ -396,6 +434,68 @@ class FolderPage(QWizardPage):
             self._scan()
         return self.isComplete()
 
+
+
+def browse_row(parent, edit, title, file=False):
+    """1.5.0: `edit` with a Browse… button beside it (a folder, or a file when `file`)."""
+    from qgis.PyQt.QtWidgets import QWidget
+    box = QWidget(parent)
+    row = QHBoxLayout(box)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.addWidget(edit, 1)
+    btn = QPushButton("Browse…")
+
+    def pick(_c=False):
+        start = edit.text().strip()
+        if file:
+            path, _f = QFileDialog.getOpenFileName(parent, title, start)
+        else:
+            path = QFileDialog.getExistingDirectory(parent, title, start)
+        if path:
+            edit.setText(path)
+
+    btn.clicked.connect(pick)
+    row.addWidget(btn)
+    return box
+
+
+def _suite_plugin(names, attr):
+    """The first loaded plugin among `names` that has `attr`, else None."""
+    try:
+        from qgis.utils import plugins
+    except Exception:                                            # noqa - outside QGIS
+        return None
+    for name in names:
+        plug = plugins.get(name)
+        if plug is not None and hasattr(plug, attr):
+            return plug
+    return None
+
+
+def open_sample(iface):
+    """1.5.0: Start here with no pack: Dam suite home, its sample dam started (copied from a
+    pack or downloaded, after asking). Returns True when the home opened."""
+    plug = _suite_plugin(RUNNER_PLUGINS + ("DamSafety_Hazard", "DamSafety_Screening"), "run_home")
+    if plug is None:
+        _msg(NO_RUNNER)
+        return False
+    dlg = plug.run_home()
+    try:
+        if dlg is not None and hasattr(dlg, "try_sample"):
+            dlg.try_sample()
+    except Exception as e:                                       # noqa
+        _log("Sample dam not started: {}".format(e))
+    return True
+
+
+def open_pack_builder(iface):
+    """1.5.0: DamSafety Data's Build offline pack window. Returns True when it opened."""
+    plug = _suite_plugin(("DamSafety_Data",), "build_offline_pack")
+    if plug is None:
+        _msg("Build offline pack… is in DamSafety Data: enable it under Plugins first.")
+        return False
+    plug.build_offline_pack()
+    return True
 
 
 def ensure_dams_folder(path):
