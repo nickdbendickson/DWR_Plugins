@@ -1,0 +1,71 @@
+name: Release lag
+
+# Warns when main has run far ahead of the latest published release. On 2026-12-14 main was 101
+# commits past v2026.12.09.1, and the released Boann (14.3.0) was eight minor versions behind the
+# one on main (14.11.3). This workflow only warns: it publishes nothing, tags nothing and never
+# fails a run for the lag itself. Read the warning in the run's annotations and summary.
+#
+# A scheduled run compares main with the latest release; the same check runs when this file
+# changes in a pull request, and on demand with another threshold.
+
+on:
+  schedule:
+    - cron: "43 13 * * *"   # daily, 13:43 UTC (07:43 in Chicago)
+  workflow_dispatch:
+    inputs:
+      threshold:
+        description: "Warn when main is more than this many commits ahead of the latest release"
+        default: "30"
+  pull_request:
+    paths:
+      - .github/workflows/release-lag.yml
+
+permissions:
+  contents: read
+
+jobs:
+  release-lag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      THRESHOLD: ${{ inputs.threshold || '30' }}
+    steps:
+      - name: Compare main with the latest release
+        run: |
+          set -euo pipefail
+          case "$THRESHOLD" in ''|*[!0-9]*) echo "::error::threshold must be a whole number, got '$THRESHOLD'"; exit 1;; esac
+
+          if ! latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name + " " + .published_at'); then
+            echo "::warning title=No release::$GITHUB_REPOSITORY has no published release, so there is nothing to compare main with."
+            exit 0
+          fi
+          tag=${latest%% *}
+          published=${latest#* }
+
+          # Three dots from the tag: ahead_by counts the commits on main that the release lacks.
+          cmp=$(gh api "repos/$GITHUB_REPOSITORY/compare/${tag}...main" --jq '[.ahead_by, .behind_by, .status] | @tsv')
+          ahead=$(echo "$cmp" | cut -f1)
+          behind=$(echo "$cmp" | cut -f2)
+          status=$(echo "$cmp" | cut -f3)
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq '.sha[0:7]')
+
+          {
+            echo "### Release lag"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Latest release | \`$tag\` (published $published) |"
+            echo "| main | \`$main_sha\` |"
+            echo "| Commits on main since the release | **$ahead** |"
+            echo "| Warning threshold | $THRESHOLD |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "latest release $tag ($published); main $main_sha is $ahead ahead, $behind behind ($status); threshold $THRESHOLD"
+          if [ "$ahead" -gt "$THRESHOLD" ]; then
+            echo "::warning title=Release lag::main is $ahead commits ahead of the latest release $tag (published $published); the threshold is $THRESHOLD. Cut a release (see docs/CI.md, Release) so the plugin repository stops serving old code."
+            echo >> "$GITHUB_STEP_SUMMARY"
+            echo "**Warning:** main is more than $THRESHOLD commits ahead of the latest release." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice title=Release lag::main is $ahead commits ahead of $tag, within the threshold of $THRESHOLD."
+          fi
