@@ -121,7 +121,19 @@ pcores() { if [ "$OS" = Darwin ]; then sysctl -n hw.perflevel0.physicalcpu 2>/de
 # --- the suite folder was ~/dwr-dam-suite before 2026-12-14 ------------------
 # An install there is renamed to ~/damit-dam-suite (its data, runs and LISFLOOD-FP come along)
 # and the old name is left as a link to it, so older scripts, kits and saved projects still work.
+# A new folder that is only an empty directory is taken away first so the rename can run.
+# If both folders hold files, nothing is moved and this install keeps using the old folder, so
+# the LISFLOOD-FP build, runs and data are not split between two folders (merge them by hand,
+# then run again).
 OLD_PREFIX="$HOME/dwr-dam-suite"
+if [ -z "${DS_PREFIX:-}" ] && [ -d "$OLD_PREFIX" ] && [ ! -L "$OLD_PREFIX" ] && [ -d "$PREFIX" ] && [ ! -L "$PREFIX" ]; then
+  if [ "$MODE" = "install" ] && [ -z "$(ls -A "$PREFIX" 2>/dev/null)" ]; then
+    rmdir "$PREFIX"
+  else
+    printf 'WARNING: both %s and %s hold files; nothing was moved and this install uses %s. Merge them by hand, then run again.\n' "$OLD_PREFIX" "$PREFIX" "$OLD_PREFIX" >&2
+    PREFIX="$OLD_PREFIX"
+  fi
+fi
 if [ -z "${DS_PREFIX:-}" ] && [ ! -e "$PREFIX" ] && [ -d "$OLD_PREFIX" ] && [ ! -L "$OLD_PREFIX" ]; then
   if [ "$MODE" = "check" ]; then
     PREFIX="$OLD_PREFIX"

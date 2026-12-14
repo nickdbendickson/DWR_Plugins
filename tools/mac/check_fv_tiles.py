@@ -59,9 +59,13 @@ def _roots(extra):
         out.append(os.path.expanduser(env))
     for p in SEARCH:
         out.append(os.path.expanduser(p))
-    seen = []
+    # one entry per real folder: ~/dwr-dam-suite is a link to ~/damit-dam-suite after the
+    # installer renamed it, and walking both would report every deck twice
+    seen, real = [], set()
     for p in out:
-        if p not in seen:
+        r = os.path.realpath(p)
+        if r not in real:
+            real.add(r)
             seen.append(p)
     return seen
 

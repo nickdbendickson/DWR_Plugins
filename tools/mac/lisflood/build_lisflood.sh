@@ -43,7 +43,10 @@ LF_URL="https://zenodo.org/records/13121119/files/LISFLOOD-FP-8.3.zip?download=1
 LF_SHA256="f9ea2753482da1e730ba34645a2b9b773d05d0a401a3524f79825b76ec7a4e8d"
 LF_BYTES=73900738
 
-CONDA_EXE=""; BENV=ndbuild; OUT="$HOME/damit-dam-suite"; JOBS=""; ZIP=""; PY=python3; APPLE=0
+# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, still used when it is the only one)
+OUT="$HOME/damit-dam-suite"
+if [ ! -e "$OUT" ] && [ -d "$HOME/dwr-dam-suite" ]; then OUT="$HOME/dwr-dam-suite"; fi
+CONDA_EXE=""; BENV=ndbuild; JOBS=""; ZIP=""; PY=python3; APPLE=0
 METAL=auto
 PATCHER="$HERE/../../../DamSafety_Runner/scripts/patch_lisflood.py"
 PATCH="$HERE/lisflood-8.3-ndbreach.patch"
