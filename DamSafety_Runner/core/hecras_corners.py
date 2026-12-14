@@ -21,8 +21,11 @@ The general rule here, on the final computation points:
 * merge (the default): the points inside the same wedge within MERGE_FRAC x s of the corner cell's
   point (not near a structure connection line, the dam or breach lines, a protected point or the
   perimeter) are removed, so the corner block becomes one cell. The merge is kept only when the
-  pit gets shallower and the merged cell has at most hecras_breaklines.MAX_FACES faces; otherwise
-  the points stay and the corner is reported as left.
+  pit gets shallower and no cell near the corner has more than hecras_breaklines.MAX_FACES faces
+  it did not already have (3.166.0: the merged cell and the cells that take over the removed
+  points' sides, not the merged cell alone); otherwise the points stay and the corner is
+  reported as left. A neighbourhood the Voronoi cannot be built on (collinear or duplicate
+  points) leaves the corner as it is; it never stops the export.
 
 Settings (build option, else environment): corner_cells / NDBREACH_HECRAS_CORNER_CELLS ('merge' |
 'check' | 'off', default 'merge'), corner_pit_ft / NDBREACH_HECRAS_CORNER_PIT_FT (1.0). 'off'
@@ -199,16 +202,63 @@ def cell_ground(points, k, raster, perimeter=None, step=None):
     return area, float(z.min()), float(np.percentile(z, PCT))
 
 
-def faces_of(points, k):
-    """The number of faces of point k's Voronoi cell (its Delaunay neighbours)."""
-    from scipy.spatial import Delaunay, cKDTree
-    pts = np.asarray(points, float)
-    _, idx = cKDTree(pts).query(pts[k], k=int(min(40, len(pts))))
-    idx = np.atleast_1d(idx)
-    tri = Delaunay(pts[idx])
-    me = int(np.flatnonzero(idx == k)[0])
-    ptr, nb = tri.vertex_neighbor_vertices
-    return int(ptr[me + 1] - ptr[me])
+def _qhull_error():
+    try:
+        from scipy.spatial import QhullError
+    except ImportError:                                  # pragma: no cover - scipy < 1.10
+        from scipy.spatial.qhull import QhullError
+    return QhullError
+
+
+def local_faces(points, centre, radius, margin):
+    """3.166.0: (indices, faces): for the points within radius of centre, the number of faces of
+    each one's Voronoi cell, from the Voronoi diagram (as hecras_breaklines.voronoi_precheck
+    counts them: centred, so near-cocircular points do not make round-off faces) of the points
+    within radius + margin of centre (margin: a few point spacings, so every inner cell is
+    closed; four far frame points close the cells on the hull, as voronoi_precheck's do, so a cell
+    on the edge of the point set counts its sides, unclipped, before and after a merge alike).
+    None when it cannot be built: fewer than four points, or a neighbourhood that is
+    collinear or all duplicates (QhullError)."""
+    from scipy.spatial import cKDTree
+    from . import hecras_breaklines as hbl
+    pts = np.asarray(points, float).reshape(-1, 2)
+    if len(pts) < 4:
+        return None
+    centre = np.asarray(centre, float)
+    outer = np.asarray(cKDTree(pts).query_ball_point(centre, float(radius) + float(margin)),
+                       dtype=np.int64)
+    if len(outer) < 4:
+        return None
+    lo, hi = pts[outer].min(axis=0), pts[outer].max(axis=0)
+    pad = 10.0 * float(max(max(hi - lo), 1e-6))
+    frame = np.array([[lo[0] - pad, lo[1] - pad], [hi[0] + pad, lo[1] - pad],
+                      [hi[0] + pad, hi[1] + pad], [lo[0] - pad, hi[1] + pad]])
+    try:
+        vor = hbl._CentredVoronoi(np.vstack([pts[outer], frame]), centre)
+    except (_qhull_error(), ValueError):
+        return None
+    inner = np.flatnonzero(np.hypot(*(pts[outer] - centre).T) <= float(radius))
+    faces = np.zeros(len(inner), np.int64)
+    for n, i in enumerate(inner):
+        reg = vor.regions[vor.point_region[i]]
+        if reg and -1 not in reg:
+            faces[n] = len(reg)
+    return outer[inner], faces
+
+
+def carry_protected(old_points, old_protected, new_points, tol=1e-6):
+    """3.166.0: the protected mask of new_points: a new point is protected when an old protected
+    point sits at the same place (within tol). For a step that rebuilds the point array without
+    returning the mask (the structure breaklines)."""
+    from scipy.spatial import cKDTree
+    new = np.asarray(new_points, float).reshape(-1, 2)
+    out = np.zeros(len(new), bool)
+    old = np.asarray(old_points, float).reshape(-1, 2)
+    keep = np.zeros(len(old), bool) if old_protected is None else np.asarray(old_protected, bool)
+    if not len(new) or not keep.any():
+        return out
+    d, _ = cKDTree(old[keep]).query(new, distance_upper_bound=float(tol))
+    return np.isfinite(d)
 
 
 def run(points, perimeter, band_lines, s, raster, units, mode="merge", pit_ft=PIT_FT,
@@ -226,6 +276,7 @@ def run(points, perimeter, band_lines, s, raster, units, mode="merge", pit_ft=PI
         return pts, info
     s = float(s)
     cell = float(cell or s)
+    hmax = max(s, cell)
     pit_u = float(units.from_ft(pit_ft))
     cs = corners(band_lines, s)
     info["corners"] = len(cs)
@@ -278,13 +329,30 @@ def run(points, perimeter, band_lines, s, raster, units, mode="merge", pit_ft=PI
         trial[blk] = False
         kc2 = int(np.count_nonzero(trial[:k]))
         a2, m2, p2 = cell_ground(pts[trial], kc2, raster, per, step)
-        nf = faces_of(pts[trial], kc2)
-        why = None
+        why, nf = None, None
         if not (math.isfinite(p2 - m2) and (p2 - m2) < pit):
             why = "the merged cell's pit is no shallower ({:.2f})".format(p2 - m2)
-        elif nf > hbl.MAX_FACES:
-            why = "the merged cell would have {} faces (HEC-RAS allows {})".format(
-                nf, hbl.MAX_FACES)
+        else:
+            reach = MERGE_FRAC * s + 2.0 * hmax
+            after = local_faces(pts[trial], pts[k], reach, 3.0 * hmax)
+            if after is None:
+                why = "the faces around the merged cell could not be counted (degenerate points)"
+            else:
+                ti, tf = np.flatnonzero(trial)[after[0]], after[1]
+                before = local_faces(pts[alive], pts[k], reach, 3.0 * hmax)
+                was = {} if before is None else dict(zip(np.flatnonzero(alive)[before[0]].tolist(),
+                                                         before[1].tolist()))
+                nf = int(tf[ti == k][0]) if (ti == k).any() else None
+                over = [(int(i), int(f)) for i, f in zip(ti, tf)
+                        if f > hbl.MAX_FACES and f > was.get(int(i), 0)]
+                if nf is None:
+                    why = "the merged cell's faces could not be counted"
+                elif over:
+                    j, f = max(over, key=lambda t_: t_[1])
+                    why = ("the merged cell would have {} faces (HEC-RAS allows {})".format(
+                        nf, hbl.MAX_FACES) if j == k else
+                        "the merge would give the cell at {:.0f}, {:.0f} {} faces (HEC-RAS "
+                        "allows {})".format(pts[j][0], pts[j][1], f, hbl.MAX_FACES))
         if why:
             info["left"].append(dict(rec, why=why))
             continue

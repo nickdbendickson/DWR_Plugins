@@ -28,7 +28,9 @@ models (those are gaps of their own, hecras_structures.merge_gap):
 * the opening is centred on the lowest ground outside the deck within max(SEARCH_MIN_FT, W) of
   the crossing, and the weir points within max(W / 2, MIN_HALF_FT) of that centre are lowered to
   max(bed, ground outside the deck) where they stand higher (never raised); bed = the lowest
-  terrain along the culvert line extended BED_EXT_FT each way, within BED_HALF_FT of it;
+  terrain along the culvert line extended BED_EXT_FT each way, within BED_HALF_FT of it, read on
+  a grid of at most BED_STEP_FT (3.166.0: not the terrain cell, which could be wider than the
+  window);
 * the guess culvert is kept even where the road in the terrain is lower than its barrel
   (drop_guess_no_fill does not drop it: the bridge is there).
 
@@ -59,6 +61,7 @@ SEARCH_MIN_FT = 60.0    # the opening's centre within max(this, W) of the crossi
 MIN_HALF_FT = 3.3
 BED_EXT_FT = 30.0       # the bed: the culvert line extended this far each way ...
 BED_HALF_FT = 15.0      # ... within this of it
+BED_STEP_FT = 3.0       # 3.166.0: the bed grid is at most this coarse, whatever the terrain cell
 _OFF = ("off", "no", "false", "0", "none")
 
 
@@ -275,9 +278,13 @@ def cut(st, el, A, B, sc, along_dir, line, ground, width, units, step):
     u = (ln[-1] - ln[0]) / (float(np.hypot(*(ln[-1] - ln[0]))) or 1.0)
     e0, e1 = ln[0] - f(BED_EXT_FT) * u, ln[-1] + f(BED_EXT_FT) * u
     Lb = float(np.hypot(*(e1 - e0)))
-    sstep = max(float(step), 1e-6)
-    ss = np.arange(0.0, Lb + 0.5 * sstep, sstep)
-    oo = np.arange(-f(BED_HALF_FT), f(BED_HALF_FT) + 0.5 * sstep, sstep)
+    # 3.166.0: on a grid no coarser than BED_STEP_FT, the centre line always on it: with the
+    # terrain cell (step) wider than the +-BED_HALF_FT window the old grid held one off-centre
+    # sample and never read the channel under the culvert line
+    sstep = min(max(float(step), 1e-6), f(BED_STEP_FT))
+    ss = np.linspace(0.0, Lb, max(2, int(math.ceil(Lb / sstep)) + 1))
+    nh = max(1, int(math.ceil(f(BED_HALF_FT) / sstep)))
+    oo = np.linspace(-f(BED_HALF_FT), f(BED_HALF_FT), 2 * nh + 1)
     nrm = np.array([-u[1], u[0]])
     q = e0[None, None, :] + ss[:, None, None] * u + oo[None, :, None] * nrm
     zb = np.asarray(ground(q.reshape(-1, 2)), float)
