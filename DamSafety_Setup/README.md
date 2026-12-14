@@ -14,8 +14,8 @@ Runner's dam wizard. Install DamSafety Core first.
 - **Suite setup / status…** The suite settings in one window: the suite data folder, the Dams
   folder (results never go into the data folder; default `~/DamSafety/Dams`), the LISFLOOD-FP path
   (optional), and *Units shown in windows* (US customary or SI; display only).
-- **Suite status dock…** What is installed and whether it is current: each plugin's version
-  against the version book, the shared-code self-check (DamSafety Core's files against
+- **Show status dock** (a button in *Suite setup / status…*, which it closes first). What is
+  installed and whether it is current: each plugin's version against the version book, the shared-code self-check (DamSafety Core's files against
   `FILES.json`), and buttons to *Build LISFLOOD-FP…* and *Create ANUGA env…* (Linux and macOS;
   the build output streams into the dock's Log).
 

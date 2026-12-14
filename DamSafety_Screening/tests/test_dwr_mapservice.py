@@ -200,7 +200,6 @@ labels = [
     "Suite settings\u2026",
     "Shared defaults\u2026",
     "Suite setup / status\u2026",
-    "Suite status dock\u2026",
 ]
 for label in labels:
     home_menu.addAction(_Act(label))
@@ -231,7 +230,6 @@ assert got == [
     "Suite settings\u2026",
     "Shared defaults\u2026",
     "Suite setup / status\u2026",
-    "Suite status dock\u2026",
     "About DamSafety Core\u2026",
 ], got
 suite_home.order_suite_menu(object())

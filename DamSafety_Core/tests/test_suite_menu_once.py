@@ -116,6 +116,15 @@ def test_the_entries_stay_when_the_plugin_that_added_them_unloads(app):
     assert _count(iface) == {label: 0 for label in LABELS}
 
 
+def test_a_copy_of_the_actions_list_still_hands_the_entries_over(app):
+    iface = FakeIface()
+    first, second = _load(iface), _load(iface)
+    SH.remove_suite_actions(iface, list(first.suite_actions))     # a copy, not the list itself
+    first.suite_actions = []
+    assert _count(iface) == {label: 1 for label in LABELS}
+    assert second.suite_actions and len(SH._shared().suite_plugins) == 1
+
+
 def test_a_plugin_alone_still_gets_both_entries(app):
     iface = FakeIface()
     _load(iface)

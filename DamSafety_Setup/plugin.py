@@ -197,7 +197,8 @@ class SetupPlugin(object):
         dock_btn = QPushButton("Show status dock")
         dock_btn.setToolTip("The always-on suite status panel: folders, models, pack conversion "
                             "and the LISFLOOD-FP build.")
-        dock_btn.clicked.connect(lambda _c=False: self.show_dock())
+        # Suite setup / status is modal: close it first, or the dock opens behind it, unusable
+        dock_btn.clicked.connect(lambda _c=False: (dlg.reject(), self.show_dock()))
         lay.addRow(dock_btn)
         save = QPushButton("Save")
         def _save():

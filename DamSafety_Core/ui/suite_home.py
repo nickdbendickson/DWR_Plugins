@@ -737,8 +737,6 @@ def _menu_rank(action):
         return 81
     if name == "DamSafetySetupConfigAction" or text.startswith("suite setup"):
         return 82
-    if name == "DamSafetySetupStatusDockAction" or "status dock" in text:
-        return 83
     if name == "DamSafetyCoreAboutAction" or text.startswith("about"):
         return 90
     return 100
@@ -852,14 +850,24 @@ def _remember_suite_plugin(plugin, iface):
         plugins.append((plugin, iface))
 
 
+def _owns(plugin, actions, owned):
+    """True when `actions` is this plugin's suite_actions list, or a copy holding any of its
+    actions (a caller that passes a copy must not leave the plugin in the registry)."""
+    mine = getattr(plugin, "suite_actions", None)
+    if mine is actions:
+        return True
+    return bool(mine) and any(a is b for a in owned for b in mine)
+
+
 def _hand_over_shared_actions(actions):
     """The plugin owning `actions` is unloading. Forget it, and when it held the one Dam suite
     home / Suite settings entry, let the first suite plugin still loaded add it again, so the
     entry stays while any of the three is on (1.22.0)."""
     reg = _shared()
     plugins = getattr(reg, "suite_plugins", None) or []
+    owned = list(actions or [])
     reg.suite_plugins = plugins = [(p, i) for p, i in plugins
-                                   if getattr(p, "suite_actions", None) is not actions]
+                                   if not _owns(p, actions, owned)]
     names = set()
     for a in actions or []:
         try:

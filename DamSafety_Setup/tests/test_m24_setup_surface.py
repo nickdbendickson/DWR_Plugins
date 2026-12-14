@@ -84,6 +84,14 @@ def test_setup_dialog_opens_the_status_dock():
         "Suite setup / status never reaches self.show_dock (status dock)"
 
 
+def test_status_dock_button_closes_the_modal_dialog_first():
+    """open_status runs dlg.exec(): a dock shown behind it cannot be used until it closes."""
+    fn = _method("open_status")
+    assert any(isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+               and c.func.attr == "reject" for c in ast.walk(fn)), \
+        "the Show status dock button never closes the modal Suite setup / status dialog"
+
+
 def test_initgui_adds_the_setup_action_only_once():
     added = _added_to_menu(_method("initGui"))
     assert "setup_action" in added, "initGui never adds the setup dialog action to the menu"
