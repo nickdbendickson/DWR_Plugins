@@ -1877,14 +1877,17 @@ def _dam_piece(g, dam_xy):
     return min((p for _, p in polys), key=lambda q: q.Distance(pt))
 
 
-def widen_domain(dom, ext, srs, step, dam_xy=None):
+def widen_domain(dom, ext, srs, step, dam_xy=None, simplify=None):
     """3.162.0: the 2D area polygon dom (OGR) united with the box ext (domain_extent, its corners
     taken into the model CRS srs when it has a CRS of its own; sides every step). Returns (the
     new polygon, info). 3.166.0: the mesh keeps only the piece of the area with the dam (dam_xy;
     the largest piece without it), so the box must overlap that piece by more than a cell and
     end up in one polygon with it; a shared corner or edge, or a sliver, left the box in a piece
     of its own and it was silently dropped. Raises HecRasModelError when it does not. Other
-    pieces of a multi-piece area are left as they are (the mesh drops them either way)."""
+    pieces of a multi-piece area are left as they are (the mesh drops them either way). simplify:
+    the Douglas-Peucker tolerance the caller applies to the union; applied here, before the
+    one-polygon check, because it does not keep topology (a neck thinner than the tolerance can
+    vanish and split the box off again)."""
     x0, y0, x1, y1, crs = ext
     ring = np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], float)
     ring = np.asarray(densify(ring, max(float(step), 1e-6), closed=True), float)
@@ -1908,6 +1911,8 @@ def widen_domain(dom, ext, srs, step, dam_xy=None):
     new = dom.Union(box)
     if not new.IsValid():
         new = new.Buffer(0)
+    if simplify:
+        new = new.Simplify(float(simplify))
     joined = _dam_piece(new, dam_xy)
     if _surface_area(joined.Intersection(box)) < (1.0 - 1e-6) * box.GetArea():
         raise HecRasModelError(
@@ -4053,8 +4058,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     # a longer run fills past the old normal-depth line); the cell size stays the flood outline's
     domain_info = None
     if dext is not None:
-        dom, domain_info = widen_domain(dom, dext, srs, cell, dam_xy=P)
-        dom = dom.Simplify(cell / 4.0)
+        dom, domain_info = widen_domain(dom, dext, srs, cell, dam_xy=P, simplify=cell / 4.0)
         notes.append("2D area widened to take in domain_extent {} ({}): {:,.0f} -> {:,.0f} acres; "
                      "cell size {:g} {u} as for the flood outline{}.".format(
                          domain_info["box"], domain_info["crs"] or "model CRS",

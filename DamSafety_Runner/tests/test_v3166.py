@@ -117,6 +117,39 @@ def v3166_widen_domain_takes_a_box_on_the_dam_piece_of_a_multipolygon_area():
 
 
 @test
+def v3166_widen_domain_checks_the_union_after_simplifying_it():
+    need_osgeo()
+    srs = hm.srs_from("EPSG:2266")
+    dom = _square()
+    # a join thicker than a cell survives the simplifying the build does, and is still one polygon
+    new, _ = hm.widen_domain(dom, (500.0, 250.0, 3000.0, 750.0, None), srs, 250.0,
+                             simplify=250.0 / 4.0)
+    assert new.GetGeometryName() == "POLYGON"
+    # a neck that the simplifying removes is caught after it, not passed on silently
+    from osgeo import ogr
+    orig = ogr.Geometry.Simplify
+    ogr.Geometry.Simplify = lambda self, tol: _split_in_two(self)
+    try:
+        try:
+            hm.widen_domain(dom, (500.0, 250.0, 3000.0, 750.0, None), srs, 250.0, simplify=1.0)
+        except hm.HecRasModelError as e:
+            assert "one connected area" in str(e), str(e)
+        else:
+            raise AssertionError("a union the simplifying splits must be refused")
+    finally:
+        ogr.Geometry.Simplify = orig
+
+
+def _split_in_two(g):
+    from osgeo import ogr
+    out = ogr.Geometry(ogr.wkbMultiPolygon)
+    out.AddGeometry(_square())
+    out.AddGeometry(hm._polygon([(2000.0, 0.0), (3000.0, 0.0), (3000.0, 1000.0),
+                                 (2000.0, 1000.0)]))
+    return out
+
+
+@test
 def v3166_corner_merge_never_removes_a_protected_point():
     units = hm.Units(False)
     pts = _corner_points()
