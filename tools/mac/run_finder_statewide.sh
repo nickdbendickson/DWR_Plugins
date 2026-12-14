@@ -27,9 +27,10 @@ ENV_NAME="${DS_QGIS_ENV:-ndqgis}"
 [[ -f "$SCRIPT" ]] || { echo "ERROR: $SCRIPT is not next to this script" >&2; exit 1; }
 
 # The suite's environment file, when the installer wrote one (DAMSAFETY_PLUGINS and friends).
-# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, still used when it is the only one)
+# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, still used while it is a
+# real folder and the new one holds no damsafety_env.sh, i.e. the installer has not renamed it yet)
 SUITE_HOME="$HOME/damit-dam-suite"
-if [[ ! -e "$SUITE_HOME" && -d "$HOME/dwr-dam-suite" ]]; then SUITE_HOME="$HOME/dwr-dam-suite"; fi
+if [[ ! -f "$SUITE_HOME/damsafety_env.sh" && -d "$HOME/dwr-dam-suite" && ! -L "$HOME/dwr-dam-suite" ]]; then SUITE_HOME="$HOME/dwr-dam-suite"; fi
 ENVF="${DAMSAFETY_ENV_FILE:-$SUITE_HOME/damsafety_env.sh}"
 if [[ -f "$ENVF" ]]; then
   # shellcheck source=/dev/null

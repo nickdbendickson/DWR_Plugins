@@ -14,9 +14,10 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DRY=0; TSV="$HERE/absaraka/data_files_DWR-2801.tsv"
-# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, still used when it is the only one)
+# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, still used while it is a
+# real folder and the new one holds no damsafety_env.sh, i.e. the installer has not renamed it yet)
 SUITE_HOME="$HOME/damit-dam-suite"
-if [[ ! -e "$SUITE_HOME" && -d "$HOME/dwr-dam-suite" ]]; then SUITE_HOME="$HOME/dwr-dam-suite"; fi
+if [[ ! -f "$SUITE_HOME/damsafety_env.sh" && -d "$HOME/dwr-dam-suite" && ! -L "$HOME/dwr-dam-suite" ]]; then SUITE_HOME="$HOME/dwr-dam-suite"; fi
 DATA="${DATA:-$SUITE_HOME/NickReview_data}"
 for a in "$@"; do
   case "$a" in

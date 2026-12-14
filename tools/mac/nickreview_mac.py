@@ -167,10 +167,14 @@ STREAMS_MARK = "streams_source.json"                # which streams file prepare
 SOURCES_MARK = "prepare_sources.json"               # the files prepare's extracts were cut from
 # the data lists (--list-data): header and the "source" column
 def suite_home():
-    """~/damit-dam-suite; before 2026-12-14 the folder was ~/dwr-dam-suite, still used when it
-    is the only one."""
+    """~/damit-dam-suite; before 2026-12-14 the folder was ~/dwr-dam-suite, still used while it
+    is a real folder and the new one holds no damsafety_env.sh (the installer has not renamed
+    it yet)."""
     new, old = os.path.expanduser("~/damit-dam-suite"), os.path.expanduser("~/dwr-dam-suite")
-    return old if not os.path.exists(new) and os.path.isdir(old) else new
+    if (not os.path.isfile(os.path.join(new, "damsafety_env.sh")) and os.path.isdir(old)
+            and not os.path.islink(old)):
+        return old
+    return new
 
 
 LIST_HEADER = "bytes\tcopy_to (under ~/damit-dam-suite/NickReview_data/)\tsource\n"

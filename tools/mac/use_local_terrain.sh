@@ -68,9 +68,10 @@ set -uo pipefail
 
 VRT="${ND_LOCAL_TERRAIN:-/Volumes/Extreme SSD/ND_DEM_1m/ND_1m_26914.vrt}"
 B44="${BATCH44_DIR:-}"
-# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, still used when it is the only one)
+# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, still used while it is a
+# real folder and the new one holds no damsafety_env.sh, i.e. the installer has not renamed it yet)
 SUITE_HOME="$HOME/damit-dam-suite"
-if [[ ! -e "$SUITE_HOME" && -d "$HOME/dwr-dam-suite" ]]; then SUITE_HOME="$HOME/dwr-dam-suite"; fi
+if [[ ! -f "$SUITE_HOME/damsafety_env.sh" && -d "$HOME/dwr-dam-suite" && ! -L "$HOME/dwr-dam-suite" ]]; then SUITE_HOME="$HOME/dwr-dam-suite"; fi
 COMPOSITE="${ND_KIT_COMPOSITE:-$SUITE_HOME/Dams/NickReview_mac/work/DWR-2801/dem/DWR-2801_composite_1m_full_native_v2.vrt}"
 DRY=0; REDO=1; YES=0
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
