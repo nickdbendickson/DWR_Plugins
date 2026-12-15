@@ -45,7 +45,7 @@ def test_steps_match_the_runner_wizard():
     for n in range(len(P.WIZARD_STEPS)):
         for done in (True, False):
             assert P.steps_html(n, done) == runner.steps_html(n, done)
-    assert P.WIZARD_STEPS[0] == "Data folder" and P.WIZARD_STEPS[-1] == "Run tool"
+    assert P.WIZARD_STEPS[0] == "Data folder" and P.WIZARD_STEPS[-1] == "Run"
 
 
 def test_folder_page_shows_the_step_strip():

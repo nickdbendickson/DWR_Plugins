@@ -4,6 +4,21 @@ Eight QGIS plugins (QGIS 3.28 LTR and later, QGIS 4 / Qt6 included) for dam-brea
 classification under the North Dakota Dam Safety Standards (REG_05.2026) and USBR ACER TM 11.
 They install separately and work together through a shared suite data folder.
 
+**First time? The short way** (the rest is under *Installing* and *First run* below):
+
+1. Install QGIS: the LTR from [qgis.org/download](https://qgis.org/download/) on Windows or a Mac,
+   or `sudo apt install qgis` (Ubuntu / Debian; the qgis.org repository has the newer LTR).
+2. Download the plugin zips of the [latest release](https://github.com/nickdbendickson/DWR_Plugins/releases/latest)
+   (route 4: nothing to compile) and, in QGIS, *Plugins → Manage and Install Plugins… → Install from
+   ZIP* each one, **DamSafety Core first**, then Setup, Data, Runner and Hazard.
+3. *Plugins → Dam safety → Start here…*: pick the offline pack folder.
+
+**Until the next release:** the newest release at the time of writing (v2026.12.09.1: Core 1.21.0,
+Setup 1.3.4, Runner 3.154.0) does not have *Try the sample dam…* or *Build an offline pack…* on
+*Start here…* (Setup 1.5.0), *Run now* in the dam wizard, or the Dams-folder default described in the
+changelog. To use them now, install from a checkout of `main` (route 1) or from a release newer than
+v2026.12.09.1; with the older zips, build or download the offline pack first.
+
 | Plugin | Folder | What it does |
 |---|---|---|
 | DamSafety Setup | `DamSafety_Setup` | Start here for the DamSafety plugins: choose the suite data folder, then continue in DamSafety Runner's dam wizard. Also the suite setup / status window and the status dock. |
@@ -26,12 +41,16 @@ start-up (`DamSafety_Core/damsuite/versions.py`) and says what it needs.
 
 ## Installing
 
+**Which route?** First time, or not a developer: **route 4** (release zips; Boann's CPU library
+and LISFLOOD-FP come built). On a Mac that should get QGIS, ANUGA and everything else in one go:
+route 2. For the newest code on `main`: route 1 (needs git, Python 3 and a C++ compiler).
+
 **Routes 3 and 4 install the latest [GitHub Release](https://github.com/nickdbendickson/DWR_Plugins/releases/latest).** Each release is a dated `vYYYY.MM.DD` tag of `main`; the plugin versions in it are in that release's notes and in `DamSafety_Core/damsuite/versions.py`. `main` is usually a few days ahead of the newest release, so for the newest code build from a checkout (route 1). Release LISFLOOD-FP binaries are built from Zenodo record 13121119 with `DamSafety_Runner/scripts/patch_lisflood.py`.
 
 **1. Build the zips from a checkout (current main, any OS with git and Python 3).**
 
-    git clone <the URL of this repository>
-    cd <the folder it made>
+    git clone https://github.com/nickdbendickson/DWR_Plugins.git
+    cd DWR_Plugins
     python3 tools/build_release.py --out dist
 
 `dist/` then holds one `DamSafety_<Plugin>_<version>.zip` per plugin and `SHA256SUMS`. In QGIS:
@@ -88,7 +107,9 @@ Windows, Linux x64 and Apple Silicon.
    itself; on Windows the CPU build is the default and an Intel Arc or other OpenCL GPU is
    opt-in. Release zips carry the CPU libraries. From a checkout (route 1) the first run compiles
    them once with the computer's C++ compiler (`c++`, `clang++` or `g++`; on Windows MinGW-w64
-   `g++`, for example from Git for Windows or MSYS2), which takes a minute or two. Which Boann
+   `g++`, for example from Git for Windows or MSYS2), which takes a minute or two. To install
+   one: Linux `sudo apt install g++`; macOS `xcode-select --install`; Windows MSYS2
+   (`pacman -S mingw-w64-ucrt-x86_64-gcc`, then put its `ucrt64\bin` on PATH). Which Boann
    solver and cell size to pick for which job is in `docs/USER_GUIDE.md`, *Your first dam* and
    *Which flood engine to pick*.
    **Boann is all a run needs.** Steps 4 and 5 (LISFLOOD-FP and ANUGA) are optional, as is

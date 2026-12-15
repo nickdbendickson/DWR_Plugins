@@ -208,7 +208,18 @@ class SuiteHomeDialog(QDialog):
         except Exception:                                        # noqa
             pass
         self._project_override = bool((project or "").strip())
-        text = resolve_dams_folder(project, computer)
+        # Core 1.23.0: else the suite's one Dams folder (Suite setup / status, the wizard),
+        # so Home no longer opens blank on a computer that chose it elsewhere
+        suite = ""
+        try:              # the saved one, or the default when it is already on disk
+            suite = SC.get("dams_folder") or ""
+            if not suite and os.path.isdir(SC.default_dams_folder()):
+                suite = SC.default_dams_folder()
+            if SC.in_suite_pack(suite):
+                suite = ""
+        except Exception:                                        # noqa
+            pass
+        text = resolve_dams_folder(project, computer, suite)
         if text:
             self.dams_edit.setText(text)
 
@@ -219,6 +230,11 @@ class SuiteHomeDialog(QDialog):
             QgsSettings().setValue(DAMS_KEY, value)
         except Exception as e:                                   # noqa
             note_error("Dams folder not remembered: {}".format(e))
+        try:              # Core 1.23.0: the suite's setting too (Runner window, wizard, Setup)
+            if value and not SC.in_suite_pack(value):
+                SC.set("dams_folder", value)
+        except Exception:                                        # noqa
+            pass
         if getattr(self, "_project_override", False):
             # an older project stores its own Dams folder: keep it in step so it does not mask
             # the choice just made
@@ -469,8 +485,8 @@ class SuiteHomeDialog(QDialog):
             return self._sample_ready(done["folder"], "Copied from the offline pack.")
         if not self._ask(
                 "The sample dam is {} ({}), {}\n\nIts terrain is not in an offline pack on this "
-                "computer, so it has to be downloaded from the USGS elevation service: about "
-                "{} MB, usually a minute or two. It is written to {}.".format(
+                "computer, so it has to be downloaded from the USGS elevation service: up to "
+                "{} MB (less when compressed), usually a minute or two. It is written to {}.".format(
                     sm.name, sm.dam_id, sm.about, SD.download_mb(),
                     os.path.join(dams, sm.dam_id)),
                 "Download", "Cancel"):
@@ -641,17 +657,52 @@ SUITE_MENU = "Dam safety"
 HOME_ACTION = ("Dam suite home\u2026", "NDSuiteHome")   # (label, object name) of the one entry
 
 
-def _suite_menu_actions(iface):
-    """The actions already in Plugins > ND Dam Suite (another suite plugin may have added them)."""
-    out = {}
+def _dam_safety_menus(iface):
+    """Every QMenu titled "Dam safety" under Plugins. QGIS makes a plugin submenu with the main
+    window as its Qt parent (QgisApp::getPluginMenu: new QMenu(name, this)), not the Plugins
+    menu, so pluginMenu().findChildren(QMenu) never finds it: until 1.24.0 each of Hazard,
+    Runner and Screening saw no home entry and added its own, and the menu showed "Dam suite
+    home..." and "Suite settings..." three times. The submenu is found through the Plugins
+    menu's actions (QAction.menu()); findChildren stays as a fallback."""
+    out = []
     try:
         from qgis.PyQt.QtWidgets import QMenu
-        for menu in iface.pluginMenu().findChildren(QMenu):
-            if menu.title().replace("&", "") == SUITE_MENU:
-                for a in menu.actions():
-                    out[a.objectName()] = a
-    except Exception:                                            # noqa - no such menu yet / a test double
+        plugins = iface.pluginMenu()
+    except Exception:                                            # noqa - no menu yet / a test double
+        return out
+    candidates = []
+    try:
+        for a in plugins.actions():
+            m = a.menu()
+            if m is not None:
+                candidates.append(m)
+    except Exception:                                            # noqa
         pass
+    try:
+        candidates.extend(plugins.findChildren(QMenu))
+    except Exception:                                            # noqa
+        pass
+    for menu in candidates:
+        try:
+            if menu.title().replace("&", "").strip() == SUITE_MENU and \
+                    not any(menu is m for m in out):
+                out.append(menu)
+        except Exception:                                        # noqa
+            pass
+    return out
+
+
+def _suite_menu_actions(iface):
+    """The actions already in Plugins > Dam safety (another suite plugin may have added them)."""
+    out = {}
+    for menu in _dam_safety_menus(iface):
+        try:
+            for a in menu.actions():
+                name = a.objectName()
+                if name:
+                    out[name] = a
+        except Exception:                                        # noqa
+            pass
     return out
 
 
@@ -702,8 +753,6 @@ def _menu_rank(action):
         return 81
     if name == "DamSafetySetupConfigAction" or text.startswith("suite setup"):
         return 82
-    if name == "DamSafetySetupStatusDockAction" or "status dock" in text:
-        return 83
     if name == "DamSafetyCoreAboutAction" or text.startswith("about"):
         return 90
     return 100
@@ -711,14 +760,8 @@ def _menu_rank(action):
 
 def _dam_safety_menu(iface):
     """The Plugins > Dam safety menu, or None on a test double that has no real QMenu."""
-    try:
-        from qgis.PyQt.QtWidgets import QMenu
-        for menu in iface.pluginMenu().findChildren(QMenu):
-            if menu.title().replace("&", "").strip() == SUITE_MENU:
-                return menu
-    except Exception:                                            # noqa
-        return None
-    return None
+    menus = _dam_safety_menus(iface)
+    return menus[0] if menus else None
 
 
 def order_suite_menu(iface):
@@ -774,6 +817,7 @@ def add_home_action(plugin, iface):
     plugins loads first (2026-11-08: until then no menu and no window opened the home at all).
     Appended to plugin.suite_actions so unload removes it; returns the QAction or None."""
     label, name = HOME_ACTION
+    _remember_suite_plugin(plugin, iface)
     for a in getattr(plugin, "suite_actions", None) or []:       # this plugin added it already
         try:
             if a.objectName() == name:
@@ -811,8 +855,59 @@ def add_suite_action(iface, label, object_name, slot):
         return None
 
 
-def remove_suite_actions(iface, actions):
+def _remember_suite_plugin(plugin, iface):
+    """1.24.0: the suite plugins loaded now (Hazard, Runner, Screening), so the shared entries
+    can move to another one when the plugin that added them is unloaded."""
+    reg = _shared()
+    plugins = getattr(reg, "suite_plugins", None)
+    if plugins is None:
+        plugins = reg.suite_plugins = []
+    if not any(p is plugin for p, _i in plugins):
+        plugins.append((plugin, iface))
+
+
+def _owns(plugin, actions, owned):
+    """True when `actions` is this plugin's suite_actions list, or a copy holding any of its
+    actions (a caller that passes a copy must not leave the plugin in the registry)."""
+    mine = getattr(plugin, "suite_actions", None)
+    if mine is actions:
+        return True
+    return bool(mine) and any(a is b for a in owned for b in mine)
+
+
+def _hand_over_shared_actions(actions):
+    """The plugin owning `actions` is unloading. Forget it, and when it held the one Dam suite
+    home / Suite settings entry, let the first suite plugin still loaded add it again, so the
+    entry stays while any of the three is on (1.24.0)."""
+    reg = _shared()
+    plugins = getattr(reg, "suite_plugins", None) or []
+    owned = list(actions or [])
+    reg.suite_plugins = plugins = [(p, i) for p, i in plugins
+                                   if not _owns(p, actions, owned)]
+    names = set()
     for a in actions or []:
+        try:
+            names.add(a.objectName())
+        except Exception:                                        # noqa
+            pass
+    if not plugins or not (names & {HOME_ACTION[1], "NDSuiteSettings"}):
+        return
+    plugin, iface = plugins[0]
+    try:
+        add_home_action(plugin, iface)
+    except Exception:                                            # noqa
+        pass
+    try:
+        from .suite_settings_window import add_settings_action
+        add_settings_action(plugin, iface)
+    except Exception:                                            # noqa
+        pass
+
+
+def remove_suite_actions(iface, actions):
+    """Take a plugin's shared entries out of the menu on unload; the home and settings entries
+    then move to a suite plugin that is still loaded (1.24.0)."""
+    for a in list(actions or []):
         try:
             if getattr(a, "_nd_toolbar", False):
                 iface.removeToolBarIcon(a)
@@ -827,6 +922,7 @@ def remove_suite_actions(iface, actions):
             a.deleteLater()
         except Exception:                                        # noqa
             pass
+    _hand_over_shared_actions(actions)
 
 
 def _shared():

@@ -379,6 +379,11 @@ class ResultsDock(QDockWidget):
             return None
         if key in RI.LAYER_FILTERS:
             lyr.setSubsetString(RI.LAYER_FILTERS[key])
+        try:                     # 3.168.0: the suite's styles (depth, velocity, arrival), not grey
+            from . import suite_styles
+            suite_styles.apply(lyr, suite_styles.style_for_path(path))
+        except Exception:                                         # noqa: BLE001 - a look only
+            pass
         QgsProject.instance().addMapLayer(lyr)
         return lyr
 

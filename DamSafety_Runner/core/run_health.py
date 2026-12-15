@@ -187,15 +187,29 @@ def flags_of(h):
             if c.get("name") in SUBMITTAL_CHECKS and c.get("status") != "pass"]
 
 
-def banner_lines(h):
+QUICK_TRY_HEAD = ("> **QUICK FIRST TRY of the sample dam: cut off at 6 h on purpose.** The "
+                  "first try stops the clock at 6 hours on a 30 m cell so it finishes in about a "
+                  "minute; the checks below say the flood was still moving, which is expected. "
+                  "Set the four first-try values back in the Runner window before you model a "
+                  "dam for real.")
+
+
+def banner_lines(h, quick_try=False):
     """3.111.0: the prominent warning under the health card in run_report.md, [] when no
     submittal check is off. A fail says the run is not reliable as it stands; a warn asks for a
-    check. Each line names the check and what it found."""
+    check. Each line names the check and what it found. 3.168.0: the sample dam's quick first
+    try (quick_try) says first that its cut-off is on purpose, when only the extent and
+    spreading checks are off (the clock cap), so a new user does not read it as a failure."""
     flags = flags_of(h)
     if not flags:
         return []
     bad = [c for c in h.get("checks") or [] if c.get("name") in flags]
     failed = any(c.get("status") == "fail" for c in bad)
+    if quick_try and all(c.get("name") in ("extent", "spreading") for c in bad):
+        out = [QUICK_TRY_HEAD, ">"]
+        for c in bad:
+            out.append("> - {} {}: {}".format(c["name"], c["status"].upper(), c["text"]))
+        return out
     head = ("> **WARNING - NOT RELIABLE FOR A SUBMITTAL AS IT STANDS.** "
             if failed else "> **CHECK BEFORE ANY SUBMITTAL.** ")
     head += ("A run check that a submittal depends on failed; fix the model and run it again."
@@ -257,11 +271,16 @@ def reservoir_lines(rep):
     return out
 
 
-def card_line(h):
-    """One line for the top of run_report.md (and the docx / HTML if they want it)."""
+def card_line(h, quick_try=False):
+    """One line for the top of run_report.md (and the docx / HTML if they want it). 3.168.0:
+    the sample's quick first try reads QUICK TRY when only the clock cap set it off."""
     if not h or not h.get("checks"):
         return ""
     order = sorted(h["checks"], key=lambda c: -RANK[c["status"]])
     bits = ["{} {} ({})".format(c["name"], c["status"].upper() if c["status"] != "pass" else "pass",
                                 c["text"]) for c in order]
-    return "**Run health: {}** · {}".format(h["status"].upper(), " · ".join(bits))
+    status = h["status"].upper()
+    if quick_try and status != "PASS" and all(
+            c["status"] == "pass" or c["name"] in ("extent", "spreading") for c in h["checks"]):
+        status = "QUICK TRY (cut off at 6 h on purpose)"
+    return "**Run health: {}** · {}".format(status, " · ".join(bits))

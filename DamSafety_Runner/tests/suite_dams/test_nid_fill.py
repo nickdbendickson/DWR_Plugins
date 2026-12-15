@@ -353,7 +353,8 @@ def test_answers_and_params_carry_the_source(wiz, suite):
     assert a["point"][2] == "EPSG:4326"
     p = wl.build_rundam_params(a)
     assert p["HEIGHT_FT"] == 25.0 and p["STORAGE_ACFT"] == 900.0
-    assert p["DAM_ID"] == "101" and p["DAM_POINT"].endswith("[EPSG:4326]")
+    # 3.168.0: a DWR dam is DWR-<number>, the folder name the sample and the batch use
+    assert p["DAM_ID"] == "DWR-101" and p["DAM_POINT"].endswith("[EPSG:4326]")
     assert "STORAGE_SOURCE" not in p               # the tool has no such parameter
     review = wiz.page(4)
     review.initializePage()
