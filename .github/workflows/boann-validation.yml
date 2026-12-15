@@ -15,7 +15,8 @@ name: Boann real-dam gate
 #     (tools/validation/edenville_2020/boann_gate.py, boann_baseline.json). Downloads the corridor's
 #     USGS 3DEP terrain.
 #
-# Runs on a pull request that changes Boann or a case, and by hand. By hand there is also a full
+# Runs on a pull request that changes Boann, the Runner modules the cases build their runs with,
+# or a case, and by hand. By hand there is also a full
 # leg: FV1 and DG2 at each case's 30 m (DG2 at 30 m takes hours on one core, too long for every
 # pull request), scored and gated where a baseline is recorded.
 on:
@@ -27,6 +28,14 @@ on:
       - "DamSafety_Runner/core/breach.py"
       - "DamSafety_Runner/core/flood.py"
       - "DamSafety_Runner/core/cascade.py"
+      # the cases build their runs with these too (cascade_case.py: workflow.RunSettings, the
+      # domain growth, impacts.Receptors, Grid, ndbreach_cli's terrain/writer). Runner 3.169.0
+      # (#750) changed workflow.py and domain_sizing.py, moved Midland, and never ran this gate.
+      - "DamSafety_Runner/core/workflow.py"
+      - "DamSafety_Runner/core/domain_sizing.py"
+      - "DamSafety_Runner/core/impacts.py"
+      - "DamSafety_Runner/core/grid.py"
+      - "DamSafety_Runner/scripts/ndbreach_cli.py"
       - "tools/validation/lake_delhi_2010/**"
       - "tools/validation/edenville_2020/**"
       - ".github/workflows/boann-validation.yml"
