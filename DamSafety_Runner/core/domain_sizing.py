@@ -190,7 +190,7 @@ def first_bounds(path, dam_xy, buffer_m, length_m, trace_len_m, snap=1.0,
     buf = {"W": float(buffer_m), "S": float(buffer_m), "E": float(buffer_m), "N": float(buffer_m)}
     up = []
     if upstream_fraction is not None and upstream_fraction < 1.0:
-        end = allp[-1]
+        end = tail[-1] if tail else (pts[len(path) - 1] if path else allp[-1])
         dx, dy = end[0] - float(dam_xy[0]), end[1] - float(dam_xy[1])
         n = math.hypot(dx, dy)
         if n > 0.0:
@@ -321,6 +321,18 @@ def grow_bounds(bounds, steps, max_extent_m=None, snap=1.0):
            xmax + sx.get("E", 0.0), ymax + sy.get("N", 0.0))
     moved = any(new[i] != float(bounds[i]) for i in range(4))
     return new, capped, moved
+
+
+def applied_steps(bounds, new_bounds, edges):
+    """{edge: m the edge actually moved} from bounds to new_bounds, for the edges asked for. The
+    steps growth_steps asks for are shortened by grow_bounds at max_extent_m, so the log and
+    run_report.json read the distances from the two boxes, not from the request."""
+    moved = {"W": float(bounds[0]) - float(new_bounds[0]),
+             "S": float(bounds[1]) - float(new_bounds[1]),
+             "E": float(new_bounds[2]) - float(bounds[2]),
+             "N": float(new_bounds[3]) - float(bounds[3])}
+    return {e: moved[e] for e in edges if e in moved}
+
 
 def edge_volumes(shares, outflow_acft, outflow_pct, volume_m3):
     """{edge: m3 that left through it}: terrain.edge_flux_shares' share of each edge times the

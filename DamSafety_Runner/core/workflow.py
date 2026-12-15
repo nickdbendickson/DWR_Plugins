@@ -786,6 +786,11 @@ def _check_solver(st, model_dir, log=None):
             "arrival-depth patch (scripts/build_lisflood_macos.sh).".format(name, why))
 
 
+_DOMAIN_KEY_DEFAULTS = {"initial_length_auto": False, "half_width_auto": False,
+                        "first_domain_depth_ft": dsz.DEPTH_FT, "proportional_growth": True,
+                        "expand_max_step_factor": dsz.MAX_STEP_FACTOR}
+
+
 def key_settings(st):
     """st.as_dict() for checkpoint / run keys: without "resume", the EAP-map choice and the
     dam.json switch (they do not change the flood), and without the v3.2.0 class-stop
@@ -810,6 +815,11 @@ def key_settings(st):
         for k in _REFINE_KEYS:
             d.pop(k, None)
     d.pop("lisflood_solver_error", None)
+    # 3.169.0: the first-domain and growth settings are in the key only when they are off their
+    # defaults, so a checkpoint written before them still resumes
+    for k, default in _DOMAIN_KEY_DEFAULTS.items():
+        if k in d and d[k] == default:
+            d.pop(k)
     # 3.148.0: the breach weir coefficient and the VTG cohesive switch are in the key only when
     # set (an earlier checkpoint still resumes)
     ov = d.get("overrides")
@@ -1937,11 +1947,19 @@ def place_midcrest(dam, st, dam_xy, read, cell_m=1.0):
         g = read((min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad), float(cell_m))
         z = np.where(g.valid(), g.data, np.nan)
         zfn = mcmod.bilinear(z, (g.x0, g.dx, 0.0, g.y0, 0.0, -g.dx))
-        if getattr(st, "breach_site", "midcrest") == "highest" and st.breach_xy is None:
-            # 3.169.0: the highest crest on the line, not the length midpoint
-            rec = mcmod.highest_site(pts, zfn, original_xy=orig)
-        else:
+        # 3.169.0: the highest crest on the line, not the length midpoint. A Core older than
+        # 3.169.0's has no highest_site: the breach stays at mid-crest (and says so)
+        highest = (getattr(mcmod, "highest_site", None)
+                   if getattr(st, "breach_site", "midcrest") == "highest" and st.breach_xy is None
+                   else None)
+        rec = None if highest is None else highest(pts, zfn, original_xy=orig)
+        if highest is None:
             rec = mcmod.midcrest(pts, zfn, original_xy=orig, avoid_dip=True)
+            if getattr(st, "breach_site", "midcrest") == "highest" and st.breach_xy is None \
+                    and rec is not None:
+                rec["site_fallback"] = ("breach_site 'highest' needs a newer DamSafety Core "
+                                        "(damsuite.midcrest.highest_site); the breach stays at "
+                                        "mid-crest")
     except Exception as e:                                   # noqa - never stop a run for this
         base["warning"] = "mid-crest not read ({}: {}): the dam point is used as given".format(
             type(e).__name__, e)
@@ -4827,7 +4845,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                       getattr(st, "expand_max_step_factor", dsz.MAX_STEP_FACTOR))
             new_bounds, _grow_cap, _moved = dsz.grow_bounds(
                 bounds, _steps, max_extent if st.max_extent_mi else None, cs)
-            rec["growth_mi"] = {e: round(v / MILE, 2) for e, v in _steps.items()}
+            rec["growth_mi"] = {e: round(v / MILE, 2) for e, v in
+                                dsz.applied_steps(bounds, new_bounds, _steps).items()}
             rec["edge_volume_pct"] = {e: round(100.0 * _evol.get(e, 0.0) / hy.volume_m3, 1)
                                       for e in over} if hy.volume_m3 > 0 else {}
             if not _moved:

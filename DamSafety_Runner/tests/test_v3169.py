@@ -754,3 +754,118 @@ def v3169_batch_honours_dam_inflow_point_for_one_dam():
     calls, text = go(2)
     assert [x[1:] for x in calls] == [(None, None), (None, None)], calls
     assert "dam.inflow_point / dam.breach_point are one point" in text, text
+
+
+# ------------------------------------------------------------ Bugbot findings on #750 ----------
+_DOMAIN_KEYS = ("initial_length_auto", "half_width_auto", "first_domain_depth_ft",
+                "proportional_growth", "expand_max_step_factor")
+
+
+@test
+def v3169_new_settings_stay_out_of_the_run_key_at_their_defaults():
+    from nd_breach_runner.core import workflow
+    st = workflow.RunSettings()
+    assert all(k in st.as_dict() for k in _DOMAIN_KEYS), "the report still lists them"
+    key = workflow.key_settings(st)
+    assert not [k for k in _DOMAIN_KEYS if k in key], key
+    # so a default run's key is the one from before 3.169.0: the same settings without the five
+    # attributes (what a RunSettings of 3.168.0 had) give the same key dict and the same hash
+    old = workflow.RunSettings()
+    for k in _DOMAIN_KEYS:
+        delattr(old, k)
+    assert not [k for k in _DOMAIN_KEYS if k in old.as_dict()]
+    assert workflow.key_settings(old) == key
+    assert workflow._hash(workflow.run_key_parts(None, (0.0, 0.0), old, {}, None)) == \
+        workflow._hash(workflow.run_key_parts(None, (0.0, 0.0), st, {}, None))
+    # each one is in the key once it is changed (a different domain or growth is a different run)
+    base = workflow._hash(workflow.run_key_parts(None, (0.0, 0.0), st, {}, None))
+    for k, v in (("initial_length_auto", True), ("half_width_auto", True),
+                 ("first_domain_depth_ft", 0.8), ("proportional_growth", False),
+                 ("expand_max_step_factor", 3.0)):
+        s2 = workflow.RunSettings(**{k: v})
+        assert k in workflow.key_settings(s2), k
+        assert workflow._hash(workflow.run_key_parts(None, (0.0, 0.0), s2, {}, None)) != base, k
+
+
+@test
+def v3169_a_short_trace_gets_the_shorter_upstream_buffer():
+    cs, W = 10.0, 3.0 * MILE
+    # a trace that stopped at a pit (no tail): east of the dam, so west is upstream
+    path = [(float(x), 0.0) for x in range(0, 8000, 100)]
+    b, info = D.first_bounds(path, (0.0, 0.0), W, 40000.0, 7900.0, cs)
+    assert info["tail_points"] == [] and info["upstream_sides"] == ["W"], info
+    assert abs(info["buffer_mi"]["W"] - 2.0) < 0.01 and info["buffer_mi"]["E"] > 2.9, info
+    assert b[0] > -W + 1000.0, b                     # not the whole buffer west of the dam
+    # south-west flow, no tail: east and north are upstream
+    sw = [(-float(t), -float(t)) for t in range(0, 8000, 100)]
+    _b, info2 = D.first_bounds(sw, (0.0, 0.0), W, 40000.0, 11000.0, cs)
+    assert info2["tail_points"] == [] and sorted(info2["upstream_sides"]) == ["E", "N"], info2
+    # a trace of the length asked for (with a tail) is unchanged
+    _b3, info3 = D.first_bounds(path, (0.0, 0.0), W, 8000.0, 7900.0, cs)
+    assert info3["tail_points"] and info3["upstream_sides"] == ["W"]
+
+
+@test
+def v3169_breach_site_highest_falls_back_to_midcrest_on_an_older_core():
+    import types
+    from nd_breach_runner.core import workflow
+    from nd_breach_runner.tests.synthetic import SyntheticTerrain
+    terr = SyntheticTerrain(_abs_dem)
+    dam = types.SimpleNamespace(crest_line_xy=list(ABS_LINE), _point_original=None)
+    mid_xy, mid = workflow.place_midcrest(dam, workflow.RunSettings(), (400.0, 600.0),
+                                          terr.read, 1.0)
+    mc = workflow.mcmod
+    saved = mc.highest_site
+    try:
+        del mc.highest_site
+        xy, rec = workflow.place_midcrest(dam, workflow.RunSettings(breach_site="highest"),
+                                          (400.0, 600.0), terr.read, 1.0)
+    finally:
+        mc.highest_site = saved
+    assert xy == mid_xy and rec["moved"] and "warning" not in rec, (xy, rec)
+    assert "site" not in rec and "newer DamSafety Core" in rec["site_fallback"], rec
+    assert "site_fallback" not in mid
+    # with the function there, it is used
+    xy2, rec2 = workflow.place_midcrest(dam, workflow.RunSettings(breach_site="highest"),
+                                        (400.0, 600.0), terr.read, 1.0)
+    assert rec2["site"] == "highest" and "site_fallback" not in rec2 and xy2 != mid_xy
+
+
+@test
+def v3169_growth_mi_is_the_distance_the_edge_moved_after_the_cap():
+    mi = MILE
+    b = (0.0, 0.0, 20.0 * mi, 10.0 * mi)
+    steps = {"E": 9.8 * mi, "N": 1.0 * mi}
+    nb, capped, moved = D.grow_bounds(b, steps, 26.0 * mi, 10.0)
+    got = D.applied_steps(b, nb, steps)
+    assert capped and set(got) == {"E", "N"}
+    assert abs(got["E"] - (nb[2] - b[2])) < 1e-9 and got["E"] < 6.1 * mi, got   # not the 9.8 asked
+    assert abs(got["N"] - 1.0 * mi) < 1e-9, got                                  # other axis whole
+    assert steps == {"E": 9.8 * mi, "N": 1.0 * mi}, "the request itself is not changed"
+    nb2, _c, _m = D.grow_bounds(b, {"W": 2.0 * mi, "S": 1.0 * mi}, None, 10.0)
+    assert D.applied_steps(b, nb2, {"W": 2.0 * mi, "S": 1.0 * mi}) == {"W": 2.0 * mi, "S": 1.0 * mi}
+    full = (0.0, 0.0, 26.0 * mi, 10.0 * mi)
+    nb3, _c, moved3 = D.grow_bounds(full, {"E": 3.0 * mi}, 26.0 * mi, 10.0)
+    assert not moved3 and D.applied_steps(full, nb3, {"E": 3.0 * mi}) == {"E": 0.0}
+
+
+@test
+def v3169_growth_in_a_run_logs_what_the_cap_left():
+    tmp = tempfile.mkdtemp()
+    try:
+        rep, logs = _run_dam(tmp, max_extent_mi=2.0, max_iterations=6)
+        runs = rep["lisflood_runs"]
+        grew = 0
+        for a, b in zip(runs[:-1], runs[1:]):
+            g = a.get("growth_mi")
+            if not g:
+                continue
+            dw = b["size_mi"][0] - a["size_mi"][0]
+            dh = b["size_mi"][1] - a["size_mi"][1]
+            assert abs(sum(v for e, v in g.items() if e in "WE") - dw) < 0.06, (g, dw, a, b)
+            assert abs(sum(v for e, v in g.items() if e in "NS") - dh) < 0.06, (g, dh, a, b)
+            grew += 1
+        assert grew, runs
+        assert all(max(r["size_mi"]) <= 2.0 + 1e-6 for r in runs)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
