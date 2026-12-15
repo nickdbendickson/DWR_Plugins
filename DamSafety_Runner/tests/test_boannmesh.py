@@ -253,18 +253,18 @@ def hecras_barrel_end_with_no_full_cell_on_its_line_moves_to_the_nearest_full_ce
     def ground(xy):
         return np.full(np.asarray(xy, float).reshape(-1, 2).shape[0], 1000.0)
 
-    # a barrel lying along the band row y = 412.5 (every cell on the line is a 25 ft band cell);
-    # the other end is to the west, so 'outward' is east, and full cells sit north and south
-    conns = [{"name": "B1", "culvert": {"gis": [((500.0, 412.5), (300.0, 412.5))]}}]
+    # a barrel lying along the band row y = 412.5 (every cell on the line is a 25 ft band cell),
+    # with its connection (road) line along the band at y = 400. Both ends sit just north of
+    # the road, so the nearest full cells on their own side are north; full cells sit south too,
+    # across the road, and must not be chosen.
+    conns = [{"name": "B1", "line": [(250.0, 400.0), (550.0, 400.0)],
+              "culvert": {"gis": [((500.0, 412.5), (300.0, 412.5))]}}]
     rep = hm.anchor_barrel_ends(pts, PER, conns, ground, 100.0, 5.0)
-    # both ends lie on the band row, so neither has a full cell on its own (horizontal) line
     assert rep["small"] == 2 and rep["moved"] == 2 and rep["left"] == [], rep
     assert all(m["how"] == "nearest" and m["to_frac"] >= hm.BARREL_FULL_FRAC
                for m in rep["moves"]), rep["moves"]
-    mh = next(m for m in rep["moves"] if m["end"] == "headwater")     # other end west at x=300
-    mt = next(m for m in rep["moves"] if m["end"] == "tailwater")     # other end east at x=500
-    assert float(mh["to"][0]) >= 500.0 - 1e-6, mh                     # stays on its own side
-    assert float(mt["to"][0]) <= 300.0 + 1e-6, mt                     # (never across the road)
+    for m in rep["moves"]:
+        assert float(m["to"][1]) > 437.5, m                           # same side (north) of road
     for (u, d), in [conns[0]["culvert"]["gis"]]:
         for e in (u, d):
             g = bm.gate(pts, PER, 100.0, clip=bm.perimeter_clip(PER), culvert_ends=[("B1", e)])

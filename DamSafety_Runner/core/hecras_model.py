@@ -1452,22 +1452,25 @@ def anchor_barrel_ends(points, perimeter, conns, ground, cell, step, frac=BARREL
                     j = int(np.nanargmin(z)) if np.isfinite(z).any() else 0
                     p = ray[win][j]
                 else:
-                    # no full cell on the barrel line within reach: the nearest full-size cell
-                    # within max_cells, inside the perimeter and strictly outward of the end
-                    # (dirn points from the other end out through this one, so vq.dirn >= 0 keeps
-                    # the end on its own side of the connection, never across the road). A cell
-                    # just behind that line is skipped on purpose: a farther outward cell is a
-                    # better culvert end than one across the structure.
+                    # no full cell on the barrel line within reach (the barrel runs along the
+                    # band of small cells beside the connection): the nearest full-size cell
+                    # within max_cells, inside the perimeter, on the same side of the connection
+                    # line as the end (so it never hops across the road). Here the barrel runs
+                    # along the road, so the road's sides are the sides of the connection line,
+                    # not of the barrel; `dirn` cannot tell them apart.
                     how = "nearest"
                     p = None
                     pd = None
+                    cline = c.get("line")
+                    e_side = _line_side(e[None, :], cline)[0] if cline else 0.0
                     for ci in tree.query_ball_point(e, float(max_cells) * float(cell)):
                         q = pts[ci]
-                        vq = q - e
-                        dv = float(np.hypot(*vq))
-                        if (dv <= 0 or area[ci] < full_a or float(vq @ dirn) < 0
-                                or not bool(hbl_inside(q[None, :], per)[0])):
+                        dv = float(np.hypot(*(q - e)))
+                        if dv <= 0 or area[ci] < full_a or not bool(hbl_inside(q[None, :], per)[0]):
                             continue
+                        if cline is not None and e_side != 0.0 and _line_side(q[None, :], cline)[0] \
+                                not in (e_side, 0.0):
+                            continue                                    # across the road
                         if pd is None or dv < pd:
                             p, pd = q, dv
                     if p is None:
@@ -1492,6 +1495,25 @@ def hbl_inside(xy, per):
     from . import hecras_breaklines as hbl
     xy = np.asarray(xy, float).reshape(-1, 2)
     return hbl.inside(xy[:, 0], xy[:, 1], per)
+
+
+def _line_side(P, line):
+    """Sign of which side of polyline `line` each point of P (N, 2) lies on, by the nearest
+    segment's left/right (cross product). 0 means on the line. Only the sign is meaningful."""
+    ln = np.asarray(line, float).reshape(-1, 2)
+    P = np.asarray(P, float).reshape(-1, 2)
+    if len(ln) < 2:
+        return np.zeros(len(P))
+    A, B = ln[:-1], ln[1:]
+    seg = B - A
+    l2 = (seg ** 2).sum(1)
+    l2[l2 == 0] = 1.0
+    ap = P[:, None, :] - A[None, :, :]
+    t = np.clip((ap * seg[None]).sum(2) / l2[None], 0.0, 1.0)
+    proj = A[None] + t[..., None] * seg[None]
+    j = ((P[:, None, :] - proj) ** 2).sum(2).argmin(1)
+    cross = seg[j, 0] * (P[:, 1] - A[j, 1]) - seg[j, 1] * (P[:, 0] - A[j, 0])
+    return np.sign(cross)
 
 
 def structure_connection(s, line, ground, perimeter, cell, step, units, name, avoid=(),
