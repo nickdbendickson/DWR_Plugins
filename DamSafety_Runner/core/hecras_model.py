@@ -1405,7 +1405,7 @@ def anchor_barrel_ends(points, perimeter, conns, ground, cell, step, frac=BARREL
     into a full-size cell: the lowest ground from the first full cell to one cell beyond it,
     within `max_cells` cells of the old end and inside the perimeter.
 
-    3.171.0: when there is no full cell on the barrel line within reach (some ends ran parallel
+    3.172.0: when there is no full cell on the barrel line within reach (some ends ran parallel
     to the band of small cells and never cleared it), fall back to the nearest full-size cell
     within `max_cells` cells that lies outward from the barrel (not back past the other end) and
     inside the perimeter, stepping off the barrel line if need be. Only when that fails too is

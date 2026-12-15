@@ -245,7 +245,7 @@ def hecras_barrel_ends_move_out_of_band_cells_to_full_cells():
 
 @test
 def hecras_barrel_end_with_no_full_cell_on_its_line_moves_to_the_nearest_full_cell():
-    """3.171.0: a barrel that runs along the band (no full cell on its own line within reach)
+    """3.172.0: a barrel that runs along the band (no full cell on its own line within reach)
     falls back to the nearest full-size cell outward, off the barrel line."""
     _need()
     pts = _banded()
