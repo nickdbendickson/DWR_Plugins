@@ -26,7 +26,7 @@
 #   * damsafety_env.sh + a headless QGIS config for run_nickreview.sh
 #
 # No sudo, no Homebrew. Everything goes under your home folder. A log is
-# written to ~/dwr-dam-suite/logs/. Safe to re-run: finished steps are skipped.
+# written to ~/damit-dam-suite/logs/. Safe to re-run: finished steps are skipped.
 #
 # WHY A SEPARATE PROFILE: the DamSafety and ND plugins register the SAME
 # Processing provider ids (nddam / ndbreach / ndhazard), so if both load in one
@@ -52,6 +52,7 @@
 #
 # Overrides (environment variables): DS_PREFIX, DS_MINIFORGE, DS_QGIS_ENV,
 # DS_ANUGA_ENV, DS_QGIS_VER, DS_QGIS_PROFILE, DS_PLUGIN_DIR, DS_SUBDIR,
+# DS_DAMS_FOLDER (the suite's Dams folder written to the QGIS profile; default ~/DamSafety/Dams),
 # DS_LISFLOOD (a patched binary), DS_LISFLOOD_ZIP (a local LISFLOOD-FP-8.3.zip,
 # still sha256-checked), DS_MINIFORGE_SH (a local copy of the pinned Miniforge
 # installer, still sha256-checked), DS_THREADS, DS_JOBS (compile jobs),
@@ -73,7 +74,7 @@ PLUGIN_DIR="${DS_PLUGIN_DIR:-$HERE/plugins}"   # the DamSafety plugin zips ship 
 ABSARAKA_SRC="$HERE/absaraka"                  # the seeded Absaraka folder ships here too
 
 # --- things you can override with environment variables ---------------------
-PREFIX="${DS_PREFIX:-$HOME/dwr-dam-suite}"     # LISFLOOD-FP binary + run folder
+PREFIX="${DS_PREFIX:-$HOME/damit-dam-suite}"     # LISFLOOD-FP binary + run folder
 MINIFORGE_DIR="${DS_MINIFORGE:-$HOME/miniforge3}"
 QGIS_ENV="${DS_QGIS_ENV:-ndqgis}"              # shared with the ND installer (reused if present)
 ANUGA_ENV="${DS_ANUGA_ENV:-ndanuga}"
@@ -117,6 +118,53 @@ fi
 ncpu() { if [ "$OS" = Darwin ]; then sysctl -n hw.ncpu; else nproc; fi; }
 # performance cores (M2 Pro: 6 or 8); E-cores slow OpenMP solvers down
 pcores() { if [ "$OS" = Darwin ]; then sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || sysctl -n hw.ncpu; else nproc; fi; }
+
+# --- the suite folder was ~/dwr-dam-suite before 2026-12-14 ------------------
+# An install there is renamed to ~/damit-dam-suite (its data, runs and LISFLOOD-FP come along)
+# and the old name is left as a link to it, so older scripts, kits and saved projects still work.
+# If ~/dwr-dam-suite is itself a link (to another disk, say), nothing is moved: ~/damit-dam-suite
+# is made a link to the same folder, so the install stays where it is under both names.
+# A new folder that holds nothing but Finder files (.DS_Store, .localized, ._*) is taken away
+# first so the rename can run. If both folders hold files, the installer stops without moving
+# anything, so the LISFLOOD-FP build, runs and data are never split between two folders and the
+# tools/mac scripts (which use the folder that holds damsafety_env.sh) agree with it.
+# (tools/mac/test_suite_folder.py runs this block between the two marker lines.)
+# >>> suite folder
+OLD_PREFIX="$HOME/dwr-dam-suite"
+NEW_PREFIX="$PREFIX"
+suite_files() { ls -A "$1" 2>/dev/null | grep -v -e '^\.DS_Store$' -e '^\.localized$' -e '^\._' || true; }
+phys() { ( cd -P "$1" 2>/dev/null && pwd ) || true; }   # the folder a path really is, links followed
+if [ -z "${DS_PREFIX:-}" ] && [ -d "$OLD_PREFIX" ] && [ "$(phys "$OLD_PREFIX")" != "$(phys "$PREFIX")" ]; then
+  if [ -d "$PREFIX" ]; then
+    if [ -z "$(suite_files "$PREFIX")" ] && [ ! -L "$PREFIX" ]; then
+      if [ "$MODE" = "install" ]; then
+        rm -f "$PREFIX/.DS_Store" "$PREFIX/.localized" "$PREFIX"/._*
+        rmdir "$PREFIX" || die "Could not remove the empty $PREFIX before renaming $OLD_PREFIX."
+      else
+        PREFIX="$OLD_PREFIX"
+      fi
+    elif [ "$MODE" = "check" ]; then
+      # report on the folder the tools/mac scripts actually use (the one holding damsafety_env.sh)
+      if [ ! -f "$PREFIX/damsafety_env.sh" ]; then PREFIX="$OLD_PREFIX"; fi
+      printf 'WARNING: both %s and %s hold files; reporting on %s (the one the Mac scripts use).\n' "$OLD_PREFIX" "$NEW_PREFIX" "$PREFIX" >&2
+    else
+      die "Both $OLD_PREFIX and $PREFIX hold files. Nothing was moved. Merge them into $PREFIX by hand (or move one away), then run this again."
+    fi
+  fi
+  if [ ! -e "$PREFIX" ]; then
+    if [ "$MODE" = "check" ]; then
+      PREFIX="$OLD_PREFIX"
+    elif [ -L "$OLD_PREFIX" ]; then
+      ln -s "$(phys "$OLD_PREFIX")" "$PREFIX" || die "Could not link $PREFIX to $(phys "$OLD_PREFIX")."
+      echo "$OLD_PREFIX is a link to $(phys "$OLD_PREFIX"); $PREFIX now links to the same folder."
+    else
+      mv "$OLD_PREFIX" "$PREFIX" || die "Could not rename $OLD_PREFIX to $PREFIX."
+      ln -s "$PREFIX" "$OLD_PREFIX" || warn "Could not leave $OLD_PREFIX as a link to $PREFIX."
+      echo "Renamed $OLD_PREFIX to $PREFIX; $OLD_PREFIX now links to it."
+    fi
+  fi
+fi
+# <<< suite folder
 
 # --- log everything to a file as well as the screen -------------------------
 mkdir -p "$PREFIX/logs"
@@ -405,13 +453,19 @@ mkdir -p "$PROFILE_DIR/qgis.org"
 INI="$PROFILE_DIR/qgis.org/QGIS3.ini"
 THREADS="${DS_THREADS:-$(pcores)}"
 RUN="$PREFIX/absaraka-run"
-DAMS_FOLDER="$RUN/Dams"
+# The suite's Dams folder (results) is the suite's own default ~/DamSafety/Dams, not the Absaraka
+# sample folder (installs before 2026-12-14 set $RUN/Dams). An earlier choice of the user's is kept;
+# only an empty value or the old Absaraka default is replaced. DS_DAMS_FOLDER overrides it.
+DAMS_FOLDER="${DS_DAMS_FOLDER:-$HOME/DamSafety/Dams}"
+# QGIS needs an absolute path: expand a leading ~ (a quoted "~/x" is not expanded by the shell)
+# and make a relative override absolute from the folder the installer was started in
+case "$DAMS_FOLDER" in "~") DAMS_FOLDER="$HOME" ;; "~/"*) DAMS_FOLDER="$HOME/${DAMS_FOLDER#"~/"}" ;; /*) ;; *) DAMS_FOLDER="$PWD/$DAMS_FOLDER" ;; esac
 # (the env's python is called directly: `conda run` does not reliably pass stdin)
 # The script is read from stdin (python -) via the heredoc; the DamSafety plugin
 # names ride along as argv after the five fixed arguments.
 qpy - \
     "$INI" "$ANUGA_PY" "$LISFLOOD_EXE" "$THREADS" "$DAMS_FOLDER" "${DS_PLUGINS[@]}" <<'PY'
-import sys
+import os, sys
 from qgis.PyQt.QtCore import QSettings
 ini, anuga_py, lisflood_exe, threads, dams_folder = sys.argv[1:6]
 plugins = sys.argv[6:]
@@ -431,7 +485,20 @@ s.setValue("Processing/Configuration/NDBREACH_THREADS", threads)
 s.setValue("Processing/Configuration/NDBREACH_LISFLOOD_EXE", lisflood_exe)
 # the DamSafety "suite" store (what Setup normally writes): group ndsuite/
 s.setValue("ndsuite/anuga_python", anuga_py)
-s.setValue("ndsuite/dams_folder", dams_folder)
+old = str(s.value("ndsuite/dams_folder") or "").rstrip("/")
+if not old or old.endswith("/absaraka-run/Dams") or os.environ.get("DS_DAMS_FOLDER"):
+    # the folder first: if it cannot be made, the setting is not written either, so the
+    # next run still sees the old value and tries again
+    os.makedirs(dams_folder, exist_ok=True)
+    s.setValue("ndsuite/dams_folder", dams_folder)
+else:
+    if old == dams_folder.rstrip("/") and not os.path.isdir(old):
+        # the default saved by an earlier run whose folder is gone (or was never made)
+        try:
+            os.makedirs(old, exist_ok=True)
+        except OSError as e:
+            print("  could not create the Dams folder", old, ":", e)
+    dams_folder = old + "  (your earlier choice, kept)"
 s.setValue("ndsuite/setup_version", "mac-install 2026-10-26")
 s.setValue("ndsuite/lisflood_exe", lisflood_exe)
 s.sync()
@@ -524,7 +591,7 @@ chmod +x "$LAUNCH"
 [ "$OS" = Darwin ] && xattr -d com.apple.quarantine "$LAUNCH" 2>/dev/null || true
 
 # damsafety_env.sh: the same environment the Grok Bot box runs use (env_nr.sh), for
-# run_nickreview.sh and for Terminal use:  source ~/dwr-dam-suite/damsafety_env.sh
+# run_nickreview.sh and for Terminal use:  source ~/damit-dam-suite/damsafety_env.sh
 HEADLESS="$PREFIX/qgis_headless_config"
 mkdir -p "$HEADLESS/profiles"
 if [ ! -L "$HEADLESS/profiles/default" ]; then

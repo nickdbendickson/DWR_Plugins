@@ -1,6 +1,6 @@
 # Data to copy for all 42 NickReview dams
 
-Put every file at `~/dwr-dam-suite/NickReview_data/<copy_to>` (same sub-folders). The scripts only read this folder.
+Put every file at `~/damit-dam-suite/NickReview_data/<copy_to>` (same sub-folders). The scripts only read this folder.
 
 - **1109 files, 32.69 GB** in total.
 - 9.79 GB of that is USGS 3DEP 1 m LiDAR that can be downloaded instead of copied; the rest (22.90 GB) must be copied from the box.

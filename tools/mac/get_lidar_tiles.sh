@@ -7,14 +7,18 @@
 #   bash get_lidar_tiles.sh --dry-run                         # list what would be downloaded
 #                                                             # (each tile's size and the total)
 #
-# Files go to $DATA/DEM/lidar_1m_native/ (DATA defaults to ~/dwr-dam-suite/NickReview_data).
+# Files go to $DATA/DEM/lidar_1m_native/ (DATA defaults to ~/damit-dam-suite/NickReview_data).
 # Safe to re-run: complete files are skipped and partial ones resume. The list is the
 # 3-column data list (bytes, copy_to, source) that --list-data writes (README_MAC.md, 3);
 # a list with no LiDAR tile rows is an error.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DRY=0; TSV="$HERE/absaraka/data_files_DWR-2801.tsv"
-DATA="${DATA:-$HOME/dwr-dam-suite/NickReview_data}"
+# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, a folder or a link to one,
+# still used while the new one holds no damsafety_env.sh, i.e. the installer has not moved it yet)
+SUITE_HOME="$HOME/damit-dam-suite"
+if [[ ! -f "$SUITE_HOME/damsafety_env.sh" && -d "$HOME/dwr-dam-suite" ]]; then SUITE_HOME="$HOME/dwr-dam-suite"; fi
+DATA="${DATA:-$SUITE_HOME/NickReview_data}"
 for a in "$@"; do
   case "$a" in
     --dry-run) DRY=1 ;;

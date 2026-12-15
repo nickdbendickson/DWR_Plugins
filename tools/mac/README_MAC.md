@@ -39,10 +39,10 @@ bash install_dwr_suite_mac.sh
 It installs Miniforge (if you have no conda), the three conda envs (`ndqgis`, `ndanuga`,
 `ndbuild`), installs the plugins into the damsafety profile, downloads LISFLOOD-FP 8.3
 (73.9 MB, sha256 checked), patches it with the installed Runner's `patch_lisflood.py` and
-builds it into `~/dwr-dam-suite/bin/lisflood`, and ends with a self-check (it runs no
+builds it into `~/damit-dam-suite/bin/lisflood`, and ends with a self-check (it runs no
 model). The self-check fails when no patched LISFLOOD-FP could be built (unless you gave
-`--skip-lisflood`): `run_nickreview.sh` needs one. The log is in `~/dwr-dam-suite/logs/`;
-the compiler logs of each build attempt are in `~/dwr-dam-suite/src/lisflood-logs/`.
+`--skip-lisflood`): `run_nickreview.sh` needs one. The log is in `~/damit-dam-suite/logs/`;
+the compiler logs of each build attempt are in `~/damit-dam-suite/src/lisflood-logs/`.
 
 It is safe to run again: finished steps are skipped. To only check what is installed:
 
@@ -51,17 +51,17 @@ bash install_dwr_suite_mac.sh --check
 ```
 
 Useful options: `--skip-lisflood` (don't build LISFLOOD-FP; one already in
-`~/dwr-dam-suite/bin/lisflood` is still used), `DS_LISFLOOD=/path/to/lisflood` (use a
+`~/damit-dam-suite/bin/lisflood` is still used), `DS_LISFLOOD=/path/to/lisflood` (use a
 patched build you already have; an existing `~/nd-dam-suite/bin/lisflood` that is patched
 is reused automatically), `DS_THREADS=8`.
 
-To open QGIS with the suite: double-click **Open DWR QGIS.command** in `~/dwr-dam-suite`
+To open QGIS with the suite: double-click **Open DWR QGIS.command** in `~/damit-dam-suite`
 (from Terminal, run that file; it sets the environment the Runner reads, e.g. the gmsh
 mesher, before it starts QGIS).
 
 ## 3. Copy the data
 
-The runs read the box's data from `~/dwr-dam-suite/NickReview_data/` (read only).
+The runs read the box's data from `~/damit-dam-suite/NickReview_data/` (read only).
 
 * Absaraka (DWR-2801) only: `absaraka/DATA_TO_COPY_DWR-2801.md` — 10.85 GB, of which
   1.06 GB must be copied and 9.79 GB is USGS LiDAR you can download, plus the 3 Screening
@@ -165,7 +165,7 @@ bash run_nickreview.sh                    # all 42 dams in nickreview_dams.txt
   Resume above).
 * `--threads N` (default 8; an M2 Pro has 6 or 8 performance cores). Threads do not change the results.
 * `--data DIR` / `--out DIR` if your folders are elsewhere (spaces in paths are fine).
-* Results: `~/dwr-dam-suite/Dams/NickReview_mac/dams/<dam>/`; a log per dam in
+* Results: `~/damit-dam-suite/Dams/NickReview_mac/dams/<dam>/`; a log per dam in
   `work/<dam>/run_<dam>.log`; a manifest per run with the versions, the settings and the
   sha256 of every file the dam's steps read (each rundam and hazclass input, every file of
   a `;;` list, the DEM VRTs and the DEM tiles that touch the dam's area, the streams and
@@ -309,6 +309,6 @@ bash run_finder_statewide.sh               # the whole state; the same command g
 
 ## Folders it creates
 
-`~/miniforge3` (if no conda), `~/dwr-dam-suite` (LISFLOOD, env file, logs, run folders),
+`~/miniforge3` (if no conda), `~/damit-dam-suite` (LISFLOOD, env file, logs, run folders),
 `~/ND_Finder_Statewide` (only when you run `run_finder_statewide.sh`),
 and the QGIS profile `~/Library/Application Support/QGIS/QGIS3/profiles/damsafety`.

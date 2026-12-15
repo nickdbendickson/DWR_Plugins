@@ -8,7 +8,7 @@
   "plugins_on_box_run": "DWR_Plugins main cc5892e (Runner 3.10.83)",
   "plugins_in_this_package": "the zips in plugins/ (their commit is the first line of plugins/SHA256SUMS); written against DWR_Plugins main a83ad04 (Runner 3.10.86, Screening 0.17.49, Hazard 2.18.64, damsuite 1.17.6)"
  },
- "paths": "<DATA> = ~/dwr-dam-suite/NickReview_data (read only); <OUT> = results folder",
+ "paths": "<DATA> = ~/damit-dam-suite/NickReview_data (read only); <OUT> = results folder",
  "ndbreach:rundam": {
   "DAM_ID": "DWR-2801",
   "DAM_NAME": "Swan Buffalo Detention Dam 12",
@@ -57,7 +57,7 @@
   "THREADS": "8 (box run used 6; threads do not change results)",
   "KEEP_FILES": true,
   "PRODUCTS": true,
-  "LISFLOOD_EXE": "~/dwr-dam-suite/bin/lisflood (8.3 + Runner patch; box used patched 8.2)",
+  "LISFLOOD_EXE": "~/damit-dam-suite/bin/lisflood (8.3 + Runner patch; box used patched 8.2)",
   "ANUGA_PYTHON": "~/miniforge3/envs/ndanuga/bin/python",
   "DAMS_FOLDER": "<OUT>/dams",
   "WATER_MASK": "<DATA>/ND_Dam_Suite_Pack/hydro/NHD_waterbodies.gpkg"

@@ -3,12 +3,12 @@
 # patch (the `inittm_depth` keyword the DamSafety Runner requires) and build it with the
 # conda-forge compilers. Called by install_dwr_suite_mac.sh; can also be run by hand:
 #
-#   bash build_lisflood.sh --conda ~/miniforge3/bin/conda --env ndbuild --out ~/dwr-dam-suite
+#   bash build_lisflood.sh --conda ~/miniforge3/bin/conda --env ndbuild --out ~/damit-dam-suite
 #
 # Options
 #   --conda EXE     conda or mamba executable                       (required)
 #   --env NAME      conda env with the build tools                  [ndbuild]
-#   --out DIR       install prefix: DIR/bin/lisflood, DIR/src        [~/dwr-dam-suite]
+#   --out DIR       install prefix: DIR/bin/lisflood, DIR/src        [~/damit-dam-suite]
 #   --jobs N        parallel compile jobs                            [all CPUs]
 #   --zip FILE      use this LISFLOOD-FP-8.3.zip instead of downloading
 #   --python EXE    python 3 used to run the patcher                 [python3]
@@ -43,7 +43,11 @@ LF_URL="https://zenodo.org/records/13121119/files/LISFLOOD-FP-8.3.zip?download=1
 LF_SHA256="f9ea2753482da1e730ba34645a2b9b773d05d0a401a3524f79825b76ec7a4e8d"
 LF_BYTES=73900738
 
-CONDA_EXE=""; BENV=ndbuild; OUT="$HOME/dwr-dam-suite"; JOBS=""; ZIP=""; PY=python3; APPLE=0
+# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, a folder or a link to one,
+# still used while the new one holds no damsafety_env.sh, i.e. the installer has not moved it yet)
+OUT="$HOME/damit-dam-suite"
+if [ ! -f "$OUT/damsafety_env.sh" ] && [ -d "$HOME/dwr-dam-suite" ]; then OUT="$HOME/dwr-dam-suite"; fi
+CONDA_EXE=""; BENV=ndbuild; JOBS=""; ZIP=""; PY=python3; APPLE=0
 METAL=auto
 PATCHER="$HERE/../../../DamSafety_Runner/scripts/patch_lisflood.py"
 PATCH="$HERE/lisflood-8.3-ndbreach.patch"

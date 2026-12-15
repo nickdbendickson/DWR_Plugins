@@ -9,7 +9,7 @@ were written against main a83ad04 (Runner 3.10.86, Screening 0.17.49).
 ## 1. Get the data (once)
 
 Put the files listed in `DATA_TO_COPY_DWR-2801.md` under
-`~/dwr-dam-suite/NickReview_data/` (keep the sub-folders):
+`~/damit-dam-suite/NickReview_data/` (keep the sub-folders):
 
 * 1.06 GB to copy from the box (run kit, culverts, box-made DEMs, NHD waterbodies)
 * the 3 Screening 7b record inputs in `Dams/NickReview/screen_maxstor/` (`8_hazard.gpkg`,
@@ -26,7 +26,7 @@ bash run_nickreview.sh --dam DWR-2801 --dry-run   # check paths; runs nothing
 bash run_nickreview.sh --dam DWR-2801             # the real run (hours)
 ```
 
-Results go to `~/dwr-dam-suite/Dams/NickReview_mac/dams/DWR-2801/`. The dam's log is
+Results go to `~/damit-dam-suite/Dams/NickReview_mac/dams/DWR-2801/`. The dam's log is
 `.../NickReview_mac/work/DWR-2801/run_DWR-2801.log`, the whole run's log is in
 `.../NickReview_mac/logs/`, and `.../NickReview_mac/manifest_<time>.json` records the
 versions, the settings and the sha256 of every file the steps read: each rundam and
@@ -71,7 +71,7 @@ bash run_nickreview.sh --dam DWR-2801 --stages record   # writes the DEM VRT, ru
 
 The last line writes the DEM VRT with its paths changed to your Mac (and the dam's
 Screening 7b `dam.json`):
-`/Users/<you>/dwr-dam-suite/Dams/NickReview_mac/work/DWR-2801/dem/DWR-2801_composite_1m_full_native_v2.vrt`
+`/Users/<you>/damit-dam-suite/Dams/NickReview_mac/work/DWR-2801/dem/DWR-2801_composite_1m_full_native_v2.vrt`
 (your user name for `<you>`). Use **this** file as the DEM. The copy under
 `<DATA>/nickreview_rerun_20261023/` still points at the box's `/workspace/...` and
 `/home/box/...` folders and will not open correctly in QGIS on the Mac.
@@ -89,10 +89,10 @@ county, or state)**. Its folder fields do not expand `~`: type the full path
 | 1 m tiles: box west,south,east,north in degrees | `-97.63262,46.71761,-96.90646,47.15281` (Grok's DWR-2801 model area; or leave empty and give the dam point below) |
 | Dam point, longitude,latitude | `-97.390918,46.984382` (only used when the box is empty, with the buffer) |
 | Dam ID | `DWR-2801` |
-| 1 m tiles: tile folder | e.g. `/Users/<you>/dwr-dam-suite/lidar_1m` (not `lidar_1m_native`: the tool only counts tiles listed in its own `lidar_1m_manifest.json`, so it would download the get_lidar_tiles.sh tiles again) |
+| 1 m tiles: tile folder | e.g. `/Users/<you>/damit-dam-suite/lidar_1m` (not `lidar_1m_native`: the tool only counts tiles listed in its own `lidar_1m_manifest.json`, so it would download the get_lidar_tiles.sh tiles again) |
 | 1 m tiles: download the listed tiles | **off** the first time: it only lists the tiles and the total |
 | 1 m tiles: largest download for one run (GB) | the default **10** is enough: the tool counts GB as 1024³ bytes, and the 38 tiles are about 9.3–9.7 of those (10.0–10.4 GB in the decimal GB of the data lists) |
-| Output folder | e.g. `/Users/<you>/dwr-dam-suite/DEM/DWR-2801` |
+| Output folder | e.g. `/Users/<you>/damit-dam-suite/DEM/DWR-2801` |
 
 Run it once: the log lists **38 tiles** for that box (Grok's 36 plus x66y518 and
 x66y519). Two projects publish x66y518 and x66y519 (ND_3DEPProcessing_D22, published
@@ -117,7 +117,7 @@ Terminal script already passes Meters.
 ### 3c. Run breach model
 
 Processing ▸ **DamSafety Runner** ▸ **Run breach model for one dam**.
-`<DATA>` = `/Users/<you>/dwr-dam-suite/NickReview_data` (with your user name for `<you>`).
+`<DATA>` = `/Users/<you>/damit-dam-suite/NickReview_data` (with your user name for `<you>`).
 The path fields of the QGIS tools below do not expand `~`: type full paths like these, or
 pick the file or folder with the **…** button.
 
@@ -126,13 +126,13 @@ pick the file or folder with the **…** button.
 | Dam ID (NID ID) | `DWR-2801` (the DWR ID, not the NID ID: the Runner finds the dam's folder in the Dams folder by it) |
 | Dam name | Swan Buffalo Detention Dam 12 |
 | NID ID (advanced) | `ND00199` |
-| Dams folder | `/Users/<you>/dwr-dam-suite/absaraka-run/Dams` (the installer sets it as the suite's Dams folder; the results go to its `DWR-2801` folder, not to the Terminal run's). Its `DWR-2801/dam.json` is the NickReview screening record plus `dam_length_ft` = 1,700 ft (the NID dam length) |
-| Crest length (ft) | the `dam_length_ft` of the dam's Screening 7b record, the crest length the box and Terminal runs use: `grep -m1 dam_length_ft ~/dwr-dam-suite/Dams/NickReview_mac/dams/DWR-2801/dam.json`. Option B's `--stages record` line writes that record (after option A, run that line once; it runs no model). Left empty, the Runner takes the Dams folder's 1,700 ft (its log says "Crest length (ft) from dam.json"); with no crest length anywhere it uses 400 ft |
+| Dams folder | `/Users/<you>/damit-dam-suite/absaraka-run/Dams` (the Absaraka sample folder the installer fills; type or pick it here, since the suite's own Dams folder is `~/DamSafety/Dams`. The results go to its `DWR-2801` folder, not to the Terminal run's). Its `DWR-2801/dam.json` is the NickReview screening record plus `dam_length_ft` = 1,700 ft (the NID dam length) |
+| Crest length (ft) | the `dam_length_ft` of the dam's Screening 7b record, the crest length the box and Terminal runs use: `grep -m1 dam_length_ft ~/damit-dam-suite/Dams/NickReview_mac/dams/DWR-2801/dam.json`. Option B's `--stages record` line writes that record (after option A, run that line once; it runs no model). Left empty, the Runner takes the Dams folder's 1,700 ft (its log says "Crest length (ft) from dam.json"); with no crest length anywhere it uses 400 ft |
 | Dam point | -106343.832, 2666591.505 [EPSG:5070] |
 | Height / storage / area | 27.5 ft / 1615.496 ac-ft / **154.5 ac** (DWR max pool area) |
 | Top of dam | 1069.117 ft |
 | Breach (ND 5.1.1(d)) / Scenario | **Piping failure, Froehlich (2008) parameters, routed** / **Sunny day: no inflow, breach at the top of dam (ND 5.1.1)** (the first entry of each list: `grok_settings_DWR-2801.json` gives them as 0 / 0). *Flood scenario: also run without the breach ...* on; *Class-stop rule* (advanced) off |
-| DEM | `/Users/<you>/dwr-dam-suite/Dams/NickReview_mac/work/DWR-2801/dem/DWR-2801_composite_1m_full_native_v2.vrt` (step 3a, option B; or option A's `DWR-2801_1m_lidar.vrt`) |
+| DEM | `/Users/<you>/damit-dam-suite/Dams/NickReview_mac/work/DWR-2801/dem/DWR-2801_composite_1m_full_native_v2.vrt` (step 3a, option B; or option A's `DWR-2801_1m_lidar.vrt`) |
 | DEM elevation units | **Meters** (step 3b) |
 | Structures | `<DATA>/culvert_precheck_20261024/dwr2801/structures_2801_with9122221_invfix2.gpkg`, layer `runner_culverts` |
 | Structure fields | kind, span_ft, rise_ft, barrels, shape, invert_up, invert_dn, name |
@@ -150,19 +150,19 @@ pick the file or folder with the **…** button.
 The *Culvert inventory* text, exactly (run this in Terminal and paste what it prints):
 
 ```bash
-D="$HOME/dwr-dam-suite/NickReview_data/culvert_sources"
+D="$HOME/damit-dam-suite/NickReview_data/culvert_sources"
 echo "$D/research/nddot_centerline_pipes.gpkg;;$D/nddot_bridge_inventory.gpkg;;$D/ntad_nbi.gpkg"
 ```
 
 It prints one line of this form (with your user name for `<you>`):
-`/Users/<you>/dwr-dam-suite/NickReview_data/culvert_sources/research/nddot_centerline_pipes.gpkg;;/Users/<you>/dwr-dam-suite/NickReview_data/culvert_sources/nddot_bridge_inventory.gpkg;;/Users/<you>/dwr-dam-suite/NickReview_data/culvert_sources/ntad_nbi.gpkg`.
+`/Users/<you>/damit-dam-suite/NickReview_data/culvert_sources/research/nddot_centerline_pipes.gpkg;;/Users/<you>/damit-dam-suite/NickReview_data/culvert_sources/nddot_bridge_inventory.gpkg;;/Users/<you>/damit-dam-suite/NickReview_data/culvert_sources/ntad_nbi.gpkg`.
 A path the Runner cannot open is skipped with only a note in the log ("Culvert inventory
 ... not read"), and the culvert guesses are then sized differently from the box run.
 
 Then **Hazard class**: Processing ▸ **DamSafety Runner** ▸ Data preparation and tools ▸
 **ND hazard classification (Section 5.2, ACER TM 11 charts)**, with
 *Dam folder with 'Depth (Max).tif' and 'Velocity (Max).tif'* = the DWR-2801 results folder
-(`/Users/<you>/dwr-dam-suite/absaraka-run/Dams/DWR-2801`),
+(`/Users/<you>/damit-dam-suite/absaraka-run/Dams/DWR-2801`),
 *Potentially lethal to occupants of habitable structures* = **2D model: ACER TM 11
 depth-velocity danger charts (ND Fig. 5.1/5.2)**, *'Any depth': inundated or overtopped
 from a depth of* = 0.1 ft, and in Advanced parameters *Class of an overtopped road with no
@@ -178,7 +178,7 @@ its fields (Advanced parameters) are **text fields**, not layer pickers: *More r
 and paste each value line into the field named on the line above it:
 
 ```bash
-K="$HOME/dwr-dam-suite/NickReview_data/nickreview_rerun_20261023/dwr2801"
+K="$HOME/damit-dam-suite/NickReview_data/nickreview_rerun_20261023/dwr2801"
 echo "More road GeoPackages (ROADS_MORE):"
 echo "$K/pack_ND_county_roads_2801.gpkg"
 echo "Traffic (AADT) GeoPackages (AADT_LAYERS):"
@@ -188,10 +188,10 @@ echo "$K/pack_lifeline_nd_basic_care_2801.gpkg"
 ```
 
 It prints the three values in this form (with your user name for `<you>`):
-`/Users/<you>/dwr-dam-suite/NickReview_data/nickreview_rerun_20261023/dwr2801/pack_ND_county_roads_2801.gpkg`,
-`/Users/<you>/dwr-dam-suite/NickReview_data/nickreview_rerun_20261023/dwr2801/pack_HPMS_ND_2024_2801.gpkg;;/Users/<you>/dwr-dam-suite/NickReview_data/nickreview_rerun_20261023/dwr2801/pack_NDDOT_traffic_counts_2801.gpkg`
+`/Users/<you>/damit-dam-suite/NickReview_data/nickreview_rerun_20261023/dwr2801/pack_ND_county_roads_2801.gpkg`,
+`/Users/<you>/damit-dam-suite/NickReview_data/nickreview_rerun_20261023/dwr2801/pack_HPMS_ND_2024_2801.gpkg;;/Users/<you>/damit-dam-suite/NickReview_data/nickreview_rerun_20261023/dwr2801/pack_NDDOT_traffic_counts_2801.gpkg`
 and
-`/Users/<you>/dwr-dam-suite/NickReview_data/nickreview_rerun_20261023/dwr2801/pack_lifeline_nd_basic_care_2801.gpkg`.
+`/Users/<you>/damit-dam-suite/NickReview_data/nickreview_rerun_20261023/dwr2801/pack_lifeline_nd_basic_care_2801.gpkg`.
 A path that cannot be opened does not stop the run: it is skipped with a message in the
 log ("Could not open extra Roads file ..." or "could not read the AADT layers"), and the
 class can then differ from the box run (roads without an AADT, for example, then get the
@@ -203,13 +203,13 @@ inside its *Folder containing the dam folders*, so give it a folder that holds o
 to the DWR-2801 results folder, as the Terminal run does (make it once in Terminal):
 
 ```bash
-mkdir -p ~/dwr-dam-suite/absaraka-run/hazbatch
-ln -s ~/dwr-dam-suite/absaraka-run/Dams/DWR-2801 ~/dwr-dam-suite/absaraka-run/hazbatch/DWR-2801
+mkdir -p ~/damit-dam-suite/absaraka-run/hazbatch
+ln -s ~/damit-dam-suite/absaraka-run/Dams/DWR-2801 ~/damit-dam-suite/absaraka-run/hazbatch/DWR-2801
 ```
 
 | field | value |
 |---|---|
-| Folder containing the dam folders | `/Users/<you>/dwr-dam-suite/absaraka-run/hazbatch` |
+| Folder containing the dam folders | `/Users/<you>/damit-dam-suite/absaraka-run/hazbatch` |
 | Use the internet downloads (...) | on |
 | PDF report per dam | on |
 | EAP outputs per dam (...) | **off** |
