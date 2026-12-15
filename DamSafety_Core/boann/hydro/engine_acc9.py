@@ -31,6 +31,7 @@ from . import bridge as br
 from . import breakline as bl
 from . import culvert as cv
 from . import structure as stc
+from . import channel as chn
 from . import losses
 from . import restart
 from . import roughness
@@ -39,7 +40,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "14.6.0"   # 14.6.0: ice cover (ice.py) and depth-varying n (roughness.py, k_ndep), off by default; 14.3.0: face structures (weirs, roads, gates; pumps on the culvert link; structure.py); 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
+VERSION = "14.7.0"   # 14.7.0: width-aware channels (channel.py, channelfile; Params.chan, off by default); 14.6.0: ice cover (ice.py) and depth-varying n (roughness.py, k_ndep), off by default; 14.3.0: face structures (weirs, roads, gates; pumps on the culvert link; structure.py); 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -247,6 +248,36 @@ class Deck:
             except stc.StructureError as e:
                 raise EngineError(str(e))
 
+        # width-aware channels (channel.py, Boann 14.12.0): None unless the deck names a file
+        self.channels = None
+        if path("channelfile"):
+            if self.culverts or self.bridges or self.structures is not None:
+                raise EngineError(
+                    "a channelfile cannot run with a culvertfile, bridgefile or structurefile in "
+                    "this version of Boann ACC (their patch and face rules read the plain cell "
+                    "depth); run the channels without them, or burn the ditch into the DEM")
+            try:
+                self.channels, self.z = chn.from_par(par, self.wd, self.grid, self.z, self.valid)
+            except chn.ChannelError as e:
+                raise EngineError(str(e))
+            except OSError as e:
+                raise EngineError("cannot read the channel file: {}".format(e))
+            ch = self.channels
+            dropped = chn.drop_faces(ch, self.crest)
+            self.notes.extend(ch.notes)
+            if dropped:
+                self.notes.append("{} channel face(s) are breakline crest faces and keep the crest "
+                                  "rule".format(dropped))
+            if not ch.cells:
+                self.channels = None
+            else:
+                # a start depth is a depth in the channel there: the state is its volume / dx^2
+                self.h0 = np.where(ch.w > 0.0, chn.mean_depth(self.h0, ch.w, ch.d), self.h0)
+                self.notes.append(
+                    "channels: {} line(s), {} cell(s), DEM read as the cell {} (channel.py)".format(
+                        len(ch.lines), ch.cells, "mean ground" if ch.mode == "mean" else
+                        "channel invert"))
+
     def snapshot_times(self):
         if not (0.0 < self.saveint <= self.sim_time):
             return np.zeros(0)
@@ -346,7 +377,7 @@ class Engine:
         self.loss = d.losses is not None and rain != 0
         lay = ab.layout(d.ny, d.nx, len(s_cell), len(series), self.real,
                         n_cblock=cblock.size + bblock.size + zblock.size, loss=self.loss,
-                        ndep=d.depth_n is not None)
+                        ndep=d.depth_n is not None, chan=d.channels is not None)
         a = backend.allocate(lay)
         self.a = a
         cells = d.ny * d.nx
@@ -358,6 +389,12 @@ class Engine:
         if d.depth_n is not None:                  # Boann 14.6.0: the curves after those (k_ndep)
             self.ndep = cells * (2 if self.loss else 1)
             a["nm"][self.ndep:self.ndep + 5 * cells] = roughness.kernel_grids(d.depth_n, cells)
+        self.chan = 0
+        if d.channels is not None:                 # Boann 14.12.0: the channel grids last
+            self.chan = cells * (2 if self.loss else 1) + (5 * cells if d.depth_n is not None
+                                                           else 0)
+            g = d.channels.kernel_grids()
+            a["nm"][self.chan:self.chan + g.size] = g
         ok = d.valid.ravel().astype(np.uint8) * np.uint8(ab.OK_VALID)
         for c, k in zip(s_cell, s_kind):          # cells k_update runs point sources in
             if k == ab.CSTATE:
@@ -420,6 +457,7 @@ class Engine:
         p.rain = rain
         p.loss = 1 if self.loss else 0
         p.ndep = self.ndep
+        p.chan = self.chan
         p.dx, p.dt_max, p.alpha, p.g = d.dx, d.dt_max, d.alpha, G
         p.h_dry, p.h_vel, p.h_max, p.theta = H_DRY, H_VEL, H_MAX, d.theta
         p.arr_depth = d.arr_depth
@@ -580,6 +618,11 @@ def _run(d, bk, progress, cancel, say):
     def h_now():
         return np.asarray(eng.grid("h"), np.float64)
 
+    def depth_now():
+        """the depth the .wd files report: the stage on a channel cell (channel.py)"""
+        h = h_now()
+        return h if d.channels is None else d.channels.stage(h)
+
     def volume():
         return float(np.sum(h_now(), dtype=np.float64)) * dx2
 
@@ -627,7 +670,7 @@ def _run(d, bk, progress, cancel, say):
     if trk is not None:
         track(0.0)
     if snaps.size and not d.depthoff:
-        dio._write_asc(_wd_name(root, 0), np.where(d.valid, h_now(), NODATA), d.xll, d.yll, d.dx)
+        dio._write_asc(_wd_name(root, 0), np.where(d.valid, depth_now(), NODATA), d.xll, d.yll, d.dx)
     v_start = volume()
     tot = dict(vin=0.0, vout=0.0, clip=0.0, rain=0.0, steps=0, rain_gross=0.0, loss=0.0,
                melt=0.0, runon=0.0, ret=0.0)
@@ -765,7 +808,7 @@ def _run(d, bk, progress, cancel, say):
             if d.breach is not None and key in bed_times:
                 apply_bed(t)
             if key in snap_k and not d.depthoff:
-                dio._write_asc(_wd_name(root, snap_k[key]), np.where(d.valid, h_now(), NODATA),
+                dio._write_asc(_wd_name(root, snap_k[key]), np.where(d.valid, depth_now(), NODATA),
                                d.xll, d.yll, d.dx)
         while t >= next_mass - 1e-9 * max(1.0, next_mass):
             write_row(t, qin, qout, lastdt)
@@ -871,6 +914,11 @@ def _run(d, bk, progress, cancel, say):
             "average, {rise_m_max} m at most.".format(**stats["breaklines"]))
         if bw:
             stats["breaklines"]["warnings"] = bw          # outputs.manifest_warnings: run.json
+    if d.channels is not None:
+        ch = d.channels
+        stats["channels"] = {"lines": len(ch.lines), "cells": ch.cells,
+                             "faces": int(np.count_nonzero(ch.wx) + np.count_nonzero(ch.wy)),
+                             "dem": ch.mode}
     stats["profile"] = bk.profile() if hasattr(bk, "profile") else None
     if trk is not None:
         stats.update(trk.finish(root))

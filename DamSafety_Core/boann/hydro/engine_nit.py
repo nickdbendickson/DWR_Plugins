@@ -110,6 +110,10 @@ class Deck:
         def path(key):
             v = par.get(key)
             return os.path.join(wd, str(v)) if v and v is not True else None
+        if path("channelfile"):
+            raise EngineError("the .par file has a channelfile (width-aware channels, channel.py), "
+                              "which only Boann's ACC engine runs. Use --solver acc, or drop the "
+                              "channelfile.")
         if path("breaklinefile"):
             raise EngineError("Boann NIT does not run breaklines (breaklinefile) yet: its coarse "
                               "faces carry sub-grid conveyance tables, not a single crest. Use ACC "
