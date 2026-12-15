@@ -9,6 +9,7 @@ import json
 import math
 import os
 import subprocess
+import sys
 import time
 
 import numpy as np
@@ -50,6 +51,33 @@ GMSH_MESHERS = ("gmsh", "gmsh_or_default")
 THREADS_ENV = "NDBREACH_ANUGA_THREADS"
 AUTO_THREADS_MAX = 4
 AUTO_THREADS_SPARE = 2
+# 3.172.0: on Apple Silicon the automatic count is the PERFORMANCE cores (hw.perflevel0), not
+# min(CPUs - 2, 4). Measured on an M2 Pro (8 performance + 4 efficiency cores), 200k-triangle
+# dam-break, identical results at every count: 4 threads 60.6 s, 8 threads 40.9 s (1.48x),
+# all 12 threads 41.5 s (the efficiency cores add nothing). The efficiency cores stay free.
+
+
+def performance_cores():
+    """Apple Silicon performance-core count (sysctl hw.perflevel0.physicalcpu), or None on any
+    other machine (Intel Mac, Linux, Windows) or when it cannot be read. Never raises."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        out = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.perflevel0.physicalcpu"],
+                             capture_output=True, text=True, timeout=5)
+        n = int(out.stdout.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if n <= 0:
+        return None
+    try:   # an Intel Mac has no perflevel1: one core type, keep the old rule there
+        out1 = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.perflevel1.physicalcpu"],
+                              capture_output=True, text=True, timeout=5)
+        if out1.returncode != 0 or int(out1.stdout.strip() or 0) <= 0:
+            return None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return n
 
 
 def cpu_count():
@@ -81,16 +109,20 @@ def _whole_count(v):
     return int(f), ""
 
 
-def resolve_threads(threads, env=None, cpus=None):
+def resolve_threads(threads, env=None, cpus=None, perf_cores=None):
     """(n, rule): the ANUGA OpenMP thread count for a requested `threads` and the reason.
     threads > 0 -> threads ("set"). 0 / None -> NDBREACH_ANUGA_THREADS from `env` (default
     os.environ) when it is a whole number > 0, else max(1, min(cpus - 2, 4)) ("auto").
     3.10.56: an explicit or NDBREACH_ANUGA_THREADS count above the CPUs this process may use
     is clamped to them; a requested count or env value that is not a finite whole number
     (inf, nan, 2.7, text) is ignored with a note in the rule and the automatic count is used.
-    Never raises."""
+    3.172.0: on Apple Silicon the automatic count is the performance cores instead
+    (`perf_cores`; looked up with performance_cores() only when `cpus` is None, i.e. this
+    machine). Never raises."""
     env = os.environ if env is None else env
     n = cpu_count() if cpus is None else max(1, int(cpus))
+    if perf_cores is None and cpus is None:
+        perf_cores = performance_cores()
     notes = ""
     if threads is None or (isinstance(threads, str) and not threads.strip()):
         t = 0
@@ -117,6 +149,9 @@ def resolve_threads(threads, env=None, cpus=None):
             return n, "{}={}, clamped to the {} CPUs{}".format(THREADS_ENV, v, n, notes)
         else:
             return v, "{}={}{}".format(THREADS_ENV, v, notes)
+    if perf_cores and int(perf_cores) > 0:
+        used = max(1, min(int(perf_cores), n))
+        return used, "automatic: {} performance cores of {} CPUs{}".format(used, n, notes)
     used = max(1, min(n - AUTO_THREADS_SPARE, AUTO_THREADS_MAX))
     return used, "automatic: min({} CPUs - {}, {}){}".format(n, AUTO_THREADS_SPARE,
                                                              AUTO_THREADS_MAX, notes)

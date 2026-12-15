@@ -60,7 +60,22 @@ def anuga_threads_resolve_rule():
     assert AM.cpu_count() >= 1
     assert r(4.0, env={}, cpus=8)[0] == 4 and r("3", env={}, cpus=8)[0] == 3
     n, _ = r(0, env={})                       # this machine
-    assert 1 <= n <= AM.AUTO_THREADS_MAX
+    assert 1 <= n <= max(AM.AUTO_THREADS_MAX, AM.performance_cores() or 0)
+
+
+@test
+def anuga_threads_apple_performance_cores():
+    """3.172.0: on Apple Silicon (perf_cores known) the automatic count is the performance
+    cores, at most the CPUs; an explicit count or NDBREACH_ANUGA_THREADS still wins."""
+    r = AM.resolve_threads
+    assert r(0, env={}, cpus=12, perf_cores=8) == (8, "automatic: 8 performance cores of 12 CPUs")
+    assert r(0, env={}, cpus=4, perf_cores=8)[0] == 4
+    assert r(0, env={AM.THREADS_ENV: "3"}, cpus=12, perf_cores=8)[0] == 3
+    assert r(5, env={}, cpus=12, perf_cores=8)[0] == 5
+    assert r(0, env={}, cpus=12, perf_cores=0)[0] == 4         # unknown: the old rule
+    assert r(0, env={}, cpus=8) == (4, "automatic: min(8 CPUs - 2, 4)")   # cpus given: no lookup
+    pc = AM.performance_cores()
+    assert pc is None or pc >= 1
 
 
 @test
