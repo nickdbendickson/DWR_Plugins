@@ -65,6 +65,7 @@ from . import stoprule
 from . import vdatum_run as vdrun
 from . import dam_point_check as dpc             # 3.20.11
 from . import dwr_lines                          # 3.20.13
+from . import domain_sizing as dsz                  # 3.167.0
 from ..damsuite import midcrest as mcmod
 from .units import FT, MILE, ACFT, CFS, ARRIVAL_DEPTH_FT
 
@@ -219,6 +220,17 @@ class RunSettings:
         self.half_width_mi = 1.0
         self.expand_step_mi = 3.0
         self.max_extent_mi = 20.0      # = algorithms.DEFAULT_MAX_EXTENT_MI (was 60 before 2026-10)
+        # 3.167.0: the first domain from the breach volume (core/domain_sizing.py). False = the two
+        # numbers above, as before. The command line sets these when the config leaves the key
+        # out (or null); a number the user gave is never replaced.
+        self.initial_length_auto = False
+        self.half_width_auto = False
+        self.first_domain_depth_ft = dsz.DEPTH_FT
+        # 3.167.0: a flagged edge moves out in proportion to the share of the breach volume that
+        # left through it (expand_step_mi is the least, expand_max_step_factor x it the most),
+        # and growth stops AT max_extent_mi instead of past it. False = the fixed step.
+        self.proportional_growth = True
+        self.expand_max_step_factor = dsz.MAX_STEP_FACTOR
         self.qa_maps = "inflow+depth"  # QA PNGs: off | inflow | inflow+depth (core/qa_maps.py)
         self.qa_basemap = "auto"       # 3.11.0: under the QA maps: auto | imagery | hillshade
         self.qa_basemap_labels = True  # 3.11.0: Esri street / town labels over the QA maps
@@ -539,6 +551,12 @@ class RunSettings:
         # where the embankment is and whether "move" would use it) or "off" (as 3.20.10).
         # NDBREACH_DAM_POINT_CHECK wins over this (_dam_point_mode). Never in the run key.
         self.dam_point_check = dpc.DEFAULT_MODE
+        # 3.169.0 (ND00199, 2026-12-13): where the breach goes on a dam line. "midcrest" (the
+        # default, unchanged: the line's length midpoint, the highest ground across it), "toe"
+        # (the crest opposite the breach inflow at the downstream toe: the maximum section) or
+        # "highest" (the highest crest on the line). A breach position (breach_xy) wins over all
+        # three. Left out of the report's settings and the run key at the default.
+        self.breach_site = "midcrest"
         # the other inventory dams near this one [(id, (x, y)[, height ft])] and the other dams' crest lines
         # (work CRS), so the check never moves a dam onto its neighbour. Not in as_dict
         self.dam_point_others = None
@@ -608,6 +626,8 @@ class RunSettings:
                 continue                 # 3.12.0: run_report["vertical_datum"] records them
             elif k == "dam_point_check" and v in (dpc.DEFAULT_MODE, None, ""):
                 continue                 # 3.20.11 default: the report stays as before
+            elif k == "breach_site" and v in ("midcrest", None, ""):
+                continue                 # 3.169.0 default: the report and the run key stay as before
             elif k == "elev_datum" and v in ("auto", None, ""):
                 continue                 # 3.12.0: the default - the report stays as before
             elif k in ("anuga_mesher", "anuga_gmsh") and v in ("default", None):
@@ -766,6 +786,11 @@ def _check_solver(st, model_dir, log=None):
             "arrival-depth patch (scripts/build_lisflood_macos.sh).".format(name, why))
 
 
+_DOMAIN_KEY_DEFAULTS = {"initial_length_auto": False, "half_width_auto": False,
+                        "first_domain_depth_ft": dsz.DEPTH_FT, "proportional_growth": True,
+                        "expand_max_step_factor": dsz.MAX_STEP_FACTOR}
+
+
 def key_settings(st):
     """st.as_dict() for checkpoint / run keys: without "resume", the EAP-map choice and the
     dam.json switch (they do not change the flood), and without the v3.2.0 class-stop
@@ -790,6 +815,11 @@ def key_settings(st):
         for k in _REFINE_KEYS:
             d.pop(k, None)
     d.pop("lisflood_solver_error", None)
+    # 3.169.0: the first-domain and growth settings are in the key only when they are off their
+    # defaults, so a checkpoint written before them still resumes
+    for k, default in _DOMAIN_KEY_DEFAULTS.items():
+        if k in d and d[k] == default:
+            d.pop(k)
     # 3.148.0: the breach weir coefficient and the VTG cohesive switch are in the key only when
     # set (an earlier checkpoint still resumes)
     ov = d.get("overrides")
@@ -1916,8 +1946,20 @@ def place_midcrest(dam, st, dam_xy, read, cell_m=1.0):
     try:
         g = read((min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad), float(cell_m))
         z = np.where(g.valid(), g.data, np.nan)
-        rec = mcmod.midcrest(pts, mcmod.bilinear(z, (g.x0, g.dx, 0.0, g.y0, 0.0, -g.dx)),
-                             original_xy=orig, avoid_dip=True)
+        zfn = mcmod.bilinear(z, (g.x0, g.dx, 0.0, g.y0, 0.0, -g.dx))
+        # 3.169.0: the highest crest on the line, not the length midpoint. A Core older than
+        # 3.169.0's has no highest_site: the breach stays at mid-crest (and says so)
+        highest = (getattr(mcmod, "highest_site", None)
+                   if getattr(st, "breach_site", "midcrest") == "highest" and st.breach_xy is None
+                   else None)
+        rec = None if highest is None else highest(pts, zfn, original_xy=orig)
+        if highest is None:
+            rec = mcmod.midcrest(pts, zfn, original_xy=orig, avoid_dip=True)
+            if getattr(st, "breach_site", "midcrest") == "highest" and st.breach_xy is None \
+                    and rec is not None:
+                rec["site_fallback"] = ("breach_site 'highest' needs a newer DamSafety Core "
+                                        "(damsuite.midcrest.highest_site); the breach stays at "
+                                        "mid-crest")
     except Exception as e:                                   # noqa - never stop a run for this
         base["warning"] = "mid-crest not read ({}: {}): the dam point is used as given".format(
             type(e).__name__, e)
@@ -1933,6 +1975,39 @@ def place_midcrest(dam, st, dam_xy, read, cell_m=1.0):
         return dam_xy, rec
     rec["moved"] = True
     return (float(rec["_xy"][0]), float(rec["_xy"][1])), rec
+
+
+def _toe_breach_site(dam, st, dam_xy, inflow_xy, raw_terrain, cs, report, warnings, log):
+    """(dam_xy, record): breach_site "toe" - the dam point moved to the crest opposite the breach
+    inflow (damsuite.midcrest.toe_site). The point stays where it was (record None, a warning)
+    without a dam line or DEM data on it. Never stops a run."""
+    line = getattr(dam, "crest_line_xy", None) or getattr(st, "midcrest_line", None)
+    if not line or len(line) < 2:
+        return dam_xy, None
+    try:
+        pts = [(float(x), float(y)) for x, y in line]
+        pad = mcmod.HALF_WIDTH_M + 5.0 + 3.0 * min(cs, 1.0)
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        g = raw_terrain.read((min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad),
+                             min(cs, 1.0))
+        zz = np.where(g.valid(), g.data, np.nan)
+        ts = mcmod.toe_site(pts, mcmod.bilinear(zz, (g.x0, g.dx, 0.0, g.y0, 0.0, -g.dx)),
+                            inflow_xy, original_xy=dam_xy)
+    except Exception as e:                                   # noqa - never stop a run for this
+        warnings.append("Breach site 'toe' not used ({}: {}); the breach stays at mid-crest."
+                        .format(type(e).__name__, e))
+        return dam_xy, None
+    if ts is None:
+        warnings.append("Breach site 'toe' not used (no DEM data across the dam line at the "
+                        "toe); the breach stays at mid-crest.")
+        return dam_xy, None
+    new_xy = (float(ts["_xy"][0]), float(ts["_xy"][1]))
+    report["dam_xy"] = [new_xy[0], new_xy[1]]
+    report.setdefault("dam_point", {})["toe_site"] = mcmod.public(ts)
+    log(mcmod.summary_line(ts))
+    if ts.get("review"):
+        warnings.append("REVIEW: Breach site: " + ts["review"] + ".")
+    return new_xy, ts
 
 
 def _dem_crest_near_point(read, dam_xy, cs):
@@ -3590,6 +3665,14 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             report["inflow_point"] = {"xy": list(inflow_xy), "how": "given"}
     log("Breach inflow at {:.1f}, {:.1f} ({})".format(inflow_xy[0], inflow_xy[1],
                                                       report["inflow_point"]["how"]))
+    if (getattr(st, "breach_site", "midcrest") == "toe" and st.breach_xy is None
+            and mc_rec is not None and mc_rec.get("moved") and plan is None):
+        # 3.169.0: the breach on the crest opposite the toe inflow (the maximum section). The
+        # toe band looks below the whole dam line, so the inflow point does not move with it.
+        dam_xy, ts = _toe_breach_site(dam, st, dam_xy, inflow_xy, raw_terrain, cs, report,
+                                      warnings, log)
+        if ts is not None:
+            qa_ctx["breach_xy"] = tuple(dam_xy)
     tb_on = bool(getattr(st, "breach_in_terrain", False))
     tb_geom = None
     if tb_on:
@@ -3614,8 +3697,17 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
 
     # --- initial domain from a flow trace --------------------------------------
     progress(3, "tracing the flow path")
-    L = st.initial_length_mi * MILE
-    W = st.half_width_mi * MILE
+    # 3.167.0: a first domain the user did not size comes from the breach volume
+    _len_mi, _hw_mi, _first = dsz.resolve_first_domain(st, hy.volume_m3) if plan is None else (
+        st.initial_length_mi, st.half_width_mi, None)
+    L = _len_mi * MILE
+    W = _hw_mi * MILE
+    if _first:
+        report["first_domain"] = _first
+        log("First domain sized from the breach volume: {}. Length from the {}, half-width from "
+            "the {}; a number in the settings is used as given.".format(
+                _first["basis"], _first["length_from"], _first["half_width_from"]))
+    _tail_pts = []
     if plan is not None:
         path, direction, bounds = plan["path"], plan["direction"], tuple(plan["bounds"])
         plen = plan.get("trace_length_m", 0.0)
@@ -3626,6 +3718,21 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         path, plen = terrain.trace_downstream(pl, inflow_xy, L)
         direction = terrain.flow_direction(path)
         bounds = terrain.path_bounds(path + [dam_xy], W, snap=cs)
+        if _first and _first.get("length_from") == "estimate":
+            # 3.169.0: a sized first domain goes on past the trace's end in the flow direction and
+            # spends less room upstream (domain_sizing.first_bounds); a length in the settings
+            # keeps the box round the trace as it was
+            bounds, _fb = dsz.first_bounds(path, dam_xy, W, L, plen, cs)
+            _tail_pts = _fb.pop("tail_points")
+            _first["bounds_plain"] = [float(v) for v in _fb.pop("bounds_plain")]
+            _first["carried_on"] = _fb
+            if _fb["tail_mi"]:
+                log("First domain carried on {:.1f} mi past the trace's end, heading ({:+.2f}, "
+                    "{:+.2f}); upstream side{}: {}.".format(
+                        _fb["tail_mi"], _fb["heading"][0], _fb["heading"][1],
+                        "" if len(_fb["upstream_sides"]) == 1 else "s",
+                        ", ".join("{} {:.1f} mi buffer".format(k, _fb["buffer_mi"][k])
+                                  for k in _fb["upstream_sides"]) or "none"))
         if getattr(st, "seed_plan", None):
             # 3.112.0: a steep-site FV1 run starts on the first run's domain, snapped out to
             # this run's cell; the growth loop below may still move its edges
@@ -3648,6 +3755,21 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if _tb_note and _tb_note not in warnings:
             warnings.append(_tb_note)
             log(_tb_note)
+    _b0 = bounds
+    if plan is None and st.max_extent_mi:
+        # 3.167.0: the first domain obeys max_extent_mi too (it was checked only when a domain
+        # grew). The window keeps the dam and the inflow point and as much of the trace as fits.
+        bounds, _cut = dsz.cap_bounds(
+            bounds, st.max_extent_mi * MILE, [dam_xy, inflow_xy], list(path) + _tail_pts, cs,
+            min(W, 0.05 * st.max_extent_mi * MILE))
+        if _cut:
+            _msg = ("The first domain was cut to the largest domain ({:.0f} mi, {}): it would "
+                    "have been {:.0f} mi. The flood may leave it; raise max_extent_mi to give "
+                    "it room.".format(st.max_extent_mi, " and ".join(_cut), max(
+                        terrain.bounds_size(tuple(_b0))) / MILE))
+            warnings.append(_msg)
+            log(_msg)
+            report["first_domain_cut_to_max_extent"] = {"axes": _cut, "max_extent_mi": st.max_extent_mi}
     if burner is not None:
         # 3.15.0: from here on the model reads are burned; the traced main channel and the
         # bridges stay as the DEM has them (crestburn.guard_cells)
@@ -4713,12 +4835,33 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 "extension is not counted as a run. The duration cap did "
                 "not stop this run.".format(it, phrase or ", ".join(over)))
             break
-        new_bounds = terrain.expand_bounds(bounds, over, step)
-        w, h = terrain.bounds_size(new_bounds)
-        if hit_extent_cap(w, h, max_extent, over):
-            stop_reason = "maximum extent ({:.0f} mi)".format(st.max_extent_mi)
-            warnings.append(max_extent_warning(st.max_extent_mi, over, phrase))
-            break
+        if over and getattr(st, "proportional_growth", True):
+            # 3.167.0: each flagged edge moves out by the share of the breach volume that left
+            # through it (core/domain_sizing.py), and growth stops at max_extent_mi
+            _evol = dsz.edge_volumes(terrain.edge_flux_shares(depth_eff, dem.valid()),
+                                     lf_env.stats.get("boundary_outflow_acft"),
+                                     lf_env.stats.get("boundary_outflow_pct"), hy.volume_m3)
+            _steps = dsz.growth_steps(over, bounds, dam_xy, step, hy.volume_m3, _evol,
+                                      getattr(st, "expand_max_step_factor", dsz.MAX_STEP_FACTOR))
+            new_bounds, _grow_cap, _moved = dsz.grow_bounds(
+                bounds, _steps, max_extent if st.max_extent_mi else None, cs)
+            rec["growth_mi"] = {e: round(v / MILE, 2) for e, v in
+                                dsz.applied_steps(bounds, new_bounds, _steps).items()}
+            rec["edge_volume_pct"] = {e: round(100.0 * _evol.get(e, 0.0) / hy.volume_m3, 1)
+                                      for e in over} if hy.volume_m3 > 0 else {}
+            if not _moved:
+                stop_reason = "maximum extent ({:.0f} mi)".format(st.max_extent_mi)
+                warnings.append(max_extent_warning(st.max_extent_mi, over, phrase))
+                break
+            if _grow_cap:
+                log("Growth held to the largest domain ({:.0f} mi).".format(st.max_extent_mi))
+        else:
+            new_bounds = terrain.expand_bounds(bounds, over, step)
+            w, h = terrain.bounds_size(new_bounds)
+            if hit_extent_cap(w, h, max_extent, over):
+                stop_reason = "maximum extent ({:.0f} mi)".format(st.max_extent_mi)
+                warnings.append(max_extent_warning(st.max_extent_mi, over, phrase))
+                break
         # audit P2: the cumulative wall-clock budget of the growth loop. Every pass so far ran
         # under its own limit; when their wall time together has used the budget, the next
         # (larger or longer) pass is not started: this pass's results stand, labelled. Checked
@@ -4744,6 +4887,12 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             break
         if over:
             log("Flood leaves through {}; extending.".format(phrase or ", ".join(over)))
+            if rec.get("growth_mi"):
+                log("Edges move out: {}.".format(", ".join(
+                    "{} {:.1f} mi{}".format(e, v, " ({:.0f}% of the breach volume left through it)"
+                                            .format(rec["edge_volume_pct"][e])
+                                            if rec.get("edge_volume_pct", {}).get(e) else "")
+                    for e, v in sorted(rec["growth_mi"].items()))))
             bounds = new_bounds
         new_sim = sim_time
         cap_s = MAX_SIM_S if not st.sim_max_hr else min(MAX_SIM_S, float(st.sim_max_hr) * 3600.0)

@@ -33,7 +33,8 @@ relative to the file. Keys that start with an underscore are ignored, null means
              meters_tag_wrong: that unit although the raster's unit tag says otherwise),
              crs (ASCII DEMs), work_crs, reader,
              resample (GDAL name, e.g. average; null = NDBREACH_DEM_RESAMPLE, else average)
-  dam        dam_id, name, point [x, y] and inflow_point in the DEM's CRS, and the fields of
+  dam        dam_id, name, point [x, y], inflow_point and breach_point (where the breach
+             starts on the crest; not moved to mid-crest) in the DEM's CRS, and the fields of
              breach.DamData (dam_height_ft, storage_top_acft, top_of_dam_ft, ...); the short
              names id, height_ft, storage_acft, top_ft, area_ac, pmf_ft, bottom_ft also work
   breach     method, user_csv, overrides (BreachOverrides fields: avg_width_ft, ...)
@@ -209,6 +210,11 @@ MODEL_KEYS = {
     "initial_length_mi": ("initial_length_mi", ("num", 0.25, None)),
     "half_width_mi": ("half_width_mi", ("num", 0.1, None)),
     "expand_step_mi": ("expand_step_mi", ("num", 0.1, None)),
+    # 3.167.0: first domain from the breach volume when initial_length_mi / half_width_mi are left
+    # out (or null); growth in proportion to the volume that left through the edge
+    "first_domain_depth_ft": ("first_domain_depth_ft", ("num", 0.01, None)),
+    "proportional_growth": ("proportional_growth", ("bool",)),
+    "expand_max_step_factor": ("expand_max_step_factor", ("num", 1.0, None)),
     "max_extent_mi": ("max_extent_mi", ("num", 1.0, None)),
     "qa_maps": ("qa_maps", ("enum", ("off", "inflow", "inflow+depth"))),
     "qa_basemap": ("qa_basemap", ("enum", ("auto", "imagery", "hillshade"))),
@@ -239,6 +245,9 @@ MODEL_KEYS = {
     "grid_check_cell_m": ("grid_check_cell_m", ("num", 0.0, None)),
     # 3.20.11: the dam point checked on the DEM (core/dam_point_check.py)
     "dam_point_check": ("dam_point_check", ("enum", ("off", "warn", "move"))),
+    # 3.169.0: where the breach goes on a dam line: midcrest (default), toe (opposite the toe
+    # inflow: the maximum section) or highest (the highest crest on the line)
+    "breach_site": ("breach_site", ("enum", ("midcrest", "toe", "highest"))),
     # 3.16.0: ACC (default), FV2, MWDG2 (any case); NDBREACH_LISFLOOD_SOLVER sets the default
     "lisflood_solver": ("lisflood_solver", ("str",)),
     "lisflood_limit_slopes": ("lisflood_limit_slopes", ("bool",)),
@@ -423,7 +432,7 @@ class Config(object):
     def _section(self, name, raw):
         out = {}
         if name == "dam":
-            allowed = set(DAM_KEYS) | set(DAM_ALIASES) | {"point", "inflow_point"}
+            allowed = set(DAM_KEYS) | set(DAM_ALIASES) | {"point", "inflow_point", "breach_point"}
         else:
             allowed = set(SECTIONS[name])
         for k, v in raw.items():
@@ -442,7 +451,7 @@ class Config(object):
                 if key in out and v is not None and out[key] is not None:
                     raise CliError("dam.{} and dam.{} are the same value; give one".format(
                         k, key))
-                if k in ("point", "inflow_point"):
+                if k in ("point", "inflow_point", "breach_point"):
                     spec = ("point",)
                 elif key in ("dam_id", "name"):
                     spec = ("str",)
@@ -525,7 +534,8 @@ TEMPLATE = {
         "_help": "point is the dam crest in the DEM's CRS; the rest are the fields of "
                  "breach.DamData (ft, ac-ft, acres, H in H:1V).",
         "dam_id": "ND00001", "name": "Example Dam", "point": [350000.0, 5230000.0],
-        "inflow_point": None, "dam_height_ft": 25.0, "storage_top_acft": 500.0,
+        "inflow_point": None, "breach_point": None, "dam_height_ft": 25.0,
+        "storage_top_acft": 500.0,
         "top_of_dam_ft": None, "surface_area_top_ac": 60.0, "pmf_max_wse_ft": None,
         "breach_bottom_ft": None, "crest_width_ft": None, "us_slope_h": None,
         "ds_slope_h": None, "valley_width_ft": None, "crest_length_ft": None},
@@ -590,9 +600,17 @@ TEMPLATE = {
                  "whole domain-growth loop, in seconds (0 = automatic: 6 x the run-time "
                  "estimate when lisflood_rate - the cell-seconds per second `estimate` "
                  "measures - is given, else 24 h; the budget is max_iterations x that). "
-                 "initial_length_mi: first domain downstream length (mi); the dialog starts at "
-                 "4, and so does a config that leaves this out. sim_max_hr: longest simulated "
-                 "time (hr) while the flood is still spreading; the dialog starts at 96, and so "
+                 "initial_length_mi / half_width_mi: first domain downstream length and "
+                 "half-width (mi); the dialog starts at 4 / 1. Leave a key out (or null) and the "
+                 "first domain is sized from the breach volume (3.167.0: a nominal mean depth "
+                 "first_domain_depth_ft, default 0.4 ft, spreads the volume over an area; the "
+                 "domain is about 1.5 x the reach that area implies, never under 4 / 1 mi and "
+                 "held to max_extent_mi); a number you give is used as written. "
+                 "max_extent_mi also caps the first domain. proportional_growth (default true): "
+                 "an edge the flood leaves through moves out by the share of the breach volume "
+                 "that left through it (at least expand_step_mi, at most expand_max_step_factor "
+                 "x it) and growth stops at max_extent_mi; false = the fixed expand_step_mi. "
+                 "sim_max_hr: longest simulated time (hr) while the flood is still spreading; the dialog starts at 96, and so "
                  "does a config that leaves this out. 0 or null keeps the built-in 336 h cap. "
                  "breakline_dem / breakline_dem_z / breakline_width_m: the crest raster of "
                  "layers.breaklines (null = the DEM; a 1 m lidar raster is better), its "
@@ -613,6 +631,8 @@ TEMPLATE = {
         "crest_burn": True, "crest_burn_dem": None, "grid_refine": True,
         "breakline_dem": None, "breakline_dem_z": "auto", "breakline_width_m": None,
         "grid_check_cell_m": workflow.GRID_CHECK_CELL_M, "dam_point_check": workflow.dpc.DEFAULT_MODE,
+        "breach_site": "midcrest",
+        "breach_site": "midcrest",
         "max_wall_s": 0.0, "max_total_wall_s": 0.0, "lisflood_rate": None},
     "output": {
         "_help": "Each dam goes to <folder>/<Dam ID>/, as in the QGIS tools.",
@@ -1255,6 +1275,8 @@ def build_settings(cfg, opts, need_models=True):
             v = cfg.get("model", key)
             if key in ("lisflood_exe", "anuga_python"):
                 continue                                   # resolved by find_models
+            if v is None and key in ("initial_length_mi", "half_width_mi"):
+                continue                                   # null = left out: sized from the volume
             if key == "sim_time_hr" and not v:
                 v = None                                   # 0 = automatic, as in QGIS
             if key == "sim_max_hr" and not v:
@@ -1284,8 +1306,14 @@ def build_settings(cfg, opts, need_models=True):
     # 336 h cap). QGIS always sends LENGTH_MI and DURATION_MAX_HR, so this is the CLI only.
     # A config that sets the key, including initial_length_mi 5, is left as written.
     model = cfg.section("model")
-    if "initial_length_mi" not in model:
+    # 3.167.0: a first-domain size the config leaves out (or sets to null) is estimated from the
+    # breach volume (core/domain_sizing.py); the 4 mi / 1 mi stay the floor of that estimate. A
+    # number in the config, including 4, is the domain as written.
+    if model.get("initial_length_mi") is None:
         st.initial_length_mi = 4.0
+        st.initial_length_auto = True
+    if model.get("half_width_mi") is None:
+        st.half_width_auto = True
     if "sim_max_hr" not in model:
         st.sim_max_hr = 96.0
     st.manning_n = cfg.get("manning", "n", st.manning_n)
@@ -1589,6 +1617,12 @@ def prepare(cfg, opts, row=None, cache=None, layers=None, need_models=True, scen
         check_in_dem(ip, setup.dem_bounds, "the breach inflow point")
         inflow_xy = setup.frame.xy(ip[0], ip[1])
     st = build_settings(cfg, opts, need_models)
+    if d.get("breach_point"):
+        # 3.169.0: the QGIS tool's BREACH_POSITION for the command line - the breach starts here
+        # (st.breach_xy): the dam point is not moved to mid-crest or by the check
+        bp = d["breach_point"]
+        check_in_dem(bp, setup.dem_bounds, "the breach point")
+        st.breach_xy = setup.frame.xy(bp[0], bp[1])
     # 3.10.90 (as the QGIS tools' _record("DEM", ...)): run_report.json settings.input_files.DEM
     # is the road surface the ND 5.2 tool reads overtopping against (and the run manifest's)
     dem_path = cfg.path_of(cfg.section("dem").get("path"))
@@ -1823,6 +1857,7 @@ def cmd_run(args):
                                                     getattr(p.setup.terrain, "z_note", "?")))
     for n in p.notes:
         say(n)
+    _dwr_line_run(cfg, p)                                     # 3.167.0: as the batch does
     say("Dam {}: LISFLOOD-FP {}{}; scenario {}; cell {:g} m; output {}".format(
         p.dam.dam_id, p.st.lisflood_exe,
         " + ANUGA" if p.st.tier == workflow.TIER_BOTH else "", p.st.scenario,
@@ -2245,8 +2280,17 @@ def cmd_batch(args):
             _dwr_line_cli(cfg, p, row, dam_id, dwr, layers)
             # 3.20.11: the table's other dams near this one, for the dam point check
             p.st.dam_point_others = _batch_others(all_points, i, (x, y), p.setup.frame)
+            # 3.169.0: dam.inflow_point (and dam.breach_point) reach the run as they do in
+            # "run" (batch passed None and ignored them). They are one point, so a table of
+            # several dams cannot use them: they are dropped, and said.
+            inflow_xy = p.inflow_xy
+            if len(rows) > 1 and (inflow_xy is not None or p.st.breach_xy is not None):
+                say("Check ({}): dam.inflow_point / dam.breach_point are one point and the table "
+                    "has {} dams: not used (a batch of one dam uses them).".format(
+                        dam_id, len(rows)))
+                inflow_xy, p.st.breach_xy = None, None
             res = workflow.run_dam(p.dam, p.dam_xy, p.st, p.setup.terrain, p.setup.writer,
-                                   p.folder, None, pr.progress, pr.log, pr.cancel)
+                                   p.folder, inflow_xy, pr.progress, pr.log, pr.cancel)
             _hecras_stage(p, res, pr.log, unattended=True)       # audit R6
             s = res.summary
             out["Dam_Point_Check"] = s.get("dam_point_check", "")       # 3.20.11
@@ -2548,6 +2592,19 @@ def _dwr_line_cli(cfg, p, row, dam_id, dwr, layers):
             say("{}: {}".format(dam_id, warn))
         if getattr(dam, "_record_point", None):           # 3.73.0: moved to the DWR record x/y
             p.dam_xy = (float(new[0]), float(new[1]))
+
+
+def _dwr_line_run(cfg, p):
+    """3.167.0: the single-dam 'run' reads layers.dam_lines as the batch does (it ignored the
+    layer; only 'batch' took it): the dam's line, matched by its structure id (dam.dam_id, a
+    DWR-NNNN id or the NID), is the dam line and the point goes to its centre. The same code as
+    the batch's (_dwr_sources, _dwr_line_cli). Only when layers.dam_lines names a file: unlike the
+    batch, 'run' does not go to the offline pack's DWR dam lines, so a run without the layer is
+    unchanged. batch.use_dwr_lines false (or NDBREACH_DWR_LINES off) turns it off here too."""
+    if not cfg.section("layers").get("dam_lines"):
+        return
+    dwr = _dwr_sources(cfg)
+    _dwr_line_cli(cfg, p, {}, p.dam.dam_id, dwr, LayerCache())
 
 
 def _batch_point_to_dem(cfg, cache, crs_text, x, y):
