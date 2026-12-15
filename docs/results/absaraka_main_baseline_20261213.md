@@ -191,6 +191,8 @@ Docs & QA figures are on the box in `/workspace/docs_qa/absaraka_main_baseline_q
 
 ## Status recommendation
 
+> Update 2026-12-14: the suggested next run below (same inputs, 168 h) was not the run that was made. Run 4 changed the breach point and four other inputs as well; see [absaraka_run4_20261214.md](absaraka_run4_20261214.md). The hold recommendation stands.
+
 **Hold: Runs 1, 2 and 3 are verified candidates, not the baseline. Run 3 is the best of them and the one to promote after one more run.** Run 3 answers the domain question: nothing leaves a 39.87 × 24.49 mi domain, the edges are dry, mass closes, and the Boann window agrees with Runs 1 and 2 within 0.4 % (4,042.4 / 1,984.6 / 1,067.2 ac), with IoU 0.638 / 0.734 / 0.829 against HEC, Casselton still 0 (0) against HEC's 6. It does not answer the duration question: it ends on the 96 h cap with the flood still moving north at about 310 m/h (tip 11.8 km from the north edge) and the Runner marks it FAIL. The whole-grid acreage (4,377 ac) and the interior pond depths are minimums, and a baseline should not carry a FAIL flag.
 
 Suggested next run (Nick's decision; not yet passed to Grok Bot): same code `54d1a8e5` and inputs, same DEM and domain, `sim_time_hr` and `sim_max_hr` 168 h, `max_extent_mi` 40, `max_iterations` 3 (about 105 min at Run 3's rate). Pass criteria: extent not FAIL, no spreading WARN, edges ≤ 1 ft, outflow under 5 %, Boann window within 1 % of Runs 1 to 3. If Nick accepts an open clock, Run 3 can stand in for the Boann window comparison as it is. See `QA_NOTES_run1.md`, `QA_NOTES_run2.md` and `QA_NOTES_run3.md` on the box.
