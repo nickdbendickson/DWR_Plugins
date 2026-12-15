@@ -9,7 +9,7 @@ Checks (each skipped when the report does not carry what it needs):
                 minimum (report["extent_is_minimum"]: a significant share of the breach volume left
                 through the edges); pass otherwise.
   mass balance  the last flood run's worst volume error: fail over 1 %, warn over 0.5 %. A run
-                whose final results are from HEC-RAS 2D (3.172.0) is graded on HEC-RAS's own
+                whose final results are from HEC-RAS 2D (3.173.0) is graded on HEC-RAS's own
                 volume accounting error (report["hecras_quality"]), with the same limits.
   spreading     warn when the last run was still spreading at the end of its clock.
   duration      warn when the simulation is shorter than the breach hydrograph (a run warning).
@@ -21,7 +21,7 @@ Checks (each skipped when the report does not carry what it needs):
                 leak 4.15x), warn over 1.005 (anuga_model.VOLUME_CHECK_LIMIT).
   edge depth    (3.111.0) the deepest water on the model edge, last flood model pass and ANUGA,
                 against the run's edge tolerance (default 1 ft): warn over it (the extent may
-                be limited by the model's edge). 3.172.0: also HEC-RAS's deepest water against
+                be limited by the model's edge). 3.173.0: also HEC-RAS's deepest water against
                 a closed wall of its 2D area (away from its boundary-condition lines).
   reservoir storage  (3.113.0) a carved reservoir bed (core/reservoir_carve.py, bowl or valley):
                 its volume at the top of dam against the storage curve's: pass within 2 %, warn
@@ -87,7 +87,7 @@ def edge_depths_ft(rep):
 
 
 def hecras_quality(rep):
-    """3.172.0: the HEC-RAS stage's own run checks (hecras_engine.run_quality, copied into the
+    """3.173.0: the HEC-RAS stage's own run checks (hecras_engine.run_quality, copied into the
     report by workflow.adopt_final_engine), {} when the run had no HEC-RAS stage."""
     q = (rep or {}).get("hecras_quality")
     return q if isinstance(q, dict) else {}
