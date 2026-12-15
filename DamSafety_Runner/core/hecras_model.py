@@ -1907,6 +1907,15 @@ def widen_domain(dom, ext, srs, step, dam_xy=None, simplify=None):
             "{:,.0f} square model units; more than one cell, {:,.0f}, is needed), so it would "
             "not join it: the mesh keeps only the part of the area with the dam. Give a box that "
             "overlaps the buffered flood outline there by a few cells.".format(shared_area, cell2))
+    tol = float(simplify or 0.0) * 1.01 + 1e-6 * math.sqrt(box.GetArea())
+    core_box = box.Buffer(-tol)
+    need = _surface_area(core_box)
+    if need <= 0.0:
+        raise HecRasModelError(
+            "domain_extent is too thin to keep: its narrow side is under {:,.0f} model units "
+            "(twice the {:,.0f} the mesh outline is simplified by, half a cell), so the mesh "
+            "outline can lose it or cut it off from the area with the dam. Give a box at least "
+            "a cell wide.".format(2.0 * tol, tol))
     a0 = dom.GetArea()
     new = dom.Union(box)
     if not new.IsValid():
@@ -1916,10 +1925,8 @@ def widen_domain(dom, ext, srs, step, dam_xy=None, simplify=None):
     joined = _dam_piece(new, dam_xy)
     # Simplify moves an edge by up to its tolerance (a shallow corner where the area's edge
     # meets the box's can go), so the box is held to the part of it further in than that
-    tol = float(simplify or 0.0) * 1.01 + 1e-6 * math.sqrt(box.GetArea())
-    core_box = box.Buffer(-tol)
-    need = _surface_area(core_box)
-    if need > 0.0 and _surface_area(joined.Intersection(core_box)) < (1.0 - 1e-6) * need:
+    # (core_box, above)
+    if _surface_area(joined.Intersection(core_box)) < (1.0 - 1e-6) * need:
         raise HecRasModelError(
             "domain_extent and the part of the 2D area with the dam do not make one connected "
             "area; the mesh would keep only that part and drop the box. Give a box that overlaps "
