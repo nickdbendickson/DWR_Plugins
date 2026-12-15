@@ -239,4 +239,33 @@ def hecras_barrel_ends_move_out_of_band_cells_to_full_cells():
         assert g["culvert_ends"]["small"] == 0, (e, g["culvert_ends"])
     assert conns[1]["culvert"]["gis"] == [((300.0, 650.0), (300.0, 150.0))]
     assert all(m["to_frac"] >= hm.BARREL_FULL_FRAC for m in rep["moves"]), rep["moves"]
+    assert all(m["how"] == "along" for m in rep["moves"]), rep["moves"]
     assert hm.barrel_anchor({}) and not hm.barrel_anchor({hm.BARREL_ANCHOR_ENV: "0"})
+
+
+@test
+def hecras_barrel_end_with_no_full_cell_on_its_line_moves_to_the_nearest_full_cell():
+    """3.171.0: a barrel that runs along the band (no full cell on its own line within reach)
+    falls back to the nearest full-size cell outward, off the barrel line."""
+    _need()
+    pts = _banded()
+
+    def ground(xy):
+        return np.full(np.asarray(xy, float).reshape(-1, 2).shape[0], 1000.0)
+
+    # a barrel lying along the band row y = 412.5 (every cell on the line is a 25 ft band cell);
+    # the other end is to the west, so 'outward' is east, and full cells sit north and south
+    conns = [{"name": "B1", "culvert": {"gis": [((500.0, 412.5), (300.0, 412.5))]}}]
+    rep = hm.anchor_barrel_ends(pts, PER, conns, ground, 100.0, 5.0)
+    # both ends lie on the band row, so neither has a full cell on its own (horizontal) line
+    assert rep["small"] == 2 and rep["moved"] == 2 and rep["left"] == [], rep
+    assert all(m["how"] == "nearest" and m["to_frac"] >= hm.BARREL_FULL_FRAC
+               for m in rep["moves"]), rep["moves"]
+    mh = next(m for m in rep["moves"] if m["end"] == "headwater")     # other end west -> east
+    mt = next(m for m in rep["moves"] if m["end"] == "tailwater")     # other end east -> west
+    assert float(mh["to"][0]) >= float(mh["from"][0]) - 1e-6, mh
+    assert float(mt["to"][0]) <= float(mt["from"][0]) + 1e-6, mt
+    for (u, d), in [conns[0]["culvert"]["gis"]]:
+        for e in (u, d):
+            g = bm.gate(pts, PER, 100.0, clip=bm.perimeter_clip(PER), culvert_ends=[("B1", e)])
+            assert g["culvert_ends"]["small"] == 0, (e, g["culvert_ends"])
