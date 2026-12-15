@@ -1453,8 +1453,11 @@ def anchor_barrel_ends(points, perimeter, conns, ground, cell, step, frac=BARREL
                     p = ray[win][j]
                 else:
                     # no full cell on the barrel line within reach: the nearest full-size cell
-                    # within max_cells, inside the perimeter and not past the other end (so the
-                    # end never moves back across the barrel toward the structure)
+                    # within max_cells, inside the perimeter and strictly outward of the end
+                    # (dirn points from the other end out through this one, so vq.dirn >= 0 keeps
+                    # the end on its own side of the connection, never across the road). A cell
+                    # just behind that line is skipped on purpose: a farther outward cell is a
+                    # better culvert end than one across the structure.
                     how = "nearest"
                     p = None
                     pd = None
@@ -1462,7 +1465,7 @@ def anchor_barrel_ends(points, perimeter, conns, ground, cell, step, frac=BARREL
                         q = pts[ci]
                         vq = q - e
                         dv = float(np.hypot(*vq))
-                        if (dv <= 0 or area[ci] < full_a or float(vq @ dirn) < -L
+                        if (dv <= 0 or area[ci] < full_a or float(vq @ dirn) < 0
                                 or not bool(hbl_inside(q[None, :], per)[0])):
                             continue
                         if pd is None or dv < pd:
