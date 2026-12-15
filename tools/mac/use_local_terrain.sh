@@ -17,7 +17,7 @@
 #   --dry-run         print the command and the checks, run nothing
 #   --no-redo         nickreview/absaraka: do NOT add --redo (see "record" below; rarely right)
 #   --composite PATH  absaraka-kit: the kit composite VRT to redirect
-#                     [default ~/dwr-dam-suite/Dams/NickReview_mac/work/DWR-2801/dem/
+#                     [default ~/damit-dam-suite/Dams/NickReview_mac/work/DWR-2801/dem/
 #                      DWR-2801_composite_1m_full_native_v2.vrt, written by --stages record]
 #   --yes             skip the "press return" pause before a multi-hour run
 # Anything after the command is passed through, e.g.
@@ -68,7 +68,11 @@ set -uo pipefail
 
 VRT="${ND_LOCAL_TERRAIN:-/Volumes/Extreme SSD/ND_DEM_1m/ND_1m_26914.vrt}"
 B44="${BATCH44_DIR:-}"
-COMPOSITE="${ND_KIT_COMPOSITE:-$HOME/dwr-dam-suite/Dams/NickReview_mac/work/DWR-2801/dem/DWR-2801_composite_1m_full_native_v2.vrt}"
+# the suite folder: ~/damit-dam-suite (before 2026-12-14 ~/dwr-dam-suite, a folder or a link to one,
+# still used while the new one holds no damsafety_env.sh, i.e. the installer has not moved it yet)
+SUITE_HOME="$HOME/damit-dam-suite"
+if [[ ! -f "$SUITE_HOME/damsafety_env.sh" && -d "$HOME/dwr-dam-suite" ]]; then SUITE_HOME="$HOME/dwr-dam-suite"; fi
+COMPOSITE="${ND_KIT_COMPOSITE:-$SUITE_HOME/Dams/NickReview_mac/work/DWR-2801/dem/DWR-2801_composite_1m_full_native_v2.vrt}"
 DRY=0; REDO=1; YES=0
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
