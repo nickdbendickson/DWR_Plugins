@@ -1462,15 +1462,22 @@ def anchor_barrel_ends(points, perimeter, conns, ground, cell, step, frac=BARREL
                     p = None
                     pd = None
                     cline = c.get("line")
-                    e_side = _line_side(e[None, :], cline)[0] if cline else 0.0
+                    if cline is not None:
+                        es, eon = _line_side(e[None, :], cline)
+                        e_side, e_on = float(es[0]), bool(eon[0])
+                    else:
+                        e_side, e_on = 0.0, False
                     for ci in tree.query_ball_point(e, float(max_cells) * float(cell)):
                         q = pts[ci]
                         dv = float(np.hypot(*(q - e)))
                         if dv <= 0 or area[ci] < full_a or not bool(hbl_inside(q[None, :], per)[0]):
                             continue
-                        if cline is not None and e_side != 0.0 and _line_side(q[None, :], cline)[0] \
-                                not in (e_side, 0.0):
-                            continue                                    # across the road
+                        if cline is not None and e_side != 0.0:
+                            qs, qon = _line_side(q[None, :], cline)
+                            if float(qs[0]) not in (e_side, 0.0):
+                                continue                                # across the road
+                            if e_on and not bool(qon[0]):
+                                continue                                # off the end, past a weir
                         if pd is None or dv < pd:
                             p, pd = q, dv
                     if p is None:
@@ -1498,12 +1505,14 @@ def hbl_inside(xy, per):
 
 
 def _line_side(P, line):
-    """Sign of which side of polyline `line` each point of P (N, 2) lies on, by the nearest
-    segment's left/right (cross product). 0 means on the line. Only the sign is meaningful."""
+    """For each point of P (N, 2) relative to polyline `line`: (sign, on_span). `sign` is which
+    side it lies on by the nearest segment's left/right (cross product; 0 means on the line).
+    `on_span` is False when the nearest foot is a global end of the polyline (the point is off
+    the end of the line, not across it). Only the sign is meaningful for side."""
     ln = np.asarray(line, float).reshape(-1, 2)
     P = np.asarray(P, float).reshape(-1, 2)
     if len(ln) < 2:
-        return np.zeros(len(P))
+        return np.zeros(len(P)), np.zeros(len(P), bool)
     A, B = ln[:-1], ln[1:]
     seg = B - A
     l2 = (seg ** 2).sum(1)
@@ -1513,7 +1522,9 @@ def _line_side(P, line):
     proj = A[None] + t[..., None] * seg[None]
     j = ((P[:, None, :] - proj) ** 2).sum(2).argmin(1)
     cross = seg[j, 0] * (P[:, 1] - A[j, 1]) - seg[j, 1] * (P[:, 0] - A[j, 0])
-    return np.sign(cross)
+    tj = t[np.arange(len(P)), j]
+    off = ((j == 0) & (tj <= 0.0)) | ((j == len(seg) - 1) & (tj >= 1.0))
+    return np.sign(cross), ~off
 
 
 def structure_connection(s, line, ground, perimeter, cell, step, units, name, avoid=(),
