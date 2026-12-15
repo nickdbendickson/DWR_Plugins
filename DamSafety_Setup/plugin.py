@@ -145,10 +145,8 @@ class SetupPlugin(object):
         self.setup_action.setObjectName("DamSafetySetupConfigAction")
         self.setup_action.triggered.connect(self.open_status)
         self.iface.addPluginToMenu(MENU, self.setup_action)
-        self.dock_action = QAction("Suite status dock…", self.iface.mainWindow())
-        self.dock_action.setObjectName("DamSafetySetupStatusDockAction")
-        self.dock_action.triggered.connect(self.show_dock)
-        self.iface.addPluginToMenu(MENU, self.dock_action)
+        # 1.6.0: the status dock opens from a button of Suite setup / status, not a second
+        # "Suite status dock..." menu entry next to it (two entries for one job).
         self.dock = None
 
     def unload(self):
@@ -156,8 +154,6 @@ class SetupPlugin(object):
             self.iface.removePluginMenu(MENU, self.action)
         if getattr(self, "setup_action", None) is not None:
             self.iface.removePluginMenu(MENU, self.setup_action)
-        if getattr(self, "dock_action", None) is not None:
-            self.iface.removePluginMenu(MENU, self.dock_action)
         if getattr(self, "dock", None) is not None:
             self.iface.removeDockWidget(self.dock)
             # removeDockWidget only detaches the dock from the main window; without releasing
@@ -202,7 +198,18 @@ class SetupPlugin(object):
                       "safety); the offline pack's sources in DamSafety Data's Settings.")
         note.setWordWrap(True)
         lay.addRow(note)
+        dock_btn = QPushButton("Save and show status dock")
+        dock_btn.setToolTip("Saves the values above, closes this window and opens the always-on "
+                            "suite status panel: folders, models, pack conversion and the "
+                            "LISFLOOD-FP build.")
+        # Not the default button: Enter keeps saving with Save
+        dock_btn.setAutoDefault(False)
+        # Suite setup / status is modal: it closes first (saving, so no edit is lost), or the
+        # dock opens behind it, unusable; _save is defined below and closes the dialog
+        dock_btn.clicked.connect(lambda _c=False: (_save(), self.show_dock()))
+        lay.addRow(dock_btn)
         save = QPushButton("Save")
+        save.setDefault(True)
         def _save():
             set("data_folder", data.text().strip())
             set("dams_folder", dams.text().strip())
