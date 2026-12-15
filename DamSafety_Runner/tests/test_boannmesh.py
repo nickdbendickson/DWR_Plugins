@@ -261,10 +261,10 @@ def hecras_barrel_end_with_no_full_cell_on_its_line_moves_to_the_nearest_full_ce
     assert rep["small"] == 2 and rep["moved"] == 2 and rep["left"] == [], rep
     assert all(m["how"] == "nearest" and m["to_frac"] >= hm.BARREL_FULL_FRAC
                for m in rep["moves"]), rep["moves"]
-    mh = next(m for m in rep["moves"] if m["end"] == "headwater")     # other end west -> east
-    mt = next(m for m in rep["moves"] if m["end"] == "tailwater")     # other end east -> west
-    assert float(mh["to"][0]) >= float(mh["from"][0]) - 1e-6, mh
-    assert float(mt["to"][0]) <= float(mt["from"][0]) + 1e-6, mt
+    mh = next(m for m in rep["moves"] if m["end"] == "headwater")     # other end at x=300
+    mt = next(m for m in rep["moves"] if m["end"] == "tailwater")     # other end at x=500
+    assert float(mh["to"][0]) > 300.0, mh                             # not past the other end
+    assert float(mt["to"][0]) < 500.0, mt
     for (u, d), in [conns[0]["culvert"]["gis"]]:
         for e in (u, d):
             g = bm.gate(pts, PER, 100.0, clip=bm.perimeter_clip(PER), culvert_ends=[("B1", e)])

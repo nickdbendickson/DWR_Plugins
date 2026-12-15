@@ -1453,15 +1453,16 @@ def anchor_barrel_ends(points, perimeter, conns, ground, cell, step, frac=BARREL
                     p = ray[win][j]
                 else:
                     # no full cell on the barrel line within reach: the nearest full-size cell
-                    # within max_cells, outward from the barrel and inside the perimeter
+                    # within max_cells, inside the perimeter and not past the other end (so the
+                    # end never moves back across the barrel toward the structure)
                     how = "nearest"
                     p = None
                     pd = None
                     for ci in tree.query_ball_point(e, float(max_cells) * float(cell)):
                         q = pts[ci]
-                        v = q - e
-                        dv = float(np.hypot(*v))
-                        if (dv <= 0 or area[ci] < full_a or float(v @ dirn) < 0
+                        vq = q - e
+                        dv = float(np.hypot(*vq))
+                        if (dv <= 0 or area[ci] < full_a or float(vq @ dirn) < -L
                                 or not bool(hbl_inside(q[None, :], per)[0])):
                             continue
                         if pd is None or dv < pd:
