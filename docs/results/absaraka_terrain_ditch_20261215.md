@@ -9,6 +9,7 @@ All times CST. The box clock reads Pacific (CST = box + 2 h); source timestamps 
 Tags: **[S]** quoted from the source file named, and cross-checked by Docs & QA against the compare JSON where one exists (the control and burn `compare_hec168_run4.json` files carry the same Boann numbers as the tables). Docs & QA did **not** re-run any model and did **not** recompute rasters. **[P]** pending. "Not reported" means the source does not give the value.
 
 Sources (read-only, on the shared box, not in the repo):
+- Corrected notch burn (30 h): Grok Bot's `/workspace/absaraka_subgrid_test_20261212/test3_notch_chain/results_laptop/analysis_notch30h.json`, `build_chain.py`, `chain_cells.csv`, `diag.py`, `deck/`, and the run logs in `results_laptop/`.
 - Terrain: Flood Sim's `/workspace/absaraka_subgrid_test_20261212/RESULTS_terrain_tests.md` (sections A to E); `/workspace/absaraka_hec168_compare/out_hec168_control/` and `out_hec168_burn/` (`TABLE_*.md`, `compare_hec168_run4.json`, `SUPP_agreed_lag_notch.json`).
 - Ditch: SWE's `/workspace/swe_boann_front_20261214/ditch_test/laptop_runs/README.txt` (run results), `ditch_test/build_cases.py` (deck design) and `/workspace/swe_boann_front_20261214/REPORT.md` (why the test was proposed).
 
@@ -17,7 +18,7 @@ Sources (read-only, on the shared box, not in the repo):
 - **Terrain tests (Flood Sim).** The control run (same 10 m terrain as Run 4, smaller window) and the notch-burn run (235 cells lowered) both finished 168 h and **match Run 4 to within 0.003 IoU and 0.01 h in every lag ring**. Neither beats Run 4. The control shows the Run 4 miss is **not** caused by the smaller domain. The burn changed nothing, because it left a **0.04 ft** barrier (4-connected sill 947.03 ft against a pond peak of 946.99 ft), so no water ever reached a burned cell. The outputs of the two runs are byte-identical in the max-depth, max-velocity, arrival-time and mass files (max absolute difference of max depth 0.0).
 - **Ditch tests (SWE).** Five Boann ACC runs on a synthetic 6 km plane with a 4 m wide, 0.6 m deep ditch, at 1, 2, 4 and 10 m cells, plus a 10 m deck that keeps the ditch minimum. Averaging the ditch to 10 m slows the ditch front by **1.7 to 1.8 times** against 1 m. This is a synthetic test with no HEC reference, so it cannot be scored against Run 4. It supports the "narrow channels are lost at 10 m" explanation for the far-field lag but does not prove it for Absaraka.
 - **Does any test beat Run 4? No.** The terrain tests equal Run 4; the ditch tests are not comparable to it.
-- **Open:** a corrected notch burn (30 h screen) is running on the laptop. Results are pending (section below).
+- **Corrected notch burn (30 h screen, Grok Bot):** 17 more cells lowered to 946.70 ft, giving a 31-cell 4-connected path from pond S to pond N. **The chain and the notch stayed dry for all 30 h**, and north chain A still wets at 13.3 h (HEC 8.4 h). The reason is that pond S slopes: its peak is 946.99 ft at the west end, but only 946.60 to 946.68 ft where the chain leaves the pond, below the chain bed. See "Corrected notch burn".
 - **5 m terrain test:** not run. The staged run was killed at 3:22:42 PM CST Dec 14 and the rerun was skipped. See "Not run".
 
 ## Background: why these tests were run
@@ -185,18 +186,53 @@ Volume error is about 3e-10 m³ for b and c (the README does not report it for a
 - **Data quality.** `laptop_runs/metrics_all.json` is truncated on the box (137 bytes, ends mid-field), so every ditch number above is from `README.txt`, which SWE wrote by hand. The REPORT's proposed test described a point inflow, while `build_cases.py` builds a uniform line inflow; the line deck is what ran. The solver was Boann on the laptop, not on the Run 4 runner or the Run 4 DEM, and no HEC-RAS run exists for the plane.
 - **Does any ditch case beat Run 4?** Not applicable: it is a different, synthetic problem with no IoU, address or HEC comparison.
 
-## Corrected notch burn (30 h screen) — results pending
+## Corrected notch burn (30 h screen) — results
 
-**Status: [P] running on the laptop (DESKTOP-D5DBCJC). No results yet. Results will come from Grok Bot; this section is a placeholder.**
+**Status: run finished. The corrected chain stayed dry for all 30 h, so the notch still does not pass water in Boann.** Run by Grok Bot on the laptop (DESKTOP-D5DBCJC). Review only; no decision has been made on a 168 h run or on another burn.
 
-Flood Sim's plan for the correction (`RESULTS_terrain_tests.md` E4, not run when written) is:
+### What was run
 
-1. Burn every cell on the 4-connected route from pond S to pond N, not only within 120 m of the sill, including the south leg cells listed above and the intermediate cells so the chain is 4-connected.
-2. Lower the whole chain to a target clearly below the pond S peak, for example ≤ 946.70 ft (a 0.29 ft margin; the control pond S peaks at 946.99 ft and the true 1 m sill is 946.87 ft). The target choice sets the answer: with the 1 m sill as target the chain overtops only if the pond really reaches it.
-3. Keep the downstream ditch burns that are already in the deck.
-4. Same deck, 2 or more threads, one model at a time. A 168 h run takes about 7.5 h, but the notch is decided by about hour 10 (HEC wets it at 9.1 to 9.8 h), so a run to 30 h shows whether the chain overtops.
+The run followed Flood Sim's plan above (E4). `build_chain.py` started from the Test 2 burn DEM and lowered **17 more cells** on the route from pond S to pond N, each to **946.70 ft** (946.699 ft as written). The largest cut was **0.37 ft** (the south leg cell at E 632,925 / N 5,197,705, 947.07 ft before). The result is a **31-cell, 4-connected path** of cells at or below 946.70 ft from the pond S water to the pond N end (17 lowered cells plus 14 cells that were already lower). No cell was raised, and only these 17 cells differ from the Test 2 burn DEM. The downstream ditch burns from Test 2 are kept [S, `build_chain.py`, `chain_cells.csv`; Docs & QA re-counted the path from the deck].
 
-To fill in when it arrives (all **not reported** until then): the exact run settings and target elevation; the 4-connected sill of the new burned DEM and its margin over the pond peak; notch cells wet (HEC 3); first-wet time at the notch; the ditch-head and saddle wet area; and the agreed ring-median lag at 8 to 20 km, if the run lasts long enough. A 30 h run will not reach the 30 to 46 km rings the Run 4 comparison uses, and cannot be compared on whole-run IoU or on the north chain B and C arrivals (Run 4: 30.0 h and 38.7 h).
+| Setting | Value |
+|---|---|
+| Model | Boann 14.11.3 / ACC 14.6.0, staged from `54d1a8e` (`stage/repo_54d1a8e_core.zip`), CPU, 12 threads |
+| Grid and window | 10 m, 1,800 × 2,600 cells, E 620,000 to 646,000 / N 5,189,500 to 5,207,500 (same window as the terrain tests) |
+| Duration | 30 h (`sim_time 108000`), hourly snapshots |
+| Run time (laptop) | 10:50:10 to 11:34:54 AM CST Dec 15; 87,959 steps, solver 1,388 s |
+| Volume error | 1.31e-10 m³ |
+
+### Result
+
+| Check (≥0.1 ft wet) | Corrected burn, 30 h | HEC 168 h reference |
+|---|---|---|
+| 17 lowered chain cells wet | **0** (max depth 0.0 ft in every cell) | 16 of 17 |
+| Notch, r 40 m (E 632,885 / N 5,197,838) | **0 of 48 cells, dry at every hourly snapshot** | 10 cells, first wet 9.1 h, max water surface 947.58 ft |
+| Pond N end, r 30 m | **0 cells** | 8 cells, first wet 9.0 h |
+| Saddle, r 40 m (E 633,115 / N 5,197,835) | **0 cells** | 36 cells, first wet 8.8 h |
+| Pond S end, r 30 m | 32 cells, first wet 8.2 h, max water surface **946.99 ft** at 11 h; dry again from 28 h | 12 cells, first wet 8.0 h |
+| North chain A, first wet | **13.3 h** (1,791 cells wet by 30 h) | 8.4 h |
+| North chain B / C, wet by 30 h | **0 / 0 cells (still dry at 30 h)** | first wet 9.4 h / 13.9 h |
+| Six Casselton addresses | **all dry** (0.0 ft) | 0.23 to 1.35 ft, first wet 30.5 to 34.5 h |
+| Address depression | **0 cells** | 302 cells, first wet 24.1 h |
+
+North chain A wets at the same time as in Run 4, the control and the Test 2 burn (13.3 h), so the corrected burn did not change the north chain either. Total wet area at ≥0.1 ft is 3,508.1 ac at 30 h; this is a 30 h figure and is not comparable with the 168 h areas above [S, `results_laptop/analysis_notch30h.json`].
+
+### Why the chain stayed dry
+
+The chain was cut low enough against the **pond S peak of 946.99 ft** (0.29 ft of margin below it), but not against the water that actually reaches the chain. Pond S does not have a flat water surface: at peak it falls from west to east.
+
+- At the **west end** of pond S the peak is **946.99 ft** (E 632,825 / N 5,197,655).
+- Where the chain leaves the pond (E 632,925, around N 5,197,695), the peak water surface is only **946.60 to 946.68 ft**, below the 946.70 ft chain bed. The last wet cell on the path, just south of the first lowered cell, peaks at 946.64 ft, and the first lowered cell is dry.
+- So water never rose above the chain bed at the point where the chain starts, and nothing entered the lowered cells.
+
+This matches the existing QA flag that **Boann's pond S peaks about 0.6 ft below HEC's notch water surface** (946.99 ft against 947.58 ft). The peak is also local: the water that would have to cross the notch is lower still. **A notch burn sized on the 946.99 ft pond S peak therefore cannot be expected to overtop in Boann**, however well it is connected. Docs & QA checked the west-to-east slope from the 30 h maximum-depth raster and the deck (read-only) [S, Grok Bot `diag.py` output].
+
+### What is not in this result
+
+- No 168 h run and no decision on another burn yet.
+- The agreed ring-median lag at 8 to 20 km and whole-run IoU were not computed for this 30 h run, and a 30 h run cannot be compared with the 168 h HEC reference on those measures. The ditch-head wet area is not reported.
+- The cause of Boann's lower pond S level against HEC is still unexplained.
 
 ## Not run
 
@@ -206,5 +242,5 @@ To fill in when it arrives (all **not reported** until then): the exact run sett
 ## Status
 
 - **Baseline unchanged and still on hold.** Run 4 (fixed40b) remains the closest Boann run to the HEC 168 h reference; none of these tests moves it.
-- **What the tests tell us:** (1) the domain size is not the cause of the lag; (2) a notch burn must be a full 4-connected chain with a real margin to test the notch; (3) in a clean synthetic channel, 10 m averaging alone slows the ditch front by about 1.7 to 1.8 times, and a plain-minimum channel fix over-conveys.
-- **Next:** the corrected notch burn (pending above). The far-field test SWE called decisive (5 m terrain over 25 to 45 km) is not run.
+- **What the tests tell us:** (1) the domain size is not the cause of the lag; (2) a full 4-connected chain cut to 946.70 ft still stayed dry, because the pond S water surface at the chain junction is only 946.60 to 946.68 ft; a notch burn sized on the 946.99 ft pond S peak will not overtop, so the pond level difference against HEC has to be understood first; (3) in a clean synthetic channel, 10 m averaging alone slows the ditch front by about 1.7 to 1.8 times, and a plain-minimum channel fix over-conveys.
+- **Next:** no 168 h run and no decision on another burn yet. A further burn only makes sense once the Boann pond S level against HEC is understood. The far-field test SWE called decisive (5 m terrain over 25 to 45 km) is not run.
