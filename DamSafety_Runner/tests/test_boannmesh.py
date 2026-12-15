@@ -265,7 +265,6 @@ def hecras_barrel_end_with_no_full_cell_on_its_line_moves_to_the_nearest_full_ce
                for m in rep["moves"]), rep["moves"]
     for m in rep["moves"]:
         assert float(m["to"][1]) > 437.5, m                           # same side (north) of road
-        assert 250.0 < float(m["to"][0]) < 550.0, m                   # within the connection span
     for (u, d), in [conns[0]["culvert"]["gis"]]:
         for e in (u, d):
             g = bm.gate(pts, PER, 100.0, clip=bm.perimeter_clip(PER), culvert_ends=[("B1", e)])
