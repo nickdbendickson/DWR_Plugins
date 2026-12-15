@@ -191,6 +191,37 @@ def settings_two_plugins_saving_at_once_lose_nothing():
         shutil.rmtree(d)
 
 
+@register
+def settings_lock_retries_windows_permission_denied():
+    """Hermetic: Windows CI failed settings_two_plugins_saving_at_once_lose_nothing when
+    os.open(O_CREAT|O_EXCL) raised PermissionError on damsuite_settings.csv.lock (WinError /
+    errno 13) while the other writer still held or had just released it. The lock must retry
+    that the same way it retries FileExistsError, not raise SettingsError immediately."""
+    d = _tmp()
+    try:
+        p = os.path.join(d, "damsuite_settings.csv")
+        real_open = DS.os.open
+        hits = {"n": 0}
+
+        def flaky_open(path, flags, *a, **kw):
+            if path.endswith(".lock") and (flags & os.O_EXCL):
+                hits["n"] += 1
+                if hits["n"] <= 3:
+                    raise PermissionError(13, "Permission denied", path)
+            return real_open(path, flags, *a, **kw)
+
+        DS.os.open = flaky_open
+        try:
+            with DS._FileLock(p):
+                pass
+        finally:
+            DS.os.open = real_open
+        assert hits["n"] == 4, hits  # three denials, then success
+        assert not os.path.exists(p + ".lock")
+    finally:
+        shutil.rmtree(d)
+
+
 def _catalog(n=100):
     return [DS.Setting("ndscreen", "t%d" % (i % 9), "K%d" % i, "Param %d" % i, "number", float(i))
             for i in range(n)]
