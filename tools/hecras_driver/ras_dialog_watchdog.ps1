@@ -233,6 +233,7 @@ function Invoke-GuardedProcess {
   param([Parameter(Mandatory)][hashtable]$StartArgs, [Parameter(Mandatory)][hashtable]$WatchArgs)
   $StartArgs.Remove('Wait'); $StartArgs.Remove('PassThru')
   $p = Start-Process @StartArgs -PassThru
+  $null = $p.Handle   # EXIT-CODE FIX: cache the handle immediately (Windows PowerShell 5.1 loses ExitCode of an instantly-exiting process otherwise)
   return Watch-RasProcess -Process $p @WatchArgs
 }
 

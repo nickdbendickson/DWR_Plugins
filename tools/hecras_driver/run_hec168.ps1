@@ -83,6 +83,7 @@ if ($doT -and -not (Test-Path $th)) {
   $a1 = @('CreateTerrain', 'units=Feet', 'stitch=true', ('prj=' + $q + $root + '\GIS\Projection.prj' + $q), ('out=' + $q + $th + $q)) + $layers
   Say ('RasProcess ' + ($a1 -join ' '))
   $p = Start-Process -FilePath $rp -ArgumentList $a1 -WorkingDirectory $root -NoNewWindow -PassThru -RedirectStandardOutput ($root + '\terrain_stdout.txt') -RedirectStandardError ($root + '\terrain_stderr.txt')
+  $null = $p.Handle   # EXIT-CODE FIX: cache the process handle immediately; in Windows PowerShell 5.1 a process that exits instantly otherwise loses its ExitCode (reads $null/-1)
   $gr = Watch-RasProcess -Process $p -Label 'terrain' @guardCommon; if ($gr.Code -ne 0) { GuardFail $gr 'CreateTerrain' }   # GUARD (replaces -Wait)
   Say ('CreateTerrain exit ' + $p.ExitCode + '; Terrain.hdf ' + (Test-Path $th))
   if (-not (Test-Path $th)) { Status 'FAILED: terrain'; Done 4 }
@@ -91,10 +92,12 @@ if ($doT -and -not (Test-Path $th)) {
 function RunRasC($tag) {
   $s = Get-Date
   $p = Start-Process -FilePath $ras -ArgumentList @('-c', ($q + $root + ('\' + $Project + '.prj') + $q), ($q + $root + ('\' + $Project + '.p01') + $q)) -WorkingDirectory $root -NoNewWindow -PassThru -RedirectStandardOutput ($root + '\ras_' + $tag + '_stdout.txt') -RedirectStandardError ($root + '\ras_' + $tag + '_stderr.txt')
+  $null = $p.Handle   # EXIT-CODE FIX: cache the process handle immediately; in Windows PowerShell 5.1 a process that exits instantly otherwise loses its ExitCode (reads $null/-1)
   # GUARD: replaces -Wait AND the original 30 s straggler loop; WaitForTree + ExtraNameRegex wait for the same RasUnsteady/RasGeomPreprocess/RasProcess helpers (only ones started after this call).
   $gr = Watch-RasProcess -Process $p -Label ('ras-c-' + $tag) -WaitForTree -ExtraNameRegex '^(RasUnsteady|RasGeomPreprocess|RasProcess)$' -TimeoutMinutes $PreprocessTimeoutMinutes -PollSeconds 5 @guardCommon
   if ($gr.Code -ne 0) { GuardFail $gr 'Ras.exe -c' }
-  return @{ code = $p.ExitCode; min = ((Get-Date) - $s).TotalMinutes; start = $s }   # PREPROCESS FIX: start time added
+  [void]$p.WaitForExit(); $ec = $p.ExitCode; if ($null -eq $ec -or ([string]$ec) -eq '') { $ec = $gr.ProcessExitCode }   # EXIT-CODE FIX: WaitForExit() makes ExitCode final; fall back to the watcher's copy
+  return @{ code = $ec; min = ((Get-Date) - $s).TotalMinutes; start = $s }   # PREPROCESS FIX: start time added
 }
 if ($doP) {
   if (-not (Test-Path $th)) { Say 'Terrain.hdf missing - run -Phase Terrain first'; Status 'blocked: no terrain'; Done 4 }
@@ -125,6 +128,7 @@ if ($doR) {
   Status 'running 168 h unsteady (headless RasUnsteady.exe)'; Say 'headless RasUnsteady.exe start (168 h)'
   $s = Get-Date
   $p = Start-Process -FilePath $unsteady -ArgumentList @(($Project + '.p01.tmp.hdf'), 'x01') -WorkingDirectory $root -NoNewWindow -PassThru -RedirectStandardOutput ($root + '\unsteady_stdout.txt') -RedirectStandardError ($root + '\unsteady_stderr.txt')
+  $null = $p.Handle   # EXIT-CODE FIX: cache the process handle immediately; in Windows PowerShell 5.1 a process that exits instantly otherwise loses its ExitCode (reads $null/-1)
   # GUARD (replaces -Wait). Timeout and no-progress checks are opt-in (0 = off): -RunTimeoutHours, -NoProgressMinutes.
   $gr = Watch-RasProcess -Process $p -Label 'unsteady' -TimeoutMinutes ($RunTimeoutHours * 60) -NoProgressMinutes $NoProgressMinutes -ProgressPath @(($root + ('\' + $Project + '.p01.tmp.hdf')), ($root + '\*.bco*')) @guardCommon
   if ($gr.Code -ne 0) { GuardFail $gr 'RasUnsteady.exe' }
