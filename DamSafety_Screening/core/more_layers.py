@@ -1,45 +1,15 @@
-"""Individual GeoPackage paths passed to a processing tool as one string."""
-import os
+"""Individual GeoPackage paths passed to a processing tool as one string.
 
-
-def uris(text):
-    """Split 'a.gpkg|layername=a;;b.gpkg|layername=b' into paths."""
-    return [p.strip() for p in str(text or "").split(";;") if p.strip()]
-
-
-def pick(names, *cands):
-    """The layer's own spelling of the first candidate it has, or None."""
-    low = {str(n).lower(): n for n in (names or [])}
-    for cand in cands:
-        if cand and str(cand).lower() in low:
-            return low[str(cand).lower()]
-    return None
-
-
-def layer_name(lyr):
-    """QgsMapLayer.name() in QGIS; some test doubles store the name as a string."""
-    n = getattr(lyr, "name", None)
-    if callable(n):
-        try:
-            n = n()
-        except Exception:
-            n = ""
-    return str(n or "layer")
+Screening 0.80.0 / DamSafety Core 1.26.0: uris, pick and layer_name are damsuite-core's
+screening/more_layers.py (vendored in DamSafety_Core/damsuite_core). open_uris here opens each URI
+as a QGIS vector layer, as before; the QGIS-free copy opens it with OGR unless it is handed a
+reader, so this passes QgsVectorLayer as that reader.
+"""
+from DamSafety_Core.damsuite_core.screening import more_layers as _core
+from DamSafety_Core.damsuite_core.screening.more_layers import layer_name, pick, uris  # noqa: F401
 
 
 def open_uris(text):
     """Open each GeoPackage URI. Returns (valid layers, URIs that did not open)."""
     from qgis.core import QgsVectorLayer
-    layers, bad = [], []
-    for uri in uris(text):
-        stem = os.path.splitext(os.path.basename(uri.split("|", 1)[0]))[0] or "layer"
-        lyr = QgsVectorLayer(uri, stem, "ogr")
-        try:
-            ok = bool(lyr.isValid())
-        except Exception:
-            ok = False
-        if ok:
-            layers.append(lyr)
-        else:
-            bad.append(uri)
-    return layers, bad
+    return _core.open_uris(text, reader=lambda uri, name: QgsVectorLayer(uri, name, "ogr"))

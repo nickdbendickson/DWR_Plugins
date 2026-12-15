@@ -481,6 +481,48 @@ def test_one_boann_copy_gate():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def test_one_damsuite_core_copy_gate():
+    problems = []                         # the real tree: vendored copy current, Screening shims
+    C.check_one_damsuite_core(problems)
+    assert problems == [], problems
+    import damsuite_core_files as D
+    root = tempfile.mkdtemp(prefix="dsc_")
+    try:
+        pkg = os.path.join(root, "DamSafety_Core", "damsuite_core")
+        _w(root, "DamSafety_Core/damsuite_core/__init__.py", '__version__ = "0.1.0"\n')
+        for rel, core_rel in D.CORE_TWINS.items():
+            _w(root, "DamSafety_Core/damsuite_core/" + rel, "T = 1\n")
+            _w(root, core_rel, "T = 1\n")
+        for folder, names in C.DSC_SHIMS.items():
+            for n in names:
+                _w(root, "DamSafety_Core/damsuite_core/screening/science/" + n, "X = 1\n")
+                _w(root, folder + "/" + n, C.DSC_SHIM_TEXT.format(name=n[:-3]))
+        D.write(pkg, "c" * 40)
+        problems = []
+        C.check_one_damsuite_core(problems, root)
+        assert problems == [], problems
+        # a hand edit of the copy, a twin drifting from the Core, a plugin copy instead of the shim
+        # and a data file back in the plugin are each caught
+        _w(root, "DamSafety_Core/damsuite_core/screening/science/storage.py", "X = 2\n")
+        _w(root, "DamSafety_Core/damsuite/tm11_curves.py", "T = 2\n")
+        _w(root, "DamSafety_Screening/core/triage.py", "def envelope():\n    pass\n")
+        _w(root, "DamSafety_Screening/core/nd_counties.geojson", "{}")
+        problems = []
+        C.check_one_damsuite_core(problems, root)
+        text = "\n".join(problems)
+        for want in ("FILES.json is stale", "screening/damsuite/tm11_curves.py differs",
+                     "DamSafety_Screening/core/triage.py is not the three-line shim",
+                     "nd_counties.geojson is back"):
+            assert want in text, (want, problems)
+        # the cross-plugin identical check reads a shim as the vendored file
+        assert C._identical_source(root, "DamSafety_Screening", "core/storage.py").endswith(
+            os.path.join("damsuite_core", "screening", "science", "storage.py"))
+        assert C._identical_source(root, "DamSafety_Screening", "core/triage.py").endswith(
+            os.path.join("DamSafety_Screening", "core", "triage.py"))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main():
     fails = 0
     for name, fn in sorted(globals().items()):
