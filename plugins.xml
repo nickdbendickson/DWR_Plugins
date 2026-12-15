@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <plugins>
-  <pyqgis_plugin name="DamSafety Core" version="1.21.0">
+  <pyqgis_plugin name="DamSafety Core" version="1.24.0">
     <description>Shared library for the DamSafety suite: the damsuite package and the shared window files that DamSafety Hazard, Runner, Screening, Data, Setup, PMP and Hazard Lite import. Install it first; it adds nothing to the menus but one About entry.</description>
     <about>Holds the one copy of the code the DamSafety plugins share: damsuite (dam records, the REG_05.2026 Fig. 5.1 / 5.2 curve table, the suite settings file, the offline data pack reader and builder, the pre-solve gate, version checks between the plugins) and the suite's window files and layer styles. Each DamSafety plugin's damsuite/ is a two-line shim onto this plugin, so a fix made here reaches every plugin at once and no two plugins can disagree. Every other DamSafety plugin lists this one in plugin_dependencies: QGIS offers to install it when one of them is installed.</about>
-    <version>1.21.0</version>
+    <version>1.24.0</version>
     <qgis_minimum_version>3.28</qgis_minimum_version>
     <qgis_maximum_version>4.99</qgis_maximum_version>
     <homepage />
@@ -14,16 +14,16 @@
     <experimental>False</experimental>
     <deprecated>False</deprecated>
     <supports_qt6>True</supports_qt6>
-    <file_name>DamSafety_Core_1.21.0.zip</file_name>
+    <file_name>DamSafety_Core_1.24.0.zip</file_name>
     <icon>DamSafety_Core/damit.svg</icon>
-    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.14/DamSafety_Core_1.21.0.zip</download_url>
+    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.15/DamSafety_Core_1.24.0.zip</download_url>
     <update_date>2026-12-15</update_date>
     <create_date>2026-12-15</create_date>
   </pyqgis_plugin>
-  <pyqgis_plugin name="DamSafety Data" version="1.11.5">
+  <pyqgis_plugin name="DamSafety Data" version="1.11.6">
     <description>Keeps an offline copy of North Dakota structure and building-footprint data on this computer and downloads new versions when the sources change.</description>
     <about>Downloads and maintains local North Dakota copies of the National Structure Inventory (NSI API; NSI 2026 and NSI 2022 merged into one layer by default), Microsoft building footprints, OpenStreetMap (Geofabrik), optionally FEMA/ORNL USA Structures, and optionally the USACE-NSI/nsi-generator source code. Each dataset is checked cheaply (checksum, ETag or latest commit) and only re-downloaded when it changed. Updates are staged and verified before replacing the local copy, so the data stays usable offline and an interrupted update never leaves partial files. Layers already in the project are reloaded after an update.</about>
-    <version>1.11.5</version>
+    <version>1.11.6</version>
     <qgis_minimum_version>3.28</qgis_minimum_version>
     <qgis_maximum_version>4.99</qgis_maximum_version>
     <homepage>https://github.com/nickdbendickson/DWR_Plugins</homepage>
@@ -34,9 +34,9 @@
     <experimental>False</experimental>
     <deprecated>False</deprecated>
     <supports_qt6>True</supports_qt6>
-    <file_name>DamSafety_Data_1.11.5.zip</file_name>
+    <file_name>DamSafety_Data_1.11.6.zip</file_name>
     <icon>DamSafety_Data/damit.svg</icon>
-    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.14/DamSafety_Data_1.11.5.zip</download_url>
+    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.15/DamSafety_Data_1.11.6.zip</download_url>
     <update_date>2026-12-15</update_date>
     <create_date>2026-12-15</create_date>
   </pyqgis_plugin>
@@ -56,7 +56,7 @@
     <supports_qt6>True</supports_qt6>
     <file_name>DamSafety_Finder_0.7.6.zip</file_name>
     <icon>DamSafety_Finder/damit.svg</icon>
-    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.14/DamSafety_Finder_0.7.6.zip</download_url>
+    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.15/DamSafety_Finder_0.7.6.zip</download_url>
     <update_date>2026-12-15</update_date>
     <create_date>2026-12-15</create_date>
   </pyqgis_plugin>
@@ -76,7 +76,7 @@
     <supports_qt6>True</supports_qt6>
     <file_name>DamSafety_HazardLite_0.3.0.zip</file_name>
     <icon>DamSafety_HazardLite/damit.svg</icon>
-    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.14/DamSafety_HazardLite_0.3.0.zip</download_url>
+    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.15/DamSafety_HazardLite_0.3.0.zip</download_url>
     <update_date>2026-12-15</update_date>
     <create_date>2026-12-15</create_date>
   </pyqgis_plugin>
@@ -96,7 +96,7 @@
     <supports_qt6>True</supports_qt6>
     <file_name>DamSafety_Hazard_2.28.0.zip</file_name>
     <icon>DamSafety_Hazard/damit.svg</icon>
-    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.14/DamSafety_Hazard_2.28.0.zip</download_url>
+    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.15/DamSafety_Hazard_2.28.0.zip</download_url>
     <update_date>2026-12-15</update_date>
     <create_date>2026-12-15</create_date>
   </pyqgis_plugin>
@@ -116,14 +116,14 @@
     <supports_qt6>True</supports_qt6>
     <file_name>DamSafety_PMP_0.7.4.zip</file_name>
     <icon>DamSafety_PMP/damit.svg</icon>
-    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.14/DamSafety_PMP_0.7.4.zip</download_url>
+    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.15/DamSafety_PMP_0.7.4.zip</download_url>
     <update_date>2026-12-15</update_date>
     <create_date>2026-12-15</create_date>
   </pyqgis_plugin>
-  <pyqgis_plugin name="DamSafety Runner" version="3.167.0">
+  <pyqgis_plugin name="DamSafety Runner" version="3.170.0">
     <description>Popup window and Processing tools for dam breach flood modelling with LISFLOOD-FP and ANUGA per the North Dakota Dam Safety Standards: sunny-day and PMF flood scenarios with incremental results, sensitivity, cascades, nested grids, probabilistic outputs, outlet works, consequences, animation, a submittal report, a run manifest and ND Section 5.2 hazard classification with the ACER TM 11 charts.</description>
     <about>Builds the breach hydrograph (ND REG_05.2026 Section 5.1.1: Froehlich 2008/1995, MacDonald, Von Thun &amp; Gillette, TR-60 or your own), optionally routes a PMF inflow with and without the breach, runs LISFLOOD-FP on a local DEM and extends the domain until nothing downstream matters, and can re-run the flood with ANUGA. Writes depth, velocity, arrival and WSE GeoTIFFs plus baseline, incremental, vector and EAP-map products. Includes sensitivity, cascade, nested-grid and Monte Carlo tools, rainfall-to-PMF, life-safety and damage estimates, animation, a Word submittal report, HEC-RAS import/export, a verification suite, a self-test for this QGIS, LiDAR/NLCD data tools and a hand-off to the ND hazard classification. Runs offline. LISFLOOD-FP (patched build) and ANUGA (own conda environment) are installed separately; see README.md.</about>
-    <version>3.167.0</version>
+    <version>3.170.0</version>
     <qgis_minimum_version>3.28</qgis_minimum_version>
     <qgis_maximum_version>4.99</qgis_maximum_version>
     <homepage>https://github.com/nickdbendickson/DWR_Plugins</homepage>
@@ -134,9 +134,9 @@
     <experimental>False</experimental>
     <deprecated>False</deprecated>
     <supports_qt6>True</supports_qt6>
-    <file_name>DamSafety_Runner_3.167.0.zip</file_name>
+    <file_name>DamSafety_Runner_3.170.0.zip</file_name>
     <icon>DamSafety_Runner/damit.svg</icon>
-    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.14/DamSafety_Runner_3.167.0.zip</download_url>
+    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.15/DamSafety_Runner_3.170.0.zip</download_url>
     <update_date>2026-12-15</update_date>
     <create_date>2026-12-15</create_date>
   </pyqgis_plugin>
@@ -156,14 +156,14 @@
     <supports_qt6>True</supports_qt6>
     <file_name>DamSafety_Screening_0.79.0.zip</file_name>
     <icon>DamSafety_Screening/damit.svg</icon>
-    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.14/DamSafety_Screening_0.79.0.zip</download_url>
+    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.15/DamSafety_Screening_0.79.0.zip</download_url>
     <update_date>2026-12-15</update_date>
     <create_date>2026-12-15</create_date>
   </pyqgis_plugin>
-  <pyqgis_plugin name="DamSafety Setup" version="1.3.4">
+  <pyqgis_plugin name="DamSafety Setup" version="1.6.0">
     <description>Start here for the DamSafety plugins: choose the suite data folder, then continue in DamSafety Runner's dam wizard.</description>
     <about>Checks the suite data folder (the offline pack or a folder of layer files), fills empty plugin slots from it and hands the folder and its scan to DamSafety Runner's dam wizard, which picks the dam, the DEM and the run. Also the suite setup / status window and the status dock.</about>
-    <version>1.3.4</version>
+    <version>1.6.0</version>
     <qgis_minimum_version>3.28</qgis_minimum_version>
     <qgis_maximum_version>4.99</qgis_maximum_version>
     <homepage>https://github.com/nickdbendickson/DWR_Plugins</homepage>
@@ -174,9 +174,9 @@
     <experimental>False</experimental>
     <deprecated>False</deprecated>
     <supports_qt6>True</supports_qt6>
-    <file_name>DamSafety_Setup_1.3.4.zip</file_name>
+    <file_name>DamSafety_Setup_1.6.0.zip</file_name>
     <icon>DamSafety_Setup/damit.svg</icon>
-    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.14/DamSafety_Setup_1.3.4.zip</download_url>
+    <download_url>https://github.com/nickdbendickson/DWR_Plugins/releases/download/v2026.12.15/DamSafety_Setup_1.6.0.zip</download_url>
     <update_date>2026-12-15</update_date>
     <create_date>2026-12-15</create_date>
   </pyqgis_plugin>
