@@ -239,4 +239,33 @@ def hecras_barrel_ends_move_out_of_band_cells_to_full_cells():
         assert g["culvert_ends"]["small"] == 0, (e, g["culvert_ends"])
     assert conns[1]["culvert"]["gis"] == [((300.0, 650.0), (300.0, 150.0))]
     assert all(m["to_frac"] >= hm.BARREL_FULL_FRAC for m in rep["moves"]), rep["moves"]
+    assert all(m["how"] == "along" for m in rep["moves"]), rep["moves"]
     assert hm.barrel_anchor({}) and not hm.barrel_anchor({hm.BARREL_ANCHOR_ENV: "0"})
+
+
+@test
+def hecras_barrel_end_with_no_full_cell_on_its_line_moves_to_the_nearest_full_cell():
+    """3.172.0: a barrel that runs along the band (no full cell on its own line within reach)
+    falls back to the nearest full-size cell outward, off the barrel line."""
+    _need()
+    pts = _banded()
+
+    def ground(xy):
+        return np.full(np.asarray(xy, float).reshape(-1, 2).shape[0], 1000.0)
+
+    # a barrel lying along the band row y = 412.5 (every cell on the line is a 25 ft band cell),
+    # with its connection (road) line along the band at y = 400. Both ends sit just north of
+    # the road, so the nearest full cells on their own side are north; full cells sit south too,
+    # across the road, and must not be chosen.
+    conns = [{"name": "B1", "line": [(250.0, 400.0), (550.0, 400.0)],
+              "culvert": {"gis": [((500.0, 412.5), (300.0, 412.5))]}}]
+    rep = hm.anchor_barrel_ends(pts, PER, conns, ground, 100.0, 5.0)
+    assert rep["small"] == 2 and rep["moved"] == 2 and rep["left"] == [], rep
+    assert all(m["how"] == "nearest" and m["to_frac"] >= hm.BARREL_FULL_FRAC
+               for m in rep["moves"]), rep["moves"]
+    for m in rep["moves"]:
+        assert float(m["to"][1]) > 437.5, m                           # same side (north) of road
+    for (u, d), in [conns[0]["culvert"]["gis"]]:
+        for e in (u, d):
+            g = bm.gate(pts, PER, 100.0, clip=bm.perimeter_clip(PER), culvert_ends=[("B1", e)])
+            assert g["culvert_ends"]["small"] == 0, (e, g["culvert_ends"])

@@ -51,7 +51,7 @@ GMSH_MESHERS = ("gmsh", "gmsh_or_default")
 THREADS_ENV = "NDBREACH_ANUGA_THREADS"
 AUTO_THREADS_MAX = 4
 AUTO_THREADS_SPARE = 2
-# 3.172.0: on Apple Silicon the automatic count is the PERFORMANCE cores (hw.perflevel0), not
+# 3.173.0: on Apple Silicon the automatic count is the PERFORMANCE cores (hw.perflevel0), not
 # min(CPUs - 2, 4). Measured on an M2 Pro (8 performance + 4 efficiency cores), 200k-triangle
 # dam-break, identical results at every count: 4 threads 60.6 s, 8 threads 40.9 s (1.48x),
 # all 12 threads 41.5 s (the efficiency cores add nothing). The efficiency cores stay free.
@@ -116,7 +116,7 @@ def resolve_threads(threads, env=None, cpus=None, perf_cores=None):
     3.10.56: an explicit or NDBREACH_ANUGA_THREADS count above the CPUs this process may use
     is clamped to them; a requested count or env value that is not a finite whole number
     (inf, nan, 2.7, text) is ignored with a note in the rule and the automatic count is used.
-    3.172.0: on Apple Silicon the automatic count is the performance cores instead
+    3.173.0: on Apple Silicon the automatic count is the performance cores instead
     (`perf_cores`; looked up with performance_cores() only when `cpus` is None, i.e. this
     machine). Never raises."""
     env = os.environ if env is None else env
