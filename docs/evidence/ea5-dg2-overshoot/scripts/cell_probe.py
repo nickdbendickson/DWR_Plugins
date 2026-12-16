@@ -27,7 +27,7 @@ cs = g[2]; nd = g[3]
 print("=== DEM elevation + 3x3 relief ===")
 for (r, c) in cells:
     z = dem[r, c]
-    blk = dem[r-1:r+2, c-1:c+2]
+    blk = dem[max(0, r-1):r+2, max(0, c-1):c+2]   # clamp lower bounds at grid edges
     blk = blk[blk != nd]
     relief = blk.max() - blk.min()
     print("  r%-4d c%-4d  z=%.3f m  3x3 relief=%.3f m  (nbr min %.2f max %.2f)" %
