@@ -1403,9 +1403,16 @@ def anchor_barrel_ends(points, perimeter, conns, ground, cell, step, frac=BARREL
     """3.155.0: move each barrel GIS end that lies in a cell smaller than `frac` x cell^2 (the
     final computation points' Voronoi cells clipped to the perimeter) outward along its barrel
     into a full-size cell: the lowest ground from the first full cell to one cell beyond it,
-    within `max_cells` cells of the old end and inside the perimeter. Changes the culverts'
-    'gis' in place. Returns {'ends', 'small', 'moved', 'left': [names], 'moves': [{name,
-    barrel, end, from, to, from_frac, to_frac}]}."""
+    within `max_cells` cells of the old end and inside the perimeter.
+
+    3.172.0: when there is no full cell on the barrel line within reach (some ends ran parallel
+    to the band of small cells and never cleared it), fall back to the nearest full-size cell
+    within `max_cells` cells that lies outward from the barrel (not back past the other end) and
+    inside the perimeter, stepping off the barrel line if need be. Only when that fails too is
+    the end left in place.
+
+    Changes the culverts' 'gis' in place. Returns {'ends', 'small', 'moved', 'left': [names],
+    'moves': [{name, barrel, end, from, to, from_frac, to_frac, how ('along'|'nearest')}]}."""
     from scipy.spatial import cKDTree
     from . import boannmesh
     pts = np.asarray(points, float).reshape(-1, 2)
@@ -1437,22 +1444,46 @@ def anchor_barrel_ends(points, perimeter, conns, ground, cell, step, frac=BARREL
                 ray = e[None, :] + ss[:, None] * dirn[None, :]
                 idx = tree.query(ray)[1]
                 ok = (area[idx] >= full_a) & hbl_inside(ray, per)
-                if not ok.any():
-                    rep["left"].append("{} barrel {}".format(c.get("name"), b))
-                    out.append(tuple(e))
-                    continue
-                s0 = ss[int(np.argmax(ok))]
-                win = ok & (ss >= s0) & (ss <= s0 + float(cell))
-                z = np.asarray(ground(ray[win]), float)
-                j = int(np.nanargmin(z)) if np.isfinite(z).any() else 0
-                p = ray[win][j]
+                how = "along"
+                if ok.any():
+                    s0 = ss[int(np.argmax(ok))]
+                    win = ok & (ss >= s0) & (ss <= s0 + float(cell))
+                    z = np.asarray(ground(ray[win]), float)
+                    j = int(np.nanargmin(z)) if np.isfinite(z).any() else 0
+                    p = ray[win][j]
+                else:
+                    # no full cell on the barrel line within reach (the barrel runs along the
+                    # band of small cells beside the connection): the nearest full-size cell
+                    # within max_cells, inside the perimeter, on the same side of the connection
+                    # line as the end (so it never hops across the road). Here the barrel runs
+                    # along the road, so the road's sides are the sides of the connection line,
+                    # not of the barrel; `dirn` cannot tell them apart.
+                    how = "nearest"
+                    p = None
+                    pd = None
+                    cline = c.get("line")
+                    e_side = float(_line_side(e[None, :], cline)[0]) if cline else 0.0
+                    for ci in tree.query_ball_point(e, float(max_cells) * float(cell)):
+                        q = pts[ci]
+                        dv = float(np.hypot(*(q - e)))
+                        if dv <= 0 or area[ci] < full_a or not bool(hbl_inside(q[None, :], per)[0]):
+                            continue
+                        if cline is not None and e_side != 0.0 and \
+                                float(_line_side(q[None, :], cline)[0]) not in (e_side, 0.0):
+                            continue                                    # across the road
+                        if pd is None or dv < pd:
+                            p, pd = q, dv
+                    if p is None:
+                        rep["left"].append("{} barrel {}".format(c.get("name"), b))
+                        out.append(tuple(e))
+                        continue
                 new_i = int(tree.query(p)[1])
                 out.append(tuple(round(float(v), 3) for v in p))
                 rep["moved"] += 1
                 rep["moves"].append({"name": c.get("name"), "barrel": b,
                                      "end": "headwater" if k == 0 else "tailwater",
                                      "from": [round(float(v), 1) for v in e],
-                                     "to": [round(float(v), 1) for v in p],
+                                     "to": [round(float(v), 1) for v in p], "how": how,
                                      "from_frac": round(float(area[i0]) / float(cell) ** 2, 3),
                                      "to_frac": round(float(area[new_i]) / float(cell) ** 2, 3)})
             new.append((out[0], out[1]))
@@ -1464,6 +1495,25 @@ def hbl_inside(xy, per):
     from . import hecras_breaklines as hbl
     xy = np.asarray(xy, float).reshape(-1, 2)
     return hbl.inside(xy[:, 0], xy[:, 1], per)
+
+
+def _line_side(P, line):
+    """Sign of which side of polyline `line` each point of P (N, 2) lies on, by the nearest
+    segment's left/right (cross product). 0 means on the line. Only the sign is meaningful."""
+    ln = np.asarray(line, float).reshape(-1, 2)
+    P = np.asarray(P, float).reshape(-1, 2)
+    if len(ln) < 2:
+        return np.zeros(len(P))
+    A, B = ln[:-1], ln[1:]
+    seg = B - A
+    l2 = (seg ** 2).sum(1)
+    l2[l2 == 0] = 1.0
+    ap = P[:, None, :] - A[None, :, :]
+    t = np.clip((ap * seg[None]).sum(2) / l2[None], 0.0, 1.0)
+    proj = A[None] + t[..., None] * seg[None]
+    j = ((P[:, None, :] - proj) ** 2).sum(2).argmin(1)
+    cross = seg[j, 0] * (P[:, 1] - A[j, 1]) - seg[j, 1] * (P[:, 0] - A[j, 0])
+    return np.sign(cross)
 
 
 def structure_connection(s, line, ground, perimeter, cell, step, units, name, avoid=(),
@@ -5405,11 +5455,13 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             ba = None
         sinfo["barrel_anchor"] = ba
         if ba and ba["small"]:
+            near = sum(1 for m in ba["moves"] if m.get("how") == "nearest")
             notes.append("Barrel ends: {} of {} barrel GIS end(s) were in cells under {:.0%} of a "
-                         "full cell; {} moved outward along the barrel to the lowest ground in a "
-                         "full-size cell (HEC-RAS 2D guidance: connect culverts to full cells){}. "
-                         "{}=0 turns this off.".format(
+                         "full cell; {} moved to a full-size cell (HEC-RAS 2D guidance: connect "
+                         "culverts to full cells){}{}. {}=0 turns this off.".format(
                              ba["small"], ba["ends"], BARREL_FULL_FRAC, ba["moved"],
+                             ", {} of them to the nearest full cell off the barrel line".format(near)
+                             if near else "",
                              "; left in place (no full cell within {:g} cells): {}".format(
                                  BARREL_ANCHOR_MAX_CELLS, ", ".join(ba["left"]))
                              if ba["left"] else "", BARREL_ANCHOR_ENV))
