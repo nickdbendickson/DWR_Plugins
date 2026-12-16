@@ -561,6 +561,62 @@ def check_area(a, perimeter_tol=None):
                 perimeter_tol=perimeter_tol), cell
 
 
+def _generate(args):
+    """`boannmesh generate`: rebuild a HEC-RAS export's 2D computation points with a centroidal
+    Voronoi tessellation (core/boannmesh_cvt), in place, after a .g01.bak."""
+    import glob
+    import shutil
+    from . import boannmesh_cvt as cvt
+    g01 = args.path
+    if os.path.isdir(g01):
+        found = sorted(glob.glob(os.path.join(g01, "*.g01")))
+        if not found:
+            print("boannmesh: no .g01 file in {}".format(g01))
+            return 2
+        g01 = found[0]
+    try:
+        areas = read_g01(g01)
+        bls = cvt.read_g01_breaklines(g01)
+    except (OSError, ValueError) as e:
+        print("boannmesh: cannot read {}: {}".format(g01, e))
+        return 2
+    if args.area:
+        areas = [a for a in areas if a["name"] == args.area]
+    if not areas:
+        print("boannmesh: no 2D area with computation points in {}".format(g01))
+        return 2
+    if not args.no_backup:
+        shutil.copyfile(g01, g01 + ".bak")
+    lines = [b["line"] for b in bls]
+    for a in areas:
+        per = np.asarray(a["perimeter"], float)
+        cell = a["cell"] or _nominal(a["points"])
+        target = args.count or len(a["points"])
+        res = cvt.generate(per, cell, lines=lines, target_count=target)
+        # the sample-based CVT can leave a few cells over HEC-RAS's 8-face limit near junctions and
+        # the coarse fringe; hbl.fix_faces removes them (keeping the breakline pairs), the same step
+        # the full export runs after the seed points are made
+        pts2, _, finfo = hbl.fix_faces(res["points"], per, protected=res["fixed_mask"],
+                                       clip=perimeter_clip(per))
+        cvt.rewrite_g01_points(g01, a["name"], pts2)
+        res["points"] = pts2
+        g = cvt.quality(pts2, per, cell, junctions=res["junctions"])
+        c = g["cvt"]
+        print("{}: {:,} points (was {:,}); {}".format(
+            a["name"], len(res["points"]), len(a["points"]),
+            "OK - HEC-RAS can mesh it" if g["ok"] else "FAIL - " + "; ".join(g["why"])))
+        print("  faces/cell {}; mean {}; max {}; centroid offset/h {}; neighbour ratio {}; "
+              "{} breakline junction(s)".format(
+                  c["faces_histogram"], c["mean_faces"], c["max_faces"],
+                  c["mean_centroid_offset_over_h"], c["max_neighbour_ratio"],
+                  c["breakline_junctions"]))
+        for w in g["risk"]:
+            print("  RISK: {} - fix: remove the corner".format(w))
+    print("points rewritten in {} (.g01.bak written)".format(g01) if not args.no_backup
+          else "points rewritten in {}".format(g01))
+    return 0
+
+
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(prog="boannmesh",
@@ -575,7 +631,14 @@ def main(argv=None):
     c.add_argument("--crs", help="CRS name for the GeoJSON, e.g. EPSG:2266")
     c.add_argument("--json", help="write the report here")
     c.add_argument("--units", default="ft", help="length unit name for the text (ft or m)")
+    gn = sub.add_parser("generate", help="rebuild an export's 2D computation points with a CVT")
+    gn.add_argument("path", help="the export folder or a .g01 file")
+    gn.add_argument("--area", help="only this 2D area (name)")
+    gn.add_argument("--count", type=int, help="target cell count (default: keep the current count)")
+    gn.add_argument("--no-backup", action="store_true", help="do not write a .g01.bak")
     args = ap.parse_args(argv)
+    if args.cmd == "generate":
+        return _generate(args)
     if args.cmd != "check":
         ap.print_help()
         return 2

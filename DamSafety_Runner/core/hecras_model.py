@@ -5066,7 +5066,48 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
 
     # v3.10.22: gmsh point layout instead of the grid (optional; HEC-RAS still makes the cells)
     seeds_info = {"asked": seeds_mode, "used": "grid", "grid_points": int(len(pts))}
-    if seeds_mode == "gmsh":
+    # 3.173.0: opt-in CVT point layout (NDBREACH_HECRAS_MESH=cvt; core/boannmesh_cvt). Default
+    # (unset / 'hec') never enters this branch, so the export stays byte-identical. The CVT points
+    # replace the grid here, before the breakline enforcement, barrel anchoring, culvert notches
+    # and the boannmesh gate below, so those all still run on the CVT points.
+    from . import boannmesh_cvt as cvt
+    if cvt.enabled():
+        progress(82, "CVT computation points")
+        try:
+            structs = _seed_structures(o, report, to_model, perim, cell, terrain_tif, srs, units,
+                                       log)
+            bx = np.asarray(Ob + abb * sc, float).reshape(1, 2)
+            dam = [tuple(q) for q in dam_poly]
+            feats = [(bx, toe_off + 10.0 * cell, 0.5 * cell),      # finer at the breach
+                     (dam, 1.5 * cell, 0.6 * cell)]                # finer along the dam connection
+            lines = [dam]
+            if path_m is not None and use_path_dir:
+                ch = [tuple(q) for q in path_m]
+                lines.append(ch)
+                feats.append((ch, 1.5 * cell, 0.75 * cell))
+            for s in structs:
+                lines.append(s["line"])
+                feats.append((s["line"], 2.0 * cell, float(s["size"])))
+            res = cvt.generate(perim, cell, lines=lines,
+                               refine=cvt.refine_from_features(feats), target_count=len(pts))
+        except Exception as e:                             # noqa: BLE001 - fall back to the grid
+            seeds_info["cvt_why"] = "{}: {}".format(type(e).__name__, e)
+            notes.append("CVT computation points were asked for but not used ({}); the regular "
+                         "{:g} {} grid was used.".format(e, cell, units.len_name))
+            log("WARNING: " + notes[-1])
+        else:
+            pts = res["points"]
+            sf = res["sizefield"]
+            seeds_info.update(used="cvt", grid_points=int(len(pts)),
+                              cvt_scale=round(res["scale"], 3),
+                              cvt_junctions=int(len(res["junctions"])),
+                              cvt_h=[round(float(sf.H.min()), 2), round(float(sf.H.max()), 2)])
+            notes.append("Computation points from a CVT ({:,} points; size field {:g}-{:g} {u}, "
+                         "grade {:g}; {} breakline junction(s)). HEC-RAS rebuilds the cells from "
+                         "them.".format(len(pts), float(sf.H.min()), float(sf.H.max()), cvt.GRADE,
+                                        len(res["junctions"]), u=units.len_name))
+            log(notes[-1])
+    if seeds_mode == "gmsh" and seeds_info.get("used") != "cvt":
         progress(82, "gmsh computation points")
         try:
             spts, sinf = hseeds.make_seeds(
