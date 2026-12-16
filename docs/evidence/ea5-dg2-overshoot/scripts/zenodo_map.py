@@ -74,10 +74,13 @@ def hstack(panels, gutter=10):
         x += p.shape[1] + gutter
     return out
 
-# args: label=path ...
-grids = {}; nd = None
+# args: label=path ...  (optional OUT=path sets the output figure; default below)
+grids = {}; nd = None; outpath = 'zenodo_overshoot.png'
 for arg in sys.argv[1:]:
-    lab, path = arg.split('=', 1); a, n = load(path); grids[lab]=a; nd=n
+    lab, val = arg.split('=', 1)
+    if lab == 'OUT':          # output path, not a grid input — handle separately
+        outpath = val; continue
+    a, n = load(val); grids[lab] = a; nd = n
 
 r0,r1,c0,c1 = 1072,1124, 250,312
 vmax = 8.0; k = 9
@@ -90,8 +93,7 @@ panels = [
   panel(grids['danu_dg2off'],nd, r0,r1,c0,c1, vmax, k, [cpu_pk,off_pk]),
 ]
 out = hstack(panels)
-write_png(sys.argv[-1].split('OUT=')[1] if 'OUT=' in sys.argv[-1] else 'zenodo_overshoot.png', out) \
-    if any('OUT=' in a for a in sys.argv) else write_png('zenodo_overshoot.png', out)
+write_png(outpath, out)
 print("wrote figure  panels=pub80-dg2-cpu | pub80-dg2-gpu | danu-dg2-off")
 print("crop rows %d-%d cols %d-%d  vmax=%.1f m  k=%d" % (r0,r1,c0,c1,vmax,k))
 print("magenta ring = r1083c305 (pub80-cpu 7.667 peak); white ring = r1101c277 (pub80-gpu/danu peak)")

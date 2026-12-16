@@ -38,9 +38,17 @@
 > | pub80-dg2-gpu | 7.275 | 7.275 | r1101 c277 |
 > | pub80/ danu fv1 | 5.594 | 6.124 | r699 c652 |
 >
-> danu-off (6.971) ≈ pub80-cpu (6.956) and danu-on (7.255) ≈ pub80-gpu (7.275) **at the same
-> cell**. The overshoot *family* is fully reproduced; only *which* front cell wins the global
-> max differs by precision/path.
+> **By matched configuration** (published DG2 = DG2-NL, limiter **off**, §5; danu-on =
+> `limitslopes`, limiter **on** — a *different* config): among the three limiter-off runs at
+> r1101 c277 the two CPU codes agree to 0.015 m — **pub80-cpu 6.956 ≈ danu-off 6.971** — while
+> the GPU run reads **7.275 (+0.30 m)**, a CPU-vs-GPU gap consistent with floating-point
+> reduction order (gpu−cpu field RMSE 0.026 m, differing only at front cells). danu-**on**
+> (7.255) lands near pub80-gpu, but that is coincidence *across* the limiter boundary, not a
+> like-for-like match. The overshoot *family* is reproduced here; precision/path is the
+> **leading** explanation for the value and for *which* front cell wins the global max — not a
+> cleanly isolated single cause, since solver build and limiter also vary (danu-off vs
+> pub80-cpu agree in bulk but diverge at fronts, RMSE 0.39 m — DG2 front behaviour is itself
+> build-sensitive).
 >
 > ### 3. danu's build is validated against the published reference
 > **danu-fv1 ≡ pub80-fv1-cpu**: over 90,647 mutually-wet cells, mean diff **+0.0003 m**, RMSE
@@ -59,16 +67,22 @@
 > the cell settles. danu's own 300 s-save series shows r1101 c277 sitting at ~5.5 m in every
 > snapshot while its `.max` is 7.255 — i.e. the spike is a sub-save-interval transient. It is a
 > real second-order surge the first-order FV1 smears out, concentrated in one cell, off-gauge.
-> **Which** cell spikes highest, and to what value, is precision/rounding-path dependent — that
-> is the entire 7.67 (cpu) vs 7.28 (gpu) vs 6.97 (danu-off) spread.
+> **Which** cell spikes highest, and to what value, is precision/rounding-path dependent; this
+> is the **leading** explanation for the 7.67 (cpu) / 7.28 (gpu) / 6.97 (danu-off) spread
+> (which also spans different solver builds and different winning cells, so precision is not
+> fully isolated from those).
 >
 > **Confirmed against pub80's own fine saves** (`ea5-first-hour.zip`, 60 s cadence): at the
 > 7.667 m cell r1083 c305, pub80-dg2-cpu's *snapshots* peak at just **5.12 m** and recede —
 > essentially identical to danu's **5.13 m** there. So pub80 and danu agree on the sustained
-> depth; the 7.667 m lives only in the running-`.max` as a single-timestep transient between
-> 60 s snapshots. The surge reaches this wall at t≈240–360 s and has receded by t≈780 s — well
-> inside danu's 2.5 h window, so danu's non-spike at r1083 c305 is build-specific, **not** a
-> run-length artifact.
+> depth; the 7.667 m appears only in the running-`.max`, i.e. as a transient **between** 60 s
+> snapshots — its exact onset and duration are below the save cadence, so "single-timestep" is
+> an inference, not measured. What the 60 s saves *do* establish is that the physical surge at
+> this cell is a **first-hour event**: it reaches the wall at t≈240–360 s and the sustained
+> ridge has receded by t≈780 s, well inside danu's 2.5 h window. So danu's non-spike at
+> r1083 c305 is build-specific, **not** a run-length artifact — the surge is covered by danu's
+> window; a later or longer-run peak at this cell is not supported by the first-hour saves and
+> would be a separate claim.
 >
 > ### 5. Published context (confirmed from the literature)
 > No paper reports a *domain-max depth number* for Test 5 at all — Ayog et al. 2021 (J. Hydrol.),
