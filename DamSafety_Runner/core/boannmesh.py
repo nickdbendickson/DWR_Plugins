@@ -585,8 +585,14 @@ def _generate(args):
     if not areas:
         print("boannmesh: no 2D area with computation points in {}".format(g01))
         return 2
+    kept_bak = False
     if not args.no_backup:
-        shutil.copyfile(g01, g01 + ".bak")
+        # keep the FIRST backup: a second `generate` would otherwise overwrite the original .g01
+        # with an already-rewritten one and the hand-made points could not be restored
+        if os.path.exists(g01 + ".bak"):
+            kept_bak = True
+        else:
+            shutil.copyfile(g01, g01 + ".bak")
     lines = [b["line"] for b in bls]
     for a in areas:
         per = np.asarray(a["perimeter"], float)
@@ -612,8 +618,13 @@ def _generate(args):
                   c["breakline_junctions"]))
         for w in g["risk"]:
             print("  RISK: {} - fix: remove the corner".format(w))
-    print("points rewritten in {} (.g01.bak written)".format(g01) if not args.no_backup
-          else "points rewritten in {}".format(g01))
+    if args.no_backup:
+        print("points rewritten in {}".format(g01))
+    elif kept_bak:
+        print("points rewritten in {} (the existing .g01.bak, the earlier original, was kept)"
+              .format(g01))
+    else:
+        print("points rewritten in {} (.g01.bak written)".format(g01))
     return 0
 
 

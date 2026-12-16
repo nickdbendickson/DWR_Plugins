@@ -4934,7 +4934,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
                                  "lowers ground)."))
                 log(notes[-1])
 
-    # --- 3.174.0: chamfer over-sharp perimeter corners (core/hecras_perim) ------------
+    # --- 3.176.0: chamfer over-sharp perimeter corners (core/hecras_perim) ------------
     # HEC-RAS builds the 2D boundary faces from the perimeter polygon alone; a corner sharper
     # than ~40 deg at a ~100 ft cell slivers a boundary face ("face errors detected on the
     # perimeter of the mesh", exit 6). despike_ring drops corners sharper than 20 deg; the
@@ -5090,7 +5090,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
 
     # v3.10.22: gmsh point layout instead of the grid (optional; HEC-RAS still makes the cells)
     seeds_info = {"asked": seeds_mode, "used": "grid", "grid_points": int(len(pts))}
-    # 3.173.0: opt-in CVT point layout (NDBREACH_HECRAS_MESH=cvt; core/boannmesh_cvt). Default
+    # 3.175.0: opt-in CVT point layout (NDBREACH_HECRAS_MESH=cvt; core/boannmesh_cvt). Default
     # (unset / 'hec') never enters this branch, so the export stays byte-identical. The CVT points
     # replace the grid here, before the breakline enforcement, barrel anchoring, culvert notches
     # and the boannmesh gate below, so those all still run on the CVT points.

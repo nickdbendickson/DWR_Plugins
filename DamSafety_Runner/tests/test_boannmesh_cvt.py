@@ -1,4 +1,4 @@
-"""Unit tests for core/boannmesh_cvt (the CVT computation-point layout, Runner 3.173.0).
+"""Unit tests for core/boannmesh_cvt (the CVT computation-point layout, Runner 3.175.0).
 
 These run without HEC-RAS and without the terrain / flow rasters: they drive the size field with
 plain constants and zones (README section 3e). The geometry tests that build the Voronoi cells

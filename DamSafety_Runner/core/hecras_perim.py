@@ -1,4 +1,4 @@
-"""3.174.0: chamfer (blunt) over-sharp 2D-area perimeter corners during the HEC-RAS export.
+"""3.176.0: chamfer (blunt) over-sharp 2D-area perimeter corners during the HEC-RAS export.
 
 HEC-RAS builds a 2D area's boundary faces from the perimeter polygon (the Storage Area Surface
 Line) alone, independent of the interior computation points. A perimeter corner whose interior
