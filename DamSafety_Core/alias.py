@@ -100,7 +100,7 @@ def install(alias_name, core_name=None):
 
 
 def register(alias_name, core_name):
-    """Like install(), but lazy (Core 1.26.0): nothing is imported now; the first import of
+    """Like install(), but lazy (Core 1.27.0): nothing is imported now; the first import of
     `alias_name` (or of a submodule) returns `core_name`'s module objects. For a name that a
     module imports only when it needs it, e.g. damsuite-core's screening runner importing its
     sibling `metalflood` (Boann) in run_gpu. Idempotent."""

@@ -16,7 +16,7 @@ two below (the transform guard, and the lazy damsuite_core alias, which imports 
 
 
 def _register_damsuite_core():
-    """Core 1.26.0: damsuite-core's own modules import each other as `damsuite_core.x`, so that
+    """Core 1.27.0: damsuite-core's own modules import each other as `damsuite_core.x`, so that
     top-level name has to be the vendored copy. Lazy: nothing is imported until something imports
     damsuite_core or DamSafety_Core.damsuite_core.<sub> (DamSafety_Core/alias.py register())."""
     try:

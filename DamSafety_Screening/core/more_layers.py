@@ -1,6 +1,6 @@
 """Individual GeoPackage paths passed to a processing tool as one string.
 
-Screening 0.80.0 / DamSafety Core 1.26.0: uris, pick and layer_name are damsuite-core's
+Screening 0.80.0 / DamSafety Core 1.27.0: uris, pick and layer_name are damsuite-core's
 screening/more_layers.py (vendored in DamSafety_Core/damsuite_core). open_uris here opens each URI
 as a QGIS vector layer, as before; the QGIS-free copy opens it with OGR unless it is handed a
 reader, so this passes QgsVectorLayer as that reader.

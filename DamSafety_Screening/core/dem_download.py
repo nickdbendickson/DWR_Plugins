@@ -1,6 +1,6 @@
 """Download DEM (tool 2b) helpers: damsuite-core's screening/dem_download.py.
 
-Screening 0.80.0 / DamSafety Core 1.26.0: the code lives once, in the damsuite-core copy that
+Screening 0.80.0 / DamSafety Core 1.27.0: the code lives once, in the damsuite-core copy that
 DamSafety Core vendors (DamSafety_Core/damsuite_core, see DamSafety_Core/README.md). This file
 makes core.dem_download that very module (sys.modules, like the three-line shims beside it) and
 gives it what the QGIS-free copy leaves to its caller, so the tool behaves as before:

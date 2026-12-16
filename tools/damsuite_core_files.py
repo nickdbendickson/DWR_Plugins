@@ -10,7 +10,7 @@ re-vendor records where the files came from.
     python3 tools/damsuite_core_files.py --check   # exit 1 when FILES.json is stale (ci_checks)
 
 damsuite-core (github.com/nickdbendickson/damsuite-core) is the QGIS-free Python core of the
-suite. DamSafety Core 1.26.0 carries one copy of its package, here; the Screening's core/ files that
+suite. DamSafety Core 1.27.0 carries one copy of its package, here; the Screening's core/ files that
 damsuite-core pins byte for byte are the three-line shim onto
 DamSafety_Core.damsuite_core.screening.science.<name> (tools/ci_checks.py checks both). Do not edit
 the copy: change damsuite-core, then re-vendor. Besides the hashes, --check compares the few Core

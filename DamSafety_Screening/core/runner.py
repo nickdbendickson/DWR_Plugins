@@ -1,6 +1,6 @@
 """Per-dam simulation driver and parallel batch runner: damsuite-core's screening/runner.py.
 
-Screening 0.80.0 / DamSafety Core 1.26.0: the code lives once, in the damsuite-core copy that
+Screening 0.80.0 / DamSafety Core 1.27.0: the code lives once, in the damsuite-core copy that
 DamSafety Core vendors (DamSafety_Core/damsuite_core, see DamSafety_Core/README.md). This file
 makes core.runner that very module (sys.modules, like the three-line shims beside it) and plugs
 in the three things the QGIS-free copy leaves to its caller, so the tools behave as before:

@@ -48,26 +48,28 @@ baseline is not recorded yet, and raises a warning. A run that did not finish fa
 
 ## Results (11 December 2026)
 
-Boann 14.7.0 (DWR_Plugins main ca200b1c), the cascade with the sunny-day Edenville breach started
-at normal pool, Sanford failing when the wave overtops it, Manning's n 0.06, on a 4-core cloud
-VM, CPU build with OpenMP, 2 threads a run. The VM was shared with other jobs, so the wall times
-are long.
+Re-recorded 2026-12-15 after Runner 3.169.0's proportional edge growth (#750) moved Midland
+(Actions run 49471010619). Same cascade: sunny-day Edenville breach at normal pool, Sanford
+failing when the wave overtops it, Manning's n 0.06, CPU build with OpenMP, 2 threads a run on
+ubuntu-latest (parallel). Growth is left on; edges can run past the 7 km-buffer DEM into closed
+NoData walls.
 
 | Quantity | FV1, 90 m, 24 h | DG2, 90 m, 24 h | Reference |
 |---|---|---|---|
 | Edenville breach peak | 221,122 cfs | 221,122 cfs | Bista et al. 2026: 152,665 cfs |
 | Wave reaching Sanford | 46,406 cfs | 47,262 cfs | Bista et al. 2026: ~99,232 cfs |
 | Sanford | fails (overtops at 9.02 h) | fails (overtops at 8.92 h) | failed |
-| Peak stage at Midland | 611.92 ft (−2.69) | 611.35 ft (−3.26) | 614.61 ft NAVD88 |
-| Peak flow at Midland | 10,517 cfs | 11,363 cfs | 51,800 cfs (rating) |
-| Wall time on this VM | 100 min | 222 min | |
+| Peak stage at Midland | 610.85 ft (−3.76) | 610.50 ft (−4.11) | 614.61 ft NAVD88 |
+| Peak flow at Midland | 9,314 cfs | 9,775 cfs | 51,800 cfs (rating) |
+| Wall time on this VM | 12 min | 41 min | |
 
 What it says:
 
-- **Both engines overtop and breach Sanford**, and the Midland stage is 2.7 to 3.3 ft below the
+- **Both engines overtop and breach Sanford**, and the Midland stage is 3.8 to 4.1 ft below the
   gauge: the right side of a lower-bound case (no storm runoff, a 24 h clock shorter than
-  Sanford's 186 h breach hydrograph, and flood leaving through the east edge).
-- **DG2 is 0.57 ft lower than FV1 at Midland** and about 8 percent higher in peak flow there. The
+  Sanford's 186 h breach hydrograph, and flood leaving through closed NoData edges after
+  proportional growth).
+- **DG2 is 0.35 ft lower than FV1 at Midland** and about 5 percent higher in peak flow there. The
   Edenville breach is the same (level-pool routing, not the flood engine); the wave at Sanford and
   the Midland stage are the flood engine.
 - **The 90 m cell and the 24 h clock are the gate, not a reconstruction.** They keep the

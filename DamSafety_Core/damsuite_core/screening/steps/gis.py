@@ -232,7 +232,7 @@ def polys_near(layer, xy, radius):
 # ------------------------------------------------------------------ terrain for any extent
 def mosaic_key(tiles):
     import hashlib
-    h = hashlib.sha1()  # cache key of tile paths, not a security hash
+    h = hashlib.sha1(usedforsecurity=False)  # cache key of tile paths, not a security hash
     for t in sorted(tiles):
         try:
             st = os.stat(t)

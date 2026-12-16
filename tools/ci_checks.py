@@ -14,7 +14,7 @@ deterministic, so they can gate every PR cheaply:
                         hash manifest DamSafety_Core/boann/FILES.json (every .py, .metal, .cpp,
                         .h) is current (tools/boann_files.py); against the base branch, a change
                         to any Boann file needs a BOANN_VERSION change too
-     one damsuite_core — DamSafety Core 1.26.0: damsuite-core (the QGIS-free core) is vendored once,
+     one damsuite_core — DamSafety Core 1.27.0: damsuite-core (the QGIS-free core) is vendored once,
                         in DamSafety_Core/damsuite_core/, unedited: its FILES.json (repo, commit,
                         version, sha256 of every file) is current and its byte copies of Core
                         damsuite files still equal them (tools/damsuite_core_files.py); the
@@ -99,7 +99,7 @@ BOANN_SHIMS = {"DamSafety_Runner/core/metalflood": "DamSafety_Core.boann.hydro",
                "DamSafety_Screening/core/metalflood": "DamSafety_Core.boann.hydro"}
 BOANN_PACKAGE = CORE + "/boann"
 
-# Core 1.26.0 / Screening 0.80.0: damsuite-core vendored once; the Screening's core/ files it pins
+# Core 1.27.0 / Screening 0.80.0: damsuite-core vendored once; the Screening's core/ files it pins
 # byte for byte (damsuite_core/screening/science/SOURCE.json, the DamSafety_Screening/core ones) are
 # this shim. Kept as files: hazard.py / nd_hazard.py / acer_tm11_charts.json (DamSafety Hazard's
 # chart sign-off installs the signed chart file beside the Screening's nd_hazard.py), inventory.py
@@ -154,7 +154,7 @@ def _fail(problems, msg):
 
 def _identical_source(root, plugin, name):
     """The file whose bytes stand for <plugin>/<name>: the vendored damsuite-core module when the
-    plugin's file is the damsuite_core shim (Core 1.26.0), else the file itself."""
+    plugin's file is the damsuite_core shim (Core 1.27.0), else the file itself."""
     path = os.path.join(root, plugin, name)
     folder, base = os.path.split(name)
     if base in DSC_SHIMS.get("/".join(x for x in (plugin, folder) if x), ()):
@@ -363,7 +363,7 @@ def check_one_boann(problems, root=None, ref=None):
 
 
 def damsuite_core_shim_problems(root=None):
-    """Core 1.26.0: each DSC_SHIMS file is exactly the three-line shim, its target exists in the
+    """Core 1.27.0: each DSC_SHIMS file is exactly the three-line shim, its target exists in the
     vendored copy, and no DSC_NOT_DUPLICATED data file is back in the plugin."""
     root = root or ROOT
     out = []
@@ -391,7 +391,7 @@ def damsuite_core_shim_problems(root=None):
 
 
 def check_one_damsuite_core(problems, root=None):
-    """Core 1.26.0: damsuite-core vendored once and unedited; the Screening's pinned copies are
+    """Core 1.27.0: damsuite-core vendored once and unedited; the Screening's pinned copies are
     shims onto it."""
     root = root or ROOT
     pkg = os.path.join(root, *DAMSUITE_CORE_PACKAGE.split("/"))

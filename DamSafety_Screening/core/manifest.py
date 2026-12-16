@@ -47,7 +47,7 @@ def core_version():
     try:
         from DamSafety_Core.damsuite_core import __version__
         return __version__
-    except Exception:                                            # noqa - Core older than 1.26.0
+    except Exception:                                            # noqa - Core older than 1.27.0
         return None
 
 
