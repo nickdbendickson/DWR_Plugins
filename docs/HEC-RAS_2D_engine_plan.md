@@ -1,6 +1,8 @@
 # HEC-RAS 2D as a third Runner engine: design and plan
 
-Status: DRAFT design, no code. Applies to DamSafety Runner (`ndbreach`, `TIER`) and Screening tool 7b (`ENGINE`, `core/handoff.py`).
+Status (re-checked 2026-12-15): implemented on Linux; the rest of this document is the October design, kept as written. The Runner's third tier, *LISFLOOD-FP then HEC-RAS 2D* (`workflow.TIER_HECRAS`), runs the whole chain in `core/hecras_engine.py`: `hecras_model.build_model` writes the project, preprocessing runs under Wine (terrain, property tables and both `Ras.exe -c` passes, so the `.b##` / `.x##` / `.p##.tmp.hdf` compile in §1 and B2 is done), the official Linux `RasUnsteady` computes, and the maxima are written on the Runner grid. The batch and the CLI run it since Runner 3.10.66; `tools/hecras_wine/muncie_check.py` is the qualification run. Still open: native Windows runs (`hecras_engine.detect()` refuses them; the batch chain's `core/hecras_windows.py`, 3.10.68, is tested with mocks only), macOS (export only), and the "preliminary engine" label on every tier run, which stays until the run-quality checks and a regression against a real HEC-RAS HDF are in (`docs/Fix_campaign_report.md` §14).
+
+Original status: DRAFT design, no code. Applies to DamSafety Runner (`ndbreach`, `TIER`) and Screening tool 7b (`ENGINE`, `core/handoff.py`).
 Hard rule: the existing choices (`LISFLOOD-FP only` = `TIER_LISFLOOD`, `LISFLOOD-FP then ANUGA` = `TIER_BOTH`) keep their defaults, code paths and byte-identical results. HEC-RAS is opt-in only.
 
 ## 1. Summary
