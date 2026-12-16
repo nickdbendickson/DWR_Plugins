@@ -1,0 +1,57 @@
+=== domain-max of each grid ===
+  pub_dg2cpu     max= 7.6670 m  at r1083 c305   x=234390.0 y=831290.0
+  pub_dg2gpu     max= 7.2750 m  at r1101 c277   x=234110.0 y=831110.0
+  pub_fv1cpu     max= 6.1240 m  at r699  c652   x=237860.0 y=835130.0
+  pub_acccpu     max= 6.0750 m  at r1101 c264   x=233980.0 y=831110.0
+  danu_dg2off    max= 6.9710 m  at r1101 c277   x=234110.0 y=831110.0
+  danu_dg2on     max= 7.2550 m  at r1101 c277   x=234110.0 y=831110.0
+  danu_fv1       max= 6.1240 m  at r699  c652   x=237860.0 y=835130.0
+
+=== all grids at pub80-dg2-cpu PEAK (r1083 c305  x=234390.0 y=831290.0) ===
+  pub_dg2cpu      7.6670 m
+  pub_dg2gpu      5.1820 m
+  pub_fv1cpu      5.1640 m
+  pub_acccpu      4.6410 m
+  danu_dg2off     5.1340 m
+  danu_dg2on      5.2280 m
+  danu_fv1        5.1640 m
+
+=== all grids at danu-dg2-off PEAK (r1101 c277  x=234110.0 y=831110.0) ===
+  pub_dg2cpu      6.9560 m
+  pub_dg2gpu      7.2750 m
+  pub_fv1cpu      5.5940 m
+  pub_acccpu      5.1030 m
+  danu_dg2off     6.9710 m
+  danu_dg2on      7.2550 m
+  danu_fv1        5.5940 m
+
+=== field stats over mutually-wet cells (>0.1 m) ===
+  pub_fv1cpu    vs pub_dg2cpu     n=89750  mean(B-A)=+0.0054  RMSE=0.0480  maxabs=2.503
+  danu_dg2off   vs pub_dg2cpu     n=69503  mean(B-A)=+0.1140  RMSE=0.3871  maxabs=2.769
+  danu_dg2off   vs danu_fv1       n=69461  mean(B-A)=+0.1159  RMSE=0.3808  maxabs=2.738
+  danu_fv1      vs pub_fv1cpu     n=90647  mean(B-A)=+0.0003  RMSE=0.0006  maxabs=0.003
+  pub_dg2gpu    vs pub_dg2cpu     n=89841  mean(B-A)=+0.0010  RMSE=0.0258  maxabs=2.485
+  danu_dg2on    vs pub_dg2cpu     n=28722  mean(B-A)=+0.1583  RMSE=0.3838  maxabs=2.991
+
+=== pub80-dg2-cpu MINUS pub80-fv1-cpu : top 20 overshoot cells ===
+  r1083 c305  x=234390.0 y=831290.0  dg2= 7.667 fv1= 5.164  diff=+2.503
+  r1082 c305  x=234390.0 y=831300.0  dg2= 7.065 fv1= 5.366  diff=+1.699
+  r1084 c305  x=234390.0 y=831280.0  dg2= 5.677 fv1= 4.140  diff=+1.537
+  r1102 c277  x=234110.0 y=831100.0  dg2= 5.991 fv1= 4.560  diff=+1.431
+  r1082 c306  x=234400.0 y=831300.0  dg2= 6.615 fv1= 5.221  diff=+1.394
+  r1083 c306  x=234400.0 y=831290.0  dg2= 5.888 fv1= 4.499  diff=+1.389
+  r1117 c256  x=233900.0 y=830950.0  dg2= 5.312 fv1= 3.927  diff=+1.385
+  r1101 c277  x=234110.0 y=831110.0  dg2= 6.956 fv1= 5.594  diff=+1.362
+  r1105 c271  x=234050.0 y=831070.0  dg2= 6.708 fv1= 5.359  diff=+1.349
+  r1116 c256  x=233900.0 y=830960.0  dg2= 5.542 fv1= 4.224  diff=+1.318
+  r1106 c271  x=234050.0 y=831060.0  dg2= 5.912 fv1= 4.600  diff=+1.312
+  r1085 c300  x=234340.0 y=831270.0  dg2= 6.943 fv1= 5.640  diff=+1.303
+  r1088 c299  x=234330.0 y=831240.0  dg2= 5.525 fv1= 4.279  diff=+1.246
+  r1086 c300  x=234340.0 y=831260.0  dg2= 6.729 fv1= 5.510  diff=+1.219
+  r1081 c306  x=234400.0 y=831310.0  dg2= 6.392 fv1= 5.253  diff=+1.139
+  r1081 c305  x=234390.0 y=831310.0  dg2= 6.351 fv1= 5.240  diff=+1.111
+  r1105 c272  x=234060.0 y=831070.0  dg2= 5.914 fv1= 4.835  diff=+1.079
+  r1117 c254  x=233880.0 y=830950.0  dg2= 4.410 fv1= 3.486  diff=+0.924
+  r1101 c278  x=234120.0 y=831110.0  dg2= 5.898 fv1= 4.982  diff=+0.916
+  r1085 c301  x=234350.0 y=831270.0  dg2= 6.451 fv1= 5.535  diff=+0.916
+  cells with dg2-fv1 > 0.8 m: 24 ; > 0.5 m: 55 ; > 0.3 m: 152
