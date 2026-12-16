@@ -142,7 +142,7 @@ struct Params {
     uint loss;            // 1: rainfall losses (losses.py): nm[nx*ny + C] is cell C's share of the
                           // rain that reaches the grid (0..1); 0: every cell gets all of it
     uint ndep;            // Boann 14.6.0: where the depth-varying n grids start in nm (0 = off; k_ndep)
-    uint chan;            // Boann 14.12.0: where the channel grids start in nm (0 = off; channel.py)
+    uint chan;            // Boann 14.14.0: where the channel grids start in nm (0 = off; channel.py)
     real dx;
     real dt_max;          // initial_tstep
     real alpha;           // min(cfl, CFL_MAX)
@@ -261,7 +261,7 @@ inline real a9_face(real etaL, real etaR, real zf, real q, real qa, real qb, rea
     return qn;
 }
 
-// -- width-aware channels (Boann 14.12.0; channel.py; Params.chan > 0) ---------------------------
+// -- width-aware channels (Boann 14.14.0; channel.py; Params.chan > 0) ---------------------------
 //
 // Four grids follow in nm from nm[chan]: each cell's channel plan share w (0: no channel) and bank
 // depth d above its bed (the channel invert), then each x face's and each y face's channel width
@@ -1094,7 +1094,7 @@ kernel void k_faces(A9_ARGS) {
                 real eL = z[L] + h[L], eR = z[R] + h[R];
                 real cw = RL(0.0);
                 if (p.chan != 0u) {
-                    // channels (Boann 14.12.0): levels from the stage; a crest, bridge or
+                    // channels (Boann 14.14.0): levels from the stage; a crest, bridge or
                     // structure face keeps its own rule (the host leaves those plain)
                     eL = z[L] + a9_cstage(h, nm, L, p);
                     eR = z[R] + a9_cstage(h, nm, R, p);
@@ -1171,7 +1171,7 @@ kernel void k_faces(A9_ARGS) {
                 real eL = z[L] + h[L], eR = z[R] + h[R];
                 real cw = RL(0.0);
                 if (p.chan != 0u) {
-                    // channels (Boann 14.12.0): levels from the stage; a crest, bridge or
+                    // channels (Boann 14.14.0): levels from the stage; a crest, bridge or
                     // structure face keeps its own rule (the host leaves those plain)
                     eL = z[L] + a9_cstage(h, nm, L, p);
                     eR = z[R] + a9_cstage(h, nm, R, p);
@@ -1391,7 +1391,7 @@ kernel void k_update(A9_ARGS) {
                 }
                 real hn = a9_max(a9_series(ser_ab, s_ser[s], tm) - z[C], RL(0.0));
                 if (p.chan != 0u) {
-                    // a level is a stage on a channel cell (Boann 14.12.0)
+                    // a level is a stage on a channel cell (Boann 14.14.0)
                     hn = a9_mdepth(hn, nm[p.chan + C], nm[p.chan + nx * ny + C]);
                 }
                 sdh[s] = (hn - hc) * a;
@@ -1450,7 +1450,7 @@ inline real a9_speed(real q, real hf, constant Params& p) {
     return hf > p.h_vel ? fabs(q) / hf : RL(0.0);
 }
 
-// the depth a face's speed is taken over (Boann 14.12.0): the effective depth of a channel face
+// the depth a face's speed is taken over (Boann 14.14.0): the effective depth of a channel face
 // (wf > 0), else the flow depth hf
 inline real a9_hsp(real hf, real wf, real df) {
     return wf > RL(0.0) ? a9_heff(hf, wf, df) : hf;
@@ -1488,7 +1488,7 @@ kernel void k_obs(A9_ARGS) {
                 hs = a9_max(z[S] + h[S], etac) - a9_max(z[S], zc);
             }
             if (p.chan != 0u) {
-                // channels (Boann 14.12.0): the cell's depth is its stage; a channel face's
+                // channels (Boann 14.14.0): the cell's depth is its stage; a channel face's
                 // speed is q over its effective depth
                 const uint cells = nx * ny;
                 const real wc = nm[p.chan + C], dc = nm[p.chan + cells + C];

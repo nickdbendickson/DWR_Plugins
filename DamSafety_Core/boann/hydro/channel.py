@@ -1,4 +1,4 @@
-"""Width-aware channels for Boann ACC: a ditch or channel narrower than a cell (Boann 14.12.0).
+"""Width-aware channels for Boann ACC: a ditch or channel narrower than a cell (Boann 14.14.0).
 
 A coarse cell holds one bed. A 4 m ditch in a 10 m cell is either averaged away (the cell's mean
 ground is 0.4 of the ditch depth lower: storage is right, conveyance is lost, the flood runs late

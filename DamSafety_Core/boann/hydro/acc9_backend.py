@@ -63,7 +63,7 @@ def layout(ny, nx, n_src, n_series, real, n_cblock=0, loss=False, ndep=False, ch
     n_cblock: reals of the culvert block that follows the series in ser_ab. loss: nm carries a
     second grid, each cell's rainfall factor (losses.py; Params.loss). ndep (Boann 14.6.0): five
     more grids after those, the depth-varying n curves (roughness.kernel_grids; Params.ndep).
-    chan (Boann 14.12.0): then the channel grids, w and d per cell and the x and y faces' width
+    chan (Boann 14.14.0): then the channel grids, w and d per cell and the x and y faces' width
     shares (channel.Channels.kernel_grids; Params.chan)."""
     cells = ny * nx
     xf, yf = ny * (nx + 1), (ny + 1) * nx

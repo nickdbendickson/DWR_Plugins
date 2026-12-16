@@ -248,7 +248,7 @@ class Deck:
             except stc.StructureError as e:
                 raise EngineError(str(e))
 
-        # width-aware channels (channel.py, Boann 14.12.0): None unless the deck names a file
+        # width-aware channels (channel.py, Boann 14.14.0): None unless the deck names a file
         self.channels = None
         if path("channelfile"):
             if self.culverts or self.bridges or self.structures is not None:
@@ -390,7 +390,7 @@ class Engine:
             self.ndep = cells * (2 if self.loss else 1)
             a["nm"][self.ndep:self.ndep + 5 * cells] = roughness.kernel_grids(d.depth_n, cells)
         self.chan = 0
-        if d.channels is not None:                 # Boann 14.12.0: the channel grids last
+        if d.channels is not None:                 # Boann 14.14.0: the channel grids last
             self.chan = cells * (2 if self.loss else 1) + (5 * cells if d.depth_n is not None
                                                            else 0)
             g = d.channels.kernel_grids()

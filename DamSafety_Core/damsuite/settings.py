@@ -536,7 +536,12 @@ def _same_path(a, b):
 
 class _FileLock(object):
     """<file>.lock made with O_EXCL: one writer at a time. A lock older than STALE seconds (a
-    crashed QGIS) is taken over; after TIMEOUT seconds the save fails with SettingsError."""
+    crashed QGIS) is taken over; after TIMEOUT seconds the save fails with SettingsError.
+
+    On Windows, os.open(O_CREAT|O_EXCL) can raise PermissionError (errno 13) while another
+    process still has the lock open or has just deleted it (the path stays busy for a moment).
+    That is contended locking, not a permanent denial: retry within TIMEOUT like FileExistsError.
+    POSIX raises FileExistsError for a live lock and never hits this path in practice."""
     STALE, TIMEOUT = 30.0, 10.0
 
     def __init__(self, path):
@@ -557,6 +562,20 @@ class _FileLock(object):
                         continue
                 except OSError:
                     continue
+                if time.time() - t0 > self.TIMEOUT:
+                    raise SettingsError("the settings file is being saved by another program "
+                                        "(lock {}); try again".format(self.lock))
+                time.sleep(0.02)
+            except PermissionError:
+                # Windows race: lock held or just deleted. Wait like FileExistsError; a stale
+                # lock that can be removed is cleared the same way when getmtime succeeds.
+                try:
+                    if (os.path.exists(self.lock)
+                            and time.time() - os.path.getmtime(self.lock) > self.STALE):
+                        os.remove(self.lock)
+                        continue
+                except OSError:
+                    pass
                 if time.time() - t0 > self.TIMEOUT:
                     raise SettingsError("the settings file is being saved by another program "
                                         "(lock {}); try again".format(self.lock))

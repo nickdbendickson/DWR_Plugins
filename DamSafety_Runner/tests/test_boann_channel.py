@@ -1,5 +1,5 @@
 """Boann width-aware channels (DamSafety_Core/boann/hydro/channel.py + the channel faces in
-kernels_acc9.metal; Boann 14.12.0):
+kernels_acc9.metal; Boann 14.14.0):
 
 the stage curve and its inverse; a line placed on the grid gives the channel cells' plan share,
 the faces it runs through (and the edge face it leaves by) and nothing across it; a channel as

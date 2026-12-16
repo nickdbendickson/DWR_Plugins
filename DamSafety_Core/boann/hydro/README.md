@@ -1084,7 +1084,7 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   half a metre too low.
 - TOML: `[sources] breaklines` and `breakline_dem`; `breakline_width` goes in `[solver]`.
 
-## Width-aware channels (`channelfile`; ACC, Boann 14.12.0)
+## Width-aware channels (`channelfile`; ACC, Boann 14.14.0)
 
 A cell holds one bed, so a ditch narrower than the cell is either averaged away (the cell's mean
 ground is only w D lower, w = W / dx: storage is right but the ditch's conveyance is lost and the
@@ -1128,7 +1128,7 @@ channel_dem mean              # mean (default): the DEM is the cell's mean groun
 
 Synthetic check (6 km x 400 m plane, slope 0.0002, n 0.05, 4 m x 0.6 m ditch, 20 m3/s for 6 h;
 the 1 m grid the reference): see `DamSafety_Runner/tests/test_boann_channel.py` and the numbers
-in the 14.12.0 entry of version.py.
+in the 14.14.0 entry of version.py.
 
 ## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 14.3.0; DG2, Boann 14.9.0; FV2, Boann 14.10.0)
 
