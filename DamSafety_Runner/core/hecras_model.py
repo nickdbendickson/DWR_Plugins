@@ -4934,6 +4934,30 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
                                  "lowers ground)."))
                 log(notes[-1])
 
+    # --- 3.174.0: chamfer over-sharp perimeter corners (core/hecras_perim) ------------
+    # HEC-RAS builds the 2D boundary faces from the perimeter polygon alone; a corner sharper
+    # than ~40 deg at a ~100 ft cell slivers a boundary face ("face errors detected on the
+    # perimeter of the mesh", exit 6). despike_ring drops corners sharper than 20 deg; the
+    # 20-40 deg band is blunted here instead (set back along each edge), keeping the flooded
+    # footprint, and before the boundary lines, the computation points, the CVT / gmsh layout
+    # and the perimeter pre-check all read `perim`. Corners near the dam connection or the
+    # breach are left (their vertices are snapped to by the crest / breach / structure steps).
+    # On by default only with the CVT layout (so a CVT package needs no hand edit of the .g01);
+    # the grid / gmsh default leaves it off and stays byte-identical.
+    from . import hecras_perim as hperim
+    from . import boannmesh_cvt as cvt
+    _pc = hperim.settings(o)
+    _pc_on = _pc["mode"] if _pc["mode"] is not None else cvt.enabled()
+    if _pc_on and len(perim) >= 3:
+        perim, _pc_info = hperim.chamfer_ring(
+            perim, min_deg=_pc["deg"], setback=float(units.from_ft(_pc["setback_ft"])),
+            protect_lines=[np.asarray(dam_poly, float)],
+            protect_pts=[np.asarray(Ob + abb * sc, float)], protect_tol=2.0 * cell)
+        _pc_note = hperim.note(_pc_info, units.len_name)
+        if _pc_note:
+            notes.append(_pc_note)
+            log(_pc_note)
+
     # --- boundary: normal depth where the valley leaves the 2D area ---------------
     progress(70, "downstream boundary")
     dens = np.asarray(densify(perim, cell / 2.0, closed=True))
