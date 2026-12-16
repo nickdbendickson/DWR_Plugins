@@ -445,3 +445,48 @@ where the `heim_real` suite can confirm before/after parity.
 Rec 4 (leave damsuite vendoring alone): honored — the pin slice is identical-copy-plus-assertion
 with no build step, and neither the dead-code nor de-dup work touched a vendored `damsuite/` file.
 Rec 5 (no minification): not done, by design.
+
+## 14. Roadmap status, re-checked 2026-12-15
+
+The §10 roadmap was re-checked against `main` at Runner 3.170.0 / Core 1.24.0 (read from the code,
+not from this report). Done: in the code and doing what the item asks. Partly: some of it is in.
+Open: not started. The numbers in §10 are not changed; this table replaces them as the status.
+
+| Item (§10) | Status | Where it stands |
+|---|---|---|
+| Model-acceptance gate, signed Validation Record | Partly | `core/verification.py` writes a Verification Record and a Validation Record (Word, sign-off blocks blank); `benchmarks.yml` gates Boann against frozen references; `validation.yml` (Lake Delhi, Edenville) is a report, not a gate. No one job runs built-in or Boann against the patched LISFLOOD-FP with thresholds and writes a hash-bound record. |
+| Classification Record | Partly | `DamSafety_Core/damsuite/record.py` (`build_record`, `verify_record`, `write_record`) does what the item asks, but nothing outside the tests calls it: Hazard and the Runner's classify step write no `classification_record.json`. |
+| Screening-grade flag on the `Classification` | Open | `nd_hazard.Classification` has no engine grade, mass error or clip volume; the run health card and the manifest carry them, the classification does not. |
+| ACER TM-11 digitization | Open | `core/acer_tm11_charts.json`: `digitized_by` and `signed_off_by` are both "Dam safety engineer", `checked_by` is blank. No independent check, archived figures or digitization-sensitivity flag. |
+| HEC-RAS domain truncation (wall wetting) | Open | `hecras_model` records `perimeter_reached_frac` for placing the outflow lines; nothing measures water standing against a closed wall after the run. |
+| HEC-RAS run-log gating | Open | `hecras_engine._run_logged` accepts exit 0 + "Finished Unsteady Flow Simulation"; the volume accounting is not read and the run health card has no HEC-RAS mass-balance line. |
+| HEC-RAS golden test (Muncie) | Open | `tools/hecras_wine/muncie_check.py` is run by hand; the tests use synthetic HDFs. |
+| HEC-RAS normal-depth outflow | Partly | Several outflow lines, slope from the valley fall, clamped 1e-4 to 0.05, recorded in the build JSON (`outflow`); no check of placement or slope against the result. |
+| gmsh quality gate: area coverage | Open | `gmsh_mesher.finish` gates min angle and min area only. |
+| Reservoir carve: wall or lake clip required | Partly | The dam line is a wall when the run has it; without it the carve still runs and `red_flags()` only warns. The run health card has a reservoir-storage check (3.113.0). |
+| Converge the DWR and nd_ forks | Partly | Core 1.0.0 made `DamSafety_Core/damsuite/` the one copy here (the pin and sync tools are retired); `nd_breach_runner/` and `nd_dam_screening/` are test-import shims. `tools/check_fork_parity.py` still compares against nd_hazard when `ND_HAZARD_ROOT` is set. The end state (archive nd_ or extract a package) is undecided. |
+| `damsuite.selfcheck()` at start-up | Done | `log_selfcheck()` in every plugin's start-up; the Setup status dock shows it (Setup 1.3.0). |
+| Runner-owned handoff contract | Partly | `DamSafety_Screening/tests/test_handoff.py` checks the names and types against the Runner's tools on every PR; the key list still lives in Screening's `core/handoff.py`. |
+| CI as the merge gate on py3.12 | Done | `ci.yml` (Python 3.12): drift, versions, compile and golden in fast checks; the handoff test runs in the Screening suite. |
+| Second `damsuite` in Setup | Done | Setup's `damsuite/` is the Core alias; the version table is `DamSafety_Core/damsuite/versions.py` with `check_version_bookkeeping`. |
+| CI on every PR | Done | `ci.yml`, sharded (#745); Windows and macOS nightly and at release (`os-tests.yml`). |
+| Golden baseline for class and loss of life | Partly | The engine numbers are frozen (`test_golden_baseline.py`). `DamSafety_Hazard/tests/test_golden_dams.py` and `tools/freeze_golden_dam.py` exist, but no dam is frozen yet, so the test only prints a notice. |
+| Scheduled real-engine parity | Partly | `model-tests.yml` runs LISFLOOD-FP 8.3 and ANUGA nightly; no scheduled built-in or Boann against LISFLOOD-FP comparison. |
+| Pin numpy / scipy / QGIS / GDAL | Partly | A missing scipy now stops the Runner suite (`run_tests.py`); the CI environments are still unpinned (weekly cache). |
+| Package import name | Partly | `nd_breach_runner` is a test alias for `DamSafety_Runner`. The built-in numpy engine is an opt-in screening engine; Boann (in Core) is the default engine. |
+| Headless QGIS job | Partly | `plugin-suites-ltr` runs in `qgis/qgis:release-3_34` with real-Qt wizard and chain tests; the Processing self-test runs with fakes, not real GDAL. |
+| `CheckPanel` in Runner and Screening | Partly | Screening's window and the Runner's batch chain use it; the Runner's main window opens the run tool without one. |
+| Engine and units on the workspace | Done | Engine chooser and engine chip in the Runner and Screening windows; the suite unit setting (Setup 1.2.0, Core 1.1.0). |
+| One `ui_fit.py`, window state kept | Partly | One `DamSafety_Core/ui/ui_fit.py` with shims; only the Runner window saves its size. |
+| Setup reflects every engine | Partly | The dock shows LISFLOOD-FP and ANUGA; Boann needs no setup; HEC-RAS is not shown. |
+| Stage strip, error surfacing | Partly | Screening and the Runner have the `StageStrip`; `gui_lint` keeps message boxes out of run handlers; a few `QMessageBox.warning` calls remain in Screening. |
+| Observed-event calibration loop | Partly | Lake Delhi 2010 and Edenville 2020 run in `validation.yml`; benchmark, sensitivity and the Validation Record are separate tools, not one workflow. |
+| Crash-safe portfolio batch | Partly | `ndhazard:portfolio` gives the roll-up; the batch classify still writes its CSV after the whole pass and has no resumable queue. |
+| Input-data vintage on every output | Partly | `QA/Data_Vintage.csv` and the summary's DATA VINTAGE block; the EAP and the loss-of-life reports do not carry it. |
+| Uncertainty envelope | Partly | Runner 3.110.0 writes P10 / P50 / P90 rasters and `EAP_Uncertainty_Bands.csv`; Hazard's `sensitivity.py` gives a loss-of-life min / max, not bands. |
+| Finish HEC-RAS 2D to production | Partly | Linux tier, batch and CLI are in (`docs/HEC-RAS_2D_engine_plan.md`, status); still labelled preliminary, Windows engine not wired, no golden HDF test, the run-quality rows above open. |
+
+§13 follow-ups: the `OUT_*` structure-outcome tokens are still declared in `structures.py` and
+repeated in about ten Hazard modules (open). The `failed = True` in `core/cascade.py` is a dead
+local, not a lost status: each downstream dam's outcome is in `CascadeResult.decisions`
+(`"fails"`), so nothing is missing from the report.
