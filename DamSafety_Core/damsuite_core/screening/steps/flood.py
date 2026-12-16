@@ -20,9 +20,11 @@ Differences from the tool, on purpose:
   ``engine``. The tool's default is the GPU engine. LISFLOOD-FP needs
   ``exe``; the GPU engine needs the plugin's metalflood, which this package
   does not ship (runner.simulate then fails the dam and says so).
-* Terrain for larger clips: cached clips only, unless the dam dict gives
-  ``local_dem`` or sets ``larger_clips = "3dep"``. The tool's default is 3DEP
-  (H3); here nothing downloads unless asked. A flood that reaches the cached
+* Terrain for larger clips: USGS 3DEP by default (Nick, 2026-12-16), as the
+  tool's H3 default, requested at the run's terrain resolution (the tool-2
+  clip's cell) and averaged onto the model grid. ``larger_clips = "cache"``
+  keeps cached clips only (offline); if 3DEP does not answer, the cached clip
+  is used as far as it reaches. A flood that reaches the cached
   clip edge gets the tool's CLIP_EDGE_WARNING in sim_notes.
 * The largest clip half-width is the chain's ``reach`` (max extent, miles)
   unless the dam dict sets ``rmax_ft``. The chain passes the reach limit the
@@ -201,6 +203,10 @@ def _structures_gate(bld, cases, radius_m):
                         "the structure layer has no CRS, so its coordinates cannot be "
                         "compared with the study extent",
                         "Set the layer CRS. This is a missing CRS, not an extent mismatch.")
+    # Every dam skipped (all triage clears) or without a breach point: no dam is
+    # simulated, so there is no study extent to compare the structures with.
+    if not any(not rec.get("skip") and rec.get("breach_xy") for rec in cases):
+        return sg.check("ok", title, "no dam is simulated (every dam is skipped), so no study extent is checked")
     inside = False
     fa = gis.from_albers(bld)
     for rec in cases:
@@ -344,7 +350,9 @@ def run(dam, work, reach, fetch=None):
     bpts = io.read_layer(bpts_uri)
     demdir = dam.get("demdir") or io.output_path(work, "2", "OUT")
     local = dam.get("local_dem") or ""
-    tsrc = str(dam.get("larger_clips") or ("local" if local else "cache")).lower()
+    # Nick, 2026-12-16: larger clips download USGS 3DEP (as the plugin tool's H3 default does),
+    # at the run's terrain resolution. "cache" stays available as the offline choice.
+    tsrc = str(dam.get("larger_clips") or ("local" if local else "3dep")).lower()
     if tsrc not in TERRAIN_SOURCES:
         raise ChainError("larger_clips must be one of {}".format(", ".join(TERRAIN_SOURCES)))
     engine = str(_opt(dam, "engine", DEFAULTS["engine"]))
@@ -617,7 +625,15 @@ def run(dam, work, reach, fetch=None):
             log.pushInfo(m)
 
         def load_dem(center, half, c):
-            return loader.load(dam_id, center, half, c, rec["_streams"], rec["_protect"], rec["_roads"], log=note)
+            return loader.load(dam_id, center, half, c, rec["_streams"], rec["_protect"], rec["_roads"], log=note,
+                               source_cell=dem_cell)
+
+        def terrain_fetch(case, radius):
+            if tsrc == "cache":
+                raise RuntimeError("cached clips only; no 3DEP refill")
+            loader.load(case["dam_id"], case["breach_xy"], radius, cell,
+                        case.get("_streams") or (), case.get("_protect") or (),
+                        case.get("_roads"), log=note, source_cell=dem_cell)
 
         def load_man(gt, shape):
             if nlcd_src is None:
@@ -627,12 +643,6 @@ def run(dam, work, reach, fetch=None):
         if cached_half is None and r0 > 1500.0 + 1.0:
             note("{}: first clip {:.0f} m (no cached terrain; reservoir above 5,000 ac-ft)".format(dam_id, r0))
 
-        def terrain_fetch(case, radius):
-            if tsrc == "cache":
-                raise RuntimeError("cached clips only; no 3DEP refill")
-            loader.load(case["dam_id"], case["breach_xy"], radius, cell,
-                        case.get("_streams") or (), case.get("_protect") or (),
-                        case.get("_roads"), log=note)
         o = dict(opts, radius_m=r0, radius_max_m=rmax if tsrc != "cache" else r0, dem_cell=dem_cell,
                  bld_polys=rec.get("_bld"), terrain_fetch=terrain_fetch if tsrc != "cache" else None)
         r = rn.simulate(rec, load_dem, load_man, o, log=note)

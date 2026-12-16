@@ -279,7 +279,7 @@ class TerrainLoader(object):
         return x0 <= ext[0] + 1 and y0 <= ext[1] + 1 and x1 >= ext[2] - 1 and y1 >= ext[3] - 1
 
     def load(self, dam_id, center, half, cell, streams=(), protect_lines=(), roads=None,
-             condition=True, log=None, cancel=None):
+             condition=True, log=None, cancel=None, source_cell=None):
         from osgeo import gdal
 
         from damsuite_core.screening.science import gdalsafe as GS
@@ -291,9 +291,22 @@ class TerrainLoader(object):
         if src is None or not self._covers(src, ext):
             if self.source == "3dep":
                 tmp = os.path.join(self.tmpdir or self.demdir, "_3dep")
-                src_list = self.fetch(ext, max(cell, 1.0), tmp, "x{}_{}".format(dam_id, int(half)),
-                                      log=log, cancel=cancel)
-                src = GS.checked(gdal.BuildVRT("", src_list), "mosaicking the 3DEP tiles")
+                # Request 3DEP at the run's terrain resolution (the tool-2 clip's cell,
+                # source_cell), never finer than 1 m; the warp below averages it onto the
+                # run grid (cell). Without a cached clip, source_cell is None: the model cell.
+                req = max(float(source_cell) if source_cell else cell, 1.0)
+                try:
+                    src_list = self.fetch(ext, req, tmp, "x{}_{}".format(dam_id, int(half)),
+                                          log=log, cancel=cancel)
+                    src = GS.checked(gdal.BuildVRT("", src_list), "mosaicking the 3DEP tiles")
+                except terrain.Cancelled:
+                    raise
+                except Exception as exc:
+                    # Offline fallback: the cached clip as far as it reaches (as "cache" does).
+                    if src is None:
+                        raise
+                    if log:
+                        log("dam {}: USGS 3DEP did not answer ({}); using the cached clip".format(dam_id, exc))
             elif self.vrt:
                 src = self.vrt
             elif src is None:
