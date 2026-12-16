@@ -1,0 +1,8 @@
+Literal published grids from:
+  LISFLOOD-FP 8.0 simulation results
+  Zenodo record 4661888  (DOI 10.5281/zenodo.4661888)
+  file ea5.zip  md5 0bff35333478a06425656e0fb4e01aab  (verified against Zenodo)
+  path inside zip: ea5/ea5-10m/<solver>/ea5.max
+.max = "maximum water depth over the entire simulation" (ESRI ASCII).
+Grid 1378x1224 @ 10 m; xll 231335, yll 829885 (British National Grid).
+Re-download: curl -A "Mozilla/5.0" https://zenodo.org/api/records/4661888/files/ea5.zip/content

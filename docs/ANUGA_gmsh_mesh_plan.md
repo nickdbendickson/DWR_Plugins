@@ -1,6 +1,8 @@
 # Plan: gmsh breakline-graded mesh for ANUGA (DamSafety Runner)
 
-Status: design only. Nothing in the Runner changes in this PR. The current mesh stays the default, and its results stay byte-identical.
+Status (re-checked 2026-12-15): implemented; the rest of this document is the design, kept as written. `core/gmsh_mesher.py` landed in Runner 3.10.14 (#71), and `ANUGA_MESHER` / `NDBREACH_ANUGA_MESHER` still defaults to `default` (ANUGA's own mesh, unchanged). `gmsh` stops the run on a rejected mesh and `gmsh_or_default` falls back with a warning (3.10.19). The worker builds `anuga.Domain(points, vertices, boundary)` from the job's mesh arrays (§3). Noding, the Distance / Threshold size fields and the min-angle / min-area gate (§4) are in. 3.10.69 added far-field sizing and the wet `refine_footprint`, 3.10.91 the crest lines, and 3.12.6 reuses the mesh on a resumed run. Still open: the DEM slope / curvature size field (stage 3; `MeshSizeFromCurvature` is held at 0), an area-coverage / watertightness check in the quality gate, and any repair of a rejected mesh beyond the fallback.
+
+Original status: design only. Nothing in the Runner changes in this PR. The current mesh stays the default, and its results stay byte-identical.
 
 ## 1. Goal
 The 20x20 mi Absaraka ANUGA run takes about 30 h at 100/1000 m2. The aim is a mesh with small triangles only where hydraulics need them: the flow path or stream lines, road and rail embankments, culverts and STRUCTURES, and the breach and dam. Everything else gets coarse triangles. This option is meant to cut run time without losing that detail.
