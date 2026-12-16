@@ -334,14 +334,19 @@ def inverts(z, ch):
 
 
 def drop_faces(ch, crest):
-    """A breakline crest face keeps its crest rule: no channel section on it. crest: the keys
-    2 f + axis of breakline.place (f: x face r (nx + 1) + c, y face r nx + c)."""
+    """A breakline crest face keeps its crest rule: no channel section on it. crest: the crest
+    faces of breakline.load / breakline.place, keyed (axis, f) (f: x face r (nx + 1) + c,
+    y face r nx + c); a packed integer key 2 f + axis (breakline.kernel_pack's order) is
+    accepted too."""
     if not crest:
         return 0
     ny, nx = ch.w.shape
     n = 0
     for key in crest:
-        f, axis = divmod(int(key), 2)
+        if isinstance(key, tuple):
+            axis, f = int(key[0]), int(key[1])
+        else:
+            f, axis = divmod(int(key), 2)
         if axis == 0:
             r, c = divmod(f, nx + 1)
             if ch.wx[r, c] > 0.0:

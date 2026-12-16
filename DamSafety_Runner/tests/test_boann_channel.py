@@ -16,6 +16,8 @@ import tempfile
 
 import numpy as np
 
+from nd_breach_runner.core.metalflood import bc9
+from nd_breach_runner.core.metalflood import breakline as bl
 from nd_breach_runner.core.metalflood import channel as chn
 from nd_breach_runner.core.metalflood import engine_acc9 as e9
 from nd_breach_runner.core.metalflood import engine_fv as ef
@@ -213,6 +215,68 @@ def boann_channel_other_engines_refuse_the_file():
                 raise AssertionError("{} ran a channel deck".format(name))
             except Exception as e:                     # noqa: BLE001 (each engine's own error)
                 assert "channelfile" in str(e), (name, str(e))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _bl_geojson(path, coords, crest_z):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"name": "wall", "crest_z": crest_z},
+             "geometry": {"type": "LineString", "coordinates": [list(c) for c in coords]}}]}, f)
+
+
+@test
+def boann_channel_breakline_crest_faces_drop_their_channel_section():
+    """drop_faces takes breakline.load's (axis, f) crest keys (it crashed on them with
+    TypeError: int() argument ... not 'tuple'); a packed key 2 f + axis works too."""
+    nx, ny, dx = 20, 6, 10.0
+    ytop = ny * dx
+    lines = [chn.Line("ew", [(0.0, 25.0), (205.0, 25.0)], 4.0, 0.6),     # along row 3
+             chn.Line("ns", [(25.0, 0.0), (25.0, 60.0)], 4.0, 0.6)]     # along column 2
+    ch = chn.place(lines, nx, ny, dx, 0.0, ytop)
+    # an x face the E-W ditch runs through, and a y face the N-S ditch runs through
+    fx, fy = 3 * (nx + 1) + 6, 3 * nx + 2
+    assert ch.wx[3, 6] > 0.0 and ch.wy[3, 2] > 0.0
+    wx0, wy0 = ch.wx.copy(), ch.wy.copy()
+    # the keys breakline.place builds
+    assert chn.drop_faces(ch, {(0, fx): 1.0, (1, fy): 1.0}) == 2
+    assert ch.wx[3, 6] == 0.0 and ch.wy[3, 2] == 0.0
+    assert np.count_nonzero(ch.wx) == np.count_nonzero(wx0) - 1
+    assert np.count_nonzero(ch.wy) == np.count_nonzero(wy0) - 1
+    # already dropped: nothing more to drop; packed integer keys
+    assert chn.drop_faces(ch, {(0, fx): 1.0}) == 0
+    ch.wx[:], ch.wy[:] = wx0, wy0
+    assert chn.drop_faces(ch, {2 * fx: 1.0, 2 * fy + 1: 1.0}) == 2
+    assert np.array_equal(ch.wx, np.where(np.arange(nx + 1) == 6, 0.0, 1.0)[None, :] * wx0)
+    assert ch.wy[3, 2] == 0.0
+    assert chn.drop_faces(ch, {}) == 0
+
+
+@test
+def boann_channel_runs_with_breaklines():
+    """A channelfile deck with a breaklinefile whose crest crosses the ditch (an x crest face on
+    a channel face) runs; the crossing face keeps the crest rule, and the wall holds the water
+    on its west side."""
+    d = tempfile.mkdtemp(prefix="chnb_")
+    try:
+        ny, nx, dx = 6, 20, 10.0
+        z = np.zeros((ny, nx))
+        z[3] = -0.6                                    # an invert DEM
+        h0 = np.zeros((ny, nx))
+        h0[3, :10] = 0.4                               # 0.4 m of stage in the ditch, west half
+        par = _deck(d, z, dx, 600.0, h0=h0, lines=[[(0.0, 25.0), (205.0, 25.0)]], width=4.0)
+        _bl_geojson(os.path.join(d, "bl.geojson"), [(100.0, -1.0), (100.0, 61.0)], 1.5)
+        with open(par, "a", encoding="utf-8") as f:
+            f.write("breaklinefile bl.geojson\n")
+        crest = bl.place(bl.read_lines(os.path.join(d, "bl.geojson")), bc9.Grid(nx, ny, dx), z)
+        assert any(ax == 0 and f == 3 * (nx + 1) + 10 for ax, f in crest), sorted(crest)
+        msgs = []
+        e9.run_par(par, backend="cpu", log=lambda m: msgs.append(str(m)))
+        assert any("channel face(s) are breakline crest faces" in m for m in msgs), msgs
+        wd = _res(par, "wd")
+        assert np.nanmax(wd[3, 11:]) < 1e-6, wd[3]      # nothing crosses the 1.5 m wall
+        assert wd[3, 5] > 0.1, wd[3]
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
