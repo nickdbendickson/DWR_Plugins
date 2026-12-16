@@ -269,3 +269,36 @@ def hecras_barrel_end_with_no_full_cell_on_its_line_moves_to_the_nearest_full_ce
         for e in (u, d):
             g = bm.gate(pts, PER, 100.0, clip=bm.perimeter_clip(PER), culvert_ends=[("B1", e)])
             assert g["culvert_ends"]["small"] == 0, (e, g["culvert_ends"])
+
+
+@test
+def boannmesh_generate_keeps_the_first_backup_across_repeated_runs():
+    """3.175.0: `boannmesh generate` rewrites the .g01 in place after a .g01.bak. A second run must
+    KEEP the first .g01.bak (the pristine original) rather than overwrite it with an
+    already-rewritten .g01 - otherwise the hand-made original computation points could not be
+    restored. --no-backup writes no .g01.bak at all."""
+    _need()
+    d = tempfile.mkdtemp()
+    try:
+        g01 = os.path.join(d, "m.g01")
+        _g01(g01, _grid())
+        original = open(g01, "rb").read()
+        bak = g01 + ".bak"
+        # run 1: the pristine .g01 is copied to .g01.bak, then the .g01 is rewritten in place
+        assert bm.main(["generate", g01]) == 0
+        assert os.path.exists(bak), "first run wrote no .g01.bak"
+        assert open(bak, "rb").read() == original, "first .g01.bak is not the pristine original"
+        rewritten = open(g01, "rb").read()
+        assert rewritten != original, "generate did not rewrite the .g01"
+        # run 2: the .g01 on disk is now the rewritten one; the .g01.bak MUST stay the original,
+        # not be clobbered with the rewritten file (the regression this guards against)
+        assert bm.main(["generate", g01]) == 0
+        assert open(bak, "rb").read() == original, \
+            "second run overwrote .g01.bak with a rewritten file - the original points are lost"
+        # --no-backup: a fresh export writes no .g01.bak
+        g01n = os.path.join(d, "n.g01")
+        _g01(g01n, _grid())
+        assert bm.main(["generate", g01n, "--no-backup"]) == 0
+        assert not os.path.exists(g01n + ".bak"), "--no-backup still wrote a .g01.bak"
+    finally:
+        shutil.rmtree(d)
