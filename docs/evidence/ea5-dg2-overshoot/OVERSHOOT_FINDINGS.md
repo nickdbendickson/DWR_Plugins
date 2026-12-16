@@ -50,6 +50,15 @@
 > pub80-cpu agree in bulk but diverge at fronts, RMSE 0.39 m — DG2 front behaviour is itself
 > build-sensitive).
 >
+> **⚠️ Caveat on danu-on:** the limiter-on path also carries a **confirmed bug** in the danu
+> fork — the y-direction positivity stencil (`source/swe/dg2/slope_limiter.cpp`,
+> `stencil_minH_y`) reads the x-slope DOF `H1x` where it should read `H1y` (its sibling
+> `stencil_minH_x` correctly uses `H1x` for the x-direction; the locals are even named `*_H1x`
+> inside the `_y` function — a copy-paste tell). So danu-on (DG2-LL) is **not** a trustworthy
+> configuration; it appears in **none** of the load-bearing comparisons here, which are all
+> limiter-**off** (danu-off ≡ pub80, FV1 ≡ pub80). It is shown only to illustrate that *which*
+> front cell wins the global max is config-dependent.
+>
 > ### 3. danu's build is validated against the published reference
 > **danu-fv1 ≡ pub80-fv1-cpu**: over 90,647 mutually-wet cells, mean diff **+0.0003 m**, RMSE
 > **0.0006 m**, identical domain-max 6.124 m at the identical cell (r699 c652). The danu build,
