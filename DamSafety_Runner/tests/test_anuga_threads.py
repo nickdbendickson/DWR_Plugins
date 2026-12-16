@@ -65,7 +65,7 @@ def anuga_threads_resolve_rule():
 
 @test
 def anuga_threads_apple_performance_cores():
-    """3.173.0: on Apple Silicon (perf_cores known) the automatic count is the performance
+    """3.174.0: on Apple Silicon (perf_cores known) the automatic count is the performance
     cores, at most the CPUs; an explicit count or NDBREACH_ANUGA_THREADS still wins."""
     r = AM.resolve_threads
     assert r(0, env={}, cpus=12, perf_cores=8) == (8, "automatic: 8 performance cores of 12 CPUs")
