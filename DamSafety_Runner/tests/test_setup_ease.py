@@ -48,6 +48,9 @@ def crest_from_a_metre_dem_is_feet():
         x, y = 500000 + 25, 5300000 - 25
         feet = wl.crest_ft_from_dem(path, x, y, "EPSG:5070", radius_m=30)
         assert feet is not None and abs(feet - 320.0 / 0.3048) < 1.0, feet
+        as_feet = wl.crest_ft_from_dem(path, x, y, "EPSG:5070", radius_m=30, z_units="feet")
+        assert as_feet is not None and abs(as_feet - 320.0) < 1.0, as_feet
+        assert "/" not in wl.dem_stem("a/../b") and wl.dem_stem("a/../b") == "a_b"
     finally:
         os.remove(path)
 

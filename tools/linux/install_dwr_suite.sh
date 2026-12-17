@@ -75,7 +75,18 @@ for p in "${PLUGINS[@]}"; do
     say "missing plugin folder: $ROOT/$p"
     exit 1
   fi
-  ln -sfn "$ROOT/$p" "$DEST/$p"
+  target="$DEST/$p"
+  # ln -sfn follows an existing directory and puts the link inside it.
+  # A zip install is a real directory; move it aside, then link the checkout.
+  if [ -L "$target" ]; then
+    rm -f "$target"
+  elif [ -d "$target" ]; then
+    bk="$PROFILE/python/plugins_replaced/$(date +%Y%m%d_%H%M%S)"
+    mkdir -p "$bk"
+    mv "$target" "$bk/$p"
+    say "  moved the installed $p to $bk/$p"
+  fi
+  ln -s "$ROOT/$p" "$target"
   say "  $p -> $ROOT/$p"
 done
 

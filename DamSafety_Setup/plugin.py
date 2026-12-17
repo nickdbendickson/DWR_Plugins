@@ -7,6 +7,7 @@ Runner's wizard is the suite's one per-dam wizard (docs/gui-grammar.md).
 """
 import html
 import os
+import sys
 
 from qgis.PyQt.QtCore import QTimer, Qt
 from qgis.PyQt.QtWidgets import (
@@ -392,14 +393,16 @@ class FolderPage(QWizardPage):
         plugins = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         log_path = os.path.join(parent, "dam-list.log")
         try:
-            from qgis.PyQt.QtCore import QProcess
+            from qgis.PyQt.QtCore import QProcess, QProcessEnvironment
         except Exception as e:                                   # noqa
             _msg("Could not start the dam-list download: {}".format(e))
             return
         proc = QProcess(self)
         self._dams_proc = proc
         self._dams_parent = parent
-        env = proc.processEnvironment()
+        # systemEnvironment keeps PATH and HOME. processEnvironment() is empty
+        # until one is set, and assigning that empty set would drop them.
+        env = QProcessEnvironment.systemEnvironment()
         old = env.value("PYTHONPATH")
         env.insert("PYTHONPATH", plugins + (os.pathsep + old if old else ""))
         proc.setProcessEnvironment(env)
@@ -408,8 +411,8 @@ class FolderPage(QWizardPage):
         proc.setStandardErrorFile(log_path)
         proc.finished.connect(self._dams_finished)
         _set_reason(self.reason, "Downloading the DWR dam list…")
-        proc.start("python3", ["-m", "DamSafety_Data.pack_build", "--out", parent,
-                               "--only", "DWR_dams,DWR_dam_lines"])
+        proc.start(sys.executable, ["-m", "DamSafety_Data.pack_build", "--out", parent,
+                                    "--only", "DWR_dams,DWR_dam_lines"])
 
     def _dams_finished(self, code, _status):
         pack = os.path.join(getattr(self, "_dams_parent", ""), "ND_Dam_Suite_Pack")

@@ -138,6 +138,22 @@ def _layer(layer_id):
     return QgsProject.instance().mapLayer(layer_id) if layer_id else None
 
 
+def _dem_source_path(dem_id):
+    """A raster the crest fill can open: a file path, or the file behind a loaded layer."""
+    if not dem_id:
+        return ""
+    text = str(dem_id)
+    path = text.split("|", 1)[0]
+    if os.path.isfile(path):
+        return path
+    lyr = _layer(text)
+    if lyr is None:
+        return ""
+    src = str(lyr.source() or "")
+    path = src.split("|", 1)[0]
+    return path if os.path.isfile(path) else ""
+
+
 def _dem_cell_m(dem_id):
     """3.168.0: the DEM's cell in metres (a project layer id or a file path), or None."""
     if not dem_id:
@@ -1160,12 +1176,13 @@ def _classes():
             dam = dict(a.get("dam") or {})
             if dam.get("TOP_FT") not in (None, ""):
                 return
-            path = self.dem.currentData() or a.get("dem_id") or ""
+            path = _dem_source_path(self.dem.currentData() or a.get("dem_id") or "")
             pt = a.get("point")
-            if not path or not pt or not os.path.isfile(str(path)):
+            if not path or not pt:
                 return
             auth = pt[2] if len(pt) > 2 else ""
-            feet = wl.crest_ft_from_dem(path, pt[0], pt[1], auth)
+            z_units = self.z.currentData() or a.get("z_units") or "auto"
+            feet = wl.crest_ft_from_dem(path, pt[0], pt[1], auth, z_units=z_units)
             if feet is None:
                 return
             dam["TOP_FT"] = round(float(feet), 2)

@@ -115,9 +115,17 @@ def download_dam(lon, lat, buffer_mi, cell_m, out_dir, stem, bearing_deg=None,
         paths.append(_fetch_tile(ext, cell, os.path.join(work, "{}_t{}.tif".format(stem, i)),
                                   log=log, cancel=cancel))
     vrt = os.path.join(work, stem + ".vrt")
-    gdal.BuildVRT(vrt, paths)
+    vrt_ds = gdal.BuildVRT(vrt, paths)
+    if vrt_ds is None:
+        raise IOError("could not mosaic the 3DEP tiles")
+    vrt_ds = None
     dest = os.path.join(out_dir, "{}_{}m_5070.tif".format(stem, int(round(cell))))
-    gdal.Translate(dest, vrt, format="GTiff", creationOptions=["TILED=YES", "COMPRESS=DEFLATE"])
+    if os.path.commonpath([os.path.abspath(out_dir), os.path.abspath(dest)]) != os.path.abspath(out_dir):
+        raise ValueError("dam id is not a safe file name")
+    out_ds = gdal.Translate(dest, vrt, format="GTiff", creationOptions=["TILED=YES", "COMPRESS=DEFLATE"])
+    if out_ds is None or not os.path.isfile(dest):
+        raise IOError("could not write {}".format(dest))
+    out_ds = None
     ds = gdal.Open(dest, gdal.GA_Update)
     if ds is not None:
         band = ds.GetRasterBand(1)

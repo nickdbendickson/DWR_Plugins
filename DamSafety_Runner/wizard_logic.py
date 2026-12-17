@@ -165,17 +165,39 @@ def dem_cell_note(dem_cell_m, cell_m):
                 round(d, 1), c, (d / c) ** 2, round(d, 1), round(d, 1)))
 
 
+def _to_international_feet(value, unit_text, z_units):
+    """value in the raster's stated unit -> international feet. None when auto has no unit."""
+    from .core.gdal_io import Z_FEET, Z_METERS, Z_US_FEET, Z_TAG_WRONG
+    from .core.units import FT, US_FT
+    choice = Z_TAG_WRONG.get(z_units or "auto", z_units or "auto")
+    if choice == Z_FEET:
+        return float(value)
+    if choice == Z_US_FEET:
+        return float(value) * US_FT / FT
+    if choice == Z_METERS:
+        return float(value) / FT
+    unit = (unit_text or "").lower()
+    if not unit.strip():
+        return None
+    if "us" in unit and ("ft" in unit or "foot" in unit or "feet" in unit or "survey" in unit):
+        return float(value) * US_FT / FT
+    if "ft" in unit or "foot" in unit or "feet" in unit:
+        return float(value)
+    return float(value) / FT
+
+
 def cell_finer_than_dem(dem_cell_m, cell_m):
     """True when the model cell is finer than the DEM (the note dem_cell_note returns)."""
     return bool(dem_cell_note(dem_cell_m, cell_m))
 
 
-def crest_ft_from_dem(path, x, y, authid="", radius_m=30.0):
-    """Highest ground within radius_m of (x, y), in feet, or None.
+def crest_ft_from_dem(path, x, y, authid="", radius_m=30.0, z_units="auto"):
+    """Highest ground within radius_m of (x, y), in international feet, or None.
 
-    authid is the point's CRS (EPSG:4326 for a lon/lat dam point). A raster whose unit
-    says feet is left in feet; anything else, including a USGS 3DEP metre raster, is
-    converted from metres. The wizard uses this when the DWR record has no top of dam.
+    authid is the point's CRS (EPSG:4326 for a lon/lat dam point). z_units is the Terrain
+    page's elevation choice (auto, feet, us survey feet, metres, or a "tag is wrong"
+    choice). An explicit choice wins over the band's unit tag. Auto with no unit tag
+    returns None, so a feet file that records no unit is not treated as metres.
     """
     try:
         from osgeo import gdal, osr
@@ -233,10 +255,7 @@ def crest_ft_from_dem(path, x, y, authid="", radius_m=30.0):
         if picked.size == 0:
             return None
         high = float(np.nanmax(picked))
-        unit = (band.GetUnitType() or "").lower()
-        if "ft" in unit or "foot" in unit or "feet" in unit:
-            return high
-        return high / 0.3048
+        return _to_international_feet(high, band.GetUnitType() or "", z_units)
     except Exception:
         return None
     finally:

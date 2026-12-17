@@ -829,6 +829,8 @@ def _run_osm(ctx, t, bbox, wk, refresh, state):
         try:
             _build_osm_geofabrik(ctx, dirs[0])
         except Exception as built:                               # noqa: BLE001
+            if type(built).__name__ == "BuildCancelled":
+                raise
             ctx.log("  OSM layers NOT built from Geofabrik ({})".format(built))
             raise e
         state.pop("files", None)
