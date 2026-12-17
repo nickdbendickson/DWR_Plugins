@@ -361,6 +361,7 @@ def _junctions(lines, sf):
     return np.asarray(_cluster(np.asarray(raw, float), sf), float).reshape(-1, 2)
 
 
+SHARED_NORMAL_TOL = 0.02            # two inner points share only if a slide along the line meets
 JUNCTION_MIN_DEG = 30.0             # an end meeting another line at less than this is "beside" it
 COINCIDENT_FRAC = 0.2               # lines closer than this x h are one line (the first is kept)
 
@@ -386,7 +387,7 @@ def _end_is_parallel(end_dir, line, at):
     return sin < np.sin(np.radians(JUNCTION_MIN_DEG))
 
 
-def _merge_shared(P, owner, sf, frac=0.3, face=None):
+def _merge_shared(P, owner, sf, frac=0.3, face=None, tangent=None, perimeter=None):
     """Merge each point with its nearest point of ANOTHER line within frac x h (two parallel
     lines' inner pair points, which both land on the mid-line). With `face` (for each point the
     line it faces, -1 for an outer point; points 2g and 2g+1 are a pair), only two inner points
@@ -417,16 +418,33 @@ def _merge_shared(P, owner, sf, frac=0.3, face=None):
                 best, bd = j, d
         if best >= 0:
             match[k], match[best] = best, k
-    # pass 2: slide the later point's whole pair (points 2g, 2g+1) so its inner point lands
-    # exactly on the earlier one; for parallel lines the slide is along the line, so the pair
-    # stays mirrored about its own line and both faces stay on their lines
+    # pass 2: slide the later point's whole pair (points 2g, 2g+1) ALONG ITS OWN LINE so its
+    # inner point lands on the earlier one. Only the tangential part of the offset is used, so
+    # the pair stays mirrored about its own line; when the lines are not parallel the normal
+    # part is left over, and if it is more than SHARED_NORMAL_TOL x h the two points are not
+    # merged (each pair keeps its own face). A slide that would take either point of the pair
+    # outside the perimeter is not made either.
+    per = None if perimeter is None else _open_ring(perimeter)
     for k in range(n):
         j = int(match[k])
-        if j > k:
-            shift = P[k] - P[j]
-            P[j] = P[k]
-            if face is not None:
-                P[j ^ 1] = P[j ^ 1] + shift
+        if j <= k:
+            continue
+        d = P[k] - P[j]
+        ok = face is not None
+        if ok and tangent is not None:
+            t = np.asarray(tangent[j], float)
+            along = float(d @ t) * t
+            ok = float(np.hypot(*(d - along))) <= SHARED_NORMAL_TOL * float(h[j])
+            d = along
+        if ok:
+            moved = np.vstack([P[j] + d, P[j ^ 1] + d])
+            if per is not None and not _inside(moved, per).all():
+                ok = False
+        if ok:
+            P[j] = P[k]                        # on the earlier point (equal up to the tolerance)
+            P[j ^ 1] = P[j ^ 1] + d
+        else:
+            match[k] = match[j] = -1
     U = []
     for k in range(n):
         if uid[k] >= 0:
@@ -445,7 +463,7 @@ def _breakline_groups(lines, sf, perimeter=None):
     per = None if perimeter is None else _open_ring(perimeter)
     qs = [np.asarray(ln, float).reshape(-1, 2) for ln in lines]
     junc = _junctions(qs, sf)
-    raw, owner, pair_of, face = [], [], [], []
+    raw, owner, pair_of, face, tang = [], [], [], [], []
     for li, q in enumerate(qs):
         walk = _walk(q, sf)
         if not walk:
@@ -492,10 +510,12 @@ def _breakline_groups(lines, sf, perimeter=None):
             pair_of.append(len(raw) // 2)
             raw.extend([a, b])
             owner.extend([li, li])
+            tang.extend([T[k], T[k]])
             face.extend([fa, fb])
     raw = np.asarray(raw, float).reshape(-1, 2)
     owner = np.asarray(owner, int)
-    U, uid = _merge_shared(raw, owner, sf, face=np.asarray(face, int))
+    U, uid = _merge_shared(raw, owner, sf, face=np.asarray(face, int),
+                           tangent=np.asarray(tang, float).reshape(-1, 2), perimeter=per)
     groups = [[int(uid[2 * g]), int(uid[2 * g + 1])] for g in range(len(raw) // 2)]
     jk = []
     for c in junc:

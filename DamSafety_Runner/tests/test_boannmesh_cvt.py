@@ -369,3 +369,40 @@ def test_cvt_lines_for_area_keeps_a_line_drawn_on_the_perimeter():
     near = [(200.0, -20.0), (800.0, -20.0)]
     assert cvt.lines_for_area([near], per) == []
     assert cvt.lines_for_area([near], per, tol=25.0) == [near]
+
+
+@test
+def test_cvt_close_nonparallel_lines_keep_mirrored_pairs_inside():
+    """Bugbot on b116b43: a pair only slides ALONG its own line (so it stays mirrored about it),
+    inner points that would need a sideways move are not merged, and no slide leaves the
+    perimeter."""
+    per = _square(1000.0)
+    h = 50.0
+    sf = cvt.SizeField.build(per, h, step=h)
+    A = [(200.0, 500.0), (800.0, 500.0)]
+    B = [(206.0, 512.0), (806.0, 532.0)]                      # converging at ~1.9 deg, 12-32 apart
+    # every kept pair is mirrored about one of the two lines (midpoint on it, axis across it)
+    U, groups, _ = cvt._breakline_groups([A, B], sf, per)
+    for g in groups:
+        if len(g) != 2:
+            continue
+        p, q = U[g[0]], U[g[1]]
+        ok = False
+        for ln in (A, B):
+            a, b = np.asarray(ln[0], float), np.asarray(ln[-1], float)
+            t = (b - a) / np.hypot(*(b - a))
+            nv = np.array([-t[1], t[0]])
+            m = 0.5 * (p + q)
+            if abs(float((m - a) @ nv)) <= 0.02 * h and abs(float((p - q) @ t)) <= 0.02 * h:
+                ok = True
+        assert ok, "pair {} {} is not mirrored about either line".format(p, q)
+    fixed, _ = cvt.fixed_points(per, [A, B], sf)
+    assert cvt._inside(fixed, per).all()
+    for ln in (A, B):
+        f = _face_on_line(fixed, ln, h, skip_ends=1.0, tol=0.1)
+        assert f >= 0.85, "{}: face on the line at {:.0%} of stations".format(ln, f)
+    # lines running into the perimeter edge: no fixed point outside
+    C = [(200.0, 980.0), (1000.0, 980.0)]
+    D = [(206.0, 990.0), (1000.0, 992.0)]
+    fixed2, _ = cvt.fixed_points(per, [C, D], sf)
+    assert cvt._inside(fixed2, per).all(), "a slid pair left the perimeter"
