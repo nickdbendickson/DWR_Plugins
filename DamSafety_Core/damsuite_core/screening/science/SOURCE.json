@@ -1,0 +1,64 @@
+{
+  "commit": "7e7a1cc0d270059fed43919092762d06028b4fb9",
+  "damsuite": {
+    "gdalsafe.py": {
+      "path": "DamSafety_Core/damsuite/gdalsafe.py",
+      "sha256": "5bd1066c9b4b9268c27d73e37d5224b2c487aed8f6aa77fad669da6789249259"
+    },
+    "nodata_sample.py": {
+      "path": "DamSafety_Core/damsuite/nodata_sample.py",
+      "sha256": "0711dba727213564e03183ba34bfcdf7749d910f442b06f94bd4db25786814d4"
+    },
+    "suitegpkg.py": {
+      "path": "DamSafety_Core/damsuite/suitegpkg.py",
+      "sha256": "c0a8bf9c2e2309c80a2a0b590b2f2d6ba308a3a1f0e2510920d64d95ca28b5f7"
+    },
+    "tm11_curves.py": {
+      "path": "DamSafety_Core/damsuite/tm11_curves.py",
+      "sha256": "a7b47c73c5cede05fcd2421f7d5a460c4ffc9fadedb35480bf85c16cbc7295d7"
+    }
+  },
+  "files": {
+    "aadt_join.py": "a7dc841661319e7ab3999a8d38a5ea8d7b37a0cc0191af81a52a809940e932ff",
+    "acer_tm11_charts.json": "a729d4bcfcea0ff5d60b92988be711722122df62e8ff5e6c361b208a26ef7311",
+    "breach_dir.py": "44a42e060557b85fd6f312082689ae95581380ff40a7b0f04b371d1c16779803",
+    "breach_hydro.py": "055cccd15310674036a0b6d77ccbdce2655bfc185a6a61d43404061b31e6434e",
+    "dem_zunit.py": "a23e32e3a498d7869cf60ae0a182354b7fcf1388b4405cfc2fc2680b7c1bdc79",
+    "domain.py": "d4517fcdd5138185d947b6218dbbacae1a06c1413fd26ee07410a168b0ed7e85",
+    "dugouts.py": "ebaa61fca863dbbc1b80f8e414472cf321cdfa728617cc124b66e000c2d5e9aa",
+    "errors.py": "736cd62ecfbc990f8c443a184de18b52af7d72c8c9b9eeaa2c5056b97e89deb6",
+    "estimate.py": "522d6337571afb9bc975714fc5f65b9b32fd235a5ce9d3052b69b90739c1aabf",
+    "fv_engine.py": "61bbc87ca36dec98d521cf8e8b0a96e8001140fc993c42b880832805435d76fd",
+    "gdalsafe.py": "5bd1066c9b4b9268c27d73e37d5224b2c487aed8f6aa77fad669da6789249259",
+    "gridutil.py": "b6a8dc93c01dc09915e6768d5386e4772b1b7e952deeaa826c17b45af684ca46",
+    "hazard.py": "f648ebf1bbfb0695e25af49cbac0ddafca94ad7ca9af04e14e5c532a41e6739d",
+    "hydrocond.py": "62f2033f65fa108b5f106859417f487dab62d7257a5aa93035556e6cd07b391d",
+    "inventory.py": "593ff4d57e71bf5877908f41b0c3c87377fb63ba3a2ec5c8abaccc2b835de563",
+    "layout.py": "0b7302c2cf025edf54ca70b2e667a7bb57a9bbc49b0f40d17d9b14d0497a263f",
+    "lidar_tnm.py": "d6516a431628034c7f3f19a52abd7c8be1c881f0f87da2d459e322be4e159820",
+    "midcrest.py": "99b5191f5ccb41c4c37e68d3e97f9ebe3f4f10301a34a16058891382d65182d4",
+    "nd_counties.geojson": "580c657c2b16813ab28e6f0dc9b4af25d2d7805f855c1cd27557d03c45773141",
+    "nd_counties.py": "4b3b4f376bb0076f18f3e6066484300effc9016f1df267b1dc2d2d3b47e51ec2",
+    "nd_hazard.py": "b5530133c7589e2a0d6b5596e8ff604f2b77fc8a8cd33749fa35b5bf5172cdc8",
+    "nd_outline_5070.json": "9cefb0ed963de7e4be646a79d9b6aacdaf26afea4e9e7650bdede41d43edaea2",
+    "proj_offline.py": "c8be8e237bc160f463a6e1dac9ff6d4566ea9e0ad606c876c6d987ab9ad298d8",
+    "proposed.py": "0972db9a32e5a10b65f287ce7bf5c94322593c5c451616453a18282c6f5316b6",
+    "reservoir.py": "064f6b3670b668ab0e055bb9bd8035ec93cadaa9093e5e86c0a96469c98bc1d5",
+    "road_aadt.py": "deeada91543363a8b91e8b0b36e338799c0ff917765b9083f123e61122310d3d",
+    "solve_gate.py": "aba593e300339c21691c2bd4d3b6fd31d0687586590f6a3d94af76fcc72b4969",
+    "solver_io.py": "2df425d7d217b87923de1ed20286f86343d286235583ad50f4134ef48de0934c",
+    "storage.py": "8dc6b69260eec2a4e2b9983b21f32fd8a223d60338f2bd1e498968255b996f2e",
+    "structure_flags.py": "25864cea36e53112222f01e0a8e5eae32101598a586845b68ddf57bb9e5697f6",
+    "terrain.py": "8907a53f23f4faaa276c5baca3541a9b4da96b42963c1ef2fbb3e89bf1eaf798",
+    "triage.py": "da95a0524fdd336a59b7758028bc704fb1e64499af5e457c91923bc5eaab0a57",
+    "warp_opts.py": "00ea61882a3b308d347407de000858e9f9e8896931077781aad2437122ff9c93"
+  },
+  "path": "DamSafety_Screening/core",
+  "paths": {
+    "gdalsafe.py": "DamSafety_Core/damsuite/gdalsafe.py",
+    "layout.py": "DamSafety_Core/damsuite/layout.py",
+    "midcrest.py": "DamSafety_Core/damsuite/midcrest.py",
+    "structure_flags.py": "DamSafety_Core/damsuite/structure_flags.py"
+  },
+  "repo": "DWR_Plugins"
+}

@@ -14,8 +14,12 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
+    import sys
+    sys.modules[name] = mod
     spec.loader.exec_module(mod)
-    return mod
+    # Screening 0.80.0: core/breach_dir.py is the shim onto the vendored damsuite-core module,
+    # which puts that module in sys.modules under this name
+    return sys.modules[name]
 
 
 def main():

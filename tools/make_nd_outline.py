@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""Write DamSafety_Screening/core/nd_outline_5070.json: the North Dakota outline tool 6's
-corridor check uses for its state-line rule (core/nd_counties.state_outline_5070).
+"""Write nd_outline_5070.json: the North Dakota outline tool 6's corridor check uses for its
+state-line rule (core/nd_counties.state_outline_5070).
+
+Screening 0.80.0: nd_counties.py and this file live once, in damsuite-core
+(damsuite_core/screening/science/), vendored into DamSafety_Core/damsuite_core. Write the new file
+into a damsuite-core checkout (--out), change it there, then re-vendor
+(tools/damsuite_core_files.py, DamSafety_Core/README.md); editing the vendored copy here fails CI.
 
     python3 tools/make_nd_outline.py <pack>/boundaries/ND_counties.gpkg [--out <json>]
 
@@ -14,7 +19,7 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "DamSafety_Screening", "core", "nd_outline_5070.json")
+OUT = "nd_outline_5070.json"                 # current folder; see the docstring
 
 
 def outline(counties_gpkg, simplify_m=50.0):
