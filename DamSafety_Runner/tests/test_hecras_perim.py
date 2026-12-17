@@ -301,4 +301,19 @@ def test_hecras_export_cvt_success_finishes():
         r, logs = _build(d, "cvt", options={"hecras_mesh": "cvt"})
         assert any(n.startswith("Computation points from a CVT") for n in r["notes"]), r["notes"]
         assert any("HEC-RAS mesh layout: CVT (build option hecras_mesh)" in ln for ln in logs)
+        import os
+        rd = open(os.path.join(d, "cvt", "README_HECRAS.md"), encoding="utf-8").read()
+        row = [ln for ln in rd.splitlines() if ln.startswith("| Computation points")]
+        assert row and "from a CVT" in row[0] and "default" not in row[0], row
     _e2e(body)
+
+
+@test
+def test_perim_chamfer_closure_is_exact_at_projected_coordinates():
+    # the last vertex is 40 units from the first: a real vertex, not a closing repeat
+    ring = np.array([[620000.0, 5200000.0], [620300.0, 5200010.0], [620000.0, 5200020.0],
+                     [619000.0, 5200020.0], [619000.0, 5199000.0], [620000.0, 5199960.0]])
+    new, info = hp.chamfer_ring(ring, min_deg=40.0, setback=40.0)
+    assert info["chamfered"], info
+    assert len(new) == len(ring) + len(info["chamfered"]), "a real end vertex was dropped"
+    assert np.array_equal(new[-1], ring[-1])

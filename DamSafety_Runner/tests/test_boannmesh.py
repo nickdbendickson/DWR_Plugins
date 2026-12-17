@@ -372,3 +372,35 @@ def boannmesh_generate_refuses_a_folder_with_several_g01_files():
         assert open(os.path.join(d, "b.g01"), "rb").read() == before["b.g01"]
     finally:
         shutil.rmtree(d)
+
+
+@test
+def boannmesh_generate_refuses_culverts_and_a_preprocessed_hdf():
+    _need()
+    from nd_breach_runner.core import boannmesh_cvt as cvt
+    d = tempfile.mkdtemp()
+    try:
+        g01 = os.path.join(d, "m.g01")
+        _g01(g01, _grid())
+        base = open(g01, newline="").read()
+        # a culvert connection -> refused without --allow-culverts
+        conn = ("Connection=Culvert 1       ,500,400\r\nConnection Line=2\r\n" +
+                "".join(cvt._xy_lines([(500.0, 300.0), (500.0, 500.0)])) +
+                "\r\nConnection Culv=-1\r\n")
+        with open(g01, "w", newline="") as f:
+            f.write(base + conn)
+        before = open(g01, "rb").read()
+        assert bm.main(["generate", g01, "--no-backup"]) == 2
+        assert open(g01, "rb").read() == before
+        bl = cvt.read_g01_breaklines(g01, connections=True)
+        assert [b["name"] for b in bl] == ["Culvert 1"] and bl[0]["culvert"]
+        # a preprocessed .g01.hdf -> refused without --drop-hdf; moved aside with it
+        _g01(g01, _grid())
+        open(g01 + ".hdf", "wb").write(b"old mesh")
+        before = open(g01, "rb").read()
+        assert bm.main(["generate", g01, "--no-backup"]) == 2
+        assert open(g01, "rb").read() == before
+        assert bm.main(["generate", g01, "--no-backup", "--drop-hdf"]) == 0
+        assert not os.path.exists(g01 + ".hdf") and os.path.exists(g01 + ".hdf.stale")
+    finally:
+        shutil.rmtree(d)

@@ -220,7 +220,9 @@ def chamfer_ring(ring, min_deg=MIN_ANGLE_DEG, setback=SETBACK_FT, protect_lines=
     same (model) units. Returns (new_ring ndarray, info); the ring is returned unchanged when
     nothing is blunted."""
     ring = np.asarray(ring, float).reshape(-1, 2)
-    closed_dup = len(ring) > 1 and np.allclose(ring[0], ring[-1])
+    # exact repeat only: np.allclose's relative tolerance merges real vertices ~40 apart at
+    # projected coordinates near 5,200,000
+    closed_dup = len(ring) > 1 and np.array_equal(ring[0], ring[-1])
     r = ring[:-1] if closed_dup else ring
     n = len(r)
     info = {"min_deg": float(min_deg), "setback": float(setback), "n_in": int(n),

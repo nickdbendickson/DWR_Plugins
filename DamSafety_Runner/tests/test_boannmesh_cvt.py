@@ -289,3 +289,46 @@ def test_cvt_h_max_is_only_a_ceiling():
     per = _square(1000.0)
     sf = cvt.SizeField.build(per, 50.0, h_max=100.0)
     assert abs(float(sf.H.max()) - 50.0) < 1e-9
+
+
+@test
+def test_cvt_rewrite_keeps_crlf_and_latin1_bytes():
+    """rewrite_g01_points round-trips every byte outside the points block: CRLF line ends stay
+    CRLF and a Latin-1 name stays the same byte."""
+    import os
+    import tempfile
+    d = tempfile.mkdtemp()
+    try:
+        p = os.path.join(d, "m.g01")
+        body = ("Geom Title=Caf\xe9 \x85 dam\r\nStorage Area=Downstream      ,500,400\r\n"
+                "Storage Area 2D Points= 2 \r\n" + cvt._xy_lines([(1.0, 2.0), (3.0, 4.0)])[0] +
+                "\r\nStorage Area Mannings=0.05\r\n")
+        with open(p, "wb") as f:
+            f.write(body.encode("latin-1"))
+        cvt.rewrite_g01_points(p, "Downstream", [(5.0, 6.0), (7.0, 8.0), (9.0, 10.0)])
+        raw = open(p, "rb").read()
+        assert raw.startswith("Geom Title=Caf\xe9 \x85 dam\r\n".encode("latin-1")), raw[:40]
+        assert b"\n" not in raw.replace(b"\r\n", b""), "a bare LF line end was written"
+        assert raw.endswith(b"Storage Area Mannings=0.05\r\n")
+        assert b"Storage Area 2D Points= 3 " in raw
+    finally:
+        import shutil
+        shutil.rmtree(d)
+
+
+@test
+def test_cvt_open_ring_keeps_a_near_vertex_at_projected_coordinates():
+    per = np.array([[620000.0, 5200000.0], [621000.0, 5200000.0], [621000.0, 5201000.0],
+                    [620000.0, 5200040.0]])
+    assert len(cvt._open_ring(per)) == 4, "a real vertex 40 units away was taken as the closure"
+    assert len(cvt._open_ring(np.vstack([per, per[:1]]))) == 4
+
+
+@test
+def test_cvt_lines_for_area_keeps_only_this_areas_lines():
+    per = _square(1000.0)
+    inside_ = [(100.0, 500.0), (900.0, 500.0)]
+    crossing = [(-200.0, 300.0), (1200.0, 300.0)]
+    other = [(2100.0, 500.0), (2900.0, 500.0)]
+    kept = cvt.lines_for_area([inside_, crossing, other], per)
+    assert kept == [inside_, crossing], kept

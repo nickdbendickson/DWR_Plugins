@@ -101,7 +101,9 @@ def mesh_mode(o=None, environ=None):
 # --- small geometry helpers ---------------------------------------------------------------
 def _open_ring(perimeter):
     per = np.asarray(perimeter, float).reshape(-1, 2)
-    if len(per) > 1 and np.allclose(per[0], per[-1]):
+    # only an exact repeated end point closes the ring: a relative tolerance (np.allclose) at
+    # projected coordinates near 5,200,000 would treat a real vertex tens of units away as one
+    if len(per) > 1 and np.array_equal(per[0], per[-1]):
         per = per[:-1]
     return per
 
@@ -767,37 +769,74 @@ def _xy_lines(points, per_line=2):
             for i in range(0, len(pts), per_line)]
 
 
-def read_g01_breaklines(path):
-    """The BreakLine polylines of a .g01: [{'name', 'line' (M x 2)}]."""
-    with open(path, encoding="utf-8", errors="replace") as f:
-        lines = f.read().splitlines()
+G01_ENCODING = "latin-1"            # byte-preserving: every byte round-trips (HEC-RAS reads Latin-1)
+
+
+def _read_g01_text(path):
+    with open(path, encoding=G01_ENCODING, newline="") as f:
+        return f.read()
+
+
+def read_g01_breaklines(path, connections=False):
+    """The BreakLine polylines of a .g01: [{'name', 'line' (M x 2), 'kind'}]. With
+    connections=True the 2D connection lines (the dam, structure connections; key
+    'Connection Line') come too, kind 'connection', and each carries 'culvert' True when the
+    connection has culvert barrels ('Connection Culv')."""
+    raw = _read_g01_text(path)
+    lines = raw.split("\r\n" if "\r\n" in raw else "\n")
     out, cur, k = [], None, 0
     while k < len(lines):
         key, _, val = lines[k].partition("=")
         if key == "BreakLine Name":
-            cur = {"name": val.strip(), "line": None}
-        elif cur is not None and key == "BreakLine Polyline":
+            cur = {"name": val.strip(), "line": None, "kind": "breakline"}
+        elif connections and key == "Connection":
+            cur = {"name": val.split(",")[0].strip(), "line": None, "kind": "connection",
+                   "culvert": False}
+        elif cur is not None and cur["kind"] == "connection" and key == "Connection Culv":
+            cur["culvert"] = True
+        elif cur is not None and cur["line"] is None and (
+                (cur["kind"] == "breakline" and key == "BreakLine Polyline") or
+                (cur["kind"] == "connection" and key == "Connection Line")):
             n = int(val.strip() or 0)
             xy, vals, k = [], [], k + 1
             while len(vals) < 2 * n and k < len(lines):
-                s = lines[k].rstrip("\r\n")
-                vals += [float(s[j:j + 16]) for j in range(0, len(s), 16) if s[j:j + 16].strip()]
+                s_ = lines[k].rstrip("\r\n")
+                vals += [float(s_[j:j + 16]) for j in range(0, len(s_), 16)
+                         if s_[j:j + 16].strip()]
                 k += 1
             cur["line"] = np.asarray(vals[:2 * n], float).reshape(n, 2)
             out.append(cur)
-            cur = None
+            if cur["kind"] == "breakline":
+                cur = None
             continue
         k += 1
     return [b for b in out if b["line"] is not None and len(b["line"]) >= 2]
 
 
+def lines_for_area(lines, perimeter):
+    """Only the polylines that reach into this 2D area (a vertex inside, or a segment crossing
+    its perimeter): a .g01's other areas' lines must not steer this area's points or count."""
+    per = _open_ring(perimeter)
+    ring = np.vstack([per, per[:1]])
+    keep = []
+    for ln in lines:
+        q = np.asarray(ln, float).reshape(-1, 2)
+        if len(q) and _inside(q, per).any():
+            keep.append(ln)
+        elif len(q) >= 2 and _seg_intersections(q, ring):
+            keep.append(ln)
+    return keep
+
+
 def rewrite_g01_points(path, name, points):
     """Replace the `Storage Area 2D Points` block of area `name` in `path` in place, keeping the
     16-character field format and every other line. Returns the number of points written."""
-    with open(path, encoding="utf-8", errors="replace") as f:
-        raw = f.read()
+    raw = _read_g01_text(path)        # Latin-1, no newline translation: bytes round-trip
     newline = "\r\n" if "\r\n" in raw else "\n"
-    lines = raw.splitlines()
+    # split on the file's own line ends only (str.splitlines would also split at Latin-1 bytes
+    # such as 0x85 or 0x1c inside a name), and keep whether it ended with one
+    ends_nl = raw.endswith(newline)
+    lines = (raw[:-len(newline)] if ends_nl else raw).split(newline)
     out, k, cur, done = [], 0, None, False
     while k < len(lines):
         key, _, val = lines[k].partition("=")
@@ -821,7 +860,7 @@ def rewrite_g01_points(path, name, points):
     if not done:
         raise ValueError("no 'Storage Area 2D Points' for area {!r} in {}".format(name, path))
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="") as f:
-        f.write(newline.join(out) + newline)
+    with open(tmp, "w", encoding=G01_ENCODING, newline="") as f:
+        f.write(newline.join(out) + (newline if ends_nl else ""))
     os.replace(tmp, path)
     return len(points)

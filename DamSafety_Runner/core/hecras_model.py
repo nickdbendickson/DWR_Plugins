@@ -3835,6 +3835,30 @@ def build_model(dam_folder, out_folder=None, dem_path=None, crs=None, options=No
             opts = dict(opts or {}, _cvt_fallback=str(e))
 
 
+def computation_points_row(info, L):
+    """The README's "Computation points" row for the grid, gmsh and (3.176.0) CVT layouts."""
+    ms = info.get("mesh_seeds") or {}
+    used = ms.get("used")
+    if used == "cvt":
+        h = ms.get("cvt_h") or [None, None]
+        what = "{:,} from a CVT (centroidal Voronoi)".format(info["cells"])
+        how = ("size field {} - {} {}, scale {}, {} breakline junction(s); fixed perimeter row "
+               "and breakline pairs; HEC-RAS rebuilds the cells from them".format(
+                   h[0], h[1], L, ms.get("cvt_scale"), ms.get("cvt_junctions")))
+    elif used == "gmsh":
+        what = "{:,} from gmsh {}".format(info["cells"], ms.get("gmsh_version"))
+        how = "refined along the dam, breach and channel; HEC-RAS makes the cells"
+    else:
+        what = "regular {:g} {} grid".format(info["cell"], L)
+        if ms.get("cvt_failed"):
+            how = "CVT asked for, failed: " + str(ms.get("cvt_why", ""))
+        elif ms.get("asked") == "gmsh":
+            how = "gmsh asked for, not available: " + ms.get("why", "")
+        else:
+            how = "the default"
+    return "| Computation points | {} | {} |".format(what, how)
+
+
 def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, options=None,
                       log=None, progress=None):
     """build_model's one try (3.120.0: build_model tries the reservoir in the 2D area first)."""
@@ -5149,9 +5173,15 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
                      (dam_line, 1.5 * cell, 0.6 * cell)]           # finer along the dam connection
             lines = [dam_line]
             if path_m is not None and use_path_dir:
-                ch = [tuple(q) for q in path_m]
-                lines.append(ch)
-                feats.append((ch, 1.5 * cell, 0.75 * cell))
+                # the run's raw trace follows the DEM cells at right angles and has a vertex per
+                # cell: simplify, smooth and resample it as the channel breaklines do (and keep
+                # only its stretch inside the 2D area) before it steers the size field
+                ch = hbl.channel_centre(path_m, perim, np.asarray(dam_poly, float), cell, cell,
+                                        cell)
+                if len(ch) >= 2:
+                    ch = [tuple(q) for q in ch]
+                    lines.append(ch)
+                    feats.append((ch, 1.5 * cell, 0.75 * cell))
             for s in structs:
                 lines.append(s["line"])
                 feats.append((s["line"], 2.0 * cell, float(s["size"])))
@@ -6657,15 +6687,7 @@ def write_readme(path, m, info, notes, dam, params):
         "volume {d2_voltol:g}, {d2_maxiter} iterations |".format(
             (info.get("tolerances") or {}).get("name", "default"),
             **((info.get("tolerances") or {}).get("values") or TOLERANCES["default"])),
-        "| Computation points | {} | {} |".format(
-            "{:,} from gmsh {}".format(info["cells"], (info.get("mesh_seeds") or {}).get(
-                "gmsh_version")) if (info.get("mesh_seeds") or {}).get("used") == "gmsh" else
-            "regular {:g} {} grid".format(info["cell"], L),
-            "gmsh asked for, not available: " + info["mesh_seeds"].get("why", "")
-            if (info.get("mesh_seeds") or {}).get("asked") == "gmsh" and
-            info["mesh_seeds"].get("used") != "gmsh" else
-            "refined along the dam, breach and channel; HEC-RAS makes the cells"
-            if (info.get("mesh_seeds") or {}).get("used") == "gmsh" else "the default"),
+        computation_points_row(info, L),
         "| Breaklines | {} | {} |".format(
             ", ".join(b["name"] for b in (info.get("breaklines") or {}).get("lines", []))
             or "none", "built into the computation points: pairs of points across each line "

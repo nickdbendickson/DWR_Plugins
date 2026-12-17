@@ -569,7 +569,11 @@ def _generate(args):
     area passes is anything written: the .g01.bak (unless --no-backup; an existing one, the
     earlier original, is kept), then all areas in one replace of the .g01. A gate failure, a
     missing GDAL or a bad argument leaves the .g01 byte-for-byte as it was and exits non-zero
-    (1 = an area failed the gate, 2 = cannot run)."""
+    (1 = an area failed the gate, 2 = cannot run). It also refuses (2) a .g01 with culvert
+    connections unless --allow-culverts (barrel ends are not refitted here), and one whose
+    .g01.hdf already holds a preprocessed mesh unless --drop-hdf (HEC-RAS would keep the old
+    mesh). Breaklines AND connection lines are kept as faces, each area with its own lines only.
+    --units m converts the perimeter face tolerances."""
     import glob
     import shutil
     import tempfile
@@ -596,9 +600,26 @@ def _generate(args):
         g01 = found[0]
     try:
         areas = read_g01(g01)
-        bls = cvt.read_g01_breaklines(g01)
+        bls = cvt.read_g01_breaklines(g01, connections=True)
     except (OSError, ValueError) as e:
         print("boannmesh: cannot read {}: {}".format(g01, e))
+        return 2
+    culv = [b["name"] for b in bls if b.get("culvert")]
+    if culv and not args.allow_culverts:
+        # the full export also fits each barrel end into a full cell and checks the
+        # connection alignment; generate only keeps faces on the connection lines
+        print("boannmesh: {} has culvert connection(s) ({}). generate keeps faces on every "
+              "connection and breakline but does not refit barrel ends; rebuild the export with "
+              "NDBREACH_HECRAS_MESH=cvt instead, or pass --allow-culverts. Nothing was changed."
+              .format(g01, ", ".join(culv)))
+        return 2
+    hdf = g01 + ".hdf"
+    if os.path.exists(hdf) and not args.drop_hdf:
+        # HEC-RAS preprocessing skips mesh generation when this HDF already has cells, so the
+        # old mesh would run instead of the new points
+        print("boannmesh: {} exists (an already-preprocessed mesh, which HEC-RAS would keep "
+              "using). Pass --drop-hdf to move it aside to .hdf.stale. Nothing was changed."
+              .format(hdf))
         return 2
     if args.area:
         areas = [a for a in areas if a["name"] == args.area]
@@ -607,12 +628,15 @@ def _generate(args):
         return 2
     print("boannmesh generate: {} ({} area(s): {})".format(
         g01, len(areas), ", ".join(a["name"] for a in areas)))
-    lines = [b["line"] for b in bls]
+    all_lines = [b["line"] for b in bls]
+    ft = 1.0 if args.units == "ft" else 0.3048          # the .g01's length unit, per foot
+    ptol = (hbl.PERIM_SHORT_MIN * ft, hbl.PERIM_VERTEX_MIN * ft)
     new_pts, failed = {}, []
     for a in areas:
         per = np.asarray(a["perimeter"], float)
         cell = a["cell"] or _nominal(a["points"])
         target = args.count or len(a["points"])
+        lines = cvt.lines_for_area(all_lines, per)       # only this area's lines
         try:
             res = cvt.generate(per, cell, lines=lines, target_count=target)
         except ValueError as e:                 # CvtCountError, a bad size field
@@ -623,7 +647,7 @@ def _generate(args):
         # the coarse fringe; hbl.fix_faces removes them (keeping the breakline pairs), the same step
         # the full export runs after the seed points are made
         pts2, _, finfo = hbl.fix_faces(res["points"], per, protected=res["fixed_mask"],
-                                       clip=perimeter_clip(per))
+                                       clip=perimeter_clip(per), perimeter_tol=ptol)
         g = cvt.quality(pts2, per, cell, junctions=res["junctions"])
         c = g["cvt"]
         print("{}: {:,} points (was {:,}); {}".format(
@@ -660,12 +684,19 @@ def _generate(args):
             else:
                 shutil.copyfile(g01, g01 + ".bak")
         os.replace(tmp, g01)
+        if os.path.exists(hdf):                     # only reached with --drop-hdf
+            os.replace(hdf, hdf + ".stale")
+            print("moved the old preprocessed mesh aside: {}.stale".format(hdf))
     except BaseException:
         try:
             os.remove(tmp)
         except OSError:
             pass
         raise
+    man = os.path.join(os.path.dirname(os.path.abspath(g01)), "PACKAGE_MANIFEST.json")
+    if os.path.exists(man):
+        print("NOTE: {} still records the old .g01 (size, SHA-256, cell count); it no longer "
+              "matches this geometry.".format(man))
     if args.no_backup:
         print("points rewritten in {}".format(g01))
     elif kept_bak:
@@ -695,6 +726,12 @@ def main(argv=None):
     gn.add_argument("--area", help="only this 2D area (name)")
     gn.add_argument("--count", type=int, help="target cell count (default: keep the current count)")
     gn.add_argument("--no-backup", action="store_true", help="do not write a .g01.bak")
+    gn.add_argument("--units", choices=("ft", "m"), default="ft",
+                    help="the .g01's length unit (sets the perimeter face tolerances)")
+    gn.add_argument("--allow-culverts", action="store_true",
+                    help="rewrite even with culvert connections (barrel ends are not refitted)")
+    gn.add_argument("--drop-hdf", action="store_true",
+                    help="move an existing .g01.hdf (old preprocessed mesh) aside to .hdf.stale")
     args = ap.parse_args(argv)
     if args.cmd == "generate":
         return _generate(args)
