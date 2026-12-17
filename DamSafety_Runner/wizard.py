@@ -463,7 +463,9 @@ def _classes():
             outer.addStretch(1)
             self.layer.currentIndexChanged.connect(self.layer_changed)
             self.county.currentIndexChanged.connect(self.fill_features)
-            self.search.returnPressed.connect(self.fill_features)
+            # Enter searches. It must not also press Next: the wizard's Next button is the
+            # default button, so an unfiltered Return both searches and leaves the page.
+            self.search.installEventFilter(self)
             self.show_all.toggled.connect(self.fill_features)
             self.feature.currentIndexChanged.connect(self.values_from_feature)
             self.nid_button.clicked.connect(self.fill_online)
@@ -553,6 +555,29 @@ def _classes():
             self.fill_features()
 
         @_safe(what="the dam list")
+        def eventFilter(self, obj, event):
+            """Enter in the name box searches and stays on this page."""
+            search = getattr(self, "search", None)
+            if obj is search and search is not None:
+                try:
+                    from qgis.PyQt.QtCore import QEvent, Qt
+                    kind = event.type()
+                    press = QEvent.Type.KeyPress if hasattr(QEvent, "Type") else QEvent.KeyPress
+                    enter = []
+                    for name in ("Key_Return", "Key_Enter"):
+                        key = getattr(getattr(Qt, "Key", Qt), name, None)
+                        if key is not None:
+                            enter.append(key)
+                    if kind == press and event.key() in enter:
+                        self.fill_features()
+                        return True
+                except Exception:                                    # noqa: BLE001
+                    return False
+            try:
+                return Page.eventFilter(self, obj, event)
+            except Exception:                                        # noqa: BLE001
+                return False
+
         def fill_features(self, *_):
             """The dams of the source (of the chosen county), 'Name (ID)' when both are known."""
             if self.suite():
@@ -1086,6 +1111,18 @@ def _classes():
             self.coverage.setStyleSheet("color: {};".format(colour if state != "empty"
                                                             else TOKENS["muted"]))
 
+        def _dem_algorithm(self):
+            """Screening's full Download DEM, else the Runner's USGS-3DEP-for-one-dam tool."""
+            try:
+                from qgis.core import QgsApplication
+                reg = QgsApplication.processingRegistry()
+            except Exception:
+                return "ndbreach:downloaddem"
+            for alg in ("nddam:downloaddem", "ndbreach:downloaddem"):
+                if reg.algorithmById(alg) is not None:
+                    return alg
+            return None
+
         @_safe(what="the DEM download")
         def download_dem(self, *_):
             import processing
@@ -1095,13 +1132,12 @@ def _classes():
             point = "{},{}".format(pt[0], pt[1]) if pt else ""
             folder = self.folder.text().strip() or os.path.expanduser("~")
             out = os.path.join(folder, "terrain")
-            try:
-                from qgis.core import QgsApplication
-                alg = "nddam:downloaddem"
-                if QgsApplication.processingRegistry().algorithmById(alg) is None:
-                    alg = "ndbreach:downloaddem"
-            except Exception:
-                alg = "nddam:downloaddem"
+            alg = self._dem_algorithm()
+            if alg is None:
+                _message("critical",
+                         "Download DEM is not available in this QGIS. Install DamSafety "
+                         "Screening, or choose a GeoTIFF you already have.", "", self)
+                return
             exec_tool_dialog(processing, alg, {
                 "SOURCE": 0, "RES": self.dem_res.currentData(), "SCOPE": 0,
                 "DAM_POINT": point, "OUT": out,
@@ -1116,6 +1152,31 @@ def _classes():
             if hits:
                 self.dem.addItem(os.path.basename(hits[0]), hits[0])
                 self.dem.setCurrentIndex(self.dem.count() - 1)
+            self._fill_top_from_dem()
+
+        def _fill_top_from_dem(self):
+            """Write the highest DEM point within 30 m into an empty top of dam."""
+            a = self.answers()
+            dam = dict(a.get("dam") or {})
+            if dam.get("TOP_FT") not in (None, ""):
+                return
+            path = self.dem.currentData() or a.get("dem_id") or ""
+            pt = a.get("point")
+            if not path or not pt or not os.path.isfile(str(path)):
+                return
+            auth = pt[2] if len(pt) > 2 else ""
+            feet = wl.crest_ft_from_dem(path, pt[0], pt[1], auth)
+            if feet is None:
+                return
+            dam["TOP_FT"] = round(float(feet), 2)
+            a["dam"] = dam
+            try:
+                dam_page = self.wizard().page(self.wizard().pageIds()[0])
+                edit = getattr(dam_page, "value_edit", {}).get("TOP_FT")
+                if edit is not None and not str(edit.text() or "").strip():
+                    edit.setText("{:g}".format(dam["TOP_FT"]))
+            except Exception as e:                               # noqa: BLE001
+                _log("Top of dam not written back to the dam page: {}".format(e))
 
         @_safe(what="the terrain page")
         def initializePage(self):
@@ -1156,6 +1217,7 @@ def _classes():
             a["manning_name"] = self.manning.currentText()
             a["manning_n"] = self.n.value()
             a["dams_folder"] = self.folder.text().strip()
+            self._fill_top_from_dem()
             try:                      # 3.168.0: the next window (Home, Runner) shows the same one
                 from .damsuite import suite_config as _sc
                 if a["dams_folder"] and not _sc.get("dams_folder") \
@@ -1307,6 +1369,11 @@ def _classes():
             self.dem_note.setWordWrap(True)
             self.dem_note.setStyleSheet("color: {};".format(TOKENS["warn"]))
             outer.addWidget(self.dem_note)
+            self.fine_ok = W.QCheckBox("Use a cell finer than this DEM")
+            self.fine_ok.setToolTip("A cell smaller than the DEM's cell adds run time and no "
+                                    "ground detail. Leave this off unless you downloaded the "
+                                    "1 m DEM or you mean a final run.")
+            outer.addWidget(self.fine_ok)
             self.button = W.QPushButton("Estimate the run time")
             self.result = W.QLabel("")
             self.result.setWordWrap(True)
@@ -1325,6 +1392,7 @@ def _classes():
             if on:
                 self.engine.setCurrentIndex(max(self.engine.findData(2), 0))
                 self.cell.setValue(4.0)
+                self.fine_ok.setChecked(True)
             self.rescale()
 
         def collect(self):
@@ -1333,6 +1401,8 @@ def _classes():
             a["cell_m"] = float(self.cell.value())
             a["engine"] = self.engine.currentData()
             a["final_run"] = bool(self.final_run.isChecked())
+            a["dem_cell_m"] = _dem_cell_m(a.get("dem_id"))
+            a["fine_cell_ok"] = bool(self.fine_ok.isChecked() or self.final_run.isChecked())
             return a
 
         def show_dem_note(self, a):
@@ -1343,7 +1413,14 @@ def _classes():
         def initializePage(self):
             a = self.answers()
             self.tier.setCurrentIndex(max(self.tier.findData(a.get("tier")), 0))
-            self.cell.setValue(a.get("cell_m", 4.0))
+            dem_m = _dem_cell_m(a.get("dem_id"))
+            cell = a.get("cell_m", 10.0)
+            # A first visit uses the DEM's own cell, not 4 m under a 10 m download.
+            if dem_m and cell < dem_m * 0.9 and not a.get("fine_cell_ok") \
+                    and not a.get("final_run"):
+                cell = dem_m
+            self.cell.setValue(cell)
+            self.fine_ok.setChecked(bool(a.get("fine_cell_ok") or a.get("final_run")))
             eng = a.get("engine")
             self.engine.setCurrentIndex(max(self.engine.findData(1 if eng is None else eng), 0))
             self.final_run.setChecked(bool(a.get("final_run")))

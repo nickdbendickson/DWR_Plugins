@@ -165,6 +165,84 @@ def dem_cell_note(dem_cell_m, cell_m):
                 round(d, 1), c, (d / c) ** 2, round(d, 1), round(d, 1)))
 
 
+def cell_finer_than_dem(dem_cell_m, cell_m):
+    """True when the model cell is finer than the DEM (the note dem_cell_note returns)."""
+    return bool(dem_cell_note(dem_cell_m, cell_m))
+
+
+def crest_ft_from_dem(path, x, y, authid="", radius_m=30.0):
+    """Highest ground within radius_m of (x, y), in feet, or None.
+
+    authid is the point's CRS (EPSG:4326 for a lon/lat dam point). A raster whose unit
+    says feet is left in feet; anything else, including a USGS 3DEP metre raster, is
+    converted from metres. The wizard uses this when the DWR record has no top of dam.
+    """
+    try:
+        from osgeo import gdal, osr
+        import numpy as np
+    except ImportError:
+        return None
+    ds = gdal.Open(str(path))
+    if ds is None:
+        return None
+    try:
+        gt = ds.GetGeoTransform()
+        band = ds.GetRasterBand(1)
+        if gt is None or band is None or not gt[1]:
+            return None
+        px, py = float(x), float(y)
+        src_auth = (authid or "").strip()
+        if not src_auth and abs(px) <= 180 and abs(py) <= 90:
+            src_auth = "EPSG:4326"
+        if src_auth:
+            src, dst = osr.SpatialReference(), osr.SpatialReference()
+            src.SetFromUserInput(src_auth)
+            wkt = ds.GetProjection() or ""
+            if wkt:
+                dst.ImportFromWkt(wkt)
+            else:
+                dst.ImportFromEPSG(5070)
+            src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            dst.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            px, py, _z = osr.CoordinateTransformation(src, dst).TransformPoint(px, py)
+        col = int(round((px - gt[0]) / gt[1]))
+        row = int(round((py - gt[3]) / gt[5])) if gt[5] else 0
+        rad = max(1, int(math.ceil(float(radius_m) / abs(gt[1]))))
+        xoff = max(0, col - rad)
+        yoff = max(0, row - rad)
+        xsize = min(ds.RasterXSize - xoff, rad * 2 + 1)
+        ysize = min(ds.RasterYSize - yoff, rad * 2 + 1)
+        if xsize < 1 or ysize < 1:
+            return None
+        arr = band.ReadAsArray(xoff, yoff, xsize, ysize)
+        if arr is None:
+            return None
+        nodata = band.GetNoDataValue()
+        vals = np.array(arr, dtype=float)
+        if nodata is not None:
+            vals[vals == nodata] = np.nan
+        # cells whose centre is within radius_m of the point
+        cols = xoff + np.arange(xsize) + 0.5
+        rows = yoff + np.arange(ysize) + 0.5
+        xx = gt[0] + cols * gt[1]
+        yy = gt[3] + rows * gt[5]
+        gx, gy = np.meshgrid(xx, yy)
+        near = np.hypot(gx - px, gy - py) <= float(radius_m)
+        picked = vals[near]
+        picked = picked[np.isfinite(picked)]
+        if picked.size == 0:
+            return None
+        high = float(np.nanmax(picked))
+        unit = (band.GetUnitType() or "").lower()
+        if "ft" in unit or "foot" in unit or "feet" in unit:
+            return high
+        return high / 0.3048
+    except Exception:
+        return None
+    finally:
+        ds = None
+
+
 def dwr_dam_id(structure_id):
     """3.168.0: 'DWR-2801' for a DWR structure number (2801, '02801', 2801.0), the Dam ID the
     sample dam, the batch and Screening give it; anything else is returned as text."""
@@ -521,6 +599,9 @@ def validate_page(page, a, exists=os.path.isfile, isdir=os.path.isdir, models=No
         cell = a.get("cell_m")
         if cell is None or cell < 1.0:
             errors.append("The cell size must be at least 1 m.")
+        elif cell_finer_than_dem(a.get("dem_cell_m"), cell) and not a.get("fine_cell_ok"):
+            errors.append(dem_cell_note(a.get("dem_cell_m"), cell)
+                          + " Tick \"Use a cell finer than this DEM\" to continue.")
         elif cell < 5.0:
             warnings.append("A cell size under 5 m makes very large models; use the estimate "
                             "below before running.")
