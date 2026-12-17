@@ -445,6 +445,8 @@ def _merge_shared(P, owner, sf, frac=0.3, face=None, tangent=None, perimeter=Non
             P[j ^ 1] = P[j ^ 1] + d
         else:
             match[k] = match[j] = -1
+            if face is not None and tangent is not None:
+                _slide_apart(P, j, k, tangent[j], frac * max(float(h[j]), float(h[k])), per)
     U = []
     for k in range(n):
         if uid[k] >= 0:
@@ -454,6 +456,33 @@ def _merge_shared(P, owner, sf, frac=0.3, face=None, tangent=None, perimeter=Non
             uid[match[k]] = len(U)
         U.append(P[k])
     return np.asarray(U, float).reshape(-1, 2), uid
+
+
+def _slide_apart(P, j, k, tangent, r, per):
+    """A pair whose inner point j could not share point k: slide the pair (j, j^1) along its own
+    line, the shortest way, until j is SEPARATE_MARGIN x r from k, so the later thinning keeps
+    it and the line keeps its face there. No slide when that would leave the perimeter."""
+    t = np.asarray(tangent, float)
+    nt = float(np.hypot(*t))
+    if nt <= 0:
+        return
+    t = t / nt
+    d = P[j] - P[k]
+    dt = float(d @ t)
+    dn2 = float(d @ d) - dt * dt
+    r = SEPARATE_MARGIN * r
+    if dn2 >= r * r:
+        return
+    want = np.sqrt(r * r - dn2)
+    s = (want if dt >= 0 else -want) - dt
+    moved = np.vstack([P[j] + s * t, P[j ^ 1] + s * t])
+    if per is not None and not _inside(moved, per).all():
+        return
+    P[j] = moved[0]
+    P[j ^ 1] = moved[1]
+
+
+SEPARATE_MARGIN = 1.05              # a refused shared point is slid this x the merge radius away
 
 
 def _breakline_groups(lines, sf, perimeter=None):

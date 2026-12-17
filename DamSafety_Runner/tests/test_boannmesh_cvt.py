@@ -406,3 +406,24 @@ def test_cvt_close_nonparallel_lines_keep_mirrored_pairs_inside():
     D = [(206.0, 990.0), (1000.0, 992.0)]
     fixed2, _ = cvt.fixed_points(per, [C, D], sf)
     assert cvt._inside(fixed2, per).all(), "a slid pair left the perimeter"
+
+
+@test
+def test_cvt_refused_shared_point_slides_apart_and_keeps_the_station():
+    """Bugbot on 153ec2c: when two close inner points may not share (the lines are not parallel),
+    the later pair slides along its own line until the thinning keeps it, instead of losing that
+    station."""
+    per = _square(1000.0)
+    h = 50.0
+    sf = cvt.SizeField.build(per, h, step=h)
+    A = [(200.0, 500.0), (800.0, 500.0)]
+    B = [(212.0, 515.0), (812.0, 525.0)]
+    U, groups, _ = cvt._breakline_groups([A, B], sf, per)
+    _, kept = cvt._thin_groups(U, groups, np.ones(len(U), bool), sf)
+    pairs = [g for g in groups if len(g) == 2]
+    lost = sum(1 for g in pairs if not all(kept[k] for k in g))
+    assert lost <= 1, "{} of {} pairs thinned away".format(lost, len(pairs))
+    fixed, _ = cvt.fixed_points(per, [A, B], sf)
+    for ln in (A, B):
+        f = _face_on_line(fixed, ln, h, skip_ends=1.0, tol=0.1)
+        assert f >= 0.85, "{}: face on the line at {:.0%} of stations".format(ln, f)
