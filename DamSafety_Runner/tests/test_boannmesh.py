@@ -269,3 +269,155 @@ def hecras_barrel_end_with_no_full_cell_on_its_line_moves_to_the_nearest_full_ce
         for e in (u, d):
             g = bm.gate(pts, PER, 100.0, clip=bm.perimeter_clip(PER), culvert_ends=[("B1", e)])
             assert g["culvert_ends"]["small"] == 0, (e, g["culvert_ends"])
+
+
+@test
+def boannmesh_generate_keeps_the_first_backup_across_repeated_runs():
+    """3.176.0: `boannmesh generate` rewrites the .g01 in place after a .g01.bak. A second run must
+    KEEP the first .g01.bak (the pristine original) rather than overwrite it with an
+    already-rewritten .g01 - otherwise the hand-made original computation points could not be
+    restored. --no-backup writes no .g01.bak at all."""
+    _need()
+    d = tempfile.mkdtemp()
+    try:
+        g01 = os.path.join(d, "m.g01")
+        _g01(g01, _grid())
+        original = open(g01, "rb").read()
+        bak = g01 + ".bak"
+        # run 1: the pristine .g01 is copied to .g01.bak, then the .g01 is rewritten in place
+        assert bm.main(["generate", g01]) == 0
+        assert os.path.exists(bak), "first run wrote no .g01.bak"
+        assert open(bak, "rb").read() == original, "first .g01.bak is not the pristine original"
+        rewritten = open(g01, "rb").read()
+        assert rewritten != original, "generate did not rewrite the .g01"
+        # run 2: the .g01 on disk is now the rewritten one; the .g01.bak MUST stay the original,
+        # not be clobbered with the rewritten file (the regression this guards against)
+        assert bm.main(["generate", g01]) == 0
+        assert open(bak, "rb").read() == original, \
+            "second run overwrote .g01.bak with a rewritten file - the original points are lost"
+        # --no-backup: a fresh export writes no .g01.bak
+        g01n = os.path.join(d, "n.g01")
+        _g01(g01n, _grid())
+        assert bm.main(["generate", g01n, "--no-backup"]) == 0
+        assert not os.path.exists(g01n + ".bak"), "--no-backup still wrote a .g01.bak"
+    finally:
+        shutil.rmtree(d)
+
+
+def _two_area_g01(path):
+    """Two 2D areas in one .g01: 'Downstream' then 'Upstream' (shifted 2000 ft east)."""
+    a = os.path.join(os.path.dirname(path), "_a.tmp")
+    b = os.path.join(os.path.dirname(path), "_b.tmp")
+    _g01(a, _grid())
+    _g01(b, _grid() + [2000.0, 0.0], per=PER + [2000.0, 0.0], name="Upstream")
+    ta = open(a, newline="").read().split("\r\n")
+    tb = open(b, newline="").read().split("\r\n")[1:]   # drop the second Geom Title
+    with open(path, "w", newline="") as f:
+        f.write("\r\n".join(ta[:-1] + tb))
+    os.remove(a)
+    os.remove(b)
+
+
+@test
+def boannmesh_generate_gate_failure_leaves_the_g01_untouched_and_exits_nonzero():
+    """Review of #763: the gate runs on the new points BEFORE anything is written. A failing
+    area (here the second of two) leaves the .g01 byte-for-byte as it was, writes no .g01.bak
+    and exits 1; the passing first area is not rewritten either."""
+    _need()
+    from nd_breach_runner.core import boannmesh_cvt as cvt
+    d = tempfile.mkdtemp()
+    real_q = cvt.quality
+    try:
+        g01 = os.path.join(d, "m.g01")
+        _two_area_g01(g01)
+        assert [a["name"] for a in bm.read_g01(g01)] == ["Downstream", "Upstream"]
+        before = open(g01, "rb").read()
+
+        def gate_fails_upstream(points, perimeter, cell, **k):
+            g = real_q(points, perimeter, cell, **k)
+            if float(np.min(np.asarray(perimeter)[:, 0])) >= 1999.0:
+                g = dict(g, ok=False, why=["forced failure"])
+            return g
+        cvt.quality = gate_fails_upstream
+        assert bm.main(["generate", g01]) == 1
+        assert open(g01, "rb").read() == before, "a failed generate changed the .g01"
+        assert not os.path.exists(g01 + ".bak"), "a failed generate wrote a .g01.bak"
+        cvt.quality = real_q
+        # both pass -> both areas rewritten in one go, exit 0
+        assert bm.main(["generate", g01]) == 0
+        after = bm.read_g01(g01)
+        assert len(after) == 2 and open(g01, "rb").read() != before
+        # a bad --count stops before any write
+        now = open(g01, "rb").read()
+        assert bm.main(["generate", g01, "--count", "-1", "--no-backup"]) == 2
+        assert open(g01, "rb").read() == now
+    finally:
+        cvt.quality = real_q
+        shutil.rmtree(d)
+
+
+@test
+def boannmesh_generate_refuses_a_folder_with_several_g01_files():
+    _need()
+    d = tempfile.mkdtemp()
+    try:
+        for n in ("b.g01", "a.g01"):
+            _g01(os.path.join(d, n), _grid())
+        before = {n: open(os.path.join(d, n), "rb").read() for n in ("a.g01", "b.g01")}
+        assert bm.main(["generate", d]) == 2
+        for n, raw in before.items():
+            assert open(os.path.join(d, n), "rb").read() == raw, n + " was changed"
+        # naming the file is fine
+        assert bm.main(["generate", os.path.join(d, "a.g01"), "--no-backup"]) == 0
+        assert open(os.path.join(d, "b.g01"), "rb").read() == before["b.g01"]
+    finally:
+        shutil.rmtree(d)
+
+
+@test
+def boannmesh_generate_refuses_culverts_and_a_preprocessed_hdf():
+    _need()
+    from nd_breach_runner.core import boannmesh_cvt as cvt
+    d = tempfile.mkdtemp()
+    try:
+        g01 = os.path.join(d, "m.g01")
+        _g01(g01, _grid())
+        base = open(g01, newline="").read()
+        # a culvert connection -> refused without --allow-culverts
+        conn = ("Connection=Culvert 1       ,500,400\r\nConnection Line=2\r\n" +
+                "".join(cvt._xy_lines([(500.0, 300.0), (500.0, 500.0)])) +
+                "\r\nConnection Culv=-1\r\n")
+        with open(g01, "w", newline="") as f:
+            f.write(base + conn)
+        before = open(g01, "rb").read()
+        assert bm.main(["generate", g01, "--no-backup"]) == 2
+        assert open(g01, "rb").read() == before
+        bl = cvt.read_g01_breaklines(g01, connections=True)
+        assert [b["name"] for b in bl] == ["Culvert 1"] and bl[0]["culvert"]
+        # a preprocessed .g01.hdf -> refused without --drop-hdf; moved aside with it
+        _g01(g01, _grid())
+        open(g01 + ".hdf", "wb").write(b"old mesh")
+        before = open(g01, "rb").read()
+        assert bm.main(["generate", g01, "--no-backup"]) == 2
+        assert open(g01, "rb").read() == before
+        assert bm.main(["generate", g01, "--no-backup", "--drop-hdf"]) == 0
+        assert not os.path.exists(g01 + ".hdf") and os.path.exists(g01 + ".hdf.stale")
+    finally:
+        shutil.rmtree(d)
+
+
+@test
+def boannmesh_generate_rewrites_an_area_with_a_latin1_name():
+    _need()
+    d = tempfile.mkdtemp()
+    try:
+        g01 = os.path.join(d, "m.g01")
+        _g01(g01, _grid(), name="Caf\xe9")
+        raw = open(g01, newline="").read()
+        with open(g01, "wb") as f:                           # write the name as one Latin-1 byte
+            f.write(raw.encode("latin-1"))
+        assert [a["name"] for a in bm.read_g01(g01)] == ["Caf\xe9"]
+        assert bm.main(["generate", g01, "--no-backup"]) == 0
+        assert b"Storage Area=Caf\xe9" in open(g01, "rb").read()
+    finally:
+        shutil.rmtree(d)
