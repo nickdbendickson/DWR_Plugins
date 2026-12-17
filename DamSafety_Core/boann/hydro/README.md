@@ -1084,6 +1084,58 @@ breakline_heights metres        # optional: keep heights that are metres but rea
   half a metre too low.
 - TOML: `[sources] breaklines` and `breakline_dem`; `breakline_width` goes in `[solver]`.
 
+## Width-aware channels (`channelfile`; ACC, Boann 14.14.0)
+
+A cell holds one bed, so a ditch narrower than the cell is either averaged away (the cell's mean
+ground is only w D lower, w = W / dx: storage is right but the ditch's conveyance is lost and the
+flood runs late along it) or burned in as the cell minimum (the whole cell sits at the ditch bed:
+the timing comes back, but the cell stores and conveys a ditch dx wide, about twice the flow of a
+4 m ditch in a 10 m cell). A channel line keeps the ditch's own width W and depth D inside the
+cell, the sub-grid channel of Neal, Schumann & Bates (2012, Water Resour. Res. 48, W11506):
+
+```
+channelfile ditches.geojson   # LineString / MultiLineString, properties width (m), depth (m); or text lines name width depth x1 y1 x2 y2 ...
+channel_width 4               # m: for features without a width
+channel_depth 0.6             # m: bank above the channel invert, for features without a depth
+channel_dem mean              # mean (default): the DEM is the cell's mean ground, the invert is z - D (1 - w)
+                              # invert: the DEM already holds the channel bed in the cell (a minimum resample, a burned-in DEM)
+```
+
+- **Cells.** The line is walked cell by cell (4-connected; a corner crossing goes through the side
+  cell it passes nearer). Each cell it crosses is a channel cell with plan share w = W L / dx^2
+  (L the line's length in the cell; W / dx straight across; at most 0.95) and bank depth D. Its
+  bed is the channel invert. The state stays the cell's volume / dx^2, so continuity, the
+  positivity limiter, point inflows, rain and the mass check are the plain engine's; the water
+  level comes from the stage curve s = h / w while the water is in the channel (h <= w D) and
+  s = h + D (1 - w) over the bank.
+- **Faces.** A face the line walks through (and the edge face it leaves the grid by) carries the
+  compound section: from the face bed (the higher invert), effective depth he = w_f hf + (1 - w_f)
+  (hf - Df)+ in the pressure term and conveyance k = w_f hf^(5/3) + (1 - w_f) (hf - Df)+^(5/3) in
+  Manning friction (cf = g dt n^2 he / k^2; the plain h^(-7/3) at w_f = 1), w_f = W / dx, Df the
+  lower bank above the face bed (`a9_face_ch`, `a9_edge_ch`). Every other face of a channel cell is
+  the plain face on the cells' levels, so water leaves the ditch sideways only over the bank. The
+  ditch keeps its own celerity: conveyance and storage both scale with W.
+- **Outputs.** A channel cell reports its stage, the depth in the channel (.max, .wd, arrival,
+  hazard), its level as invert + stage, and a channel face's speed as q / he.
+- **Limits.** ACC only: FV1, FV2, DG2, sub-grid FV, NIT and the quadtree ACC stop with a message.
+  A deck with a bridge or structure file (pumps included) and a channel file stops (their rules
+  read the plain cell depth). A breakline crest face keeps the crest rule (no channel section on it). A
+  channel as wide as the cell or wider is left out with a note: the grid resolves it, burn it
+  into the DEM. The width and depth come from the line file; Boann does not measure them from a
+  finer DEM. The edge face a line leaves by is a channel face; a ditch that ends inside the grid
+  ends in a cell. A `startfile` depth on a channel cell is read as the stage.
+- **Culverts (Boann 14.15.0).** A `culvertfile` runs with the channels. The channels are placed
+  first, so a culvert's patches are chosen on the channel invert (`_below_soffit`, `crest_above`);
+  a channel patch cell's level is invert + stage, it is wet on the stage, the equalisation cap uses
+  the patches' water-surface plan area (w dx^2 while the water is in the channel, dx^2 over the
+  bank) and the receiving patch shares the volume by plan area (the giving patch gives in
+  proportion to its water, as before). Tests: `DamSafety_Runner/tests/test_boann_channel_culvert.py`.
+- A deck without `channelfile`, or one whose lines miss the grid, runs bit for bit as before.
+
+Synthetic check (6 km x 400 m plane, slope 0.0002, n 0.05, 4 m x 0.6 m ditch, 20 m3/s for 6 h;
+the 1 m grid the reference): see `DamSafety_Runner/tests/test_boann_channel.py` and the numbers
+in the 14.14.0 entry of version.py.
+
 ## Weirs, roads, gates and pumps (`structurefile`; ACC, NIT and FV1, Boann 14.3.0; DG2, Boann 14.9.0; FV2, Boann 14.10.0)
 
 One GeoJSON file, one feature per structure, the `type` property saying what it is. Weir, road and

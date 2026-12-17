@@ -30,7 +30,9 @@ HERE = os.path.dirname(os.path.abspath(mfb.__file__))
 COPIED = ("a9_max", "a9_min", "a9_inv73", "a9_series", "a9_crest_cap", "a9_stepping", "a9_begin",
           "a9_end", "a9_speed",
           # Boann 12.4.0: culvert links and bridges
-          "a9_ctab", "a9_patch_eta", "a9_patch_water", "a9_culverts", "a9_bface", "a9_bridge")
+          "a9_ctab", "a9_patch_eta", "a9_patch_water", "a9_culverts", "a9_bface", "a9_bridge",
+          # Boann 14.15.0: culvert patches on width-aware channels (cells 0 on the quadtree)
+          "a9_stage", "a9_pstage", "a9_parea", "a9_patch_area")
 COPIED_BLOCKS = (("#ifndef MF_CPU", "#define A9_ROWS 1"),
                  ("// edge kinds (spec: Edge kinds)", "#define A9_RW 8 "),
                  ("#define A9_CREST_C", "#define A9_CREST_M"),

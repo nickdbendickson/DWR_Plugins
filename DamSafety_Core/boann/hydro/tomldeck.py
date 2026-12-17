@@ -37,6 +37,8 @@ writes that .par so it can be read or kept.
     breaklines = "fills.geojson" # breaklinefile: crests on cell edges (ACC, FV1, DG2, subfv)
     breakline_dem = "lidar1m.asc"  # breaklinedem: where crests come from when the lines carry no z
     structures = "works.geojson" # structurefile: weirs, roads, gates, pumps (ACC, NIT, FV1, FV2, DG2, subfv)
+    channels = "ditches.geojson" # channelfile: ditches narrower than a cell (ACC, 14.14.0;
+                                 # channel_width, channel_depth, channel_dem go in [solver])
     ice = "ice.geojson"          # icefile: static ice cover polygons (14.6.0; ice_thickness,
                                  # ice_n, ice_sg go in [solver])
     physicalinflow = true
@@ -123,7 +125,7 @@ PATHS = {("domain", "dem"): "DEMfile", ("domain", "roughness_file"): "manningfil
          ("sources", "reservoir"): "reservoirfile",
          ("sources", "culverts"): "culvertfile", ("sources", "bridges"): "bridgefile",
          ("sources", "breaklines"): "breaklinefile", ("sources", "breakline_dem"): "breaklinedem",
-         ("sources", "structures"): "structurefile",
+         ("sources", "structures"): "structurefile", ("sources", "channels"): "channelfile",
          ("sources", "ice"): "icefile", ("domain", "roughness_classes"): "nclassfile",
          ("domain", "roughness_depth_table"): "ndepthfile",
          ("output", "pointfile"): "pointfile", ("output", "flowlines"): "flowlines",

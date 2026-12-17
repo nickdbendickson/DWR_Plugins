@@ -59,6 +59,10 @@ class Deck:
         for key in ("demfile", "sim_time"):
             if key not in par:
                 raise EngineError("the .par file has no '{}'".format(key))
+        if has("channelfile"):
+            raise EngineError("the .par file has a channelfile (width-aware channels, channel.py), "
+                              "which only Boann's ACC engine runs. Use --solver acc, or drop the "
+                              "channelfile.")
         z, xll, yll, dx, nod = bl._load("DEM file", bl._read_asc, path("demfile"))
         z = np.where(z == nod, np.nan, z)
         self.ny, self.nx = z.shape

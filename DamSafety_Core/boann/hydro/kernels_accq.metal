@@ -567,12 +567,55 @@ inline real a9_ctab(device const real* tb, real hw, real dh, real hwmax, real dh
     return scale * sqrt(a9_max(q2, RL(0.0)));
 }
 
-inline real a9_patch_eta(device const real* z, device const real* h, device const uint* s_cell,
-                         uint s0, uint n, real h_dry) {
+// the channel stage of a mean depth hm (kernels_acc9.metal's, for the shared culvert helpers;
+// the quadtree ACC has no channels and never reaches it)
+inline real a9_stage(real hm, real w, real d) {
+    if (w <= RL(0.0)) {
+        return hm;
+    }
+    return hm <= w * d ? hm / w : hm + d * (RL(1.0) - w);
+}
+
+// -- culvert patches on width-aware channels (Boann 14.15.0) -------------------------------------
+// cg: the channel grids (w, then d, per cell; nm + Params.chan on the uniform ACC), cells: the
+// grid's cell count, 0 when the deck has no channels (cg is then not read and every helper below
+// is the plain-cell arithmetic of 14.14.0, bit for bit). On a channel cell the patch reads the
+// stage above its bed (the channel invert), wets on the stage, and its plan area is the channel's
+// w dx^2 while the water is in the channel (dx^2 over the bank); the receiving patch then shares
+// the volume by plan area (every receiving cell rises the same), the giving patch still gives in
+// proportion to its water (volume / dx^2), so the draw cap and mass balance are unchanged.
+inline real a9_pstage(device const real* h, device const real* cg, uint cells, uint C) {
+    return cells == 0u ? h[C] : a9_stage(h[C], cg[C], cg[cells + C]);
+}
+
+// a patch cell's water-surface plan area (m2)
+inline real a9_parea(device const real* h, device const real* cg, uint cells, uint C, real a) {
+    if (cells == 0u) {
+        return a;
+    }
+    const real w = cg[C];
+    return (w > RL(0.0) && h[C] < w * cg[cells + C]) ? w * a : a;
+}
+
+// a patch's water-surface plan area (m2): n a on a deck without channels
+inline real a9_patch_area(device const real* h, device const real* cg, uint cells,
+                          device const uint* s_cell, uint s0, uint n, real a) {
+    if (cells == 0u) {
+        return (real)n * a;
+    }
+    real ar = RL(0.0);
+    for (uint s = s0; s < s0 + n; ++s) {
+        ar += a9_parea(h, cg, cells, s_cell[s], a);
+    }
+    return ar;
+}
+
+inline real a9_patch_eta(device const real* z, device const real* h, device const real* cg,
+                         uint cells, device const uint* s_cell, uint s0, uint n, real h_dry) {
     real es = RL(0.0), ws = RL(0.0), zmin = RL(0.0);
     for (uint s = s0; s < s0 + n; ++s) {
         const uint C = s_cell[s];
-        const real hh = h[C];
+        const real hh = a9_pstage(h, cg, cells, C);
         zmin = s == s0 ? z[C] : a9_min(zmin, z[C]);
         if (hh > h_dry) {
             es += hh + z[C];
@@ -621,9 +664,10 @@ inline real a9_pump(device const real* tb, uint nt, real e_in, real e_out, real 
     return tb[2u * nt - 1u];
 }
 
-inline void a9_culverts(device const real* z, device const real* h, device real* inq,
-                        device const uint* s_cell, device const real* ser_ab, device real* sdh,
-                        device real* st, constant Params& p) {
+inline void a9_culverts(device const real* z, device const real* h, device const real* cg,
+                        uint cells, device real* inq, device const uint* s_cell,
+                        device const real* ser_ab, device real* sdh, device real* st,
+                        constant Params& p) {
     const real dt = st[S_DT];
     if (dt <= RL(0.0)) {
         return;
@@ -638,8 +682,8 @@ inline void a9_culverts(device const real* z, device const real* h, device real*
         const uint s_st = (uint)(hd[13] + RL(0.5));
         const uint l_in = (uint)(hd[17] + RL(0.5)), m_in = (uint)(hd[18] + RL(0.5));
         const uint l_out = (uint)(hd[19] + RL(0.5)), m_out = (uint)(hd[20] + RL(0.5));
-        const real e_in = a9_patch_eta(z, h, s_cell, l_in, m_in, p.h_dry);
-        const real e_out = a9_patch_eta(z, h, s_cell, l_out, m_out, p.h_dry);
+        const real e_in = a9_patch_eta(z, h, cg, cells, s_cell, l_in, m_in, p.h_dry);
+        const real e_out = a9_patch_eta(z, h, cg, cells, s_cell, l_out, m_out, p.h_dry);
         const real w_in = a9_patch_water(h, s_cell, s_in, n_in, a);
         const real w_out = a9_patch_water(h, s_cell, s_out, n_out, a);
         const real de = e_in - e_out;
@@ -658,7 +702,8 @@ inline void a9_culverts(device const real* z, device const real* h, device real*
             q = -a9_ctab(blk + (uint)(hd[bl ? 22 : 8] + RL(0.5)), e_out - hd[1], -de, hd[2], hd[4],
                          nh, nt);
         }
-        const real ain = (real)n_in * a, aout = (real)n_out * a;
+        const real ain = a9_patch_area(h, cg, cells, s_cell, s_in, n_in, a);
+        const real aout = a9_patch_area(h, cg, cells, s_cell, s_out, n_out, a);
         const real m = hd[16];
         const real qeq = m > RL(0.0) ? m * fabs(de) * (ain * aout / (ain + aout)) / dt
                                      : RL(3.0e38);
@@ -695,9 +740,12 @@ inline void a9_culverts(device const real* z, device const real* h, device real*
             inq[C] -= d;                 // the limiter keeps this water in the cell
         }
         const real give = v / (real)rn;
+        const real arecv = q > RL(0.0) ? aout : ain;
         for (uint s = r0; s < r0 + rn; ++s) {
-            sdh[s] = give;
-            inq[s_cell[s]] += give;      // and lets the cell pass on what it gets
+            const real gs = cells == 0u ? give
+                                        : v * (a9_parea(h, cg, cells, s_cell[s], a) / arecv);
+            sdh[s] = gs;
+            inq[s_cell[s]] += gs;        // and lets the cell pass on what it gets
         }
     }
 }
@@ -782,7 +830,7 @@ kernel void k_head(AQ_ARGS) {
         if (p.n_culv != 0u) {
             // culvert patches and level cells are fine leaves (engine_accq.mesh_levels), so
             // the uniform ACC's culvert step reads and plans them unchanged
-            a9_culverts(z, h, inq, s_cell, ser_ab, sdh, st, p);
+            a9_culverts(z, h, nm, 0u, inq, s_cell, ser_ab, sdh, st, p);   // no channels
         }
     }
 }

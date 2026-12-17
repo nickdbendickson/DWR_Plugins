@@ -142,6 +142,7 @@ struct Params {
     uint loss;            // 1: rainfall losses (losses.py): nm[nx*ny + C] is cell C's share of the
                           // rain that reaches the grid (0..1); 0: every cell gets all of it
     uint ndep;            // Boann 14.6.0: where the depth-varying n grids start in nm (0 = off; k_ndep)
+    uint chan;            // Boann 14.14.0: where the channel grids start in nm (0 = off; channel.py)
     real dx;
     real dt_max;          // initial_tstep
     real alpha;           // min(cfl, CFL_MAX)
@@ -258,6 +259,101 @@ inline real a9_face(real etaL, real etaR, real zf, real q, real qa, real qb, rea
         qn = a9_fric(q - press, cf, qp, p);
     }
     return qn;
+}
+
+// -- width-aware channels (Boann 14.14.0; channel.py; Params.chan > 0) ---------------------------
+//
+// Four grids follow in nm from nm[chan]: each cell's channel plan share w (0: no channel) and bank
+// depth d above its bed (the channel invert), then each x face's and each y face's channel width
+// share wf (0: a plain face). h stays the cell's volume / dx^2, so continuity, the limiter and the
+// mass totals are the plain engine's; a channel cell's level is its invert plus the stage
+// s(h) = h / w in the channel (h <= w d), h + d (1 - w) over the bank. A channel face takes the
+// compound section: effective depth he = wf hf + (1 - wf) (hf - df)+ in the pressure term and
+// conveyance k = wf hf^(5/3) + (1 - wf) (hf - df)+^(5/3) in the friction, cf = g dt n^2 he / k^2
+// (the plain h^(-7/3) at wf = 1), df the lower bank above the face bed. Nothing here runs when
+// Params.chan is 0, so a deck without a channel file computes exactly as before.
+inline real a9_stage(real hm, real w, real d) {
+    if (w <= RL(0.0)) {
+        return hm;
+    }
+    return hm <= w * d ? hm / w : hm + d * (RL(1.0) - w);
+}
+
+// the mean depth (volume / dx^2) of a cell at stage s: the inverse of a9_stage
+inline real a9_mdepth(real s, real w, real d) {
+    if (w <= RL(0.0)) {
+        return s;
+    }
+    return s <= d ? w * s : s - d * (RL(1.0) - w);
+}
+
+// cell C's stage (its depth above the bed: the channel invert on a channel cell)
+inline real a9_cstage(device const real* h, device const real* nm, uint C, constant Params& p) {
+    const uint cells = p.nx * p.ny;
+    return a9_stage(h[C], nm[p.chan + C], nm[p.chan + cells + C]);
+}
+
+// cell C's bank: its bed plus the channel's bank depth (its bed on a plain cell)
+inline real a9_cbank(device const real* z, device const real* nm, uint C, constant Params& p) {
+    return z[C] + nm[p.chan + p.nx * p.ny + C];
+}
+
+// the channel width share of x face f (axis 0) or y face f (axis 1); 0: a plain face
+inline real a9_fwidth(device const real* nm, uint f, uint axis, constant Params& p) {
+    const uint cells = p.nx * p.ny;
+    return nm[p.chan + 2u * cells + (axis == 0u ? 0u : p.ny * (p.nx + 1u)) + f];
+}
+
+// h^(5/3) as h^4 h^(-7/3): IEEE + and * only, as the friction power (a9_inv73)
+inline real a9_p53(real hh) {
+    real h2 = hh * hh;
+    return (h2 * h2) * a9_inv73(hh);
+}
+
+// effective depth of a compound face at flow depth hc (from the face bed)
+inline real a9_heff(real hc, real wf, real df) {
+    return wf * hc + (RL(1.0) - wf) * a9_max(hc - df, RL(0.0));
+}
+
+// conveyance k n of a compound face at flow depth hc (H_DRY < hc <= H_MAX)
+inline real a9_kch(real hc, real wf, real df, constant Params& p) {
+    real k = wf * a9_p53(hc);
+    real hb = hc - df;
+    if (hb > p.h_dry) {
+        k = k + (RL(1.0) - wf) * a9_p53(hb);
+    }
+    return k;
+}
+
+// a9_face on a channel face: the same steps with the compound section's depth and conveyance
+inline real a9_face_ch(real etaL, real etaR, real zf, real q, real qa, real qb, real qp,
+                       real nf2, real wf, real df, real dt, constant Params& p) {
+    real hf = a9_max(etaL, etaR) - zf;
+    if (hf <= p.h_dry) {
+        return RL(0.0);
+    }
+    real hc = a9_min(hf, p.h_max);
+    real he = a9_heff(hc, wf, df);
+    real kk = a9_kch(hc, wf, df, p);
+    if (he <= p.h_dry || kk <= RL(0.0)) {
+        return RL(0.0);
+    }
+    real S = (etaR - etaL) / p.dx;
+    real cf = p.g * dt * nf2 * (he / (kk * kk));
+    real press = p.g * he * dt * S;
+    real th = p.theta;
+    real qw = th * q + (RL(1.0) - th) * RL(0.5) * (qa + qb);
+    real qn = a9_fric(qw - press, cf, qp, p);
+    if (th < RL(1.0) && ((qn > RL(0.0) && S > RL(0.0)) || (qn < RL(0.0) && S < RL(0.0)))) {
+        qn = a9_fric(q - press, cf, qp, p);
+    }
+    return qn;
+}
+
+// the face bed's bank depth of a face between cells L and R with face bed zf: the lower bank
+inline real a9_fbank(device const real* z, device const real* nm, uint L, uint R, real zf,
+                     constant Params& p) {
+    return a9_max(a9_min(a9_cbank(z, nm, L, p), a9_cbank(z, nm, R, p)) - zf, RL(0.0));
 }
 
 // -- bridges (Boann culvert and bridge design, 2026-12-05; bridge.py) -----------------------------
@@ -536,6 +632,39 @@ inline real a9_edge(uint kind, real level, real hcell, real zc, real eta_in, rea
     return qn;
 }
 
+// a9_edge on a channel cell (Params.chan > 0): hcell is the cell's stage; the open edge face
+// takes the compound section with width share wf (0 when the channel does not cross this edge:
+// only the bank above d conveys) and bank depth d
+inline real a9_edge_ch(uint kind, real level, real hcell, real zc, real eta_in, real qo, real qp,
+                       real n2c, real wf, real d, real dt, constant Params& p) {
+    real etac = zc + hcell;
+    real hf, eg, qprev;
+    if (kind == A9_FREE) {
+        hf = hcell;
+        eg = etac - fabs(etac - eta_in);
+        qprev = fabs(qo);
+    } else {
+        eg = level;
+        hf = a9_max(eg, etac) - zc;
+        qprev = qo;
+    }
+    if (hf <= p.h_dry) {
+        return RL(0.0);
+    }
+    real hc = a9_min(hf, p.h_max);
+    real he = a9_heff(hc, wf, d);
+    real kk = a9_kch(hc, wf, d, p);
+    if (he <= p.h_dry || kk <= RL(0.0)) {
+        return RL(0.0);
+    }
+    real So = (etac - eg) / p.dx;
+    real qn = a9_fric(qprev + p.g * he * dt * So, p.g * dt * n2c * (he / (kk * kk)), qp, p);
+    if (qn < RL(0.0) && (kind == A9_FREE || level < zc)) {
+        qn = RL(0.0);
+    }
+    return qn;
+}
+
 inline bool a9_stepping(device real* st, constant Params& p) {
     return p.mode == 0u && st[S_DT] > RL(0.0);
 }
@@ -727,13 +856,47 @@ inline real a9_ctab(device const real* tb, real hw, real dh, real hwmax, real dh
     return scale * sqrt(a9_max(q2, RL(0.0)));
 }
 
+// -- culvert patches on width-aware channels (Boann 14.15.0) -------------------------------------
+// cg: the channel grids (w, then d, per cell; nm + Params.chan on the uniform ACC), cells: the
+// grid's cell count, 0 when the deck has no channels (cg is then not read and every helper below
+// is the plain-cell arithmetic of 14.14.0, bit for bit). On a channel cell the patch reads the
+// stage above its bed (the channel invert), wets on the stage, and its plan area is the channel's
+// w dx^2 while the water is in the channel (dx^2 over the bank); the receiving patch then shares
+// the volume by plan area (every receiving cell rises the same), the giving patch still gives in
+// proportion to its water (volume / dx^2), so the draw cap and mass balance are unchanged.
+inline real a9_pstage(device const real* h, device const real* cg, uint cells, uint C) {
+    return cells == 0u ? h[C] : a9_stage(h[C], cg[C], cg[cells + C]);
+}
+
+// a patch cell's water-surface plan area (m2)
+inline real a9_parea(device const real* h, device const real* cg, uint cells, uint C, real a) {
+    if (cells == 0u) {
+        return a;
+    }
+    const real w = cg[C];
+    return (w > RL(0.0) && h[C] < w * cg[cells + C]) ? w * a : a;
+}
+
+// a patch's water-surface plan area (m2): n a on a deck without channels
+inline real a9_patch_area(device const real* h, device const real* cg, uint cells,
+                          device const uint* s_cell, uint s0, uint n, real a) {
+    if (cells == 0u) {
+        return (real)n * a;
+    }
+    real ar = RL(0.0);
+    for (uint s = s0; s < s0 + n; ++s) {
+        ar += a9_parea(h, cg, cells, s_cell[s], a);
+    }
+    return ar;
+}
+
 // mean level over a patch's wet cells (its lowest bed when none is wet)
-inline real a9_patch_eta(device const real* z, device const real* h, device const uint* s_cell,
-                         uint s0, uint n, real h_dry) {
+inline real a9_patch_eta(device const real* z, device const real* h, device const real* cg,
+                         uint cells, device const uint* s_cell, uint s0, uint n, real h_dry) {
     real es = RL(0.0), ws = RL(0.0), zmin = RL(0.0);
     for (uint s = s0; s < s0 + n; ++s) {
         const uint C = s_cell[s];
-        const real hh = h[C];
+        const real hh = a9_pstage(h, cg, cells, C);
         zmin = s == s0 ? z[C] : a9_min(zmin, z[C]);
         if (hh > h_dry) {
             es += hh + z[C];
@@ -783,9 +946,10 @@ inline real a9_pump(device const real* tb, uint nt, real e_in, real e_out, real 
     return tb[2u * nt - 1u];
 }
 
-inline void a9_culverts(device const real* z, device const real* h, device real* inq,
-                        device const uint* s_cell, device const real* ser_ab, device real* sdh,
-                        device real* st, constant Params& p) {
+inline void a9_culverts(device const real* z, device const real* h, device const real* cg,
+                        uint cells, device real* inq, device const uint* s_cell,
+                        device const real* ser_ab, device real* sdh, device real* st,
+                        constant Params& p) {
     const real dt = st[S_DT];
     if (dt <= RL(0.0)) {
         return;
@@ -800,8 +964,8 @@ inline void a9_culverts(device const real* z, device const real* h, device real*
         const uint s_st = (uint)(hd[13] + RL(0.5));
         const uint l_in = (uint)(hd[17] + RL(0.5)), m_in = (uint)(hd[18] + RL(0.5));
         const uint l_out = (uint)(hd[19] + RL(0.5)), m_out = (uint)(hd[20] + RL(0.5));
-        const real e_in = a9_patch_eta(z, h, s_cell, l_in, m_in, p.h_dry);
-        const real e_out = a9_patch_eta(z, h, s_cell, l_out, m_out, p.h_dry);
+        const real e_in = a9_patch_eta(z, h, cg, cells, s_cell, l_in, m_in, p.h_dry);
+        const real e_out = a9_patch_eta(z, h, cg, cells, s_cell, l_out, m_out, p.h_dry);
         const real w_in = a9_patch_water(h, s_cell, s_in, n_in, a);
         const real w_out = a9_patch_water(h, s_cell, s_out, n_out, a);
         const real de = e_in - e_out;
@@ -820,7 +984,8 @@ inline void a9_culverts(device const real* z, device const real* h, device real*
             q = -a9_ctab(blk + (uint)(hd[bl ? 22 : 8] + RL(0.5)), e_out - hd[1], -de, hd[2], hd[4],
                          nh, nt);
         }
-        const real ain = (real)n_in * a, aout = (real)n_out * a;
+        const real ain = a9_patch_area(h, cg, cells, s_cell, s_in, n_in, a);
+        const real aout = a9_patch_area(h, cg, cells, s_cell, s_out, n_out, a);
         const real m = hd[16];
         const real qeq = m > RL(0.0) ? m * fabs(de) * (ain * aout / (ain + aout)) / dt
                                      : RL(3.0e38);
@@ -857,9 +1022,12 @@ inline void a9_culverts(device const real* z, device const real* h, device real*
             inq[C] -= d;                 // the limiter keeps this water in the cell
         }
         const real give = v / (real)rn;
+        const real arecv = q > RL(0.0) ? aout : ain;
         for (uint s = r0; s < r0 + rn; ++s) {
-            sdh[s] = give;
-            inq[s_cell[s]] += give;      // and lets the cell pass on what it gets
+            const real gs = cells == 0u ? give
+                                        : v * (a9_parea(h, cg, cells, s_cell[s], a) / arecv);
+            sdh[s] = gs;
+            inq[s_cell[s]] += gs;        // and lets the cell pass on what it gets
         }
     }
 }
@@ -875,7 +1043,8 @@ kernel void k_head(A9_ARGS) {
     if (p.mode == 0u) {
         a9_begin(st, inq, s_cell, s_kind, s_ser, ser_ab, p);
         if (p.n_culv != 0u) {
-            a9_culverts(z, h, inq, s_cell, ser_ab, sdh, st, p);
+            a9_culverts(z, h, nm + p.chan, p.chan != 0u ? p.nx * p.ny : 0u, inq, s_cell, ser_ab,
+                        sdh, st, p);
         }
     }
 }
@@ -962,19 +1131,33 @@ kernel void k_faces(A9_ARGS) {
                 if (zo != A9_NOFACE) {
                     zf = a9_max(zf, ser_ab[zo + 2u]);
                 }
+                real eL = z[L] + h[L], eR = z[R] + h[R];
+                real cw = RL(0.0);
+                if (p.chan != 0u) {
+                    // channels (Boann 14.14.0): levels from the stage; a crest, bridge or
+                    // structure face keeps its own rule (the host leaves those plain)
+                    eL = z[L] + a9_cstage(h, nm, L, p);
+                    eR = z[R] + a9_cstage(h, nm, R, p);
+                    if (zo == A9_NOFACE && be == A9_NOFACE) {
+                        cw = a9_fwidth(nm, f, 0u, p);
+                    }
+                }
                 if (be != A9_NOFACE) {
-                    qn = a9_bridge(ser_ab, be, z[L] + h[L], z[R] + h[R], z[L], z[R], zf, qx[f],
+                    qn = a9_bridge(ser_ab, be, eL, eR, z[L], z[R], zf, qx[f],
                                    qx[f - 1u], qx[f + 1u], qp, nf * nf, dt, p);
+                } else if (cw > RL(0.0)) {
+                    qn = a9_face_ch(eL, eR, zf, qx[f], qx[f - 1u], qx[f + 1u], qp, nf * nf, cw,
+                                    a9_fbank(z, nm, L, R, zf, p), dt, p);
                 } else {
-                    qn = a9_face(z[L] + h[L], z[R] + h[R], zf, qx[f], qx[f - 1u],
+                    qn = a9_face(eL, eR, zf, qx[f], qx[f - 1u],
                                  qx[f + 1u], qp, nf * nf, dt, p);
                 }
                 if (zo != A9_NOFACE && ser_ab[zo + 3u] > RL(0.5)) {
                     // a weir, road or gate face (Boann 13.4.0): the update capped at the law
-                    qn = a9_structure(ser_ab, zo, qn, qx[f], z[L] + h[L], z[R] + h[R], z[L], z[R],
+                    qn = a9_structure(ser_ab, zo, qn, qx[f], eL, eR, z[L], z[R],
                                       st[S_TMID], p);
                 } else if (zf > a9_max(z[L], z[R])) {
-                    qn = a9_crest_cap(qn, z[L] + h[L], z[R] + h[R], zf);
+                    qn = a9_crest_cap(qn, eL, eR, zf);
                 }
             }
         } else {
@@ -989,13 +1172,20 @@ kernel void k_faces(A9_ARGS) {
                 if (nx >= 2u) {
                     uint I = west ? C + 1u : C - 1u;
                     if ((ok[I] & A9_OK_VALID) != 0) {
-                        eta_in = z[I] + h[I];
+                        eta_in = p.chan != 0u ? z[I] + a9_cstage(h, nm, I, p) : z[I] + h[I];
                     }
                 }
                 real level = kind == A9_LEVEL ? a9_series(ser_ab, eser[pos], st[S_TMID]) : RL(0.0);
                 real qo = west ? -qx[f] : qx[f];
                 real qp = (qy[r * nx + cc] + qy[(r + 1u) * nx + cc]) * RL(0.5);
-                real out = a9_edge(kind, level, h[C], z[C], eta_in, qo, qp, nm[C] * nm[C], dt, p);
+                real out;
+                if (p.chan != 0u && nm[p.chan + C] > RL(0.0)) {
+                    out = a9_edge_ch(kind, level, a9_cstage(h, nm, C, p), z[C], eta_in, qo, qp,
+                                     nm[C] * nm[C], a9_fwidth(nm, f, 0u, p),
+                                     nm[p.chan + nx * ny + C], dt, p);
+                } else {
+                    out = a9_edge(kind, level, h[C], z[C], eta_in, qo, qp, nm[C] * nm[C], dt, p);
+                }
                 qn = west ? -out : out;
             }
         }
@@ -1018,19 +1208,33 @@ kernel void k_faces(A9_ARGS) {
                 if (zo != A9_NOFACE) {
                     zf = a9_max(zf, ser_ab[zo + 2u]);
                 }
+                real eL = z[L] + h[L], eR = z[R] + h[R];
+                real cw = RL(0.0);
+                if (p.chan != 0u) {
+                    // channels (Boann 14.14.0): levels from the stage; a crest, bridge or
+                    // structure face keeps its own rule (the host leaves those plain)
+                    eL = z[L] + a9_cstage(h, nm, L, p);
+                    eR = z[R] + a9_cstage(h, nm, R, p);
+                    if (zo == A9_NOFACE && be == A9_NOFACE) {
+                        cw = a9_fwidth(nm, f, 1u, p);
+                    }
+                }
                 if (be != A9_NOFACE) {
-                    qn = a9_bridge(ser_ab, be, z[L] + h[L], z[R] + h[R], z[L], z[R], zf, qy[f],
+                    qn = a9_bridge(ser_ab, be, eL, eR, z[L], z[R], zf, qy[f],
                                    qy[f - nx], qy[f + nx], qp, nf * nf, dt, p);
+                } else if (cw > RL(0.0)) {
+                    qn = a9_face_ch(eL, eR, zf, qy[f], qy[f - nx], qy[f + nx], qp, nf * nf, cw,
+                                    a9_fbank(z, nm, L, R, zf, p), dt, p);
                 } else {
-                    qn = a9_face(z[L] + h[L], z[R] + h[R], zf, qy[f], qy[f - nx],
+                    qn = a9_face(eL, eR, zf, qy[f], qy[f - nx],
                                  qy[f + nx], qp, nf * nf, dt, p);
                 }
                 if (zo != A9_NOFACE && ser_ab[zo + 3u] > RL(0.5)) {
                     // a weir, road or gate face (Boann 13.4.0): the update capped at the law
-                    qn = a9_structure(ser_ab, zo, qn, qy[f], z[L] + h[L], z[R] + h[R], z[L], z[R],
+                    qn = a9_structure(ser_ab, zo, qn, qy[f], eL, eR, z[L], z[R],
                                       st[S_TMID], p);
                 } else if (zf > a9_max(z[L], z[R])) {
-                    qn = a9_crest_cap(qn, z[L] + h[L], z[R] + h[R], zf);
+                    qn = a9_crest_cap(qn, eL, eR, zf);
                 }
             }
         } else {
@@ -1045,14 +1249,21 @@ kernel void k_faces(A9_ARGS) {
                 if (ny >= 2u) {
                     uint I = north ? C + nx : C - nx;
                     if ((ok[I] & A9_OK_VALID) != 0) {
-                        eta_in = z[I] + h[I];
+                        eta_in = p.chan != 0u ? z[I] + a9_cstage(h, nm, I, p) : z[I] + h[I];
                     }
                 }
                 real level = kind == A9_LEVEL ? a9_series(ser_ab, eser[pos], st[S_TMID]) : RL(0.0);
                 real qo = north ? -qy[f] : qy[f];
                 uint xf = rr * (nx + 1u) + c;
                 real qp = (qx[xf] + qx[xf + 1u]) * RL(0.5);
-                real out = a9_edge(kind, level, h[C], z[C], eta_in, qo, qp, nm[C] * nm[C], dt, p);
+                real out;
+                if (p.chan != 0u && nm[p.chan + C] > RL(0.0)) {
+                    out = a9_edge_ch(kind, level, a9_cstage(h, nm, C, p), z[C], eta_in, qo, qp,
+                                     nm[C] * nm[C], a9_fwidth(nm, f, 1u, p),
+                                     nm[p.chan + nx * ny + C], dt, p);
+                } else {
+                    out = a9_edge(kind, level, h[C], z[C], eta_in, qo, qp, nm[C] * nm[C], dt, p);
+                }
                 qn = north ? -out : out;
             }
         }
@@ -1219,6 +1430,10 @@ kernel void k_update(A9_ARGS) {
                     continue;
                 }
                 real hn = a9_max(a9_series(ser_ab, s_ser[s], tm) - z[C], RL(0.0));
+                if (p.chan != 0u) {
+                    // a level is a stage on a channel cell (Boann 14.14.0)
+                    hn = a9_mdepth(hn, nm[p.chan + C], nm[p.chan + nx * ny + C]);
+                }
                 sdh[s] = (hn - hc) * a;
                 hc = hn;
             }
@@ -1275,6 +1490,12 @@ inline real a9_speed(real q, real hf, constant Params& p) {
     return hf > p.h_vel ? fabs(q) / hf : RL(0.0);
 }
 
+// the depth a face's speed is taken over (Boann 14.14.0): the effective depth of a channel face
+// (wf > 0), else the flow depth hf
+inline real a9_hsp(real hf, real wf, real df) {
+    return wf > RL(0.0) ? a9_heff(hf, wf, df) : hf;
+}
+
 // maxima, arrival and the wave speed of the new state (spec: Outputs and maxima, Time step)
 kernel void k_obs(A9_ARGS) {
     if (p.mode == 0u && st[S_DT] <= RL(0.0)) {
@@ -1305,6 +1526,42 @@ kernel void k_obs(A9_ARGS) {
             if (r + 1u < ny) {
                 uint S = C + nx;
                 hs = a9_max(z[S] + h[S], etac) - a9_max(z[S], zc);
+            }
+            if (p.chan != 0u) {
+                // channels (Boann 14.14.0): the cell's depth is its stage; a channel face's
+                // speed is q over its effective depth
+                const uint cells = nx * ny;
+                const real wc = nm[p.chan + C], dc = nm[p.chan + cells + C];
+                hc = a9_cstage(h, nm, C, p);
+                etac = zc + hc;
+                hw = a9_hsp(hc, wc > RL(0.0) ? a9_fwidth(nm, xw, 0u, p) : RL(0.0), dc);
+                he = a9_hsp(hc, wc > RL(0.0) ? a9_fwidth(nm, xw + 1u, 0u, p) : RL(0.0), dc);
+                hn = a9_hsp(hc, wc > RL(0.0) ? a9_fwidth(nm, C, 1u, p) : RL(0.0), dc);
+                hs = a9_hsp(hc, wc > RL(0.0) ? a9_fwidth(nm, C + nx, 1u, p) : RL(0.0), dc);
+                if (c > 0u) {
+                    uint W = C - 1u;
+                    real zf = a9_max(z[W], zc);
+                    hw = a9_hsp(a9_max(z[W] + a9_cstage(h, nm, W, p), etac) - zf,
+                                a9_fwidth(nm, xw, 0u, p), a9_fbank(z, nm, W, C, zf, p));
+                }
+                if (c + 1u < nx) {
+                    uint E = C + 1u;
+                    real zf = a9_max(z[E], zc);
+                    he = a9_hsp(a9_max(z[E] + a9_cstage(h, nm, E, p), etac) - zf,
+                                a9_fwidth(nm, xw + 1u, 0u, p), a9_fbank(z, nm, C, E, zf, p));
+                }
+                if (r > 0u) {
+                    uint N = C - nx;
+                    real zf = a9_max(z[N], zc);
+                    hn = a9_hsp(a9_max(z[N] + a9_cstage(h, nm, N, p), etac) - zf,
+                                a9_fwidth(nm, C, 1u, p), a9_fbank(z, nm, N, C, zf, p));
+                }
+                if (r + 1u < ny) {
+                    uint S = C + nx;
+                    real zf = a9_max(z[S], zc);
+                    hs = a9_hsp(a9_max(z[S] + a9_cstage(h, nm, S, p), etac) - zf,
+                                a9_fwidth(nm, C + nx, 1u, p), a9_fbank(z, nm, C, S, zf, p));
+                }
             }
             real ux = a9_max(a9_speed(qx[xw], hw, p), a9_speed(qx[xw + 1u], he, p));
             real uy = a9_max(a9_speed(qy[C], hn, p), a9_speed(qy[C + nx], hs, p));
