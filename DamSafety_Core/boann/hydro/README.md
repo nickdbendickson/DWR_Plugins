@@ -1118,12 +1118,18 @@ channel_dem mean              # mean (default): the DEM is the cell's mean groun
 - **Outputs.** A channel cell reports its stage, the depth in the channel (.max, .wd, arrival,
   hazard), its level as invert + stage, and a channel face's speed as q / he.
 - **Limits.** ACC only: FV1, FV2, DG2, sub-grid FV, NIT and the quadtree ACC stop with a message.
-  A deck with a culvert, bridge or structure file and a channel file stops (their rules read the
-  plain cell depth). A breakline crest face keeps the crest rule (no channel section on it). A
+  A deck with a bridge or structure file (pumps included) and a channel file stops (their rules
+  read the plain cell depth). A breakline crest face keeps the crest rule (no channel section on it). A
   channel as wide as the cell or wider is left out with a note: the grid resolves it, burn it
   into the DEM. The width and depth come from the line file; Boann does not measure them from a
   finer DEM. The edge face a line leaves by is a channel face; a ditch that ends inside the grid
   ends in a cell. A `startfile` depth on a channel cell is read as the stage.
+- **Culverts (Boann 14.15.0).** A `culvertfile` runs with the channels. The channels are placed
+  first, so a culvert's patches are chosen on the channel invert (`_below_soffit`, `crest_above`);
+  a channel patch cell's level is invert + stage, it is wet on the stage, the equalisation cap uses
+  the patches' water-surface plan area (w dx^2 while the water is in the channel, dx^2 over the
+  bank) and the receiving patch shares the volume by plan area (the giving patch gives in
+  proportion to its water, as before). Tests: `DamSafety_Runner/tests/test_boann_channel_culvert.py`.
 - A deck without `channelfile`, or one whose lines miss the grid, runs bit for bit as before.
 
 Synthetic check (6 km x 400 m plane, slope 0.0002, n 0.05, 4 m x 0.6 m ditch, 20 m3/s for 6 h;
