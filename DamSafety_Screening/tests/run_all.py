@@ -14,6 +14,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+REPO = os.path.dirname(os.path.dirname(HERE))
+
+
 def main():
     names = sorted(n for n in os.listdir(HERE) if n.startswith("test_") and n.endswith(".py"))
     counts = {"ok": 0, "SKIP": 0, "FAIL": 0}
@@ -21,6 +24,9 @@ def main():
     for name in names:
         env = dict(os.environ)
         env.pop("NDSUITE_SETTINGS", None)          # never the engineer's real settings file
+        # Screening 0.80.0: core/ files damsuite-core pins are shims onto DamSafety_Core (as in
+        # QGIS, where the plugins folder is on sys.path), so the repo root goes on the path too.
+        env["PYTHONPATH"] = os.pathsep.join([REPO] + [x for x in [env.get("PYTHONPATH")] if x])
         p = subprocess.run([sys.executable, os.path.join(HERE, name)], cwd=HERE, env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         out = p.stdout or ""

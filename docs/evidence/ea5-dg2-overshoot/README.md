@@ -15,7 +15,11 @@ LISFLOOD-FP 8.0 grids**. Full write-up: [`OVERSHOOT_FINDINGS.md`](OVERSHOOT_FIND
   **RMSE 0.0006 m** (identical domain-max 6.124 m at the same cell). danu-DG2 matches pub80
   cell-for-cell where they share a peak (r1101 c277): danu-off **6.971** ≈ pub80-cpu **6.956**;
   danu-on **7.255** ≈ pub80-gpu **7.275**. Each build's *global* max just lands on a different
-  front cell.
+  front cell. (danu-on used the DG2 slope limiter, which carried a y-axis stencil bug — found
+  during this work and since **fixed in danu PR #34**; the 7.255 m is a **pre-fix** figure and
+  is **not** a load-bearing comparison. See the caveat in [`OVERSHOOT_FINDINGS.md`](OVERSHOOT_FINDINGS.md):
+  the fix is limiter-on only and moves none of the limiter-off numbers above; its measured
+  effect on this deck is front-localized — ≤0.14 m at one front cell, RMSE 2.6 mm.)
 - **Mechanism:** `.max` is the running maximum of the **cell-mean** depth `H`
   (danu `swe/stats.cpp:164`), not a within-cell reconstruction peak. Unlimited DG2 ("DG2-NL",
   the published config) briefly computes a cell-mean surge +1.3–2.5 m above FV1 at a wet/dry

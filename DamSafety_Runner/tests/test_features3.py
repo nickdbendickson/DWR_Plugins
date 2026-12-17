@@ -287,14 +287,21 @@ def animation_from_the_workflow():
 def nested_run_hands_the_interface_flow_downstream():
     from nd_breach_runner.core import nested
     d = tempfile.mkdtemp()
-    # Both runs keep the shallow-outflow domain growth off (outflow_extend_pct=0): this test
-    # checks the nesting machinery, not that growth (which has its own test, run_grows_on_outflow).
-    # SyntheticTerrain is a flat plane, so the outflow growth never self-terminates there - the
-    # extent is bounded only by max_iterations and differs between the nested and plain paths,
-    # which would break the "extents agree closely" comparison below for a reason unrelated to
-    # the nesting it is meant to exercise.
+    # Both runs keep domain growth from deciding the comparison. Shallow-outflow growth is off
+    # (outflow_extend_pct=0; its own test is run_grows_on_outflow) and so is the volume-proportional
+    # step (proportional_growth=False; tests/test_v3169.py). This test checks the nesting hand-off.
+    # SyntheticTerrain is a valley that does not stop a growing edge by itself, so the extent is
+    # bounded only by max_iterations and would differ between the nested and plain paths for a
+    # reason unrelated to the nesting.
+    # Runner 3.169.0's proportional step does not change the interface hydrograph (peak 7,498 cfs,
+    # 488.3 ac-ft of the 500 ac-ft storage, the same with the step on or off) and the nested flood
+    # stays 1,408 ac: the coarse run's only edge over 1 ft is upstream and carried 12 percent of
+    # the handed volume, so it still moves the 3 mi minimum. The plain run's east edge carried
+    # 52 percent, so that step moved it 14.8 mi instead of 3 mi and the flooded area went from
+    # 1,286 ac to 2,580 ac (45 percent apart, outside the check below). With the fixed step the
+    # extents are 1,408 ac and 1,286 ac.
     st = _settings(cell_size_m=25.0, initial_length_mi=4.0, half_width_mi=0.4, max_iterations=2,
-                   sim_time_hr=None, outflow_extend_pct=0.0)
+                   sim_time_hr=None, outflow_extend_pct=0.0, proportional_growth=False)
     out = nested.run_nested(_dam(), (0.0, 0.0), st, SyntheticTerrain(), npy_writer,
                             os.path.join(d, "T1"), None, fine_cell_m=10.0, reach_mi=0.8,
                             fine_half_width_mi=0.2)
@@ -313,7 +320,7 @@ def nested_run_hands_the_interface_flow_downstream():
     # compare with a plain run at the coarse size: the flooded extents agree closely
     from nd_breach_runner.core import workflow
     st2 = _settings(cell_size_m=25.0, initial_length_mi=4.0, half_width_mi=0.4, max_iterations=2,
-                    sim_time_hr=None, outflow_extend_pct=0.0)
+                    sim_time_hr=None, outflow_extend_pct=0.0, proportional_growth=False)
     plain = workflow.run_dam(_dam(), (0.0, 0.0), st2, SyntheticTerrain(), npy_writer,
                              os.path.join(d, "plain"))
     a, b = out.summary["flooded_acres"], plain.summary["flooded_acres"]

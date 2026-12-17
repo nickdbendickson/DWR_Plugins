@@ -273,7 +273,7 @@ def hecras_barrel_end_with_no_full_cell_on_its_line_moves_to_the_nearest_full_ce
 
 @test
 def boannmesh_generate_keeps_the_first_backup_across_repeated_runs():
-    """3.175.0: `boannmesh generate` rewrites the .g01 in place after a .g01.bak. A second run must
+    """3.176.0: `boannmesh generate` rewrites the .g01 in place after a .g01.bak. A second run must
     KEEP the first .g01.bak (the pristine original) rather than overwrite it with an
     already-rewritten .g01 - otherwise the hand-made original computation points could not be
     restored. --no-backup writes no .g01.bak at all."""

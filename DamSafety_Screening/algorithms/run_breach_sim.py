@@ -287,6 +287,10 @@ def _structures_gate(bld, cases, radius_m):
                         "the structure layer has no CRS, so its coordinates cannot be "
                         "compared with the study extent",
                         "Set the layer CRS. This is a missing CRS, not an extent mismatch.")
+    # Every dam skipped (all triage clears) or without a breach point: no dam is
+    # simulated, so there is no study extent to compare the structures with.
+    if not any(not rec.get("skip") and rec.get("breach_xy") for rec in cases):
+        return sg.check("ok", title, "no dam is simulated (every dam is skipped), so no study extent is checked")
     inside = False
     for rec in cases:
         if rec.get("skip") or not rec.get("breach_xy"):

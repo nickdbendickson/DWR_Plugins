@@ -1,4 +1,4 @@
-"""Unit tests for core/hecras_perim (the 2D-area perimeter corner chamfer, Runner 3.176.0).
+"""Unit tests for core/hecras_perim (the 2D-area perimeter corner chamfer, Runner 3.177.0).
 
 Pure numpy + stdlib: no GDAL, no HEC-RAS. Run in the suite (python3 -m
 nd_breach_runner.tests.run_tests) or directly (python3 -m nd_breach_runner.tests.test_hecras_perim).
