@@ -58,7 +58,7 @@ class DownloadDemAlgorithm(QgsProcessingAlgorithm):
             optional=True))
         self.addParameter(QgsProcessingParameterString("COUNTY", "County", optional=True))
         self.addParameter(QgsProcessingParameterNumber(
-            "CELL", "Cell size (m; used only if RES is not set)", NUM_DOUBLE, 10.0,
+            "CELL", "Cell size (m; 10 m = 32.8 ft; used only if RES is not set)", NUM_DOUBLE, 10.0,
             minValue=1.0, optional=True))
         self.addParameter(QgsProcessingParameterString("DWR_PATH", "ND LiDAR path", optional=True))
         self.addParameter(QgsProcessingParameterBoolean("ASCII_FT", "ND LiDAR ASCII feet grids", False))
@@ -68,7 +68,8 @@ class DownloadDemAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(QgsProcessingParameterFile(
             "DAM_FOLDER", "1 m tiles: dam folder", behavior=_FOLDER, optional=True))
         self.addParameter(QgsProcessingParameterNumber(
-            "DOMAIN_PAD_M", "1 m tiles: margin (m)", NUM_DOUBLE, 500.0, minValue=0.0))
+            "DOMAIN_PAD_M", "1 m tiles: margin (m; 500 m = 1,640 ft)", NUM_DOUBLE, 500.0,
+            minValue=0.0))
         self.addParameter(QgsProcessingParameterFile(
             "TILE_FOLDER", "1 m tiles: tile folder", behavior=_FOLDER, optional=True))
         self.addParameter(QgsProcessingParameterBoolean(

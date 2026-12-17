@@ -3,7 +3,7 @@ and can read a crest off a DEM. No QGIS window."""
 import os
 import tempfile
 
-from nd_breach_runner.tests.registry import test
+from nd_breach_runner.tests.registry import need_osgeo, test
 from nd_breach_runner import wizard_logic as wl
 from nd_breach_runner.core import dem_3dep
 
@@ -26,6 +26,7 @@ def finer_cell_needs_a_confirmation():
 
 @test
 def crest_from_a_metre_dem_is_feet():
+    need_osgeo()
     from osgeo import gdal, osr
     import numpy as np
     fd, path = tempfile.mkstemp(suffix=".tif")
@@ -57,6 +58,7 @@ def crest_from_a_metre_dem_is_feet():
 
 @test
 def dem_box_is_centred_without_a_bearing():
+    need_osgeo()
     box = dem_3dep.point_box(-97.39, 46.98, 1.0)
     assert box[2] > box[0] and box[3] > box[1]
     width = box[2] - box[0]
