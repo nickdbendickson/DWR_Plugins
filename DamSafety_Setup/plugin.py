@@ -43,6 +43,26 @@ def _set_reason(lbl, text):
     lbl.setVisible(bool(text))
 
 
+def dams_result_applies(page, deleted=None):
+    """True while Start here is still the window that asked for the dam list.
+
+    The download keeps running after Continue or close. Applying it then would
+    write the suite data folder after setup moved on, or touch a deleted page.
+    """
+    if page is None or not getattr(page, "_dams_open", False):
+        return False
+    if deleted is None:
+        try:
+            from qgis.PyQt import sip
+            deleted = sip.isdeleted
+        except Exception:                                        # noqa: BLE001
+            return True
+    try:
+        return not deleted(page)
+    except Exception:                                            # noqa: BLE001
+        return True
+
+
 # Style A (2026-11-02): each layer of the folder scan with what it is for, so a missing optional
 # layer reads as "less detail", not as an error. The notes are user-tested wording: keep them.
 SCAN_LAYERS = (
@@ -400,6 +420,10 @@ class FolderPage(QWizardPage):
             _msg("Could not start the dam-list download: {}".format(e))
             return
         page = self
+        if not getattr(self, "_dams_hooked", False):
+            self.wiz.finished.connect(self._leave_dam_download)
+            self._dams_hooked = True
+        self._dams_open = True
         flag = getattr(getattr(QgsTask, "Flag", QgsTask), "CanCancel", None)
         if flag is None:
             flag = getattr(QgsTask, "CanCancel", 0)
@@ -416,7 +440,8 @@ class FolderPage(QWizardPage):
                     r = PB.build(parent, only=["DWR_dams", "DWR_dam_lines"],
                                  progress=lambda p, m="": self.setProgress(p),
                                  log=lambda text: self.lines.append(str(text)),
-                                 cancel=self.isCanceled)
+                                 cancel=self.isCanceled, isolate_cancel=True,
+                                 sample=False)
                     self.error = "" if not r.get("failed") else "the pack build reported a failure"
                     return not r.get("failed")
                 except Exception as e:                           # noqa: BLE001
@@ -436,6 +461,8 @@ class FolderPage(QWizardPage):
                             fh.write("\n" + self.error + "\n")
                 except OSError:
                     log_path = parent
+                if not dams_result_applies(page):
+                    return
                 pack = os.path.join(parent, "ND_Dam_Suite_Pack")
                 if ok and os.path.isdir(pack):
                     page.path.setText(pack)
@@ -447,6 +474,10 @@ class FolderPage(QWizardPage):
         self._dams_task = DamListTask()
         _set_reason(self.reason, "Downloading the DWR dam list…")
         QgsApplication.taskManager().addTask(self._dams_task)
+
+    def _leave_dam_download(self, _result=0):
+        """Continue and close both finish the wizard. The download may still be running."""
+        self._dams_open = False
 
     def _alt(self, opener):
         """Close Start here and open the sample dam or the pack builder instead."""

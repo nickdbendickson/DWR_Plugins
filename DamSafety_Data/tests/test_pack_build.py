@@ -891,3 +891,38 @@ def test_the_sample_dam_is_left_out_of_partial_builds_and_other_areas(tmp_path, 
         fields=dict(SD.SAMPLES["T-SAMPLE"].fields, lon=-97.0)))
     r, _ = _build(out, nlcd, sample_fetch=never)                 # outside the pack's area
     assert r["sample"] == "" and r["sample_error"] == ""
+
+
+def test_isolated_build_leaves_the_shared_cancel_flag_alone():
+    from DamSafety_Data.damsuite import packengine as ENG
+    ENG._CANCEL.set()
+    PB._begin_build_cancel(True)
+    assert ENG._CANCEL.is_set()
+    assert PB._mark_build_cancel(True, lambda: True) is True
+    assert ENG._CANCEL.is_set()
+    ENG._CANCEL.clear()
+    assert PB._mark_build_cancel(True, lambda: False) is False
+    assert not ENG._CANCEL.is_set()
+    ENG._CANCEL.set()
+    PB._begin_build_cancel(False)
+    assert not ENG._CANCEL.is_set()
+    assert PB._mark_build_cancel(False, lambda: True) is True
+    assert ENG._CANCEL.is_set()
+    ENG._CANCEL.clear()
+
+
+def test_build_passes_isolate_cancel(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(PB, "check_target", lambda out, active=(): (
+        str(tmp_path / "p2"), str(tmp_path / "p1"), str(tmp_path / "wk")))
+
+    def fake_build(*args):
+        seen["isolate"] = args[-1]
+        return {"failed": {}}
+
+    monkeypatch.setattr(PB, "_build", fake_build)
+    monkeypatch.setattr(PB, "_lock", lambda wk, log: str(tmp_path / "no-lock"))
+    PB.build(str(tmp_path), only=["DWR_dams"], isolate_cancel=True, sample=False)
+    assert seen["isolate"] is True
+    PB.build(str(tmp_path), only=["DWR_dams"], sample=False)
+    assert seen["isolate"] is False

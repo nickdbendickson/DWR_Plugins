@@ -88,3 +88,16 @@ def test_broken_runner_wizard_is_shown(monkeypatch):
     monkeypatch.setattr(importlib, "import_module", fake)
     assert P.runner_wizard_module() is None
     assert seen and "broken install" in seen[0] and "Reinstall" in seen[0]
+
+
+class _Page(object):
+    def __init__(self, open_):
+        self._dams_open = open_
+
+
+def test_dam_list_result_applies_only_while_start_here_is_open():
+    assert P.dams_result_applies(None) is False
+    closed = _Page(False)
+    assert P.dams_result_applies(closed, deleted=lambda page: False) is False
+    assert P.dams_result_applies(_Page(True), deleted=lambda page: False) is True
+    assert P.dams_result_applies(_Page(True), deleted=lambda page: True) is False
