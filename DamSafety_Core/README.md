@@ -14,6 +14,7 @@ defaults, suite settings).
 | `boann/grid/` | BoannGrid, the terrain conditioner: depression fill, flow routing, road and culvert crossings, crest lines. See [boann/grid/README.md](boann/grid/README.md). |
 | `ui/` | The shared window files (tokens, widgets, tool dialog, suite home, suite settings, layer styles). |
 | `defaults.json` | The suite's shared starting values (sunny-day pool, PMF breach volume, failure mode, breach method, Manning's n 0.05). Do not edit this copy; change your own in *Plugins → Dam safety → Shared defaults*, which writes `~/DamSafety/defaults.json`. |
+| `damsuite_core/` | A vendored copy of **damsuite-core** ([nickdbendickson/damsuite-core](https://github.com/nickdbendickson/damsuite-core)), the suite's QGIS-free Python core: the screening science and chain steps, hazard charts, review and install helpers. `FILES.json` names the damsuite-core commit and version it came from and the sha256 of each file. Do not edit it here (see *Updating damsuite-core* below). The top-level name `damsuite_core` is this copy. |
 | `alias.py` | Makes each plugin's `damsuite/` and `ui/` shim the same module objects as Core's, so no two plugins can disagree. |
 
 ## Boann on this computer
@@ -32,3 +33,22 @@ A change to `damsuite/*.py` needs `python3 tools/damsuite_files.py` (regenerates
 a version bump in `metadata.txt` plus `docs/CHANGELOG.md`; a plugin version bump also updates
 `damsuite/versions.py`. `python3 tools/ci_checks.py` runs the same checks as CI's `fast-checks`.
 Tests: `DamSafety_Core/tests/`.
+
+## Updating damsuite-core
+
+`damsuite_core/` is a copy of the `damsuite_core` package of one damsuite-core commit, unedited
+(no tests, no docs). To move to another commit, with a clone of damsuite-core next to this repo:
+
+    git -C ../damsuite-core fetch
+    python3 tools/damsuite_core_files.py --vendor ../damsuite-core --commit <sha>
+    python3 tools/ci_checks.py
+
+`--vendor` takes the files from the commit itself (`git archive`), not from the clone's working
+tree, replaces `damsuite_core/` and rewrites `FILES.json` (repo, commit, version, sha256 of each
+file). Then bump Core's version and changelog as for any Core change, and run the Screening tests
+(`python3 DamSafety_Screening/tests/run_all.py`). CI (`tools/ci_checks.py`, "one damsuite_core
+copy") fails when a vendored file was edited by hand, when one of damsuite-core's byte copies of a
+`damsuite/` file (zipsafe, gdalsafe, nodata_sample, suitegpkg, tm11_curves) no longer equals
+Core's, or when a Screening `core/` file that should be a shim onto
+`damsuite_core/screening/science/` is not. A fix to one of those science files is made in
+damsuite-core (or in the plugin first, then synced there) and comes here by re-vendoring.

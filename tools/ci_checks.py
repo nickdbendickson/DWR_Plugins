@@ -14,6 +14,13 @@ deterministic, so they can gate every PR cheaply:
                         hash manifest DamSafety_Core/boann/FILES.json (every .py, .metal, .cpp,
                         .h) is current (tools/boann_files.py); against the base branch, a change
                         to any Boann file needs a BOANN_VERSION change too
+     one damsuite_core — DamSafety Core 1.27.0: damsuite-core (the QGIS-free core) is vendored once,
+                        in DamSafety_Core/damsuite_core/, unedited: its FILES.json (repo, commit,
+                        version, sha256 of every file) is current and its byte copies of Core
+                        damsuite files still equal them (tools/damsuite_core_files.py); the
+                        Screening's core/ copies of the files damsuite-core pins are the
+                        three-line shim onto DamSafety_Core.damsuite_core.screening.science, and
+                        the data files those modules read beside themselves are not duplicated
   2. version sanity   — each plugin metadata.txt has a well-formed version=
      version book      — DamSafety_Core/damsuite/versions.py RELEASE equals each plugin's
                         metadata.txt version; Hazard's constants.PLUGIN_VERSION and README.txt
@@ -92,6 +99,23 @@ BOANN_SHIMS = {"DamSafety_Runner/core/metalflood": "DamSafety_Core.boann.hydro",
                "DamSafety_Screening/core/metalflood": "DamSafety_Core.boann.hydro"}
 BOANN_PACKAGE = CORE + "/boann"
 
+# Core 1.27.0 / Screening 0.80.0: damsuite-core vendored once; the Screening's core/ files it pins
+# byte for byte (damsuite_core/screening/science/SOURCE.json, the DamSafety_Screening/core ones) are
+# this shim. Kept as files: hazard.py / nd_hazard.py / acer_tm11_charts.json (DamSafety Hazard's
+# chart sign-off installs the signed chart file beside the Screening's nd_hazard.py), inventory.py
+# (imports the plugin's dem_download) and lidar_tnm.py (QGIS's proxy via damsuite.netproxy).
+DAMSUITE_CORE_PACKAGE = CORE + "/damsuite_core"
+DSC_SHIM_TEXT = ("import sys\nfrom DamSafety_Core.damsuite_core.screening.science import {name} as _m\n"
+                 "sys.modules[__name__] = _m\n")
+DSC_SHIMS = {"DamSafety_Screening/core": (
+    "aadt_join.py", "breach_dir.py", "breach_hydro.py", "dem_zunit.py", "domain.py", "dugouts.py",
+    "errors.py", "estimate.py", "fv_engine.py", "gridutil.py", "hydrocond.py", "nd_counties.py",
+    "proj_offline.py", "proposed.py", "reservoir.py", "road_aadt.py", "solve_gate.py",
+    "solver_io.py", "storage.py", "terrain.py", "triage.py", "warp_opts.py")}
+# data files the shimmed modules open beside their own __file__ (so: the vendored copy's)
+DSC_NOT_DUPLICATED = ("DamSafety_Screening/core/nd_counties.geojson",
+                      "DamSafety_Screening/core/nd_outline_5070.json")
+
 # plugin-root files copied verbatim into more than one plugin (not shared via damsuite): they must
 # stay byte-identical so the two tools apply the same rule. {filename: (plugins that carry it)}.
 IDENTICAL_ACROSS_PLUGINS = {
@@ -128,13 +152,28 @@ def _fail(problems, msg):
     problems.append(msg)
 
 
+def _identical_source(root, plugin, name):
+    """The file whose bytes stand for <plugin>/<name>: the vendored damsuite-core module when the
+    plugin's file is the damsuite_core shim (Core 1.27.0), else the file itself."""
+    path = os.path.join(root, plugin, name)
+    folder, base = os.path.split(name)
+    if base in DSC_SHIMS.get("/".join(x for x in (plugin, folder) if x), ()):
+        try:
+            if _read(path) == DSC_SHIM_TEXT.format(name=base[:-3]):
+                return os.path.join(root, *DAMSUITE_CORE_PACKAGE.split("/"), "screening", "science",
+                                    base)
+        except OSError:
+            pass
+    return path
+
+
 def check_cross_plugin_identical(problems):
     import hashlib
     for name, plugins in IDENTICAL_ACROSS_PLUGINS.items():
         shas = {}
         for p in plugins:
             try:
-                with open(os.path.join(ROOT, p, name), "rb") as f:
+                with open(_identical_source(ROOT, p, name), "rb") as f:
                     shas[p] = hashlib.sha256(f.read()).hexdigest()
             except OSError:
                 _fail(problems, "{}/{} missing".format(p, name))
@@ -321,6 +360,50 @@ def check_one_boann(problems, root=None, ref=None):
         return
     for p in boann_files.version_problems(base_m, boann_files.manifest(pkg)):
         _fail(problems, "one Boann copy: " + p)
+
+
+def damsuite_core_shim_problems(root=None):
+    """Core 1.27.0: each DSC_SHIMS file is exactly the three-line shim, its target exists in the
+    vendored copy, and no DSC_NOT_DUPLICATED data file is back in the plugin."""
+    root = root or ROOT
+    out = []
+    science = os.path.join(root, *DAMSUITE_CORE_PACKAGE.split("/"), "screening", "science")
+    for folder in sorted(DSC_SHIMS):
+        if not os.path.isdir(os.path.join(root, folder.split("/", 1)[0])):
+            continue
+        for name in DSC_SHIMS[folder]:
+            path = os.path.join(root, *folder.split("/"), name)
+            if not os.path.isfile(path):
+                out.append("{}/{} missing (the shim onto {}/screening/science/{})".format(
+                    folder, name, DAMSUITE_CORE_PACKAGE, name))
+            elif _read(path) != DSC_SHIM_TEXT.format(name=name[:-3]):
+                out.append("{}/{} is not the three-line shim onto damsuite-core's copy (change "
+                           "damsuite-core and re-vendor, tools/damsuite_core_files.py)".format(
+                               folder, name))
+            if not os.path.isfile(os.path.join(science, name)):
+                out.append("{}/screening/science/{} missing (the shim's target)".format(
+                    DAMSUITE_CORE_PACKAGE, name))
+    for rel in DSC_NOT_DUPLICATED:
+        if os.path.exists(os.path.join(root, *rel.split("/"))):
+            out.append("{} is back: the module that reads it is the vendored one, which reads "
+                       "its own copy beside it".format(rel))
+    return out
+
+
+def check_one_damsuite_core(problems, root=None):
+    """Core 1.27.0: damsuite-core vendored once and unedited; the Screening's pinned copies are
+    shims onto it."""
+    root = root or ROOT
+    pkg = os.path.join(root, *DAMSUITE_CORE_PACKAGE.split("/"))
+    if not os.path.isdir(pkg):
+        _fail(problems, "one damsuite_core copy: {}/ missing".format(DAMSUITE_CORE_PACKAGE))
+        return
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import damsuite_core_files
+    for p in damsuite_core_files.check(pkg, root):
+        _fail(problems, "damsuite_core FILES.json: " + p)
+    for p in damsuite_core_shim_problems(root):
+        _fail(problems, "one damsuite_core copy: " + p)
 
 
 # Boann 10.0.1: Boann's own files name no other flood model (it is meant to stand alone, with a
@@ -970,6 +1053,7 @@ def main():
     for name, fn in (("no vendored copy (DamSafety Core)", check_no_vendored_copy),
                      ("one Boann copy (DamSafety Core)", check_one_boann),
                      ("Boann names no other model", check_boann_names),
+                     ("one damsuite_core copy (DamSafety Core)", check_one_damsuite_core),
                      ("versions", check_versions),
                      ("version bookkeeping", check_version_bookkeeping),
                      ("versions and changelogs vs main", check_against_base),
