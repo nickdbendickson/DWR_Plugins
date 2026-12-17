@@ -16,17 +16,23 @@ The point set is:
     * perimeter: one row inset h/2 inside the perimeter, spacing the local size h;
     * breaklines (dam crest, connection and band lines): along each line, at spacing h, a mirrored
       pair at +/- h/2 across the line normal, so the pair's shared Voronoi face lies on the line
-      (the same face HEC-RAS's breakline enforcement makes); where two lines meet, the pairs in the
-      junction are dropped and one point is placed at the junction (flagged);
+      (the same face HEC-RAS's breakline enforcement makes). Where two lines actually cross or
+      one ends on another, the pairs within h of that spot are dropped and one point is placed
+      exactly on the crossing (flagged in `junctions`). Two lines that only run close to each
+      other keep their pairs: the offset shrinks to half the gap and the two inner points, which
+      then land on the mid-line between them, are shared, so each line still has its face. A
+      pair is kept or dropped as a unit (never one side alone), and breakline pairs win over the
+      perimeter row where the two crowd each other;
   free points, moved by Lloyd:
     * initialised by sampling the density rho = 1/h^2, then relaxed by a sample-based Lloyd
       iteration (cKDTree owner of a fixed quadrature grid, rho-weighted centroid), with no polygon
       clipping until the final Voronoi is built once for the checks.
 
-The size field h(x) is a raster at about h_base/4 spacing, refined (smaller h) near the breach,
-structures and fast-changing flow and coarsened (bigger h, up to h_max) in the flat fringe, with a
-grading limit so neighbours never jump more than g per step, and rescaled globally to hit a target
-cell count. The refinement terms that need terrain or flow rasters are optional: a term whose
+The size field h(x) is a raster at about h_base/4 spacing: h_base everywhere, refined (smaller h)
+near the breach, structures and fast-changing flow, capped at h_max, with a grading limit so
+neighbours never jump more than g per step. The fringe is not coarsened locally: the only
+coarsening is the global rescale (refine targets included) that hits a target cell count, and
+h_max is only a ceiling on that. The refinement terms that need terrain or flow rasters are optional: a term whose
 raster is missing is skipped (README section 3a).
 
 Needs numpy and scipy only (and, through boannmesh, GDAL for the final quality check). It imports
@@ -47,7 +53,20 @@ QUAD_FRAC = 1.0 / 3.0               # quadrature grid spacing ~ h_min x this
 GRID_FRAC = 0.25                    # size-field raster spacing ~ h_base x this
 SEED = 20261215                     # fixed so a build is deterministic (README 3c step 1)
 COUNT_TOL = 0.05                    # target cell count +/- 5 % (README 3a / test 6)
+COUNT_SLACK = 5                     # ... or this many points, whichever is more (tiny areas)
+COUNT_ATTEMPTS = 3                  # scale corrections before generate gives up on the count
 MAX_GRID_NODES = 4_000_000          # cap the size-field raster and the candidate / quadrature grids
+
+
+def _count_ok(total, target):
+    """Within COUNT_TOL of the target, or COUNT_SLACK points on a tiny area (where 5 % is less
+    than the point-to-point noise of one Lloyd run)."""
+    return abs(float(total) - float(target)) <= max(COUNT_TOL * float(target), COUNT_SLACK)
+
+
+class CvtCountError(ValueError):
+    """The point count could not be brought within COUNT_TOL of the target; the export falls
+    back to the grid rather than mesh the miss."""
 
 
 # --- opt-in gate --------------------------------------------------------------------------
@@ -60,6 +79,23 @@ def enabled(environ=None):
     """True only when NDBREACH_HECRAS_MESH=cvt. Everything else (unset, 'hec', anything) is the
     current behaviour, so the export is byte-identical to today."""
     return env_mode(environ) == "cvt"
+
+
+MESH_OPTION = "hecras_mesh"         # build option; wins over NDBREACH_HECRAS_MESH when set
+
+
+def mesh_mode(o=None, environ=None):
+    """(mode, source) for one export: the build option `hecras_mesh` when it is set, else the
+    NDBREACH_HECRAS_MESH environment variable, else 'hec'. Only 'cvt' turns the CVT layout on;
+    every other value is today's path. The export logs both, every run, so a variable left over
+    in a launch script or a service account shows in the run log."""
+    v = (o or {}).get(MESH_OPTION)
+    if v not in (None, ""):
+        return ("cvt" if str(v).strip().lower() == "cvt" else "hec"), "build option " + MESH_OPTION
+    env = os.environ if environ is None else environ
+    if env.get(MESH_ENV) not in (None, ""):
+        return env_mode(env), MESH_ENV
+    return "hec", "default"
 
 
 # --- small geometry helpers ---------------------------------------------------------------
@@ -112,10 +148,14 @@ def _poly_len(line):
 
 
 # --- the size field h(x) ------------------------------------------------------------------
-def _grade_limit(H, step, g, passes=200):
-    """h(x) <= h(y) + (g - 1) |x - y|: a few sweeps of a distance-based min filter so no two grid
-    neighbours (orthogonal or diagonal) differ by more than the grade allows."""
+def _grade_limit(H, step, g, passes=None):
+    """h(x) <= h(y) + (g - 1) |x - y|: sweeps of a distance-based min filter so no two grid
+    neighbours (orthogonal or diagonal) differ by more than the grade allows. Each sweep carries
+    the bound about one node, so the default runs until a full sweep changes nothing (at most the
+    raster's width + height sweeps), not a fixed count that a grade close to 1 could outrun."""
     H = H.copy()
+    if passes is None:
+        passes = int(H.shape[0] + H.shape[1] + 2)
     d = (g - 1.0) * step
     dd = (g - 1.0) * step * np.sqrt(2.0)
     for _ in range(passes):
@@ -162,6 +202,10 @@ class SizeField:
 
     @classmethod
     def build(cls, perimeter, h_base, refine=None, h_max=None, g=GRADE, step=None):
+        """The raster starts at h_base everywhere; `refine` can only pull it down; h_max is a
+        ceiling (it never raises a node, so with no target count the largest h is h_base); then
+        the grading limit. Spatial coarsening comes only from generate's global target-count
+        scale."""
         per = _open_ring(perimeter)
         lo, hi = per.min(0), per.max(0)
         span = float(max(hi - lo))
@@ -244,41 +288,223 @@ def perimeter_points(perimeter, sf):
     return _thin(np.asarray(pts, float).reshape(-1, 2), sf, 0.5)
 
 
-def breakline_points(lines, sf, perimeter=None):
-    """Mirrored pairs along each breakline at spacing h, offset h/2 across the line normal.
-    Returns (points, junctions): where pairs from different lines fall within h of each other the
-    pairs are dropped and one point placed at the junction (flagged in `junctions`)."""
+def _seg_intersections(A, B):
+    """Crossings between the segments of polylines A and B (each M x 2): a list of (x, y)."""
+    A = np.asarray(A, float).reshape(-1, 2)
+    B = np.asarray(B, float).reshape(-1, 2)
+    if len(A) < 2 or len(B) < 2:
+        return []
+    out = []
+    p, r = A[:-1], A[1:] - A[:-1]                      # A segments p + t r
+    q, sv = B[:-1], B[1:] - B[:-1]                     # B segments q + u s
+    for i0 in range(0, len(p), 512):                   # chunks keep the broadcast bounded
+        pp, rr = p[i0:i0 + 512, None, :], r[i0:i0 + 512, None, :]
+        den = rr[..., 0] * sv[None, :, 1] - rr[..., 1] * sv[None, :, 0]
+        qp = q[None, :, :] - pp
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = (qp[..., 0] * sv[None, :, 1] - qp[..., 1] * sv[None, :, 0]) / den
+            u = (qp[..., 0] * rr[..., 1] - qp[..., 1] * rr[..., 0]) / den
+        ok = (np.abs(den) > 1e-12) & (t >= 0.0) & (t <= 1.0) & (u >= 0.0) & (u <= 1.0)
+        for a, b in zip(*np.nonzero(ok)):
+            out.append(p[i0 + a] + t[a, b] * r[i0 + a])
+    return out
+
+
+def _nearest_on_polyline(pts, line):
+    """(distance, nearest point) from each of pts to the polyline `line`."""
+    pts = np.asarray(pts, float).reshape(-1, 2)
+    q = np.asarray(line, float).reshape(-1, 2)
+    best = np.full(len(pts), np.inf)
+    near = pts.copy()
+    if len(q) == 1:
+        d = np.hypot(*(pts - q[0]).T)
+        return d, np.repeat(q[:1], len(pts), 0)
+    for i in range(len(q) - 1):
+        a, ab = q[i], q[i + 1] - q[i]
+        L2 = float(ab @ ab)
+        t = np.zeros(len(pts)) if L2 <= 0 else np.clip(((pts - a) @ ab) / L2, 0.0, 1.0)
+        c = a + t[:, None] * ab
+        d = np.hypot(*(pts - c).T)
+        m = d < best
+        best[m], near[m] = d[m], c[m]
+    return best, near
+
+
+def _junctions(lines, sf):
+    """Where two different breaklines really meet: segment crossings, and an end of one line
+    within a quarter of the local h of another (a T or a shared end point). Crossings within h of
+    each other are merged into one. Lines that only run near each other are NOT junctions."""
+    qs = [np.asarray(ln, float).reshape(-1, 2) for ln in lines]
+    raw = []
+    for i in range(len(qs)):
+        for j in range(i + 1, len(qs)):
+            raw.extend(_seg_intersections(qs[i], qs[j]))
+            for a, b in ((i, j), (j, i)):
+                if len(qs[a]) < 1 or len(qs[b]) < 2:
+                    continue
+                ends = qs[a][[0, -1]]
+                d, near = _nearest_on_polyline(ends, qs[b])
+                tol = 0.25 * sf.h(ends)
+                for k in range(2):
+                    if d[k] <= tol[k]:
+                        raw.append(near[k])
+    if not raw:
+        return np.zeros((0, 2))
+    return np.asarray(_cluster(np.asarray(raw, float), sf), float).reshape(-1, 2)
+
+
+def _merge_shared(P, owner, sf, frac=0.3):
+    """Merge each point with its nearest point of ANOTHER line within frac x h (two parallel
+    lines' inner pair points, which both land on the mid-line). Returns (unique points, index of
+    each input point into them). Deterministic: points are visited in input order."""
     from scipy.spatial import cKDTree
-    pairs = []           # (a, b, mid, h, line_index)
-    for li, line in enumerate(lines):
-        for p, t in _walk(line, sf):
-            h = float(sf.h(np.atleast_2d(p))[0])
-            nv = np.array([-t[1], t[0]])
-            pairs.append((p + nv * h / 2.0, p - nv * h / 2.0, p, h, li))
-    if not pairs:
+    n = len(P)
+    uid = np.full(n, -1)
+    U = []
+    if n == 0:
+        return np.zeros((0, 2)), uid
+    h = sf.h(P)
+    tree = cKDTree(P)
+    for k in range(n):
+        if uid[k] >= 0:
+            continue
+        best, bd = -1, np.inf
+        for j in tree.query_ball_point(P[k], frac * float(h[k])):
+            if j == k or uid[j] >= 0 or owner[j] == owner[k]:
+                continue
+            d = float(np.hypot(*(P[j] - P[k])))
+            if d < frac * min(float(h[k]), float(h[j])) and d < bd:
+                best, bd = j, d
+        uid[k] = len(U)
+        if best >= 0:
+            uid[best] = len(U)
+            U.append(0.5 * (P[k] + P[best]))
+        else:
+            U.append(P[k])
+    return np.asarray(U, float).reshape(-1, 2), uid
+
+
+def _breakline_groups(lines, sf, perimeter=None):
+    """The breakline points as groups: one group per kept mirrored pair (two indices) and one per
+    junction (one index). Returns (P, groups, junction_index_list). Shared inner points of two
+    parallel lines appear once in P and in both groups."""
+    per = None if perimeter is None else _open_ring(perimeter)
+    qs = [np.asarray(ln, float).reshape(-1, 2) for ln in lines]
+    junc = _junctions(qs, sf)
+    raw, owner, pair_of = [], [], []
+    for li, q in enumerate(qs):
+        walk = _walk(q, sf)
+        if not walk:
+            continue
+        P = np.array([p for p, _ in walk])
+        T = np.array([t for _, t in walk])
+        H = sf.h(P)
+        # gap to the nearest other line, and which line that is
+        gap = np.full(len(P), np.inf)
+        gap_line = np.full(len(P), -1)
+        for lj, q2 in enumerate(qs):
+            if lj == li or len(q2) < 1:
+                continue
+            d, _ = _nearest_on_polyline(P, q2)
+            m = d < gap
+            gap[m], gap_line[m] = d[m], lj
+        jd = (np.hypot(*(P[:, None, :] - junc[None, :, :]).transpose(2, 0, 1)).min(1)
+              if len(junc) else np.full(len(P), np.inf))
+        for k in range(len(P)):
+            h = float(H[k])
+            if jd[k] <= h:
+                continue                               # inside a real junction: one point there
+            if gap[k] < 0.1 * h and gap_line[k] < li:
+                continue                               # the same line drawn twice: keep the first
+            off = 0.5 * min(h, gap[k]) if gap[k] < h else 0.5 * h
+            if off < 0.05 * h:
+                continue
+            nv = np.array([-T[k][1], T[k][0]])
+            a, b = P[k] + nv * off, P[k] - nv * off
+            if per is not None and not _inside(np.vstack([a, b]), per).all():
+                continue                               # a pair is kept whole or not at all
+            pair_of.append(len(raw) // 2)
+            raw.extend([a, b])
+            owner.extend([li, li])
+    raw = np.asarray(raw, float).reshape(-1, 2)
+    owner = np.asarray(owner, int)
+    U, uid = _merge_shared(raw, owner, sf)
+    groups = [[int(uid[2 * g]), int(uid[2 * g + 1])] for g in range(len(raw) // 2)]
+    jk = []
+    for c in junc:
+        if per is not None and not _inside(c, per)[0]:
+            continue
+        jk.append(len(U))
+        U = np.vstack([U, c[None, :]])
+    return U, [[k] for k in jk] + groups, jk
+
+
+def _thin_groups(P, groups, is_bl, sf, frac=0.5, bl_frac=0.3):
+    """Keep groups in order; a group is kept only if none of its new points comes closer than
+    frac x h to a point already kept (bl_frac x h between two breakline / junction points, whose
+    pairs sit h apart along a line and may share a mid-line point). A pair is never split."""
+    from scipy.spatial import cKDTree
+    P = np.asarray(P, float).reshape(-1, 2)
+    kept = np.zeros(len(P), bool)
+    order = []
+    if len(P) == 0:
+        return P, kept
+    h = sf.h(P)
+    tree = cKDTree(P)
+    for grp in groups:
+        new = [k for k in grp if not kept[k]]
+        ok = True
+        for k in new:
+            for j in tree.query_ball_point(P[k], frac * float(h[k])):
+                if j == k or not kept[j] or j in grp:
+                    continue
+                r = (bl_frac if (is_bl[k] and is_bl[j]) else frac) * float(h[k])
+                if float(np.hypot(*(P[j] - P[k]))) < r:
+                    ok = False
+                    break
+            if not ok:
+                break
+        if ok:
+            for k in new:
+                kept[k] = True
+                order.append(k)
+    return P[order], kept
+
+
+def breakline_points(lines, sf, perimeter=None):
+    """Mirrored pairs along each breakline at spacing h, offset h/2 across the line normal (less,
+    half the gap, where another line runs closer than h). Returns (points, junctions): only where
+    two lines really cross or one ends on another are the pairs within h dropped and one point
+    placed on the crossing (flagged in `junctions`). Pairs are consecutive in `points`."""
+    lines = list(lines or [])
+    if not lines:
         return np.zeros((0, 2)), np.zeros((0, 2))
-    mids = np.array([m for _, _, m, _, _ in pairs])
-    lidx = np.array([li for *_, li in pairs])
-    drop = np.zeros(len(pairs), bool)
-    tree = cKDTree(mids)
-    for i in range(len(pairs)):
-        near = tree.query_ball_point(mids[i], pairs[i][3])
-        if any(lidx[j] != lidx[i] for j in near):
-            drop[i] = True
-    out, junc = [], []
-    for i, (a, b, m, h, li) in enumerate(pairs):
-        if not drop[i]:
-            out.extend([a, b])
-    if drop.any():
-        for c in _cluster(mids[drop], sf):
-            out.append(c)
-            junc.append(c)
-    pts = np.asarray(out, float).reshape(-1, 2)
-    jc = np.asarray(junc, float).reshape(-1, 2)
-    if perimeter is not None and len(pts):
-        keep = _inside(pts, _open_ring(perimeter))
-        pts = pts[keep]
-    return pts, jc
+    U, groups, jk = _breakline_groups(lines, sf, perimeter)
+    if len(U) == 0:
+        return np.zeros((0, 2)), np.zeros((0, 2))
+    pts, _ = _thin_groups(U, groups, np.ones(len(U), bool), sf)
+    return pts, U[jk].reshape(-1, 2)
+
+
+def fixed_points(perimeter, lines, sf):
+    """All the points Lloyd never moves: junctions first, then breakline pairs, then the perimeter
+    row, thinned as groups so a pair is never split and a breakline that reaches the perimeter
+    keeps its pairs (the crowded perimeter points give way). Returns (fixed, junctions)."""
+    per = _open_ring(perimeter)
+    perim_pts = perimeter_points(per, sf)
+    lines = list(lines or [])
+    if lines:
+        U, groups, jk = _breakline_groups(lines, sf, per)
+    else:
+        U, groups, jk = np.zeros((0, 2)), [], []
+    nb = len(U)
+    P = np.vstack([U, perim_pts]) if nb else perim_pts
+    is_bl = np.zeros(len(P), bool)
+    is_bl[:nb] = True
+    groups = list(groups) + [[nb + i] for i in range(len(perim_pts))]
+    fixed, kept = _thin_groups(P, groups, is_bl, sf)
+    junc = np.asarray([U[k] for k in jk if kept[k]], float).reshape(-1, 2)
+    return fixed, junc
 
 
 def _cluster(points, sf):
@@ -394,38 +620,59 @@ def generate(perimeter, h_base, lines=None, refine=None, h_max=None, target_coun
     lines         breaklines [[(x, y), ...], ...] (dam crest, connections, bands)
     refine        optional callable (X, Y) -> desired h array (NaN where it has no opinion); the
                   field takes the min. Terms whose rasters are missing are simply left out of it.
-    target_count  rescale h globally to hit this cell count within COUNT_TOL (README 3a)
+    target_count  rescale h globally (refine targets and h_max too) to hit this cell count
+                  within COUNT_TOL (README 3a); a non-positive count raises ValueError and a
+                  count still outside the band after COUNT_ATTEMPTS raises CvtCountError
 
     Returns {'points', 'fixed_mask', 'n_fixed', 'n_free', 'junctions', 'sizefield', 'scale',
     'h_base', 'lines'}. Deterministic for a given seed (README 3c / test 5)."""
     per = _open_ring(perimeter)
     lines = list(lines or [])
-    # Pick the global scale analytically so Lloyd runs once, not once per guess: the free count is
-    # the rho integral (~ 1/h^2) and the fixed count the line density (~ 1/h), so with h = h_base*s
+    if target_count is not None:
+        try:
+            t = float(target_count)
+        except (TypeError, ValueError):
+            raise ValueError("target_count must be a number (got {!r})".format(target_count))
+        if not np.isfinite(t) or t < 1.0:
+            raise ValueError("target_count must be a positive count (got {!r})".format(
+                target_count))
+
+    def _scaled(sc):
+        # the whole field scales, refine targets and h_max included, so the count follows 1/s^2
+        rf = None if refine is None else (lambda X, Y: np.asarray(refine(X, Y), float) * sc)
+        return SizeField.build(per, h_base * sc, refine=rf,
+                               h_max=(h_max * sc if h_max else None), g=g, step=step)
+
+    # Pick the global scale analytically so Lloyd usually runs once: the free count is the rho
+    # integral (~ 1/h^2) and the fixed count the line density (~ 1/h), so with h = h_base*s
     #   target = free0 / s^2 + fixed0 / s   ->   quadratic in s.
     sf0 = SizeField.build(per, h_base, refine=refine, h_max=h_max, g=g, step=step)
     scale = 1.0
-    if target_count:
+    if target_count is not None:
         free0 = sf0.expected_count(per)
         bl_len = sum(_poly_len(ln) for ln in lines)
         fixed0 = (_poly_len(np.vstack([per, per[:1]])) + 2.0 * bl_len) / float(h_base)
-        t = float(target_count)
         scale = max((fixed0 + np.sqrt(fixed0 ** 2 + 4.0 * t * free0)) / (2.0 * t), 1e-3)
     sf = fixed = free = junc = None
-    for attempt in range(2 if target_count else 1):
-        sf = (sf0 if scale == 1.0 and attempt == 0 else
-              SizeField.build(per, h_base * scale, refine=refine,
-                              h_max=(h_max * scale if h_max else None), g=g, step=step))
-        perim_pts = perimeter_points(per, sf)
-        bl_pts, junc = breakline_points(lines, sf, per) if lines else (np.zeros((0, 2)),
-                                                                       np.zeros((0, 2)))
-        fixed = _thin(np.vstack([perim_pts, bl_pts]) if len(bl_pts) else perim_pts, sf, 0.5)
+    total = 0
+    for attempt in range(COUNT_ATTEMPTS if target_count is not None else 1):
+        sf = sf0 if scale == 1.0 else _scaled(scale)
+        fixed, junc = fixed_points(per, lines, sf)
         free = lloyd(fixed, _initial_free(per, sf, fixed, np.random.default_rng(seed)),
                      per, sf, iters, min_move)
         total = len(fixed) + len(free)
-        if not target_count or total == 0 or abs(total / float(target_count) - 1.0) <= COUNT_TOL:
+        if target_count is None or _count_ok(total, t):
             break
-        scale *= np.sqrt(total / float(target_count))     # one correction if the estimate missed
+        if total == 0:
+            break
+        scale *= np.sqrt(total / t)                     # correct the scale and try again
+    else:
+        raise CvtCountError(
+            "CVT made {:,} points after {} tries, outside {:.0%} of the target {:,}".format(
+                total, COUNT_ATTEMPTS, COUNT_TOL, int(t)))
+    if target_count is not None and not _count_ok(total, t):
+        raise CvtCountError("CVT made {:,} points, outside {:.0%} of the target {:,}".format(
+            total, COUNT_TOL, int(t)))
     points = np.vstack([fixed, free]) if len(free) else fixed
     fixed_mask = np.zeros(len(points), bool)
     fixed_mask[:len(fixed)] = True

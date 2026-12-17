@@ -82,11 +82,43 @@ def settings(o=None, environ=None):
 
     deg = _num("perim_chamfer_deg", DEG_ENV, MIN_ANGLE_DEG, 1.0, 90.0, "perim_chamfer_deg")
     ft = _num("perim_chamfer_ft", FT_ENV, SETBACK_FT, 0.0, 10000.0, "perim_chamfer_ft")
+    if ft == 0.0:
+        mode = False                            # a 0 set-back means: do not move corners
     return {"mode": mode, "deg": deg, "setback_ft": ft}
 
 
+OPTION_KEYS = ("perim_chamfer", "perim_chamfer_deg", "perim_chamfer_ft")
+ENV_KEYS = (MODE_ENV, DEG_ENV, FT_ENV)
+
+
+def settings_for_export(o=None, environ=None):
+    """settings() for the HEC-RAS export, which must not die on a stray environment variable.
+
+    A bad value in a BUILD OPTION still raises PerimChamferError (the form or caller asked for
+    it). A bad value that comes only from the environment is ignored: the environment's
+    chamfer variables are dropped, the options and defaults stand (auto: follow the CVT
+    layout), and the second item names what was ignored. Returns (settings, warning or None)."""
+    env = os.environ if environ is None else environ
+    o = o or {}
+    try:
+        return settings(o, env), None
+    except PerimChamferError as e:
+        if any(o.get(k) not in (None, "") for k in OPTION_KEYS):
+            try:
+                settings(o, {})
+            except PerimChamferError:
+                raise                           # the build option itself is bad
+        clean = {k: v for k, v in env.items() if k not in ENV_KEYS}
+        bad = ", ".join("{}={!r}".format(k, env.get(k)) for k in ENV_KEYS
+                        if env.get(k) not in (None, ""))
+        return settings(o, clean), ("Ignored the perimeter chamfer environment setting(s) {} "
+                                    "({}); the chamfer follows the build options and the mesh "
+                                    "layout instead.".format(bad, e))
+
+
 def _interior_angle(a, b, c):
-    """Angle at b between segments b->a and b->c, in degrees (0..180)."""
+    """The smaller angle at b between segments b->a and b->c, in degrees (0..180), with no
+    regard to which side is inside the polygon (_ring_angles adds that)."""
     v1 = np.asarray(a, float) - b
     v2 = np.asarray(c, float) - b
     n1 = float(np.hypot(*v1))
@@ -97,11 +129,66 @@ def _interior_angle(a, b, c):
     return math.degrees(math.acos(max(-1.0, min(1.0, d))))
 
 
+def _signed_area(ring):
+    r = np.asarray(ring, float).reshape(-1, 2)
+    x, y = r[:, 0], r[:, 1]
+    return 0.5 * float((x * np.roll(y, -1) - np.roll(x, -1) * y).sum())
+
+
 def _ring_angles(ring):
-    """Interior angle at every vertex of a closed ring (not repeated at the end)."""
-    n = len(ring)
-    return np.array([_interior_angle(ring[(i - 1) % n], ring[i], ring[(i + 1) % n])
-                     for i in range(n)])
+    """Interior angle at every vertex of a ring (not repeated at the end), 0..360 degrees: the
+    wedge on the polygon's side, found from the ring's winding and the turn (cross product) at
+    the vertex. A reflex vertex (the polygon's inside wraps round it) is over 180, so a narrow
+    notch in the outline is never mistaken for a sharp corner of the polygon."""
+    r = np.asarray(ring, float).reshape(-1, 2)
+    n = len(r)
+    wind = 1.0 if _signed_area(r) >= 0.0 else -1.0       # +1 counter-clockwise
+    out = np.empty(n)
+    for i in range(n):
+        a, b, c = r[(i - 1) % n], r[i], r[(i + 1) % n]
+        ang = _interior_angle(a, b, c)
+        turn = float((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) * wind
+        out[i] = ang if turn >= 0.0 else 360.0 - ang       # left turn on a CCW ring = convex
+    return out
+
+
+def _segments_cross(p1, p2, q1, q2):
+    """True if segment p1-p2 and q1-q2 intersect (touching counts)."""
+    def orient(a, b, c):
+        v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        return 0 if abs(v) < 1e-12 else (1 if v > 0 else -1)
+
+    def on(a, b, c):
+        return (min(a[0], b[0]) - 1e-12 <= c[0] <= max(a[0], b[0]) + 1e-12 and
+                min(a[1], b[1]) - 1e-12 <= c[1] <= max(a[1], b[1]) + 1e-12)
+    o1, o2 = orient(p1, p2, q1), orient(p1, p2, q2)
+    o3, o4 = orient(q1, q2, p1), orient(q1, q2, p2)
+    if o1 != o2 and o3 != o4:
+        return True
+    return ((o1 == 0 and on(p1, p2, q1)) or (o2 == 0 and on(p1, p2, q2)) or
+            (o3 == 0 and on(q1, q2, p1)) or (o4 == 0 and on(q1, q2, p2)))
+
+
+def _chord_is_clear(r, i, pa, pc):
+    """The new chord pa-pc at vertex i must not cross any edge of the ring other than the two
+    it cuts (i-1 -> i and i -> i+1), and the cut-off triangle must hold no other vertex."""
+    n = len(r)
+    for k in range(n):
+        if k in ((i - 1) % n, i):                       # the edges ending / starting at vertex i
+            continue
+        if _segments_cross(pa, pc, r[k], r[(k + 1) % n]):
+            return False
+    tri = np.array([r[i], pa, pc])
+    for k in range(n):
+        if k in ((i - 1) % n, i, (i + 1) % n):
+            continue
+        p = r[k]
+        s1 = (tri[1][0] - tri[0][0]) * (p[1] - tri[0][1]) - (tri[1][1] - tri[0][1]) * (p[0] - tri[0][0])
+        s2 = (tri[2][0] - tri[1][0]) * (p[1] - tri[1][1]) - (tri[2][1] - tri[1][1]) * (p[0] - tri[1][0])
+        s3 = (tri[0][0] - tri[2][0]) * (p[1] - tri[2][1]) - (tri[0][1] - tri[2][1]) * (p[0] - tri[2][0])
+        if (s1 >= 0 and s2 >= 0 and s3 >= 0) or (s1 <= 0 and s2 <= 0 and s3 <= 0):
+            return False
+    return True
 
 
 def _min_dist_to_polyline(pts, line):
@@ -123,12 +210,15 @@ def _min_dist_to_polyline(pts, line):
 
 def chamfer_ring(ring, min_deg=MIN_ANGLE_DEG, setback=SETBACK_FT, protect_lines=(),
                  protect_pts=(), protect_tol=0.0):
-    """Blunt every corner of the open, counter-clockwise ring whose interior angle is below
-    `min_deg`, unless it is within `protect_tol` of a protected line or point. Each blunted
-    corner B becomes two vertices set back along B->A and B->C by `setback` (clamped to 45 %% of
-    the adjacent edge so it never overshoots a neighbour). `setback`, `protect_tol` and the ring
-    are all in the same (model) units. Returns (new_ring ndarray, info); the ring is returned
-    unchanged when nothing is blunted."""
+    """Blunt every CONVEX corner of the ring (either winding) whose interior angle is below
+    `min_deg`, unless it is within `protect_tol` of a protected line or point. Reflex corners
+    (a narrow notch into the polygon) are never touched: blunting one would add area, and
+    despike_ring already owns needles. Each blunted corner B becomes two vertices set back along
+    B->A and B->C by `setback` (clamped to 45 %% of the adjacent edge so it never overshoots a
+    neighbour); a corner whose new chord would cross another edge (self-intersection) is kept,
+    and a set-back of 0 blunts nothing. `setback`, `protect_tol` and the ring are all in the
+    same (model) units. Returns (new_ring ndarray, info); the ring is returned unchanged when
+    nothing is blunted."""
     ring = np.asarray(ring, float).reshape(-1, 2)
     closed_dup = len(ring) > 1 and np.allclose(ring[0], ring[-1])
     r = ring[:-1] if closed_dup else ring
@@ -173,13 +263,27 @@ def chamfer_ring(ring, min_deg=MIN_ANGLE_DEG, setback=SETBACK_FT, protect_lines=
             continue
         da = min(float(setback), 0.45 * la)
         dc = min(float(setback), 0.45 * lc)
-        out.append(b + da * ea / la)
-        out.append(b + dc * ec / lc)
+        if da <= 1e-9 or dc <= 1e-9:
+            info["left"].append(dict(rec, why="a set-back of 0"))
+            out.append(b)
+            continue
+        pa, pc = b + da * ea / la, b + dc * ec / lc
+        if not _chord_is_clear(r, i, pa, pc):
+            info["left"].append(dict(rec, why="the cut would cross the outline"))
+            out.append(b)
+            continue
+        out.append(pa)
+        out.append(pc)
         info["chamfered"].append(dict(rec, setback=[round(da, 2), round(dc, 2)]))
 
     if not info["chamfered"]:
         return ring, info                       # byte-identical when nothing was blunted
     new = np.asarray(out, float)
+    if abs(_signed_area(new)) > abs(_signed_area(r)) + 1e-9 * max(abs(_signed_area(r)), 1.0):
+        # cannot happen for convex corners with clear chords; a guard, never a grown footprint
+        info["left"].extend(dict(c_, why="the cut would add area") for c_ in info["chamfered"])
+        info["chamfered"] = []
+        return ring, info
     if closed_dup:
         new = np.vstack([new, new[0]])
     return new, info

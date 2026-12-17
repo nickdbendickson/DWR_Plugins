@@ -563,15 +563,35 @@ def check_area(a, perimeter_tol=None):
 
 def _generate(args):
     """`boannmesh generate`: rebuild a HEC-RAS export's 2D computation points with a centroidal
-    Voronoi tessellation (core/boannmesh_cvt), in place, after a .g01.bak."""
+    Voronoi tessellation (core/boannmesh_cvt).
+
+    Every selected area is generated, face-fixed and gated FIRST, in memory. Only when every
+    area passes is anything written: the .g01.bak (unless --no-backup; an existing one, the
+    earlier original, is kept), then all areas in one replace of the .g01. A gate failure, a
+    missing GDAL or a bad argument leaves the .g01 byte-for-byte as it was and exits non-zero
+    (1 = an area failed the gate, 2 = cannot run)."""
     import glob
     import shutil
+    import tempfile
     from . import boannmesh_cvt as cvt
+    if args.count is not None and args.count < 1:
+        print("boannmesh: --count must be a positive number of cells (got {})".format(args.count))
+        return 2
+    try:                                        # the gate builds the cells with GDAL: check now
+        from osgeo import ogr  # noqa: F401
+    except ImportError as e:
+        print("boannmesh: generate needs GDAL's Python bindings (osgeo) for the mesh gate ({}); "
+              "nothing was changed".format(e))
+        return 2
     g01 = args.path
     if os.path.isdir(g01):
         found = sorted(glob.glob(os.path.join(g01, "*.g01")))
         if not found:
             print("boannmesh: no .g01 file in {}".format(g01))
+            return 2
+        if len(found) > 1:
+            print("boannmesh: {} holds {} .g01 files ({}); name the one to rewrite".format(
+                g01, len(found), ", ".join(os.path.basename(f) for f in found)))
             return 2
         g01 = found[0]
     try:
@@ -585,31 +605,29 @@ def _generate(args):
     if not areas:
         print("boannmesh: no 2D area with computation points in {}".format(g01))
         return 2
-    kept_bak = False
-    if not args.no_backup:
-        # keep the FIRST backup: a second `generate` would otherwise overwrite the original .g01
-        # with an already-rewritten one and the hand-made points could not be restored
-        if os.path.exists(g01 + ".bak"):
-            kept_bak = True
-        else:
-            shutil.copyfile(g01, g01 + ".bak")
+    print("boannmesh generate: {} ({} area(s): {})".format(
+        g01, len(areas), ", ".join(a["name"] for a in areas)))
     lines = [b["line"] for b in bls]
+    new_pts, failed = {}, []
     for a in areas:
         per = np.asarray(a["perimeter"], float)
         cell = a["cell"] or _nominal(a["points"])
         target = args.count or len(a["points"])
-        res = cvt.generate(per, cell, lines=lines, target_count=target)
+        try:
+            res = cvt.generate(per, cell, lines=lines, target_count=target)
+        except ValueError as e:                 # CvtCountError, a bad size field
+            print("{}: FAIL - {}".format(a["name"], e))
+            failed.append(a["name"])
+            continue
         # the sample-based CVT can leave a few cells over HEC-RAS's 8-face limit near junctions and
         # the coarse fringe; hbl.fix_faces removes them (keeping the breakline pairs), the same step
         # the full export runs after the seed points are made
         pts2, _, finfo = hbl.fix_faces(res["points"], per, protected=res["fixed_mask"],
                                        clip=perimeter_clip(per))
-        cvt.rewrite_g01_points(g01, a["name"], pts2)
-        res["points"] = pts2
         g = cvt.quality(pts2, per, cell, junctions=res["junctions"])
         c = g["cvt"]
         print("{}: {:,} points (was {:,}); {}".format(
-            a["name"], len(res["points"]), len(a["points"]),
+            a["name"], len(pts2), len(a["points"]),
             "OK - HEC-RAS can mesh it" if g["ok"] else "FAIL - " + "; ".join(g["why"])))
         print("  faces/cell {}; mean {}; max {}; centroid offset/h {}; neighbour ratio {}; "
               "{} breakline junction(s)".format(
@@ -618,6 +636,36 @@ def _generate(args):
                   c["breakline_junctions"]))
         for w in g["risk"]:
             print("  RISK: {} - fix: remove the corner".format(w))
+        if g["ok"]:
+            new_pts[a["name"]] = pts2
+        else:
+            failed.append(a["name"])
+    if failed:
+        print("boannmesh: {} area(s) failed ({}); {} was NOT changed".format(
+            len(failed), ", ".join(failed), g01))
+        return 1
+    # every area passed: write them all to a temporary copy, then replace the .g01 once
+    fd, tmp = tempfile.mkstemp(suffix=".g01", dir=os.path.dirname(os.path.abspath(g01)))
+    os.close(fd)
+    try:
+        shutil.copyfile(g01, tmp)
+        for name, pts in new_pts.items():
+            cvt.rewrite_g01_points(tmp, name, pts)
+        kept_bak = False
+        if not args.no_backup:
+            # keep the FIRST backup: a second `generate` would otherwise overwrite the original
+            # .g01 with an already-rewritten one and the hand-made points could not be restored
+            if os.path.exists(g01 + ".bak"):
+                kept_bak = True
+            else:
+                shutil.copyfile(g01, g01 + ".bak")
+        os.replace(tmp, g01)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
     if args.no_backup:
         print("points rewritten in {}".format(g01))
     elif kept_bak:

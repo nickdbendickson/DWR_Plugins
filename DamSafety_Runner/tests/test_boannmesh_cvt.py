@@ -111,9 +111,7 @@ def test_cvt_fixed_points_unchanged():
     line = [(200.0, 500.0), (800.0, 500.0)]
     g = cvt.generate(per, h_base=60.0, lines=[line], iters=40)
     pts, nf, sf = g["points"], g["n_fixed"], g["sizefield"]
-    perim = cvt.perimeter_points(per, sf)
-    bl, _ = cvt.breakline_points([line], sf, per)
-    fixed = cvt._thin(np.vstack([perim, bl]), sf, 0.5)
+    fixed, _ = cvt.fixed_points(per, [line], sf)
     assert nf == len(fixed)
     assert np.array_equal(pts[:nf], fixed), "a fixed point moved"
     assert g["fixed_mask"][:nf].all() and not g["fixed_mask"][nf:].any()
@@ -151,3 +149,143 @@ def test_cvt_env_gate_default_is_hec():
     assert not cvt.enabled({})
     assert not cvt.enabled({"NDBREACH_HECRAS_MESH": "hec"})
     assert cvt.enabled({"NDBREACH_HECRAS_MESH": "cvt"})
+
+
+# --- review fixes (PR #763 adversarial review) ------------------------------------------------
+def _face_on_line(points, line, h, skip_ends=2.0, tol=0.02):
+    """Fraction of stations along `line` (away from its ends) where the two nearest generators
+    sit on opposite sides of the line at equal distance, i.e. the line lies on a Voronoi face."""
+    from scipy.spatial import cKDTree
+    a, b = np.asarray(line[0], float), np.asarray(line[-1], float)
+    L = float(np.hypot(*(b - a)))
+    t = (b - a) / L
+    nv = np.array([-t[1], t[0]])
+    tree = cKDTree(points)
+    good = tot = 0
+    for s in np.arange(skip_ends * h, L - skip_ends * h, 0.25 * h):
+        p = a + t * s
+        d, k = tree.query(p, 8)
+        side = (points[k] - p) @ nv
+        tot += 1
+        up, dn = d[side > 1e-9 * h], d[side < -1e-9 * h]
+        # the nearest generator on each side, and nothing nearer sitting on the line itself
+        if len(up) and len(dn) and abs(up.min() - dn.min()) <= tol * h and \
+                d[np.abs(side) <= 1e-9 * h].min(initial=np.inf) > min(up.min(), dn.min()):
+            good += 1
+    return good / max(tot, 1)
+
+
+@test
+def test_cvt_parallel_breaklines_keep_their_pairs_and_faces():
+    """Two breaklines h/2 apart are not a junction: both keep pairs and a face on each line."""
+    per = _square(1000.0)
+    h = 50.0
+    sf = cvt.SizeField.build(per, h, step=h)
+    A = [(200.0, 500.0), (800.0, 500.0)]
+    B = [(200.0, 525.0), (800.0, 525.0)]
+    fixed, junc = cvt.fixed_points(per, [A, B], sf)
+    assert len(junc) == 0, "parallel lines were collapsed to {} junction point(s)".format(len(junc))
+    U, groups, jk = cvt._breakline_groups([A, B], sf, per)
+    pairs = [g for g in groups if len(g) == 2]
+    assert len(pairs) >= 2 * 10, "pairs dropped along the overlap ({} left)".format(len(pairs))
+    for ln in (A, B):
+        f = _face_on_line(fixed, ln, h)
+        assert f >= 0.95, "line {} lies on a Voronoi face at only {:.0%} of stations".format(ln, f)
+
+
+@test
+def test_cvt_lines_one_cell_apart_keep_their_pairs():
+    """The reviewer's case: a crest and a parallel structure within one cell keep their pairs."""
+    per = _square(1000.0)
+    h = 50.0
+    sf = cvt.SizeField.build(per, h, step=h)
+    A = [(200.0, 500.0), (800.0, 500.0)]
+    B = [(200.0, 540.0), (800.0, 540.0)]
+    fixed, junc = cvt.fixed_points(per, [A, B], sf)
+    assert len(junc) == 0
+    for ln in (A, B):
+        assert _face_on_line(fixed, ln, h) >= 0.95
+
+
+@test
+def test_cvt_breakline_ending_on_perimeter_keeps_whole_pairs():
+    """Pairs are thinned as a unit: no pair loses one side to the perimeter row, and the pairs
+    reach the perimeter end of the line."""
+    per = _square(1000.0)
+    h = 50.0
+    sf = cvt.SizeField.build(per, h, step=h)
+    line = [(400.0, 500.0), (1000.0, 500.0)]
+    U, groups, _ = cvt._breakline_groups([line], sf, per)
+    fixed, _ = cvt.fixed_points(per, [line], sf)
+    key = {tuple(np.round(p, 9)) for p in fixed}
+    near_end = 0
+    for g in groups:
+        inn = [tuple(np.round(U[k], 9)) in key for k in g]
+        assert all(inn) or not any(inn), "a breakline pair was split (one side thinned away)"
+        if all(inn) and len(g) == 2 and U[g[0]][0] > 1000.0 - 2.0 * h:
+            near_end += 1
+    assert near_end >= 1, "no pair kept within 2 h of the perimeter end"
+    assert _face_on_line(fixed, [(450.0, 500.0), (1000.0 - 0.5 * h, 500.0)], h, skip_ends=0.5) \
+        >= 0.9
+
+
+@test
+def test_cvt_real_crossing_becomes_one_flagged_point_on_it():
+    per = _square(1000.0)
+    h = 50.0
+    sf = cvt.SizeField.build(per, h, step=h)
+    A = [(200.0, 300.0), (800.0, 700.0)]
+    B = [(200.0, 700.0), (800.0, 300.0)]
+    fixed, junc = cvt.fixed_points(per, [A, B], sf)
+    assert len(junc) == 1, "expected one junction, got {}".format(len(junc))
+    assert np.allclose(junc[0], [500.0, 500.0], atol=1e-6), "junction not on the crossing"
+    assert any(np.allclose(p, junc[0]) for p in fixed), "junction point not in the fixed set"
+    g = cvt.generate(per, h_base=h, lines=[A, B], iters=10)
+    k = [i for i, p in enumerate(g["points"]) if np.allclose(p, junc[0])]
+    assert k and g["fixed_mask"][k[0]], "junction is not flagged fixed"
+    # a T: one line ends on the other -> one junction where it ends
+    T = [(500.0, 200.0), (500.0, 500.0)]
+    C = [(200.0, 500.0), (800.0, 500.0)]
+    _, jt = cvt.fixed_points(per, [C, T], sf)
+    assert len(jt) == 1 and np.allclose(jt[0], [500.0, 500.0], atol=1e-6)
+
+
+@test
+def test_cvt_count_rejects_bad_target_and_scales_refine():
+    per = _square(2000.0)
+    for bad in (-1, 0, float("nan")):
+        try:
+            cvt.generate(per, h_base=50.0, target_count=bad, iters=5)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("target_count={!r} was accepted".format(bad))
+    target = 1500
+    try:
+        g = cvt.generate(per, h_base=50.0, refine=_zone_refine(1000.0, 30.0, 50.0),
+                         target_count=target, iters=40)
+    except cvt.CvtCountError:
+        return                                  # failing is allowed; shipping a miss is not
+    n = len(g["points"])
+    assert abs(n / target - 1.0) <= cvt.COUNT_TOL, "count {} outside 5 % of {}".format(n, target)
+    # refine scaled with the field: the fine zone is still finer than the coarse one
+    sf = g["sizefield"]
+    assert float(sf.h([[300.0, 1000.0]])[0]) < float(sf.h([[1700.0, 1000.0]])[0])
+
+
+@test
+def test_cvt_grade_limit_holds_for_grade_near_one():
+    step, g = 1.0, 1.01
+    H = np.full((3, 3000), 100.0)
+    H[:, 0] = 1.0
+    out = cvt._grade_limit(H, step, g)
+    d = np.diff(out[1])
+    assert np.all(d <= (g - 1.0) * step + 1e-9), "grade exceeded: max step {:.4f}".format(d.max())
+
+
+@test
+def test_cvt_h_max_is_only_a_ceiling():
+    """h_max never raises a node: with no refine and no target count, the largest h is h_base."""
+    per = _square(1000.0)
+    sf = cvt.SizeField.build(per, 50.0, h_max=100.0)
+    assert abs(float(sf.H.max()) - 50.0) < 1e-9

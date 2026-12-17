@@ -138,3 +138,167 @@ if __name__ == "__main__":
             traceback.print_exc()
     print("\n{} passed, {} failed, of {}".format(len(mine) - fails, fails, len(mine)))
     sys.exit(1 if fails else 0)
+
+
+# --- review fixes (PR #763 adversarial review) ------------------------------------------------
+def _notch_ring(exterior_deg=25.0, ccw=True):
+    """A 1000 x 600 rectangle with a narrow V notch cut into its top edge: the notch tip is a
+    REFLEX vertex of the polygon whose exterior wedge (the notch opening) is `exterior_deg`."""
+    half = np.tan(np.radians(exterior_deg / 2.0)) * 300.0
+    ring = np.array([[0.0, 0.0], [1000.0, 0.0], [1000.0, 600.0], [500.0 + half, 600.0],
+                     [500.0, 300.0], [500.0 - half, 600.0], [0.0, 600.0]])
+    return ring if ccw else ring[::-1].copy()
+
+
+@test
+def test_perim_chamfer_leaves_a_sharp_reflex_notch_alone():
+    for ccw in (True, False):
+        ring = _notch_ring(25.0, ccw)
+        angs = hp._ring_angles(ring)
+        tip = int(np.argmin(np.hypot(ring[:, 0] - 500.0, ring[:, 1] - 300.0)))
+        assert abs(angs[tip] - (360.0 - 25.0)) < 0.1, angs[tip]
+        new, info = hp.chamfer_ring(ring, min_deg=40.0, setback=40.0)
+        assert not info["chamfered"], info
+        assert np.array_equal(new, ring), "the reflex notch tip was moved"
+        assert abs(_ring_area(new) - _ring_area(ring)) < 1e-9
+
+
+@test
+def test_perim_chamfer_convex_spike_either_winding_still_shrinks():
+    for ring in (_spike_triangle(), _spike_triangle()[::-1].copy()):
+        new, info = hp.chamfer_ring(ring, min_deg=40.0, setback=40.0)
+        assert len(info["chamfered"]) == 1
+        assert _ring_area(new) < _ring_area(ring)
+
+
+@test
+def test_perim_chamfer_setback_zero_is_a_no_op():
+    ring = _spike_triangle()
+    new, info = hp.chamfer_ring(ring, min_deg=40.0, setback=0.0)
+    assert np.array_equal(new, ring) and not info["chamfered"]
+    assert hp.settings({"perim_chamfer": "on", "perim_chamfer_ft": 0}, environ={})["mode"] is False
+
+
+@test
+def test_perim_chamfer_cut_that_would_cross_the_outline_is_kept():
+    # a sharp convex corner with another vertex of the ring just inside its cut-off triangle
+    ring = np.array([[0.0, 0.0], [300.0, 10.0], [0.0, 20.0], [0.0, 12.0], [290.0, 10.5],
+                     [0.0, 8.0]])
+    new, info = hp.chamfer_ring(ring, min_deg=40.0, setback=40.0)
+    assert all(c["xy"] != [300.0, 10.0] for c in info["chamfered"]), info
+    assert _ring_area(new) <= _ring_area(ring) + 1e-9
+
+
+@test
+def test_perim_chamfer_bad_env_is_ignored_but_bad_option_raises():
+    s, warn = hp.settings_for_export({}, environ={"NDBREACH_HECRAS_PERIM_CHAMFER": "maybe"})
+    assert s["mode"] is None and warn and "maybe" in warn
+    s, warn = hp.settings_for_export({}, environ={"NDBREACH_HECRAS_PERIM_CHAMFER_FT": "x"})
+    assert s["setback_ft"] == hp.SETBACK_FT and warn
+    s, warn = hp.settings_for_export({"perim_chamfer": "on"},
+                                     environ={"NDBREACH_HECRAS_PERIM_CHAMFER_DEG": "500"})
+    assert s["mode"] is True and s["deg"] == hp.MIN_ANGLE_DEG and warn
+    try:
+        hp.settings_for_export({"perim_chamfer": "maybe"}, environ={})
+    except hp.PerimChamferError:
+        pass
+    else:
+        raise AssertionError("a bad build option must still raise")
+
+
+# --- end to end on test_hecras_p0's synthetic run (GDAL; skips without it) ---------------------
+def _e2e(fn):
+    import os
+    import shutil
+    import tempfile
+    from nd_breach_runner.tests import test_hecras_p0 as P
+    if P._skip():
+        return
+    d = tempfile.mkdtemp()
+    try:
+        P._run(d)
+        fn(d)
+    finally:
+        shutil.rmtree(d)
+
+
+def _build(d, sub, options=None, environ=None):
+    import os
+    from nd_breach_runner.core import hecras_model as hm
+    logs = []
+    old = {k: os.environ.get(k) for k in (environ or {})}
+    try:
+        os.environ.update(environ or {})
+        r = hm.build_model(d, out_folder=os.path.join(d, sub), options=options, log=logs.append)
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    return r, logs
+
+
+@test
+def test_hecras_export_cvt_failure_never_ships_a_chamfered_perimeter():
+    """CVT asked for, the CVT-only chamfer moves corners, then the CVT layout raises: the export
+    is rebuilt on the grid with the perimeter exactly as the plain grid export has it, and the
+    notes say so. With the chamfer FORCED on, the cut perimeter stays and the note says how many
+    corners moved."""
+    from nd_breach_runner.core import boannmesh_cvt as cvt
+
+    def body(d):
+        base, logs = _build(d, "grid")
+        per0 = np.asarray(base["model"].perimeter)
+        assert any("HEC-RAS mesh layout: grid/gmsh (default)" in ln for ln in logs), logs[:5]
+        real_ch, real_gen = hp.chamfer_ring, cvt.generate
+
+        def eager(ring, **k):                   # blunt every convex corner of the test ring
+            return real_ch(ring, **dict(k, min_deg=179.0))
+
+        def boom(*a, **k):
+            raise RuntimeError("structure setup failed")
+        hp.chamfer_ring, cvt.generate = eager, boom
+        try:
+            r, logs = _build(d, "auto", options={"hecras_mesh": "cvt"})
+            assert np.allclose(np.asarray(r["model"].perimeter), per0), \
+                "a failed CVT export kept the chamfered perimeter"
+            assert any("rebuilt on the regular grid" in n for n in r["notes"]), r["notes"]
+            assert not any(n.startswith("Perimeter chamfer") for n in r["notes"]), r["notes"]
+            r2, _ = _build(d, "forced", options={"hecras_mesh": "cvt", "perim_chamfer": "on"})
+            assert len(r2["model"].perimeter) > len(per0)
+            assert any("corner(s) of the 2D perimeter were moved" in n for n in r2["notes"]), \
+                r2["notes"]
+        finally:
+            hp.chamfer_ring, cvt.generate = real_ch, real_gen
+    _e2e(body)
+
+
+@test
+def test_hecras_export_survives_a_bad_chamfer_env_and_logs_the_mode():
+    from nd_breach_runner.core import hecras_model as hm
+
+    def body(d):
+        base, _ = _build(d, "grid")
+        r, logs = _build(d, "env", environ={"NDBREACH_HECRAS_PERIM_CHAMFER": "maybe"})
+        assert np.array_equal(np.asarray(r["model"].perimeter),
+                              np.asarray(base["model"].perimeter))
+        assert any("Ignored the perimeter chamfer environment" in n for n in r["notes"])
+        assert any("HEC-RAS mesh layout: grid/gmsh" in ln for ln in logs)
+        try:
+            _build(d, "opt", options={"perim_chamfer": "maybe"})
+        except hm.HecRasModelError:
+            pass
+        else:
+            raise AssertionError("a bad perim_chamfer build option must stop the build")
+    _e2e(body)
+
+
+@test
+def test_hecras_export_cvt_success_finishes():
+    """The CVT path runs to the end (3.177.0 review: the CVT block shadowed the run's DamData)."""
+    def body(d):
+        r, logs = _build(d, "cvt", options={"hecras_mesh": "cvt"})
+        assert any(n.startswith("Computation points from a CVT") for n in r["notes"]), r["notes"]
+        assert any("HEC-RAS mesh layout: CVT (build option hecras_mesh)" in ln for ln in logs)
+    _e2e(body)

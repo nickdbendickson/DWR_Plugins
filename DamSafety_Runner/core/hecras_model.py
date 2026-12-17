@@ -3727,6 +3727,12 @@ class _Res2DFallback(Exception):
     layout instead, with the reason as a warning."""
 
 
+class _CvtFallback(Exception):
+    """3.177.0: the CVT point layout failed after the CVT-only perimeter chamfer had already cut
+    the perimeter (and the boundary lines were built on it). build_model rebuilds the export on
+    the regular grid with the perimeter as it was, so a fallback never ships a moved boundary."""
+
+
 BC_RECEPTOR_WARN_FT = 2640.0      # 3.148.0: half a mile
 
 
@@ -3804,18 +3810,29 @@ def build_model(dam_folder, out_folder=None, dem_path=None, crs=None, options=No
     """Builds the HEC-RAS model of a finished run in `out_folder` (default
     <dam folder>/_hecras/model). Returns a dict with the paths, the Model and notes.
     3.120.0: a reservoir that cannot be held in the 2D area is built as a storage area."""
-    try:
-        return _build_model_once(dam_folder, out_folder, dem_path, crs, options, log, progress)
-    except _Res2DFallback as e:
-        (log or (lambda m: None))("Reservoir in the 2D area given up ({}); building the "
-                                  "storage-area layout.".format(e))
-        out = out_folder or os.path.join(dam_folder, "_hecras", "model")
-        try:                                    # the first try's carve, which this one lacks
-            os.remove(os.path.join(out, "GIS", "Reservoir carve depth.tif"))
-        except OSError:
-            pass
-        opts = dict(options or {}, reservoir="storage_area", _res2d_fallback=str(e))
-        return _build_model_once(dam_folder, out_folder, dem_path, crs, opts, log, progress)
+    # 3.177.0: a CVT failure after the CVT-only chamfer rebuilds on the grid (_CvtFallback);
+    # each fallback is taken at most once, in whichever order the tries hit them.
+    opts = options
+    while True:
+        try:
+            return _build_model_once(dam_folder, out_folder, dem_path, crs, opts, log, progress)
+        except _Res2DFallback as e:
+            if (opts or {}).get("_res2d_fallback"):
+                raise
+            (log or (lambda m: None))("Reservoir in the 2D area given up ({}); building the "
+                                      "storage-area layout.".format(e))
+            out = out_folder or os.path.join(dam_folder, "_hecras", "model")
+            try:                                # the first try's carve, which this one lacks
+                os.remove(os.path.join(out, "GIS", "Reservoir carve depth.tif"))
+            except OSError:
+                pass
+            opts = dict(opts or {}, reservoir="storage_area", _res2d_fallback=str(e))
+        except _CvtFallback as e:
+            if (opts or {}).get("_cvt_fallback"):
+                raise
+            (log or (lambda m: None))("CVT computation points failed ({}); rebuilding on the "
+                                      "regular grid with the perimeter unchanged.".format(e))
+            opts = dict(opts or {}, _cvt_fallback=str(e))
 
 
 def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, options=None,
@@ -3885,6 +3902,33 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     from . import hecras_seeds as hseeds
     from . import hecras_breaklines as hbl
     seeds_mode = hseeds.mode_of(o)               # v3.10.22: raises on a bad value, before work
+    # 3.177.0: the mesh layout (grid / gmsh vs the opt-in CVT) and the perimeter chamfer are
+    # resolved here, before any work, and logged on every export (with where each came from), so
+    # a variable left in a launch script shows in the run log. A bad chamfer value in the
+    # environment alone is ignored with a note; a bad build option stops the build.
+    from . import hecras_perim as hperim
+    from . import boannmesh_cvt as cvt
+    mesh_mode, mesh_src = cvt.mesh_mode(o)
+    if o.get("_cvt_fallback"):
+        mesh_mode, mesh_src = "hec", "CVT failed on the first try: " + str(o["_cvt_fallback"])
+    try:
+        pc_cfg, pc_warn = hperim.settings_for_export(o)
+    except hperim.PerimChamferError as e:
+        raise HecRasModelError(str(e))
+    pc_auto = pc_cfg["mode"] is None
+    pc_on = (mesh_mode == "cvt") if pc_auto else bool(pc_cfg["mode"])
+    log("HEC-RAS mesh layout: {} ({}); perimeter chamfer {} ({}).".format(
+        "CVT" if mesh_mode == "cvt" else "grid/gmsh", mesh_src, "on" if pc_on else "off",
+        "follows the layout" if pc_auto else "set by option or " + hperim.MODE_ENV))
+    if pc_warn:
+        notes.append("WARNING: " + pc_warn)
+        log(notes[-1])
+    if o.get("_cvt_fallback"):
+        notes.append("WARNING: CVT computation points were asked for but failed ({}). The model "
+                     "was rebuilt on the regular grid with the perimeter as it was (the CVT-only "
+                     "perimeter chamfer was undone), so this export is today's grid layout, not "
+                     "the CVT one.".format(o["_cvt_fallback"]))
+        log(notes[-1])
     from . import hecras_bands as hband
     try:
         bcfg = hband.settings(o)                 # 3.10.76: raises on a bad value, before work
@@ -4944,15 +4988,14 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     # breach are left (their vertices are snapped to by the crest / breach / structure steps).
     # On by default only with the CVT layout (so a CVT package needs no hand edit of the .g01);
     # the grid / gmsh default leaves it off and stays byte-identical.
-    from . import hecras_perim as hperim
-    from . import boannmesh_cvt as cvt
-    _pc = hperim.settings(o)
-    _pc_on = _pc["mode"] if _pc["mode"] is not None else cvt.enabled()
-    if _pc_on and len(perim) >= 3:
+    # (mesh_mode, pc_cfg, pc_on and pc_auto were resolved before any work, above.)
+    pc_moved = 0
+    if pc_on and len(perim) >= 3:
         perim, _pc_info = hperim.chamfer_ring(
-            perim, min_deg=_pc["deg"], setback=float(units.from_ft(_pc["setback_ft"])),
+            perim, min_deg=pc_cfg["deg"], setback=float(units.from_ft(pc_cfg["setback_ft"])),
             protect_lines=[np.asarray(dam_poly, float)],
             protect_pts=[np.asarray(Ob + abb * sc, float)], protect_tol=2.0 * cell)
+        pc_moved = len(_pc_info["chamfered"])
         _pc_note = hperim.note(_pc_info, units.len_name)
         if _pc_note:
             notes.append(_pc_note)
@@ -5094,17 +5137,17 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     # (unset / 'hec') never enters this branch, so the export stays byte-identical. The CVT points
     # replace the grid here, before the breakline enforcement, barrel anchoring, culvert notches
     # and the boannmesh gate below, so those all still run on the CVT points.
-    from . import boannmesh_cvt as cvt
-    if cvt.enabled():
+    if mesh_mode == "cvt":
         progress(82, "CVT computation points")
         try:
             structs = _seed_structures(o, report, to_model, perim, cell, terrain_tif, srs, units,
                                        log)
             bx = np.asarray(Ob + abb * sc, float).reshape(1, 2)
-            dam = [tuple(q) for q in dam_poly]
+            # (not `dam`: that name is the run's DamData, read again further down)
+            dam_line = [tuple(q) for q in dam_poly]
             feats = [(bx, toe_off + 10.0 * cell, 0.5 * cell),      # finer at the breach
-                     (dam, 1.5 * cell, 0.6 * cell)]                # finer along the dam connection
-            lines = [dam]
+                     (dam_line, 1.5 * cell, 0.6 * cell)]           # finer along the dam connection
+            lines = [dam_line]
             if path_m is not None and use_path_dir:
                 ch = [tuple(q) for q in path_m]
                 lines.append(ch)
@@ -5115,10 +5158,19 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
             res = cvt.generate(perim, cell, lines=lines,
                                refine=cvt.refine_from_features(feats), target_count=len(pts))
         except Exception as e:                             # noqa: BLE001 - fall back to the grid
-            seeds_info["cvt_why"] = "{}: {}".format(type(e).__name__, e)
-            notes.append("CVT computation points were asked for but not used ({}); the regular "
-                         "{:g} {} grid was used.".format(e, cell, units.len_name))
-            log("WARNING: " + notes[-1])
+            cvt_why = "{}: {}".format(type(e).__name__, e)
+            if pc_auto and pc_moved:
+                # the chamfer was on only because of CVT and has already moved the perimeter
+                # (and the boundary lines built on it): rebuild the whole export on the grid
+                raise _CvtFallback(cvt_why)
+            seeds_info.update(cvt_why=cvt_why, cvt_failed=True)
+            notes.append("WARNING: CVT computation points were asked for but failed ({}); the "
+                         "regular {:g} {} grid was used.{}".format(
+                             cvt_why, cell, units.len_name,
+                             " The perimeter chamfer stays on (set by option): {} corner(s) of "
+                             "the 2D perimeter were moved, see the chamfer note.".format(pc_moved)
+                             if pc_moved else ""))
+            log(notes[-1])
         else:
             pts = res["points"]
             sf = res["sizefield"]

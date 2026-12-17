@@ -302,3 +302,73 @@ def boannmesh_generate_keeps_the_first_backup_across_repeated_runs():
         assert not os.path.exists(g01n + ".bak"), "--no-backup still wrote a .g01.bak"
     finally:
         shutil.rmtree(d)
+
+
+def _two_area_g01(path):
+    """Two 2D areas in one .g01: 'Downstream' then 'Upstream' (shifted 2000 ft east)."""
+    a = os.path.join(os.path.dirname(path), "_a.tmp")
+    b = os.path.join(os.path.dirname(path), "_b.tmp")
+    _g01(a, _grid())
+    _g01(b, _grid() + [2000.0, 0.0], per=PER + [2000.0, 0.0], name="Upstream")
+    ta = open(a, newline="").read().split("\r\n")
+    tb = open(b, newline="").read().split("\r\n")[1:]   # drop the second Geom Title
+    with open(path, "w", newline="") as f:
+        f.write("\r\n".join(ta[:-1] + tb))
+    os.remove(a)
+    os.remove(b)
+
+
+@test
+def boannmesh_generate_gate_failure_leaves_the_g01_untouched_and_exits_nonzero():
+    """Review of #763: the gate runs on the new points BEFORE anything is written. A failing
+    area (here the second of two) leaves the .g01 byte-for-byte as it was, writes no .g01.bak
+    and exits 1; the passing first area is not rewritten either."""
+    _need()
+    from nd_breach_runner.core import boannmesh_cvt as cvt
+    d = tempfile.mkdtemp()
+    real_q = cvt.quality
+    try:
+        g01 = os.path.join(d, "m.g01")
+        _two_area_g01(g01)
+        assert [a["name"] for a in bm.read_g01(g01)] == ["Downstream", "Upstream"]
+        before = open(g01, "rb").read()
+
+        def gate_fails_upstream(points, perimeter, cell, **k):
+            g = real_q(points, perimeter, cell, **k)
+            if float(np.min(np.asarray(perimeter)[:, 0])) >= 1999.0:
+                g = dict(g, ok=False, why=["forced failure"])
+            return g
+        cvt.quality = gate_fails_upstream
+        assert bm.main(["generate", g01]) == 1
+        assert open(g01, "rb").read() == before, "a failed generate changed the .g01"
+        assert not os.path.exists(g01 + ".bak"), "a failed generate wrote a .g01.bak"
+        cvt.quality = real_q
+        # both pass -> both areas rewritten in one go, exit 0
+        assert bm.main(["generate", g01]) == 0
+        after = bm.read_g01(g01)
+        assert len(after) == 2 and open(g01, "rb").read() != before
+        # a bad --count stops before any write
+        now = open(g01, "rb").read()
+        assert bm.main(["generate", g01, "--count", "-1", "--no-backup"]) == 2
+        assert open(g01, "rb").read() == now
+    finally:
+        cvt.quality = real_q
+        shutil.rmtree(d)
+
+
+@test
+def boannmesh_generate_refuses_a_folder_with_several_g01_files():
+    _need()
+    d = tempfile.mkdtemp()
+    try:
+        for n in ("b.g01", "a.g01"):
+            _g01(os.path.join(d, n), _grid())
+        before = {n: open(os.path.join(d, n), "rb").read() for n in ("a.g01", "b.g01")}
+        assert bm.main(["generate", d]) == 2
+        for n, raw in before.items():
+            assert open(os.path.join(d, n), "rb").read() == raw, n + " was changed"
+        # naming the file is fine
+        assert bm.main(["generate", os.path.join(d, "a.g01"), "--no-backup"]) == 0
+        assert open(os.path.join(d, "b.g01"), "rb").read() == before["b.g01"]
+    finally:
+        shutil.rmtree(d)
