@@ -465,8 +465,8 @@ def _slide_apart(P, j, k, tangent, frac, sf, per=None, line=None, owner=None):
     into coarser cells goes far enough), so the later thinning keeps it and the line keeps its
     face there. The shorter way is tried first, then the other. A slide is not made when it
     would leave the perimeter, run past the end of the line (the pair's midpoint must stay on
-    it) or come within frac x h of another point of the same line (the next station; h is the larger
-    of the two points' sizes, as the thinning uses each point's own)."""
+    it) or come within frac x h of another point of the same line (the next station; judged by the h of
+    whichever of the two comes later in pair order, as the thinning does)."""
     t = np.asarray(tangent, float)
     nt = float(np.hypot(*t))
     if nt <= 0:
@@ -500,8 +500,10 @@ def _slide_apart(P, j, k, tangent, frac, sf, per=None, line=None, owner=None):
                 continue                             # past the end of the line, or off a bend
         if mine:
             dd = np.hypot(*(P[mine][:, None, :] - moved[None, :, :]).transpose(2, 0, 1))
-            # the thinning judges each point by its own h, so use the larger of the two
-            hh = np.maximum(sf.h(P[mine])[:, None], sf.h(moved)[None, :])
+            # the thinning keeps groups in pair order and judges the LATER group's point by its
+            # own h: a station after this pair by its h, one before it by the moved point's h
+            later = (np.asarray(mine) // 2 > j // 2)[:, None]
+            hh = np.where(later, sf.h(P[mine])[:, None], sf.h(moved)[None, :])
             if bool((dd < frac * hh).any()):
                 continue                             # onto the next station of the same line
         P[j] = moved[0]

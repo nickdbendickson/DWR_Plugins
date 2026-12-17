@@ -487,3 +487,22 @@ def test_cvt_slide_apart_judges_the_next_station_by_its_own_size():
     assert not cvt._slide_apart(P, 2, 0, t, 0.3, _Step(), line=[(90.0, 21.0), (130.0, 21.0)],
                                 owner=owner)
     assert np.array_equal(P, before)
+
+
+@test
+def test_cvt_slide_apart_judges_an_earlier_station_by_the_moved_pair():
+    """Bugbot on 203e444: an EARLIER coarse station is judged by the moved pair's own (finer) h,
+    as the thinning does, so it does not block a slide the thinning would keep."""
+    t = np.array([1.0, 0.0])
+
+    class _Step:
+        def h(self, pts):
+            x = np.asarray(pts, float).reshape(-1, 2)[:, 0]
+            return np.where(x < 92.0, 60.0, 10.0)
+    # pair order: the station at x=90 (points 2, 3) comes before the slid pair (points 4, 5)
+    P = np.array([[100.0, 10.0], [100.0, -10.0], [90.0, 11.0], [90.0, 31.0],
+                  [101.0, 11.0], [101.0, 31.0]])
+    owner = np.array([0, 0, 1, 1, 1, 1])
+    assert cvt._slide_apart(P, 4, 0, t, 0.3, _Step(), line=[(80.0, 21.0), (130.0, 21.0)],
+                            owner=owner)
+    assert float(np.hypot(*(P[4] - P[0]))) >= 0.3 * 10.0
