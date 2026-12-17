@@ -337,6 +337,10 @@ def dem_zunit_is_the_same_file_as_the_runners():
     if not os.path.isfile(other):
         print("SKIP the parity part (no DamSafety_Runner next to Screening)")
         return
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(HERE))), "tools"))
+    import ci_checks          # Screening 0.80.0: core/dem_zunit.py is the damsuite_core shim
+    mine = ci_checks._identical_source(ci_checks.ROOT, "DamSafety_Screening", "core/dem_zunit.py")
     with open(mine, "rb") as a, open(other, "rb") as b:
         assert a.read() == b.read(), "core/dem_zunit.py differs between Screening and the Runner"
 
