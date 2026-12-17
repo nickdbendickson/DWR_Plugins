@@ -332,3 +332,30 @@ def test_cvt_lines_for_area_keeps_only_this_areas_lines():
     other = [(2100.0, 500.0), (2900.0, 500.0)]
     kept = cvt.lines_for_area([inside_, crossing, other], per)
     assert kept == [inside_, crossing], kept
+
+
+@test
+def test_cvt_close_parallel_lines_offset_stations_and_short_line_beside():
+    """Bugbot on 4b4c059: (a) only facing inner points are merged, so with the two lines'
+    stations offset the faces still sit on both lines; (b) lines closer than 0.2 h are one line
+    (the first keeps its pairs, nothing is dropped as a conflict); (c) a shorter line ending
+    beside a parallel one is not a junction."""
+    per = _square(1000.0)
+    h = 50.0
+    sf = cvt.SizeField.build(per, h, step=h)
+    A = [(200.0, 500.0), (800.0, 500.0)]
+    B = [(212.0, 512.5), (812.0, 512.5)]                      # 0.25 h away, stations shifted
+    fixed, junc = cvt.fixed_points(per, [A, B], sf)
+    assert len(junc) == 0, junc
+    for ln, seg in ((A, [(250.0, 500.0), (750.0, 500.0)]), (B, [(262.0, 512.5), (762.0, 512.5)])):
+        f = _face_on_line(fixed, seg, h, skip_ends=0.5, tol=0.1)
+        assert f >= 0.9, "{}: face on the line at {:.0%} of stations".format(ln, f)
+    C = [(200.0, 505.0), (800.0, 505.0)]                      # 0.1 h away: the same line
+    fixed2, junc2 = cvt.fixed_points(per, [A, C], sf)
+    assert len(junc2) == 0
+    nA = len(cvt.fixed_points(per, [A], sf)[0])
+    assert len(fixed2) == nA, "a near-duplicate line changed the point set ({} vs {})".format(
+        len(fixed2), nA)
+    D = [(300.0, 511.0), (600.0, 511.0)]                      # short, beside A, 0.22 h away
+    _, junc3 = cvt.fixed_points(per, [A, D], sf)
+    assert len(junc3) == 0, "a parallel end was taken as a junction: {}".format(junc3)

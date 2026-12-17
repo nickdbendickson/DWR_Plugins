@@ -3948,10 +3948,14 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
         notes.append("WARNING: " + pc_warn)
         log(notes[-1])
     if o.get("_cvt_fallback"):
+        _lay = "gmsh" if seeds_mode == "gmsh" else "regular grid"
         notes.append("WARNING: CVT computation points were asked for but failed ({}). The model "
-                     "was rebuilt on the regular grid with the perimeter as it was (the CVT-only "
-                     "perimeter chamfer was undone), so this export is today's grid layout, not "
-                     "the CVT one.".format(o["_cvt_fallback"]))
+                     "was rebuilt on the {} layout with the perimeter as it was (the CVT-only "
+                     "perimeter chamfer was undone), so this export is today's {} layout, not "
+                     "the CVT one{}.".format(o["_cvt_fallback"], _lay, _lay,
+                                             " (if gmsh is not available, the grid; see the "
+                                             "computation points note)" if seeds_mode == "gmsh"
+                                             else ""))
         log(notes[-1])
     from . import hecras_bands as hband
     try:

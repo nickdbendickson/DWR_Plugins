@@ -348,41 +348,93 @@ def _junctions(lines, sf):
                 d, near = _nearest_on_polyline(ends, qs[b])
                 tol = 0.25 * sf.h(ends)
                 for k in range(2):
-                    if d[k] <= tol[k]:
-                        raw.append(near[k])
+                    if d[k] > tol[k]:
+                        continue
+                    # only a line that comes IN to the other one (a T or a shared corner): an
+                    # end that merely lies beside a parallel line is not a junction
+                    e0, e1 = (qs[a][0], qs[a][1]) if k == 0 else (qs[a][-1], qs[a][-2])
+                    if _end_is_parallel(e1 - e0, qs[b], near[k]):
+                        continue
+                    raw.append(near[k])
     if not raw:
         return np.zeros((0, 2))
     return np.asarray(_cluster(np.asarray(raw, float), sf), float).reshape(-1, 2)
 
 
-def _merge_shared(P, owner, sf, frac=0.3):
+JUNCTION_MIN_DEG = 30.0             # an end meeting another line at less than this is "beside" it
+COINCIDENT_FRAC = 0.2               # lines closer than this x h are one line (the first is kept)
+
+
+def _end_is_parallel(end_dir, line, at):
+    """True when the end segment (direction end_dir) runs within JUNCTION_MIN_DEG of the
+    segment of `line` nearest the point `at`."""
+    q = np.asarray(line, float).reshape(-1, 2)
+    best, seg = np.inf, None
+    for i in range(len(q) - 1):
+        a, ab = q[i], q[i + 1] - q[i]
+        L2 = float(ab @ ab)
+        if L2 <= 0:
+            continue
+        t = min(1.0, max(0.0, float((at - a) @ ab) / L2))
+        dd = float(np.hypot(*(a + t * ab - at)))
+        if dd < best:
+            best, seg = dd, ab
+    n1 = float(np.hypot(*end_dir))
+    if seg is None or n1 <= 0:
+        return False
+    sin = abs(float(end_dir[0] * seg[1] - end_dir[1] * seg[0])) / (n1 * float(np.hypot(*seg)))
+    return sin < np.sin(np.radians(JUNCTION_MIN_DEG))
+
+
+def _merge_shared(P, owner, sf, frac=0.3, face=None):
     """Merge each point with its nearest point of ANOTHER line within frac x h (two parallel
-    lines' inner pair points, which both land on the mid-line). Returns (unique points, index of
-    each input point into them). Deterministic: points are visited in input order."""
+    lines' inner pair points, which both land on the mid-line). With `face` (for each point the
+    line it faces, -1 for an outer point; points 2g and 2g+1 are a pair), only two inner points
+    facing each other's lines are merged, so an outer point is never pulled onto the mid-line,
+    and the later pair slides along its line onto the earlier inner point. Returns (unique points, index
+    of each input point into them). Deterministic: points are visited in input order."""
     from scipy.spatial import cKDTree
     n = len(P)
     uid = np.full(n, -1)
-    U = []
     if n == 0:
         return np.zeros((0, 2)), uid
+    P = np.asarray(P, float).copy()
     h = sf.h(P)
     tree = cKDTree(P)
+    # pass 1: match each inner point with the facing inner point of the other line
+    match = np.full(n, -1)
     for k in range(n):
-        if uid[k] >= 0:
+        if match[k] >= 0:
             continue
         best, bd = -1, np.inf
         for j in tree.query_ball_point(P[k], frac * float(h[k])):
-            if j == k or uid[j] >= 0 or owner[j] == owner[k]:
+            if j == k or match[j] >= 0 or owner[j] == owner[k]:
+                continue
+            if face is not None and not (face[k] == owner[j] and face[j] == owner[k]):
                 continue
             d = float(np.hypot(*(P[j] - P[k])))
             if d < frac * min(float(h[k]), float(h[j])) and d < bd:
                 best, bd = j, d
-        uid[k] = len(U)
         if best >= 0:
-            uid[best] = len(U)
-            U.append(0.5 * (P[k] + P[best]))
-        else:
-            U.append(P[k])
+            match[k], match[best] = best, k
+    # pass 2: slide the later point's whole pair (points 2g, 2g+1) so its inner point lands
+    # exactly on the earlier one; for parallel lines the slide is along the line, so the pair
+    # stays mirrored about its own line and both faces stay on their lines
+    for k in range(n):
+        j = int(match[k])
+        if j > k:
+            shift = P[k] - P[j]
+            P[j] = P[k]
+            if face is not None:
+                P[j ^ 1] = P[j ^ 1] + shift
+    U = []
+    for k in range(n):
+        if uid[k] >= 0:
+            continue
+        uid[k] = len(U)
+        if match[k] > k:
+            uid[match[k]] = len(U)
+        U.append(P[k])
     return np.asarray(U, float).reshape(-1, 2), uid
 
 
@@ -393,7 +445,7 @@ def _breakline_groups(lines, sf, perimeter=None):
     per = None if perimeter is None else _open_ring(perimeter)
     qs = [np.asarray(ln, float).reshape(-1, 2) for ln in lines]
     junc = _junctions(qs, sf)
-    raw, owner, pair_of = [], [], []
+    raw, owner, pair_of, face = [], [], [], []
     for li, q in enumerate(qs):
         walk = _walk(q, sf)
         if not walk:
@@ -401,36 +453,49 @@ def _breakline_groups(lines, sf, perimeter=None):
         P = np.array([p for p, _ in walk])
         T = np.array([t for _, t in walk])
         H = sf.h(P)
-        # gap to the nearest other line, and which line that is
+        # gap to the nearest other line, which line that is and its nearest point. A line
+        # closer than COINCIDENT_FRAC x h is the same line drawn twice: the lower index keeps
+        # its pairs there (and ignores the other), the higher index drops its own.
         gap = np.full(len(P), np.inf)
         gap_line = np.full(len(P), -1)
+        gap_at = P.copy()
+        absorbed = np.zeros(len(P), bool)
         for lj, q2 in enumerate(qs):
             if lj == li or len(q2) < 1:
                 continue
-            d, _ = _nearest_on_polyline(P, q2)
-            m = d < gap
-            gap[m], gap_line[m] = d[m], lj
+            d, near = _nearest_on_polyline(P, q2)
+            same = d < COINCIDENT_FRAC * H
+            if lj < li:
+                absorbed |= same
+            m = (d < gap) & ~same
+            gap[m], gap_line[m], gap_at[m] = d[m], lj, near[m]
         jd = (np.hypot(*(P[:, None, :] - junc[None, :, :]).transpose(2, 0, 1)).min(1)
               if len(junc) else np.full(len(P), np.inf))
         for k in range(len(P)):
             h = float(H[k])
             if jd[k] <= h:
                 continue                               # inside a real junction: one point there
-            if gap[k] < 0.1 * h and gap_line[k] < li:
+            if absorbed[k]:
                 continue                               # the same line drawn twice: keep the first
             off = 0.5 * min(h, gap[k]) if gap[k] < h else 0.5 * h
-            if off < 0.05 * h:
-                continue
             nv = np.array([-T[k][1], T[k][0]])
             a, b = P[k] + nv * off, P[k] - nv * off
             if per is not None and not _inside(np.vstack([a, b]), per).all():
                 continue                               # a pair is kept whole or not at all
+            # the member on the other line's side is "inner" (it faces that line)
+            fa = fb = -1
+            if gap[k] < h:
+                if float(nv @ (gap_at[k] - P[k])) > 0:
+                    fa = int(gap_line[k])
+                else:
+                    fb = int(gap_line[k])
             pair_of.append(len(raw) // 2)
             raw.extend([a, b])
             owner.extend([li, li])
+            face.extend([fa, fb])
     raw = np.asarray(raw, float).reshape(-1, 2)
     owner = np.asarray(owner, int)
-    U, uid = _merge_shared(raw, owner, sf)
+    U, uid = _merge_shared(raw, owner, sf, face=np.asarray(face, int))
     groups = [[int(uid[2 * g]), int(uid[2 * g + 1])] for g in range(len(raw) // 2)]
     jk = []
     for c in junc:
