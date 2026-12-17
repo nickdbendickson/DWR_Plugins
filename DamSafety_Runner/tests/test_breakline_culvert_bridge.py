@@ -1,0 +1,183 @@
+"""3.174.0: a road / rail breakline crest is carried across the bare-earth cut where a
+culvert link crosses the line.
+
+A 1 m bare-earth crest raster shows the channel cut through a road fill at a culvert. The
+crest sampled across the line drops to the ditch floor there, and Boann, which keeps the
+lowest crest on a face, leaves that face open. On Absaraka ND00199 (road 26 over NBI 9122221)
+that left a 10 m gap at 945 ft where the road crown is 950-951 ft.
+
+boann_breaklines.bridge_culvert_cuts raises the crest between the crowns either side of such a
+cut, only at a culvert link, never at a low without a culvert, and not at a bridge or notch."""
+import math
+
+import numpy as np
+
+from nd_breach_runner.core import boann_breaklines as bls
+from nd_breach_runner.tests.registry import test
+
+FT = 0.3048
+
+
+def _road(step=0.5, x0=0.0, x1=200.0, crown=10.0, cuts=(), grade=0.0, y=50.0):
+    """An east-west road crest line, crown `crown` (+ grade along x). cuts: [(centre, half
+    width, floor)] V-shaped dips down to floor."""
+    xs = np.arange(x0, x1 + 1e-9, step)
+    z = crown + grade * (xs - x0)
+    for cx, hw, floor in cuts:
+        d = np.abs(xs - cx)
+        z = np.where(d < hw, np.minimum(z, floor + (z - floor) * d / hw), z)
+    return np.column_stack([xs, np.full(len(xs), y), z])
+
+
+def _culvert(cx, y=50.0, half=16.0, span=3.4, barrels=2, name="cv", angle=90.0):
+    a = math.radians(angle)
+    dx, dy = math.cos(a) * half, math.sin(a) * half
+    return {"name": name, "up": [cx - dx, y - dy], "dn": [cx + dx, y + dy],
+            "span": span, "barrels": barrels}
+
+
+def _at(c, x):
+    return float(np.interp(x, c[:, 0], c[:, 2]))
+
+
+@test
+def culvert_cut_is_bridged_to_the_road_crown():
+    road = _road(cuts=[(100.0, 6.0, 6.8)])
+    lines = [("road", road)]
+    out, rec = bls.bridge_culvert_cuts(lines, [_culvert(100.0)])
+    c = dict(out)["road"]
+    inside = (c[:, 0] > 95.0) & (c[:, 0] < 105.0)
+    assert inside.any() and np.all(c[inside, 2] > 9.9), c[inside]
+    outside = (c[:, 0] < 93.0) | (c[:, 0] > 107.0)
+    assert np.allclose(c[outside, 2], 10.0), "the road away from the cut is unchanged"
+    for x, y, zz in road:                      # every original vertex away from the cut is kept
+        if x < 93.0 or x > 107.0:
+            assert np.any(np.all(c == [x, y, zz], axis=1)), (x, zz)
+    assert len(rec) == 1 and rec[0]["line"] == "road" and rec[0]["culvert"] == "cv", rec
+    assert abs(rec[0]["lowest_before_m"] - 6.8) < 1e-6 and rec[0]["lowest_after_m"] > 9.9, rec
+    assert np.array_equal(lines[0][1], road), "the input is not modified"
+    assert np.all(np.diff(c[:, 0]) >= -1e-9), "points stay in order along the line"
+
+
+@test
+def low_without_a_culvert_is_not_bridged():
+    road = _road(cuts=[(100.0, 6.0, 6.8), (160.0, 8.0, 8.0)])
+    lines = [("road", road)]
+    # a culvert elsewhere on the road, and no culvert at all
+    out, rec = bls.bridge_culvert_cuts(lines, [_culvert(40.0)])
+    assert out is lines and rec == []
+    out, rec = bls.bridge_culvert_cuts(lines, [])
+    assert out is lines and rec == []
+    # a culvert on another road, 200 m north, does not reach this line
+    out, rec = bls.bridge_culvert_cuts(lines, [_culvert(100.0, y=250.0)])
+    assert out is lines and rec == []
+    # a barrel running along the road beside it is not a crossing
+    along = {"name": "along", "up": [90.0, 56.0], "dn": [110.0, 56.0], "span": 1.2, "barrels": 1}
+    out, rec = bls.bridge_culvert_cuts(lines, [along])
+    assert out is lines and rec == [], rec
+
+
+@test
+def bridge_or_notch_opening_stays_open():
+    road = _road(cuts=[(100.0, 6.0, 6.8)])
+    lines = [("road", road)]
+    cv = [_culvert(100.0)]
+    for opening in ([(100.0, 52.0)], [(100.0, 30.0, 100.0, 70.0)]):
+        out, rec = bls.bridge_culvert_cuts(lines, cv, bridges=opening)
+        assert out is lines and rec == [], (opening, rec)
+    # a bridge far along the road does not stop the culvert bridge
+    out, rec = bls.bridge_culvert_cuts(lines, cv, bridges=[(20.0, 50.0)])
+    assert len(rec) == 1
+
+
+@test
+def shallow_dip_at_a_culvert_is_left_as_sampled():
+    road = _road(cuts=[(100.0, 6.0, 9.9)])          # 0.1 m, under the 0.15 m dip minimum
+    lines = [("road", road)]
+    out, rec = bls.bridge_culvert_cuts(lines, [_culvert(100.0)])
+    assert out is lines and rec == []
+
+
+@test
+def oblique_wide_and_endpoint_crossings():
+    # oblique: the barrel crosses at 35 degrees, the cut along the road is wider
+    road = _road(cuts=[(100.0, 10.0, 6.0)])
+    out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(100.0, angle=35.0)])
+    c = dict(out)["road"]
+    assert len(rec) == 1 and np.all(c[(c[:, 0] > 91) & (c[:, 0] < 109), 2] > 9.9), rec
+    # wide multi-barrel: a 30 m cut, wider than the default 30 m search would be too narrow?
+    wide = _road(x1=300.0, cuts=[(150.0, 22.0, 5.0)])
+    out, rec = bls.bridge_culvert_cuts([("road", wide)],
+                                       [_culvert(150.0, span=4.0, barrels=4)])
+    c = dict(out)["road"]
+    assert len(rec) == 1 and np.all(c[(c[:, 0] > 129) & (c[:, 0] < 171), 2] > 9.9), rec
+    # culvert near the end of the line, the line ends inside the cut
+    end = _road(x1=104.0, cuts=[(100.0, 6.0, 6.8)])
+    out, rec = bls.bridge_culvert_cuts([("road", end)], [_culvert(100.0)])
+    c = dict(out)["road"]
+    assert len(rec) == 1 and rec[0]["end_of_line"], rec
+    assert np.all(c[c[:, 0] > 95.0, 2] > 9.9), c[c[:, 0] > 95.0]
+    # a barrel that stops short of the centreline still counts as crossing it
+    short = {"name": "short", "up": [100.0, 56.0], "dn": [100.0, 80.0], "span": 1.2,
+             "barrels": 1}
+    out, rec = bls.bridge_culvert_cuts([("road", _road(cuts=[(100.0, 6.0, 6.8)]))], [short])
+    assert len(rec) == 1, rec
+
+
+@test
+def several_culverts_on_one_road_and_a_grade():
+    road = _road(x1=400.0, cuts=[(100.0, 6.0, 6.8), (250.0, 7.0, 7.5)], grade=-0.002)
+    out, rec = bls.bridge_culvert_cuts([("road", road)],
+                                       [_culvert(100.0, name="a"), _culvert(250.0, name="b")])
+    c = dict(out)["road"]
+    assert sorted(r["culvert"] for r in rec) == ["a", "b"], rec
+    for x in (100.0, 250.0):
+        crown = 10.0 - 0.002 * x
+        assert _at(c, x) > crown - 0.1, (x, _at(c, x), crown)
+    # the grade is kept: the bridge follows the crowns either side
+    assert _at(c, 94.0) > _at(c, 106.0)
+
+
+@test
+def units_are_metres_so_a_foot_dem_changes_nothing_here():
+    """Crests reach this function in metres (CrestSource applies the raster's z factor), so a
+    foot raster and a metre raster give the same decision. Here: the same geometry."""
+    road = _road(cuts=[(100.0, 6.0, 6.8)])
+    a, ra = bls.bridge_culvert_cuts([("road", road)], [_culvert(100.0)])
+    b, rb = bls.bridge_culvert_cuts([("road", road.copy())], [_culvert(100.0)])
+    assert np.array_equal(dict(a)["road"], dict(b)["road"]) and ra == rb
+    # a dip of 0.4 ft (0.12 m) is under the minimum; 0.6 ft (0.18 m) is bridged
+    small = _road(cuts=[(100.0, 6.0, 10.0 - 0.4 * FT)])
+    assert bls.bridge_culvert_cuts([("road", small)], [_culvert(100.0)])[1] == []
+    mid = _road(cuts=[(100.0, 6.0, 10.0 - 0.6 * FT)])
+    assert len(bls.bridge_culvert_cuts([("road", mid)], [_culvert(100.0)])[1]) == 1
+
+
+@test
+def bench_on_the_side_slope_is_climbed_past():
+    """A flat bench on the way out of the cut is not taken as the crown."""
+    xs = np.arange(0.0, 200.0 + 1e-9, 0.5)
+    z = np.full(len(xs), 10.0)
+    d = np.abs(xs - 100.0)
+    z = np.where(d < 10.0, np.minimum(z, 6.0 + 4.0 * d / 10.0), z)
+    z = np.where((d >= 5.0) & (d < 7.0), 8.0, z)         # bench at 8 m on both slopes
+    road = np.column_stack([xs, np.full(len(xs), 50.0), z])
+    out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(100.0)])
+    c = dict(out)["road"]
+    assert len(rec) == 1 and np.all(c[(c[:, 0] > 91) & (c[:, 0] < 109), 2] > 9.9), (rec, c)
+
+
+@test
+def sparse_line_gets_points_inside_the_bridge_and_write_roundtrip():
+    import json
+    import os
+    import tempfile
+    sparse = np.array([[0.0, 50.0, 10.0], [97.0, 50.0, 6.8], [200.0, 50.0, 10.0]])
+    out, rec = bls.bridge_culvert_cuts([("road", sparse)], [_culvert(97.0)])
+    c = dict(out)["road"]
+    assert len(rec) == 1 and len(c) > 3, (rec, c)
+    assert np.all(c[(c[:, 0] > 92) & (c[:, 0] < 102), 2] > 9.5), c
+    d = tempfile.mkdtemp()
+    p = bls.write(os.path.join(d, "run.breakline"), out, 0.0, 0.0)
+    got = json.load(open(p))["features"][0]["geometry"]["coordinates"]
+    assert len(got) == len(c)
