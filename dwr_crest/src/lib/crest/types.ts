@@ -37,7 +37,7 @@ export type ReceptorSeed = {
   lon?: number;
   lat?: number;
   /** Where the seed came from when the desk made it: "nd911" = added from an ND NG911 address point for review. */
-  source?: "nd911";
+  source?: "nd911" | "sample";
   /** The source's id (Site_NGUID for nd911). */
   sourceRef?: string;
   /**
@@ -316,6 +316,8 @@ export type Analysis = {
       rankReason: string;
       /** The class call needs an engineer (judgment zone, unknown AADT, rail service). */
       needsJudgment: boolean;
+      /** True for the five starter receptors a new record is given, not a mapped address. */
+      sampleSeed?: boolean;
     }[];
   };
   screen: {

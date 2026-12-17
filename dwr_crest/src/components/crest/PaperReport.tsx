@@ -27,6 +27,9 @@ type Props = {
   bundles?: { nidFetchedUtc?: string | null; dwrPulledUtc?: string | null };
   /** "Now" for the dates (injected for tests and for a reproducible print); default the clock. */
   now?: Date;
+  /** Acres of the terrain layer when that layer is the record. The schematic acres stay the fallback. */
+  terrainAcres?: number | null;
+  terrainNote?: string;
 };
 
 /**
@@ -94,7 +97,16 @@ export function PaperReport(props: Props) {
   );
 }
 
-function PaperSheet({ dam, result, source, runWarnings = [], bundles, now = new Date() }: Props) {
+function PaperSheet({
+  dam,
+  result,
+  source,
+  runWarnings = [],
+  bundles,
+  now = new Date(),
+  terrainAcres = null,
+  terrainNote,
+}: Props) {
   const date = now.toLocaleDateString("en-US", {
     year: "numeric",
     month: "long",
@@ -149,18 +161,23 @@ function PaperSheet({ dam, result, source, runWarnings = [], bundles, now = new 
             <td>at breach, time-to-peak {num(result.breach.timeToPeakHr, 2)} hr</td>
           </tr>
           <tr>
-            <th scope="row">Maximum flood depth</th>
+            <th scope="row">Maximum depth in the valley</th>
             <td>{num(result.flood.maxDepthFt, 1)} ft</td>
-            <td>
-              {deepest
-                ? `deepest structure: ${deepest.name}, ${num(deepest.depthFt, 2)} ft`
-                : "no structure wet"}
-            </td>
+            <td>deepest water on the section, not the depth at a structure</td>
+          </tr>
+          <tr>
+            <th scope="row">Depth at the deepest structure</th>
+            <td>{deepest ? `${num(deepest.depthFt, 2)} ft` : "none wet"}</td>
+            <td>{deepest ? `${deepest.name}${deepest.sampleSeed ? " (sample seed)" : ""}` : "no structure wet"}</td>
           </tr>
           <tr>
             <th scope="row">Inundated area</th>
-            <td>{num(result.flood.acres, 0)} acres</td>
-            <td>{result.flood.engineLabel}</td>
+            <td>
+              {num(terrainAcres != null && Number.isFinite(terrainAcres) ? terrainAcres : result.flood.acres, 0)} acres
+            </td>
+            <td>
+              {terrainAcres != null && Number.isFinite(terrainAcres) ? terrainNote || "Terrain layer" : result.flood.engineLabel}
+            </td>
           </tr>
           <tr>
             <th scope="row">Structures affected</th>

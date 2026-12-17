@@ -106,7 +106,7 @@ function DepthLayer({ depth }: { depth: FloodStrip | null }) {
 
 export function DashboardMap({ depth, points, arrival, hillshade, overlays, fit }: Props) {
   return (
-    <MapContainer center={ND_CENTER} zoom={12} className="dash-leaflet" scrollWheelZoom preferCanvas>
+    <MapContainer center={ND_CENTER} zoom={6} className="dash-leaflet" scrollWheelZoom preferCanvas>
       <LayersControl position="topright">
         {LAYERS.map((b, i) => (
           <LayersControl.BaseLayer key={b.id} name={b.name} checked={i === 0}>
