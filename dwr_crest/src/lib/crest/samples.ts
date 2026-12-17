@@ -1,4 +1,4 @@
-import type { DamGeometry, DamRecord, GeoJSONFeature, ReceptorSeed } from "./types";
+import type { Analysis, DamGeometry, DamRecord, GeoJSONFeature, ReceptorSeed } from "./types";
 
 const point = (lon: number, lat: number): GeoJSONFeature => ({
   type: "Feature",
@@ -240,5 +240,17 @@ export function blankDam(): DamRecord {
     method: "froehlich",
     engine: "lisflood",
     receptors: valley("new").map((r) => ({ ...r, source: "sample" as const })),
+  };
+}
+
+/** Mark the starter receptors on an analysis. The shared engine stays free of this label. */
+export function withSampleSeeds(dam: DamRecord, result: Analysis): Analysis {
+  const seeds = new Set(dam.receptors.filter((r) => r.source === "sample").map((r) => r.id));
+  return {
+    ...result,
+    flood: {
+      ...result.flood,
+      receptors: result.flood.receptors.map((r) => ({ ...r, sampleSeed: seeds.has(r.id) })),
+    },
   };
 }

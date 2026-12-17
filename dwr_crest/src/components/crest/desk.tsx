@@ -2,6 +2,7 @@ import { Component, lazy, type ReactNode, Suspense, useCallback, useEffect, useM
 import { ChevronLeft, ChevronRight, Plus, RotateCcw } from "lucide-react";
 import { DamitMark } from "./DamitMark";
 import { analyze, crestNavdLabel, INPUT_RANGE, inputRangeWarning, STEPS } from "@/lib/crest/engine";
+import { withSampleSeeds } from "@/lib/crest/samples";
 import { crestToken } from "@/lib/crest/crest-token";
 import { datumFlags, floodFlags, warningKey, type Warning } from "@/lib/crest/warnings";
 import { locationProblem } from "@/lib/crest/guided";
@@ -179,7 +180,7 @@ export function Desk() {
   }, []);
 
   const dam = activeDam({ dams, activeId });
-  const result = useMemo(() => analyze(dam), [dam]);
+  const result = useMemo(() => withSampleSeeds(dam, analyze(dam)), [dam]);
   useResultsSync(dam, result);
 
   return (

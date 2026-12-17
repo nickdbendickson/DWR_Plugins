@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { analyze } from "./engine.ts";
-import { SAMPLE_DAMS, blankDam } from "./samples.ts";
+import { SAMPLE_DAMS, blankDam, withSampleSeeds } from "./samples.ts";
 import { dwr2801 } from "./fixtures.ts";
 
 describe("crest engine", () => {
@@ -88,5 +88,6 @@ test("blankDam leaves elevations blank and does not invent a local-datum offset"
   assert.ok(d.receptors.every((r) => r.source === "sample"));
   const a = analyze(d);
   assert.equal(a.datum.offsetFt, null);
-  assert.ok(a.flood.receptors.every((r) => r.sampleSeed));
+  assert.ok(a.flood.receptors.every((r) => r.sampleSeed === undefined));
+  assert.ok(withSampleSeeds(d, a).flood.receptors.every((r) => r.sampleSeed));
 });

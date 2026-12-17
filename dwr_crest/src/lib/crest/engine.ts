@@ -773,7 +773,6 @@ export function analyze(dam: DamRecord): Analysis {
         wouldBe,
         zone: null,
         ndClass: null,
-        sampleSeed: r.source === "sample",
         rankReason: outsideAoi
           ? `unresolved (outside downstream area): ${where}; not screened${wbText}`
           : xM > lengthM
@@ -796,7 +795,6 @@ export function analyze(dam: DamRecord): Analysis {
       ndClass: rank.class,
       rankReason: rank.reason,
       needsJudgment: rank.judgment,
-      sampleSeed: r.source === "sample",
     };
   });
 
