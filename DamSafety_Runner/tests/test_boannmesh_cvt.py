@@ -359,3 +359,13 @@ def test_cvt_close_parallel_lines_offset_stations_and_short_line_beside():
     D = [(300.0, 511.0), (600.0, 511.0)]                      # short, beside A, 0.22 h away
     _, junc3 = cvt.fixed_points(per, [A, D], sf)
     assert len(junc3) == 0, "a parallel end was taken as a junction: {}".format(junc3)
+
+
+@test
+def test_cvt_lines_for_area_keeps_a_line_drawn_on_the_perimeter():
+    per = _square(1000.0)
+    on_edge = [(200.0, 0.0), (800.0, 0.0)]                   # a dam connection on the bottom edge
+    assert cvt.lines_for_area([on_edge], per) == [on_edge]
+    near = [(200.0, -20.0), (800.0, -20.0)]
+    assert cvt.lines_for_area([near], per) == []
+    assert cvt.lines_for_area([near], per, tol=25.0) == [near]

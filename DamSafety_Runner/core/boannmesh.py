@@ -517,8 +517,11 @@ def _read_xy(lines, k, n):
 def read_g01(path):
     """The 2D flow areas of a HEC-RAS geometry file: [{'name', 'perimeter', 'points',
     'cell'}] ('cell' from 'Storage Area Point Generation Data', None if blank)."""
-    with open(path, encoding="utf-8", errors="replace") as f:
-        lines = f.read().splitlines()
+    # Latin-1 (every byte maps to one character) and split on the file's own line end, the
+    # same as boannmesh_cvt.rewrite_g01_points, so an area name read here matches there
+    with open(path, encoding="latin-1", newline="") as f:
+        raw = f.read()
+    lines = raw.split("\r\n" if "\r\n" in raw else "\n")
     areas, cur, k = [], None, 0
     while k < len(lines):
         ln = lines[k]
@@ -636,7 +639,7 @@ def _generate(args):
         per = np.asarray(a["perimeter"], float)
         cell = a["cell"] or _nominal(a["points"])
         target = args.count or len(a["points"])
-        lines = cvt.lines_for_area(all_lines, per)       # only this area's lines
+        lines = cvt.lines_for_area(all_lines, per, tol=0.5 * cell)   # only this area's lines
         try:
             res = cvt.generate(per, cell, lines=lines, target_count=target)
         except ValueError as e:                 # CvtCountError, a bad size field
@@ -683,9 +686,19 @@ def _generate(args):
                 kept_bak = True
             else:
                 shutil.copyfile(g01, g01 + ".bak")
-        os.replace(tmp, g01)
+        moved_hdf = False
         if os.path.exists(hdf):                     # only reached with --drop-hdf
+            # move the old mesh aside FIRST: if HEC-RAS still holds it open this fails and the
+            # .g01 has not been touched yet
             os.replace(hdf, hdf + ".stale")
+            moved_hdf = True
+        try:
+            os.replace(tmp, g01)
+        except BaseException:
+            if moved_hdf:
+                os.replace(hdf + ".stale", hdf)
+            raise
+        if moved_hdf:
             print("moved the old preprocessed mesh aside: {}.stale".format(hdf))
     except BaseException:
         try:

@@ -404,3 +404,20 @@ def boannmesh_generate_refuses_culverts_and_a_preprocessed_hdf():
         assert not os.path.exists(g01 + ".hdf") and os.path.exists(g01 + ".hdf.stale")
     finally:
         shutil.rmtree(d)
+
+
+@test
+def boannmesh_generate_rewrites_an_area_with_a_latin1_name():
+    _need()
+    d = tempfile.mkdtemp()
+    try:
+        g01 = os.path.join(d, "m.g01")
+        _g01(g01, _grid(), name="Caf\xe9")
+        raw = open(g01, newline="").read()
+        with open(g01, "wb") as f:                           # write the name as one Latin-1 byte
+            f.write(raw.encode("latin-1"))
+        assert [a["name"] for a in bm.read_g01(g01)] == ["Caf\xe9"]
+        assert bm.main(["generate", g01, "--no-backup"]) == 0
+        assert b"Storage Area=Caf\xe9" in open(g01, "rb").read()
+    finally:
+        shutil.rmtree(d)

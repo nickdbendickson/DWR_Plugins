@@ -878,17 +878,23 @@ def read_g01_breaklines(path, connections=False):
     return [b for b in out if b["line"] is not None and len(b["line"]) >= 2]
 
 
-def lines_for_area(lines, perimeter):
-    """Only the polylines that reach into this 2D area (a vertex inside, or a segment crossing
-    its perimeter): a .g01's other areas' lines must not steer this area's points or count."""
+def lines_for_area(lines, perimeter, tol=None):
+    """Only the polylines that reach into this 2D area (a vertex inside, a segment crossing its
+    perimeter, or any vertex within `tol` of it, which keeps a dam connection drawn along a
+    perimeter edge): a .g01's other areas' lines must not steer this area's points or count.
+    tol defaults to 1e-6 of the area's span."""
     per = _open_ring(perimeter)
     ring = np.vstack([per, per[:1]])
+    if tol is None:
+        tol = 1e-6 * float(max(per.max(0) - per.min(0)))
     keep = []
     for ln in lines:
         q = np.asarray(ln, float).reshape(-1, 2)
         if len(q) and _inside(q, per).any():
             keep.append(ln)
         elif len(q) >= 2 and _seg_intersections(q, ring):
+            keep.append(ln)
+        elif len(q) and float(_nearest_on_polyline(q, ring)[0].min()) <= tol:
             keep.append(ln)
     return keep
 
