@@ -427,3 +427,43 @@ def test_cvt_refused_shared_point_slides_apart_and_keeps_the_station():
     for ln in (A, B):
         f = _face_on_line(fixed, ln, h, skip_ends=1.0, tol=0.1)
         assert f >= 0.85, "{}: face on the line at {:.0%} of stations".format(ln, f)
+
+
+class _RampSize:
+    """A size field that grows with x: h = h0 + g x."""
+
+    def __init__(self, h0, g):
+        self.h0, self.g = h0, g
+
+    def h(self, pts):
+        return self.h0 + self.g * np.asarray(pts, float).reshape(-1, 2)[:, 0]
+
+
+@test
+def test_cvt_slide_apart_rereads_h_tries_both_ways_and_stays_on_the_line():
+    """Bugbot on 5521345: the slide re-reads h at the moved point (a graded field), tries the
+    other direction when the shorter one leaves the perimeter, and never runs past the line end
+    or onto the next station of the same line."""
+    t = np.array([1.0, 0.0])
+    owner = np.array([0, 0, 1, 1])
+    # graded: h grows 20% per 100 ft, so the separation must be judged at the moved point
+    sf = _RampSize(50.0, 0.2)
+    P = np.array([[100.0, 10.0], [100.0, -10.0], [102.0, 11.0], [102.0, 31.0]])
+    assert cvt._slide_apart(P, 2, 0, t, 0.3, sf, line=[(0.0, 21.0), (400.0, 21.0)], owner=owner)
+    dist = float(np.hypot(*(P[2] - P[0])))
+    assert dist >= 0.3 * float(sf.h(P[2:3])[0]), "still inside the thinning radius after the slide"
+    # the shorter (+x) way leaves the perimeter, the other way stays inside
+    per = [(0.0, -50.0), (104.0, -50.0), (104.0, 80.0), (0.0, 80.0)]
+    sf0 = _RampSize(50.0, 0.0)
+    P = np.array([[100.0, 10.0], [100.0, -10.0], [101.0, 11.0], [101.0, 31.0]])
+    assert cvt._slide_apart(P, 2, 0, t, 0.3, sf0, per=per,
+                            line=[(0.0, 21.0), (103.0, 21.0)], owner=owner)
+    assert P[2][0] < 100.0 and cvt._inside(P[2:4], cvt._open_ring(per)).all()
+    # both ways blocked: the line ends 2 ft beyond the pair, and its next station is 15 ft back
+    P = np.array([[100.0, 10.0], [100.0, -10.0], [101.0, 11.0], [101.0, 31.0],
+                  [86.0, 11.0], [86.0, 31.0]])
+    owner3 = np.array([0, 0, 1, 1, 1, 1])
+    before = P.copy()
+    assert not cvt._slide_apart(P, 2, 0, t, 0.3, sf0, line=[(0.0, 21.0), (103.0, 21.0)],
+                                owner=owner3)
+    assert np.array_equal(P, before), "a refused slide must leave the points where they were"

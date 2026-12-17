@@ -387,7 +387,7 @@ def _end_is_parallel(end_dir, line, at):
     return sin < np.sin(np.radians(JUNCTION_MIN_DEG))
 
 
-def _merge_shared(P, owner, sf, frac=0.3, face=None, tangent=None, perimeter=None):
+def _merge_shared(P, owner, sf, frac=0.3, face=None, tangent=None, perimeter=None, lines=None):
     """Merge each point with its nearest point of ANOTHER line within frac x h (two parallel
     lines' inner pair points, which both land on the mid-line). With `face` (for each point the
     line it faces, -1 for an outer point; points 2g and 2g+1 are a pair), only two inner points
@@ -446,7 +446,8 @@ def _merge_shared(P, owner, sf, frac=0.3, face=None, tangent=None, perimeter=Non
         else:
             match[k] = match[j] = -1
             if face is not None and tangent is not None:
-                _slide_apart(P, j, k, tangent[j], frac * max(float(h[j]), float(h[k])), per)
+                _slide_apart(P, j, k, tangent[j], frac, sf, per,
+                             None if lines is None else lines[int(owner[j])], owner)
     U = []
     for k in range(n):
         if uid[k] >= 0:
@@ -458,28 +459,52 @@ def _merge_shared(P, owner, sf, frac=0.3, face=None, tangent=None, perimeter=Non
     return np.asarray(U, float).reshape(-1, 2), uid
 
 
-def _slide_apart(P, j, k, tangent, r, per):
+def _slide_apart(P, j, k, tangent, frac, sf, per=None, line=None, owner=None):
     """A pair whose inner point j could not share point k: slide the pair (j, j^1) along its own
-    line, the shortest way, until j is SEPARATE_MARGIN x r from k, so the later thinning keeps
-    it and the line keeps its face there. No slide when that would leave the perimeter."""
+    line until j is SEPARATE_MARGIN x frac x h from k (h re-read at the moved point, so a slide
+    into coarser cells goes far enough), so the later thinning keeps it and the line keeps its
+    face there. The shorter way is tried first, then the other. A slide is not made when it
+    would leave the perimeter, run past the end of the line (the pair's midpoint must stay on
+    it) or come within frac x h of another point of the same line (the next station)."""
     t = np.asarray(tangent, float)
     nt = float(np.hypot(*t))
     if nt <= 0:
-        return
+        return False
     t = t / nt
     d = P[j] - P[k]
     dt = float(d @ t)
-    dn2 = float(d @ d) - dt * dt
-    r = SEPARATE_MARGIN * r
-    if dn2 >= r * r:
-        return
-    want = np.sqrt(r * r - dn2)
-    s = (want if dt >= 0 else -want) - dt
-    moved = np.vstack([P[j] + s * t, P[j ^ 1] + s * t])
-    if per is not None and not _inside(moved, per).all():
-        return
-    P[j] = moved[0]
-    P[j ^ 1] = moved[1]
+    dn2 = max(0.0, float(d @ d) - dt * dt)
+    hk = float(sf.h(P[k:k + 1])[0])
+    mine = None
+    if owner is not None:
+        mine = [i for i in np.flatnonzero(owner == owner[j]) if i not in (j, j ^ 1)]
+    for sign in ((1.0, -1.0) if dt >= 0 else (-1.0, 1.0)):
+        hj = float(sf.h(P[j:j + 1])[0])
+        for _ in range(4):                           # h at the moved point can be larger
+            r = SEPARATE_MARGIN * frac * max(hk, hj)
+            if dn2 >= r * r:
+                return True
+            s = sign * np.sqrt(r * r - dn2) - dt
+            moved = np.vstack([P[j] + s * t, P[j ^ 1] + s * t])
+            h_new = float(sf.h(moved[:1])[0])
+            if h_new <= hj * (1 + 1e-9):
+                break
+            hj = h_new
+        hm = float(sf.h(moved).max())
+        if per is not None and not _inside(moved, per).all():
+            continue
+        if line is not None:
+            dmid, _ = _nearest_on_polyline(0.5 * (moved[0] + moved[1]), line)
+            if float(dmid[0]) > SHARED_NORMAL_TOL * hm:
+                continue                             # past the end of the line, or off a bend
+        if mine:
+            dd = np.hypot(*(P[mine][:, None, :] - moved[None, :, :]).transpose(2, 0, 1))
+            if float(dd.min()) < frac * hm:
+                continue                             # onto the next station of the same line
+        P[j] = moved[0]
+        P[j ^ 1] = moved[1]
+        return True
+    return False
 
 
 SEPARATE_MARGIN = 1.05              # a refused shared point is slid this x the merge radius away
@@ -544,7 +569,8 @@ def _breakline_groups(lines, sf, perimeter=None):
     raw = np.asarray(raw, float).reshape(-1, 2)
     owner = np.asarray(owner, int)
     U, uid = _merge_shared(raw, owner, sf, face=np.asarray(face, int),
-                           tangent=np.asarray(tang, float).reshape(-1, 2), perimeter=per)
+                           tangent=np.asarray(tang, float).reshape(-1, 2), perimeter=per,
+                           lines=qs)
     groups = [[int(uid[2 * g]), int(uid[2 * g + 1])] for g in range(len(raw) // 2)]
     jk = []
     for c in junc:
