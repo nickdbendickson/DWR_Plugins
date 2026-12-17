@@ -2261,6 +2261,192 @@ def results(hdf, like_grid, arrival_m=ARRIVAL_DEPTH_FT * 0.3048, t0_hr=0.0, to_g
             "wse": np.where(wet, np.asarray(a.get("wse", nan), float) * FT, np.nan)}
 
 
+# ---------------------------------------------------------------------------- run quality
+# 3.173.0: HEC-RAS's own checks of a finished run, read from the plan HDF. Before, the run
+# health card of a HEC-RAS tier run graded the LISFLOOD-FP screening pass (its volume error and
+# its edge depth): nothing read HEC-RAS's volume accounting or the water standing against the
+# 2D area's closed walls (docs/Fix_campaign_report.md section 14).
+VOLUME_GROUP = "Results/Unsteady/Summary/Volume Accounting"         # HEC-RAS 6 and later
+VOLUME_ATTRS = {"error": "Error", "error_pct": "Error Percent",
+                "inflow": "Total Boundary Flux of Water In",
+                "outflow": "Total Boundary Flux of Water Out",
+                "start": "Volume Starting", "end": "Volume Ending"}
+LEGACY_GROUP = "Results/Unsteady/Summary"                           # HEC-RAS 5.x
+LEGACY_ATTRS = {"error": "Vol Accounting Error", "error_pct": "Vol Accounting Error Percentage"}
+WALL_NEAR_CELLS = 2.0          # a perimeter cell this many cells from a BC line is at that line
+
+
+def _attr_num(at, key):
+    v = at.get(key)
+    if v is None:
+        return None
+    try:
+        v = float(np.asarray(v).reshape(-1)[0])
+    except (TypeError, ValueError, IndexError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def volume_accounting(f):
+    """HEC-RAS's whole-model volume accounting of the run (an open h5py-like file), or None
+    when the file has none: {'error', 'error_pct', 'inflow', 'outflow', 'start', 'end' (in
+    'units', HEC-RAS's own, e.g. 'Acre Feet'), 'outflow_pct' (outflow over inflow, %),
+    'source' (the group read)}. 'error_pct' is HEC-RAS's own 'Error Percent'."""
+    for path, names in ((VOLUME_GROUP, VOLUME_ATTRS), (LEGACY_GROUP, LEGACY_ATTRS)):
+        try:
+            grp = f[path]
+        except (KeyError, TypeError):
+            continue
+        at = hecras._attrs(grp)
+        out = {k: _attr_num(at, a) for k, a in names.items()}
+        if out.get("error_pct") is None:
+            continue
+        unit = at.get("Vol Accounting in", at.get("Vol Accounting"))
+        unit = hecras._text(unit).strip() if unit is not None else ""
+        out["units"] = re.sub(r"^\s*Volume Accounting in\s+", "", unit) or None
+        vin, vout = out.get("inflow"), out.get("outflow")
+        out["outflow_pct"] = (round(100.0 * vout / vin, 3) if vin and vout is not None
+                              and vin > 0 else None)
+        out["source"] = path
+        return out
+    return None
+
+
+def _dist_to_lines(x, y, lines):
+    """Distance from each (x, y) to the nearest segment of any polyline in `lines`."""
+    best = np.full(len(x), np.inf)
+    for ln in lines:
+        p = np.asarray(ln, float).reshape(-1, 2)
+        if len(p) == 1:
+            best = np.minimum(best, np.hypot(x - p[0, 0], y - p[0, 1]))
+            continue
+        for (ax, ay), (bx, by) in zip(p[:-1], p[1:]):
+            dx, dy = bx - ax, by - ay
+            L2 = dx * dx + dy * dy
+            t = np.clip(((x - ax) * dx + (y - ay) * dy) / L2, 0.0, 1.0) if L2 > 0 else 0.0
+            best = np.minimum(best, np.hypot(x - (ax + t * dx), y - (ay + t * dy)))
+    return best
+
+
+def _real_cell_count(f, area, fallback):
+    """'Cell Count' of the 2D area from Geometry/2D Flow Areas/Attributes (the cells after it
+    in Cells Center Coordinate are HEC-RAS's perimeter ghost cells), else `fallback`."""
+    try:
+        att = np.atleast_1d(f["Geometry/2D Flow Areas/Attributes"][()])
+        for row in att:
+            if hecras._norm(hecras._text(row["Name"])) == hecras._norm(area):
+                return int(row["Cell Count"])
+    except Exception:                                    # noqa - an older or stand-in file
+        pass
+    return fallback
+
+
+def wall_depth(f, mesh, area, lines=(), near=None, cat=None):
+    """The deepest water (ft) in the 2D area's cells along a closed wall: the cells with a face
+    on the perimeter (a face to a ghost cell or to no cell in Faces Cell Indexes) farther than
+    `near` (model units) from every line in `lines` (the boundary-condition and connection
+    lines, where water is meant to cross). None when the file has no face table.
+    {'max_ft', 'xy' (where), 'wall_cells', 'wet_cells' (over 0.1 ft), 'near'}."""
+    lay = hecras.discover(cat or hecras.Catalog(f), area)
+    if lay["face_cells"] is None:
+        return None
+    fc = np.asarray(hecras._read(lay["face_cells"][1]))
+    if fc.ndim != 2 or fc.shape[1] < 2:
+        return None
+    n = _real_cell_count(f, lay["area"], mesh.n)
+    n = min(n, mesh.n)
+    a, b = fc[:, 0].astype(np.int64), fc[:, 1].astype(np.int64)
+    out_a = (a < 0) | (a >= n)
+    out_b = (b < 0) | (b >= n)
+    edge = np.concatenate([a[out_b & ~out_a], b[out_a & ~out_b]])
+    cells = np.unique(edge[(edge >= 0) & (edge < n)])
+    if lines and near:
+        d = _dist_to_lines(mesh.x[cells], mesh.y[cells], lines)
+        cells = cells[d > near]
+    rec = {"wall_cells": int(len(cells)), "near": near, "max_ft": 0.0, "xy": None,
+           "wet_cells": 0}
+    if not len(cells):
+        return rec
+    dep = np.nan_to_num(np.asarray(mesh.fields["depth"], float)[cells], nan=0.0)
+    k = int(np.argmax(dep))
+    rec.update(max_ft=round(float(dep[k]), 2), wet_cells=int(np.sum(dep > 0.1)),
+               xy=[round(float(mesh.x[cells[k]]), 1), round(float(mesh.y[cells[k]]), 1)])
+    return rec
+
+
+def run_quality(hdf, lines=(), near=None, area=None, units_fallback=None):
+    """HEC-RAS's own checks of a finished run, for hecras_stage.json 'quality' and the run
+    health card: {'volume': volume_accounting(), 'walls': wall_depth(), 'max_ws_error_ft',
+    'notes'}. Never raises: what cannot be read is None with the reason in 'notes'."""
+    out = {"volume": None, "walls": None, "max_ws_error_ft": None, "notes": []}
+    try:
+        f, close = hecras._open_hdf(hdf)
+    except hecras.HecRasError as e:
+        out["notes"].append(str(e))
+        return out
+    try:
+        try:
+            out["volume"] = volume_accounting(f)
+            if out["volume"] is None:
+                out["notes"].append("The plan HDF has no volume accounting ({}).".format(
+                    VOLUME_GROUP))
+        except Exception as e:                           # noqa - a report, not a gate
+            out["notes"].append("Volume accounting: {}: {}".format(type(e).__name__, e))
+        try:
+            mesh = hecras.read_mesh(f, area, want_arrival=False, units_fallback=units_fallback)
+            cat = hecras.Catalog(f)
+            out["walls"] = wall_depth(f, mesh, mesh.info.get("area") or area, lines, near, cat)
+            if out["walls"] is None:
+                out["notes"].append("The plan HDF has no Faces Cell Indexes; the depth on the "
+                                    "closed walls was not measured.")
+            err = cat.find(("maximum", "water surface", "error"), area=mesh.info.get("area"))
+            if err:
+                v, _ = hecras._values(hecras._read(err[0][1]))
+                v = hecras._clean(v[:mesh.n]) * hecras._unit_factor(
+                    cat.units_of(err[0][0]) or units_fallback or "us")
+                if np.isfinite(v).any():
+                    out["max_ws_error_ft"] = round(float(np.nanmax(np.abs(v))), 3)
+        except Exception as e:                           # noqa - a report, not a gate
+            out["notes"].append("Closed-wall depth: {}: {}".format(type(e).__name__, e))
+    finally:
+        close()
+    return out
+
+
+def quality_log_lines(q):
+    """The Runner log's lines for run_quality()'s record."""
+    out = []
+    v = (q or {}).get("volume")
+    if v:
+        out.append("HEC-RAS volume accounting: error {:.3g}% ({:,.1f} {}){}.".format(
+            v["error_pct"], v.get("error") or 0.0, v.get("units") or "",
+            "; {:.1f}% of the inflow left through the outflow lines".format(v["outflow_pct"])
+            if v.get("outflow_pct") is not None else ""))
+    w = (q or {}).get("walls")
+    if w:
+        out.append("HEC-RAS closed walls: deepest water {:.2f} ft{}; {:,} of {:,} wall cells "
+                   "over 0.1 ft.".format(w["max_ft"], " at {:.1f}, {:.1f}".format(*w["xy"])
+                                         if w.get("xy") else "", w["wet_cells"],
+                                         w["wall_cells"]))
+    if (q or {}).get("max_ws_error_ft") is not None:
+        out.append("HEC-RAS largest cell water-surface error: {:.3g} ft.".format(
+            q["max_ws_error_ft"]))
+    out += ["WARNING: HEC-RAS run check: " + n for n in (q or {}).get("notes") or []]
+    return out
+
+
+def quality_lines(model, inflow_bc=None):
+    """The lines where water is meant to cross the 2D area's edge, in model units: the
+    normal-depth line, the extra outflow lines, the dam connection and the inflow BC line."""
+    out = []
+    for ln in ([getattr(model, "bc_line", None), getattr(model, "conn_line", None)] +
+               [o.get("line") for o in (getattr(model, "outflow_lines", None) or [])] +
+               [(inflow_bc or {}).get("line")]):
+        if ln is not None and len(ln) >= 1:
+            out.append([tuple(map(float, q[:2])) for q in ln])
+    return out
+
+
 def write_results(arrays, like_grid, writer, folder, names=None):
     """Writes the arrays under workflow.FINAL_NAMES in ft, ft/s and hours (what ND Dam Hazard
     reads). Returns {kind: path}."""
@@ -2407,7 +2593,13 @@ def run_stage(dam_folder, final_paths, writer, st, log=None, env=None, d=None,
             arr["depth"] / 0.3048, acre), "other_basis": rinfo.get("other_basis"),
             "other_areas": _depth_areas(other_m / 0.3048, acre)}
     final = write_results(arr, like, writer, dam_folder)
+    cell = float(getattr(r["model"], "cell", 0.0) or 0.0)
+    quality = run_quality(hdf, quality_lines(r["model"], r.get("inflow_bc")),
+                          near=WALL_NEAR_CELLS * cell if cell > 0 else None, units_fallback=hu)
+    for ln in quality_log_lines(quality):
+        log(ln)
     rep = {"engine": "hecras", "hecras_version": "6.6", "platform": d["platform"],
+           "quality": quality,
            "project": proj, "results_hdf": os.path.join(keep, os.path.basename(hdf)),
            "preprocess_s": times, "inflow_mode": r["inflow_mode"],
            "inflow_mode_requested": r.get("inflow_mode_requested"),
