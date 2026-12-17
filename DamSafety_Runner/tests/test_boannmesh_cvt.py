@@ -467,3 +467,23 @@ def test_cvt_slide_apart_rereads_h_tries_both_ways_and_stays_on_the_line():
     assert not cvt._slide_apart(P, 2, 0, t, 0.3, sf0, line=[(0.0, 21.0), (103.0, 21.0)],
                                 owner=owner3)
     assert np.array_equal(P, before), "a refused slide must leave the points where they were"
+
+
+@test
+def test_cvt_slide_apart_judges_the_next_station_by_its_own_size():
+    """Bugbot on 6f79ef9: the next station of the same line is checked with ITS h too (a coarser
+    neighbour on a graded field would otherwise be thinned away after the slide)."""
+    t = np.array([1.0, 0.0])
+    # h = 10 at the slid pair (x~100) but 60 at the next station (x=112): 0.3 x 10 = 3 ft is
+    # clear either way, 0.3 x 60 = 18 ft is not, so both slides must be refused
+    class _Step:
+        def h(self, pts):
+            x = np.asarray(pts, float).reshape(-1, 2)[:, 0]
+            return np.where(x > 110.0, 60.0, 10.0)
+    P = np.array([[100.0, 10.0], [100.0, -10.0], [101.0, 11.0], [101.0, 31.0],
+                  [112.0, 11.0], [112.0, 31.0]])
+    owner = np.array([0, 0, 1, 1, 1, 1])
+    before = P.copy()
+    assert not cvt._slide_apart(P, 2, 0, t, 0.3, _Step(), line=[(90.0, 21.0), (130.0, 21.0)],
+                                owner=owner)
+    assert np.array_equal(P, before)
