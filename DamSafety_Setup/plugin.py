@@ -7,7 +7,6 @@ Runner's wizard is the suite's one per-dam wizard (docs/gui-grammar.md).
 """
 import html
 import os
-import sys
 
 from qgis.PyQt.QtCore import QTimer, Qt
 from qgis.PyQt.QtWidgets import (
@@ -385,43 +384,69 @@ class FolderPage(QWizardPage):
         _set_reason(self.reason, self.problem())
 
     def _download_dams(self):
-        """Fetch DWR dams and dam lines into a folder the user picks, then scan that pack."""
+        """Fetch DWR dams and dam lines into a folder the user picks, then scan that pack.
+
+        Runs in this QGIS session. On Windows and macOS sys.executable is the QGIS
+        application, not its Python, so a child process started that way never builds
+        the pack.
+        """
         parent = QFileDialog.getExistingDirectory(
             self, "Folder for the dam list", os.path.expanduser("~"))
         if not parent:
             return
-        plugins = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        log_path = os.path.join(parent, "dam-list.log")
         try:
-            from qgis.PyQt.QtCore import QProcess, QProcessEnvironment
+            from qgis.core import QgsApplication, QgsTask
         except Exception as e:                                   # noqa
             _msg("Could not start the dam-list download: {}".format(e))
             return
-        proc = QProcess(self)
-        self._dams_proc = proc
-        self._dams_parent = parent
-        # systemEnvironment keeps PATH and HOME. processEnvironment() is empty
-        # until one is set, and assigning that empty set would drop them.
-        env = QProcessEnvironment.systemEnvironment()
-        old = env.value("PYTHONPATH")
-        env.insert("PYTHONPATH", plugins + (os.pathsep + old if old else ""))
-        proc.setProcessEnvironment(env)
-        proc.setWorkingDirectory(plugins)
-        proc.setStandardOutputFile(log_path)
-        proc.setStandardErrorFile(log_path)
-        proc.finished.connect(self._dams_finished)
-        _set_reason(self.reason, "Downloading the DWR dam list…")
-        proc.start(sys.executable, ["-m", "DamSafety_Data.pack_build", "--out", parent,
-                                    "--only", "DWR_dams,DWR_dam_lines"])
+        page = self
+        flag = getattr(getattr(QgsTask, "Flag", QgsTask), "CanCancel", None)
+        if flag is None:
+            flag = getattr(QgsTask, "CanCancel", 0)
 
-    def _dams_finished(self, code, _status):
-        pack = os.path.join(getattr(self, "_dams_parent", ""), "ND_Dam_Suite_Pack")
-        if code == 0 and os.path.isdir(pack):
-            self.path.setText(pack)
-            self._scan()
-            return
-        log_path = os.path.join(getattr(self, "_dams_parent", ""), "dam-list.log")
-        _set_reason(self.reason, "The dam list download did not finish. See {}.".format(log_path))
+        class DamListTask(QgsTask):
+            def __init__(self):
+                super(DamListTask, self).__init__("Download the DWR dam list", flag)
+                self.lines = []
+                self.error = ""
+
+            def run(self):
+                try:
+                    from DamSafety_Data import pack_build as PB
+                    r = PB.build(parent, only=["DWR_dams", "DWR_dam_lines"],
+                                 progress=lambda p, m="": self.setProgress(p),
+                                 log=lambda text: self.lines.append(str(text)),
+                                 cancel=self.isCanceled)
+                    self.error = "" if not r.get("failed") else "the pack build reported a failure"
+                    return not r.get("failed")
+                except Exception as e:                           # noqa: BLE001
+                    if type(e).__name__ == "BuildCancelled":
+                        self.error = "cancelled"
+                        return False
+                    self.error = str(e) or e.__class__.__name__
+                    self.lines.append(self.error)
+                    return False
+
+            def finished(self, ok):
+                log_path = os.path.join(parent, "dam-list.log")
+                try:
+                    with open(log_path, "w", encoding="utf-8") as fh:
+                        fh.write("\n".join(self.lines))
+                        if self.error:
+                            fh.write("\n" + self.error + "\n")
+                except OSError:
+                    log_path = parent
+                pack = os.path.join(parent, "ND_Dam_Suite_Pack")
+                if ok and os.path.isdir(pack):
+                    page.path.setText(pack)
+                    page._scan()
+                    return
+                _set_reason(page.reason,
+                            "The dam list download did not finish. See {}.".format(log_path))
+
+        self._dams_task = DamListTask()
+        _set_reason(self.reason, "Downloading the DWR dam list…")
+        QgsApplication.taskManager().addTask(self._dams_task)
 
     def _alt(self, opener):
         """Close Start here and open the sample dam or the pack builder instead."""
