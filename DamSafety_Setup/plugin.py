@@ -71,7 +71,10 @@ def dams_result_applies(page, deleted=None):
         return False
     if deleted is None:
         try:
-            from qgis.PyQt import sip
+            try:
+                from qgis.PyQt import sip
+            except ImportError:           # pragma: no cover - very old builds
+                import sip
             deleted = sip.isdeleted
         except Exception:                                        # noqa: BLE001
             return True
@@ -391,6 +394,7 @@ class FolderPage(QWizardPage):
         dams.setToolTip("Downloads only the DWR dams and dam lines (enough for Continue). "
                         "Structures, roads and rail come from Build an offline pack…")
         dams.clicked.connect(self._download_dams)
+        self._dams_btn = dams            # off while a download runs: one dam list at a time
         alt.addWidget(sample)
         alt.addWidget(dams)
         alt.addWidget(build)
@@ -481,6 +485,7 @@ class FolderPage(QWizardPage):
                     log_path = parent
                 if not dams_result_applies(page):
                     return
+                page._dams_btn.setEnabled(True)
                 pack = os.path.join(parent, "ND_Dam_Suite_Pack")
                 if ok and os.path.isdir(pack):
                     page.path.setText(pack)
@@ -491,6 +496,7 @@ class FolderPage(QWizardPage):
 
         self._dams_task = DamListTask()
         _set_reason(self.reason, "Downloading the DWR dam list…")
+        self._dams_btn.setEnabled(False)  # before addTask: finished() turns it back on
         QgsApplication.taskManager().addTask(self._dams_task)
 
     def _leave_dam_download(self, _result=0):

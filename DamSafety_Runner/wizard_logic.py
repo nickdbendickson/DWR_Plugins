@@ -191,6 +191,25 @@ def cell_finer_than_dem(dem_cell_m, cell_m):
     return bool(dem_cell_note(dem_cell_m, cell_m))
 
 
+def _map_unit_m(ds, gt, osr):
+    """(x, y) metres per map unit of a raster, read the way core/gdal_io.native_cell_m reads
+    them: a projected CRS's linear units (1.0 m, 0.3048 for a State-Plane-foot DEM), a
+    geographic CRS's degrees at the raster's centre latitude."""
+    try:
+        wkt = ds.GetProjection() or ""
+        if not wkt:
+            return (1.0, 1.0)
+        srs = osr.SpatialReference()
+        srs.ImportFromWkt(wkt)
+        if srs.IsGeographic():
+            lat = gt[3] + gt[5] * ds.RasterYSize / 2.0
+            return (111320.0 * max(math.cos(math.radians(lat)), 0.1), 111320.0)
+        unit = float(srs.GetLinearUnits() or 1.0)
+        return (unit, unit)
+    except Exception:                                            # noqa: BLE001
+        return (1.0, 1.0)
+
+
 def crest_ft_from_dem(path, x, y, authid="", radius_m=30.0, z_units="auto"):
     """Highest ground within radius_m of (x, y), in international feet, or None.
 
@@ -229,11 +248,14 @@ def crest_ft_from_dem(path, x, y, authid="", radius_m=30.0, z_units="auto"):
             px, py, _z = osr.CoordinateTransformation(src, dst).TransformPoint(px, py)
         col = int(round((px - gt[0]) / gt[1]))
         row = int(round((py - gt[3]) / gt[5])) if gt[5] else 0
-        rad = max(1, int(math.ceil(float(radius_m) / abs(gt[1]))))
-        xoff = max(0, col - rad)
-        yoff = max(0, row - rad)
-        xsize = min(ds.RasterXSize - xoff, rad * 2 + 1)
-        ysize = min(ds.RasterYSize - yoff, rad * 2 + 1)
+        # radius_m is metres; the grid is in map units (feet, degrees) until converted
+        mx, my = _map_unit_m(ds, gt, osr)
+        radx = max(1, int(math.ceil(float(radius_m) / (abs(gt[1]) * mx))))
+        rady = max(1, int(math.ceil(float(radius_m) / (abs(gt[5]) * my)))) if gt[5] else radx
+        xoff = max(0, col - radx)
+        yoff = max(0, row - rady)
+        xsize = min(ds.RasterXSize - xoff, radx * 2 + 1)
+        ysize = min(ds.RasterYSize - yoff, rady * 2 + 1)
         if xsize < 1 or ysize < 1:
             return None
         arr = band.ReadAsArray(xoff, yoff, xsize, ysize)
@@ -249,7 +271,7 @@ def crest_ft_from_dem(path, x, y, authid="", radius_m=30.0, z_units="auto"):
         xx = gt[0] + cols * gt[1]
         yy = gt[3] + rows * gt[5]
         gx, gy = np.meshgrid(xx, yy)
-        near = np.hypot(gx - px, gy - py) <= float(radius_m)
+        near = np.hypot((gx - px) * mx, (gy - py) * my) <= float(radius_m)
         picked = vals[near]
         picked = picked[np.isfinite(picked)]
         if picked.size == 0:

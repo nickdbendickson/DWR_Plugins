@@ -78,7 +78,9 @@ for p in "${PLUGINS[@]}"; do
   target="$DEST/$p"
   # ln -sfn follows an existing directory and puts the link inside it.
   # A zip install is a real directory; move it aside, then link the checkout.
-  if [ -L "$target" ]; then
+  # An old link (even a broken one) or a stray file is removed; ln -s would
+  # otherwise stop the whole script with "File exists".
+  if [ -L "$target" ] || { [ -e "$target" ] && [ ! -d "$target" ]; }; then
     rm -f "$target"
   elif [ -d "$target" ]; then
     bk="$PROFILE/python/plugins_replaced/$(date +%Y%m%d_%H%M%S)"
@@ -123,7 +125,7 @@ PY
 
 if ! fc-list 2>/dev/null | grep -qi "open sans"; then
   if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-    sudo apt-get update -qq
+    sudo apt-get update -qq || say "could not update the apt lists"
     sudo apt-get install -y --no-install-recommends fonts-open-sans || say "could not install fonts-open-sans"
   else
     say "Open Sans is not installed. Run: sudo apt install fonts-open-sans"

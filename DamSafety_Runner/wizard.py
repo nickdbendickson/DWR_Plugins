@@ -174,6 +174,31 @@ def _dem_cell_m(dem_id):
         return None
 
 
+def _lonlat(pt):
+    """(longitude, latitude) for a wizard point (x, y, authid), or None.
+
+    The dam point is in the dam layer's own CRS; the download tools take DAM_POINT as
+    longitude,latitude, so a projected layer's easting/northing is converted here."""
+    if not pt:
+        return None
+    x, y = float(pt[0]), float(pt[1])
+    auth = str(pt[2]) if len(pt) > 2 and pt[2] else ""
+    if not auth or auth.upper() in ("EPSG:4326", "OGC:CRS84"):
+        return (x, y)
+    try:
+        from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform,
+                               QgsPointXY, QgsProject)
+        src = QgsCoordinateReferenceSystem(auth)
+        wgs = QgsCoordinateReferenceSystem("EPSG:4326")
+        if not src.isValid() or src == wgs:
+            return (x, y)
+        p = QgsCoordinateTransform(src, wgs, QgsProject.instance()).transform(QgsPointXY(x, y))
+        return (p.x(), p.y())
+    except Exception as e:                                         # noqa: BLE001
+        _log("Dam point not converted to longitude/latitude: {}".format(e))
+        return None
+
+
 def _find_models():
     """{"lisflood": bool, "anuga": bool}: the provider settings, then auto-detection (the same
     order the tools use)."""
@@ -570,7 +595,6 @@ def _classes():
             self.point_label.setText("Location (x, y) in {}".format(self.layer_crs or "?"))
             self.fill_features()
 
-        @_safe(what="the dam list")
         def eventFilter(self, obj, event):
             """Enter in the name box searches and stays on this page."""
             search = getattr(self, "search", None)
@@ -594,6 +618,7 @@ def _classes():
             except Exception:                                        # noqa: BLE001
                 return False
 
+        @_safe(what="the dam list")
         def fill_features(self, *_):
             """The dams of the source (of the chosen county), 'Name (ID)' when both are known."""
             if self.suite():
@@ -1145,7 +1170,8 @@ def _classes():
             from .damsuite.suite_config import dem_buffer_mi
             a = self.answers()
             pt = a.get("point")
-            point = "{},{}".format(pt[0], pt[1]) if pt else ""
+            ll = _lonlat(pt)                      # DAM_POINT is longitude,latitude
+            point = "{},{}".format(ll[0], ll[1]) if ll else ""
             folder = self.folder.text().strip() or os.path.expanduser("~")
             out = os.path.join(folder, "terrain")
             alg = self._dem_algorithm()
@@ -1162,9 +1188,10 @@ def _classes():
                 "BEARING_DEG": self.dem_bearing.text().strip(),
             }, parent=self)
             dam = a.get("dam") or {}
-            # This dam's download only: <DAM_ID>_*m_5070.tif (or dam_<x>_<y>_* of its point)
+            # This dam's download only: <DAM_ID>_*m_5070.tif (or dam_<lon>_<lat>_* of the
+            # point the tool was given, so the stem matches the file it wrote)
             hits = wl.dam_dem_candidates(folder, dam.get("DAM_ID"),
-                                         point_stem=wl.point_dem_stem(pt))
+                                         point_stem=wl.point_dem_stem(ll))
             if hits:
                 self.dem.addItem(os.path.basename(hits[0]), hits[0])
                 self.dem.setCurrentIndex(self.dem.count() - 1)

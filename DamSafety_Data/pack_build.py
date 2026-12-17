@@ -36,6 +36,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import sqlite3
 import time
@@ -756,6 +757,7 @@ def _osm_layer_files(ctx, state):
             "Geofabrik extract instead (set {}=0 to use Overpass anyway)".format(
                 why, OSM_BUILD_ENV))
     target = next((d for d in dirs if os.path.isdir(d)), dirs[0])
+    state["geofabrik_tried"] = True                  # not a second time from _run_osm
     try:
         _build_osm_geofabrik(ctx, target)
         found = _scan_osm(dirs)
@@ -865,9 +867,14 @@ def _run_osm(ctx, t, bbox, wk, refresh, state):
 def _overpass_gave_up(exc):
     """True when an Overpass read failed because the service was busy or down, so the
     Geofabrik extract is the next try. A disk or parse error is not that."""
+    code = getattr(exc, "http_code", None) or getattr(exc, "code", None)
+    if code in (429, 502, 503, 504):                 # the status the error carries, when it does
+        return True
     text = str(exc).lower()
-    return any(code in text for code in ("502", "503", "504", "429", "gateway", "timed out",
-                                         "timeout", "temporarily"))
+    if any(word in text for word in ("gateway", "timed out", "timeout", "temporarily")):
+        return True
+    # the status as a word of its own: a parse error's "char 50242" holds "502" but is no status
+    return bool(re.search(r"\b(502|503|504|429)\b", text))
 
 
 def _round_osm_bbox(b):

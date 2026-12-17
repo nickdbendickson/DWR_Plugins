@@ -102,6 +102,9 @@ def download_dam(lon, lat, buffer_mi, cell_m, out_dir, stem, bearing_deg=None,
     from osgeo import gdal
     os.makedirs(out_dir, exist_ok=True)
     cell = float(cell_m)
+    dest = os.path.join(out_dir, "{}_{}m_5070.tif".format(stem, int(round(cell))))
+    if os.path.commonpath([os.path.abspath(out_dir), os.path.abspath(dest)]) != os.path.abspath(out_dir):
+        raise ValueError("dam id is not a safe file name")
     extent = point_box(lon, lat, buffer_mi, bearing_deg)
     tiles = list(tile_extents(*extent, cell))
     work = os.path.join(out_dir, stem + "_src")
@@ -119,9 +122,6 @@ def download_dam(lon, lat, buffer_mi, cell_m, out_dir, stem, bearing_deg=None,
     if vrt_ds is None:
         raise IOError("could not mosaic the 3DEP tiles")
     vrt_ds = None
-    dest = os.path.join(out_dir, "{}_{}m_5070.tif".format(stem, int(round(cell))))
-    if os.path.commonpath([os.path.abspath(out_dir), os.path.abspath(dest)]) != os.path.abspath(out_dir):
-        raise ValueError("dam id is not a safe file name")
     out_ds = gdal.Translate(dest, vrt, format="GTiff", creationOptions=["TILED=YES", "COMPRESS=DEFLATE"])
     if out_ds is None or not os.path.isfile(dest):
         raise IOError("could not write {}".format(dest))
