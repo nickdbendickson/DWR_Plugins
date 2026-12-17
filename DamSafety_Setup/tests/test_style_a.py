@@ -30,6 +30,7 @@ def test_scan_list_found_and_missing_with_notes():
                         ("Rail", "optional — rail-crossing impacts")):
         assert "✕ {}</span> — {}".format(label, note) in text
     assert P.SCAN_ENOUGH in text and P.GREEN in text and P.RED in text
+    assert "ICPSR" in text
 
 
 def test_scan_list_without_dwr_says_required_and_no_green_line():

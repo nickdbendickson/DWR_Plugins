@@ -812,8 +812,37 @@ def _run_osm(ctx, t, bbox, wk, refresh, state):
             note["fallback_reason"] = ("the Overpass API was not answering ({}) - built from the "
                                        "Geofabrik extract".format(state["overpass_down"]))
         return cnt, note
-    n = BP._run_one(ctx, name, label, "osm", spec, bbox)
+    try:
+        n = BP._run_one(ctx, name, label, "osm", spec, bbox)
+    except Exception as e:                                       # noqa: BLE001
+        if type(e).__name__ == "BuildCancelled":
+            raise
+        if state.get("geofabrik_tried") or not _osm_build_auto() or not _overpass_gave_up(e):
+            raise
+        state["geofabrik_tried"] = True
+        state["overpass_down"] = str(e)
+        ctx.log("  Overpass failed for {} ({}) - building the OSM layers from the "
+                "Geofabrik extract instead".format(name, e))
+        dirs = _osm_dirs(ctx, state)
+        if not dirs:
+            raise
+        try:
+            _build_osm_geofabrik(ctx, dirs[0])
+        except Exception as built:                               # noqa: BLE001
+            ctx.log("  OSM layers NOT built from Geofabrik ({})".format(built))
+            raise e
+        state.pop("files", None)
+        state["files"] = _scan_osm(dirs)
+        return _run_osm(ctx, t, bbox, wk, refresh, state)
     return n, {"osm_source": "Overpass API", "osm_route": "overpass", "source_url": C.OVERPASS_URL}
+
+
+def _overpass_gave_up(exc):
+    """True when an Overpass read failed because the service was busy or down, so the
+    Geofabrik extract is the next try. A disk or parse error is not that."""
+    text = str(exc).lower()
+    return any(code in text for code in ("502", "503", "504", "429", "gateway", "timed out",
+                                         "timeout", "temporarily"))
 
 
 def _round_osm_bbox(b):

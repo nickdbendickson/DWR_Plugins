@@ -53,6 +53,12 @@ SCAN_LAYERS = (
     ("rail", "Rail", "optional \u2014 rail-crossing impacts"),
 )
 SCAN_ENOUGH = "\u2713 Enough to continue \u2014 missing layers only reduce detail."
+# HIFLD Open lives on DataLumos and needs an ICPSR login. The pack builder leaves those
+# layers out unless the files are supplied, so Start here says so once instead of looking
+# like a broken scan.
+HIFLD_NOTE = ("Fire stations, emergency operations centers, law enforcement and wastewater "
+              "plants stay out of the pack unless you supply the HIFLD files (they need an "
+              "ICPSR login).")
 
 # The steps of Start here\u2026 end to end: this page, then DamSafety Runner's dam wizard
 # (DamSafety_Runner/wizard.py WIZARD_STEPS, the same names), then the run tool's dialog.
@@ -89,6 +95,7 @@ def scan_marks_html(found):
                 RED, html.escape(label), html.escape(note)))
     if "dwr" in found:
         rows.append("<br><span style='color:{}'>{}</span>".format(GREEN, html.escape(SCAN_ENOUGH)))
+    rows.append("<br><span style='color:{}'>{}</span>".format(GREY, html.escape(HIFLD_NOTE)))
     return "<br>".join(rows)
 
 
@@ -342,7 +349,12 @@ class FolderPage(QWizardPage):
         build.setToolTip("DamSafety Data's Build offline pack window. Then Start here… "
                          "again and pick the pack folder.")
         build.clicked.connect(lambda _c=False: self._alt(open_pack_builder))
+        dams = QPushButton("Download the dam list…")
+        dams.setToolTip("Downloads only the DWR dams and dam lines (enough for Continue). "
+                        "Structures, roads and rail come from Build an offline pack…")
+        dams.clicked.connect(self._download_dams)
         alt.addWidget(sample)
+        alt.addWidget(dams)
         alt.addWidget(build)
         alt.addStretch(1)
         lay.addLayout(alt)
@@ -370,6 +382,43 @@ class FolderPage(QWizardPage):
             self.path.setText(saved)     # the folder chosen last time, checked now
             self._scan()
         _set_reason(self.reason, self.problem())
+
+    def _download_dams(self):
+        """Fetch DWR dams and dam lines into a folder the user picks, then scan that pack."""
+        parent = QFileDialog.getExistingDirectory(
+            self, "Folder for the dam list", os.path.expanduser("~"))
+        if not parent:
+            return
+        plugins = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        log_path = os.path.join(parent, "dam-list.log")
+        try:
+            from qgis.PyQt.QtCore import QProcess
+        except Exception as e:                                   # noqa
+            _msg("Could not start the dam-list download: {}".format(e))
+            return
+        proc = QProcess(self)
+        self._dams_proc = proc
+        self._dams_parent = parent
+        env = proc.processEnvironment()
+        old = env.value("PYTHONPATH")
+        env.insert("PYTHONPATH", plugins + (os.pathsep + old if old else ""))
+        proc.setProcessEnvironment(env)
+        proc.setWorkingDirectory(plugins)
+        proc.setStandardOutputFile(log_path)
+        proc.setStandardErrorFile(log_path)
+        proc.finished.connect(self._dams_finished)
+        _set_reason(self.reason, "Downloading the DWR dam list…")
+        proc.start("python3", ["-m", "DamSafety_Data.pack_build", "--out", parent,
+                               "--only", "DWR_dams,DWR_dam_lines"])
+
+    def _dams_finished(self, code, _status):
+        pack = os.path.join(getattr(self, "_dams_parent", ""), "ND_Dam_Suite_Pack")
+        if code == 0 and os.path.isdir(pack):
+            self.path.setText(pack)
+            self._scan()
+            return
+        log_path = os.path.join(getattr(self, "_dams_parent", ""), "dam-list.log")
+        _set_reason(self.reason, "The dam list download did not finish. See {}.".format(log_path))
 
     def _alt(self, opener):
         """Close Start here and open the sample dam or the pack builder instead."""
