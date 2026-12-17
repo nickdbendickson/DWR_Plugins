@@ -286,8 +286,9 @@ class Deck:
                 self.h0 = np.where(ch.w > 0.0, chn.mean_depth(self.h0, ch.w, ch.d), self.h0)
                 self.notes.append(
                     "channels: {} line(s), {} cell(s), DEM read as the cell {} (channel.py)".format(
-                        len(ch.lines), ch.cells, "mean ground" if ch.mode == "mean" else
-                        "channel invert"))
+                        len(ch.lines), ch.cells, {"mean": "mean ground", "invert": "channel invert",
+                                                 "thalweg": "mean ground with each channel "
+                                                 "cell's bed at its line's invert"}[ch.mode]))
 
     def snapshot_times(self):
         if not (0.0 < self.saveint <= self.sim_time):
