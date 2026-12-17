@@ -13,11 +13,12 @@ They install separately and work together through a shared suite data folder.
    ZIP* each one, **DamSafety Core first**, then Setup, Data, Runner and Hazard.
 3. *Plugins → Dam safety → Start here…*: pick the offline pack folder.
 
-**Until the next release:** the newest release at the time of writing (v2026.12.09.1: Core 1.21.0,
-Setup 1.3.4, Runner 3.154.0) does not have *Try the sample dam…* or *Build an offline pack…* on
-*Start here…* (Setup 1.5.0), *Run now* in the dam wizard, or the Dams-folder default described in the
-changelog. To use them now, install from a checkout of `main` (route 1) or from a release newer than
-v2026.12.09.1; with the older zips, build or download the offline pack first.
+**Until the next release:** the newest published release is
+[v2026.12.15](https://github.com/nickdbendickson/DWR_Plugins/releases/tag/v2026.12.15)
+(Core 1.24.0, Setup 1.6.0, Data 1.11.6, Runner 3.170.0, Boann 14.11.3). It has *Try the sample dam…*
+and *Build an offline pack…* on *Start here…*, *Run now* in the dam wizard, and the Dams-folder
+default. `main` is ahead of that zip by the Windows settings-lock retry (Core 1.25.0 / Runner 3.171.0;
+no flood result or tool change) and the HEC-RAS run-driver fix.
 
 | Plugin | Folder | What it does |
 |---|---|---|

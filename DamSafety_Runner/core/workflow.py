@@ -5737,6 +5737,8 @@ def adopt_final_engine(out_folder, final_model, st=None, dam_xy=None, log=None):
             "depth_terrain", "terrain_sample", "datum_check", "datum_stop", "depth_warnings",
             "depth_fine", "fine_stop")}
         summary["hecras_depth_basis"] = hecras_depth_basis_line(hst)
+    if isinstance(hst, dict) and isinstance(hst.get("quality"), dict):
+        report["hecras_quality"] = hst["quality"]      # 3.173.0: graded by run_health
     report["summary"] = summary
     report["screening_pass_lisflood"] = screening
     report["final_engine"] = {"model": final_model, "figures_from": dict(paths),
