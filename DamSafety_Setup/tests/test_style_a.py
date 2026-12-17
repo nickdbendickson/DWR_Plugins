@@ -95,6 +95,27 @@ class _Page(object):
         self._dams_open = open_
 
 
+def test_dam_list_omits_keywords_an_older_data_plugin_rejects():
+    def current(out, only=None, isolate_cancel=False, sample=None):
+        return isolate_cancel, sample
+
+    def data_1_12_0(out, only=None, sample=None):
+        return sample
+
+    def older(out, only=None):
+        return only
+
+    def accepts_any(out, **kwargs):
+        return kwargs
+
+    assert P.dam_list_build_kwargs(current) == {"isolate_cancel": True, "sample": False}
+    assert P.dam_list_build_kwargs(data_1_12_0) == {"sample": False}
+    assert P.dam_list_build_kwargs(older) == {}
+    assert P.dam_list_build_kwargs(accepts_any)["isolate_cancel"] is True
+    from DamSafety_Data import pack_build as PB
+    assert P.dam_list_build_kwargs(PB.build)["isolate_cancel"] is True
+
+
 def test_dam_list_result_applies_only_while_start_here_is_open():
     assert P.dams_result_applies(None) is False
     closed = _Page(False)

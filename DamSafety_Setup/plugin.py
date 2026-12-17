@@ -43,6 +43,24 @@ def _set_reason(lbl, text):
     lbl.setVisible(bool(text))
 
 
+def dam_list_build_kwargs(build):
+    """Keywords this DamSafety Data's pack_build.build accepts.
+
+    isolate_cancel arrived in Data 1.12.1 and sample in 1.11.0. Setup can be
+    installed beside an older Data. Passing a keyword that build does not take
+    raises TypeError and the dam list never downloads.
+    """
+    extra = {"isolate_cancel": True, "sample": False}
+    try:
+        import inspect
+        params = inspect.signature(build).parameters
+    except (TypeError, ValueError):
+        return {}
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return extra
+    return {k: v for k, v in extra.items() if k in params}
+
+
 def dams_result_applies(page, deleted=None):
     """True while Start here is still the window that asked for the dam list.
 
@@ -440,8 +458,8 @@ class FolderPage(QWizardPage):
                     r = PB.build(parent, only=["DWR_dams", "DWR_dam_lines"],
                                  progress=lambda p, m="": self.setProgress(p),
                                  log=lambda text: self.lines.append(str(text)),
-                                 cancel=self.isCanceled, isolate_cancel=True,
-                                 sample=False)
+                                 cancel=self.isCanceled,
+                                 **dam_list_build_kwargs(PB.build))
                     self.error = "" if not r.get("failed") else "the pack build reported a failure"
                     return not r.get("failed")
                 except Exception as e:                           # noqa: BLE001
