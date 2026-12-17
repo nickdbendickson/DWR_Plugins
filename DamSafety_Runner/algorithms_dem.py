@@ -103,8 +103,12 @@ class DownloadDemAlgorithm(QgsProcessingAlgorithm):
             raise QgsProcessingException("Choose an output folder")
         os.makedirs(out, exist_ok=True)
         cell = 10 if self.parameterAsEnum(parameters, "RES", context) == 0 else 1
-        from .wizard_logic import dem_stem
-        dam_id = dem_stem(self.parameterAsString(parameters, "DAM_ID", context)) or "dam"
+        from .wizard_logic import dem_stem, point_dem_stem
+        # Without a dam ID the download is named for its point, the rule DamSafety
+        # Screening's core/dem_names.dam_scope_stem follows, so the wizard's
+        # wizard_logic.point_dem_stem lookup finds this file again afterwards.
+        dam_id = (dem_stem(self.parameterAsString(parameters, "DAM_ID", context))
+                  or point_dem_stem(raw.replace(" ", "").split(",")[:2]) or "dam")
         bearing = (self.parameterAsString(parameters, "BEARING_DEG", context) or "").strip()
         from .core.dem_3dep import Cancelled, download_dam
         feedback.pushInfo("USGS 3DEP for one dam (DamSafety Screening is not installed)")

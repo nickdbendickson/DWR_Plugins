@@ -190,7 +190,9 @@ def _lonlat(pt):
                                QgsPointXY, QgsProject)
         src = QgsCoordinateReferenceSystem(auth)
         wgs = QgsCoordinateReferenceSystem("EPSG:4326")
-        if not src.isValid() or src == wgs:
+        if not src.isValid():        # an authid QGIS cannot resolve: pass degrees, drop the rest
+            return (x, y) if abs(x) <= 180 and abs(y) <= 90 else None
+        if src == wgs:
             return (x, y)
         p = QgsCoordinateTransform(src, wgs, QgsProject.instance()).transform(QgsPointXY(x, y))
         return (p.x(), p.y())
