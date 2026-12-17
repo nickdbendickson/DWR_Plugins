@@ -77,10 +77,11 @@ def test_copy_is_the_runners_file():
     if not os.path.isfile(runner):
         print("SKIP: the Runner is not beside Screening here (copy check)")
         return
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import ci_checks          # Screening 0.80.0: core/aadt_join.py is the damsuite_core shim
+    mine = ci_checks._identical_source(ROOT, "DamSafety_Screening", "core/aadt_join.py")
     with open(mine, "rb") as a, open(runner, "rb") as b:
         assert a.read() == b.read(), "core/aadt_join.py differs from DamSafety_Runner/core/aadt_join.py"
-    sys.path.insert(0, os.path.join(ROOT, "tools"))
-    import ci_checks
     assert ci_checks.IDENTICAL_ACROSS_PLUGINS["core/aadt_join.py"] == ("DamSafety_Runner", "DamSafety_Screening")
     print("OK core/aadt_join.py is the Runner's, byte for byte")
 
