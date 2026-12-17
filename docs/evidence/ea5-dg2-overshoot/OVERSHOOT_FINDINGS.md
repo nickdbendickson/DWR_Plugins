@@ -50,14 +50,38 @@
 > pub80-cpu agree in bulk but diverge at fronts, RMSE 0.39 m — DG2 front behaviour is itself
 > build-sensitive).
 >
-> **⚠️ Caveat on danu-on:** the limiter-on path also carries a **confirmed bug** in the danu
-> fork — the y-direction positivity stencil (`source/swe/dg2/slope_limiter.cpp`,
-> `stencil_minH_y`) reads the x-slope DOF `H1x` where it should read `H1y` (its sibling
-> `stencil_minH_x` correctly uses `H1x` for the x-direction; the locals are even named `*_H1x`
-> inside the `_y` function — a copy-paste tell). So danu-on (DG2-LL) is **not** a trustworthy
-> configuration; it appears in **none** of the load-bearing comparisons here, which are all
-> limiter-**off** (danu-off ≡ pub80, FV1 ≡ pub80). It is shown only to illustrate that *which*
-> front cell wins the global max is config-dependent.
+> **⚠️→✅ Caveat on danu-on (bug found here, now fixed in danu).** The limiter-on path
+> carried a **confirmed bug** in the danu fork — the y-direction positivity stencil
+> (`source/swe/dg2/slope_limiter.cpp`, `stencil_minH_y`) read the x-slope DOF `H1x` where it
+> should read `H1y` (its sibling `stencil_minH_x` correctly uses `H1x` for the x-direction; the
+> locals are even named `*_H1x` inside the `_y` function — a copy-paste tell). The CUDA and
+> OpenCL kernels were already correct; only the **CPU-double DG2 `limitslopes` path** was
+> affected. **This bug is now fixed in danu**: the stencil was corrected and **merged in danu
+> PR #34**; a follow-up, **danu PR #35**, adds a transpose-symmetry CI regression guard and
+> audits the sibling `_y` limiter calls (open at time of writing). The **7.255 m** danu-on
+> figure in the tables above was produced by the **pre-fix (buggy)** limiter and should be read
+> as a pre-fix number.
+>
+> **What the fix changes on this deck (measured).** Running the ea5 limiter-on deck twice from
+> identical inputs — once with the pre-fix (buggy) binary, once with the fixed binary — and
+> comparing at a **matched** simulation time (t = 900 s, OpenMP, same thread count), the fix's
+> effect on the field is **front-localized and small**: domain-max **3.955 m** (fixed) vs
+> **3.928 m** (buggy), **+2.7 cm**, at the same cell (r1168 c134); over **9,608** mutually-wet
+> cells the mean difference is ≈ 0 with **RMSE 2.6 mm**, and the single largest change is
+> **0.14 m** at one wet/dry-front cell (r1109 c265) — exactly where the limiter engages. The
+> buggy and fixed **timestep trajectories are near-identical** through t = 900 s (both
+> collapsing to ~3×10⁻³ s under the stiff dam-break flow), so the bug does **not** destabilize
+> the integration — an earlier hypothesis to that effect is **retracted**: the dt collapse is
+> the ea5 flow, not the stencil. The surge-cell peak (7.255 m at r1101 c277) was **not**
+> re-derived under the fix — that cell is still dry at t = 900 s (the front arrives later) and
+> the stiff-flow dt collapse makes a multi-thousand-second limiter-on run impractical in the
+> time budget, so the fixed-binary value at surge time is left as future work.
+>
+> **This moves no load-bearing number here.** The fix touches **only** the limiter-on (DG2-LL)
+> path; danu-on appears in **none** of the load-bearing comparisons, which are all
+> limiter-**off** (danu-off ≡ pub80, FV1 ≡ pub80). danu-on is shown only to illustrate that
+> *which* front cell wins the global max is config-dependent — a point the fix does not change
+> (the limiter still engages at the same fronts, now with the correct y-axis stencil).
 >
 > ### 3. danu's build is validated against the published reference
 > **danu-fv1 ≡ pub80-fv1-cpu**: over 90,647 mutually-wet cells, mean diff **+0.0003 m**, RMSE
