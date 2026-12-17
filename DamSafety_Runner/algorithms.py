@@ -1185,7 +1185,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         self._num("ANUGA_BUFFER", "ANUGA: mesh margin around the LISFLOOD-FP extent (m; 500 m "
                   "= 1,640 ft)", 500.0, minimum=0.0, advanced=True)
         self._num("THREADS", "Threads (0 = the provider setting, then automatic: LISFLOOD-FP "
-                  "all cores; ANUGA NDBREACH_ANUGA_THREADS, else CPUs - 2, at most 4)", 0,
+                  "all cores; ANUGA NDBREACH_ANUGA_THREADS, else Apple performance cores, else CPUs - 2, at most 4)", 0,
                   minimum=0, integer=True, advanced=True)
         self._text("LISFLOOD_EXE", "LISFLOOD-FP executable (empty = provider setting or an "
                    "installed LISFLOOD-FP; type 'builtin' to use the built-in screening engine "
