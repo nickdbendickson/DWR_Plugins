@@ -40,7 +40,7 @@ from . import deckio as dio
 from .deckio import EngineError, Cancelled  # noqa: F401  (re-exported for callers)
 
 NAME = "Boann ACC (local inertial)"
-VERSION = "14.7.0"   # 14.7.0: width-aware channels (channel.py, channelfile; Params.chan, off by default); 14.6.0: ice cover (ice.py) and depth-varying n (roughness.py, k_ndep), off by default; 14.3.0: face structures (weirs, roads, gates; pumps on the culvert link; structure.py); 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
+VERSION = "14.8.0"   # 14.8.0: culverts on width-aware channels (a9_culverts reads the channel stage and plan area; channels placed before the culverts); 14.7.0: width-aware channels (channel.py, channelfile; Params.chan, off by default); 14.6.0: ice cover (ice.py) and depth-varying n (roughness.py, k_ndep), off by default; 14.3.0: face structures (weirs, roads, gates; pumps on the culvert link; structure.py); 13.3.0: run-on infiltration, frozen ground, snowmelt, soil recovery, return flow (losses.py; off by default); 13.0.0: friction on the new discharge (thin-sheet pulses); 11.2.0: rainfall losses (losses.py; off by default); 11.1.0: breaklines (crest faces); 11.0.0: bridge cap on the upstream energy level; 10.8.0: bridges
 
 G = 9.81                 # spec constant g
 H_DRY = 1.0e-3
@@ -189,13 +189,26 @@ class Deck:
                 raise EngineError("return flow (return_frac) needs a rainfall file or snowmelt: "
                                   "the grid then runs every cell, so the water that comes back "
                                   "moves on")
+        # width-aware channels (channel.py, Boann 14.14.0) are placed here, before the culverts,
+        # so a culvert's patches (_below_soffit, crest_above) see the channel inverts the run
+        # uses (Boann 14.15.0); the bridges and breaklines still read the deck's own DEM, and
+        # the channels take effect below (drop_faces, start depth) as before
+        chan_placed = None
+        if path("channelfile"):
+            try:
+                chan_placed = chn.from_par(par, self.wd, self.grid, self.z, self.valid)
+            except chn.ChannelError as e:
+                raise EngineError(str(e))
+            except OSError as e:
+                raise EngineError("cannot read the channel file: {}".format(e))
         # culverts (culvert.py): links between an inlet and an outlet patch of cells
         self.culverts = []
         self.culvert_settings = None
         cf = path("culvertfile")
         if cf:
+            zc = self.z if chan_placed is None or not chan_placed[0].cells else chan_placed[1]
             try:
-                self.culvert_settings, self.culverts = cv.load(cf, self.grid, self.z, par)
+                self.culvert_settings, self.culverts = cv.load(cf, self.grid, zc, par)
             except cv.CulvertError as e:
                 raise EngineError(str(e))
             except OSError as e:
@@ -251,17 +264,15 @@ class Deck:
         # width-aware channels (channel.py, Boann 14.14.0): None unless the deck names a file
         self.channels = None
         if path("channelfile"):
-            if self.culverts or self.bridges or self.structures is not None:
+            # culverts read the channel stage (Boann 14.15.0: a9_culverts' patch level, wet test
+            # and plan area); bridges and face structures (and pumps, which come with the
+            # structure file) still read the plain cell depth
+            if self.bridges or self.structures is not None:
                 raise EngineError(
-                    "a channelfile cannot run with a culvertfile, bridgefile or structurefile in "
-                    "this version of Boann ACC (their patch and face rules read the plain cell "
-                    "depth); run the channels without them, or burn the ditch into the DEM")
-            try:
-                self.channels, self.z = chn.from_par(par, self.wd, self.grid, self.z, self.valid)
-            except chn.ChannelError as e:
-                raise EngineError(str(e))
-            except OSError as e:
-                raise EngineError("cannot read the channel file: {}".format(e))
+                    "a channelfile cannot run with a bridgefile or structurefile in this version "
+                    "of Boann ACC (their face rules read the plain cell depth); run the channels "
+                    "without them, or burn the ditch into the DEM")
+            self.channels, self.z = chan_placed
             ch = self.channels
             dropped = chn.drop_faces(ch, self.crest)
             self.notes.extend(ch.notes)
