@@ -44,7 +44,9 @@ if [ "$MODE" = "--check" ]; then
   else
     say "g++: MISSING (sudo apt install g++)"
   fi
-  if fc-list 2>/dev/null | grep -qi "open sans"; then
+  # grep -i, not -qi: -q leaves at the first match, fc-list then writes to a closed pipe,
+  # and pipefail makes that SIGPIPE the pipeline's status - an installed font read as missing.
+  if fc-list 2>/dev/null | grep -i "open sans" >/dev/null; then
     say "Open Sans: installed"
   else
     say "Open Sans: MISSING (sudo apt install fonts-open-sans)"
@@ -123,7 +125,8 @@ open(ini, "w", encoding="utf-8").writelines(out)
 print("enabled in", ini)
 PY
 
-if ! fc-list 2>/dev/null | grep -qi "open sans"; then
+# grep -i, not -qi: see the check mode above - -q makes fc-list die of SIGPIPE under pipefail.
+if ! fc-list 2>/dev/null | grep -i "open sans" >/dev/null; then
   if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
     sudo apt-get update -qq || say "could not update the apt lists"
     sudo apt-get install -y --no-install-recommends fonts-open-sans || say "could not install fonts-open-sans"
