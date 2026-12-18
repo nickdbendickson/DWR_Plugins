@@ -60,7 +60,7 @@ optional:
                   The named folder is only read; new checkpoints go to this job's own folder.
   resume_ref_job  (3.12.6) see resume_from
 
-  engine          (3.180.0) "auto" (default), "anuga", "liban", "liban-metal" or
+  engine          (3.179.0) "auto" (default), "anuga", "liban", "liban-metal" or
                   "liban-opencl"; NDBREACH_ANUGA_ENGINE in the worker's environment wins.
                   "auto" runs the step on the GPU only when the ANUGA Python is LiBan (the
                   Metal/OpenCL fork of ANUGA 4.2, github.com/nickdbendickson/LiBan) and it
@@ -537,7 +537,7 @@ CKPT_KEYS = ("ckpt_every_min", "ckpt_every_steps", "ckpt_keep", "ckpt_dir",
 # not part of the fingerprint: the thread count and gmsh's own report (timings) do not
 # change the model, so a run can resume with another thread count
 # 3.10.70: nor the read-only time-step diagnostic (a run resumes with it turned on or off)
-# 3.180.0: nor the engine (CPU ANUGA or LiBan's GPU): a run can resume on the other one
+# 3.179.0: nor the engine (CPU ANUGA or LiBan's GPU): a run can resume on the other one
 FINGERPRINT_SKIP = CKPT_KEYS + ("threads", "mesh_stats", "keep_fine_maxima",
                                  "keep_fine_support", "fine_maxima_crs",
                                  "engine") + anuga_dtdiag.DT_DIAG_KEYS
@@ -692,7 +692,7 @@ def envelope_class(anuga):
         return cls
 
     class Envelope(anuga.Operator):
-        """Updates the maxima every time step, not just at yield steps. 3.180.0: on LiBan's
+        """Updates the maxima every time step, not just at yield steps. 3.179.0: on LiBan's
         GPU back ends (engine) the same update runs as a device kernel (liban_kind), and the
         arrays below are filled from the device at every yield step."""
 
@@ -806,7 +806,7 @@ def outflow_boundary_class(anuga):
 
     class Outflow_boundary(base):
         """Transmissive for water leaving the domain, a wall (mirrored normal momentum) for
-        water that would enter it: a closed or clipped edge never gains water. 3.180.0: LiBan
+        water that would enter it: a closed or clipped edge never gains water. 3.179.0: LiBan
         runs the same rule as a device kernel (liban_kind) and sets inward_edges at yields."""
 
         liban_kind = "outflow"
@@ -1017,7 +1017,7 @@ def runtime_note(threads, rt_n, rt_name, note=""):
     return "; ".join(x for x in (note, extra) if x)
 
 
-# 3.180.0: the engine. LiBan (github.com/nickdbendickson/LiBan) is ANUGA 4.2 with GPU back ends
+# 3.179.0: the engine. LiBan (github.com/nickdbendickson/LiBan) is ANUGA 4.2 with GPU back ends
 # (Metal on Apple Silicon, OpenCL elsewhere) behind domain.set_compute_mode; installed as the
 # ANUGA Python it is imported as `anuga`. The Runner's outflow-only edge and Envelope run on
 # the device (liban_kind above); the inlet and Boyd culverts run ANUGA's own code on their
@@ -1831,7 +1831,7 @@ def main(job_path, out_path):
         domain, info = build_domain()
         env = Envelope(domain, arrival_depth, vmin_depth)
     ntri = info["triangles"]
-    # 3.180.0: CPU ANUGA, or LiBan's GPU when the ANUGA Python is LiBan (engine)
+    # 3.179.0: CPU ANUGA, or LiBan's GPU when the ANUGA Python is LiBan (engine)
     want, enote = engine_setting(job)
     engine = apply_engine(anuga, domain, want, enote)
     print("ANUGA engine: {}{}{}".format(

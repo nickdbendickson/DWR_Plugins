@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runner + LiBan check on a Mac (Runner 3.180.0). Builds LiBan (ANUGA 4.2 with a Metal GPU back
+# Runner + LiBan check on a Mac (Runner 3.181.0). Builds LiBan (ANUGA 4.2 with a Metal GPU back
 # end) into the conda env liban_gpu with LiBan's own Mac script, then runs the Runner's ANUGA
 # worker twice on the same small breach with a Boyd culvert (CPU ANUGA, then LiBan on Metal)
 # and compares depth, speed, water surface, arrival time and volume. Writes only under

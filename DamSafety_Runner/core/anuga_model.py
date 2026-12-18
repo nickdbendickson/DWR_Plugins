@@ -180,7 +180,7 @@ class AnugaSettings:
         # Transmissive_boundary as before 3.10.55, which feeds water in wherever the water by
         # the edge moves inward (NDDOT culvert run 2026-10-21: 4.15 x the breach volume)
         self.edge_bc = "outflow"
-        # 3.180.0 engine: "auto" = LiBan's GPU when the ANUGA Python is LiBan and finds a GPU,
+        # 3.179.0 engine: "auto" = LiBan's GPU when the ANUGA Python is LiBan and finds a GPU,
         # else CPU ANUGA as before; "anuga" = always the CPU; "liban", "liban-metal",
         # "liban-opencl" = ask for LiBan (falls back to the CPU, saying why). The worker's
         # NDBREACH_ANUGA_ENGINE wins (anuga_worker.engine_setting)
