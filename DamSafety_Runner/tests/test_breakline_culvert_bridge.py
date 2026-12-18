@@ -193,16 +193,14 @@ def sparse_line_gets_points_inside_the_bridge_and_write_roundtrip():
 
 
 @test
-def a_repeated_vertex_does_not_stall_the_hull():
+def a_repeated_vertex_does_not_derail_the_crown_search():
     """Joining two road centrelines at their shared endpoint leaves that vertex twice, and those
     joins sit at feature splits - stream crossings among them. densify re-emits a zero-length
-    segment as one point and _resample gives it an identical station, so the duplicate reaches
-    the hull. Keeping both froze a zero-length step into the chain that no later comparison could
-    pop back past, because a pop test across it has nothing to divide by: the chain stalled there
-    and came back concave. A duplicate at the channel bottom left that bottom on the chain, so no
-    edge spanned it and the crossing was abandoned outright - crest 6.800 m against a 10.000 m
-    crown, the face 3.2 m open and no record and no log line to say so - and one half way down
-    the bank took a crown of 8.400 m, leaving the channel 1.6 m low."""
+    segment as one point and _resample gives it an identical station, so the duplicate reaches the
+    crown search. A zero-length step has no grade to measure, and taking one as a bank once left
+    the dip bottom uncrossable: crest 6.800 m against a 10.000 m crown, the face 3.2 m open and no
+    record and no log line to say so, and a duplicate half way down the bank took a crown of
+    8.400 m, leaving the channel 1.6 m low."""
     xs = np.arange(0.0, 200.0 + 1e-9, 0.5)
     base = _road(cuts=[(100.0, 6.0, 6.8)])
     for where in (100.0, 97.0, 80.0):                 # the bottom, the bank, the road
@@ -214,29 +212,7 @@ def a_repeated_vertex_does_not_stall_the_hull():
         assert abs(min(rec[0]["crown_m"]) - 10.0) < 1e-6, \
             ("both crowns are the road, not a point on the bank", where, rec[0]["crown_m"])
         assert _at(c, 100.0) > 9.99, ("the face is closed", where, _at(c, 100.0))
-
-    # and the chain itself stays convex across a repeated station
-    s = np.array([0.0, 1.0, 2.0, 2.0, 3.0, 4.0, 5.0])
-    z = np.array([10.0, 8.0, 6.0, 6.0, 7.0, 9.0, 10.0])
-    h = bls._upper_hull(s, z, 0, len(s) - 1)
-    assert len(set(s[i] for i in h)) == len(h), ("a station appears twice on the hull", h)
-    sl = [(z[b] - z[a]) / (s[b] - s[a]) for a, b in zip(h[:-1], h[1:])]
-    assert all(x >= y - 1e-12 for x, y in zip(sl[:-1], sl[1:])), ("the chain is concave", h, sl)
-
-    # two vertices can share a station and not a height, where the lines joined there were
-    # sampled against different cells. The crest at that station is the higher of the two, so
-    # that is the one the hull keeps: taking the lower would put the chain, and a crown with it,
-    # below the crest that is really there.
-    # a bank flattening onto a road, so every station on it is a vertex of the hull
-    s = np.array([0.0, 1.0, 2.0, 2.0, 3.0, 4.0])
-    for lo_first in (True, False):
-        z = np.array([0.0, 5.0, 7.0, 7.5, 8.0, 8.2]) if lo_first else \
-            np.array([0.0, 5.0, 7.5, 7.0, 8.0, 8.2])
-        h = bls._upper_hull(s, z, 0, len(s) - 1)
-        on = [i for i in h if s[i] == 2.0]
-        assert len(on) == 1, ("the repeated station is on the hull exactly once", lo_first, h)
-        assert abs(z[on[0]] - 7.5) < 1e-12, \
-            ("the hull keeps the higher crest at a repeated station", lo_first, h, z[on[0]])
+        assert np.all(np.diff(c[:, 0]) >= -1e-9), ("points stay in order", where)
 
 
 @test
@@ -276,22 +252,24 @@ def a_road_graded_away_past_a_culvert_is_not_taken_for_the_cut():
 @test
 def the_shoulders_of_a_cut_in_a_graded_road_are_the_crowns():
     """A cut in a road of constant grade has its shoulders exactly on the line of that road, so
-    the hull edge over the dip has to run from one shoulder to the other and no further. Were a
-    crest level with the chord it would be dropped under taken off the hull, the whole graded
-    road would come off with it and the edge would run between the ends of the crown window
-    instead, laying crest over tens of metres of road that is not in the cut. _upper_hull keeps
-    such a crest, and HULL_EPS_M of slack keeps it whichever way the arithmetic rounds."""
+    the walk out of the dip has to stop at one shoulder and the walk the other way at the other,
+    and neither may run on along the road. Running on would lay crest over tens of metres of road
+    that is not in the cut, and on a road that keeps climbing it would lay it well above the
+    road's own surface."""
     for grade in (0.005, 0.01, 0.02, 0.03, 0.05):
         at300 = 10.0 + grade * 300.0
         road = _road(x1=600.0, grade=grade, cuts=[(300.0, 6.0, at300 - 1.5)])
         out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(300.0)])
         assert len(rec) == 1, (grade, rec)
-        # within half a metre: at a 5 % road grade the shoulder test is at CUT_SLOPE_MIN itself,
-        # so the walk can take one hull edge more before the grade reads as a road's
+        # Within half a metre of the shoulders, and a quarter of that on either crown: the last
+        # sample of bank before a shoulder reads as part bank and part road over the step beyond
+        # it, so on a gently banked cut the walk can stop one sample short of the shoulder. That
+        # leaves the crown a 4:1 sample low, which is a face left a little open - the direction to
+        # be wrong in - and never a crest carried above the road.
         assert abs(rec[0]["length_m"] - 12.0) <= 0.5 + 1e-6, \
             ("the crowns are the shoulders of the cut, not the ends of the window", grade, rec)
-        assert abs(rec[0]["crown_m"][0] - (at300 - grade * 6.0)) < 0.03 \
-            and abs(rec[0]["crown_m"][1] - (at300 + grade * 6.0)) < 0.03, (grade, rec)
+        assert -0.07 < rec[0]["crown_m"][0] - (at300 - grade * 6.0) < 0.03 \
+            and -0.07 < rec[0]["crown_m"][1] - (at300 + grade * 6.0) < 0.03, (grade, rec)
         c = dict(out)["road"]
         off = np.abs(c[:, 2] - (10.0 + grade * c[:, 0]))
         far = (c[:, 0] < 293.0) | (c[:, 0] > 307.0)
@@ -397,7 +375,10 @@ def a_cut_in_a_sag_is_over_raised_by_no_more_than_the_reach_allows():
             lift = np.interp(xs, c[:, 0], c[:, 2]) - z
             # filling the cut is the point; what must stay bounded is the rest of the valley
             outside = d > hw + 1.0
-            assert lift[outside].max() <= reach * grade + 0.02, \
+            # pinned at nothing, not at reach * grade: the code lifts exactly 0.000 m of road
+            # outside the cut in all sixteen cases, and an allowance of reach * grade is 0.32 to
+            # 1.52 m of slack that the milder form of the valley bug would hide inside
+            assert lift[outside].max() <= 1e-6, \
                 ("genuine valley road is raised no more than the reach allows",
                  grade, depth, lift[outside].max(), reach * grade)
 
@@ -512,6 +493,45 @@ def _profile(z, y=50.0):
 
 
 @test
+def a_bridged_cut_never_lowers_the_crest_anywhere():
+    """The crest is raised to the chord and never lowered to it (np.maximum). Where the chord runs
+    between crowns of different heights it passes below real crest on the high side, and on a line
+    the domain clips high on one bank the far crown stands below that end, so the chord runs below
+    it for its whole length: writing the chord instead of the higher of the two cut 1.5 m off the
+    last 4 m of such a line, which in Boann opens that face by 1.5 m. Checked on every shape in
+    this module that is bridged at all, since nothing else here would notice."""
+    shapes = []
+    xs = np.arange(0.0, 200.0 + 1e-9, 0.5)
+    shapes.append(("a plain cut", _road(cuts=[(100.0, 6.0, 6.8)]), _culvert(100.0)))
+    shapes.append(("a graded road", _road(x1=600.0, grade=0.02, cuts=[(300.0, 6.0, 14.5)]),
+                   _culvert(300.0)))
+    # Clipped high on the west bank: the line starts part way up it, 1.5 m above the crown
+    # across the culvert, so the chord that bridges the cut runs below that end for its whole
+    # length. This is the shape the rule exists for.
+    cx = np.arange(88.0, 200.0 + 1e-9, 0.5)
+    cz = np.where(cx <= 94.0, 101.5 - (cx - 88.0) * 0.5,
+                  np.where(cx <= 100.0, 98.5,
+                           np.minimum(98.5 + (cx - 100.0) * 0.5, 100.0)))
+    shapes.append(("clipped high on a bank",
+                   np.column_stack([cx, np.full(len(cx), 50.0), cz]),
+                   {"name": "cv", "up": [97.0, 30.0], "dn": [97.0, 70.0],
+                    "span": 1.2, "barrels": 1}))
+    for pid in ("p01", "p04"):
+        z = {"p01": P01, "p04": P04}[pid]
+        shapes.append((pid, _profile(z), _culvert(40.0)))
+    bridged = 0
+    for tag, line, cv in shapes:
+        before = np.asarray(line, float)
+        out, rec = bls.bridge_culvert_cuts([("road", before)], [cv])
+        c = dict(out)["road"]
+        bridged += 1 if rec else 0
+        low = min(float(_at(c, x) - np.interp(x, before[:, 0], before[:, 2]))
+                  for x in np.unique(before[:, 0]))
+        assert low > -1e-6, (tag, "no crest anywhere is lowered", low)
+    assert bridged >= 4, ("and most of these shapes really are bridged", bridged)
+
+
+@test
 def a_real_culvert_notch_is_bridged_to_the_road_either_side():
     """p01 Co Rd 32: a 1.95 m notch about 8 m wide, in a road that drifts 0.25 m over 40 m.
     p04 30th St SE: a 2.4 m cut with a 13 m floor, the road 0.35 m lower on the east."""
@@ -620,3 +640,85 @@ def two_copies_of_one_vertex_keep_the_lower_crest():
     p3, s3 = bls._resample(c3, 0.25)
     at10 = p3[np.abs(s3 - 10.0) < 1e-9, 2]
     assert len(at10) == 3 and np.allclose(at10, 9.0), ("the lowest of the three", at10)
+
+
+@test
+def a_step_on_the_channel_floor_is_not_taken_for_the_shoulder():
+    """Outlet scour, a bed nick or a riprap apron edge puts a step on the floor of the channel.
+    The crest just beyond such a step runs flat along the floor, exactly as it runs flat along the
+    road beyond a real shoulder, so the step passes the shoulder test and the walk stops on the
+    channel bed. The two sides are searched independently, and their disagreeing is what gives it
+    away: a real crossing's crowns sit within a few tenths of each other. Before, 0.25 m of scour
+    on a 13 m floor left a 2 m face open and the record said the crossing was closed."""
+    xs = np.arange(-70.0, 70.0 + 1e-9, 1.0)
+
+    def ground(floor_hw=6.5, pool=0.0, step=0.0):
+        d = np.abs(xs)
+        z = np.where(d <= floor_hw, 98.0,
+                     np.where(d <= floor_hw + 4.0, 98.0 + (d - floor_hw) * 0.5, 100.0))
+        if pool:
+            z = np.where(d <= 2.0, 98.0 - pool, z)
+        if step:
+            z = np.where((xs < 0.0) & (d <= floor_hw), 98.0 + step, z)
+        return z
+
+    cv = {"name": "cv", "up": [0.0, 30.0], "dn": [0.0, 70.0], "span": 1.2, "barrels": 1}
+    closes = [("no step", ground())]
+    closes += [("a %.2f m bed step" % q, ground(step=q)) for q in (0.25, 0.35)]
+    closes += [("0.35 m of scour on an 8 m floor", ground(4.0, pool=0.35))]
+    for tag, z in closes:
+        road = np.column_stack([xs, np.full(len(xs), 50.0), z])
+        out, rec = bls.bridge_culvert_cuts([("road", road)], [cv])
+        c = dict(out)["road"]
+        assert len(rec) == 1, (tag, "the cut is bridged", rec)
+        assert float(c[:, 2].min()) > 99.99, \
+            (tag, "the face is closed to the road, not to the channel bed", float(c[:, 2].min()))
+        assert min(rec[0]["crown_m"]) > 99.99, (tag, "both crowns are the road", rec[0]["crown_m"])
+
+    # A pool centred on the culvert, on a floor too wide for the crest beyond its lip to read as
+    # anything but road, is the one shape that still stops the walk on the bed, and it does so on
+    # both sides at once, so the crowns agree and nothing gives it away. What the module still
+    # guarantees is the direction: the face is left part open, never raised past the road. Boann
+    # keeps the lowest crest on a face, so a face left low passes water the real road would hold,
+    # where over-raising would dam water that should flow.
+    for q in (0.25, 0.35, 0.5, 0.8):
+        tag, z = "%.2f m of outlet scour" % q, ground(pool=q)
+        road = np.column_stack([xs, np.full(len(xs), 50.0), z])
+        out, rec = bls.bridge_culvert_cuts([("road", road)], [cv])
+        c = dict(out)["road"]
+        assert float(c[:, 2].min()) >= float(np.min(z)) - 1e-9, \
+            (tag, "the crest is never lowered", float(c[:, 2].min()))
+        assert float(c[:, 2].max()) <= 100.0 + 1e-9, \
+            (tag, "and never carried above the road", float(c[:, 2].max()))
+
+    for tag, z in closes:
+        road = np.column_stack([xs, np.full(len(xs), 50.0), z])
+        c = dict(bls.bridge_culvert_cuts([("road", road)], [cv])[0])["road"]
+        worst = max(_at(c, x) - np.interp(x, xs, z) for x in xs if abs(x) > 11.0)
+        assert worst < 1e-6, (tag, "and no road outside the cut is raised", worst)
+
+
+@test
+def a_line_clipped_along_the_channel_floor_is_still_bridged():
+    """The end stands in for a missing crown wherever the window runs to it, not only where the
+    dip bottom is itself that end. One sample of fall along the floor moves the bottom off the
+    end, and the crossing was then abandoned outright: on the real 30th St SE crest, clipped
+    anywhere along its 13 m floor but exactly at the thalweg, 1.43 m of face was left open."""
+    road = _profile(P04)
+    thalweg = float(road[:, 2].min())
+    for x0 in (32.0, 35.0, 36.0, 38.0, 40.0, 42.0, 44.0, 45.0, 46.0):
+        clipped = road[road[:, 0] >= x0]
+        out, rec = bls.bridge_culvert_cuts([("road", clipped)], [_culvert(40.0)])
+        c = dict(out)["road"]
+        assert len(rec) == 1, (x0, "the clipped crossing is still bridged", rec)
+        assert rec[0]["end_of_line"], (x0, "and read as ending inside the cut", rec)
+        # the crown across the culvert stands in for both sides, so the face closes to it
+        crown = float(min(rec[0]["crown_m"]))
+        assert abs(rec[0]["lowest_after_m"] - crown) < 1e-6, \
+            (x0, "the face is closed to that crown", rec[0]["lowest_after_m"], crown)
+        assert crown > thalweg + 1.3, \
+            (x0, "which is the road, 1.4 m above the thalweg, not the channel floor", crown)
+        assert rec[0]["lowest_before_m"] < thalweg + 0.2, \
+            (x0, "and it really was down on the floor before", rec[0]["lowest_before_m"])
+        assert _at(c, 70.0) <= _at(clipped, 70.0) + 1e-6, \
+            (x0, "and the road beyond the cut is not raised")

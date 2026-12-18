@@ -434,9 +434,8 @@ CULVERT_NEAR_M = 10.0           # a culvert that ends this close to the line sti
 CULVERT_CROSS_COS = 0.5         # ... when it meets the line at 60 degrees or more
 CULVERT_BOTTOM_M = 10.0         # the dip bottom is looked for this close to the crossing
 BRIDGE_CLEAR_M = 5.0            # a bridge this close to the dip keeps it open
-HULL_EPS_M = 1e-9              # a crest within this of the hull is on it (rounding, not noise)
-CUT_SLOPE_MIN = 0.05           # a line end is inside the cut only up a side slope this steep
-CUT_SLOPE_M = 2.0              # ... measured over this much crest just inside the end
+CUT_SLOPE_MIN = 0.10            # a bank climbs at least this much per metre of crest ...
+CUT_SLOPE_M = 2.0              # ... measured over this much crest beyond a point, and a step
 _CUT_STEP_M = 0.25              # the line is resampled this finely before the dip is found
 
 
@@ -547,116 +546,154 @@ def _crossings(c, s, a, b, near=CULVERT_NEAR_M):
     return [best[1]]
 
 
-def _upper_hull(s, z, lo, hi):
-    """Indices, increasing, of the upper convex hull of the crest from lo to hi inclusive.
+def _crowns(z, s, k, lim, dip_min_m=CULVERT_DIP_MIN_M):
+    """(li, ri, l_in, r_in): the shoulders of the cut either side of the dip bottom k, with
+    whether each stands in for a shoulder the search could not find, or None where there is no
+    cut around k at all.
 
-    A point level with the chord it would be dropped under stays on the hull, and the comparison
-    carries HULL_EPS_M of slack so that it does so whatever way the arithmetic rounds. That slack
-    is only floating-point hygiene, and it matters: the shoulders of a cut in a road of constant
-    grade lie exactly on the line of that road, and were the rounding left to decide, the hull
-    edge over the dip would run from wherever it happened to fall - 25 m out on a road graded at
-    2 % - instead of from one shoulder to the other.
-
-    A station can repeat: joining two road centrelines at their shared endpoint leaves the vertex
-    twice, densify re-emits a zero-length segment as one point, and those joins sit at feature
-    splits, stream crossings among them. Only the higher crest at a repeated station belongs on
-    the hull. Keeping both would freeze a zero-length step into the chain that no later
-    comparison can pop back past, because a pop test across it has nothing to divide by, and the
-    chain would stall there and come back concave."""
-    h = []
-    for q in range(lo, hi + 1):
-        while h and s[q] == s[h[-1]] and z[q] >= z[h[-1]]:
-            h.pop()
-        if h and s[q] == s[h[-1]]:
-            continue
-        while len(h) >= 2:
-            a, b = h[-2], h[-1]
-            ds = s[q] - s[a]
-            if ds <= 0.0:
-                break
-            # pop b where it lies below the chord from a to q, the left side being that drop
-            # times ds; a point on the chord, to within HULL_EPS_M of height, is kept
-            if ((z[q] - z[a]) * (s[b] - s[a]) - (z[b] - z[a]) * ds) > HULL_EPS_M * ds:
-                h.pop()
-            else:
-                break
-        h.append(q)
-    return h
-
-
-def _crowns(z, s, k, lim):
-    """(li, ri, l_end, r_end): the shoulders of the cut either side of the dip bottom k, with
-    whether each is an end of the line itself, or None where the crest climbs out of k at a road's
-    grade on either side, so there is no cut around it.
-
-    Each shoulder is found by walking the upper convex hull of the crest out from k, over the
-    `lim` metres of the culvert's reach, and stopping where the crest beyond a vertex runs on at a
-    road's grade rather than a bank's (_bank_top).
+    Each shoulder is the end of the run of crest that climbs out of the cut at a bank's own grade,
+    found by following the crest out from k over the `lim` metres of the culvert's reach
+    (_bank_top).
 
     What a real crossing looks like is why it is done this way, measured on 1 m bare-earth over
     eleven road-over-stream crossings around Swan Buffalo Detention Dam 12 (ND00199): the channel
     cut is a narrow steep notch, 8 to 14 m wide with banks of 0.5 to 0.9 (2:1 and steeper),
     sitting inside a broad gentle sag 34 to 111 m across where the road itself grades into the
-    draw at 0.003 to 0.012.
-    The notch is the cut; the sag is the road. Taking the ends of the hull edge that spans k
-    instead took the sag, because a sag is concave the whole way, so the edge ran to the ends of
-    the window: it laid 58 m of road level at a notch 10 m wide, and fired at two crossings
-    that have no notch at all. Those two grades being two orders of magnitude apart is what makes
-    CUT_SLOPE_MIN able to tell them apart, and the hull is what makes the walk robust - a break in
-    slope is not a vertex of it, so a compound bank still reaches its true shoulder, and crest
-    noise costs the walk its own height rather than a crown."""
+    draw at 0.003 to 0.012. The notch is the cut and the sag is the road, and those two grades
+    being two orders of magnitude apart is what lets CUT_SLOPE_MIN tell them apart, and why it
+    sits at 0.10, between them and an order from each. At 0.05 it sat on the grade of the channel
+    floor itself and of the steepest road sampled, and a natural saddle whose flanks rise at 0.06
+    with no cut in it at all was read as a 44 m cut and raised 2.1 m.
+
+    Three earlier searches could not. A walk that read any climb as side slope took a graded
+    valley crossing for one long cut and laid 8.9 m of crest over 800 m of road. Taking the ends
+    of the upper convex hull edge that spans k took the sag instead of the notch, because a sag is
+    concave the whole way, so the edge ran to the ends of the window: 58 m of road laid level at a
+    notch 10 m wide, and two of the eleven crossings bridged that have no notch at all. Walking
+    the hull out from k and stopping at a vertex, rather than taking the edge, fixed those, and
+    then missed the shoulder altogether whenever something inside the reach rose from k at a
+    steeper average grade than the shoulder does - a dike, a levee, a rail grade, a second road
+    fill - because the shoulder of a wide shallow cut is then not a vertex of the hull at all. A
+    1.5 m dike 26 m from a 1 m cut raised 5.5 m of genuine road by up to 1.2 m and sealed an
+    un-culverted ford between them, which is what this module exists not to do. Following the
+    crest itself has no such blind spot."""
     n = len(z)
     lo = min(int(np.searchsorted(s, s[k] - lim, side="left")), k)
     hi = max(int(np.searchsorted(s, s[k] + lim, side="right")) - 1, k)
     lo, hi = max(0, lo), min(n - 1, hi)
-    # A line the model domain clips on the floor of the channel has no shoulder on that side, so
-    # the end stands in for it and the caller's end-of-line test decides what to do with it.
-    li = k if k == lo else _bank_top(z, s, _upper_hull(s, z, lo, k)[::-1], -1)
-    ri = k if k == hi else _bank_top(z, s, _upper_hull(s, z, k, hi), 1)
-    if li is None or ri is None:
-        return None
-    return li, ri, li == 0, ri == n - 1
+    # A line the model domain clips inside the cut has no shoulder on that side, so the end stands
+    # in for it and the caller's end-of-line test decides what to do with it. The end stands in
+    # whenever the window ran to it and no bank was found between, not only where the dip bottom
+    # is itself that end: one sample of fall along the channel floor moves the bottom off the end,
+    # and the crossing was then abandoned outright. On the real 30th St SE crest, clipped anywhere
+    # on its 13 m floor but exactly at the thalweg, that left 1.43 m of face open.
+    li = _bank_top(z, s, range(k, lo - 1, -1), -1, dip_min_m) if k > lo else None
+    ri = _bank_top(z, s, range(k, hi + 1), 1, dip_min_m) if k < hi else None
+    # No shoulder that side. If the window ran to an end of the line, the model domain clipped
+    # the line inside the cut - on the channel floor or part way up a bank - so that end stands
+    # in for the crown and the caller bridges against the crown on the far side. Whether an end
+    # is inside the cut is known here and nowhere else: read back from the crest it cannot be
+    # told from a line that ends at a real shoulder, nor from one clipped high on a bank, which
+    # stands above the crown across the culvert. If instead the window edge is a crest still
+    # falling at the reach, there is no cut to bridge on that side at all.
+    # A crossing's two shoulders are the same road and sit within a few tenths of each other, so a
+    # crown far below the other has stopped short, on a step on the channel floor: outlet scour, a
+    # bed nick, a riprap apron edge. The crest beyond such a step runs flat along the floor exactly
+    # as it runs flat along the road beyond a real shoulder, so nothing at the step itself tells
+    # them apart; the disagreement does. Walk the low side on from where it stopped, and keep what
+    # it finds only if that is higher and still no higher than the crown across the culvert. The
+    # cap is what keeps the walk honest: the far crown is road, so nothing accepted here can stand
+    # above the road, and ground that rises past it - a dike, a levee, a rail grade - is refused
+    # and the first stop stands, as does an asymmetric road whose far side is genuinely higher.
+    # The cap is a guard and not a case the tests pin: on every profile tried, a step far enough
+    # from the bottom to be read as a bank is also far enough for the grade test to refuse it, so
+    # the second walk runs only where the first stopped on the bed near the bottom and what it
+    # then finds is the road itself. It costs two comparisons and bounds what the walk can do.
+    # Before, 0.25 m of scour on a 13 m floor left a 2 m face open and the record said the
+    # crossing was closed.
+    if li is not None and ri is not None and abs(z[li] - z[ri]) > dip_min_m:
+        if z[li] < z[ri]:
+            j = _bank_top(z, s, range(li, lo - 1, -1), -1, dip_min_m) if li > lo else None
+            if j is not None and z[li] < z[j] <= z[ri]:
+                li = j
+        else:
+            j = _bank_top(z, s, range(ri, hi + 1), 1, dip_min_m) if ri < hi else None
+            if j is not None and z[ri] < z[j] <= z[li]:
+                ri = j
+    l_in, r_in = li is None, ri is None
+    if l_in:
+        if lo != 0:
+            return None
+        li = 0
+    if r_in:
+        if hi != n - 1:
+            return None
+        ri = n - 1
+    return li, ri, l_in, r_in
 
 
-def _bank_top(z, s, chain, d):
-    """The index where the bank out of the dip reaches the road, following the hull `chain` out
-    from the dip bottom in direction `d`: the first vertex on it that the crest stops climbing
-    past, or None where the crest never rises above the bottom at all.
+def _bank_top(z, s, chain, d, dip_min_m=CULVERT_DIP_MIN_M):
+    """The index where the bank out of the dip reaches the road, following the crest along `chain`
+    out from the dip bottom in direction `d`, or None where no bank climbs out of the dip on that
+    side, or where the only candidate is an end of the line.
 
-    The crest from a clipped bottom inward only climbs, which is concave, so the hull hugs it and
-    the chain's first vertex is the next sample along rather than the shoulder. What marks the
-    shoulder is that the crest just beyond it runs on at a road's grade instead of a bank's, so
-    each vertex is tested against the CUT_SLOPE_M of crest outside it, as a line end part way up
-    a bank already is (_on_slope). Testing the chain's own slopes instead would miss a shoulder
-    whose road runs level for a few metres and then climbs again, since the chain steps straight
-    over a short bench; and taking the highest crest in the window would run past the shoulder to
-    whatever stands higher within the reach - a dam crest, a rail grade, or just a road grading
-    away - and lay the span level at that, raising genuine road, and seal any un-culverted low, a
-    ford or a swale, that sits between, against this module's rule that such a low is the road.
+    The bank is a run of crest climbing at a bank's own grade, and the shoulder is where that run
+    ends. What marks it is that the crest beyond runs on at a road's grade, and the run has to be
+    a bank's: taking the highest crest in the window instead would run past the shoulder to
+    whatever stands higher within the reach - a dam crest, a rail grade, a dike, or just a road
+    grading away - and lay the span level at that, raising genuine road, and seal any un-culverted
+    low, a ford or a swale, that sits between, against this module's rule that such a low is the
+    road.
 
-    A vertex is a shoulder only if the climb to it out of the bottom is a bank's own, at least
-    CUT_SLOPE_MIN: without that the walk had no test at all where the hull holds no vertex
-    between the bottom and the end of the window, which is any crest that rises smoothly out of
-    the dip, and it took the whole of a gentle sag for one bank - on 147th Ave SE, a real
-    crossing with no notch in the DEM, 60 m of road at 0.01."""
+    An end of the line is never a shoulder: there is no crest beyond it to test, so a clip at a
+    real shoulder and a clip part way up a bank or on the channel floor cannot be told apart from
+    here. Such an end comes back as no shoulder at all and _crowns stands it in for the crown,
+    which bridges the cut against the crown on the far side either way.
+
+    Three things make the run the right one, each for a measured reason, and all three are in the
+    walk below."""
+    chain = list(chain)
     k = chain[0]
-    for t, a in enumerate(chain[1:], 1):
-        ds = abs(s[a] - s[k])
-        if ds <= 0.0 or (z[a] - z[k]) / ds < CUT_SLOPE_MIN:
-            continue
-        # over the next hull edge, so the measurement never straddles the shoulder and dilutes
-        # the bank's own grade with the road's, but never past CUT_SLOPE_M, so that a bench
-        # beyond the shoulder is still seen, nor under the crest's own step, for the noise
-        reach = CUT_SLOPE_M
-        if t + 1 < len(chain):
-            reach = min(max(abs(s[chain[t + 1]] - s[a]), MIN_STEP_M), CUT_SLOPE_M)
-        if _onward(z, s, a, d, reach) < CUT_SLOPE_MIN:
-            return a
-    # the window ran out part way up a bank that is still climbing: follow the cut as far as it
-    # reaches and leave the rest of that face open, which is the safe direction to be wrong in
     a = chain[-1]
-    ds = abs(s[a] - s[k])
-    return a if ds > 0.0 and (z[a] - z[k]) / ds >= CUT_SLOPE_MIN else None
+    bank = False
+    for q in chain[1:-1]:
+        # The bank is the run of crest climbing out of the bottom at a bank's own grade, and the
+        # shoulder is where that run ends. The crest beyond it has to read as a road over BOTH the
+        # next step and the next CUT_SLOPE_M. Over the step alone, a bench on the bank or one flat
+        # sample of DEM noise ends the walk short of the shoulder. Over CUT_SLOPE_M alone, the
+        # window straddles the shoulder on a gentle bank and the walk stops a window short of it,
+        # a tenth of a metre low. Needing both, the walk carries on past a bench and past noise,
+        # because the crest two metres on is still bank, and still stops at the shoulder itself.
+        # The run starts where the crest starts climbing, not at the bottom: a real channel has a
+        # floor, 13 m of it on 30th St SE, and the bank out of the cut begins at the edge of that
+        # floor. Reading the run as starting at the bottom, a floor wider than a couple of metres
+        # ended it before it began and the crossing was never bridged at all.
+        if (_onward(z, s, q, d, MIN_STEP_M) < CUT_SLOPE_MIN
+                and _onward(z, s, q, d, CUT_SLOPE_M) < CUT_SLOPE_MIN):
+            if bank:
+                ds, dz = abs(s[q] - s[k]), z[q] - z[k]
+                if ds > 0.0 and dz >= dip_min_m and dz / ds >= CUT_SLOPE_MIN:
+                    a = q
+                    break
+                # That run was not the bank but a step or a bench inside the cut: it ends under
+                # dip_min_m above the bottom, so carry on out and look for the run that is the
+                # bank. The height is measured from the bottom and not from where the run began,
+                # so it only grows, and a run resumed over a bench is tested as one climb. The
+                # floor of a real channel falls at 0.05 on 30th St SE, under CUT_SLOPE_MIN, so a
+                # floor alone never starts a run.
+        else:
+            bank = True
+    # Where the run reaches the end of the window instead, the cut is wider than the culvert's
+    # reach: follow it that far and leave the rest of that face open, the safe direction to be
+    # wrong in. An end of the line is never a shoulder, there being no crest beyond it to test,
+    # so it comes back as no shoulder and _crowns stands it in for the crown instead.
+    ds, dz = abs(s[a] - s[k]), z[a] - z[k]
+    if a == 0 or a == len(z) - 1:
+        return None
+    # It is a shoulder only if the climb to it is a bank's own and clears the bottom: without the
+    # grade a gentle sag reads as one long bank, and without the height a step on the channel
+    # floor gave a crown 0.025 m above the thalweg.
+    return a if ds > 0.0 and dz >= dip_min_m and dz / ds >= CUT_SLOPE_MIN else None
 
 
 def _onward(z, s, i, d, reach=CUT_SLOPE_M):
@@ -666,26 +703,6 @@ def _onward(z, s, i, d, reach=CUT_SLOPE_M):
         j += d
     ds = abs(s[j] - s[i])
     return (z[j] - z[i]) / ds if ds > 0.0 else 0.0
-
-
-def _climb(z, s, i, direction, reach=CUT_SLOPE_M):
-    """The crest's rise per metre over the last `reach` metres of a walk in `direction` into i,
-    0.0 where there is no crest behind i to measure against. Negative where it is falling."""
-    j = i
-    while 0 <= j - direction < len(z) and abs(s[i] - s[j - direction]) < reach:
-        j -= direction
-    d = abs(s[i] - s[j])
-    return (z[i] - z[j]) / d if d > 0.0 else 0.0
-
-
-def _on_slope(z, s, i, direction, slope=CUT_SLOPE_MIN, reach=CUT_SLOPE_M):
-    """Whether the crest at i, a crown that is an end of the line itself, stands on the side
-    slope of the cut rather than on the road: it climbs more steeply than `slope` over the last
-    `reach` metres into i. A line clipped partway up the bank of a cut has no crown on that
-    side, so the hull takes the line end instead, and only this tells that end from the real
-    crown of a road that merely grades away from the culvert: a road grade is far flatter than
-    a ditch side slope."""
-    return bool(_climb(z, s, i, direction, reach) > slope)
 
 
 def _bridge_openings(bridges):
@@ -766,7 +783,7 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
             if len(near) == 0 or len(z) < 3:
                 continue
             k = int(near[np.argmin(z0[near])])
-            found = _crowns(z0, s, k, reach)
+            found = _crowns(z0, s, k, reach, dip_min_m)
             if found is None:
                 continue
             li, ri, l_end, r_end = found
@@ -776,13 +793,9 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
                 continue
             zl, zr = float(z0[li]), float(z0[ri])
             end_in = False
-            # the line ends inside the cut, on its floor or part way up either side, so that end
-            # is not a crown: it is at the dip bottom, or the crest is still climbing a side
-            # slope into it (_on_slope) rather than running on at a road's grade. Its height
-            # against the crown across the culvert says nothing -- a line clipped high on one
-            # bank ends above that crown and is still inside the cut.
-            l_cut = l_end and (zl <= z0[k] + dip_min_m or _on_slope(z0, s, li, -1))
-            r_cut = r_end and (zr <= z0[k] + dip_min_m or _on_slope(z0, s, ri, +1))
+            # an end the crown search stood in for a missing shoulder is inside the cut, so the
+            # crown on the far side stands for both; an end that is itself a shoulder is a crown
+            l_cut, r_cut = l_end, r_end
             if l_cut and r_cut:
                 continue
             if l_cut:
