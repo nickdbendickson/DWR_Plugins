@@ -1079,10 +1079,27 @@ def _opencl_gpu_present():
         return False
 
 
+def _force_cpu_mode(domain):
+    """Put a domain that can change compute mode onto ANUGA's CPU (legacy). A checkpoint is
+    pickled after the engine is applied, so a resume loads a domain that may still be in a
+    LiBan GPU mode; asking for the CPU has to switch it back. A plain ANUGA domain has no
+    set_compute_mode. Returns a note when the switch fails, else ""."""
+    fn = getattr(domain, "set_compute_mode", None)
+    if fn is None:
+        return ""
+    try:
+        fn("legacy")
+    except Exception as e:                          # noqa: BLE001
+        return "could not return the domain to the CPU ({})".format(str(e)[:200])
+    return ""
+
+
 def apply_engine(anuga, domain, want, note=""):
     """Puts the domain on the engine asked for. Returns the stats["engine"] record. A LiBan
     back end that cannot take this domain (an unsupported boundary or operator, no device)
-    is reported and the run stays on ANUGA's CPU path, as before."""
+    is reported and the run stays on ANUGA's CPU path, as before. The CPU path also sets
+    legacy, so a domain resumed from a GPU checkpoint does not stay on the GPU while the
+    record says anuga-cpu."""
     rec = {"requested": want, "used": "anuga-cpu", "note": note or ""}
     tried = []
     for mode in liban_candidates(anuga, want):
@@ -1103,6 +1120,10 @@ def apply_engine(anuga, domain, want, note=""):
                 domain.set_compute_mode("legacy")
             except Exception:                       # noqa: BLE001
                 pass
+    if rec["used"] == "anuga-cpu":
+        stuck = _force_cpu_mode(domain)
+        if stuck:
+            rec["note"] = (rec["note"] + "; " if rec["note"] else "") + stuck
     if tried:
         rec["fallbacks"] = tried
     if want not in ("auto", "anuga") and rec["used"] == "anuga-cpu":
