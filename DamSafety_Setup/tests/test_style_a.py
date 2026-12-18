@@ -30,6 +30,7 @@ def test_scan_list_found_and_missing_with_notes():
                         ("Rail", "optional — rail-crossing impacts")):
         assert "✕ {}</span> — {}".format(label, note) in text
     assert P.SCAN_ENOUGH in text and P.GREEN in text and P.RED in text
+    assert "ICPSR" in text
 
 
 def test_scan_list_without_dwr_says_required_and_no_green_line():
@@ -87,3 +88,37 @@ def test_broken_runner_wizard_is_shown(monkeypatch):
     monkeypatch.setattr(importlib, "import_module", fake)
     assert P.runner_wizard_module() is None
     assert seen and "broken install" in seen[0] and "Reinstall" in seen[0]
+
+
+class _Page(object):
+    def __init__(self, open_):
+        self._dams_open = open_
+
+
+def test_dam_list_omits_keywords_an_older_data_plugin_rejects():
+    def current(out, only=None, isolate_cancel=False, sample=None):
+        return isolate_cancel, sample
+
+    def data_1_12_0(out, only=None, sample=None):
+        return sample
+
+    def older(out, only=None):
+        return only
+
+    def accepts_any(out, **kwargs):
+        return kwargs
+
+    assert P.dam_list_build_kwargs(current) == {"isolate_cancel": True, "sample": False}
+    assert P.dam_list_build_kwargs(data_1_12_0) == {"sample": False}
+    assert P.dam_list_build_kwargs(older) == {}
+    assert P.dam_list_build_kwargs(accepts_any)["isolate_cancel"] is True
+    from DamSafety_Data import pack_build as PB
+    assert P.dam_list_build_kwargs(PB.build)["isolate_cancel"] is True
+
+
+def test_dam_list_result_applies_only_while_start_here_is_open():
+    assert P.dams_result_applies(None) is False
+    closed = _Page(False)
+    assert P.dams_result_applies(closed, deleted=lambda page: False) is False
+    assert P.dams_result_applies(_Page(True), deleted=lambda page: False) is True
+    assert P.dams_result_applies(_Page(True), deleted=lambda page: True) is False

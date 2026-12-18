@@ -43,6 +43,47 @@ def _set_reason(lbl, text):
     lbl.setVisible(bool(text))
 
 
+def dam_list_build_kwargs(build):
+    """Keywords this DamSafety Data's pack_build.build accepts.
+
+    isolate_cancel arrived in Data 1.12.1 and sample in 1.11.0. Setup can be
+    installed beside an older Data. Passing a keyword that build does not take
+    raises TypeError and the dam list never downloads.
+    """
+    extra = {"isolate_cancel": True, "sample": False}
+    try:
+        import inspect
+        params = inspect.signature(build).parameters
+    except (TypeError, ValueError):
+        return {}
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return extra
+    return {k: v for k, v in extra.items() if k in params}
+
+
+def dams_result_applies(page, deleted=None):
+    """True while Start here is still the window that asked for the dam list.
+
+    The download keeps running after Continue or close. Applying it then would
+    write the suite data folder after setup moved on, or touch a deleted page.
+    """
+    if page is None or not getattr(page, "_dams_open", False):
+        return False
+    if deleted is None:
+        try:
+            try:
+                from qgis.PyQt import sip
+            except ImportError:           # pragma: no cover - very old builds
+                import sip
+            deleted = sip.isdeleted
+        except Exception:                                        # noqa: BLE001
+            return True
+    try:
+        return not deleted(page)
+    except Exception:                                            # noqa: BLE001
+        return True
+
+
 # Style A (2026-11-02): each layer of the folder scan with what it is for, so a missing optional
 # layer reads as "less detail", not as an error. The notes are user-tested wording: keep them.
 SCAN_LAYERS = (
@@ -53,6 +94,12 @@ SCAN_LAYERS = (
     ("rail", "Rail", "optional \u2014 rail-crossing impacts"),
 )
 SCAN_ENOUGH = "\u2713 Enough to continue \u2014 missing layers only reduce detail."
+# HIFLD Open lives on DataLumos and needs an ICPSR login. The pack builder leaves those
+# layers out unless the files are supplied, so Start here says so once instead of looking
+# like a broken scan.
+HIFLD_NOTE = ("Fire stations, emergency operations centers, law enforcement and wastewater "
+              "plants stay out of the pack unless you supply the HIFLD files (they need an "
+              "ICPSR login).")
 
 # The steps of Start here\u2026 end to end: this page, then DamSafety Runner's dam wizard
 # (DamSafety_Runner/wizard.py WIZARD_STEPS, the same names), then the run tool's dialog.
@@ -89,6 +136,7 @@ def scan_marks_html(found):
                 RED, html.escape(label), html.escape(note)))
     if "dwr" in found:
         rows.append("<br><span style='color:{}'>{}</span>".format(GREEN, html.escape(SCAN_ENOUGH)))
+    rows.append("<br><span style='color:{}'>{}</span>".format(GREY, html.escape(HIFLD_NOTE)))
     return "<br>".join(rows)
 
 
@@ -342,7 +390,13 @@ class FolderPage(QWizardPage):
         build.setToolTip("DamSafety Data's Build offline pack window. Then Start here… "
                          "again and pick the pack folder.")
         build.clicked.connect(lambda _c=False: self._alt(open_pack_builder))
+        dams = QPushButton("Download the dam list…")
+        dams.setToolTip("Downloads only the DWR dams and dam lines (enough for Continue). "
+                        "Structures, roads and rail come from Build an offline pack…")
+        dams.clicked.connect(self._download_dams)
+        self._dams_btn = dams            # off while a download runs: one dam list at a time
         alt.addWidget(sample)
+        alt.addWidget(dams)
         alt.addWidget(build)
         alt.addStretch(1)
         lay.addLayout(alt)
@@ -370,6 +424,84 @@ class FolderPage(QWizardPage):
             self.path.setText(saved)     # the folder chosen last time, checked now
             self._scan()
         _set_reason(self.reason, self.problem())
+
+    def _download_dams(self):
+        """Fetch DWR dams and dam lines into a folder the user picks, then scan that pack.
+
+        Runs in this QGIS session. On Windows and macOS sys.executable is the QGIS
+        application, not its Python, so a child process started that way never builds
+        the pack.
+        """
+        parent = QFileDialog.getExistingDirectory(
+            self, "Folder for the dam list", os.path.expanduser("~"))
+        if not parent:
+            return
+        try:
+            from qgis.core import QgsApplication, QgsTask
+        except Exception as e:                                   # noqa
+            _msg("Could not start the dam-list download: {}".format(e))
+            return
+        page = self
+        if not getattr(self, "_dams_hooked", False):
+            self.wiz.finished.connect(self._leave_dam_download)
+            self._dams_hooked = True
+        self._dams_open = True
+        flag = getattr(getattr(QgsTask, "Flag", QgsTask), "CanCancel", None)
+        if flag is None:
+            flag = getattr(QgsTask, "CanCancel", 0)
+
+        class DamListTask(QgsTask):
+            def __init__(self):
+                super(DamListTask, self).__init__("Download the DWR dam list", flag)
+                self.lines = []
+                self.error = ""
+
+            def run(self):
+                try:
+                    from DamSafety_Data import pack_build as PB
+                    r = PB.build(parent, only=["DWR_dams", "DWR_dam_lines"],
+                                 progress=lambda p, m="": self.setProgress(p),
+                                 log=lambda text: self.lines.append(str(text)),
+                                 cancel=self.isCanceled,
+                                 **dam_list_build_kwargs(PB.build))
+                    self.error = "" if not r.get("failed") else "the pack build reported a failure"
+                    return not r.get("failed")
+                except Exception as e:                           # noqa: BLE001
+                    if type(e).__name__ == "BuildCancelled":
+                        self.error = "cancelled"
+                        return False
+                    self.error = str(e) or e.__class__.__name__
+                    self.lines.append(self.error)
+                    return False
+
+            def finished(self, ok):
+                log_path = os.path.join(parent, "dam-list.log")
+                try:
+                    with open(log_path, "w", encoding="utf-8") as fh:
+                        fh.write("\n".join(self.lines))
+                        if self.error:
+                            fh.write("\n" + self.error + "\n")
+                except OSError:
+                    log_path = parent
+                if not dams_result_applies(page):
+                    return
+                page._dams_btn.setEnabled(True)
+                pack = os.path.join(parent, "ND_Dam_Suite_Pack")
+                if ok and os.path.isdir(pack):
+                    page.path.setText(pack)
+                    page._scan()
+                    return
+                _set_reason(page.reason,
+                            "The dam list download did not finish. See {}.".format(log_path))
+
+        self._dams_task = DamListTask()
+        _set_reason(self.reason, "Downloading the DWR dam list…")
+        self._dams_btn.setEnabled(False)  # before addTask: finished() turns it back on
+        QgsApplication.taskManager().addTask(self._dams_task)
+
+    def _leave_dam_download(self, _result=0):
+        """Continue and close both finish the wizard. The download may still be running."""
+        self._dams_open = False
 
     def _alt(self, opener):
         """Close Start here and open the sample dam or the pack builder instead."""

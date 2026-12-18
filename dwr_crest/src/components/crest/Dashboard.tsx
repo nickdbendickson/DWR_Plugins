@@ -211,7 +211,14 @@ export function Dashboard({ dam, result: deskResult }: { dam: DamRecord; result:
 
       <div className="dash-bottom">
         <HydrographPane series={result.breach.series} />
-        <KpiStack result={result} />
+        <KpiStack
+          result={result}
+          inundatedAc={
+            outline.state === "ready" && (record.kind === "routed" || record.kind === "outline")
+              ? (outline.routed?.floodedAc ?? outline.stats.outlineAc)
+              : null
+          }
+        />
         <ImpactsTable receptors={searchReceptors(result.flood.receptors, q)} gated={gated} />
       </div>
 
@@ -353,17 +360,18 @@ function HydrographPane({ series }: { series: Analysis["breach"]["series"] }) {
   );
 }
 
-function KpiStack({ result }: { result: Analysis }) {
+function KpiStack({ result, inundatedAc }: { result: Analysis; inundatedAc?: number | null }) {
   const wet = result.flood.receptors.filter((r) => r.flooded).length;
+  const acres = inundatedAc != null && Number.isFinite(inundatedAc) ? inundatedAc : result.flood.acres;
   const cards = [
     {
       l: "Peak discharge",
       v: `${num(result.breach.peakCfs, 0)} cfs`,
       warn: result.screen.level === "High",
     },
-    { l: "Max depth", v: `${num(result.flood.maxDepthFt, 1)} ft`, warn: false },
+    { l: "Max depth in the valley", v: `${num(result.flood.maxDepthFt, 1)} ft`, warn: false },
     { l: "Structures flooded", v: `${wet} of ${result.flood.receptors.length}`, warn: false },
-    { l: "Inundated area", v: `${num(result.flood.acres, 0)} ac`, warn: false },
+    { l: "Inundated area", v: `${num(acres, 0)} ac`, warn: false },
   ];
   return (
     <div className="kpi-stack" data-testid="dash-kpis">

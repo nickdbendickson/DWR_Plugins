@@ -132,7 +132,7 @@ def _sha_threads0(p):
     # 3.10.55: the job names its outer-edge condition ('outflow', the new default; main's
     # pinned job had none and the worker used Transmissive_boundary); dropped for the pin
     assert str(d.pop("edge_bc")) == "outflow"
-    # 3.178.0: the ANUGA engine ('auto': LiBan's GPU only when the ANUGA Python is LiBan);
+    # 3.179.0: the ANUGA engine ('auto': LiBan's GPU only when the ANUGA Python is LiBan);
     # main's pinned job had none and the worker ran CPU ANUGA, as 'auto' does there
     assert str(d.pop("engine")) == "auto"
     return _canon_job(d)
