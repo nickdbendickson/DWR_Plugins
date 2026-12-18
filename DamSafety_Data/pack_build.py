@@ -36,6 +36,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import sqlite3
 import time
@@ -360,7 +361,8 @@ def nd_bbox(pad=DEFAULT_PAD):
 # -------------------------------------------------------------------- build --
 def build(out_parent, only=None, bbox=None, refresh=False, dwr_folder=None, hifld_folder=None,
           nlcd_file=None, active=(), workers=None, progress=None, log=None, cancel=None,
-          area="North Dakota", sample=None, sample_id=None, sample_fetch=None):
+          area="North Dakota", sample=None, sample_id=None, sample_fetch=None,
+          isolate_cancel=False):
     """Build or resume the pack in out_parent (see the module text). only: layer names (None =
     all pack layers). Returns a summary dict {pack2, pack1, manifest2, manifest1, failed,
     left_out, sample, sample_error}.
@@ -368,7 +370,9 @@ def build(out_parent, only=None, bbox=None, refresh=False, dwr_folder=None, hifl
     1.11.0: the last step writes the suite's sample dam (damsuite.sample_dam) into the format-2
     pack. sample: True / False, or None = when every layer is built and the sample dam lies in
     the pack's area. A sample that cannot be downloaded never fails the build (sample_error
-    says why; the home window's "Try the sample dam" then downloads it itself)."""
+    says why; the home window's "Try the sample dam" then downloads it itself).
+    isolate_cancel: this build does not clear or set the pack engine's process-wide cancel
+    flag (Start here's dam-list download, which can run beside Build offline pack)."""
     log = log or print
     progress = progress or (lambda p, m="": None)
     cancel = cancel or (lambda: False)
@@ -388,7 +392,7 @@ def build(out_parent, only=None, bbox=None, refresh=False, dwr_folder=None, hifl
     lock = _lock(wk, log)
     try:
         r = _build(p2, p1, wk, bbox, table, todo, want, refresh, workers, progress, log,
-                   cancel, area)
+                   cancel, area, isolate_cancel)
         r.update(sample="", sample_error="")
         if sample:
             progress(100.0, "Sample dam\u2026")
@@ -483,7 +487,29 @@ def _lock(wk, log):
     return path
 
 
-def _build(p2, p1, wk, bbox, table, todo, want, refresh, workers, progress, log, cancel, area):
+def _begin_build_cancel(isolate_cancel):
+    """Clear the pack engine's process-wide cancel flag for this build.
+
+    Build offline pack and a pack refresh share that flag so their worker threads
+    stop. A dam-list download in the same QGIS session passes isolate_cancel and
+    must not clear a cancel the other build already set.
+    """
+    if not isolate_cancel:
+        BP._CANCEL.clear()
+
+
+def _mark_build_cancel(isolate_cancel, cancel):
+    """True when this build should stop. Sets the shared flag only for a build
+    that owns it, so cancelling the dam list does not stop the other build."""
+    if not cancel():
+        return False
+    if not isolate_cancel:
+        BP._CANCEL.set()
+    return True
+
+
+def _build(p2, p1, wk, bbox, table, todo, want, refresh, workers, progress, log, cancel, area,
+           isolate_cancel=False):
     db = os.path.join(wk, OP.DB_NAME)
     prov = _read_json(os.path.join(wk, PROV_NAME)) or {}
     log("Offline pack for {} - area {:.4f}, {:.4f} to {:.4f}, {:.4f} (lon / lat)".format(
@@ -498,7 +524,7 @@ def _build(p2, p1, wk, bbox, table, todo, want, refresh, workers, progress, log,
     failed, left = {}, {}
     vec = [t for t in todo if t["kind"] not in ("nlcd", "none")]
     n = max(1, len(todo))
-    BP._CANCEL.clear()
+    _begin_build_cancel(isolate_cancel)
     # 1.8.0: shared by the two hydro layers (the 3DHP service test, the national file)
     hydro_state = {"out_parent": os.path.dirname(os.path.abspath(wk))}
     # 1.9.0: shared by the OSM layers of one build (the Overpass test, the Geofabrik extract)
@@ -517,15 +543,13 @@ def _build(p2, p1, wk, bbox, table, todo, want, refresh, workers, progress, log,
             log("[{}/{}] {}".format(i + 1, len(vec), label))
 
             def sub(p, m="", lo=lo, hi=hi, label=label):
-                if cancel():
-                    BP._CANCEL.set()
+                if _mark_build_cancel(isolate_cancel, cancel):
                     raise BP.BuildCancelled("cancelled")
                 progress(lo + (hi - lo) * max(0.0, min(100.0, p)) / 100.0,
                          "{}: {}".format(label, m) if m else label)
 
             def beat(text, lo=lo, label=label):
-                if cancel():
-                    BP._CANCEL.set()
+                _mark_build_cancel(isolate_cancel, cancel)
                 progress(lo, "{}: {}".format(label, text))
             ctx = BP._Ctx(writer, workers, log, sub, beat, refresh)
             t0 = time.time()
@@ -733,6 +757,7 @@ def _osm_layer_files(ctx, state):
             "Geofabrik extract instead (set {}=0 to use Overpass anyway)".format(
                 why, OSM_BUILD_ENV))
     target = next((d for d in dirs if os.path.isdir(d)), dirs[0])
+    state["geofabrik_tried"] = True                  # not a second time from _run_osm
     try:
         _build_osm_geofabrik(ctx, target)
         found = _scan_osm(dirs)
@@ -812,8 +837,44 @@ def _run_osm(ctx, t, bbox, wk, refresh, state):
             note["fallback_reason"] = ("the Overpass API was not answering ({}) - built from the "
                                        "Geofabrik extract".format(state["overpass_down"]))
         return cnt, note
-    n = BP._run_one(ctx, name, label, "osm", spec, bbox)
+    try:
+        n = BP._run_one(ctx, name, label, "osm", spec, bbox)
+    except Exception as e:                                       # noqa: BLE001
+        if type(e).__name__ == "BuildCancelled":
+            raise
+        if state.get("geofabrik_tried") or not _osm_build_auto() or not _overpass_gave_up(e):
+            raise
+        state["geofabrik_tried"] = True
+        state["overpass_down"] = str(e)
+        ctx.log("  Overpass failed for {} ({}) - building the OSM layers from the "
+                "Geofabrik extract instead".format(name, e))
+        dirs = _osm_dirs(ctx, state)
+        if not dirs:
+            raise
+        try:
+            _build_osm_geofabrik(ctx, dirs[0])
+        except Exception as built:                               # noqa: BLE001
+            if type(built).__name__ == "BuildCancelled":
+                raise
+            ctx.log("  OSM layers NOT built from Geofabrik ({})".format(built))
+            raise e
+        state.pop("files", None)
+        state["files"] = _scan_osm(dirs)
+        return _run_osm(ctx, t, bbox, wk, refresh, state)
     return n, {"osm_source": "Overpass API", "osm_route": "overpass", "source_url": C.OVERPASS_URL}
+
+
+def _overpass_gave_up(exc):
+    """True when an Overpass read failed because the service was busy or down, so the
+    Geofabrik extract is the next try. A disk or parse error is not that."""
+    code = getattr(exc, "http_code", None) or getattr(exc, "code", None)
+    if code in (429, 502, 503, 504):                 # the status the error carries, when it does
+        return True
+    text = str(exc).lower()
+    if any(word in text for word in ("gateway", "timed out", "timeout", "temporarily")):
+        return True
+    # the status as a word of its own: a parse error's "char 50242" holds "502" but is no status
+    return bool(re.search(r"\b(502|503|504|429)\b", text))
 
 
 def _round_osm_bbox(b):

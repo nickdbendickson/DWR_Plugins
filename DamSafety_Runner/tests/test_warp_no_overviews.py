@@ -129,7 +129,8 @@ def warp_read_like_and_hecras_terrain_read_full_resolution():
 @test
 def warp_opts_no_overviews_keyword_or_cli_flag():
     """overviewLevel='NONE' where the bindings have it, else '-ovr NONE' in options; the
-    Runner and Screening copies are the same file."""
+    Runner and Screening copies are the same file (Screening 0.80.0: through the
+    vendored damsuite-core copy its shim runs)."""
     from nd_breach_runner.core import warp_opts as W
     gdal, _ = _gdal()
     kw = W.no_overviews(gdal, {"format": "MEM"})
@@ -146,4 +147,15 @@ def warp_opts_no_overviews_keyword_or_cli_flag():
     here = os.path.dirname(os.path.dirname(os.path.abspath(W.__file__)))
     other = os.path.join(os.path.dirname(here), "DamSafety_Screening", "core", "warp_opts.py")
     if os.path.exists(other):
-        assert open(other, "rb").read() == open(W.__file__, "rb").read()
+        tools = os.path.join(os.path.dirname(os.path.realpath(here)), "tools")
+        if os.path.isfile(os.path.join(tools, "ci_checks.py")):
+            import sys
+            sys.path.insert(0, tools)
+            try:
+                import ci_checks        # Screening 0.80.0: core/warp_opts.py is the damsuite_core shim
+                other = ci_checks._identical_source(ci_checks.ROOT, "DamSafety_Screening",
+                                                    "core/warp_opts.py")
+            finally:
+                sys.path.remove(tools)
+        assert open(other, "rb").read() == open(W.__file__, "rb").read(), \
+            "core/warp_opts.py differs between Runner and Screening"

@@ -630,3 +630,79 @@ def wizard_estimate_session_uses_the_tools_own_setup():
         algs._Base.gis = keep_gis
         os.remove(exe)
         sys.modules.pop("nd_breach_runner.wizard", None)
+
+
+def _qgis_core_stub(out=(-100.5, 46.8)):
+    """A qgis.core with the four classes wizard._lonlat uses: EPSG:4326, CRS:84 and EPSG:26914
+    resolve and nothing else does, and the transform reports `out` (or raises it when it is an
+    exception) and records the CRSs and the project it was built with."""
+    m = types.ModuleType("qgis.core")
+    m.calls = []
+
+    class Crs(object):
+        KEYS = {"EPSG:4326": "wgs", "CRS:84": "wgs", "EPSG:26914": "utm14"}
+
+        def __init__(self, authid):
+            self.key = Crs.KEYS.get(str(authid).upper(), "")
+
+        def isValid(self):
+            return bool(self.key)
+
+        def __eq__(self, other):
+            return self.key == other.key
+
+    class Pt(object):
+        def __init__(self, x, y):
+            self.xy = (x, y)
+
+        def x(self):
+            return self.xy[0]
+
+        def y(self):
+            return self.xy[1]
+
+    class Tr(object):
+        def __init__(self, src, dst, project):
+            m.calls.append((src.key, dst.key, project))
+
+        def transform(self, pt):
+            if isinstance(out, Exception):
+                raise out
+            return Pt(*out)
+
+    m.QgsCoordinateReferenceSystem, m.QgsCoordinateTransform, m.QgsPointXY = Crs, Tr, Pt
+    m.QgsProject = type("QgsProject", (), {"instance": staticmethod(lambda: "project")})
+    return m
+
+
+@test
+def wizard_hands_the_download_tools_the_dam_point_as_longitude_latitude():
+    """wizard._lonlat turns the wizard's point (x, y, authid) into the longitude,latitude both
+    download tools read as DAM_POINT: degrees pass straight through, a projected dam layer's
+    easting/northing goes through QgsCoordinateTransform, and an authid QGIS cannot resolve
+    passes only when the numbers already look like degrees. Qt and QGIS are stand-ins here
+    (test_wizard_logic.stub_qt and a qgis.core of the classes _lonlat uses), as in the other
+    wizard tests."""
+    with stub_qt() as mod:
+        assert mod._lonlat(None) is None and mod._lonlat(()) is None
+        # no CRS, or a CRS named as degrees: the point is already longitude,latitude
+        assert mod._lonlat((-100.5, 46.8)) == (-100.5, 46.8)
+        assert mod._lonlat((-100.5, 46.8, "")) == (-100.5, 46.8)
+        assert mod._lonlat((-100.5, 46.8, "EPSG:4326")) == (-100.5, 46.8)
+        assert mod._lonlat((-100.5, 46.8, "ogc:crs84")) == (-100.5, 46.8)
+        core = _qgis_core_stub()
+        sys.modules["qgis.core"] = core
+        # a projected dam layer: the easting/northing is converted, with the project's transforms
+        assert mod._lonlat((350000.0, 5230000.0, "EPSG:26914")) == (-100.5, 46.8)
+        assert core.calls == [("utm14", "wgs", "project")]
+        # a CRS QGIS resolves to WGS 84 under another name: the same numbers, no transform
+        assert mod._lonlat((-100.5, 46.8, "CRS:84")) == (-100.5, 46.8)
+        assert core.calls == [("utm14", "wgs", "project")]
+        # an authid QGIS cannot resolve: degrees pass, easting/northing is dropped instead of
+        # being sent to the download tools as though it were longitude,latitude
+        assert mod._lonlat((-100.5, 46.8, "EPSG:99999")) == (-100.5, 46.8)
+        assert mod._lonlat((350000.0, 5230000.0, "EPSG:99999")) is None
+        assert mod._lonlat((-100.5, 946.8, "EPSG:99999")) is None
+        # the transform itself failing is a message and no point, not a crashed wizard
+        sys.modules["qgis.core"] = _qgis_core_stub(RuntimeError("no transform here"))
+        assert mod._lonlat((350000.0, 5230000.0, "EPSG:26914")) is None

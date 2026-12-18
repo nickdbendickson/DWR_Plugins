@@ -4,7 +4,8 @@ Every tool that writes a file or folder in the work folder leaves a manifest nex
     <output file>.manifest.json          (1_dams.gpkg.manifest.json, 8_hazard.gpkg.manifest.json ...)
     <output folder>/run_manifest.json    (2_terrain/, 7_simulations/, 10_reports/ ...)
 in the ND Dam Breach Runner's manifest format (damsuite.chain reads both): manifest_version 1,
-tool "ND Dam Breach Screening <version>", created, settings (the parameters as given, layers by
+tool "ND Dam Breach Screening <version>", damsuite_core (the vendored damsuite-core version, recorded since
+0.80.0), created, settings (the parameters as given, layers by
 their source), inputs {label: {path, sha256, size, mtime, sampled}}, outputs {...}, and the
 manifest's own digest. Digests are damsuite.chain.file_digest (SHA-256; sampled above 2 GB), the
 same the Runner writes, so ND Dam Hazard's model-chain check can match the rasters it classified.
@@ -39,6 +40,15 @@ def _version():
         return damrecord_io.plugin_version()
     except Exception:                                            # noqa
         return ""
+
+
+def core_version():
+    """The vendored damsuite-core version (DamSafety_Core/damsuite_core), or None (0.80.0)."""
+    try:
+        from DamSafety_Core.damsuite_core import __version__
+        return __version__
+    except Exception:                                            # noqa - Core older than 1.27.0
+        return None
 
 
 def tool_label(version=None):
@@ -125,6 +135,7 @@ def build(alg_id, params, result, version=None, extra=None):
          "outputs": {k: dict(path=p, **_digest(p)) for k, p in output_paths(result).items()}}
     if extra:
         m["extra"] = extra
+    m["damsuite_core"] = core_version()
     m["manifest_sha256"] = chain.digest_of(m)
     return m
 
@@ -208,5 +219,6 @@ def dam_manifest(dam_folder, dam_id, rasters, result, params, version=None):
                                         if isinstance(v, (str, int, float, bool)) or v is None},
                    "note": "Screening-level rasters (metres) from ND Dam Breach Screening tool 7; the class "
                            "is a screening preview, not ND Dam Hazard's classification."}}
+    m["damsuite_core"] = core_version()
     m["manifest_sha256"] = chain.digest_of(m)
     return write(os.path.join(folder, FOLDER_MANIFEST), m)

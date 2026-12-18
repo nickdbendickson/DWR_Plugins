@@ -138,6 +138,22 @@ def _layer(layer_id):
     return QgsProject.instance().mapLayer(layer_id) if layer_id else None
 
 
+def _dem_source_path(dem_id):
+    """A raster the crest fill can open: a file path, or the file behind a loaded layer."""
+    if not dem_id:
+        return ""
+    text = str(dem_id)
+    path = text.split("|", 1)[0]
+    if os.path.isfile(path):
+        return path
+    lyr = _layer(text)
+    if lyr is None:
+        return ""
+    src = str(lyr.source() or "")
+    path = src.split("|", 1)[0]
+    return path if os.path.isfile(path) else ""
+
+
 def _dem_cell_m(dem_id):
     """3.168.0: the DEM's cell in metres (a project layer id or a file path), or None."""
     if not dem_id:
@@ -155,6 +171,33 @@ def _dem_cell_m(dem_id):
         return px * f if px > 0 and f > 0 else None
     except Exception as e:                                         # noqa: BLE001 - a hint only
         _log("DEM cell not read: {}".format(e))
+        return None
+
+
+def _lonlat(pt):
+    """(longitude, latitude) for a wizard point (x, y, authid), or None.
+
+    The dam point is in the dam layer's own CRS; the download tools take DAM_POINT as
+    longitude,latitude, so a projected layer's easting/northing is converted here."""
+    if not pt:
+        return None
+    x, y = float(pt[0]), float(pt[1])
+    auth = str(pt[2]) if len(pt) > 2 and pt[2] else ""
+    if not auth or auth.upper() in ("EPSG:4326", "OGC:CRS84"):
+        return (x, y)
+    try:
+        from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform,
+                               QgsPointXY, QgsProject)
+        src = QgsCoordinateReferenceSystem(auth)
+        wgs = QgsCoordinateReferenceSystem("EPSG:4326")
+        if not src.isValid():        # an authid QGIS cannot resolve: pass degrees, drop the rest
+            return (x, y) if abs(x) <= 180 and abs(y) <= 90 else None
+        if src == wgs:
+            return (x, y)
+        p = QgsCoordinateTransform(src, wgs, QgsProject.instance()).transform(QgsPointXY(x, y))
+        return (p.x(), p.y())
+    except Exception as e:                                         # noqa: BLE001
+        _log("Dam point not converted to longitude/latitude: {}".format(e))
         return None
 
 
@@ -463,7 +506,9 @@ def _classes():
             outer.addStretch(1)
             self.layer.currentIndexChanged.connect(self.layer_changed)
             self.county.currentIndexChanged.connect(self.fill_features)
-            self.search.returnPressed.connect(self.fill_features)
+            # Enter searches. It must not also press Next: the wizard's Next button is the
+            # default button, so an unfiltered Return both searches and leaves the page.
+            self.search.installEventFilter(self)
             self.show_all.toggled.connect(self.fill_features)
             self.feature.currentIndexChanged.connect(self.values_from_feature)
             self.nid_button.clicked.connect(self.fill_online)
@@ -551,6 +596,29 @@ def _classes():
                         if miss else ""))
             self.point_label.setText("Location (x, y) in {}".format(self.layer_crs or "?"))
             self.fill_features()
+
+        def eventFilter(self, obj, event):
+            """Enter in the name box searches and stays on this page."""
+            search = getattr(self, "search", None)
+            if obj is search and search is not None:
+                try:
+                    from qgis.PyQt.QtCore import QEvent, Qt
+                    kind = event.type()
+                    press = QEvent.Type.KeyPress if hasattr(QEvent, "Type") else QEvent.KeyPress
+                    enter = []
+                    for name in ("Key_Return", "Key_Enter"):
+                        key = getattr(getattr(Qt, "Key", Qt), name, None)
+                        if key is not None:
+                            enter.append(key)
+                    if kind == press and event.key() in enter:
+                        self.fill_features()
+                        return True
+                except Exception:                                    # noqa: BLE001
+                    return False
+            try:
+                return Page.eventFilter(self, obj, event)
+            except Exception:                                        # noqa: BLE001
+                return False
 
         @_safe(what="the dam list")
         def fill_features(self, *_):
@@ -1086,22 +1154,34 @@ def _classes():
             self.coverage.setStyleSheet("color: {};".format(colour if state != "empty"
                                                             else TOKENS["muted"]))
 
+        def _dem_algorithm(self):
+            """Screening's full Download DEM, else the Runner's USGS-3DEP-for-one-dam tool."""
+            try:
+                from qgis.core import QgsApplication
+                reg = QgsApplication.processingRegistry()
+            except Exception:
+                return "ndbreach:downloaddem"
+            for alg in ("nddam:downloaddem", "ndbreach:downloaddem"):
+                if reg.algorithmById(alg) is not None:
+                    return alg
+            return None
+
         @_safe(what="the DEM download")
         def download_dem(self, *_):
             import processing
             from .damsuite.suite_config import dem_buffer_mi
             a = self.answers()
             pt = a.get("point")
-            point = "{},{}".format(pt[0], pt[1]) if pt else ""
+            ll = _lonlat(pt)                      # DAM_POINT is longitude,latitude
+            point = "{},{}".format(ll[0], ll[1]) if ll else ""
             folder = self.folder.text().strip() or os.path.expanduser("~")
             out = os.path.join(folder, "terrain")
-            try:
-                from qgis.core import QgsApplication
-                alg = "nddam:downloaddem"
-                if QgsApplication.processingRegistry().algorithmById(alg) is None:
-                    alg = "ndbreach:downloaddem"
-            except Exception:
-                alg = "nddam:downloaddem"
+            alg = self._dem_algorithm()
+            if alg is None:
+                _message("critical",
+                         "Download DEM is not available in this QGIS. Install DamSafety "
+                         "Screening, or choose a GeoTIFF you already have.", "", self)
+                return
             exec_tool_dialog(processing, alg, {
                 "SOURCE": 0, "RES": self.dem_res.currentData(), "SCOPE": 0,
                 "DAM_POINT": point, "OUT": out,
@@ -1110,12 +1190,39 @@ def _classes():
                 "BEARING_DEG": self.dem_bearing.text().strip(),
             }, parent=self)
             dam = a.get("dam") or {}
-            # This dam's download only: <DAM_ID>_*m_5070.tif (or dam_<x>_<y>_* of its point)
+            # This dam's download only: <DAM_ID>_*m_5070.tif (or dam_<lon>_<lat>_* of the
+            # point the tool was given, so the stem matches the file it wrote)
             hits = wl.dam_dem_candidates(folder, dam.get("DAM_ID"),
-                                         point_stem=wl.point_dem_stem(pt))
+                                         point_stem=wl.point_dem_stem(ll))
             if hits:
                 self.dem.addItem(os.path.basename(hits[0]), hits[0])
                 self.dem.setCurrentIndex(self.dem.count() - 1)
+            self._fill_top_from_dem()
+
+        def _fill_top_from_dem(self):
+            """Write the highest DEM point within 30 m into an empty top of dam."""
+            a = self.answers()
+            dam = dict(a.get("dam") or {})
+            if dam.get("TOP_FT") not in (None, ""):
+                return
+            path = _dem_source_path(self.dem.currentData() or a.get("dem_id") or "")
+            pt = a.get("point")
+            if not path or not pt:
+                return
+            auth = pt[2] if len(pt) > 2 else ""
+            z_units = self.z.currentData() or a.get("z_units") or "auto"
+            feet = wl.crest_ft_from_dem(path, pt[0], pt[1], auth, z_units=z_units)
+            if feet is None:
+                return
+            dam["TOP_FT"] = round(float(feet), 2)
+            a["dam"] = dam
+            try:
+                dam_page = self.wizard().page(self.wizard().pageIds()[0])
+                edit = getattr(dam_page, "value_edit", {}).get("TOP_FT")
+                if edit is not None and not str(edit.text() or "").strip():
+                    edit.setText("{:g}".format(dam["TOP_FT"]))
+            except Exception as e:                               # noqa: BLE001
+                _log("Top of dam not written back to the dam page: {}".format(e))
 
         @_safe(what="the terrain page")
         def initializePage(self):
@@ -1156,6 +1263,7 @@ def _classes():
             a["manning_name"] = self.manning.currentText()
             a["manning_n"] = self.n.value()
             a["dams_folder"] = self.folder.text().strip()
+            self._fill_top_from_dem()
             try:                      # 3.168.0: the next window (Home, Runner) shows the same one
                 from .damsuite import suite_config as _sc
                 if a["dams_folder"] and not _sc.get("dams_folder") \
@@ -1307,6 +1415,11 @@ def _classes():
             self.dem_note.setWordWrap(True)
             self.dem_note.setStyleSheet("color: {};".format(TOKENS["warn"]))
             outer.addWidget(self.dem_note)
+            self.fine_ok = W.QCheckBox("Use a cell finer than this DEM")
+            self.fine_ok.setToolTip("A cell smaller than the DEM's cell adds run time and no "
+                                    "ground detail. Leave this off unless you downloaded the "
+                                    "1 m DEM or you mean a final run.")
+            outer.addWidget(self.fine_ok)
             self.button = W.QPushButton("Estimate the run time")
             self.result = W.QLabel("")
             self.result.setWordWrap(True)
@@ -1325,6 +1438,7 @@ def _classes():
             if on:
                 self.engine.setCurrentIndex(max(self.engine.findData(2), 0))
                 self.cell.setValue(4.0)
+                self.fine_ok.setChecked(True)
             self.rescale()
 
         def collect(self):
@@ -1333,6 +1447,8 @@ def _classes():
             a["cell_m"] = float(self.cell.value())
             a["engine"] = self.engine.currentData()
             a["final_run"] = bool(self.final_run.isChecked())
+            a["dem_cell_m"] = _dem_cell_m(a.get("dem_id"))
+            a["fine_cell_ok"] = bool(self.fine_ok.isChecked() or self.final_run.isChecked())
             return a
 
         def show_dem_note(self, a):
@@ -1343,7 +1459,14 @@ def _classes():
         def initializePage(self):
             a = self.answers()
             self.tier.setCurrentIndex(max(self.tier.findData(a.get("tier")), 0))
-            self.cell.setValue(a.get("cell_m", 4.0))
+            dem_m = _dem_cell_m(a.get("dem_id"))
+            cell = a.get("cell_m", 10.0)
+            # A first visit uses the DEM's own cell, not 4 m under a 10 m download.
+            if dem_m and cell < dem_m * 0.9 and not a.get("fine_cell_ok") \
+                    and not a.get("final_run"):
+                cell = dem_m
+            self.cell.setValue(cell)
+            self.fine_ok.setChecked(bool(a.get("fine_cell_ok") or a.get("final_run")))
             eng = a.get("engine")
             self.engine.setCurrentIndex(max(self.engine.findData(1 if eng is None else eng), 0))
             self.final_run.setChecked(bool(a.get("final_run")))

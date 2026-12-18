@@ -171,7 +171,16 @@ describe("starting pool", () => {
     assert.equal(a.breach.startPool, "elevation");
     assert.ok(Math.abs(a.breach.headFt - 22.5) < 1e-9);
     // A local (0-300 ft) record: the typed value moves with the record's offset.
-    const local = { ...blankDam(), startPool: "elevation" as const, startPoolFt: 95 };
+    // blankDam() no longer invents a crest, so this case states the local numbers itself.
+    const local = {
+      ...blankDam(),
+      statedDatum: "Local" as const,
+      crestFt: 100,
+      streambedFt: 82,
+      demCrestFt: 1550,
+      startPool: "elevation" as const,
+      startPoolFt: 95,
+    };
     const b = analyze(local);
     assert.equal(b.breach.startPool, "elevation");
     assert.ok(Math.abs(b.breach.startPoolNavdFt - (95 + 1550 - 100)) < 1e-9, String(b.breach.startPoolNavdFt));
