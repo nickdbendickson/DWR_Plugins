@@ -146,10 +146,13 @@ def units_are_metres_so_a_foot_dem_changes_nothing_here():
     a, ra = bls.bridge_culvert_cuts([("road", road)], [_culvert(100.0)])
     b, rb = bls.bridge_culvert_cuts([("road", road.copy())], [_culvert(100.0)])
     assert np.array_equal(dict(a)["road"], dict(b)["road"]) and ra == rb
-    # a dip of 0.4 ft (0.12 m) is under the minimum; 0.6 ft (0.18 m) is bridged
-    small = _road(cuts=[(100.0, 6.0, 10.0 - 0.4 * FT)])
+    # a dip of 0.4 ft (0.12 m) is under the minimum; 0.6 ft (0.18 m) is bridged. Both are given
+    # a channel's width - 1.5 m either side of the bottom - because dip_min_m is a depth gate and
+    # the shoulders are found by grade: 0.18 m spread over 6 m would be a 3 % bank, which is a
+    # road's grade, and no real crossing looks like that (see the real-profile test below).
+    small = _road(cuts=[(100.0, 1.5, 10.0 - 0.4 * FT)])
     assert bls.bridge_culvert_cuts([("road", small)], [_culvert(100.0)])[1] == []
-    mid = _road(cuts=[(100.0, 6.0, 10.0 - 0.6 * FT)])
+    mid = _road(cuts=[(100.0, 1.5, 10.0 - 0.6 * FT)])
     assert len(bls.bridge_culvert_cuts([("road", mid)], [_culvert(100.0)])[1]) == 1
 
 
@@ -256,14 +259,16 @@ def a_road_graded_away_past_a_culvert_is_not_taken_for_the_cut():
     c = dict(out)["road"]
     assert len(rec) == 1, rec
     assert not rec[0]["end_of_line"], "the end is a road crown, not the inside of the cut"
-    # the crest is carried crown to crown, so the east crown is the real road end (100.06),
-    # not the west crown repeated: before the fix both read 101.0 and the span went level
-    assert abs(min(rec[0]["crown_m"]) - 100.06) < 1e-6, rec[0]["crown_m"]
+    # the east crown is the shoulder of the cut at x=106, so the clipped end 20 m further on is
+    # never reached and never has to be told from the inside of the cut. Before the crowns were
+    # the shoulders, the search ran to that end and both crowns read 101.0, laying the span level
+    assert abs(min(rec[0]["crown_m"]) - 100.0) < 1e-6, rec[0]["crown_m"]
     assert abs(_at(c, 126.0) - 100.06) < 1e-6, \
         ("the clipped end itself is left as sampled", _at(c, 126.0))
     assert _at(c, 106.0) < 100.7, \
         ("the genuine road past the cut is not lifted to the west crown", _at(c, 106.0))
-    assert _at(c, 100.0) > 100.5, ("the cut itself is still bridged", _at(c, 100.0))
+    # crown to crown, so the bottom midway between them takes (101.0 + 100.0) / 2
+    assert abs(_at(c, 100.0) - 100.5) < 0.02, ("the cut itself is still bridged", _at(c, 100.0))
     assert np.allclose(c[c[:, 0] <= 94.0, 2], road[road[:, 0] <= 94.0, 2]), \
         "the road west of the cut is unchanged"
 
@@ -281,10 +286,12 @@ def the_shoulders_of_a_cut_in_a_graded_road_are_the_crowns():
         road = _road(x1=600.0, grade=grade, cuts=[(300.0, 6.0, at300 - 1.5)])
         out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(300.0)])
         assert len(rec) == 1, (grade, rec)
-        assert abs(rec[0]["length_m"] - 12.0) < 1e-6, \
+        # within half a metre: at a 5 % road grade the shoulder test is at CUT_SLOPE_MIN itself,
+        # so the walk can take one hull edge more before the grade reads as a road's
+        assert abs(rec[0]["length_m"] - 12.0) <= 0.5 + 1e-6, \
             ("the crowns are the shoulders of the cut, not the ends of the window", grade, rec)
-        assert abs(rec[0]["crown_m"][0] - (at300 - grade * 6.0)) < 1e-3 \
-            and abs(rec[0]["crown_m"][1] - (at300 + grade * 6.0)) < 1e-3, (grade, rec)
+        assert abs(rec[0]["crown_m"][0] - (at300 - grade * 6.0)) < 0.03 \
+            and abs(rec[0]["crown_m"][1] - (at300 + grade * 6.0)) < 0.03, (grade, rec)
         c = dict(out)["road"]
         off = np.abs(c[:, 2] - (10.0 + grade * c[:, 0]))
         far = (c[:, 0] < 293.0) | (c[:, 0] > 307.0)
@@ -416,7 +423,10 @@ def a_road_that_climbs_away_either_side_is_not_carried_to_the_hilltops():
     assert len(rec) == 1, rec
     assert rec[0]["length_m"] <= 61.0, \
         ("the span stays inside the shoulder reach either side", rec[0]["length_m"])
-    assert _at(c, 400.0) > 300.5, ("the cut itself is still bridged", _at(c, 400.0))
+    # filled to its own shoulders, 6 m either side, where the valley stands at 300.12 - not to
+    # the crest at the reach, which over-filled the cut by half a metre
+    assert abs(_at(c, 400.0) - 300.12) < 0.02, ("the cut itself is still bridged", _at(c, 400.0))
+    assert rec[0]["length_m"] <= 13.0, ("the span is the cut, not the reach", rec[0]["length_m"])
     worst = max(_at(c, x) - ground(x) for x in np.arange(0.0, 800.1, 10.0)
                 if abs(x - 400.0) > 8.0)
     assert worst < 0.5, ("genuine road outside the cut is barely raised (8.9 m before)", worst)
@@ -439,3 +449,97 @@ def two_culverts_either_side_of_one_crown_are_both_bridged():
         assert _at(c, x) > 9.9, ("both cuts are raised to the crown", x, _at(c, x))
     assert abs(_at(c, 120.0) - 10.0) < 1e-6, "the shared crown is unchanged"
     assert np.all(np.diff(c[:, 0]) >= -1e-9), "points stay in order along the line"
+
+
+# Three real crests sampled from the 1 m 3DEP bare-earth DEM across Cass County ND, at road /
+# stream crossings around Swan Buffalo Detention Dam 12 (ND00199, 46.98337 -97.39113). Each is
+# 1 m spacing, +/- 40 m about the crossing, metres. They are what a real culvert cut looks
+# like: a narrow steep notch sitting inside a far broader, far gentler sag that is the road
+# itself. The notch banks run about 0.5 to 0.9; the road beside them runs 0.003 to 0.012. Those
+# two orders of magnitude are what CUT_SLOPE_MIN separates, and synthetic V-shaped dips alone
+# never showed it - four designs passed a synthetic suite and still mistook the sag for the cut.
+
+# p01  Co Rd 32  crossing at station 149.8 of 299.7 m
+P01 = (
+    314.95, 314.95, 314.96, 314.94, 314.92, 314.91, 314.91, 314.90,
+    314.89, 314.88, 314.89, 314.87, 314.86, 314.86, 314.85, 314.83,
+    314.82, 314.81, 314.81, 314.79, 314.79, 314.77, 314.77, 314.78,
+    314.76, 314.75, 314.75, 314.75, 314.73, 314.74, 314.72, 314.72,
+    314.72, 314.72, 314.70, 314.71, 314.72, 314.70, 314.70, 314.71,
+    314.70, 314.68, 314.70, 314.30, 313.43, 312.86, 312.76, 312.80,
+    312.83, 313.48, 314.40, 314.68, 314.69, 314.70, 314.70, 314.70,
+    314.70, 314.72, 314.72, 314.72, 314.72, 314.72, 314.73, 314.73,
+    314.74, 314.74, 314.74, 314.75, 314.77, 314.78, 314.78, 314.79,
+    314.80, 314.80, 314.82, 314.82, 314.84, 314.85, 314.87, 314.88,
+    314.90,
+)
+
+# p04  30th St SE  crossing at station 149.7 of 299.3 m
+P04 = (
+    312.45, 312.43, 312.41, 312.37, 312.34, 312.33, 312.30, 312.28,
+    312.26, 312.23, 312.20, 312.18, 312.16, 312.15, 312.14, 312.13,
+    312.12, 312.10, 312.09, 312.09, 312.09, 312.09, 312.09, 312.08,
+    312.08, 312.09, 312.08, 312.07, 312.07, 312.07, 312.07, 312.07,
+    311.86, 311.07, 310.24, 309.97, 309.95, 309.93, 309.92, 309.93,
+    309.91, 309.87, 309.83, 309.79, 309.74, 309.69, 309.85, 310.53,
+    311.24, 311.72, 311.69, 311.67, 311.64, 311.61, 311.58, 311.56,
+    311.53, 311.50, 311.48, 311.46, 311.44, 311.41, 311.38, 311.37,
+    311.35, 311.32, 311.31, 311.30, 311.28, 311.28, 311.27, 311.23,
+    311.21, 311.19, 311.18, 311.18, 311.17, 311.15, 311.14, 311.12,
+    311.12,
+)
+
+# p05  147th Ave SE  crossing at station 149.8 of 299.7 m
+P05 = (
+    325.54, 325.53, 325.50, 325.49, 325.49, 325.48, 325.46, 325.45,
+    325.44, 325.44, 325.43, 325.42, 325.41, 325.40, 325.40, 325.40,
+    325.39, 325.39, 325.38, 325.37, 325.36, 325.36, 325.35, 325.35,
+    325.35, 325.33, 325.34, 325.33, 325.33, 325.33, 325.33, 325.33,
+    325.34, 325.33, 325.33, 325.33, 325.34, 325.35, 325.35, 325.35,
+    325.34, 325.34, 325.34, 325.35, 325.36, 325.36, 325.36, 325.37,
+    325.37, 325.38, 325.39, 325.41, 325.43, 325.43, 325.43, 325.45,
+    325.46, 325.46, 325.47, 325.49, 325.51, 325.52, 325.53, 325.54,
+    325.57, 325.58, 325.59, 325.59, 325.61, 325.63, 325.65, 325.67,
+    325.69, 325.70, 325.71, 325.74, 325.75, 325.76, 325.78, 325.80,
+    325.82,
+)
+
+
+def _profile(z, y=50.0):
+    """A crest line from a 1 m real-DEM profile; the crossing is at its middle, x = 40."""
+    xs = np.arange(0.0, float(len(z)) - 0.5, 1.0)
+    return np.column_stack([xs, np.full(len(xs), y), np.asarray(z, float)])
+
+
+@test
+def a_real_culvert_notch_is_bridged_to_the_road_either_side():
+    """p01 Co Rd 32: a 1.95 m notch about 8 m wide, in a road that drifts 0.25 m over 40 m.
+    p04 30th St SE: a 2.4 m cut with a 13 m floor, the road 0.35 m lower on the east."""
+    for pid, z, wide in (("p01", P01, 20.0), ("p04", P04, 25.0)):
+        road = _profile(z)
+        out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(40.0)])
+        c = dict(out)["road"]
+        assert len(rec) == 1, (pid, "the notch is bridged", rec)
+        assert rec[0]["length_m"] <= wide, \
+            (pid, "the span is the notch, not the sag", rec[0]["length_m"])
+        # the floor is carried up to the road either side of it, and no higher: the shoulders
+        # are the road, so the chord between them cannot stand above it
+        lo = min(_at(c, 40.0 - 30.0), _at(c, 40.0 + 30.0))
+        assert rec[0]["lowest_after_m"] > lo - 0.25, \
+            (pid, "the cut is closed to the road", rec[0]["lowest_after_m"], lo)
+        # the shoulders are the road itself, so the chord between them cannot stand above it
+        top = max(_at(c, x) for x in np.arange(0.0, 80.1, 0.5))
+        assert top <= max(z) + 0.01, (pid, "nothing stands above the road crest", top, max(z))
+        for x in (5.0, 75.0):
+            assert abs(_at(c, x) - np.interp(x, road[:, 0], road[:, 2])) < 1e-6, \
+                (pid, "the road away from the notch is left as sampled", x)
+
+
+@test
+def a_real_road_with_no_notch_is_not_bridged():
+    """p05 147th Ave SE crosses a mapped stream with no culvert cut in the DEM at all: 0.21 m
+    of fall over 25 m and back. Three earlier designs raised 58 m of it by a fifth of a metre."""
+    road = _profile(P05)
+    out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(40.0)])
+    assert rec == [], ("a road with no cut is left alone", rec)
+    assert np.array_equal(dict(out)["road"], road), "the crest is untouched"
