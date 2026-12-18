@@ -3197,7 +3197,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             fallback = [(s, nm) for s, nm in fallback if not getattr(s, "no_cut", False)]
         _cut_open["before"] = None
         _cut_open["notches"] = ()
-        _cut_open["links"] = list(specs)      # 3.174.0: culvert links, for the breakline crests
+        _cut_open["links"] = list(specs)      # 3.180.0: culvert links, for the breakline crests
         if fallback:
             # 3.160.0: remember the grid BEFORE the cut and the notches, so the breakline
             # crest through each cut can be lowered to the same invert (opened_breaklines).
@@ -3259,7 +3259,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         return _bl_cache["lines"]
 
     def bridge_culvert_cuts(lines):
-        """3.174.0: the breaklines with the crest carried across the bare-earth cut where a
+        """3.180.0: the breaklines with the crest carried across the bare-earth cut where a
         culvert link crosses a road or rail line (boann_breaklines.bridge_culvert_cuts). A 1 m
         bare-earth crest raster shows the channel cut through the fill, so the sampled crest
         drops to the ditch floor and Boann leaves that face open beside the culvert. Only the

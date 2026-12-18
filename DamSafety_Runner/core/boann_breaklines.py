@@ -415,7 +415,7 @@ def crest_seals(lines, dem_before, notches, tol=0.05):
     return seals
 
 
-# --- 3.174.0: road / rail crest bridged across the bare-earth cut at a culvert link --------
+# --- 3.180.0: road / rail crest bridged across the bare-earth cut at a culvert link --------
 # A 1 m bare-earth (lidar) crest raster shows the channel cut through a road or rail fill
 # where a culvert carries it under the fill. The crest sampled across the line (crest_line)
 # then drops to the ditch floor there, and Boann, which keeps the lowest crest on a face,
