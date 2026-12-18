@@ -1079,11 +1079,32 @@ def _opencl_gpu_present():
         return False
 
 
+def _compute_mode(domain):
+    """The domain's current compute mode, or '' when it cannot be read. Plain ANUGA
+    records 'legacy' or 'unified' (get_compute_mode / compute_mode). LiBan adds
+    'metal' and 'opencl'."""
+    getter = getattr(domain, "get_compute_mode", None)
+    if callable(getter):
+        try:
+            mode = getter()
+        except Exception:                           # noqa: BLE001
+            mode = None
+        if mode:
+            return str(mode).strip().lower()
+    mode = getattr(domain, "compute_mode", None)
+    if isinstance(mode, str) and mode.strip():
+        return mode.strip().lower()
+    return ""
+
+
 def _force_cpu_mode(domain):
-    """Put a domain that can change compute mode onto ANUGA's CPU (legacy). A checkpoint is
-    pickled after the engine is applied, so a resume loads a domain that may still be in a
-    LiBan GPU mode; asking for the CPU has to switch it back. A plain ANUGA domain has no
-    set_compute_mode. Returns a note when the switch fails, else ""."""
+    """If a resumed domain is still on a LiBan GPU mode, put it on ANUGA's CPU
+    (legacy). A checkpoint is pickled after the engine is applied. legacy and
+    unified are left as the domain was built, including a plain ANUGA domain
+    whose default came from ANUGA_DEFAULT_COMPUTE_MODE. Returns a note when the
+    switch fails, else ""."""
+    if _compute_mode(domain) not in ("metal", "opencl"):
+        return ""
     fn = getattr(domain, "set_compute_mode", None)
     if fn is None:
         return ""
@@ -1097,9 +1118,10 @@ def _force_cpu_mode(domain):
 def apply_engine(anuga, domain, want, note=""):
     """Puts the domain on the engine asked for. Returns the stats["engine"] record. A LiBan
     back end that cannot take this domain (an unsupported boundary or operator, no device)
-    is reported and the run stays on ANUGA's CPU path, as before. The CPU path also sets
-    legacy, so a domain resumed from a GPU checkpoint does not stay on the GPU while the
-    record says anuga-cpu."""
+    is reported and the run stays on ANUGA's CPU path, as before. A domain resumed
+    from a LiBan GPU checkpoint is put back on legacy when the run stays on the CPU,
+    so it does not stay on the GPU while the record says anuga-cpu. A legacy or
+    unified domain is left as it was built."""
     rec = {"requested": want, "used": "anuga-cpu", "note": note or ""}
     tried = []
     for mode in liban_candidates(anuga, want):
