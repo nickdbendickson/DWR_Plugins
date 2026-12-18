@@ -68,6 +68,9 @@ class _Dom:
         self.mode = m
         self.modes.append(m)
 
+    def get_compute_mode(self):
+        return self.mode
+
     def _liban_get_backend(self):
         if self.mode in self.fail:
             raise NotImplementedError("boundary types not on the device yet: ['X']")
@@ -82,7 +85,7 @@ def anuga_engine_falls_back_to_the_cpu_and_says_why():
         AW.liban_candidates = lambda a, w: orig(a, w, opencl_gpus=True, metal=True)
         d = _Dom()
         r = AW.apply_engine(lib, d, "auto")
-        assert r["used"] == "liban-metal" and r["device"] == "Test GPU" and \
+        assert r["used"] == "liban-metal" and d.mode == "metal" and r["device"] == "Test GPU" and \
             r["precision"] == "single" and "fallbacks" not in r, r
         d = _Dom(fail=("metal",))
         r = AW.apply_engine(lib, d, "auto")
@@ -97,6 +100,45 @@ def anuga_engine_falls_back_to_the_cpu_and_says_why():
     # plain ANUGA (the stand-in): the CPU, nothing tried, nothing said
     r = AW.apply_engine(FA, FA.Domain([[0, 0], [1, 0], [0, 1]], [[0, 1, 2]], {}), "auto")
     assert r == {"requested": "auto", "used": "anuga-cpu", "note": ""}, r
+
+
+@test
+def anuga_engine_cpu_request_returns_a_resumed_gpu_domain_to_the_cpu():
+    """A checkpoint is pickled after set_compute_mode, so resume loads a domain that may
+    still be on the GPU. Asking for the CPU must switch it back; a GPU choice must not."""
+    lib = types.SimpleNamespace(Domain=_Dom)
+    d = _Dom()
+    d.set_compute_mode("metal")
+    d.modes.clear()
+    r = AW.apply_engine(lib, d, "anuga")
+    assert r == {"requested": "anuga", "used": "anuga-cpu", "note": ""} and d.mode == "legacy", (
+        r, d.mode, d.modes)
+    assert d.modes == ["legacy"], d.modes
+    d = _Dom()
+    d.set_compute_mode("metal")
+    orig = AW.liban_candidates
+    try:
+        AW.liban_candidates = lambda a, w: orig(a, w, opencl_gpus=False, metal=False)
+        r = AW.apply_engine(lib, d, "auto")
+    finally:
+        AW.liban_candidates = orig
+    assert r["used"] == "anuga-cpu" and d.mode == "legacy" and not r["note"], (r, d.mode)
+    # plain ANUGA also has set_compute_mode. legacy and unified (including a mode
+    # chosen by ANUGA_DEFAULT_COMPUTE_MODE, and a checkpoint saved in that mode)
+    # are not rewritten when the run stays on the CPU.
+    orig = AW.liban_candidates
+    try:
+        AW.liban_candidates = lambda a, w: orig(a, w, opencl_gpus=False, metal=False)
+        for start in ("legacy", "unified"):
+            for want in ("anuga", "auto"):
+                d = _Dom()
+                d.set_compute_mode(start)
+                d.modes.clear()
+                r = AW.apply_engine(lib, d, want)
+                assert r["used"] == "anuga-cpu" and d.mode == start and d.modes == [], (
+                    want, start, r, d.mode, d.modes)
+    finally:
+        AW.liban_candidates = orig
 
 
 @test
