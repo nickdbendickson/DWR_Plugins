@@ -436,7 +436,7 @@ CULVERT_BOTTOM_M = 10.0         # the dip bottom is looked for this close to the
 BRIDGE_CLEAR_M = 5.0            # a bridge this close to the dip keeps it open
 SHOULDER_LOOKAHEAD_M = 10.0     # a top is the crown unless the crest climbs past it within this
 SHOULDER_TOL_M = 0.03          # a rise smaller than this on the way out of the dip is noise
-SPARSE_SLOPE = 0.01            # past the reach, keep climbing only up a side slope steeper than this
+SPARSE_SLOPE = 0.01            # past the reach, keep climbing only up a sparse line's side slope
 CUT_SLOPE_MIN = 0.05           # a line end is inside the cut only up a side slope this steep
 CUT_SLOPE_M = 2.0              # ... measured over this much crest just inside the end
 _CUT_STEP_M = 0.25              # the line is resampled this finely before the dip is found
@@ -542,13 +542,14 @@ def _crossings(c, s, a, b, near=CULVERT_NEAR_M):
     return [best[1]]
 
 
-def _shoulder(z, s, k, direction, reach):
+def _shoulder(z, s, seg, k, direction, reach):
     """(index, ended) of the road crown on one side of the dip bottom k. Walk outward while
     the crest does not fall (drops under SHOULDER_TOL_M are noise) and stop at the first top,
     at the end of the line, or `reach` metres from the bottom. A top that the crest climbs
     past again by more than SHOULDER_TOL_M within SHOULDER_LOOKAHEAD_M further out, and within
     reach, is only a bench on the side slope or a wobble on a flat bottom, so the walk goes on
-    from there. ended: the walk stopped at the end of the line."""
+    from there. seg: the length of the line's own segment that each resampled point sits in.
+    ended: the walk stopped at the end of the line."""
     n = len(z)
     i = best = k
     ended = False
@@ -557,9 +558,16 @@ def _shoulder(z, s, k, direction, reach):
         if j < 0 or j >= n:
             ended = True
             break
-        if abs(s[j] - s[k]) > reach and not z[j] - z[i] > SPARSE_SLOPE * abs(s[j] - s[i]):
-            # past the reach the walk goes on only while the crest is still climbing (a
-            # sparse line's side slope), never across a flat or a fall
+        if abs(s[j] - s[k]) > reach and not (
+                seg[j] > reach and z[j] - z[i] > SPARSE_SLOPE * abs(s[j] - s[i])):
+            # Past the reach the walk goes on only while the crest is still climbing inside one
+            # segment of the line itself longer than that reach: the sparse line the allowance
+            # is for, whose side slope is a single straight interpolation between two vertices,
+            # so the chord the crowns give back over it is the ground that is already there.
+            # Never across a flat, a fall, or a line sampled finely enough to have its own
+            # shoulder inside the reach. A road that grades away from the culvert climbs for
+            # ever at a road grade, and on a dense line that let both crowns run to the tops of
+            # a graded valley crossing, laying a chord up to 8.9 m over 800 m of genuine road.
             break
         if z[j] >= z[best] - SHOULDER_TOL_M:
             if z[j] > z[best]:
@@ -658,6 +666,8 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
             out.append((name, lines_c))
             continue
         p, s = _resample(c, _CUT_STEP_M)
+        # the length of the line's own segment each resampled point sits in, for _shoulder
+        seg = np.diff(s0)[np.clip(np.searchsorted(s0, s, side="right") - 1, 0, len(s0) - 2)]
         z0 = p[:, 2].copy()
         z = z0.copy()
         spans = []
@@ -666,8 +676,8 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
             if len(near) == 0 or len(z) < 3:
                 continue
             k = int(near[np.argmin(z0[near])])
-            li, l_end = _shoulder(z0, s, k, -1, reach)
-            ri, r_end = _shoulder(z0, s, k, +1, reach)
+            li, l_end = _shoulder(z0, s, seg, k, -1, reach)
+            ri, r_end = _shoulder(z0, s, seg, k, +1, reach)
             if ri - li < 2:
                 continue
             zl, zr = float(z0[li]), float(z0[ri])

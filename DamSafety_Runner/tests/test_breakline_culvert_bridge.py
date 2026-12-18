@@ -216,6 +216,36 @@ def a_road_graded_away_past_a_culvert_is_not_taken_for_the_cut():
 
 
 @test
+def a_road_that_climbs_away_either_side_is_not_carried_to_the_hilltops():
+    """A culvert in the floor of a graded valley crossing: the road climbs away from it at 2%
+    both ways, so nothing on the way out falls and the shoulder walk finds no top. Past its
+    reach the walk went on because a 2% road grade cleared SPARSE_SLOPE, so both crowns ran to
+    the ends of the line and the chord between them laid 800 m of genuine road up to 8.9 m
+    high: a whole valley sealed, in a model that keeps the lowest crest on a face. SPARSE_SLOPE
+    is there for a sparse line's interpolated side slope, where the chord is the ground that is
+    already there, so past the reach the walk now also needs a segment longer than the reach."""
+    xs = np.arange(0.0, 800.0 + 1e-9, 0.5)
+    z = 300.0 + 0.02 * np.abs(xs - 400.0)               # the valley sides, 2% either way
+    d = np.abs(xs - 400.0)                              # the bare-earth channel through the fill
+    z = np.where(d < 6.0, np.minimum(z, 299.1 + (z - 299.1) * d / 6.0), z)
+    road = np.column_stack([xs, np.full(len(xs), 50.0), z])
+    ground = lambda x: float(np.interp(x, road[:, 0], road[:, 2]))   # noqa: E731
+
+    out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(400.0)])
+    c = dict(out)["road"]
+    assert len(rec) == 1, rec
+    assert rec[0]["length_m"] <= 61.0, \
+        ("the span stays inside the shoulder reach either side", rec[0]["length_m"])
+    assert _at(c, 400.0) > 300.5, ("the cut itself is still bridged", _at(c, 400.0))
+    worst = max(_at(c, x) - ground(x) for x in np.arange(0.0, 800.1, 10.0)
+                if abs(x - 400.0) > 8.0)
+    assert worst < 0.5, ("genuine road outside the cut is barely raised (8.9 m before)", worst)
+    for x in (100.0, 300.0, 600.0):
+        assert abs(_at(c, x) - ground(x)) < 1e-6, \
+            ("the road away from the cut is left as sampled", x, _at(c, x), ground(x))
+
+
+@test
 def two_culverts_either_side_of_one_crown_are_both_bridged():
     """Two cuts that meet at a single shared crown only touch: the second was skipped because
     the already-bridged test compared the spans with <=, so its face kept the full dip."""
