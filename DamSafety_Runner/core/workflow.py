@@ -906,6 +906,13 @@ def engine_key(st):
         k["boann_version"] = lfmod.boann_version()
     if boann_links_on(st):
         k["culvert_links"] = True        # 3.133.0: culverts are links, not cuts
+    # 3.178.0: an ANUGA engine forced in the environment (NDBREACH_ANUGA_ENGINE: CPU ANUGA or
+    # LiBan's GPU), so a run, or a finished worker, of the other engine is not adopted. The
+    # ANUGA Python itself (LiBan or not) is already in the key (anuga_python); 'auto' and unset
+    # add nothing, so earlier checkpoints still resume.
+    eng = (os.environ.get("NDBREACH_ANUGA_ENGINE") or "").strip().lower()
+    if eng and eng != "auto":
+        k["anuga_engine"] = eng
     return k
 
 

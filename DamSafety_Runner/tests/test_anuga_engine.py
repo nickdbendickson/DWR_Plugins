@@ -100,6 +100,28 @@ def anuga_engine_falls_back_to_the_cpu_and_says_why():
 
 
 @test
+def anuga_engine_forced_in_the_environment_is_in_the_run_key():
+    """Bugbot (PR #782): a worker run with one forced engine must not be adopted by a run
+    forcing the other. 'auto' / unset add nothing (earlier checkpoints resume)."""
+    from nd_breach_runner.core import workflow as W
+    st = W.RunSettings()
+    old = os.environ.pop(AW.ENGINE_ENV, None)
+    try:
+        assert "anuga_engine" not in W.engine_key(st)
+        os.environ[AW.ENGINE_ENV] = "auto"
+        assert "anuga_engine" not in W.engine_key(st)
+        os.environ[AW.ENGINE_ENV] = "anuga"
+        cpu = W.engine_key(st)
+        os.environ[AW.ENGINE_ENV] = "Liban-Metal"
+        gpu = W.engine_key(st)
+        assert cpu["anuga_engine"] == "anuga" and gpu["anuga_engine"] == "liban-metal"
+    finally:
+        os.environ.pop(AW.ENGINE_ENV, None)
+        if old is not None:
+            os.environ[AW.ENGINE_ENV] = old
+
+
+@test
 def anuga_engine_envelope_and_outflow_declare_their_device_kernels():
     undo = FA.install()
     try:
