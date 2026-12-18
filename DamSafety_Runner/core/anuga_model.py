@@ -180,6 +180,11 @@ class AnugaSettings:
         # Transmissive_boundary as before 3.10.55, which feeds water in wherever the water by
         # the edge moves inward (NDDOT culvert run 2026-10-21: 4.15 x the breach volume)
         self.edge_bc = "outflow"
+        # 3.176.0 engine: "auto" = LiBan's GPU when the ANUGA Python is LiBan and finds a GPU,
+        # else CPU ANUGA as before; "anuga" = always the CPU; "liban", "liban-metal",
+        # "liban-opencl" = ask for LiBan (falls back to the CPU, saying why). The worker's
+        # NDBREACH_ANUGA_ENGINE wins (anuga_worker.engine_setting)
+        self.engine = "auto"
         # ANUGA_MESHER: "default" = ANUGA's own mesh (create_domain_from_regions, unchanged);
         # "gmsh" = breakline-graded mesh from core/gmsh_mesher.py, the run stops if it is
         # rejected; "gmsh_or_default" = the same, but a rejected mesh falls back (loudly)
@@ -569,6 +574,7 @@ def write_job(path, dem, outer, fine, inlet, hydrograph, st, out_grid, initial_d
         "arrival_depth": st.arrival_depth_m, "velocity_min_depth": st.velocity_min_depth_m,
         "algorithm": st.algorithm, "threads": int(st.threads or 0),
         "edge_bc": str(getattr(st, "edge_bc", None) or "outflow"),
+        "engine": str(getattr(st, "engine", None) or "auto"),
         "out_x0": out_grid.x0, "out_y0": out_grid.y0, "out_dx": out_grid.dx,
         "out_nx": out_grid.nx, "out_ny": out_grid.ny,
     }
