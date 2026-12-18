@@ -396,6 +396,23 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=Fals
     # warnings only: HEC-RAS meshed sets with grid points on perimeter corners (PC
     # hybrid_B4_00, 12-08); the Runner's own build still clears them (fix_faces)
     warn = []
+    # 3.181.0: perimeter corners of MIN_CORNER_DEG to hecras_perim.MIN_ANGLE_DEG (20-40 deg) pass
+    # the 20 deg check but can still sliver a boundary face: HEC-RAS 7.0.2 stopped the Absaraka
+    # ND00199 export with "2 face errors detected on the perimeter of the mesh" on 33.8 and
+    # 39.0 deg corners. A warning only (never in why), so no mesh that passed before fails now;
+    # the perimeter chamfer (perim_chamfer on) blunts such corners.
+    from . import hecras_perim as hperim
+    face_deg = float(hperim.MIN_ANGLE_DEG)
+    if face_deg > MIN_CORNER_DEG:
+        mid = [t for t in sharp_corners(per, face_deg) if t[3] >= MIN_CORNER_DEG]
+        for k, x, y, deg in mid[:WORST_N]:
+            warn.append("perimeter corner {} at ({:.1f}, {:.1f}) is {:g} deg ({:g}-{:g} deg: "
+                        "HEC-RAS 7.0.2 may report 'face errors detected on the perimeter of the "
+                        "mesh'; the perimeter chamfer, perim_chamfer on, fixes it)".format(
+                            k + 1, x, y, deg, MIN_CORNER_DEG, face_deg))
+        if len(mid) > WORST_N:
+            warn.append("{} more perimeter corner(s) between {:g} and {:g} deg".format(
+                len(mid) - WORST_N, MIN_CORNER_DEG, face_deg))
     if chk["short_perimeter_faces"]:
         warn.append("{} sliver perimeter face(s)".format(chk["short_perimeter_faces"]))
     if chk["perimeter_corners_near_edge"]:
