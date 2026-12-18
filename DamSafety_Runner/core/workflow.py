@@ -906,7 +906,7 @@ def engine_key(st):
         k["boann_version"] = lfmod.boann_version()
     if boann_links_on(st):
         k["culvert_links"] = True        # 3.133.0: culverts are links, not cuts
-    # 3.179.0: an ANUGA engine forced in the environment (NDBREACH_ANUGA_ENGINE: CPU ANUGA or
+    # 3.180.0: an ANUGA engine forced in the environment (NDBREACH_ANUGA_ENGINE: CPU ANUGA or
     # LiBan's GPU), so a run, or a finished worker, of the other engine is not adopted. The
     # ANUGA Python itself (LiBan or not) is already in the key (anuga_python); 'auto' and unset
     # add nothing, so earlier checkpoints still resume.
@@ -3614,7 +3614,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         log("Resuming from the checkpoint in {}".format(model_dir))
     elif st.resume:
         _old = _saved_checkpoint_key(model_dir)
-        # 3.179.0: a forced ANUGA engine alone (anuga_engine) is not a pre-3.114.0 checkpoint
+        # 3.180.0: a forced ANUGA engine alone (anuga_engine) is not a pre-3.114.0 checkpoint
         if _old is not None and len(_parts) > 5 and set(_parts[5]) == {"anuga_engine"} \
                 and _old == _hash(*_parts[:5]):
             log("The checkpoint in {} was made without NDBREACH_ANUGA_ENGINE={}; it is not "

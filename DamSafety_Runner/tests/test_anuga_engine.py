@@ -1,4 +1,4 @@
-"""Runner 3.179.0: the ANUGA engine. With LiBan (ANUGA 4.2 with Metal/OpenCL GPU back ends) as
+"""Runner 3.180.0: the ANUGA engine. With LiBan (ANUGA 4.2 with Metal/OpenCL GPU back ends) as
 the ANUGA Python, the worker runs the step on the GPU; with plain ANUGA nothing changes.
 Pure logic here (no ANUGA). The end-to-end check, the real worker on CPU ANUGA and on LiBan's
 GPU back end (Metal on a Mac, else OpenCL), runs when NDBREACH_TEST_LIBAN_PYTHON names a
