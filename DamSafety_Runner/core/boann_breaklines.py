@@ -434,11 +434,9 @@ CULVERT_NEAR_M = 10.0           # a culvert that ends this close to the line sti
 CULVERT_CROSS_COS = 0.5         # ... when it meets the line at 60 degrees or more
 CULVERT_BOTTOM_M = 10.0         # the dip bottom is looked for this close to the crossing
 BRIDGE_CLEAR_M = 5.0            # a bridge this close to the dip keeps it open
-SHOULDER_LOOKAHEAD_M = 10.0     # a top is the crown unless the crest climbs past it within this
-SHOULDER_TOL_M = 0.03          # a rise smaller than this on the way out of the dip is noise
-SPARSE_SLOPE = 0.01            # past the reach, keep walking only while the crest still climbs
-SHOULDER_CUT_FRAC = 0.5        # ... and only up a slope at least this much of the steepest so far
-SHOULDER_MAX_REACH = 5.0       # ... and never more than this many reaches from the dip bottom
+HULL_EPS_M = 1e-9              # a crest within this of the hull is on it (rounding, not noise)
+CUT_SIDE_SLOPE_MAX = 15.0      # a cut's shoulder is no further out than this many times its depth
+CROWN_PASSES = 4               # ... so the crown search is grown from the depth this many times
 CUT_SLOPE_MIN = 0.05           # a line end is inside the cut only up a side slope this steep
 CUT_SLOPE_M = 2.0              # ... measured over this much crest just inside the end
 _CUT_STEP_M = 0.25              # the line is resampled this finely before the dip is found
@@ -544,58 +542,59 @@ def _crossings(c, s, a, b, near=CULVERT_NEAR_M):
     return [best[1]]
 
 
-def _shoulder(z, s, k, direction, reach):
-    """(index, ended) of the road crown on one side of the dip bottom k. Walk outward while
-    the crest does not fall (drops under SHOULDER_TOL_M are noise) and stop at the first top,
-    at the end of the line, or `reach` metres from the bottom. A top that the crest climbs
-    past again by more than SHOULDER_TOL_M within SHOULDER_LOOKAHEAD_M further out, and within
-    reach, is only a bench on the side slope or a wobble on a flat bottom, so the walk goes on
-    from there. ended: the walk stopped at the end of the line."""
-    n = len(z)
-    i = best = k
-    steep = 0.0
-    ended = False
-    while True:
-        j = i + direction
-        if j < 0 or j >= n:
-            ended = True
-            break
-        rise = _climb(z, s, j, direction)
-        steep = max(steep, rise)
-        d = abs(s[j] - s[k])
-        if d > reach and not (
-                z[j] - z[i] > SPARSE_SLOPE * abs(s[j] - s[i])
-                and rise >= SHOULDER_CUT_FRAC * steep
-                and d <= SHOULDER_MAX_REACH * reach):
-            # Past the reach a cut can still be climbing: a culvert under a tall fill with
-            # graded side slopes has its shoulder further out than the reach (12 m of fill at
-            # 4:1 puts it 48 m from the bottom), and stopping at the reach would leave the
-            # crest, and so the face, metres below the road. So the walk goes on - but only
-            # while the crest is still climbing, only while it climbs at least half as steeply
-            # as the steepest it has climbed on the way out (a cut side slope breaks to a much
-            # flatter road grade at the shoulder, so this is where the walk leaves the cut),
-            # and never more than SHOULDER_MAX_REACH reaches out. Without the slope break a
-            # road that grades away from the culvert climbed for ever: on a graded valley
-            # crossing both crowns ran to the tops of the valley and the chord between them
-            # laid up to 8.9 m of crest over 800 m of genuine road.
-            break
-        if z[j] >= z[best] - SHOULDER_TOL_M:
-            if z[j] > z[best]:
-                best = j
-            i = j
-            continue
-        # the crest falls: look ahead for a higher crest
-        m = j
-        nxt = None
-        while 0 <= m < n and abs(s[m] - s[j]) <= SHOULDER_LOOKAHEAD_M and abs(s[m] - s[k]) <= reach:
-            if z[m] > z[best] + SHOULDER_TOL_M:
-                nxt = m
+def _upper_hull(s, z, lo, hi):
+    """Indices, increasing, of the upper convex hull of the crest from lo to hi inclusive.
+
+    A point level with the chord it would be dropped under stays on the hull, and the comparison
+    carries HULL_EPS_M of slack so that it does so whatever way the arithmetic rounds. That slack
+    is only floating-point hygiene, and it matters: the shoulders of a cut in a road of constant
+    grade lie exactly on the line of that road, and were the rounding left to decide, the hull
+    edge over the dip would run from wherever it happened to fall - 25 m out on a road graded at
+    2 % - instead of from one shoulder to the other."""
+    h = []
+    for q in range(lo, hi + 1):
+        while len(h) >= 2:
+            a, b = h[-2], h[-1]
+            ds = s[q] - s[a]
+            if ds <= 0.0:
                 break
-            m += direction
-        if nxt is None:
-            break
-        i = j
-    return best, ended
+            # pop b where it lies below the chord from a to q, the left side being that drop
+            # times ds; a point on the chord, to within HULL_EPS_M of height, is kept
+            if ((z[q] - z[a]) * (s[b] - s[a]) - (z[b] - z[a]) * ds) > HULL_EPS_M * ds:
+                h.pop()
+            else:
+                break
+        h.append(q)
+    return h
+
+
+def _crowns(z, s, k, lim):
+    """(li, ri, l_end, r_end): the road crowns either side of the dip bottom k, with whether each
+    is an end of the line itself. They are the ends of the upper convex hull edge that spans k,
+    taken over the `lim` metres of crest either side of the bottom, and None where k is itself on
+    the hull, so no dip surrounds it.
+
+    The hull edge touches the crest at both crowns and lies above it only between them, so the
+    crest raised to that edge is the cut filled and nothing else. That is what makes it the right
+    crown search here, where three cheaper ones were not: it finds the true shoulder of a
+    compound bank (a steep lower bank into a flatter upper one) instead of stopping at the break
+    between them; a bench on the side slope and crest noise cost it only their own height, not a
+    crown; and on a road that merely grades away from the culvert the hull lies along the road
+    itself, so no genuine road is raised however far the search runs.
+
+    `lim` is what keeps a broad sag from being read as one cut: over a valley crossing the crest
+    is concave the whole way, so the hull spans the window and the raise is bounded by it. The
+    caller starts it at the reach and grows it with the depth each pass finds, since a cut's
+    shoulder lies no further out than CUT_SIDE_SLOPE_MAX times its depth."""
+    n = len(z)
+    lo = min(int(np.searchsorted(s, s[k] - lim, side="left")), k)
+    hi = max(int(np.searchsorted(s, s[k] + lim, side="right")) - 1, k)
+    lo, hi = max(0, lo), min(n - 1, hi)
+    h = _upper_hull(s, z, lo, hi)
+    for a, b in zip(h[:-1], h[1:]):
+        if a < k < b:
+            return a, b, a == 0, b == n - 1
+    return None
 
 
 def _climb(z, s, i, direction, reach=CUT_SLOPE_M):
@@ -609,11 +608,12 @@ def _climb(z, s, i, direction, reach=CUT_SLOPE_M):
 
 
 def _on_slope(z, s, i, direction, slope=CUT_SLOPE_MIN, reach=CUT_SLOPE_M):
-    """Whether the crest at i, the outermost crest the walk in `direction` found, stands on the
-    side slope of the cut rather than on the road: it climbs more steeply than `slope` over the
-    last `reach` metres into i. A road that grades away from the culvert gives the walk nothing
-    that falls, so the walk runs to a clipped line end, but it climbs at a road grade, far
-    flatter than a ditch side slope."""
+    """Whether the crest at i, a crown that is an end of the line itself, stands on the side
+    slope of the cut rather than on the road: it climbs more steeply than `slope` over the last
+    `reach` metres into i. A line clipped partway up the bank of a cut has no crown on that
+    side, so the hull takes the line end instead, and only this tells that end from the real
+    crown of a road that merely grades away from the culvert: a road grade is far flatter than
+    a ditch side slope."""
     return bool(_climb(z, s, i, direction, reach) > slope)
 
 
@@ -690,8 +690,22 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
             if len(near) == 0 or len(z) < 3:
                 continue
             k = int(near[np.argmin(z0[near])])
-            li, l_end = _shoulder(z0, s, k, -1, reach)
-            ri, r_end = _shoulder(z0, s, k, +1, reach)
+            # the crowns, from a window that starts at the reach and grows with the depth found,
+            # because how far out a cut's shoulder lies follows its depth, not the culvert's width
+            lim, found = reach, None
+            for _ in range(CROWN_PASSES):
+                got = _crowns(z0, s, k, lim)
+                if got is None:
+                    break
+                found = got
+                want = max(reach, CUT_SIDE_SLOPE_MAX * (min(float(z0[got[0]]), float(z0[got[1]]))
+                                                        - float(z0[k])))
+                if want <= lim + 1e-9:
+                    break
+                lim = want
+            if found is None:
+                continue
+            li, ri, l_end, r_end = found
             if ri - li < 2:
                 continue
             zl, zr = float(z0[li]), float(z0[ri])

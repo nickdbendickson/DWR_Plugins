@@ -172,7 +172,13 @@ def sparse_line_gets_points_inside_the_bridge_and_write_roundtrip():
     import json
     import os
     import tempfile
-    sparse = np.array([[0.0, 50.0, 10.0], [97.0, 50.0, 6.8], [200.0, 50.0, 10.0]])
+    # The cut has its own two vertices: a dip of 3.2 m spread over the 97 m to the next vertex
+    # would be a 30:1 slope, which is terrain rather than a graded bank, and CUT_SIDE_SLOPE_MAX
+    # reads it as the broad sag it is. No line reaches this function that way in any case -
+    # crest_line densifies to max(MIN_STEP_M, cell_m) - but the line is still sparse here, with
+    # 90 m and 96 m between its vertices away from the cut.
+    sparse = np.array([[0.0, 50.0, 10.0], [90.0, 50.0, 10.0], [97.0, 50.0, 6.8],
+                       [104.0, 50.0, 10.0], [200.0, 50.0, 10.0]])
     out, rec = bls.bridge_culvert_cuts([("road", sparse)], [_culvert(97.0)])
     c = dict(out)["road"]
     assert len(rec) == 1 and len(c) > 3, (rec, c)
@@ -216,17 +222,51 @@ def a_road_graded_away_past_a_culvert_is_not_taken_for_the_cut():
 
 
 @test
-def the_shoulder_walk_is_capped_even_on_an_unbroken_climb():
-    """A crest that climbs at one unbroken grade never breaks slope, so the slope-break test has
-    nothing to stop the walk on and SHOULDER_MAX_REACH is the backstop: it goes past the reach,
-    as a cut side slope should, but never more than that many reaches from the dip bottom."""
-    s = np.arange(0.0, 400.0 + 1e-9, bls._CUT_STEP_M)
-    z = 100.0 + 0.03 * s                        # one unbroken 3% climb, no shoulder anywhere
-    i, ended = bls._shoulder(z, s, 0, +1, 30.0)
-    assert not ended, "the walk ran to the end of the line instead of stopping"
-    assert s[i] > 30.0, ("a steady climb does carry the walk past the reach", s[i])
-    assert s[i] <= bls.SHOULDER_MAX_REACH * 30.0 + bls._CUT_STEP_M, \
-        ("but no further than the cap", s[i], bls.SHOULDER_MAX_REACH * 30.0)
+def the_shoulders_of_a_cut_in_a_graded_road_are_the_crowns():
+    """A cut in a road of constant grade has its shoulders exactly on the line of that road, so
+    the hull edge over the dip has to run from one shoulder to the other and no further. Were a
+    crest level with the chord it would be dropped under taken off the hull, the whole graded
+    road would come off with it and the edge would run between the ends of the crown window
+    instead, laying crest over tens of metres of road that is not in the cut. _upper_hull keeps
+    such a crest, and HULL_EPS_M of slack keeps it whichever way the arithmetic rounds."""
+    for grade in (0.005, 0.01, 0.02, 0.03, 0.05):
+        at300 = 10.0 + grade * 300.0
+        road = _road(x1=600.0, grade=grade, cuts=[(300.0, 6.0, at300 - 1.5)])
+        out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(300.0)])
+        assert len(rec) == 1, (grade, rec)
+        assert abs(rec[0]["length_m"] - 12.0) < 1e-6, \
+            ("the crowns are the shoulders of the cut, not the ends of the window", grade, rec)
+        assert abs(rec[0]["crown_m"][0] - (at300 - grade * 6.0)) < 1e-3 \
+            and abs(rec[0]["crown_m"][1] - (at300 + grade * 6.0)) < 1e-3, (grade, rec)
+        c = dict(out)["road"]
+        off = np.abs(c[:, 2] - (10.0 + grade * c[:, 0]))
+        far = (c[:, 0] < 293.0) | (c[:, 0] > 307.0)
+        assert off[far].max() < 1e-6, \
+            ("the graded road outside the cut is untouched", grade, off[far].max())
+
+
+@test
+def the_crown_window_grows_with_the_depth_it_finds():
+    """The hull would span whatever window it is given, so the window is what separates a cut
+    from a valley: it starts at the reach and grows with the depth found, a cut's shoulder lying
+    no further out than CUT_SIDE_SLOPE_MAX times its depth. Checked on _crowns directly, with the
+    window passed in, so the growth rule itself is what is pinned: a 12 m fill at 4:1 has its
+    shoulder 48 m out and the reach alone stops on the bank, 4.5 m down."""
+    s = np.arange(0.0, 600.0 + 1e-9, bls._CUT_STEP_M)
+    d = np.abs(s - 300.0)
+    z = np.where(d < 48.0, np.minimum(100.0, 88.0 + d / 4.0), 100.0)
+    k = int(np.argmin(z))
+
+    li, ri, _, _ = bls._crowns(z, s, k, 30.0)
+    assert z[li] < 96.0 and z[ri] < 96.0, \
+        ("the reach alone leaves both crowns on the side slope", z[li], z[ri])
+    depth = min(z[li], z[ri]) - z[k]
+    assert bls.CUT_SIDE_SLOPE_MAX * depth > 48.0, \
+        ("the depth found grows the window past the shoulder", depth)
+
+    li, ri, _, _ = bls._crowns(z, s, k, bls.CUT_SIDE_SLOPE_MAX * depth)
+    assert abs(z[li] - 100.0) < 1e-9 and abs(z[ri] - 100.0) < 1e-9, \
+        ("the grown window reaches the road itself", z[li], z[ri])
 
 
 @test
