@@ -216,6 +216,47 @@ def a_road_graded_away_past_a_culvert_is_not_taken_for_the_cut():
 
 
 @test
+def the_shoulder_walk_is_capped_even_on_an_unbroken_climb():
+    """A crest that climbs at one unbroken grade never breaks slope, so the slope-break test has
+    nothing to stop the walk on and SHOULDER_MAX_REACH is the backstop: it goes past the reach,
+    as a cut side slope should, but never more than that many reaches from the dip bottom."""
+    s = np.arange(0.0, 400.0 + 1e-9, bls._CUT_STEP_M)
+    z = 100.0 + 0.03 * s                        # one unbroken 3% climb, no shoulder anywhere
+    i, ended = bls._shoulder(z, s, 0, +1, 30.0)
+    assert not ended, "the walk ran to the end of the line instead of stopping"
+    assert s[i] > 30.0, ("a steady climb does carry the walk past the reach", s[i])
+    assert s[i] <= bls.SHOULDER_MAX_REACH * 30.0 + bls._CUT_STEP_M, \
+        ("but no further than the cap", s[i], bls.SHOULDER_MAX_REACH * 30.0)
+
+
+@test
+def a_cut_whose_side_slope_outruns_the_reach_still_reaches_the_crown():
+    """A culvert under a tall fill. 12 m of fill with 4:1 graded side slopes puts the shoulder
+    48 m from the channel bottom, well past the 30 m reach, and the crest is still climbing
+    there. Stopping at the reach takes a crown 4.5 m down the side slope and leaves the face
+    that far open: the leak this whole function exists to close, and a worse error than the
+    over-raise it guards against. The walk goes on past the reach while the crest still climbs
+    at least SHOULDER_CUT_FRAC of the steepest it has climbed on the way out, which a cut side
+    slope does and the road beyond the shoulder does not."""
+    xs = np.arange(0.0, 600.0 + 1e-9, 0.5)
+    z = np.full(len(xs), 100.0)
+    d = np.abs(xs - 300.0)
+    z = np.where(d < 48.0, np.minimum(z, 88.0 + d / 4.0), z)     # 12 m deep, 4:1 side slopes
+    road = np.column_stack([xs, np.full(len(xs), 50.0), z])
+
+    out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(300.0)])
+    c = dict(out)["road"]
+    assert len(rec) == 1, rec
+    assert abs(min(rec[0]["crown_m"]) - 100.0) < 1e-6, \
+        ("the crowns are the road itself, not a point part way up the side slope",
+         rec[0]["crown_m"])
+    assert rec[0]["length_m"] > 90.0, ("the span covers the whole cut", rec[0]["length_m"])
+    assert _at(c, 300.0) > 99.99, ("the face is closed to the road crown", _at(c, 300.0))
+    assert np.allclose(c[np.abs(c[:, 0] - 300.0) > 49.0, 2], 100.0), \
+        "the road beyond the cut is unchanged"
+
+
+@test
 def a_road_that_climbs_away_either_side_is_not_carried_to_the_hilltops():
     """A culvert in the floor of a graded valley crossing: the road climbs away from it at 2%
     both ways, so nothing on the way out falls and the shoulder walk finds no top. Past its

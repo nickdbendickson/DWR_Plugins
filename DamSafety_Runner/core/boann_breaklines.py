@@ -436,7 +436,9 @@ CULVERT_BOTTOM_M = 10.0         # the dip bottom is looked for this close to the
 BRIDGE_CLEAR_M = 5.0            # a bridge this close to the dip keeps it open
 SHOULDER_LOOKAHEAD_M = 10.0     # a top is the crown unless the crest climbs past it within this
 SHOULDER_TOL_M = 0.03          # a rise smaller than this on the way out of the dip is noise
-SPARSE_SLOPE = 0.01            # past the reach, keep climbing only up a sparse line's side slope
+SPARSE_SLOPE = 0.01            # past the reach, keep walking only while the crest still climbs
+SHOULDER_CUT_FRAC = 0.5        # ... and only up a slope at least this much of the steepest so far
+SHOULDER_MAX_REACH = 5.0       # ... and never more than this many reaches from the dip bottom
 CUT_SLOPE_MIN = 0.05           # a line end is inside the cut only up a side slope this steep
 CUT_SLOPE_M = 2.0              # ... measured over this much crest just inside the end
 _CUT_STEP_M = 0.25              # the line is resampled this finely before the dip is found
@@ -542,32 +544,40 @@ def _crossings(c, s, a, b, near=CULVERT_NEAR_M):
     return [best[1]]
 
 
-def _shoulder(z, s, seg, k, direction, reach):
+def _shoulder(z, s, k, direction, reach):
     """(index, ended) of the road crown on one side of the dip bottom k. Walk outward while
     the crest does not fall (drops under SHOULDER_TOL_M are noise) and stop at the first top,
     at the end of the line, or `reach` metres from the bottom. A top that the crest climbs
     past again by more than SHOULDER_TOL_M within SHOULDER_LOOKAHEAD_M further out, and within
     reach, is only a bench on the side slope or a wobble on a flat bottom, so the walk goes on
-    from there. seg: the length of the line's own segment that each resampled point sits in.
-    ended: the walk stopped at the end of the line."""
+    from there. ended: the walk stopped at the end of the line."""
     n = len(z)
     i = best = k
+    steep = 0.0
     ended = False
     while True:
         j = i + direction
         if j < 0 or j >= n:
             ended = True
             break
-        if abs(s[j] - s[k]) > reach and not (
-                seg[j] > reach and z[j] - z[i] > SPARSE_SLOPE * abs(s[j] - s[i])):
-            # Past the reach the walk goes on only while the crest is still climbing inside one
-            # segment of the line itself longer than that reach: the sparse line the allowance
-            # is for, whose side slope is a single straight interpolation between two vertices,
-            # so the chord the crowns give back over it is the ground that is already there.
-            # Never across a flat, a fall, or a line sampled finely enough to have its own
-            # shoulder inside the reach. A road that grades away from the culvert climbs for
-            # ever at a road grade, and on a dense line that let both crowns run to the tops of
-            # a graded valley crossing, laying a chord up to 8.9 m over 800 m of genuine road.
+        rise = _climb(z, s, j, direction)
+        steep = max(steep, rise)
+        d = abs(s[j] - s[k])
+        if d > reach and not (
+                z[j] - z[i] > SPARSE_SLOPE * abs(s[j] - s[i])
+                and rise >= SHOULDER_CUT_FRAC * steep
+                and d <= SHOULDER_MAX_REACH * reach):
+            # Past the reach a cut can still be climbing: a culvert under a tall fill with
+            # graded side slopes has its shoulder further out than the reach (12 m of fill at
+            # 4:1 puts it 48 m from the bottom), and stopping at the reach would leave the
+            # crest, and so the face, metres below the road. So the walk goes on - but only
+            # while the crest is still climbing, only while it climbs at least half as steeply
+            # as the steepest it has climbed on the way out (a cut side slope breaks to a much
+            # flatter road grade at the shoulder, so this is where the walk leaves the cut),
+            # and never more than SHOULDER_MAX_REACH reaches out. Without the slope break a
+            # road that grades away from the culvert climbed for ever: on a graded valley
+            # crossing both crowns ran to the tops of the valley and the chord between them
+            # laid up to 8.9 m of crest over 800 m of genuine road.
             break
         if z[j] >= z[best] - SHOULDER_TOL_M:
             if z[j] > z[best]:
@@ -588,17 +598,23 @@ def _shoulder(z, s, seg, k, direction, reach):
     return best, ended
 
 
+def _climb(z, s, i, direction, reach=CUT_SLOPE_M):
+    """The crest's rise per metre over the last `reach` metres of a walk in `direction` into i,
+    0.0 where there is no crest behind i to measure against. Negative where it is falling."""
+    j = i
+    while 0 <= j - direction < len(z) and abs(s[i] - s[j - direction]) < reach:
+        j -= direction
+    d = abs(s[i] - s[j])
+    return (z[i] - z[j]) / d if d > 0.0 else 0.0
+
+
 def _on_slope(z, s, i, direction, slope=CUT_SLOPE_MIN, reach=CUT_SLOPE_M):
     """Whether the crest at i, the outermost crest the walk in `direction` found, stands on the
     side slope of the cut rather than on the road: it climbs more steeply than `slope` over the
     last `reach` metres into i. A road that grades away from the culvert gives the walk nothing
     that falls, so the walk runs to a clipped line end, but it climbs at a road grade, far
     flatter than a ditch side slope."""
-    j = i
-    while 0 <= j - direction < len(z) and abs(s[i] - s[j - direction]) < reach:
-        j -= direction
-    d = abs(s[i] - s[j])
-    return bool(d > 0.0 and (z[i] - z[j]) / d > slope)
+    return bool(_climb(z, s, i, direction, reach) > slope)
 
 
 def _bridge_openings(bridges):
@@ -666,8 +682,6 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
             out.append((name, lines_c))
             continue
         p, s = _resample(c, _CUT_STEP_M)
-        # the length of the line's own segment each resampled point sits in, for _shoulder
-        seg = np.diff(s0)[np.clip(np.searchsorted(s0, s, side="right") - 1, 0, len(s0) - 2)]
         z0 = p[:, 2].copy()
         z = z0.copy()
         spans = []
@@ -676,8 +690,8 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
             if len(near) == 0 or len(z) < 3:
                 continue
             k = int(near[np.argmin(z0[near])])
-            li, l_end = _shoulder(z0, s, seg, k, -1, reach)
-            ri, r_end = _shoulder(z0, s, seg, k, +1, reach)
+            li, l_end = _shoulder(z0, s, k, -1, reach)
+            ri, r_end = _shoulder(z0, s, k, +1, reach)
             if ri - li < 2:
                 continue
             zl, zr = float(z0[li]), float(z0[ri])
