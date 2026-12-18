@@ -435,8 +435,6 @@ CULVERT_CROSS_COS = 0.5         # ... when it meets the line at 60 degrees or mo
 CULVERT_BOTTOM_M = 10.0         # the dip bottom is looked for this close to the crossing
 BRIDGE_CLEAR_M = 5.0            # a bridge this close to the dip keeps it open
 HULL_EPS_M = 1e-9              # a crest within this of the hull is on it (rounding, not noise)
-CUT_SIDE_SLOPE_MAX = 15.0      # a cut's shoulder is no further out than this many times its depth
-CROWN_PASSES = 4               # ... so the crown search is grown from the depth this many times
 CUT_SLOPE_MIN = 0.05           # a line end is inside the cut only up a side slope this steep
 CUT_SLOPE_M = 2.0              # ... measured over this much crest just inside the end
 _CUT_STEP_M = 0.25              # the line is resampled this finely before the dip is found
@@ -582,10 +580,12 @@ def _crowns(z, s, k, lim):
     crown; and on a road that merely grades away from the culvert the hull lies along the road
     itself, so no genuine road is raised however far the search runs.
 
-    `lim` is what keeps a broad sag from being read as one cut: over a valley crossing the crest
-    is concave the whole way, so the hull spans the window and the raise is bounded by it. The
-    caller starts it at the reach and grows it with the depth each pass finds, since a cut's
-    shoulder lies no further out than CUT_SIDE_SLOPE_MAX times its depth."""
+    `lim` is the culvert's reach, and it is what keeps a broad sag from being read as one cut. A
+    sag is concave the whole way, so the hull spans whatever window it is given and the window is
+    the only thing bounding the raise; a window set from the crest rather than the culvert feeds
+    back on the sag's own rise, since the crowns it finds on a valley side are higher the further
+    out they are. So the window is the culvert's, and a sag is over-raised by at most the reach
+    times the road's grade."""
     n = len(z)
     lo = min(int(np.searchsorted(s, s[k] - lim, side="left")), k)
     hi = max(int(np.searchsorted(s, s[k] + lim, side="right")) - 1, k)
@@ -594,6 +594,18 @@ def _crowns(z, s, k, lim):
     for a, b in zip(h[:-1], h[1:]):
         if a < k < b:
             return a, b, a == 0, b == n - 1
+    # The bottom is an end of the line itself, so no hull edge can span it: a line clipped on the
+    # floor of the channel has no crown on that side, and the crest from the bottom inward only
+    # climbs, which is concave, so the hull hugs it and spans nothing. The end stands in for the
+    # missing crown and the one crest high point within the window is the other, which is what
+    # the walk this replaced also took. The caller's end-of-line test then carries the crest level
+    # from that crown, exactly as it does for a line clipped part way up the bank.
+    if k == 0 and hi > k:
+        j = k + 1 + int(np.argmax(z[k + 1:hi + 1]))
+        return k, j, True, j == n - 1
+    if k == n - 1 and lo < k:
+        j = k - 1 - int(np.argmax(z[lo:k][::-1]))
+        return j, k, j == 0, True
     return None
 
 
@@ -690,19 +702,7 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
             if len(near) == 0 or len(z) < 3:
                 continue
             k = int(near[np.argmin(z0[near])])
-            # the crowns, from a window that starts at the reach and grows with the depth found,
-            # because how far out a cut's shoulder lies follows its depth, not the culvert's width
-            lim, found = reach, None
-            for _ in range(CROWN_PASSES):
-                got = _crowns(z0, s, k, lim)
-                if got is None:
-                    break
-                found = got
-                want = max(reach, CUT_SIDE_SLOPE_MAX * (min(float(z0[got[0]]), float(z0[got[1]]))
-                                                        - float(z0[k])))
-                if want <= lim + 1e-9:
-                    break
-                lim = want
+            found = _crowns(z0, s, k, reach)
             if found is None:
                 continue
             li, ri, l_end, r_end = found

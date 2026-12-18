@@ -173,10 +173,10 @@ def sparse_line_gets_points_inside_the_bridge_and_write_roundtrip():
     import os
     import tempfile
     # The cut has its own two vertices: a dip of 3.2 m spread over the 97 m to the next vertex
-    # would be a 30:1 slope, which is terrain rather than a graded bank, and CUT_SIDE_SLOPE_MAX
-    # reads it as the broad sag it is. No line reaches this function that way in any case -
-    # crest_line densifies to max(MIN_STEP_M, cell_m) - but the line is still sparse here, with
-    # 90 m and 96 m between its vertices away from the cut.
+    # would be a 30:1 slope, which is terrain rather than a graded bank, and lies outside the
+    # reach in any case. No line reaches this function that way - crest_line densifies to
+    # max(MIN_STEP_M, cell_m) - but the line is still sparse here, with 90 m and 96 m between
+    # its vertices away from the cut.
     sparse = np.array([[0.0, 50.0, 10.0], [90.0, 50.0, 10.0], [97.0, 50.0, 6.8],
                        [104.0, 50.0, 10.0], [200.0, 50.0, 10.0]])
     out, rec = bls.bridge_culvert_cuts([("road", sparse)], [_culvert(97.0)])
@@ -246,54 +246,61 @@ def the_shoulders_of_a_cut_in_a_graded_road_are_the_crowns():
 
 
 @test
-def the_crown_window_grows_with_the_depth_it_finds():
-    """The hull would span whatever window it is given, so the window is what separates a cut
-    from a valley: it starts at the reach and grows with the depth found, a cut's shoulder lying
-    no further out than CUT_SIDE_SLOPE_MAX times its depth. Checked on _crowns directly, with the
-    window passed in, so the growth rule itself is what is pinned: a 12 m fill at 4:1 has its
-    shoulder 48 m out and the reach alone stops on the bank, 4.5 m down."""
-    s = np.arange(0.0, 600.0 + 1e-9, bls._CUT_STEP_M)
-    d = np.abs(s - 300.0)
-    z = np.where(d < 48.0, np.minimum(100.0, 88.0 + d / 4.0), 100.0)
-    k = int(np.argmin(z))
-
-    li, ri, _, _ = bls._crowns(z, s, k, 30.0)
-    assert z[li] < 96.0 and z[ri] < 96.0, \
-        ("the reach alone leaves both crowns on the side slope", z[li], z[ri])
-    depth = min(z[li], z[ri]) - z[k]
-    assert bls.CUT_SIDE_SLOPE_MAX * depth > 48.0, \
-        ("the depth found grows the window past the shoulder", depth)
-
-    li, ri, _, _ = bls._crowns(z, s, k, bls.CUT_SIDE_SLOPE_MAX * depth)
-    assert abs(z[li] - 100.0) < 1e-9 and abs(z[ri] - 100.0) < 1e-9, \
-        ("the grown window reaches the road itself", z[li], z[ri])
+def a_line_clipped_on_the_floor_of_the_channel_is_still_bridged():
+    """The model domain can clip a breakline at the channel bottom itself, so the dip bottom is
+    the first or last sample of the line. No hull edge can span an end of the line, so _crowns
+    has no pair to return and the crossing was abandoned outright, leaving the face open at the
+    ditch floor - the very leak this function exists to close. The end now stands in for the
+    crown on its side and the end-of-line test carries the crest level from the far crown, as it
+    already did for a line clipped part way up the bank."""
+    for where in ("start", "end"):
+        if where == "start":                       # 2:1 bank up out of a 6 m cut, clipped at the floor
+            xs = np.arange(100.0, 200.0 + 1e-9, 0.5)
+            z = np.where(xs < 112.0, 94.0 + (xs - 100.0) * 0.5, 100.0)
+            cx, far = 100.0, 160.0
+        else:
+            xs = np.arange(0.0, 100.0 + 1e-9, 0.5)
+            z = np.where(xs > 88.0, 94.0 + (100.0 - xs) * 0.5, 100.0)
+            cx, far = 100.0, 40.0
+        road = np.column_stack([xs, np.full(len(xs), 50.0), z])
+        out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(cx)])
+        c = dict(out)["road"]
+        assert len(rec) == 1, (where, rec)
+        assert rec[0]["end_of_line"], ("the clipped end is inside the cut", where, rec)
+        assert _at(c, cx) > 99.9, \
+            ("the face at the clipped end is closed to the far crown", where, _at(c, cx))
+        assert abs(_at(c, far) - 100.0) < 1e-6, \
+            ("the road away from the cut is unchanged", where, _at(c, far))
 
 
 @test
-def a_cut_whose_side_slope_outruns_the_reach_still_reaches_the_crown():
-    """A culvert under a tall fill. 12 m of fill with 4:1 graded side slopes puts the shoulder
-    48 m from the channel bottom, well past the 30 m reach, and the crest is still climbing
-    there. Stopping at the reach takes a crown 4.5 m down the side slope and leaves the face
-    that far open: the leak this whole function exists to close, and a worse error than the
-    over-raise it guards against. The walk goes on past the reach while the crest still climbs
-    at least SHOULDER_CUT_FRAC of the steepest it has climbed on the way out, which a cut side
-    slope does and the road beyond the shoulder does not."""
-    xs = np.arange(0.0, 600.0 + 1e-9, 0.5)
-    z = np.full(len(xs), 100.0)
-    d = np.abs(xs - 300.0)
-    z = np.where(d < 48.0, np.minimum(z, 88.0 + d / 4.0), z)     # 12 m deep, 4:1 side slopes
-    road = np.column_stack([xs, np.full(len(xs), 50.0), z])
-
-    out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(300.0)])
-    c = dict(out)["road"]
-    assert len(rec) == 1, rec
-    assert abs(min(rec[0]["crown_m"]) - 100.0) < 1e-6, \
-        ("the crowns are the road itself, not a point part way up the side slope",
-         rec[0]["crown_m"])
-    assert rec[0]["length_m"] > 90.0, ("the span covers the whole cut", rec[0]["length_m"])
-    assert _at(c, 300.0) > 99.99, ("the face is closed to the road crown", _at(c, 300.0))
-    assert np.allclose(c[np.abs(c[:, 0] - 300.0) > 49.0, 2], 100.0), \
-        "the road beyond the cut is unchanged"
+def a_cut_in_a_sag_is_over_raised_by_no_more_than_the_reach_allows():
+    """A sag is concave the whole way, so the hull spans whatever window it is given and the
+    window is the only thing bounding the raise. A window taken from the crest feeds back on the
+    sag's own rise - the crowns found on a valley side are higher the further out they are, which
+    grows the window, which pushes them further out - and a 5 % valley with a 5 m cut was laid
+    14.3 m high over 372 m of genuine road, the valley bug in a milder form. The window is the
+    culvert's reach, so a sag is over-raised by at most the reach times the road's grade."""
+    for grade in (0.01, 0.02, 0.03, 0.05):
+        for depth in (1.0, 2.0, 3.0, 5.0):
+            xs = np.arange(0.0, 1200.0 + 1e-9, 0.5)
+            z = 300.0 + grade * np.abs(xs - 600.0)
+            d = np.abs(xs - 600.0)
+            hw = depth * 4.0                                       # 4:1 cut banks
+            z = np.where(d < hw, np.minimum(z, 300.0 - depth + depth * d / hw), z)
+            road = np.column_stack([xs, np.full(len(xs), 50.0), z])
+            out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(600.0)])
+            c = dict(out)["road"]
+            assert len(rec) == 1, (grade, depth, rec)
+            reach = max(bls.CULVERT_SEARCH_MIN_M, bls.CULVERT_SEARCH_WIDTHS * 3.4 * 2)
+            assert rec[0]["length_m"] <= 2.0 * reach + 1e-6, \
+                ("the span is the culvert's window, not the valley's", grade, depth, rec)
+            lift = np.interp(xs, c[:, 0], c[:, 2]) - z
+            # filling the cut is the point; what must stay bounded is the rest of the valley
+            outside = d > hw + 1.0
+            assert lift[outside].max() <= reach * grade + 0.02, \
+                ("genuine valley road is raised no more than the reach allows",
+                 grade, depth, lift[outside].max(), reach * grade)
 
 
 @test
