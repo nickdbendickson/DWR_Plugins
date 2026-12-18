@@ -3192,6 +3192,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if not boann_links_on(st):           # read per pass: guessed culverts join later
             _cut_open["before"] = None
             _cut_open["notches"] = ()
+            _cut_open["links"] = []
             return dem_for("lisflood", bnds, cell), []
         g = dem_for(structmod.MODEL_BOANN_LINKS, bnds, cell)
         specs, fallback, notes = structmod.boann_culverts(st.structures, g)
@@ -3203,6 +3204,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             fallback = [(s, nm) for s, nm in fallback if not getattr(s, "no_cut", False)]
         _cut_open["before"] = None
         _cut_open["notches"] = ()
+        _cut_open["links"] = list(specs)      # 3.180.0: culvert links, for the breakline crests
         if fallback:
             # 3.160.0: remember the grid BEFORE the cut and the notches, so the breakline
             # crest through each cut can be lowered to the same invert (opened_breaklines).
@@ -3222,7 +3224,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         return g, specs
 
     _bl_cache = {}
-    _cut_open = {"before": None, "notches": ()}
+    _cut_open = {"before": None, "notches": (), "links": []}
 
     def breaklines_for(dem):
         """3.153.0: the Boann breaklines of this run ([(name, (m, 3) x y crest_m)] in the model
@@ -3263,10 +3265,36 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                                         or blmod.WIDTH_DEFAULT_M))
         return _bl_cache["lines"]
 
+    def bridge_culvert_cuts(lines):
+        """3.180.0: the breaklines with the crest carried across the bare-earth cut where a
+        culvert link crosses a road or rail line (boann_breaklines.bridge_culvert_cuts). A 1 m
+        bare-earth crest raster shows the channel cut through the fill, so the sampled crest
+        drops to the ditch floor and Boann leaves that face open beside the culvert. Only the
+        culvert links of this pass count (a culvert cut into the DEM stays open), and a dip at
+        a bridge or notch stays open. Without culvert links the lines are returned as they are."""
+        links = _cut_open.get("links") or []
+        if not lines or not links:
+            return lines
+        openings = []
+        try:
+            openings += [(x, y) for x, y, _h in _bridge_points(st)]
+        except Exception:                                        # noqa - report only
+            pass
+        for s_ in getattr(st, "structures", None) or []:
+            if s_.kind in (structmod.KIND_BRIDGE, structmod.KIND_NOTCH):
+                ln = np.asarray(s_.line, dtype=float)
+                if len(ln) >= 2:
+                    openings.append((ln[0][0], ln[0][1], ln[-1][0], ln[-1][1]))
+                elif len(ln) == 1:
+                    openings.append((ln[0][0], ln[0][1]))
+        bridged, recs = blmod.bridge_culvert_cuts(lines, links, openings, log=log)
+        report["boann_breakline_culvert_bridges"] = recs
+        return bridged
+
     def opened_breaklines(dem):
         """The run's breaklines, with the crest lowered to the notch invert where a fallback
         culvert was cut into the DEM. A line that crosses no such cut is unchanged."""
-        lines = breaklines_for(dem)
+        lines = bridge_culvert_cuts(breaklines_for(dem))
         before, notches = _cut_open["before"], _cut_open["notches"]
         if not lines or not notches or before is None:
             return lines

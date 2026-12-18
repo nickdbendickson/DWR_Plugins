@@ -413,3 +413,434 @@ def crest_seals(lines, dem_before, notches, tol=0.05):
         })
     seals.sort(key=lambda e: e["above_m"], reverse=True)
     return seals
+
+
+# --- 3.180.0: road / rail crest bridged across the bare-earth cut at a culvert link --------
+# A 1 m bare-earth (lidar) crest raster shows the channel cut through a road or rail fill
+# where a culvert carries it under the fill. The crest sampled across the line (crest_line)
+# then drops to the ditch floor there, and Boann, which keeps the lowest crest on a face,
+# leaves that face open. On Absaraka ND00199 (road 26 over NBI 9122221) that left a 10 m gap
+# at 945 ft where the road crown is 950-951 ft: the gap carried most of the crossing, drowned
+# the culvert link and held the upstream pool about 1 ft low. Where a culvert is modelled as a
+# link the fill stands and the flow under it goes through the link, so the crest is carried
+# across the cut from the road crown either side of it. Only a culvert link does this: a low
+# with no culvert (a ford, a swale) is the road, a culvert cut into the DEM as a fallback must
+# stay open (open_for_cuts), and a bridge or a notch is an opening.
+
+CULVERT_DIP_MIN_M = 0.15        # a dip shallower than this (0.5 ft) is left as sampled
+CULVERT_SEARCH_MIN_M = 30.0     # how far either side of the crossing a shoulder is looked for
+CULVERT_SEARCH_WIDTHS = 3.0     # ... or this many culvert widths (span x barrels), if more
+CULVERT_NEAR_M = 10.0           # a culvert that ends this close to the line still crosses it
+CULVERT_CROSS_COS = 0.5         # ... when it meets the line at 60 degrees or more
+CULVERT_BOTTOM_M = 10.0         # the dip bottom is looked for this close to the crossing
+BRIDGE_CLEAR_M = 5.0            # a bridge this close to the dip keeps it open
+HULL_EPS_M = 1e-9              # a crest within this of the hull is on it (rounding, not noise)
+CUT_SLOPE_MIN = 0.05           # a line end is inside the cut only up a side slope this steep
+CUT_SLOPE_M = 2.0              # ... measured over this much crest just inside the end
+_CUT_STEP_M = 0.25              # the line is resampled this finely before the dip is found
+
+
+def _stations(c):
+    return np.r_[0.0, np.cumsum(np.hypot(np.diff(c[:, 0]), np.diff(c[:, 1])))]
+
+
+def _resample(c, step):
+    """(points, stations) about every `step` along a crest polyline, z linear, vertices kept."""
+    s = _stations(c)
+    pts, ss = [c[0]], [0.0]
+    for i in range(len(c) - 1):
+        L = s[i + 1] - s[i]
+        n = max(1, int(math.ceil(L / step))) if L > 0 else 1
+        for k in range(1, n + 1):
+            f = k / n
+            pts.append(c[i] + (c[i + 1] - c[i]) * f)
+            ss.append(s[i] + L * f)
+    return np.asarray(pts, float), np.asarray(ss, float)
+
+
+def _pt_seg_dist(pts, a, b):
+    """(distances, fractions) from points pts (n, 2) to segment a-b."""
+    pts = np.atleast_2d(np.asarray(pts, float))
+    d = b - a
+    L2 = float(d @ d)
+    if L2 <= 0.0:
+        f = np.zeros(len(pts))
+    else:
+        f = np.clip(((pts - a) @ d) / L2, 0.0, 1.0)
+    q = a + f[:, None] * d
+    return np.hypot(pts[:, 0] - q[:, 0], pts[:, 1] - q[:, 1]), f
+
+
+def _cross_params(p, q, a, b):
+    """For segments p->q ((n, 2) each): fraction along each where it crosses segment a-b,
+    NaN where it does not."""
+    r, s = q - p, b - a
+    den = r[:, 0] * s[1] - r[:, 1] * s[0]
+    w = a - p
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = (w[:, 0] * s[1] - w[:, 1] * s[0]) / den
+        u = (w[:, 0] * r[:, 1] - w[:, 1] * r[:, 0]) / den
+    ok = ((np.abs(den) >= 1e-12) & (t >= -1e-9) & (t <= 1.0 + 1e-9)
+          & (u >= -1e-9) & (u <= 1.0 + 1e-9))
+    return np.where(ok, np.clip(t, 0.0, 1.0), np.nan)
+
+
+def _seg_dist(a, b, p, q):
+    if np.isfinite(_cross_params(np.array([a]), np.array([b]), p, q)[0]):
+        return 0.0
+    return float(min(_pt_seg_dist([a], p, q)[0][0], _pt_seg_dist([b], p, q)[0][0],
+                     _pt_seg_dist([p], a, b)[0][0], _pt_seg_dist([q], a, b)[0][0]))
+
+
+def _crossings(c, s, a, b, near=CULVERT_NEAR_M):
+    """Stations along the crest line c where the segment a-b crosses it. A segment that ends
+    within `near` of the line without meeting it (a barrel drawn from bank to bank that stops
+    short of the centreline) counts when it runs across the line, not along it."""
+    p = c[:, :2]
+    P, Q = p[:-1], p[1:]
+    if len(P) == 0:
+        return []
+    t = _cross_params(P, Q, a, b)
+    hit = np.nonzero(np.isfinite(t))[0]
+    if len(hit):
+        return [float(s[i] + t[i] * (s[i + 1] - s[i])) for i in hit]
+    if near <= 0.0:
+        return []
+    # quick reject on bounding boxes
+    lo = np.minimum(a, b) - near
+    hi = np.maximum(a, b) + near
+    if (p[:, 0].max() < lo[0] or p[:, 0].min() > hi[0]
+            or p[:, 1].max() < lo[1] or p[:, 1].min() > hi[1]):
+        return []
+    e = Q - P
+    L2 = np.einsum("ij,ij->i", e, e)
+    best = None                                   # (distance, station, segment index)
+    for x in (a, b):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            f = np.where(L2 > 0, np.einsum("ij,ij->i", x - P, e) / np.where(L2 > 0, L2, 1.0),
+                         0.0)
+        f = np.clip(f, 0.0, 1.0)
+        q = P + f[:, None] * e
+        d = np.hypot(x[0] - q[:, 0], x[1] - q[:, 1])
+        i = int(np.argmin(d))
+        if d[i] <= near and (best is None or d[i] < best[0]):
+            best = (float(d[i]), float(s[i] + f[i] * (s[i + 1] - s[i])), i)
+    dv, _f = _pt_seg_dist(p, a, b)
+    j = int(np.argmin(dv))
+    if dv[j] <= near and (best is None or dv[j] < best[0]):
+        best = (float(dv[j]), float(s[j]), min(j, len(P) - 1))
+    if best is None:
+        return []
+    v, ee = b - a, Q[best[2]] - P[best[2]]
+    nv, ne = float(np.hypot(*v)), float(np.hypot(*ee))
+    if nv <= 0.0 or ne <= 0.0:
+        return []
+    if abs(float(v @ ee)) / (nv * ne) > CULVERT_CROSS_COS:      # runs along the line
+        return []
+    return [best[1]]
+
+
+def _upper_hull(s, z, lo, hi):
+    """Indices, increasing, of the upper convex hull of the crest from lo to hi inclusive.
+
+    A point level with the chord it would be dropped under stays on the hull, and the comparison
+    carries HULL_EPS_M of slack so that it does so whatever way the arithmetic rounds. That slack
+    is only floating-point hygiene, and it matters: the shoulders of a cut in a road of constant
+    grade lie exactly on the line of that road, and were the rounding left to decide, the hull
+    edge over the dip would run from wherever it happened to fall - 25 m out on a road graded at
+    2 % - instead of from one shoulder to the other.
+
+    A station can repeat: joining two road centrelines at their shared endpoint leaves the vertex
+    twice, densify re-emits a zero-length segment as one point, and those joins sit at feature
+    splits, stream crossings among them. Only the higher crest at a repeated station belongs on
+    the hull. Keeping both would freeze a zero-length step into the chain that no later
+    comparison can pop back past, because a pop test across it has nothing to divide by, and the
+    chain would stall there and come back concave."""
+    h = []
+    for q in range(lo, hi + 1):
+        while h and s[q] == s[h[-1]] and z[q] >= z[h[-1]]:
+            h.pop()
+        if h and s[q] == s[h[-1]]:
+            continue
+        while len(h) >= 2:
+            a, b = h[-2], h[-1]
+            ds = s[q] - s[a]
+            if ds <= 0.0:
+                break
+            # pop b where it lies below the chord from a to q, the left side being that drop
+            # times ds; a point on the chord, to within HULL_EPS_M of height, is kept
+            if ((z[q] - z[a]) * (s[b] - s[a]) - (z[b] - z[a]) * ds) > HULL_EPS_M * ds:
+                h.pop()
+            else:
+                break
+        h.append(q)
+    return h
+
+
+def _crowns(z, s, k, lim):
+    """(li, ri, l_end, r_end): the road crowns either side of the dip bottom k, with whether each
+    is an end of the line itself. They are the ends of the upper convex hull edge that spans k,
+    taken over the `lim` metres of crest either side of the bottom, and None where k is itself on
+    the hull, so no dip surrounds it.
+
+    The hull edge touches the crest at both crowns and lies above it only between them, so the
+    crest raised to that edge is the cut filled and nothing else. That is what makes it the right
+    crown search here, where three cheaper ones were not: it finds the true shoulder of a
+    compound bank (a steep lower bank into a flatter upper one) instead of stopping at the break
+    between them; a bench on the side slope and crest noise cost it only their own height, not a
+    crown; and on a road that merely grades away from the culvert the hull lies along the road
+    itself, so no genuine road is raised however far the search runs.
+
+    `lim` is the culvert's reach, and it is what keeps a broad sag from being read as one cut. A
+    sag is concave the whole way, so the hull spans whatever window it is given and the window is
+    the only thing bounding the raise; a window set from the crest rather than the culvert feeds
+    back on the sag's own rise, since the crowns it finds on a valley side are higher the further
+    out they are. So the window is the culvert's, and a sag is over-raised by at most the reach
+    times the road's grade."""
+    n = len(z)
+    lo = min(int(np.searchsorted(s, s[k] - lim, side="left")), k)
+    hi = max(int(np.searchsorted(s, s[k] + lim, side="right")) - 1, k)
+    lo, hi = max(0, lo), min(n - 1, hi)
+    h = _upper_hull(s, z, lo, hi)
+    for a, b in zip(h[:-1], h[1:]):
+        if a < k < b:
+            return a, b, a == 0, b == n - 1
+    # The bottom is an end of the line itself, so no hull edge can span it: a line clipped on the
+    # floor of the channel has no crown on that side, and the crest from the bottom inward only
+    # climbs, which is concave, so the hull hugs it and spans nothing. The end stands in for the
+    # missing crown and the top of the bank out of the bottom is the other. The caller's
+    # end-of-line test then carries the crest level from that crown, exactly as it does for a
+    # line clipped part way up the bank.
+    if (k == 0 and hi > k) or (k == n - 1 and lo < k):
+        j = _bank_top(z, s, h if k == 0 else h[::-1], 1 if k == 0 else -1)
+        if j is None:
+            return None
+        return (k, j, True, j == n - 1) if k == 0 else (j, k, j == 0, True)
+    return None
+
+
+def _bank_top(z, s, chain, d):
+    """The index where the bank out of the dip reaches the road, following the hull `chain` out
+    from the dip bottom in direction `d`: the first vertex on it that the crest stops climbing
+    past, or None where the crest never rises above the bottom at all.
+
+    The crest from a clipped bottom inward only climbs, which is concave, so the hull hugs it and
+    the chain's first vertex is the next sample along rather than the shoulder. What marks the
+    shoulder is that the crest just beyond it runs on at a road's grade instead of a bank's, so
+    each vertex is tested against the CUT_SLOPE_M of crest outside it, as a line end part way up
+    a bank already is (_on_slope). Testing the chain's own slopes instead would miss a shoulder
+    whose road runs level for a few metres and then climbs again, since the chain steps straight
+    over a short bench; and taking the highest crest in the window would run past the shoulder to
+    whatever stands higher within the reach - a dam crest, a rail grade, or just a road grading
+    away - and lay the span level at that, raising genuine road, and seal any un-culverted low, a
+    ford or a swale, that sits between, against this module's rule that such a low is the road."""
+    for a in chain[1:]:
+        if z[a] <= z[chain[0]]:
+            continue
+        if _onward(z, s, a, d) < CUT_SLOPE_MIN:
+            return a
+    a = chain[-1]
+    return a if z[a] > z[chain[0]] else None
+
+
+def _onward(z, s, i, d, reach=CUT_SLOPE_M):
+    """The crest's rise per metre over the `reach` metres beyond i, going in direction `d`."""
+    j = i
+    while 0 <= j + d < len(z) and abs(s[j + d] - s[i]) <= reach:
+        j += d
+    ds = abs(s[j] - s[i])
+    return (z[j] - z[i]) / ds if ds > 0.0 else 0.0
+
+
+def _climb(z, s, i, direction, reach=CUT_SLOPE_M):
+    """The crest's rise per metre over the last `reach` metres of a walk in `direction` into i,
+    0.0 where there is no crest behind i to measure against. Negative where it is falling."""
+    j = i
+    while 0 <= j - direction < len(z) and abs(s[i] - s[j - direction]) < reach:
+        j -= direction
+    d = abs(s[i] - s[j])
+    return (z[i] - z[j]) / d if d > 0.0 else 0.0
+
+
+def _on_slope(z, s, i, direction, slope=CUT_SLOPE_MIN, reach=CUT_SLOPE_M):
+    """Whether the crest at i, a crown that is an end of the line itself, stands on the side
+    slope of the cut rather than on the road: it climbs more steeply than `slope` over the last
+    `reach` metres into i. A line clipped partway up the bank of a cut has no crown on that
+    side, so the hull takes the line end instead, and only this tells that end from the real
+    crown of a road that merely grades away from the culvert: a road grade is far flatter than
+    a ditch side slope."""
+    return bool(_climb(z, s, i, direction, reach) > slope)
+
+
+def _bridge_openings(bridges):
+    out = []
+    for b in bridges or ():
+        try:
+            v = np.asarray(b, float).ravel()
+        except (TypeError, ValueError):
+            continue
+        if len(v) >= 4 and np.all(np.isfinite(v[:4])):
+            out.append((v[:2], v[2:4]))
+        elif len(v) == 2 or (len(v) == 3 and np.all(np.isfinite(v[:2]))):
+            if np.all(np.isfinite(v[:2])):
+                out.append((v[:2], v[:2]))
+    return out
+
+
+def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT_DIP_MIN_M):
+    """(lines, records): carry each road / rail breakline crest across the bare-earth cut at
+    every culvert link that crosses it.
+
+    lines: [(name, (m, 3) x y crest_m)] as build() returns them, model CRS, metres.
+    culverts: the culvert links of the deck: dicts with "up" and "dn" (x, y) and optional
+      "span", "barrels", "name" (structures.boann_culverts specs), same CRS.
+    bridges: openings that must stay open, (x, y) points or (x0, y0, x1, y1) segments of
+      bridges or notches. A dip within BRIDGE_CLEAR_M of one is left as sampled.
+    A dip is bridged only when it lies at a culvert crossing and its bottom is more than
+    dip_min_m below the lower crown beside it. Between the two crowns the crest is raised to
+    the straight line joining them, never lowered. When the line ends inside the cut, the
+    crown on the other side is carried level to the end. With no culverts (or no dip at one)
+    the input list is returned as it is.
+    records: one dict per bridged dip (line, culvert, x, y, length_m, points_raised,
+    lowest_before_m, lowest_after_m, crown_m, depth_m, end_of_line)."""
+    if not lines or not culverts:
+        return lines, []
+    cvs = []
+    for cv in culverts:
+        try:
+            a = np.asarray(cv["up"], float)[:2]
+            b = np.asarray(cv["dn"], float)[:2]
+            w = float(cv.get("span") or 0.0) * max(1, int(cv.get("barrels") or 1))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        if not (np.all(np.isfinite(a)) and np.all(np.isfinite(b))):
+            continue
+        cvs.append((str(cv.get("name") or "culvert"), a, b, w))
+    if not cvs:
+        return lines, []
+    brs = _bridge_openings(bridges)
+    out, records = [], []
+    any_changed = False
+    for name, c in lines:
+        lines_c = c
+        c = np.asarray(c, float)
+        if c.ndim != 2 or c.shape[1] < 3 or len(c) < 2:
+            out.append((name, lines_c))
+            continue
+        s0 = _stations(c)
+        hits = []
+        for cnm, a, b, w in cvs:
+            reach = max(CULVERT_SEARCH_MIN_M, CULVERT_SEARCH_WIDTHS * w)
+            for sc in _crossings(c, s0, a, b):
+                hits.append((sc, cnm, reach))
+        if not hits:
+            out.append((name, lines_c))
+            continue
+        p, s = _resample(c, _CUT_STEP_M)
+        z0 = p[:, 2].copy()
+        z = z0.copy()
+        spans = []
+        for sc, cnm, reach in sorted(hits, key=lambda h: h[0]):
+            near = np.nonzero(np.abs(s - sc) <= min(CULVERT_BOTTOM_M, reach))[0]
+            if len(near) == 0 or len(z) < 3:
+                continue
+            k = int(near[np.argmin(z0[near])])
+            found = _crowns(z0, s, k, reach)
+            if found is None:
+                continue
+            li, ri, l_end, r_end = found
+            if ri - li < 2:
+                continue
+            zl, zr = float(z0[li]), float(z0[ri])
+            end_in = False
+            # the line ends inside the cut, at its bottom or part way up its side: the end is
+            # not a crown when it stands more than dip_min_m below the crown on the other side
+            # and the crest is still climbing a side slope into it (_on_slope), not running on
+            # as a road that simply sits lower than the crown across the culvert
+            l_cut = l_end and zl <= z0[k] + dip_min_m
+            r_cut = r_end and zr <= z0[k] + dip_min_m
+            if (l_end and not r_cut and zl < zr - dip_min_m
+                    and _on_slope(z0, s, li, -1)):
+                l_cut = True
+            if (r_end and not l_cut and zr < zl - dip_min_m
+                    and _on_slope(z0, s, ri, +1)):
+                r_cut = True
+            if l_cut and r_cut:
+                continue
+            if l_cut:
+                zl, end_in = zr, True
+            if r_cut:
+                zr, end_in = zl, True
+            depth = min(zl, zr) - float(z0[k])
+            if depth <= dip_min_m:
+                continue
+            # already bridged for another culvert here; two cuts either side of one crown
+            # share that crown station and only touch, so the comparison is strict
+            if any(li < b_ and a_ < ri for a_, b_ in spans):
+                continue
+            blocked = False
+            for ba, bb in brs:
+                for q in range(li, ri):
+                    if _seg_dist(p[q, :2], p[q + 1, :2], ba, bb) <= BRIDGE_CLEAR_M:
+                        blocked = True
+                        break
+                if blocked:
+                    break
+            if blocked:
+                if log is not None:
+                    log("Boann breaklines: {} dips at culvert {}, but a bridge or notch is "
+                        "there, so that opening is kept.".format(name, cnm))
+                continue
+            sl, sr = float(s[li]), float(s[ri])
+            tgt = zl + (zr - zl) * (s[li:ri + 1] - sl) / max(sr - sl, 1e-9)
+            before = z[li:ri + 1].copy()
+            new = np.maximum(before, tgt)
+            raised = new > before + 1e-9
+            if not raised.any():
+                continue
+            z[li:ri + 1] = new
+            spans.append((li, ri))
+            ib = li + int(np.argmin(before))
+            records.append({
+                "line": str(name), "culvert": cnm,
+                "x": round(float(p[k, 0]), 2), "y": round(float(p[k, 1]), 2),
+                "length_m": round(sr - sl, 2),
+                "points_raised": int(raised.sum()),
+                "lowest_before_m": round(float(before.min()), 3),
+                "lowest_after_m": round(float(new[ib - li]), 3),
+                "crown_m": [round(zl, 3), round(zr, 3)],
+                "depth_m": round(float(depth), 3),
+                "end_of_line": bool(end_in),
+            })
+        if not spans:
+            out.append((name, lines_c))
+            continue
+        any_changed = True
+        # original vertices take the bridged crest; fine points are added only inside a
+        # bridged stretch, so the written line follows the bridge even on a sparse line
+        zn = np.interp(s0, s, z)
+        inside = np.zeros(len(s), bool)
+        for li, ri in spans:
+            inside[li:ri + 1] = True
+        is_vertex = np.zeros(len(s), bool)
+        is_vertex[np.searchsorted(s, s0).clip(0, len(s) - 1)] = True
+        for v in s0:
+            is_vertex[int(np.argmin(np.abs(s - v)))] = True
+        add = inside & ~is_vertex & (np.abs(z - z0) > 1e-9)
+        rows = [(float(s0[i]), float(c[i, 0]), float(c[i, 1]), float(zn[i]))
+                for i in range(len(s0))]
+        rows += [(float(s[i]), float(p[i, 0]), float(p[i, 1]), float(z[i]))
+                 for i in np.nonzero(add)[0]]
+        rows.sort(key=lambda t: t[0])
+        out.append((name, np.array([r[1:] for r in rows], float)))
+    if not any_changed:
+        return lines, records
+    if log is not None and records:
+        log("Boann breaklines: carried the road / rail crest across the bare-earth cut at {} "
+            "culvert crossing(s) ({} crest point(s) raised to the crown beside the cut): {}."
+            .format(len(records), sum(r["points_raised"] for r in records),
+                    "; ".join("{} at {} ({:.2f} -> {:.2f} m, crowns {:.2f}/{:.2f} m)".format(
+                        r["line"], r["culvert"], r["lowest_before_m"], r["lowest_after_m"],
+                        r["crown_m"][0], r["crown_m"][1]) for r in records[:8])
+                    + ("; ..." if len(records) > 8 else "")))
+    return out, records
