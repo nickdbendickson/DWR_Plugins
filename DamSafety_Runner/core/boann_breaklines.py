@@ -437,7 +437,8 @@ BRIDGE_CLEAR_M = 5.0            # a bridge this close to the dip keeps it open
 SHOULDER_LOOKAHEAD_M = 10.0     # a top is the crown unless the crest climbs past it within this
 SHOULDER_TOL_M = 0.03          # a rise smaller than this on the way out of the dip is noise
 SPARSE_SLOPE = 0.01            # past the reach, keep climbing only up a side slope steeper than this
-          # a rise smaller than this on the way out of the dip is noise
+CUT_SLOPE_MIN = 0.05           # a line end is inside the cut only up a side slope this steep
+CUT_SLOPE_M = 2.0              # ... measured over this much crest just inside the end
 _CUT_STEP_M = 0.25              # the line is resampled this finely before the dip is found
 
 
@@ -579,6 +580,19 @@ def _shoulder(z, s, k, direction, reach):
     return best, ended
 
 
+def _on_slope(z, s, i, direction, slope=CUT_SLOPE_MIN, reach=CUT_SLOPE_M):
+    """Whether the crest at i, the outermost crest the walk in `direction` found, stands on the
+    side slope of the cut rather than on the road: it climbs more steeply than `slope` over the
+    last `reach` metres into i. A road that grades away from the culvert gives the walk nothing
+    that falls, so the walk runs to a clipped line end, but it climbs at a road grade, far
+    flatter than a ditch side slope."""
+    j = i
+    while 0 <= j - direction < len(z) and abs(s[i] - s[j - direction]) < reach:
+        j -= direction
+    d = abs(s[i] - s[j])
+    return bool(d > 0.0 and (z[i] - z[j]) / d > slope)
+
+
 def _bridge_openings(bridges):
     out = []
     for b in bridges or ():
@@ -660,11 +674,15 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
             end_in = False
             # the line ends inside the cut, at its bottom or part way up its side: the end is
             # not a crown when it stands more than dip_min_m below the crown on the other side
+            # and the crest is still climbing a side slope into it (_on_slope), not running on
+            # as a road that simply sits lower than the crown across the culvert
             l_cut = l_end and zl <= z0[k] + dip_min_m
             r_cut = r_end and zr <= z0[k] + dip_min_m
-            if l_end and not r_cut and zl < zr - dip_min_m:
+            if (l_end and not r_cut and zl < zr - dip_min_m
+                    and _on_slope(z0, s, li, -1)):
                 l_cut = True
-            if r_end and not l_cut and zr < zl - dip_min_m:
+            if (r_end and not l_cut and zr < zl - dip_min_m
+                    and _on_slope(z0, s, ri, +1)):
                 r_cut = True
             if l_cut and r_cut:
                 continue
@@ -675,8 +693,10 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
             depth = min(zl, zr) - float(z0[k])
             if depth <= dip_min_m:
                 continue
-            if any(li <= b_ and a_ <= ri for a_, b_ in spans):
-                continue                      # already bridged for another culvert here
+            # already bridged for another culvert here; two cuts either side of one crown
+            # share that crown station and only touch, so the comparison is strict
+            if any(li < b_ and a_ < ri for a_, b_ in spans):
+                continue
             blocked = False
             for ba, bb in brs:
                 for q in range(li, ri):

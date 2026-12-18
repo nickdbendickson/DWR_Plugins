@@ -181,3 +181,51 @@ def sparse_line_gets_points_inside_the_bridge_and_write_roundtrip():
     p = bls.write(os.path.join(d, "run.breakline"), out, 0.0, 0.0)
     got = json.load(open(p))["features"][0]["geometry"]["coordinates"]
     assert len(got) == len(c)
+
+
+@test
+def a_road_graded_away_past_a_culvert_is_not_taken_for_the_cut():
+    """A line clipped by the model domain a little past a culvert, grading away from it, is a
+    real road end, not the inside of the cut. Before CUT_SLOPE_MIN the end was reclassified
+    from elevation alone whenever it sat more than dip_min_m below the crown on the other
+    side, and the whole span was then laid level at that higher crown: on this profile the
+    genuine road at x=106 was lifted 100.0 -> 101.0 and the record claimed crowns
+    [101.0, 101.0], hiding the real east crest."""
+    xs = np.arange(0.0, 126.0 + 1e-9, 0.5)
+    z = np.where(xs <= 100.0, 101.0, 100.0 + 0.003 * (xs - 106.0))
+    z = np.where(np.abs(xs - 80.0) < 1.0,          # a top to stop the west walk short of x=0
+                 101.0 - 0.1 * (1.0 - np.abs(xs - 80.0)), z)
+    d = np.abs(xs - 100.0)                          # the bare-earth channel through the fill
+    z = np.where(d < 6.0, np.minimum(z, 97.0 + (z - 97.0) * d / 6.0), z)
+    road = np.column_stack([xs, np.full(len(xs), 50.0), z])
+
+    out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(100.0)])
+    c = dict(out)["road"]
+    assert len(rec) == 1, rec
+    assert not rec[0]["end_of_line"], "the end is a road crown, not the inside of the cut"
+    # the crest is carried crown to crown, so the east crown is the real road end (100.06),
+    # not the west crown repeated: before the fix both read 101.0 and the span went level
+    assert abs(min(rec[0]["crown_m"]) - 100.06) < 1e-6, rec[0]["crown_m"]
+    assert abs(_at(c, 126.0) - 100.06) < 1e-6, \
+        ("the clipped end itself is left as sampled", _at(c, 126.0))
+    assert _at(c, 106.0) < 100.7, \
+        ("the genuine road past the cut is not lifted to the west crown", _at(c, 106.0))
+    assert _at(c, 100.0) > 100.5, ("the cut itself is still bridged", _at(c, 100.0))
+    assert np.allclose(c[c[:, 0] <= 94.0, 2], road[road[:, 0] <= 94.0, 2]), \
+        "the road west of the cut is unchanged"
+
+
+@test
+def two_culverts_either_side_of_one_crown_are_both_bridged():
+    """Two cuts that meet at a single shared crown only touch: the second was skipped because
+    the already-bridged test compared the spans with <=, so its face kept the full dip."""
+    road = _road(x1=240.0, cuts=[(100.0, 20.0, 7.0), (140.0, 20.0, 7.0)])
+    out, rec = bls.bridge_culvert_cuts(
+        [("road", road)], [_culvert(100.0, name="cv_w"), _culvert(140.0, name="cv_e")])
+    c = dict(out)["road"]
+    assert len(rec) == 2, ("both culverts are bridged", [r["culvert"] for r in rec])
+    assert {r["culvert"] for r in rec} == {"cv_w", "cv_e"}, rec
+    for x in (100.0, 140.0):
+        assert _at(c, x) > 9.9, ("both cuts are raised to the crown", x, _at(c, x))
+    assert abs(_at(c, 120.0) - 10.0) < 1e-6, "the shared crown is unchanged"
+    assert np.all(np.diff(c[:, 0]) >= -1e-9), "points stay in order along the line"
