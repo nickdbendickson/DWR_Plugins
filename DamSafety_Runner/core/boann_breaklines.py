@@ -596,30 +596,38 @@ def _crowns(z, s, k, lim, dip_min_m=CULVERT_DIP_MIN_M):
     # told from a line that ends at a real shoulder, nor from one clipped high on a bank, which
     # stands above the crown across the culvert. If instead the window edge is a crest still
     # falling at the reach, there is no cut to bridge on that side at all.
-    # A crossing's two shoulders are the same road and sit within a few tenths of each other, so a
-    # crown far below the other has stopped short, on a step on the channel floor: outlet scour, a
-    # bed nick, a riprap apron edge. The crest beyond such a step runs flat along the floor exactly
-    # as it runs flat along the road beyond a real shoulder, so nothing at the step itself tells
-    # them apart; the disagreement does. Walk the low side on from where it stopped, and keep what
-    # it finds only if that is higher and still no higher than the crown across the culvert. The
-    # cap is what keeps the walk honest: the far crown is road, so nothing accepted here can stand
-    # above the road, and ground that rises past it - a dike, a levee, a rail grade - is refused
-    # and the first stop stands, as does an asymmetric road whose far side is genuinely higher.
-    # The cap is a guard and not a case the tests pin: on every profile tried, a step far enough
-    # from the bottom to be read as a bank is also far enough for the grade test to refuse it, so
-    # the second walk runs only where the first stopped on the bed near the bottom and what it
-    # then finds is the road itself. It costs two comparisons and bounds what the walk can do.
-    # Before, 0.25 m of scour on a 13 m floor left a 2 m face open and the record said the
-    # crossing was closed.
-    if li is not None and ri is not None and abs(z[li] - z[ri]) > dip_min_m:
-        if z[li] < z[ri]:
-            j = _bank_top(z, s, range(li, lo - 1, -1), -1, dip_min_m) if li > lo else None
-            if j is not None and z[li] < z[j] <= z[ri]:
-                li = j
-        else:
-            j = _bank_top(z, s, range(ri, hi + 1), 1, dip_min_m) if ri < hi else None
-            if j is not None and z[ri] < z[j] <= z[li]:
-                ri = j
+    # A crown that stands in the bottom half of the cut is not a crown: a crossing's two shoulders
+    # are the same road, so a side that stopped that far down stopped on a step inside the cut -
+    # outlet scour, a bed nick, a riprap apron edge - where the crest just beyond runs flat along
+    # the channel floor exactly as it runs flat along the road beyond a real shoulder. Walk that
+    # side on from where it stopped, and keep what it finds only if it is higher and still no
+    # higher than the crown across the culvert.
+    #
+    # Both halves of that test are needed, and each was learnt the hard way. Without the cap, the
+    # walk takes a dike, a levee or a rail grade beyond the road; the far crown is road, so capping
+    # there is what holds the crest to the road. Without the depth test, the walk runs at a crown
+    # that is the real shoulder of a road genuinely lower on that side: with the road 0.5 m lower
+    # and a steep 0.5 m rise 2 to 3 m past its shoulder - a field approach, a driveway berm, an old
+    # grade - the span grew from 19 m to 24 m and half a metre of real road was raised, which the
+    # cap cannot catch because it bounds the crown against the far crown while the road being
+    # raised is the near one. A shoulder sits at the top of its bank, so requiring the low crown to
+    # be in the bottom half of the cut separates the two: a 0.25 m step on a 2 m cut's floor is an
+    # eighth of the way up, where that road's shoulder was three quarters. The tests pin the cap on the
+    # left walk only; the right is its mirror, and writing the same geometry the other way round
+    # moves the dip bottom to the far edge of a flat channel floor, which changes the answer for
+    # the dilution reason documented above rather than for anything to do with the cap.
+    if li is not None and ri is not None:
+        lo_i, hi_i = (li, ri) if z[li] < z[ri] else (ri, li)
+        zb = z[k]
+        if z[lo_i] - zb > dip_min_m and (z[lo_i] - zb) * 2.0 < z[hi_i] - zb:
+            if lo_i == li:
+                j = _bank_top(z, s, range(li, lo - 1, -1), -1, dip_min_m) if li > lo else None
+                if j is not None and z[li] < z[j] <= z[ri]:
+                    li = j
+            else:
+                j = _bank_top(z, s, range(ri, hi + 1), 1, dip_min_m) if ri < hi else None
+                if j is not None and z[ri] < z[j] <= z[li]:
+                    ri = j
     l_in, r_in = li is None, ri is None
     if l_in:
         if lo != 0:

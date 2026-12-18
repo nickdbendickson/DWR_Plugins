@@ -643,13 +643,69 @@ def two_copies_of_one_vertex_keep_the_lower_crest():
 
 
 @test
+def a_road_lower_on_one_side_keeps_its_own_shoulder():
+    """The second walk at a low crown is held to the bottom half of the cut, and this is why. A
+    road that genuinely sits lower on one side of a crossing puts its shoulder below the crown
+    across the culvert, and that shoulder is real: walking on from it takes whatever rises next,
+    which on a county road is a field approach, a driveway berm or an old grade a few metres past
+    the shoulder. Without the depth test the crown moved to the top of such a rise - the span grew
+    from 19.0 m to 24.0 m and 0.50 m of genuine road past the shoulder was raised - and the cap
+    cannot catch it, because the cap bounds the new crown against the FAR crown while the road
+    being raised is the near one. A shoulder sits at the top of its bank: this one is three
+    quarters of the way up the cut, where a step on the floor is an eighth."""
+    xs = np.arange(-80.0, 80.0 + 1e-9, 0.5)
+    cv = {"name": "cv", "up": [0.0, 30.0], "dn": [0.0, 70.0], "span": 1.2, "barrels": 1}
+    for drop in (0.3, 0.5):
+        for gap, slope in ((2.0, 0.5), (3.0, 0.5), (3.0, 0.25)):
+            d = np.abs(xs)
+            z = np.where(d <= 6.0, 98.0, np.where(d <= 10.0, 98.0 + (d - 6.0) * 0.5, 100.0))
+            east = xs > 0.0
+            z = np.where(east & (d > 6.0),
+                         np.minimum(98.0 + (d - 6.0) * 0.5, 100.0 - drop), z)
+            x0 = 10.0 + gap                     # ... and the ground rises again just past it
+            z = np.where(east & (d > x0),
+                         np.minimum(100.0 - drop + (d - x0) * slope, 100.0), z)
+            road = np.column_stack([xs, np.full(len(xs), 50.0), z])
+            out, rec = bls.bridge_culvert_cuts([("road", road)], [cv])
+            c = dict(out)["road"]
+            tag = (drop, gap, slope)
+            assert len(rec) == 1, (tag, "the cut is bridged", rec)
+            assert abs(min(rec[0]["crown_m"]) - (100.0 - drop)) < 1e-6, \
+                (tag, "the lower road's own shoulder is the crown", rec[0]["crown_m"])
+            assert rec[0]["length_m"] <= 19.5 + 1e-6, \
+                (tag, "so the span is the cut and not the rise beyond it", rec[0]["length_m"])
+            worst = max(float(_at(c, x) - np.interp(x, xs, z)) for x in xs if x > 10.5)
+            assert worst < 1e-6, (tag, "and no road past that shoulder is raised", worst)
+
+    # And the cap, the other half of the test. Here the low crown IS a step inside the cut - the
+    # lip of a 0.35 m scour pool, an eighth of the way up - so the second walk runs; but the ground
+    # that way climbs straight onto a 1.5 m dike with no shoulder between, and the dike stands
+    # above the road across the culvert. Capping at that far crown refuses it and the lip holds, so
+    # the face is left part open instead of having 1.5 m of dike laid across the crossing.
+    z = np.where(np.abs(xs) <= 6.5, 98.0,
+                 np.where(np.abs(xs) <= 10.5, 98.0 + (np.abs(xs) - 6.5) * 0.5, 100.0))
+    z = np.where(np.abs(xs) <= 2.0, 97.65, z)                       # the pool
+    z = np.where(xs < -6.5, np.minimum(98.0 + (-6.5 - xs) * 0.12, 101.5), z)   # ramp onto a dike
+    for side, road in ((-1.0, np.column_stack([xs, np.full(len(xs), 50.0), z])),):
+        out, rec = bls.bridge_culvert_cuts([("road", road)], [cv])
+        c = dict(out)["road"]
+        assert len(rec) == 1, (side, "the cut is bridged", rec)
+        assert max(rec[0]["crown_m"]) <= 100.0 + 1e-6, \
+            (side, "the dike is refused as a crown", rec[0]["crown_m"])
+        inside = np.abs(c[:, 0]) <= 11.0
+        assert float(c[inside, 2].max()) <= 100.0 + 1e-6, \
+            (side, "so no crest in the cut stands above the road", float(c[inside, 2].max()))
+
+
+@test
 def a_step_on_the_channel_floor_is_not_taken_for_the_shoulder():
     """Outlet scour, a bed nick or a riprap apron edge puts a step on the floor of the channel.
     The crest just beyond such a step runs flat along the floor, exactly as it runs flat along the
     road beyond a real shoulder, so the step passes the shoulder test and the walk stops on the
-    channel bed. The two sides are searched independently, and their disagreeing is what gives it
-    away: a real crossing's crowns sit within a few tenths of each other. Before, 0.25 m of scour
-    on a 13 m floor left a 2 m face open and the record said the crossing was closed."""
+    channel bed. What gives it away is where that crown sits: a crossing's two shoulders are the
+    same road, so a crown in the bottom half of the cut stopped on a step, where a road genuinely
+    lower on one side still has its shoulder near the top. Before, 0.25 m of scour on a 13 m floor
+    left a 2 m face open and the record said the crossing was closed."""
     xs = np.arange(-70.0, 70.0 + 1e-9, 1.0)
 
     def ground(floor_hw=6.5, pool=0.0, step=0.0):
@@ -664,7 +720,8 @@ def a_step_on_the_channel_floor_is_not_taken_for_the_shoulder():
 
     cv = {"name": "cv", "up": [0.0, 30.0], "dn": [0.0, 70.0], "span": 1.2, "barrels": 1}
     closes = [("no step", ground())]
-    closes += [("a %.2f m bed step" % q, ground(step=q)) for q in (0.25, 0.35)]
+    closes += [("a %.2f m bed step" % q, ground(step=q)) for q in (0.15, 0.25, 0.35)]
+    closes += [("%.2f m of outlet scour" % q, ground(pool=q)) for q in (0.20, 0.25, 0.35)]
     closes += [("0.35 m of scour on an 8 m floor", ground(4.0, pool=0.35))]
     for tag, z in closes:
         road = np.column_stack([xs, np.full(len(xs), 50.0), z])
@@ -675,14 +732,12 @@ def a_step_on_the_channel_floor_is_not_taken_for_the_shoulder():
             (tag, "the face is closed to the road, not to the channel bed", float(c[:, 2].min()))
         assert min(rec[0]["crown_m"]) > 99.99, (tag, "both crowns are the road", rec[0]["crown_m"])
 
-    # A pool centred on the culvert, on a floor too wide for the crest beyond its lip to read as
-    # anything but road, is the one shape that still stops the walk on the bed, and it does so on
-    # both sides at once, so the crowns agree and nothing gives it away. What the module still
-    # guarantees is the direction: the face is left part open, never raised past the road. Boann
-    # keeps the lowest crest on a face, so a face left low passes water the real road would hold,
-    # where over-raising would dam water that should flow.
-    for q in (0.25, 0.35, 0.5, 0.8):
-        tag, z = "%.2f m of outlet scour" % q, ground(pool=q)
+    # A pool deep enough to stop BOTH walks on the bed is the shape the second walk cannot help
+    # with: the crowns then agree, neither is in the bottom half of a cut measured to the other,
+    # and nothing marks it. What the module guarantees there is the direction: the face is left
+    # part open, never raised past the road. Boann keeps the lowest crest on a face, so a face left
+    # low passes water the real road would hold, where over-raising would dam water that flows.
+    for tag, z in [("%.2f m of outlet scour" % q, ground(pool=q)) for q in (0.5, 0.8)]:
         road = np.column_stack([xs, np.full(len(xs), 50.0), z])
         out, rec = bls.bridge_culvert_cuts([("road", road)], [cv])
         c = dict(out)["road"]
