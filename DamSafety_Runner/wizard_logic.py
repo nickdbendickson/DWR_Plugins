@@ -165,6 +165,125 @@ def dem_cell_note(dem_cell_m, cell_m):
                 round(d, 1), c, (d / c) ** 2, round(d, 1), round(d, 1)))
 
 
+def _to_international_feet(value, unit_text, z_units):
+    """value in the raster's stated unit -> international feet. None when auto has no unit."""
+    from .core.gdal_io import Z_FEET, Z_METERS, Z_US_FEET, Z_TAG_WRONG
+    from .core.units import FT, US_FT
+    choice = Z_TAG_WRONG.get(z_units or "auto", z_units or "auto")
+    if choice == Z_FEET:
+        return float(value)
+    if choice == Z_US_FEET:
+        return float(value) * US_FT / FT
+    if choice == Z_METERS:
+        return float(value) / FT
+    unit = (unit_text or "").lower()
+    if not unit.strip():
+        return None
+    if "us" in unit and ("ft" in unit or "foot" in unit or "feet" in unit or "survey" in unit):
+        return float(value) * US_FT / FT
+    if "ft" in unit or "foot" in unit or "feet" in unit:
+        return float(value)
+    return float(value) / FT
+
+
+def cell_finer_than_dem(dem_cell_m, cell_m):
+    """True when the model cell is finer than the DEM (the note dem_cell_note returns)."""
+    return bool(dem_cell_note(dem_cell_m, cell_m))
+
+
+def _map_unit_m(ds, gt, osr):
+    """(x, y) metres per map unit of a raster, read the way core/gdal_io.native_cell_m reads
+    them: a projected CRS's linear units (1.0 m, 0.3048 for a State-Plane-foot DEM), a
+    geographic CRS's degrees at the raster's centre latitude."""
+    try:
+        wkt = ds.GetProjection() or ""
+        if not wkt:
+            return (1.0, 1.0)
+        srs = osr.SpatialReference()
+        srs.ImportFromWkt(wkt)
+        if srs.IsGeographic():
+            lat = gt[3] + gt[5] * ds.RasterYSize / 2.0
+            return (111320.0 * max(math.cos(math.radians(lat)), 0.1), 111320.0)
+        unit = float(srs.GetLinearUnits() or 1.0)
+        return (unit, unit)
+    except Exception:                                            # noqa: BLE001
+        return (1.0, 1.0)
+
+
+def crest_ft_from_dem(path, x, y, authid="", radius_m=30.0, z_units="auto"):
+    """Highest ground within radius_m of (x, y), in international feet, or None.
+
+    authid is the point's CRS (EPSG:4326 for a lon/lat dam point). z_units is the Terrain
+    page's elevation choice (auto, feet, us survey feet, metres, or a "tag is wrong"
+    choice). An explicit choice wins over the band's unit tag. Auto with no unit tag
+    returns None, so a feet file that records no unit is not treated as metres.
+    """
+    try:
+        from osgeo import gdal, osr
+        import numpy as np
+    except ImportError:
+        return None
+    ds = gdal.Open(str(path))
+    if ds is None:
+        return None
+    try:
+        gt = ds.GetGeoTransform()
+        band = ds.GetRasterBand(1)
+        if gt is None or band is None or not gt[1]:
+            return None
+        px, py = float(x), float(y)
+        src_auth = (authid or "").strip()
+        if not src_auth and abs(px) <= 180 and abs(py) <= 90:
+            src_auth = "EPSG:4326"
+        if src_auth:
+            src, dst = osr.SpatialReference(), osr.SpatialReference()
+            src.SetFromUserInput(src_auth)
+            wkt = ds.GetProjection() or ""
+            if wkt:
+                dst.ImportFromWkt(wkt)
+            else:
+                dst.ImportFromEPSG(5070)
+            src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            dst.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            px, py, _z = osr.CoordinateTransformation(src, dst).TransformPoint(px, py)
+        col = int(round((px - gt[0]) / gt[1]))
+        row = int(round((py - gt[3]) / gt[5])) if gt[5] else 0
+        # radius_m is metres; the grid is in map units (feet, degrees) until converted
+        mx, my = _map_unit_m(ds, gt, osr)
+        radx = max(1, int(math.ceil(float(radius_m) / (abs(gt[1]) * mx))))
+        rady = max(1, int(math.ceil(float(radius_m) / (abs(gt[5]) * my)))) if gt[5] else radx
+        xoff = max(0, col - radx)
+        yoff = max(0, row - rady)
+        xsize = min(ds.RasterXSize - xoff, radx * 2 + 1)
+        ysize = min(ds.RasterYSize - yoff, rady * 2 + 1)
+        if xsize < 1 or ysize < 1:
+            return None
+        arr = band.ReadAsArray(xoff, yoff, xsize, ysize)
+        if arr is None:
+            return None
+        nodata = band.GetNoDataValue()
+        vals = np.array(arr, dtype=float)
+        if nodata is not None:
+            vals[vals == nodata] = np.nan
+        # cells whose centre is within radius_m of the point
+        cols = xoff + np.arange(xsize) + 0.5
+        rows = yoff + np.arange(ysize) + 0.5
+        xx = gt[0] + cols * gt[1]
+        yy = gt[3] + rows * gt[5]
+        gx, gy = np.meshgrid(xx, yy)
+        near = np.hypot((gx - px) * mx, (gy - py) * my) <= float(radius_m)
+        picked = vals[near]
+        picked = picked[np.isfinite(picked)]
+        if picked.size == 0:
+            return None
+        high = float(np.nanmax(picked))
+        return _to_international_feet(high, band.GetUnitType() or "", z_units)
+    except Exception:
+        return None
+    finally:
+        ds = None
+
+
 def dwr_dam_id(structure_id):
     """3.168.0: 'DWR-2801' for a DWR structure number (2801, '02801', 2801.0), the Dam ID the
     sample dam, the batch and Screening give it; anything else is returned as text."""
@@ -521,6 +640,9 @@ def validate_page(page, a, exists=os.path.isfile, isdir=os.path.isdir, models=No
         cell = a.get("cell_m")
         if cell is None or cell < 1.0:
             errors.append("The cell size must be at least 1 m.")
+        elif cell_finer_than_dem(a.get("dem_cell_m"), cell) and not a.get("fine_cell_ok"):
+            errors.append(dem_cell_note(a.get("dem_cell_m"), cell)
+                          + " Tick \"Use a cell finer than this DEM\" to continue.")
         elif cell < 5.0:
             warnings.append("A cell size under 5 m makes very large models; use the estimate "
                             "below before running.")

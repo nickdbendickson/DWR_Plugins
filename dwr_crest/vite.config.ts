@@ -29,6 +29,10 @@ export default defineConfig(({ command, isPreview }) => ({
     strictPort: true,
   },
   resolve: { tsconfigPaths: true },
+  // leaflet-draw is first imported by the Flood map. Leaving it out of the
+  // prebundle makes that first visit 504 (Outdated Optimize Dep) and the route
+  // error boundary replaces the whole desk.
+  optimizeDeps: { include: ["leaflet", "leaflet-draw"] },
   plugins: [
     tailwindcss(),
     tanstackStart(),

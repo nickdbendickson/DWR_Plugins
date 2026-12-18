@@ -146,6 +146,9 @@ export function HybridSetup({
             </Suspense>
           </ClientOnly>
           <FlagStack flags={flags} />
+          {dam.lat == null || dam.lon == null || !Number.isFinite(dam.lat) || !Number.isFinite(dam.lon) ? (
+            <p className="px-3 py-1 text-xs text-muted">No dam location yet. The map shows North Dakota, not a chosen site.</p>
+          ) : null}
         </div>
       </div>
 

@@ -1,4 +1,4 @@
-import type { DamGeometry, DamRecord, GeoJSONFeature, ReceptorSeed } from "./types";
+import type { Analysis, DamGeometry, DamRecord, GeoJSONFeature, ReceptorSeed } from "./types";
 
 const point = (lon: number, lat: number): GeoJSONFeature => ({
   type: "Feature",
@@ -221,22 +221,36 @@ export function blankDam(): DamRecord {
     name: "Untitled embankment",
     nid: "NEW",
     county: "",
-    year: new Date().getFullYear(),
+    year: Number.NaN,
     heightFt: 20,
     lengthFt: 800,
-    crestFt: 100,
-    streambedFt: 82,
     // Blank until the owner supplies them; never invent outlet levels.
     spillwayFt: Number.NaN,
     normalPoolFt: Number.NaN,
     storageAcFt: 200,
     drainageMi2: 4,
-    statedDatum: "Local",
-    demCrestFt: 1550,
+    // NAVD88 with no elevations: a Local crest of 100 ft and a DEM crest of 1,550 ft
+    // showed a 1,450 ft offset before the user had typed anything.
+    statedDatum: "NAVD88",
+    demCrestFt: Number.NaN,
+    crestFt: Number.NaN,
+    streambedFt: Number.NaN,
     // Piping by default (PierreD, 2026-11-05): the Runner's and the ND Dam Safety screening default.
     failureMode: "piping",
     method: "froehlich",
     engine: "lisflood",
-    receptors: valley("new"),
+    receptors: valley("new").map((r) => ({ ...r, source: "sample" as const })),
+  };
+}
+
+/** Mark the starter receptors on an analysis. The shared engine stays free of this label. */
+export function withSampleSeeds(dam: DamRecord, result: Analysis): Analysis {
+  const seeds = new Set(dam.receptors.filter((r) => r.source === "sample").map((r) => r.id));
+  return {
+    ...result,
+    flood: {
+      ...result.flood,
+      receptors: result.flood.receptors.map((r) => ({ ...r, sampleSeed: seeds.has(r.id) })),
+    },
   };
 }
