@@ -570,3 +570,53 @@ def a_cut_wider_than_the_culverts_reach_is_followed_only_that_far():
     worst = max(_at(c, x) - np.interp(x, xs, z) for x in np.arange(0.0, 600.1, 2.0)
                 if abs(x - 300.0) > reach)
     assert worst < 1e-6, ("no crest outside the reach is raised at all", worst)
+
+
+@test
+def a_wide_bridge_opening_is_kept_open_across_its_whole_width():
+    """An inventory bridge is a point with the half span of its opening, not a line. Keeping only
+    the centre left the opening 5 m wide (BRIDGE_CLEAR_M), so a cut inside a wide deck but further
+    than that from the centre read as unbridged and the crest was carried over the bridge."""
+    road = _road(cuts=[(100.0, 6.0, 6.8)])
+    half = 20.0
+    for dx, carried in ((0.0, False), (12.0, False), (half + bls.BRIDGE_CLEAR_M + 8.0, True)):
+        out, rec = bls.bridge_culvert_cuts(
+            [("road", road)], [_culvert(100.0)], [(100.0 + dx, 50.0, half)])
+        c = dict(out)["road"]
+        if carried:
+            assert len(rec) == 1 and _at(c, 100.0) > 9.9, \
+                ("a bridge well clear of the cut does not keep it open", dx, rec)
+        else:
+            assert rec == [], ("the cut sits in the bridge opening", dx, rec)
+            assert np.array_equal(c, road), ("and the crest is untouched", dx)
+    # a bridge given as a line still uses its two ends, with no radius
+    out, rec = bls.bridge_culvert_cuts(
+        [("road", road)], [_culvert(100.0)], [(100.0, 30.0, 100.0, 70.0)])
+    assert rec == [], ("a bridge line across the cut keeps it open", rec)
+    # a half span of nan or a negative one is ignored, not propagated into the clearance
+    for bad in (float("nan"), -50.0):
+        out, rec = bls.bridge_culvert_cuts(
+            [("road", road)], [_culvert(100.0)], [(100.0 + 40.0, 50.0, bad)])
+        assert len(rec) == 1, ("a bad half span falls back to the point", bad, rec)
+
+
+@test
+def two_copies_of_one_vertex_keep_the_lower_crest():
+    """Joining two centrelines repeats their shared vertex, and crest_line takes each copy's
+    sampling swath from its own neighbours, so the copies can carry different crests. Both take
+    the lower - the one Boann keeps on that face - where before the pair took whichever came
+    second and the lower crest at that point was lost."""
+    c = np.array([[0.0, 0.0, 10.0], [10.0, 0.0, 9.0], [10.0, 0.0, 9.4], [20.0, 0.0, 10.0]])
+    p, s = bls._resample(c, 0.25)
+    rep = np.nonzero(np.diff(s) <= 0.0)[0]
+    assert len(rep) == 1 and abs(s[rep[0]] - 10.0) < 1e-9, ("the station repeats", s[rep])
+    assert abs(p[rep[0], 2] - 9.0) < 1e-9 and abs(p[rep[0] + 1, 2] - 9.0) < 1e-9, \
+        ("both copies take the lower crest", p[rep[0]:rep[0] + 2, 2])
+    # and the crest written back to the original vertices is that lower one, not the later
+    assert abs(float(np.interp(bls._stations(c), s, p[:, 2])[1]) - 9.0) < 1e-9
+    # three coincident copies collapse to the lowest of the three
+    c3 = np.array([[0.0, 0.0, 10.0], [10.0, 0.0, 9.4], [10.0, 0.0, 9.0],
+                   [10.0, 0.0, 9.2], [20.0, 0.0, 10.0]])
+    p3, s3 = bls._resample(c3, 0.25)
+    at10 = p3[np.abs(s3 - 10.0) < 1e-9, 2]
+    assert len(at10) == 3 and np.allclose(at10, 9.0), ("the lowest of the three", at10)

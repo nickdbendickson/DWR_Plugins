@@ -455,7 +455,14 @@ def _resample(c, step):
             f = k / n
             pts.append(c[i] + (c[i + 1] - c[i]) * f)
             ss.append(s[i] + L * f)
-    return np.asarray(pts, float), np.asarray(ss, float)
+    pts, ss = np.asarray(pts, float), np.asarray(ss, float)
+    # A line joined from two centrelines repeats their shared vertex, and crest_line takes each
+    # copy's sampling swath from its own neighbours (np.gradient), so two copies of one point can
+    # carry different crests. Both take the lower, which is the one Boann keeps on that face;
+    # without it the pair took whichever came second, losing the lower crest at that point.
+    for i in np.nonzero(np.diff(ss) <= 0.0)[0]:
+        pts[i:i + 2, 2] = pts[i:i + 2, 2].min()
+    return pts, ss
 
 
 def _pt_seg_dist(pts, a, b):
@@ -682,6 +689,11 @@ def _on_slope(z, s, i, direction, slope=CUT_SLOPE_MIN, reach=CUT_SLOPE_M):
 
 
 def _bridge_openings(bridges):
+    """[(a, b, radius)] for each opening to keep: a line end to end, or a point with the half
+    span of its opening. An inventory crossing is a point and its opening can be tens of metres
+    wide, so that half span has to come through - taken as a bare point, a cut anywhere in such
+    an opening but more than BRIDGE_CLEAR_M from its centre read as unbridged and the crest was
+    carried over the bridge."""
     out = []
     for b in bridges or ():
         try:
@@ -689,10 +701,10 @@ def _bridge_openings(bridges):
         except (TypeError, ValueError):
             continue
         if len(v) >= 4 and np.all(np.isfinite(v[:4])):
-            out.append((v[:2], v[2:4]))
-        elif len(v) == 2 or (len(v) == 3 and np.all(np.isfinite(v[:2]))):
-            if np.all(np.isfinite(v[:2])):
-                out.append((v[:2], v[:2]))
+            out.append((v[:2], v[2:4], 0.0))
+        elif len(v) in (2, 3) and np.all(np.isfinite(v[:2])):
+            r = float(v[2]) if len(v) == 3 and np.isfinite(v[2]) else 0.0
+            out.append((v[:2], v[:2], max(r, 0.0)))
     return out
 
 
@@ -785,9 +797,9 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
             if any(li < b_ and a_ < ri for a_, b_ in spans):
                 continue
             blocked = False
-            for ba, bb in brs:
+            for ba, bb, br in brs:
                 for q in range(li, ri):
-                    if _seg_dist(p[q, :2], p[q + 1, :2], ba, bb) <= BRIDGE_CLEAR_M:
+                    if _seg_dist(p[q, :2], p[q + 1, :2], ba, bb) <= BRIDGE_CLEAR_M + br:
                         blocked = True
                         break
                 if blocked:

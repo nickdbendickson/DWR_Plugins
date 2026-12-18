@@ -3274,10 +3274,14 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         a bridge or notch stays open. Without culvert links the lines are returned as they are."""
         links = _cut_open.get("links") or []
         if not lines or not links:
+            # no bridges this pass, so the key cannot keep an earlier pass's records
+            report["boann_breakline_culvert_bridges"] = []
             return lines
         openings = []
         try:
-            openings += [(x, y) for x, y, _h in _bridge_points(st)]
+            # (x, y, half span): an inventory bridge is a point, and its opening can be tens of
+            # metres wide, so the half span goes through with it
+            openings += [(x, y, h) for x, y, h in _bridge_points(st)]
         except Exception:                                        # noqa - report only
             pass
         for s_ in getattr(st, "structures", None) or []:
