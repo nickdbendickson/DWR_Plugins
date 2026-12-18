@@ -421,3 +421,51 @@ def boannmesh_generate_rewrites_an_area_with_a_latin1_name():
         assert b"Storage Area=Caf\xe9" in open(g01, "rb").read()
     finally:
         shutil.rmtree(d)
+
+
+
+def _corner_ring(deg, length=300.0):
+    """The 1000 x 800 ft rectangle with one outward corner of deg degrees at the middle of its
+    right side (vertex 4)."""
+    import math
+    t = math.radians(deg)
+    return np.array([[0.0, 0.0], [1000.0, 0.0],
+                     [1000.0, 400.0 - length * math.sin(t / 2)],
+                     [1000.0 + length * math.cos(t / 2), 400.0],
+                     [1000.0, 400.0 + length * math.sin(t / 2)],
+                     [1000.0, 800.0], [0.0, 800.0]])
+
+
+@test
+def boannmesh_warns_on_perimeter_corners_between_20_and_40_degrees():
+    """3.181.0: HEC-RAS 7.0.2 stopped the Absaraka ND00199 export with "2 face errors detected on
+    the perimeter of the mesh" on 33.8 and 39.0 deg corners, which the 20 deg check let through.
+    gate() warns about 20-40 deg corners (the chamfer threshold hecras_perim.MIN_ANGLE_DEG) and
+    never fails on them; under 20 deg still fails with sharp_fail."""
+    _need()
+    from nd_breach_runner.core import hecras_perim as hp
+    assert hp.MIN_ANGLE_DEG == 40.0
+
+    def face_warns(g):
+        return [w for w in g["warn"] if "face errors detected on the perimeter" in w]
+
+    r35 = _corner_ring(35.0)
+    for sf in (False, True):
+        g = bm.gate(_grid(), r35, 100.0, clip=bm.perimeter_clip(r35), sharp_fail=sf)
+        w = face_warns(g)
+        assert g["ok"] and not g["why"] and len(w) == 1, (sf, g["ok"], g["why"], g["warn"])
+        assert "perimeter corner 4 at (1286.1, 400.0) is 35 deg" in w[0], w
+        assert "perim_chamfer on" in w[0], w
+        assert not g["risk"], g["risk"]
+
+    r50 = _corner_ring(50.0)
+    for sf in (False, True):
+        g = bm.gate(_grid(), r50, 100.0, clip=bm.perimeter_clip(r50), sharp_fail=sf)
+        assert g["ok"] and not face_warns(g), (sf, g["why"], g["warn"])
+
+    r15 = _corner_ring(15.0)
+    g = bm.gate(_grid(), r15, 100.0, clip=bm.perimeter_clip(r15), sharp_fail=True)
+    assert not g["ok"] and any("is 15 deg (under 20" in w for w in g["why"]), g["why"]
+    assert not face_warns(g), g["warn"]          # under 20 deg: the existing sharp-corner line
+    g1 = bm.gate(_grid(), r15, 100.0, clip=bm.perimeter_clip(r15))
+    assert g1["ok"] and g1["risk"] and not face_warns(g1), g1
