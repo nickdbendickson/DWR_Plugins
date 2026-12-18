@@ -190,6 +190,53 @@ def sparse_line_gets_points_inside_the_bridge_and_write_roundtrip():
 
 
 @test
+def a_repeated_vertex_does_not_stall_the_hull():
+    """Joining two road centrelines at their shared endpoint leaves that vertex twice, and those
+    joins sit at feature splits - stream crossings among them. densify re-emits a zero-length
+    segment as one point and _resample gives it an identical station, so the duplicate reaches
+    the hull. Keeping both froze a zero-length step into the chain that no later comparison could
+    pop back past, because a pop test across it has nothing to divide by: the chain stalled there
+    and came back concave. A duplicate at the channel bottom left that bottom on the chain, so no
+    edge spanned it and the crossing was abandoned outright - crest 6.800 m against a 10.000 m
+    crown, the face 3.2 m open and no record and no log line to say so - and one half way down
+    the bank took a crown of 8.400 m, leaving the channel 1.6 m low."""
+    xs = np.arange(0.0, 200.0 + 1e-9, 0.5)
+    base = _road(cuts=[(100.0, 6.0, 6.8)])
+    for where in (100.0, 97.0, 80.0):                 # the bottom, the bank, the road
+        i = int(np.argmin(np.abs(xs - where)))
+        road = np.insert(base, i, base[i], axis=0)
+        out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(100.0)])
+        c = dict(out)["road"]
+        assert len(rec) == 1, (where, rec)
+        assert abs(min(rec[0]["crown_m"]) - 10.0) < 1e-6, \
+            ("both crowns are the road, not a point on the bank", where, rec[0]["crown_m"])
+        assert _at(c, 100.0) > 9.99, ("the face is closed", where, _at(c, 100.0))
+
+    # and the chain itself stays convex across a repeated station
+    s = np.array([0.0, 1.0, 2.0, 2.0, 3.0, 4.0, 5.0])
+    z = np.array([10.0, 8.0, 6.0, 6.0, 7.0, 9.0, 10.0])
+    h = bls._upper_hull(s, z, 0, len(s) - 1)
+    assert len(set(s[i] for i in h)) == len(h), ("a station appears twice on the hull", h)
+    sl = [(z[b] - z[a]) / (s[b] - s[a]) for a, b in zip(h[:-1], h[1:])]
+    assert all(x >= y - 1e-12 for x, y in zip(sl[:-1], sl[1:])), ("the chain is concave", h, sl)
+
+    # two vertices can share a station and not a height, where the lines joined there were
+    # sampled against different cells. The crest at that station is the higher of the two, so
+    # that is the one the hull keeps: taking the lower would put the chain, and a crown with it,
+    # below the crest that is really there.
+    # a bank flattening onto a road, so every station on it is a vertex of the hull
+    s = np.array([0.0, 1.0, 2.0, 2.0, 3.0, 4.0])
+    for lo_first in (True, False):
+        z = np.array([0.0, 5.0, 7.0, 7.5, 8.0, 8.2]) if lo_first else \
+            np.array([0.0, 5.0, 7.5, 7.0, 8.0, 8.2])
+        h = bls._upper_hull(s, z, 0, len(s) - 1)
+        on = [i for i in h if s[i] == 2.0]
+        assert len(on) == 1, ("the repeated station is on the hull exactly once", lo_first, h)
+        assert abs(z[on[0]] - 7.5) < 1e-12, \
+            ("the hull keeps the higher crest at a repeated station", lo_first, h, z[on[0]])
+
+
+@test
 def a_road_graded_away_past_a_culvert_is_not_taken_for_the_cut():
     """A line clipped by the model domain a little past a culvert, grading away from it, is a
     real road end, not the inside of the cut. Before CUT_SLOPE_MIN the end was reclassified
@@ -271,6 +318,51 @@ def a_line_clipped_on_the_floor_of_the_channel_is_still_bridged():
             ("the face at the clipped end is closed to the far crown", where, _at(c, cx))
         assert abs(_at(c, far) - 100.0) < 1e-6, \
             ("the road away from the cut is unchanged", where, _at(c, far))
+
+
+@test
+def a_clipped_bottom_takes_the_bank_top_and_not_the_highest_crest_near_it():
+    """The crown for a line clipped on the channel floor is the top of the bank out of it, found
+    by following the hull out and stopping where the crest beyond a vertex runs on at a road's
+    grade rather than a bank's. Taking the highest crest within the reach instead ran past the
+    shoulder to whatever stood higher - a dam crest, a rail grade, or just a road grading away -
+    and, because a clipped bottom always reads as inside the cut, laid the span level at that:
+    genuine road raised into a wall, and any un-culverted low between it and the shoulder sealed
+    along with it, against this module's rule that a low with no culvert is the road."""
+    xs = np.arange(0.0, 60.0 + 1e-9, 0.5)
+    bank = 94.0 + xs * 0.5                                  # 2:1 up out of a 6 m cut to x=12
+    flat = np.where(xs < 12.0, bank, 100.0)
+
+    # a road that runs level a few metres and then climbs steeply to a crest beyond
+    z = np.where(xs < 20.0, flat, np.where(xs < 28.0, 100.0 + (xs - 20.0) * 0.75, 106.0))
+    out, rec = bls.bridge_culvert_cuts([("road", np.column_stack(
+        [xs, np.full(len(xs), 50.0), z]))], [_culvert(0.0)])
+    c = dict(out)["road"]
+    assert len(rec) == 1 and abs(rec[0]["length_m"] - 12.0) < 1e-6, rec
+    assert abs(_at(c, 16.0) - 100.0) < 1e-6, \
+        ("the level road short of the crest is not raised to it", _at(c, 16.0))
+
+    # a road simply graded away at 2 %, and the same with an un-culverted swale 10 m past it
+    graded = np.where(xs < 12.0, bank, 100.0 + 0.02 * (xs - 12.0))
+    d = np.abs(xs - 22.0)
+    swale = np.where(d < 4.0, np.minimum(graded, 98.5 + (graded - 98.5) * d / 4.0), graded)
+    for tag, z in (("graded away", graded), ("with an un-culverted swale", swale)):
+        out, rec = bls.bridge_culvert_cuts([("road", np.column_stack(
+            [xs, np.full(len(xs), 50.0), z]))], [_culvert(0.0)])
+        c = dict(out)["road"]
+        assert len(rec) == 1 and abs(rec[0]["length_m"] - 12.0) < 1e-6, (tag, rec)
+        assert _at(c, 0.0) > 99.99, ("the face is still closed", tag, _at(c, 0.0))
+        beyond = c[:, 0] > 13.0
+        assert np.allclose(c[beyond, 2], np.interp(c[beyond, 0], xs, z)), \
+            ("nothing past the bank top is touched", tag)
+
+    # a compound bank out of the clipped bottom still reaches its true shoulder
+    z = np.where(xs < 8.0, 94.0 + xs * 0.5,
+                 np.where(xs < 26.0, 98.0 + (xs - 8.0) / 6.0, 101.0))
+    out, rec = bls.bridge_culvert_cuts([("road", np.column_stack(
+        [xs, np.full(len(xs), 50.0), z]))], [_culvert(0.0)])
+    assert len(rec) == 1 and min(rec[0]["crown_m"]) > 100.8, \
+        ("the 6:1 upper bank is followed to the road, not stopped at the 2:1 break", rec)
 
 
 @test

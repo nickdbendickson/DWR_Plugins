@@ -548,9 +548,20 @@ def _upper_hull(s, z, lo, hi):
     is only floating-point hygiene, and it matters: the shoulders of a cut in a road of constant
     grade lie exactly on the line of that road, and were the rounding left to decide, the hull
     edge over the dip would run from wherever it happened to fall - 25 m out on a road graded at
-    2 % - instead of from one shoulder to the other."""
+    2 % - instead of from one shoulder to the other.
+
+    A station can repeat: joining two road centrelines at their shared endpoint leaves the vertex
+    twice, densify re-emits a zero-length segment as one point, and those joins sit at feature
+    splits, stream crossings among them. Only the higher crest at a repeated station belongs on
+    the hull. Keeping both would freeze a zero-length step into the chain that no later
+    comparison can pop back past, because a pop test across it has nothing to divide by, and the
+    chain would stall there and come back concave."""
     h = []
     for q in range(lo, hi + 1):
+        while h and s[q] == s[h[-1]] and z[q] >= z[h[-1]]:
+            h.pop()
+        if h and s[q] == s[h[-1]]:
+            continue
         while len(h) >= 2:
             a, b = h[-2], h[-1]
             ds = s[q] - s[a]
@@ -597,16 +608,48 @@ def _crowns(z, s, k, lim):
     # The bottom is an end of the line itself, so no hull edge can span it: a line clipped on the
     # floor of the channel has no crown on that side, and the crest from the bottom inward only
     # climbs, which is concave, so the hull hugs it and spans nothing. The end stands in for the
-    # missing crown and the one crest high point within the window is the other, which is what
-    # the walk this replaced also took. The caller's end-of-line test then carries the crest level
-    # from that crown, exactly as it does for a line clipped part way up the bank.
-    if k == 0 and hi > k:
-        j = k + 1 + int(np.argmax(z[k + 1:hi + 1]))
-        return k, j, True, j == n - 1
-    if k == n - 1 and lo < k:
-        j = k - 1 - int(np.argmax(z[lo:k][::-1]))
-        return j, k, j == 0, True
+    # missing crown and the top of the bank out of the bottom is the other. The caller's
+    # end-of-line test then carries the crest level from that crown, exactly as it does for a
+    # line clipped part way up the bank.
+    if (k == 0 and hi > k) or (k == n - 1 and lo < k):
+        j = _bank_top(z, s, h if k == 0 else h[::-1], 1 if k == 0 else -1)
+        if j is None:
+            return None
+        return (k, j, True, j == n - 1) if k == 0 else (j, k, j == 0, True)
     return None
+
+
+def _bank_top(z, s, chain, d):
+    """The index where the bank out of the dip reaches the road, following the hull `chain` out
+    from the dip bottom in direction `d`: the first vertex on it that the crest stops climbing
+    past, or None where the crest never rises above the bottom at all.
+
+    The crest from a clipped bottom inward only climbs, which is concave, so the hull hugs it and
+    the chain's first vertex is the next sample along rather than the shoulder. What marks the
+    shoulder is that the crest just beyond it runs on at a road's grade instead of a bank's, so
+    each vertex is tested against the CUT_SLOPE_M of crest outside it, as a line end part way up
+    a bank already is (_on_slope). Testing the chain's own slopes instead would miss a shoulder
+    whose road runs level for a few metres and then climbs again, since the chain steps straight
+    over a short bench; and taking the highest crest in the window would run past the shoulder to
+    whatever stands higher within the reach - a dam crest, a rail grade, or just a road grading
+    away - and lay the span level at that, raising genuine road, and seal any un-culverted low, a
+    ford or a swale, that sits between, against this module's rule that such a low is the road."""
+    for a in chain[1:]:
+        if z[a] <= z[chain[0]]:
+            continue
+        if _onward(z, s, a, d) < CUT_SLOPE_MIN:
+            return a
+    a = chain[-1]
+    return a if z[a] > z[chain[0]] else None
+
+
+def _onward(z, s, i, d, reach=CUT_SLOPE_M):
+    """The crest's rise per metre over the `reach` metres beyond i, going in direction `d`."""
+    j = i
+    while 0 <= j + d < len(z) and abs(s[j + d] - s[i]) <= reach:
+        j += d
+    ds = abs(s[j] - s[i])
+    return (z[j] - z[i]) / ds if ds > 0.0 else 0.0
 
 
 def _climb(z, s, i, direction, reach=CUT_SLOPE_M):
