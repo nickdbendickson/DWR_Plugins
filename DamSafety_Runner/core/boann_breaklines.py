@@ -606,7 +606,7 @@ def _crowns(z, s, k, lim):
     # the end stands in for it and the caller's end-of-line test decides what to do with it.
     li = k if k == lo else _bank_top(z, s, _upper_hull(s, z, lo, k)[::-1], -1)
     ri = k if k == hi else _bank_top(z, s, _upper_hull(s, z, k, hi), 1)
-    if li is None or ri is None or (li == k and ri == k):
+    if li is None or ri is None:
         return None
     return li, ri, li == 0, ri == n - 1
 
@@ -758,6 +758,8 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
             if found is None:
                 continue
             li, ri, l_end, r_end = found
+            # nothing to span: both ends of the line sit on the floor of the channel, or the
+            # crowns came back a sample apart
             if ri - li < 2:
                 continue
             zl, zr = float(z0[li]), float(z0[ri])

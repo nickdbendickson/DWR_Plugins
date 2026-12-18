@@ -543,3 +543,30 @@ def a_real_road_with_no_notch_is_not_bridged():
     out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(40.0)])
     assert rec == [], ("a road with no cut is left alone", rec)
     assert np.array_equal(dict(out)["road"], road), "the crest is untouched"
+
+
+@test
+def a_cut_wider_than_the_culverts_reach_is_followed_only_that_far():
+    """A road on a 12 m fill with 4:1 side slopes has its shoulders 48 m out, past the 30 m
+    reach of a 3.4 m twin culvert. The walk then runs out part way up a bank that is still
+    climbing, and the cut is bridged to there and no further, leaving the rest of that face
+    open. That is the safe direction - Boann keeps the lowest crest on a face, so a face left
+    low passes water the real road would hold, where over-raising would dam water that flows -
+    and CULVERT_SEARCH_MIN_M is what to raise if a real crossing needs more."""
+    xs = np.arange(0.0, 600.0 + 1e-9, 0.5)
+    d = np.abs(xs - 300.0)
+    z = np.where(d < 48.0, np.minimum(100.0, 88.0 + d / 4.0), 100.0)
+    road = np.column_stack([xs, np.full(len(xs), 50.0), z])
+    out, rec = bls.bridge_culvert_cuts([("road", road)], [_culvert(300.0)])
+    c = dict(out)["road"]
+    assert len(rec) == 1, ("the cut is still bridged", rec)
+    reach = max(bls.CULVERT_SEARCH_MIN_M, bls.CULVERT_SEARCH_WIDTHS * 3.4 * 2)
+    assert rec[0]["length_m"] <= 2.0 * reach + 1.0, \
+        ("the span is held to the reach either side", rec[0]["length_m"], reach)
+    # the floor is lifted, but only to the bank at the reach: well short of the road crown
+    assert _at(c, 300.0) > 93.0, ("the cut is raised", _at(c, 300.0))
+    assert _at(c, 300.0) < 99.0, \
+        ("and not to the crown, which is 48 m away", _at(c, 300.0))
+    worst = max(_at(c, x) - np.interp(x, xs, z) for x in np.arange(0.0, 600.1, 2.0)
+                if abs(x - 300.0) > reach)
+    assert worst < 1e-6, ("no crest outside the reach is raised at all", worst)
