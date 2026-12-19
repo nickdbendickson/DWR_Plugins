@@ -438,7 +438,7 @@ def _corner_ring(deg, length=300.0):
 
 @test
 def boannmesh_warns_on_perimeter_corners_between_20_and_40_degrees():
-    """3.181.0: HEC-RAS 7.0.2 stopped the Absaraka ND00199 export with "2 face errors detected on
+    """3.182.0: HEC-RAS 7.0.2 stopped the Absaraka ND00199 export with "2 face errors detected on
     the perimeter of the mesh" on 33.8 and 39.0 deg corners, which the 20 deg check let through.
     gate() warns about 20-40 deg corners (the chamfer threshold hecras_perim.MIN_ANGLE_DEG) and
     never fails on them; under 20 deg still fails with sharp_fail."""

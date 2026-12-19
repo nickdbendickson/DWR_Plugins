@@ -396,7 +396,7 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=Fals
     # warnings only: HEC-RAS meshed sets with grid points on perimeter corners (PC
     # hybrid_B4_00, 12-08); the Runner's own build still clears them (fix_faces)
     warn = []
-    # 3.181.0: perimeter corners of MIN_CORNER_DEG to hecras_perim.MIN_ANGLE_DEG (20-40 deg) pass
+    # 3.182.0: perimeter corners of MIN_CORNER_DEG to hecras_perim.MIN_ANGLE_DEG (20-40 deg) pass
     # the 20 deg check but can still sliver a boundary face: HEC-RAS 7.0.2 stopped the Absaraka
     # ND00199 export with "2 face errors detected on the perimeter of the mesh" on 33.8 and
     # 39.0 deg corners. A warning only (never in why), so no mesh that passed before fails now;
