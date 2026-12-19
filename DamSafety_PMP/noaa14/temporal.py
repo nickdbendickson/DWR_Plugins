@@ -19,10 +19,8 @@ NRCS 24-hour types I, IA, II, III
   for comparison with legacy practice, not an Atlas 14 product. NRCS NEH 630 ch. 4 (2019) prefers the Atlas 14
   distributions where they exist. For regulatory work check these ordinates against the 0.1-hour WinTR-55 tables.
 """
-import csv
 import datetime
 import hashlib
-import io
 import json
 import os
 
@@ -116,7 +114,7 @@ def parse_temporal(text):
     """Parse an HDSC temporal CSV -> {'title', 'hours': [..], 'cases': {quartile: {percent: [cum %..]}}}."""
     lines = [ln.rstrip("\r\n") for ln in text.splitlines()]
     title = lines[0].strip() if lines else ""
-    cases, cur, hours, pcts = {}, None, None, None
+    cases, cur, pcts = {}, None, None
     names = {"FIRST-QUARTILE": "first", "SECOND-QUARTILE": "second", "THIRD-QUARTILE": "third",
              "FOURTH-QUARTILE": "fourth", "ALL CASES": "all"}
     for ln in lines:
