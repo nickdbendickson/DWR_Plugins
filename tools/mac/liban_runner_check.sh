@@ -1,13 +1,14 @@
 #!/bin/bash
-# Runner + LiBan check on a Mac (Runner 3.176.0). Builds LiBan (ANUGA 4.2 with a Metal GPU back
+# Runner + LiBan check on a Mac (Runner 3.181.0). Builds LiBan (ANUGA 4.2 with a Metal GPU back
 # end) into the conda env liban_gpu with LiBan's own Mac script, then runs the Runner's ANUGA
 # worker twice on the same small breach with a Boyd culvert (CPU ANUGA, then LiBan on Metal)
 # and compares depth, speed, water surface, arrival time and volume. Writes only under
 # ~/liban_phase4 and the conda env liban_gpu. Usage:
 #   curl -fsSL https://raw.githubusercontent.com/nickdbendickson/dwr_plugins/<branch>/tools/mac/liban_runner_check.sh | bash
-# DWR_BRANCH / LIBAN_BRANCH pick the branches; NDBREACH_TEST_LIBAN_AREA the triangle size (m2).
+# DWR_BRANCH defaults to main (set it to test another branch). LIBAN_BRANCH picks the LiBan
+# branch. NDBREACH_TEST_LIBAN_AREA is the triangle size (m2).
 set -eo pipefail
-DWR_BRANCH="${DWR_BRANCH:-claude/project-thread-swdkj2}"
+DWR_BRANCH="${DWR_BRANCH:-main}"
 LIBAN_BRANCH="${LIBAN_BRANCH:-claude/project-thread-swdkj2}"
 BASE="$HOME/liban_phase4"
 mkdir -p "$BASE"
