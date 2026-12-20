@@ -86,11 +86,43 @@ def _time_step_words(info):
                                             int(ts.get("max_doubling") or 0)))
 
 
-def windows_readme(m, info, notes, version, run_tool):
-    """The plain-English steps (CRLF, so Notepad shows the lines)."""
+def windows_readme(m, info, notes, version, run_tool, terrain_prebuilt=False):
+    """The plain-English steps (CRLF, so Notepad shows the lines).
+
+    When terrain_prebuilt is True the package already ships the processed Terrain\\Terrain.hdf
+    (registered in the .rasmap), so the manual "create terrain / associate geometry" steps become
+    a fallback and the folder listing names the .hdf too; otherwise the text is unchanged."""
     u = info["len_name"]
     b = info["breach"]
     res2d = getattr(m, "reservoir_mode", "storage_area") == "2d"         # 3.116.0
+    vunits = "feet" if u == "ft" else "meters"
+    # 3.x: terrain-dependent lines, switched on whether the terrain was pre-built at export.
+    terrain_files_line = "  Terrain\\{}.tif   ground elevations in {}, {:g} {} cells".format(
+        m.terrain_name, u, info["terrain_cell"], u)
+    if terrain_prebuilt:
+        terrain_files_line += ("\r\n  Terrain\\Terrain.hdf   the processed terrain, already built "
+                               "and set in RAS Mapper (ready to Compute)")
+        step_terrain = "\r\n".join([
+            "4. The terrain is already built (Terrain\\Terrain.hdf) and set in this project's RAS",
+            "   Mapper, so SKIP creating it. (If RAS Mapper shows no terrain: Project > Create a",
+            "   New RAS Terrain, add Terrain\\{}.tif, set the vertical units to {} if asked,".format(
+                m.terrain_name, vunits),
+            "   save it in the Terrain folder, and click Create.)",
+            "5. The geometry uses that terrain automatically (it is the only one), so you do not",
+            "   need to associate it by hand. (If HEC-RAS reports 'No terrain associated',",
+            "   right-click Geometries > {} > Manage Geometry Associations and pick it.)".format(
+                m.name),
+        ])
+    else:
+        step_terrain = "\r\n".join([
+            "4. Make the terrain: Project > Create a New RAS Terrain. Add",
+            "   Terrain\\{}.tif, set the vertical units to {} if asked,".format(m.terrain_name,
+                                                                             vunits),
+            "   save the terrain in the Terrain folder, and click Create.",
+            "5. Connect the geometry to the terrain: right-click Geometries > {} >".format(m.name),
+            "   Manage Geometry Associations (in 6.6 also under Geometry > Associations),",
+            "   and choose the new terrain.",
+        ])
     L = [
         "HEC-RAS 2D DAM-BREACH MODEL - {}".format(m.title),
         "Built by DamSafety Runner {} from the run made with {}.".format(version, run_tool),
@@ -122,8 +154,7 @@ def windows_readme(m, info, notes, version, run_tool):
         "  {0}.rasmap   RAS Mapper settings (projection, geometry)".format(m.name),
         "  GIS\\Projection.prj   coordinate system {}".format(info["crs"]),
         "  GIS\\HECRAS Layout.gpkg   the same geometry as GIS layers (for QGIS)",
-        "  Terrain\\{}.tif   ground elevations in {}, {:g} {} cells".format(
-            m.terrain_name, u, info["terrain_cell"], u),
+        terrain_files_line,
         "  README_HECRAS.md   every value and where it came from",
         "  Runner_reference\\   the plugin's own breach hydrograph and breach table",
         "",
@@ -135,13 +166,7 @@ def windows_readme(m, info, notes, version, run_tool):
         "   If HEC-RAS asks to convert or upgrade the files, say yes.",
         "3. Open RAS Mapper (the globe button). If it asks for a projection, choose",
         "   GIS\\Projection.prj in this folder. (Or: Project > Set Projection.)",
-        "4. Make the terrain: Project > Create a New RAS Terrain. Add",
-        "   Terrain\\{}.tif, set the vertical units to {} if asked,".format(m.terrain_name,
-                                                                         "feet" if u == "ft" else "meters"),
-        "   save the terrain in the Terrain folder, and click Create.",
-        "5. Connect the geometry to the terrain: right-click Geometries > {} >".format(m.name),
-        "   Manage Geometry Associations (in 6.6 also under Geometry > Associations),",
-        "   and choose the new terrain.",
+        step_terrain,
         "6. Build the 2D mesh: in RAS Mapper turn on editing for the geometry, right-click the",
         "   2D Flow Area '{}' > Edit 2D Area Properties > Generate Computation Points".format(hm.AREA_NAME),
         "   ONLY if you want another cell size (the points are already there, {}; generating".format(
@@ -352,8 +377,6 @@ def build_package(dam_folder, out_root=None, dt_min=hecras.DEFAULT_STEP_MIN, crs
     from .damjson import plugin_version
     version = plugin_version()
     run_tool = report.get("tool") or "the Runner"
-    with open(os.path.join(folder, README), "w", encoding="utf-8", newline="") as f:
-        f.write(windows_readme(r["model"], r["info"], r["notes"], version, run_tool))
     # v3.10.56: before the manifest and the zip, the terrain GeoTIFF must still carry the
     # package's EPSG code and unit (GIS/Projection.prj); no half package is left behind
     from . import hecras_terrain_crs as htc
@@ -370,6 +393,12 @@ def build_package(dam_folder, out_root=None, dt_min=hecras.DEFAULT_STEP_MIN, crs
     if os.environ.get(PREBUILD_TERRAIN_ENV, "").strip().lower() in ("1", "true", "yes", "on"):
         terrain_prebuilt = prebuild_terrain(
             folder, r["model"], units_ft=(r["info"].get("len_name", "ft") == "ft"), log=log)
+    # v3.x: write the WINDOWS_README here (after the optional terrain pre-build) so its terrain
+    # steps match what shipped - manual create/associate when not pre-built, "already built" when
+    # it was - while still landing before _files()/the manifest/the zip.
+    with open(os.path.join(folder, README), "w", encoding="utf-8", newline="") as f:
+        f.write(windows_readme(r["model"], r["info"], r["notes"], version, run_tool,
+                               terrain_prebuilt=terrain_prebuilt))
     files = _files(folder)
     man = {"format": "damsafety_runner/hecras_package", "format_version": 1,
            "built_by": "DamSafety Runner {}".format(version),
