@@ -107,7 +107,8 @@ def test_velocity_gap_is_filled_from_the_stretch_then_the_line_else_unknown():
         smp = _samplers(tmp, depth, vel)
         assert smp["vel"].ok and smp["depth"].ok
         roads = _roads([("A", 1200.0, 2, 5.0, 395.0), ("B", 1200.0, 1, 250.0, 390.0)])
-        results = LN.analyze_roads(roads, smp, CRS, CTX)
+        checked = []
+        results = LN.analyze_roads(roads, smp, CRS, CTX, checked=checked)
         by = {}
         for r in results:
             by.setdefault(r["name"], []).append(r)
@@ -146,6 +147,15 @@ def test_velocity_gap_is_filled_from_the_stretch_then_the_line_else_unknown():
             if n == "A":
                 assert float(f["Max_Vel_fps"]) == 8.0, f["Max_Vel_fps"]
                 assert "peak velocity 8.0 ft/s" in f["Notes"], f["Notes"]
+        # the QA layer (Line_Crown_Check, the only table a stretch not counted appears in)
+        # carries the velocity gap too: every wet stretch is a row, B's Note names the gap
+        assert len(checked) == 3, [(c["name"], c["length_ft"]) for c in checked]
+        qa = LN.checked_to_layer(checked, CRS)
+        qrows = {f["Name"]: f for f in qa.getFeatures() if f["Name"] == "B"}
+        assert "velocity raster has no data" in qrows["B"]["Note"], qrows["B"]["Note"]
+        assert "Max_Vel_fps blank in the road / rail table" in qrows["B"]["Note"]
+        a_notes = [f["Note"] for f in qa.getFeatures() if f["Name"] == "A"]
+        assert len(a_notes) == 2 and all("peak velocity 8.0 ft/s" in n for n in a_notes), a_notes
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

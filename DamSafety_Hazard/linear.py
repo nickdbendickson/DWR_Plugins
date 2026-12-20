@@ -368,8 +368,9 @@ def velocity_note(r):
     if not info:
         return ""
     if info.get("basis") == VEL_FILL_NONE:
-        return ("velocity raster has no data on this stretch - velocity unknown, Max_Vel_fps "
-                "blank, zone / DV from depth alone (velocity 0) - verify")
+        return ("velocity raster has no data on this stretch - velocity unknown (Max_Vel_fps "
+                "blank in the road / rail table), zone / DV from depth alone (velocity 0) - "
+                "verify")
     whose = "stretch's" if info.get("basis") == VEL_FILL_STRETCH else "line's"
     return ("velocity NoData on {} of {} samples - filled with the {} peak velocity "
             "{:.1f} ft/s - verify".format(info.get("n_missing"), info.get("n"), whose,
@@ -1118,7 +1119,10 @@ def checked_to_layer(rows, crs, name="Line_Crown_Check"):
             lc.get("decision") or "", lc.get("basis") or CR.BASIS_GRID,
             _r2(lc.get("crown_ft")), _r2(lc.get("wse_ft")), _r2(lc.get("freeboard_ft")),
             _r2(lc.get("overtop_ft")), _nz(lc.get("x")), _nz(lc.get("y")),
-            "; ".join(x for x in ((CR.NOTE_ARRIVAL_UNKNOWN if lc.get("arrival_unknown")
+            # #790: the velocity gap is a condition of the stretch whatever the decision, and
+            # a stretch not counted is seen only here
+            "; ".join(x for x in (velocity_note(r),
+                                  (CR.NOTE_ARRIVAL_UNKNOWN if lc.get("arrival_unknown")
                                    else ""), lc.get("note") or lc.get("how") or "") if x)])
         feats.append(f)
     add_features_batched(lyr.dataProvider(), feats, FEATURE_BATCH_SIZE)
