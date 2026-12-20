@@ -6234,9 +6234,12 @@ def _boannmesh_final(pts, perim, cell, ptol, srs, units, out, notes, log, ends=N
            "culvert_ends": g.get("culvert_ends"),
            "cells_file": None}
     if g["warn"]:
-        notes.append("WARNING: boannmesh: {} (HEC-RAS usually meshes these; check them in "
-                     "GIS/{} if it stops on the perimeter).".format("; ".join(g["warn"]),
-                                                                   bmesh.CELLS_FILE))
+        # 3.182.0: the wrapper used to add "HEC-RAS usually meshes these" to every warning. The
+        # 20-40 deg perimeter-corner line added in this release cites a build HEC-RAS 7.0.2
+        # refused, so a blanket reassurance over it told the engineer both that the export may
+        # stop and that it usually does not. Each warning now carries its own likelihood.
+        notes.append("WARNING: boannmesh: {} (check them in GIS/{} if HEC-RAS stops on the "
+                     "perimeter).".format("; ".join(g["warn"]), bmesh.CELLS_FILE))
         log(notes[-1])
     mode = bmesh.cells_mode()
     if mode != "off":
