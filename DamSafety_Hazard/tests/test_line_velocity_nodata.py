@@ -13,7 +13,8 @@ beyond_chart stayed False. Now the fill is the stretch's peak finite velocity, e
 feature's, else the stretch is velocity-unknown (Max_Vel_fps blank) and the Notes say so.
 
 #791: one nodata_dry_review sample anywhere on a long line relabelled EVERY wet stretch of
-the line centre_nodata_dry / nodata_dry_review. Only the stretches the hole touches are.
+the line centre_nodata_dry / nodata_dry_review. Only the stretches the hole touches are; a
+hole no wet stretch touches gets its own Line_Crown_Check row instead of going silent.
 """
 import os
 import shutil
@@ -205,6 +206,63 @@ def test_dry_review_flag_marks_only_the_stretches_the_hole_touches():
         assert beside.get("nodata_flag") == ND.FLAG_DRY_REVIEW, beside.get("nodata_flag")
         assert beside.get("sampling") == ND.SAMPLING_CENTRE_NODATA_DRY
         assert "nodata_dry_review" in LN.check_note(beside)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_isolated_dry_review_hole_gets_its_own_line_crown_check_row():
+    """#791 follow-up (adversarial review): a hole whose on-line neighbours are dry - the
+    channel cut under a bridge / culvert, wet cells on the lateral rows only - used to be
+    reported (in the wrong place) on the line's other stretches; with the proximity window it
+    must not go silent. It gets a Line_Crown_Check row of its own, decision 'not sampled',
+    and the counted stretch 500 m away stays unflagged. Nothing is counted at the hole."""
+    tmp = tempfile.mkdtemp(prefix="linevel_")
+    try:
+        depth = np.zeros((ROWS, 100), np.float32)
+        depth[:, 0:10] = 3.0                   # the counted stretch, columns 0-9
+        depth[:, 60:62] = NODATA               # the hole: columns 60-61, NoData on every row
+        depth[1, 60:62] = 3.0                  # ... wet on the rows beside the road's row 2
+        depth[3, 60:62] = 3.0
+        vel = np.full((ROWS, 100), 2.0, np.float32)
+        smp = _samplers(tmp, depth, vel)
+        roads = _roads([("A", 1200.0, 2, 1.0, 999.0)])
+        checked = []
+        results = LN.analyze_roads(roads, smp, CRS, CTX, checked=checked)
+        assert len(results) == 1 and results[0]["line_check"]["decision"] == "counted", results
+        (west,) = results
+        assert float(west["xs"].max()) < X0 + 10 * CELL
+        assert west.get("nodata_flag") is None, west.get("nodata_flag")
+        assert "nodata_dry_review" not in LN.check_note(west), LN.check_note(west)
+        # the QA rows: the counted stretch and the hole
+        rows = sorted(checked, key=lambda c: float(c["xs"].min()))
+        assert len(rows) == 2, [(c["line_check"]["decision"], float(c["xs"].min())) for c in rows]
+        hole = rows[1]
+        assert hole.get("nodata_hole") is True
+        assert hole["line_check"]["decision"] == LN.CR.DECISION_NODATA_DRY
+        assert hole["nodata_flag"] == ND.FLAG_DRY_REVIEW and hole["max_depth"] == 0.0
+        assert X0 + 60 * CELL <= float(hole["xs"].min()) < float(hole["xs"].max()) < X0 + 62 * CELL
+        assert hole["length_ft"] > 0 and hole["geom"].length() > 0
+        note = hole["line_check"]["note"]
+        assert "nodata_dry_review" in note and "no wet sample within 10 ft" in note, note
+        n = int(note.split(" NoData sample")[0].rsplit(" ", 1)[-1])     # samples, 10 ft apart
+        assert n == len(hole["xs"]) == len(hole["depth"]) and 6 <= n <= 8, (n, note)
+        lyr = LN.checked_to_layer(checked, CRS)
+        feats = sorted(lyr.getFeatures(), key=lambda f: f["Decision"])
+        assert [f["Decision"] for f in feats] == ["counted", LN.CR.DECISION_NODATA_DRY], \
+            [f["Decision"] for f in feats]
+        assert feats[1]["Name"] == "A" and feats[1]["Line_Type"] == "Road"
+        assert "may be overtopped at the hole" in feats[1]["Note"], feats[1]["Note"]
+        assert float(feats[1]["Grid_Depth_ft"]) == 0.0
+        # a hole that touches a wet run is still noted on that stretch, not duplicated as a row
+        depth[2, 62] = 3.0
+        os.mkdir(os.path.join(tmp, "b"))       # the first samplers still hold d.tif / v.tif
+        smp = _samplers(os.path.join(tmp, "b"), depth, vel)
+        checked = []
+        results = LN.analyze_roads(roads, smp, CRS, CTX, checked=checked)
+        assert len(results) == 2 and len(checked) == 2, (len(results), len(checked))
+        beside = max(results, key=lambda r: float(r["xs"].min()))
+        assert beside.get("nodata_flag") == ND.FLAG_DRY_REVIEW
+        assert not any(c.get("nodata_hole") for c in checked)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -377,6 +377,56 @@ def velocity_note(r):
                                           info.get("fill") or 0.0))
 
 
+def _flag_runs(flags, flag):
+    """(start, end) inclusive index pairs of consecutive line samples carrying `flag`."""
+    runs, start = [], None
+    flags = flags or ()
+    for i, f in enumerate(flags):
+        if f == flag and start is None:
+            start = i
+        elif f != flag and start is not None:
+            runs.append((start, i - 1))
+            start = None
+    if start is not None:
+        runs.append((start, len(flags) - 1))
+    return runs
+
+
+def _isolated_hole_row(pts, h0, h1, dist, samplers):
+    """The Line_Crown_Check record of a run of nodata_dry_review samples (h0..h1) that no wet
+    run comes within NODATA_FLAG_NEIGHBOUR_SAMPLES of (#791). The samples scored dry (depth
+    NoData on a fine grid, wet cells beside the line), so there is no wet stretch to carry the
+    flag and the line is not counted here; the row shows the hole, typically the channel cut
+    under a bridge / culvert where the line may actually be overtopped, to the reviewer."""
+    j0, j1 = max(0, h0 - 1), min(len(pts) - 1, h1 + 1)
+    seg = pts[j0:j1 + 1]
+    if len(seg) < 2:
+        seg = np.vstack([seg, seg])
+    sg = QgsGeometry.fromPolylineXY([QgsPointXY(x, y) for x, y in seg])
+    n = h1 - h0 + 1
+    try:
+        length_ft = max(LINE_SAMPLE_STEP_FT, dist.length_ft(sg))
+    except Exception:
+        length_ft = LINE_SAMPLE_STEP_FT * n
+    cell_m = ND.nodata_policy(sampler_cell_size_m(samplers["depth"])).get("cell_m")
+    note = (ND.note_for_flag(ND.FLAG_DRY_REVIEW, cell_m) or ND.FLAG_DRY_REVIEW) + (
+        "; {} NoData sample{} scored dry with no wet sample within {:g} ft along the line: not "
+        "counted here, but the line may be overtopped at the hole (channel cut under a bridge "
+        "/ culvert) - verify".format(n, "s" if n != 1 else "",
+                                     NODATA_FLAG_NEIGHBOUR_SAMPLES * LINE_SAMPLE_STEP_FT))
+    zeros = np.zeros(n)
+    return {
+        "geom": sg, "length_ft": length_ft, "depth": zeros, "vel": zeros.copy(),
+        "xs": pts[h0:h1 + 1, 0].copy(), "ys": pts[h0:h1 + 1, 1].copy(),
+        "max_depth": 0.0, "grid_max_depth": 0.0, "max_vel": 0.0, "dv_max": 0.0,
+        "arrival": None, "sampling": ND.SAMPLING_CENTRE_NODATA_DRY,
+        "nodata_flag": ND.FLAG_DRY_REVIEW, "nodata_note": note, "nodata_hole": True,
+        "line_check": {"decision": CR.DECISION_NODATA_DRY, "basis": CR.BASIS_GRID,
+                       "crown_ft": None, "wse_ft": None, "freeboard_ft": None,
+                       "overtop_ft": None, "note": note},
+    }
+
+
 def _check_record(decision, c, fallback_note):
     """stretch["line_check"]: the decision and its basis (crown.py)."""
     rec = {"decision": decision, "basis": CR.BASIS_GRID, "crown_ft": None, "wse_ft": None,
@@ -417,10 +467,18 @@ def _stretches(pending, samplers, to_v, to_r, dist, checked=None):
     depths = filled
     runs = []                                   # (feature, points, depths, i0, i1, flags)
     for (feat, pts), d, fl in zip(pending, depths, line_flags):
-        for i0, i1 in wet_runs(d):
+        wet = wet_runs(d)
+        for i0, i1 in wet:
             runs.append((feat, pts, d, i0, i1, fl))
-        # a NoData sample scored dry on a fine grid has no wet run: still flag
-        # the feature via a zero-length note on neighbouring stretches below
+        # a NoData sample scored dry on a fine grid has no wet run. One within
+        # NODATA_FLAG_NEIGHBOUR_SAMPLES of a wet run is noted on that stretch (near_flags
+        # below); one with no wet run beside it gets its own Line_Crown_Check row, so the
+        # hole - where the line may actually be overtopped - is shown, not lost (#791).
+        if checked is not None:
+            for h0, h1 in _flag_runs(fl, ND.FLAG_DRY_REVIEW):
+                if not any(i0 - NODATA_FLAG_NEIGHBOUR_SAMPLES <= h1
+                           and h0 <= i1 + NODATA_FLAG_NEIGHBOUR_SAMPLES for i0, i1 in wet):
+                    checked.append((feat, _isolated_hole_row(pts, h0, h1, dist, samplers)))
     if not runs:
         return
     wx = np.concatenate([pts[i0:i1 + 1, 0] for _f, pts, _d, i0, i1, _fl in runs])
