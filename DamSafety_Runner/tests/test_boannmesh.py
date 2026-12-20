@@ -469,3 +469,58 @@ def boannmesh_warns_on_perimeter_corners_between_20_and_40_degrees():
     assert not face_warns(g), g["warn"]          # under 20 deg: the existing sharp-corner line
     g1 = bm.gate(_grid(), r15, 100.0, clip=bm.perimeter_clip(r15))
     assert g1["ok"] and g1["risk"] and not face_warns(g1), g1
+
+
+def _notch_ring(deg, depth=300.0):
+    """The 1000 x 800 ft rectangle with a V notch of deg degrees cut INTO its top edge, tip at
+    (500, 800 - depth) (vertex 4). sharp_corners reads the tip as deg, the same as the outward
+    corner of _corner_ring(deg); its interior angle is 360 - deg, so the chamfer leaves it."""
+    import math
+    w = depth * math.tan(math.radians(deg) / 2.0)
+    return np.array([[0.0, 0.0], [1000.0, 0.0], [1000.0, 800.0],
+                     [500.0 + w, 800.0], [500.0, 800.0 - depth], [500.0 - w, 800.0],
+                     [0.0, 800.0]])
+
+
+@test
+def boannmesh_tells_a_notch_the_chamfer_cannot_fix_it():
+    """3.182.0 review fix: sharp_corners measures the unsigned angle between the two edges, so a
+    30 deg notch cut into the outline reads the same as a 30 deg spike sticking out of it. The
+    chamfer goes by the interior angle and never blunts a reflex vertex (hecras_perim
+    test_perim_chamfer_leaves_a_sharp_reflex_notch_alone), so the 20-40 deg warning must not
+    send the engineer to perim_chamfer for a notch."""
+    _need()
+    from nd_breach_runner.core import hecras_perim as hp
+    from nd_breach_runner.core import hecras_breaklines as hbl
+
+    def face_warns(g):
+        return [w for w in g["warn"] if "face errors detected on the perimeter" in w]
+
+    def _pts(ring):
+        """_grid() without the points the notch puts outside the ring (gate counts those in
+        why, which would mask what this test is about)."""
+        p = _grid()
+        return p[hbl.inside(p[:, 0], p[:, 1], ring)]
+
+    rn = _notch_ring(30.0)
+    # the tip reads 30 deg to sharp_corners but is reflex to the chamfer's own measure
+    assert [t[:1] + t[3:] for t in bm.sharp_corners(rn, 40.0)] == [(4, 30.0)], \
+        bm.sharp_corners(rn, 40.0)
+    assert abs(hp.interior_angles(rn)[4] - 330.0) < 0.1, hp.interior_angles(rn)
+    kept, info = hp.chamfer_ring(rn, min_deg=40.0, setback=40.0)
+    assert not info["chamfered"] and np.array_equal(kept, rn), info
+
+    for sf in (False, True):
+        g = bm.gate(_pts(rn), rn, 100.0, clip=bm.perimeter_clip(rn), sharp_fail=sf)
+        w = face_warns(g)
+        assert g["ok"] and not g["why"] and len(w) == 1, (sf, g["ok"], g["why"], g["warn"])
+        assert "is a 30 deg notch into the outline" in w[0], w
+        assert "the outline itself needs editing" in w[0], w
+        assert "perim_chamfer on" not in w[0], w     # the switch cannot move this corner
+
+    # the outward corner of the same angle still gets the chamfer as its remedy
+    rc = _corner_ring(30.0)
+    g = bm.gate(_pts(rc), rc, 100.0, clip=bm.perimeter_clip(rc))
+    w = face_warns(g)
+    assert len(w) == 1 and "perim_chamfer on" in w[0], w
+    assert "notch into the outline" not in w[0], w

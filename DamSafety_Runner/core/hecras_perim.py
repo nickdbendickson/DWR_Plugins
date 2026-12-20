@@ -152,6 +152,19 @@ def _ring_angles(ring):
     return out
 
 
+def interior_angles(ring):
+    """3.182.0: the interior angle at every vertex of a perimeter ring, 0..360 degrees, indexed
+    the way boannmesh.sharp_corners indexes it (a repeated closing vertex is dropped first, as
+    sharp_corners does). Over 180 is a reflex vertex - a notch cut into the outline - which
+    chamfer_ring never blunts, so a caller naming the chamfer as the remedy for a sharp corner
+    has to tell the two apart: sharp_corners measures the unsigned angle between the two edges
+    and reads a 30 deg notch and a 30 deg spike alike."""
+    r = np.asarray(ring, float).reshape(-1, 2)
+    if len(r) > 1 and np.allclose(r[0], r[-1]):
+        r = r[:-1]
+    return _ring_angles(r)
+
+
 def _segments_cross(p1, p2, q1, q2):
     """True if segment p1-p2 and q1-q2 intersect (touching counts)."""
     def orient(a, b, c):
