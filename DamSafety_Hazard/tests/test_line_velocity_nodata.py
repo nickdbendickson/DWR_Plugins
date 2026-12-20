@@ -1,4 +1,4 @@
-"""Line receptors (roads / rail) whose velocity samples are NoData (issue #790).
+"""Line receptors (roads / rail) whose velocity samples are NoData (issues #790, #791).
 
     QT_QPA_PLATFORM=offscreen python3 DamSafety_Hazard/tests/test_line_velocity_nodata.py
 
@@ -11,6 +11,9 @@ gap.
 stretch read on the optimistic side of the ACER vehicle curves, Max_Vel_fps wrote 0.0 and
 beyond_chart stayed False. Now the fill is the stretch's peak finite velocity, else the line
 feature's, else the stretch is velocity-unknown (Max_Vel_fps blank) and the Notes say so.
+
+#791: one nodata_dry_review sample anywhere on a long line relabelled EVERY wet stretch of
+the line centre_nodata_dry / nodata_dry_review. Only the stretches the hole touches are.
 """
 import os
 import shutil
@@ -160,6 +163,38 @@ def test_no_velocity_raster_at_all_is_depth_only_as_before():
         (r,) = LN.analyze_roads(roads, smp, CRS, CTX)
         assert r["max_vel"] == 0.0 and not r.get("vel_missing") and not r.get("vel_unknown")
         assert "velocity" not in LN.check_note(r)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_dry_review_flag_marks_only_the_stretches_the_hole_touches():
+    """#791. A 100-cell line on a 10 m grid: wet at columns 0-9 (the counted stretch), dry
+    (0) elsewhere, a NoData hole at column 60 with a wet cell at 61 beside it. The hole scores
+    dry and FLAG_DRY_REVIEW (fine grid, wet neighbour). The wet run at column 61 touches the
+    hole and is flagged; the west stretch, 500 m away, is not."""
+    tmp = tempfile.mkdtemp(prefix="linevel_")
+    try:
+        depth = np.zeros((ROWS, 100), np.float32)
+        depth[:, 0:10] = 3.0
+        depth[:, 60] = NODATA
+        depth[:, 61] = 3.0
+        vel = np.full((ROWS, 100), 2.0, np.float32)
+        smp = _samplers(tmp, depth, vel)
+        policy = ND.nodata_policy(LN.sampler_cell_size_m(smp["depth"]))
+        assert not policy.get("neighbourhood_allowed"), policy
+        roads = _roads([("A", 1200.0, 2, 1.0, 999.0)])
+        sts = sorted((st for _f, st in LN.inundated_stretches(roads, smp, CRS, CTX)),
+                     key=lambda st: float(st["xs"].min()))
+        assert len(sts) == 2, [float(st["xs"].min()) for st in sts]
+        west, beside = sts
+        assert float(west["xs"].max()) < X0 + 10 * CELL
+        assert west.get("nodata_flag") is None, west.get("nodata_flag")
+        assert west.get("sampling") == ND.SAMPLING_CENTRE, west.get("sampling")
+        assert "nodata_dry_review" not in LN.check_note(west), LN.check_note(west)
+        assert X0 + 61 * CELL <= float(beside["xs"].min()) < X0 + 62 * CELL
+        assert beside.get("nodata_flag") == ND.FLAG_DRY_REVIEW, beside.get("nodata_flag")
+        assert beside.get("sampling") == ND.SAMPLING_CENTRE_NODATA_DRY
+        assert "nodata_dry_review" in LN.check_note(beside)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

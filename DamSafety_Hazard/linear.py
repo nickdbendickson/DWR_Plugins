@@ -324,6 +324,11 @@ def _depth_reader(sampler):
     return lambda xy: sampler.values_at(np.asarray(xy)[:, 0], np.asarray(xy)[:, 1])
 
 
+# A NoData sample scored dry on a fine grid (FLAG_DRY_REVIEW) is noted on the wet stretches it
+# touches: the stretch's own samples and this many samples past each end (LINE_SAMPLE_STEP_FT
+# apart). Not the whole line part: one hole kilometres away is not this stretch's condition.
+NODATA_FLAG_NEIGHBOUR_SAMPLES = 1
+
 VEL_FILL_STRETCH = "stretch"          # NaN velocities filled with the stretch's peak finite velocity
 VEL_FILL_FEATURE = "feature"          # ... with the peak finite velocity of the whole line feature
 VEL_FILL_NONE = "none"                # no finite velocity on the feature: 0 (depth only), vel_unknown
@@ -472,11 +477,14 @@ def _stretches(pending, samplers, to_v, to_r, dist, checked=None):
                 st["vel_unknown"] = True
                 st["max_vel"] = None
         run_flags = [f for f in (fl[i0:i1 + 1] if fl is not None else ()) if f]
+        near_flags = [f for f in (fl[max(0, i0 - NODATA_FLAG_NEIGHBOUR_SAMPLES):
+                                     i1 + 1 + NODATA_FLAG_NEIGHBOUR_SAMPLES]
+                                  if fl is not None else ()) if f]
         if ND.FLAG_NEIGHBOURHOOD in run_flags:
             st["sampling"] = ND.SAMPLING_NEIGHBOURHOOD
             st["nodata_flag"] = ND.FLAG_NEIGHBOURHOOD
-        elif ND.FLAG_DRY_REVIEW in (fl or []):
-            # a dry-review sample sits next to this stretch
+        elif ND.FLAG_DRY_REVIEW in near_flags:
+            # a dry-review sample sits next to this stretch (not just anywhere on the line)
             st["sampling"] = st.get("sampling") or ND.SAMPLING_CENTRE_NODATA_DRY
             st["nodata_flag"] = ND.FLAG_DRY_REVIEW
         else:
