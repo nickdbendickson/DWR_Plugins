@@ -5694,7 +5694,7 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
     bmesh = _boannmesh_final(pts, perim, nominal_cell, ptol, srs, units, out, notes, log,
                              ends=[(c.get("name"), e) for c in (sinfo.get("exported") or [])
                                    for ud in ((c.get("culvert") or {}).get("gis") or [])
-                                   for e in ud], base_cell=cell)
+                                   for e in ud], base_cell=cell, chamfer=pc_cfg)
     if bmesh is not None:
         mc = dict(mc or {}, voronoi_precheck=bmesh["check"],
                   nudged=(vfix or {}).get("nudged", 0), removed=(vfix or {}).get("removed", 0),
@@ -6213,14 +6213,17 @@ def weir_cells_precheck(pts, perim, conn_line, weir, top_u, terrain_tif, srs, ce
 
 
 def _boannmesh_final(pts, perim, cell, ptol, srs, units, out, notes, log, ends=None,
-                     base_cell=None):
+                     base_cell=None, chamfer=None):
     """3.150.0: core/boannmesh.gate on the final computation points (the hard gate HEC-RAS
     would otherwise stop on) + its quality figures; the flagged cells (or all, or none:
-    NDBREACH_HECRAS_MESH_CELLS) in GIS/mesh_cells.geojson. None without scipy / osgeo."""
+    NDBREACH_HECRAS_MESH_CELLS) in GIS/mesh_cells.geojson. None without scipy / osgeo.
+    3.184.0: `chamfer` is this build's resolved perimeter chamfer (pc_cfg), which gate() needs
+    to name a remedy the configured chamfer can actually carry out."""
     from . import boannmesh as bmesh
     try:
         g = bmesh.gate(pts, perim, cell, clip=perimeter_clip(perim), perimeter_tol=ptol,
-                       sharp_fail=True, culvert_ends=ends, base_cell=base_cell)
+                       sharp_fail=True, culvert_ends=ends, base_cell=base_cell,
+                       chamfer=chamfer)
     except ImportError:                                 # pragma: no cover - no scipy / osgeo
         notes.append("boannmesh: final mesh check not run (no scipy or GDAL in this Python).")
         log(notes[-1])
