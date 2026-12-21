@@ -524,3 +524,22 @@ def boannmesh_tells_a_notch_the_chamfer_cannot_fix_it():
     w = face_warns(g)
     assert len(w) == 1 and "perim_chamfer on" in w[0], w
     assert "notch into the outline" not in w[0], w
+
+
+@test
+def test_sharp_corners_keeps_short_closing_edge_for_gate_alignment():
+    # gate() classifies corner k with interior_angles[k] indexed off sharp_corners' k, so the two
+    # must strip the closing repeat identically. Both use exact np.array_equal (3.184.0): an OPEN
+    # ring whose ends are one short edge apart at UTM-northing scale (np.allclose would merge them)
+    # keeps every vertex, so sharp_corners' index still addresses interior_angles' array 1:1.
+    from nd_breach_runner.core import hecras_perim as hp
+    r = np.array([[5200000.0, 300000.0], [5200000.0, 300600.0], [5200600.0, 300600.0],
+                  [5200600.0, 300000.0], [5200030.0, 300000.0]])
+    assert np.allclose(r[0], r[-1]) and not np.array_equal(r[0], r[-1]), "sanity for the regression"
+    inner = hp.interior_angles(r)
+    assert len(inner) == len(r), "interior_angles dropped a real vertex"
+    sc = bm.sharp_corners(r, 200.0)          # 200 deg -> every vertex (edge angle < 180) qualifies
+    assert len(sc) == len(r), (len(sc), len(r))
+    for k, x, y, _ in sc:                    # each k addresses the same vertex in r and in inner
+        assert (x, y) == (float(r[k][0]), float(r[k][1])), (k, x, y)
+        assert k < len(inner)

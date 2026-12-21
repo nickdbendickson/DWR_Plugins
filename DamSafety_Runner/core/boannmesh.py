@@ -187,7 +187,7 @@ def sharp_corners(perimeter, min_deg=MIN_CORNER_DEG):
     """Perimeter corners sharper than min_deg (the angle between the two edges at the corner;
     a repeated vertex counts as 0): [(index, x, y, degrees)], sharpest first."""
     r = np.asarray(perimeter, float)
-    if len(r) > 1 and np.allclose(r[0], r[-1]):
+    if len(r) > 1 and np.array_equal(r[0], r[-1]):   # exact repeat only; see hecras_perim.interior_angles
         r = r[:-1]
     a = np.roll(r, 1, 0) - r
     b = np.roll(r, -1, 0) - r
