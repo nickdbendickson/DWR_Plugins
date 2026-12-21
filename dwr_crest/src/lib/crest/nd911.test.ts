@@ -122,8 +122,26 @@ describe("paging and errors (fetch is faked)", () => {
     const { fn, urls } = fake(pages);
     const c = await fetchNd911(STRIP, fn, NOW);
     assert.equal(urls.length, 3);
-    assert.deepEqual(urls.map((u) => new URL(u).searchParams.get("resultOffset")), ["0", "2000", "4000"]);
+    // the offset advances by the rows received (20, 40), not by PAGE: a flagged short page means the service's
+    // maxRecordCount is below PAGE, and asking from 2000 would skip the points between 20 and 2000
+    assert.deepEqual(urls.map((u) => new URL(u).searchParams.get("resultOffset")), ["0", "20", "40"]);
     assert.equal(c.points.length, 45);
+  });
+  it("a service with maxRecordCount 1000 (flagged short pages): every point, no gap between pages", async () => {
+    const one = PAGE.features[0] as { properties: Record<string, unknown>; geometry: unknown };
+    const all = Array.from({ length: 2500 }, (_, i) => ({ ...one, properties: { ...one.properties, Site_NGUID: `SYN-${i}` } }));
+    const { fn, urls } = fake([]);
+    const served = async (url: string) => {
+      const off = Number(new URL(url).searchParams.get("resultOffset"));
+      const feats = all.slice(off, off + 1000); // the server's own limit, below the requested 2000
+      const more = off + 1000 < all.length;
+      await fn(url);
+      return { ok: true, status: 200, json: async () => ({ type: "FeatureCollection", features: feats, properties: { exceededTransferLimit: more } }) };
+    };
+    const c = await fetchNd911(STRIP, served, NOW);
+    assert.deepEqual(urls.map((u) => new URL(u).searchParams.get("resultOffset")), ["0", "1000", "2000"]);
+    assert.equal(c.points.length, 2500, "points 1000..1999 were skipped when the offset advanced by PAGE");
+    assert.ok(c.points.some((p) => p.nguid === "SYN-1500"));
   });
   it("keeps paging on a full page even when the service omits exceededTransferLimit", async () => {
     // f=geojson can drop the flag; a full page (PAGE features) must still trigger the next fetch, and a short page ends it.
