@@ -79,6 +79,27 @@ def _blank(fields):
     return {key: None for key, _kind in fields}
 
 
+def asked_value(asked_values, key, param_source):
+    """The "these values for every dam" entry for one USER_PARAMS key, or None.
+
+    Read only for parameter source 2. A key that is absent, None or "" is
+    not given. The value must be positive, except invert_m: a breach bottom
+    elevation of 0 (ft, the DEM's datum) is a value, as the dams-layer
+    fields path accepts it. A value that is not a number raises ValueError.
+    The tool's dialog cannot express "not given" and used 0 for it, which
+    dropped an invert of exactly 0; the dam dict can leave the key out.
+    """
+    if param_source != 2 or not asked_values:
+        return None
+    raw = asked_values.get(key)
+    if raw is None or raw == "":
+        return None
+    raw = float(raw)
+    if raw > 0 or key == "invert_m":
+        return raw
+    return None
+
+
 def run(dam, work, reach):
     """Write 5_dams_breach.gpkg and 5_hydrographs/hydro_<id>_td.csv.
 
@@ -126,12 +147,12 @@ def run(dam, work, reach):
             user_fields[key] = (field_name, factor)
         elif field_name:
             log.reportError("{}: field '{}' is not in the dams layer; ignored".format(label, field_name))
-        raw = asked_values.get(key, 0.0) if param_source == 2 else 0.0
         try:
-            raw = float(raw or 0.0)
+            raw = asked_value(asked_values, key, param_source)
         except (TypeError, ValueError):
-            raw = 0.0
-        if raw and (raw > 0 or key == "invert_m"):
+            log.reportError("{}: value {!r} is not a number; ignored".format(label, asked_values.get(key)))
+            raw = None
+        if raw is not None:
             user_values[key] = (raw * factor, "value {:g} {}".format(raw, unit.split(",")[0]))
     if param_source:
         log.pushInfo("breach parameters: " + PARAM_SOURCES[param_source] + "; fields: " +
