@@ -1713,13 +1713,16 @@ def metalflood_dg2_breakline_crest_is_fv1s_byte_for_byte():
     """kernels_dg2.metal (Boann 14.4.0) carries copies of kernels_fv.metal's breakline crest
     functions: the crest-face finder and reconstruction (mf_zfind + mf_crest) and the broad-crest
     cap (mf_crest_cap). Each kernel file compiles alone, so they cannot share one; the copies must
-    stay byte-identical, so a change to one is a change to both."""
+    stay byte-identical, so a change to one is a change to both. The MF_OK_* define preamble ahead
+    of mf_zfind is not compared: DG2 p-adaptivity (Boann 14.15.x) adds an MF_OK_BREACH flag there
+    that the uniform FV1 kernel has no use for, so the comparison starts at mf_zfind; the crest
+    device functions themselves stay byte-identical (cf. standalone test_boann_crest_copies)."""
     from nd_breach_runner.core import lisflood as lf
 
     def blocks(name):
         with open(os.path.join(lf.BOANN_DIR, name), encoding="utf-8") as f:
             s = f.read()
-        a1 = s.index("#define MF_OK_CX")
+        a1 = s.index("inline uint mf_zfind(")
         b1 = s.index("\n}\n", s.index("inline SRM mf_crest(")) + 2
         a2 = s.index("#define MF_CREST_C")
         b2 = s.index("\n}\n", s.index("inline F3 mf_crest_cap(")) + 2
