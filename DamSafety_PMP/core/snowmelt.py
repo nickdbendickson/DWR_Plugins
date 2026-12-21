@@ -16,6 +16,19 @@ import numpy as np
 from . import gridutil as G
 
 TA_FACTOR = 1.15
+SAMPLE_OUTSIDE = "outside grid"       # the Sample_Point table's value for a point off the grid
+
+
+def sample_cell(gt, shape, xy):
+    """(row, col) of the grid cell holding `xy` (grid CRS), or (None, None) when the point is
+    outside the `shape` = (rows, cols) grid. Floor division like noaa14.gisgrid.value_at:
+    int() truncates toward zero, so a point just west / north of the grid went to column /
+    row 0 (or a negative index wrapped to the far edge) instead of being reported outside."""
+    c = int((xy[0] - gt[0]) // gt[1])
+    r = int((xy[1] - gt[3]) // gt[5])
+    if 0 <= r < shape[0] and 0 <= c < shape[1]:
+        return r, c
+    return None, None
 
 
 def run_snowmelt(home, start, end, rain_dur_days, cm, basin_path, out_dir, sample_xy=None,
@@ -60,8 +73,14 @@ def run_snowmelt(home, start, end, rain_dur_days, cm, basin_path, out_dir, sampl
         rows.append({"Day": cur.isoformat(), "Ta": mean(ta), "DegreeDays": mean(dd), "Cm": cm, "SWE": mean(swe),
                      "Melt": mean(melt), "MeltAccum": mean(acc), "TaFactor": f})
         if sample_xy is not None:
-            c = int((sample_xy[0] - sgt[0]) / sgt[1]); r = int((sample_xy[1] - sgt[3]) / sgt[5])
-            pv = lambda a: round(float(a[r, c]), 2)
+            r, c = sample_cell(sgt, (h, w), sample_xy)
+            if r is None:
+                if i == 0:
+                    log("sample point (%s, %s) is outside the SWE grid: the Sample_Point table says so"
+                        % (sample_xy[0], sample_xy[1]))
+                pv = lambda a: SAMPLE_OUTSIDE
+            else:
+                pv = lambda a: round(float(a[r, c]), 2)
             prow.append({"Day": cur.isoformat(), "Ta": pv(ta), "DegreeDays": pv(dd), "Cm": cm, "SWE": pv(swe),
                          "Melt": pv(melt), "MeltAccum": pv(acc), "TaFactor": f})
         if grid_output:

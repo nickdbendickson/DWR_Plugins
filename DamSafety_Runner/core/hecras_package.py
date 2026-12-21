@@ -13,9 +13,16 @@ a Windows PC with HEC-RAS (or to the box's later Wine chain).
         PACKAGE_MANIFEST.json               versions, source run, every file with size and SHA-256
     <dam folder>/_breach_model/hecras/<DamID>_<YYYYMMDD>[_n].zip   the same folder, zipped
 
-Nothing here runs HEC-RAS. The terrain HDF, the 2D mesh, the property tables and the compute
-are made by HEC-RAS itself (WINDOWS_README.txt). The package has not been opened in HEC-RAS
-when it is written: PACKAGE_MANIFEST.json says "opened_in_hecras": false.
+Nothing here runs HEC-RAS by default. The terrain HDF, the 2D mesh, the property tables and the
+compute are made by HEC-RAS itself (WINDOWS_README.txt). The package has not been opened in
+HEC-RAS when it is written: PACKAGE_MANIFEST.json says "opened_in_hecras": false.
+
+Optional pre-built terrain: with NDBREACH_HECRAS_PREBUILD_TERRAIN=1 on a Windows box that has
+HEC-RAS, build_package also runs RasProcess CreateTerrain to ship the processed
+Terrain/Terrain.hdf and register it in the .rasmap, so a GUI user's FIRST Compute succeeds
+(otherwise the first Compute fails "Geometry Writer Failed" / -100 with only the raw DEM). It is
+a no-op when RasProcess.exe is absent, never opens or computes the project ("opened_in_hecras"
+stays false), and the manifest records it as "terrain_prebuilt".
 """
 import datetime
 import hashlib
@@ -79,11 +86,43 @@ def _time_step_words(info):
                                             int(ts.get("max_doubling") or 0)))
 
 
-def windows_readme(m, info, notes, version, run_tool):
-    """The plain-English steps (CRLF, so Notepad shows the lines)."""
+def windows_readme(m, info, notes, version, run_tool, terrain_prebuilt=False):
+    """The plain-English steps (CRLF, so Notepad shows the lines).
+
+    When terrain_prebuilt is True the package already ships the processed Terrain\\Terrain.hdf
+    (registered in the .rasmap), so the manual "create terrain / associate geometry" steps become
+    a fallback and the folder listing names the .hdf too; otherwise the text is unchanged."""
     u = info["len_name"]
     b = info["breach"]
     res2d = getattr(m, "reservoir_mode", "storage_area") == "2d"         # 3.116.0
+    vunits = "feet" if u == "ft" else "meters"
+    # 3.x: terrain-dependent lines, switched on whether the terrain was pre-built at export.
+    terrain_files_line = "  Terrain\\{}.tif   ground elevations in {}, {:g} {} cells".format(
+        m.terrain_name, u, info["terrain_cell"], u)
+    if terrain_prebuilt:
+        terrain_files_line += ("\r\n  Terrain\\Terrain.hdf   the processed terrain, already built "
+                               "and set in RAS Mapper (ready to Compute)")
+        step_terrain = "\r\n".join([
+            "4. The terrain is already built (Terrain\\Terrain.hdf) and set in this project's RAS",
+            "   Mapper, so SKIP creating it. (If RAS Mapper shows no terrain: Project > Create a",
+            "   New RAS Terrain, add Terrain\\{}.tif, set the vertical units to {} if asked,".format(
+                m.terrain_name, vunits),
+            "   save it in the Terrain folder, and click Create.)",
+            "5. The geometry uses that terrain automatically (it is the only one), so you do not",
+            "   need to associate it by hand. (If HEC-RAS reports 'No terrain associated',",
+            "   right-click Geometries > {} > Manage Geometry Associations and pick it.)".format(
+                m.name),
+        ])
+    else:
+        step_terrain = "\r\n".join([
+            "4. Make the terrain: Project > Create a New RAS Terrain. Add",
+            "   Terrain\\{}.tif, set the vertical units to {} if asked,".format(m.terrain_name,
+                                                                             vunits),
+            "   save the terrain in the Terrain folder, and click Create.",
+            "5. Connect the geometry to the terrain: right-click Geometries > {} >".format(m.name),
+            "   Manage Geometry Associations (in 6.6 also under Geometry > Associations),",
+            "   and choose the new terrain.",
+        ])
     L = [
         "HEC-RAS 2D DAM-BREACH MODEL - {}".format(m.title),
         "Built by DamSafety Runner {} from the run made with {}.".format(version, run_tool),
@@ -115,8 +154,7 @@ def windows_readme(m, info, notes, version, run_tool):
         "  {0}.rasmap   RAS Mapper settings (projection, geometry)".format(m.name),
         "  GIS\\Projection.prj   coordinate system {}".format(info["crs"]),
         "  GIS\\HECRAS Layout.gpkg   the same geometry as GIS layers (for QGIS)",
-        "  Terrain\\{}.tif   ground elevations in {}, {:g} {} cells".format(
-            m.terrain_name, u, info["terrain_cell"], u),
+        terrain_files_line,
         "  README_HECRAS.md   every value and where it came from",
         "  Runner_reference\\   the plugin's own breach hydrograph and breach table",
         "",
@@ -128,13 +166,7 @@ def windows_readme(m, info, notes, version, run_tool):
         "   If HEC-RAS asks to convert or upgrade the files, say yes.",
         "3. Open RAS Mapper (the globe button). If it asks for a projection, choose",
         "   GIS\\Projection.prj in this folder. (Or: Project > Set Projection.)",
-        "4. Make the terrain: Project > Create a New RAS Terrain. Add",
-        "   Terrain\\{}.tif, set the vertical units to {} if asked,".format(m.terrain_name,
-                                                                         "feet" if u == "ft" else "meters"),
-        "   save the terrain in the Terrain folder, and click Create.",
-        "5. Connect the geometry to the terrain: right-click Geometries > {} >".format(m.name),
-        "   Manage Geometry Associations (in 6.6 also under Geometry > Associations),",
-        "   and choose the new terrain.",
+        step_terrain,
         "6. Build the 2D mesh: in RAS Mapper turn on editing for the geometry, right-click the",
         "   2D Flow Area '{}' > Edit 2D Area Properties > Generate Computation Points".format(hm.AREA_NAME),
         "   ONLY if you want another cell size (the points are already there, {}; generating".format(
@@ -234,6 +266,84 @@ def _run_manifest_sha(dam_folder):
         return None
 
 
+PREBUILD_TERRAIN_ENV = "NDBREACH_HECRAS_PREBUILD_TERRAIN"         # "1" to enable (Windows + HEC-RAS)
+
+
+def _rasprocess_exe():
+    """RasProcess.exe for the terrain pre-build: NDBREACH_RASPROCESS if it points at one, else
+    the known HEC-RAS installs. Returns a path or None."""
+    cand = os.environ.get("NDBREACH_RASPROCESS")
+    if cand and os.path.isfile(cand):
+        return cand
+    for ver in ("7.0.2", "6.6", "6.5", "6.4.1", "6.3.1"):
+        p = os.path.join(r"C:\Program Files (x86)\HEC\HEC-RAS", ver, "RasProcess.exe")
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def prebuild_terrain(folder, model, units_ft=True, log=None):
+    """Build Terrain/Terrain.hdf with RasProcess CreateTerrain and register it in the .rasmap,
+    so a GUI user's FIRST Compute succeeds (without it the first Compute fails "Geometry Writer
+    Failed" / -100, because only the raw DEM ships and there is no terrain to sample).
+
+    Windows + HEC-RAS only and strictly optional: a no-op returning False when RasProcess.exe is
+    absent or the step fails, so the package stays valid with its raw DEM and the WINDOWS_README
+    manual terrain steps. Does NOT open or compute the project. Must be called AFTER
+    hecras_terrain_crs.check_package (that checks every Terrain/*.tif; the processed sidecar this
+    writes is made by HEC-RAS from the already-checked raw DEM and need not be re-checked)."""
+    log = log or (lambda m: None)
+    rp = _rasprocess_exe()
+    if not rp:
+        log("terrain pre-build skipped: RasProcess.exe not found (set NDBREACH_RASPROCESS or "
+            "install HEC-RAS); the package ships the raw DEM only.")
+        return False
+    terrain_dir = os.path.join(folder, "Terrain")
+    prj = os.path.join(folder, "GIS", "Projection.prj")
+    out_hdf = os.path.join(terrain_dir, "Terrain.hdf")
+    if not (os.path.isdir(terrain_dir) and os.path.isfile(prj)):
+        log("terrain pre-build skipped: Terrain/ or GIS/Projection.prj missing.")
+        return False
+    # the raw DEM tif(s); exclude any already-processed 'Terrain.*' outputs
+    tifs = [os.path.join(terrain_dir, fn) for fn in sorted(os.listdir(terrain_dir))
+            if fn.lower().endswith(".tif") and not fn.startswith("Terrain.")]
+    if not tifs:
+        log("terrain pre-build skipped: no input DEM .tif under Terrain/.")
+        return False
+    import subprocess
+    env = dict(os.environ)
+    vc2010 = r"C:\workspaces\absaraka\runtime_vc2010"               # VC2010 runtime the HEC exes need
+    if os.path.isdir(vc2010):
+        env["PATH"] = vc2010 + os.pathsep + env.get("PATH", "")
+    env["GDAL_PAM_ENABLED"] = "NO"                                  # keep GDAL from writing .aux.xml
+    args = [rp, "CreateTerrain", "units=" + ("Feet" if units_ft else "Meters"), "stitch=true",
+            "prj=" + prj, "out=" + out_hdf] + tifs
+    try:
+        subprocess.run(args, cwd=folder, env=env, timeout=1800, check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:                                          # noqa
+        log("terrain pre-build: RasProcess did not run ({}); the package ships the raw DEM "
+            "only.".format(e))
+        return False
+    if not (os.path.isfile(out_hdf) and os.path.getsize(out_hdf) > 0):
+        log("terrain pre-build: RasProcess made no Terrain.hdf; the package ships the raw DEM "
+            "only.")
+        return False
+    # register the terrain in the .rasmap (reuse the engine's own patcher; default args write
+    # the '<Terrains>' TerrainLayer that points at .\Terrain\Terrain.hdf)
+    try:
+        from .hecras_engine import write_rasmap_terrain
+        for rm in (f for f in os.listdir(folder) if f.lower().endswith(".rasmap")):
+            write_rasmap_terrain(os.path.join(folder, rm))
+    except Exception as e:                                          # noqa
+        log("terrain pre-build: built Terrain.hdf but could not register it in the .rasmap "
+            "({}); the user can add it in RAS Mapper.".format(e))
+        return True
+    log("terrain pre-built: Terrain/Terrain.hdf ({:,} bytes) registered in the .rasmap; the "
+        "model Computes on the first try.".format(os.path.getsize(out_hdf)))
+    return True
+
+
 def build_package(dam_folder, out_root=None, dt_min=hecras.DEFAULT_STEP_MIN, crs=None,
                   options=None, dem_path=None, log=None, progress=None, when=None,
                   make_zip=True):
@@ -267,8 +377,6 @@ def build_package(dam_folder, out_root=None, dt_min=hecras.DEFAULT_STEP_MIN, crs
     from .damjson import plugin_version
     version = plugin_version()
     run_tool = report.get("tool") or "the Runner"
-    with open(os.path.join(folder, README), "w", encoding="utf-8", newline="") as f:
-        f.write(windows_readme(r["model"], r["info"], r["notes"], version, run_tool))
     # v3.10.56: before the manifest and the zip, the terrain GeoTIFF must still carry the
     # package's EPSG code and unit (GIS/Projection.prj); no half package is left behind
     from . import hecras_terrain_crs as htc
@@ -278,6 +386,19 @@ def build_package(dam_folder, out_root=None, dt_min=hecras.DEFAULT_STEP_MIN, crs
         import shutil
         shutil.rmtree(folder, ignore_errors=True)
         raise
+    # v3.x (opt-in, Windows + HEC-RAS only): pre-build the processed terrain AFTER the CRS check
+    # (which validates only the raw DEM) so a GUI user Computes on the first try. A no-op unless
+    # NDBREACH_HECRAS_PREBUILD_TERRAIN=1 and RasProcess.exe is present; never fails the package.
+    terrain_prebuilt = False
+    if os.environ.get(PREBUILD_TERRAIN_ENV, "").strip().lower() in ("1", "true", "yes", "on"):
+        terrain_prebuilt = prebuild_terrain(
+            folder, r["model"], units_ft=(r["info"].get("len_name", "ft") == "ft"), log=log)
+    # v3.x: write the WINDOWS_README here (after the optional terrain pre-build) so its terrain
+    # steps match what shipped - manual create/associate when not pre-built, "already built" when
+    # it was - while still landing before _files()/the manifest/the zip.
+    with open(os.path.join(folder, README), "w", encoding="utf-8", newline="") as f:
+        f.write(windows_readme(r["model"], r["info"], r["notes"], version, run_tool,
+                               terrain_prebuilt=terrain_prebuilt))
     files = _files(folder)
     man = {"format": "damsafety_runner/hecras_package", "format_version": 1,
            "built_by": "DamSafety Runner {}".format(version),
@@ -288,6 +409,7 @@ def build_package(dam_folder, out_root=None, dt_min=hecras.DEFAULT_STEP_MIN, crs
                           # 3.123.0: which run_manifest.json (its own digest) the package is from
                           "run_manifest_sha256": _run_manifest_sha(dam_folder)},
            "hecras_target": "HEC-RAS 6.6 (Windows)", "opened_in_hecras": False,
+           "terrain_prebuilt": terrain_prebuilt,
            "project": r["model"].name + ".prj",
            "crs": r["info"]["crs"], "units": r["info"]["units"],
            "cells": r["info"]["cells"], "cell": r["info"]["cell"],

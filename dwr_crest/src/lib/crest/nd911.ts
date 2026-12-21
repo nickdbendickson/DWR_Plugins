@@ -237,12 +237,15 @@ export async function fetchNd911(
 ): Promise<Nd911Cache> {
   const bbox = Array.isArray(area) ? area : nd911Bbox(area);
   const points: Nd911Point[] = [];
+  // resultOffset advances by the rows actually received, not by PAGE: a service whose maxRecordCount is below PAGE
+  // answers a flagged short page, and `page * PAGE` would skip the records between the received count and PAGE.
+  let offset = 0;
   for (let page = 0; page < MAX_PAGES; page++) {
     const ctl = typeof AbortController === "undefined" ? null : new AbortController();
     const timer = ctl ? setTimeout(() => ctl.abort(), 30_000) : null;
     let body: { features?: ServiceFeature[]; exceededTransferLimit?: boolean; properties?: { exceededTransferLimit?: boolean }; error?: { message?: string } };
     try {
-      const res = await fetchFn(nd911QueryUrl(bbox, page * PAGE), ctl ? { signal: ctl.signal } : undefined);
+      const res = await fetchFn(nd911QueryUrl(bbox, offset), ctl ? { signal: ctl.signal } : undefined);
       if (!res.ok) throw new Error(`the ND GIS Hub service answered HTTP ${res.status}`);
       body = (await res.json()) as typeof body;
     } catch (e) {
@@ -260,7 +263,8 @@ export async function fetchNd911(
     const flagged = body.exceededTransferLimit ?? body.properties?.exceededTransferLimit ?? false;
     const more = flagged || feats.length >= PAGE;
     if (!more || feats.length === 0) break;
-    if (page === MAX_PAGES - 1) throw new Error(`911 address point lookup stopped at ${MAX_PAGES * PAGE} points; draw a smaller area.`);
+    offset += feats.length;
+    if (page === MAX_PAGES - 1) throw new Error(`911 address point lookup stopped after ${MAX_PAGES} pages (${offset} points); draw a smaller area.`);
   }
   const seen = new Set<string>();
   return {
