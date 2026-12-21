@@ -317,3 +317,80 @@ def test_perim_chamfer_closure_is_exact_at_projected_coordinates():
     assert info["chamfered"], info
     assert len(new) == len(ring) + len(info["chamfered"]), "a real end vertex was dropped"
     assert np.array_equal(new[-1], ring[-1])
+
+
+# --- 3.182.0: fill narrow inward (reflex) perimeter notches -----------------------------------
+def _needle_ring(mouth=40.0, depth=60.0, ccw=True):
+    """A 1000 x 600 rectangle with a single-vertex inward needle cut into its top edge: the tip
+    (500, 600 - depth) is a REFLEX vertex, `mouth` wide at the top edge."""
+    h = mouth / 2.0
+    ring = np.array([[0.0, 0.0], [1000.0, 0.0], [1000.0, 600.0], [500.0 + h, 600.0],
+                     [500.0, 600.0 - depth], [500.0 - h, 600.0], [0.0, 600.0]])
+    return ring if ccw else ring[::-1].copy()
+
+
+@test
+def test_fill_notch_drops_a_tight_reflex_needle_and_keeps_the_rest():
+    for ccw in (True, False):
+        ring = _needle_ring(mouth=40.0, depth=60.0, ccw=ccw)
+        tip = int(np.argmin(np.hypot(ring[:, 0] - 500.0, ring[:, 1] - 540.0)))
+        assert hp._ring_angles(ring)[tip] > 180.0, "the needle tip must be reflex"
+        a0 = _ring_area(ring)
+        new, info = hp.fill_sharp_notches(ring, cell=100.0)
+        assert len(info["filled"]) == 1, info
+        assert info["filled"][0]["xy"] == [500.0, 540.0], info["filled"][0]
+        assert not any(np.allclose(q, [500.0, 540.0]) for q in new), "the needle tip survived"
+        assert len(new) == len(ring) - 1
+        assert _ring_area(new) > a0 and abs((_ring_area(new) - a0) - 1200.0) < 1.0, \
+            "filling the needle should add its ~1200 sliver"
+        # every other vertex is kept
+        for v in ring:
+            if not np.allclose(v, [500.0, 540.0]):
+                assert any(np.allclose(v, q) for q in new), v
+        # idempotent: a second pass fills nothing
+        again, info2 = hp.fill_sharp_notches(new, cell=100.0)
+        assert not info2["filled"] and np.array_equal(again, new)
+
+
+@test
+def test_fill_notch_leaves_a_wide_mouth_notch_alone():
+    # same tip but the mouth is 400 (> 1.5 * cell): a real inlet, not a sub-cell needle
+    ring = _needle_ring(mouth=400.0, depth=60.0)
+    new, info = hp.fill_sharp_notches(ring, cell=100.0)
+    assert not info["filled"], info
+    assert np.array_equal(new, ring)
+
+
+@test
+def test_fill_notch_leaves_a_deep_large_area_notch_alone():
+    # narrow mouth (40) but very deep (500): the fill triangle (~10000) exceeds 1.5 * cell^2
+    ring = _needle_ring(mouth=40.0, depth=500.0)
+    new, info = hp.fill_sharp_notches(ring, cell=70.0)
+    assert not info["filled"], info
+    assert np.array_equal(new, ring)
+
+
+@test
+def test_fill_notch_never_touches_a_convex_spike():
+    # despike_ring owns convex needles; fill_sharp_notches must ignore them
+    new, info = hp.fill_sharp_notches(_spike_triangle(), cell=100.0)
+    assert not info["filled"] and np.array_equal(new, _spike_triangle())
+
+
+@test
+def test_fill_notch_protects_the_dam_or_breach():
+    ring = _needle_ring(mouth=40.0, depth=60.0)
+    new, info = hp.fill_sharp_notches(ring, cell=100.0, protect_pts=[[500.0, 540.0]],
+                                      protect_tol=50.0)
+    assert not info["filled"], info
+    assert len(info["left"]) == 1 and "dam or breach" in info["left"][0]["why"]
+    assert np.array_equal(new, ring)
+
+
+@test
+def test_fill_notch_note_mentions_face_errors_or_is_none():
+    _, info = hp.fill_sharp_notches(_needle_ring(), cell=100.0)
+    n = hp.notch_note(info, "ft")
+    assert n and "face errors" in n and "notch" in n
+    _, empty = hp.fill_sharp_notches(_needle_ring(mouth=400.0), cell=100.0)
+    assert hp.notch_note(empty, "ft") is None

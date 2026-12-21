@@ -5006,6 +5006,24 @@ def _build_model_once(dam_folder, out_folder=None, dem_path=None, crs=None, opti
                                  "lowers ground)."))
                 log(notes[-1])
 
+    # --- 3.183.0: fill narrow inward (reflex) perimeter notches (core/hecras_perim) ---
+    # Besides the sharp CONVEX corners the chamfer handles, a narrow CONCAVE needle (a one-
+    # vertex inward notch about a cell wide) makes HEC-RAS place cells on both sides of its tip
+    # that it cannot connect -> "N face errors detected on the perimeter of the mesh" (exit 6).
+    # despike_ring drops convex needles and the chamfer skips reflex corners, so nothing caught
+    # this. Here the tip is dropped (joining its neighbours) when that fills only a sub-cell
+    # sliver, for EVERY layout (the default grid is the one that hit this on Absaraka ND00199).
+    # Runs before the boundary lines, the computation points and the grid / gmsh / CVT layout
+    # read `perim`; the dam connection and breach are protected (same as the chamfer below).
+    if len(perim) >= 4:
+        perim, _nf_info = hperim.fill_sharp_notches(
+            perim, float(cell), protect_lines=[np.asarray(dam_poly, float)],
+            protect_pts=[np.asarray(Ob + abb * sc, float)], protect_tol=2.0 * cell)
+        _nf_note = hperim.notch_note(_nf_info, units.len_name)
+        if _nf_note:
+            notes.append(_nf_note)
+            log(_nf_note)
+
     # --- 3.177.0: chamfer over-sharp perimeter corners (core/hecras_perim) ------------
     # HEC-RAS builds the 2D boundary faces from the perimeter polygon alone; a corner sharper
     # than ~40 deg at a ~100 ft cell slivers a boundary face ("face errors detected on the
