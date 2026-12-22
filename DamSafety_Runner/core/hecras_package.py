@@ -375,15 +375,11 @@ def _terrain_datasets(path):
     def count(group):
         return len(group.GetMDArrayNames() or []) + sum(
             count(group.OpenGroup(n)) for n in group.GetGroupNames() or [])
-    ds = terrain = None
-    try:
-        ds = gdal.OpenEx(path, gdal.OF_MULTIDIM_RASTER)
-        terrain = ds.GetRootGroup().OpenGroup("Terrain") if ds is not None else None
-        if terrain is None:
-            raise RuntimeError("not an HDF5 file with a /Terrain group")
-        return count(terrain)
-    finally:
-        ds = terrain = None              # closes the file: Windows cannot delete an open one
+    ds = gdal.OpenEx(path, gdal.OF_MULTIDIM_RASTER)
+    terrain = ds.GetRootGroup().OpenGroup("Terrain") if ds is not None else None
+    if terrain is None:
+        raise RuntimeError("not an HDF5 file with a /Terrain group")
+    return count(terrain)
 
 
 def _check_built_terrain(out_hdf, said=""):
@@ -396,10 +392,15 @@ def _check_built_terrain(out_hdf, said=""):
     if not any(fn.startswith("Terrain.") and fn.lower().endswith(".tif") and
                os.path.getsize(os.path.join(folder, fn)) > 0 for fn in os.listdir(folder)):
         raise RuntimeError("RasProcess made no Terrain.*.tif beside Terrain.hdf" + said)
+    n, error = 0, None
     try:
         n = _terrain_datasets(out_hdf)
     except Exception as e:                                          # noqa
-        raise RuntimeError("Terrain.hdf could not be checked ({}){}".format(e, said))
+        error = str(e) or type(e).__name__
+    # raised here, not in the except: the reader's own error keeps the file open while it lives,
+    # and Windows cannot delete an open file
+    if error is not None:
+        raise RuntimeError("Terrain.hdf could not be checked ({}){}".format(error, said))
     if not n:
         raise RuntimeError("RasProcess made a Terrain.hdf with no terrain in it ({:,} bytes){}".format(
             os.path.getsize(out_hdf), said))

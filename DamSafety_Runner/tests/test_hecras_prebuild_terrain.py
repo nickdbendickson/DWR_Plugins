@@ -257,6 +257,7 @@ def test_prebuild_terrain_broken_h5py_and_closed_files():
         gdal = None
     if gdal is None or gdal.GetDriverByName("HDF5") is None:
         raise Skip("no GDAL HDF5 driver here")
+    gdal_raises = gdal.GetUseExceptions()
     d = tempfile.mkdtemp()
     try:
         # an h5py built for another numpy fails with ValueError: GDAL reads the file instead
@@ -269,19 +270,28 @@ def test_prebuild_terrain_broken_h5py_and_closed_files():
             sys.modules.pop("h5py", None)
             assert hp._terrain_datasets(p) == 1
         # no /Terrain: the file must be closed although the error is still held
-        with open(p, "wb") as f:
-            f.write(_hdf(HDF_DATA).replace(b"Terrain\0", b"Xerrain\0", 1))
-        with mock.patch.dict(sys.modules, {"h5py": None}):
-            try:
-                hp._terrain_datasets(p)
-                raise AssertionError("expected an error")
-            except RuntimeError as e:
-                held = e
-                if os.path.isdir("/proc/self/fd"):
-                    names = [os.path.realpath(os.path.join("/proc/self/fd", n))
-                             for n in os.listdir("/proc/self/fd")]
-                    assert os.path.realpath(p) not in names, (held, names)
+        p = os.path.join(d, "Terrain.hdf")
+        for fn, data in (("Terrain.hdf", _hdf(HDF_DATA).replace(b"Terrain\0", b"Xerrain\0", 1)),
+                         ("Terrain.x.tif", b"x")):
+            with open(os.path.join(d, fn), "wb") as f:
+                f.write(data)
+        for use in (gdal.UseExceptions, gdal.DontUseExceptions):     # GDAL raises, or returns None
+            use()
+            with mock.patch.dict(sys.modules, {"h5py": None}):
+                try:
+                    hp._check_built_terrain(p)
+                    raise AssertionError("expected an error")
+                except RuntimeError as e:
+                    assert "could not be checked" in str(e), e
+                    if os.path.isdir("/proc/self/fd"):
+                        names = [os.path.realpath(os.path.join("/proc/self/fd", n))
+                                 for n in os.listdir("/proc/self/fd")]
+                        assert os.path.realpath(p) not in names, (use.__name__, e)
     finally:
+        if gdal_raises:
+            gdal.UseExceptions()
+        else:
+            gdal.DontUseExceptions()
         shutil.rmtree(d, ignore_errors=True)
 
 
