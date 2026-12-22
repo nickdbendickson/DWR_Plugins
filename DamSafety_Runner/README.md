@@ -270,7 +270,7 @@ A HEC-RAS package ships the DEM as a GeoTIFF, and HEC-RAS needs its own terrain 
 - `NDBREACH_RASPROCESS`: the full path of `RasProcess.exe`, when HEC-RAS is not in its usual folder or another version should make the terrain. Unset, the newest version found is used (7.0.2, 6.6, 6.5, 6.4.1, 6.3.1); set to something that is not a file, the pre-build is skipped.
 - `NDBREACH_HECRAS_VC2010_DIR`: a folder with the Visual C++ 2010 runtime DLLs, only for a PC where that runtime is not installed.
 - The terrain counts as made only when `Terrain.hdf` has terrain in it, which is read with h5py or GDAL's HDF5 driver. RasProcess does not get the GDAL, PROJ and Python settings of QGIS: with those it can write a `Terrain.hdf` of about 1.8 KB with nothing in it.
-- If any part fails, the build log says why, with what RasProcess printed, and the package is the usual one: the DEM alone, with the manual steps. (If a finished terrain file cannot be deleted again, the log names it.)
+- If any part fails, the build log says why (with what RasProcess printed, unless it ran out of time) and the package is the usual one: the DEM alone, with the manual steps. (If a finished terrain file cannot be deleted again, the log names it.)
 - A first Compute on such a package was checked in HEC-RAS 7.0.2. WINDOWS_README.txt says to open the package in the version that made its terrain. A terrain made by 7.0.2 has not been tried in 6.6: to open the package in 6.6, point `NDBREACH_RASPROCESS` at the 6.6 `RasProcess.exe`.
 
 ## HEC-RAS 2D Advanced Convergence: opt-in, off by default (3.159.0)

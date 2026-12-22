@@ -177,6 +177,7 @@ def windows_readme(m, info, notes, version, run_tool, terrain_prebuilt=""):
         "  README_HECRAS.md   every value and where it came from",
         "  Runner_reference\\   the plugin's own breach hydrograph and breach table",
         "",
+        "STEPS IN HEC-RAS (WINDOWS; the menu names are those of 6.6)" if other else
         "STEPS IN HEC-RAS 6.6 (WINDOWS)",
         "1. Copy the whole folder (or unzip the .zip) to a local drive, for example",
         "   C:\\HEC_Models\\{}\\. Keep the folder structure. Avoid OneDrive/network folders.".format(
@@ -321,15 +322,19 @@ def _hecras_label(rasprocess):
 def _rasprocess_env(rasprocess, log):
     """The environment for RasProcess.exe: this one without the GDAL, PROJ and Python settings of
     QGIS (with those RasProcess can write a Terrain.hdf with nothing in it and still return 0), HEC-RAS's
-    own GDAL data folder, no GDAL .aux.xml files, and the folder in NDBREACH_HECRAS_VC2010_DIR (if
-    set) first on PATH."""
+    own GDAL data folder, its GDAL programs ahead of QGIS's on PATH, no GDAL .aux.xml files, and
+    the folder in NDBREACH_HECRAS_VC2010_DIR (if set) first on PATH."""
     env = dict(os.environ)
     for k in ("GDAL_DATA", "GDAL_DRIVER_PATH", "GDAL_SKIP", "PROJ_DATA", "PROJ_LIB",
               "PROJ_NETWORK", "PYTHONPATH", "PYTHONHOME"):
         env.pop(k, None)
-    data = os.path.join(os.path.dirname(rasprocess), "GDAL", "common", "data")
+    ras = os.path.dirname(rasprocess)
+    data = os.path.join(ras, "GDAL", "common", "data")
     if os.path.isdir(data):
         env["GDAL_DATA"] = env["PROJ_DATA"] = env["PROJ_LIB"] = data
+    gdal_bin = os.path.join(ras, "GDAL", "bin64")
+    if os.path.isdir(gdal_bin):
+        env["PATH"] = os.pathsep.join([ras, gdal_bin, env.get("PATH", "")])
     env["GDAL_PAM_ENABLED"] = "NO"
     vc = (env.get(VC2010_DIR_ENV) or "").strip()
     if vc and os.path.isdir(vc):
@@ -352,7 +357,7 @@ def _terrain_datasets(path):
     when the file is not readable HDF5, has no /Terrain, or neither reader is installed."""
     try:
         import h5py
-    except ImportError:
+    except Exception:                    # noqa  (ValueError when built for another numpy)
         h5py = None
     if h5py is not None:
         found = []
@@ -362,7 +367,7 @@ def _terrain_datasets(path):
         return len(found)
     try:
         from osgeo import gdal
-    except ImportError:
+    except Exception:                                               # noqa
         gdal = None
     if gdal is None or gdal.GetDriverByName("HDF5") is None:
         raise RuntimeError("neither h5py nor GDAL's HDF5 driver is installed")
@@ -370,11 +375,15 @@ def _terrain_datasets(path):
     def count(group):
         return len(group.GetMDArrayNames() or []) + sum(
             count(group.OpenGroup(n)) for n in group.GetGroupNames() or [])
-    ds = gdal.OpenEx(path, gdal.OF_MULTIDIM_RASTER)
-    terrain = ds.GetRootGroup().OpenGroup("Terrain") if ds is not None else None
-    if terrain is None:
-        raise RuntimeError("not an HDF5 file with a /Terrain group")
-    return count(terrain)
+    ds = terrain = None
+    try:
+        ds = gdal.OpenEx(path, gdal.OF_MULTIDIM_RASTER)
+        terrain = ds.GetRootGroup().OpenGroup("Terrain") if ds is not None else None
+        if terrain is None:
+            raise RuntimeError("not an HDF5 file with a /Terrain group")
+        return count(terrain)
+    finally:
+        ds = terrain = None              # closes the file: Windows cannot delete an open one
 
 
 def _check_built_terrain(out_hdf, said=""):

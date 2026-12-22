@@ -101,7 +101,7 @@ class _Fake:
         self.dir_mode = os.stat(os.path.dirname(out)).st_mode
         for fn in self.files:
             with open(os.path.join(os.path.dirname(out), fn), "wb") as f:
-                f.write(self.data)
+                f.write(self.data.get(fn, b"x") if isinstance(self.data, dict) else self.data)
         if self.error:
             raise self.error
         return subprocess.CompletedProcess(args, self.rc, self.out, self.err)
@@ -182,6 +182,7 @@ def test_prebuild_terrain_failure_leaves_only_the_raw_dem():
              "empty hdf": _Fake(data=b""),
              "partial files, no hdf": _Fake(files=MADE[1:]),
              "an hdf without its tif": _Fake(files=MADE[:2]),
+             "an empty tif": _Fake(data={"Terrain.hdf": b"terrain", MADE[2]: b""}),
              "an hdf with no terrain in it": _Fake(data=b"stub"),
              "timeout with a partial hdf": _Fake(error=subprocess.TimeoutExpired("RasProcess", 1)),
              "cannot start": _Fake(files=(), error=OSError("not a valid Win32 application"))}
@@ -236,10 +237,51 @@ def test_prebuild_terrain_log_has_what_rasprocess_said():
     for fake, want in ((_Fake(rc=3, err=b"why it\r\nfailed \xff"), "exit code 3: why it failed"),
                        (_Fake(files=(), out=b"no such file"), "made no Terrain.hdf: no such file"),
                        (_Fake(data=b"stub", out=b"gdaladdo failed"), "bytes): gdaladdo failed"),
+                       (_Fake(files=MADE[:2], out=b"no tif today"), "Terrain.hdf: no tif today"),
                        (_Fake(rc=3, out=long), "x the end")):
         with _pkg() as folder:
             ok, log = _prebuild(folder, fake)
             assert ok == "" and want in log and len(log) < 700, log
+    with _pkg() as folder:
+        ok, log = _prebuild(folder, _Fake(out=b"said this"), datasets=mock.Mock(
+            side_effect=OSError("bad file")))
+        assert ok == "" and "could not be checked (bad file): said this" in log, log
+
+
+@test
+def test_prebuild_terrain_broken_h5py_and_closed_files():
+    try:
+        from osgeo import gdal
+    except ImportError:
+        gdal = None
+    if gdal is None or gdal.GetDriverByName("HDF5") is None:
+        raise Skip("no GDAL HDF5 driver here")
+    d = tempfile.mkdtemp()
+    try:
+        # an h5py built for another numpy fails with ValueError: GDAL reads the file instead
+        with open(os.path.join(d, "h5py.py"), "w") as f:
+            f.write("raise ValueError('numpy.dtype size changed')")
+        p = os.path.join(d, "t.hdf")
+        with open(p, "wb") as f:
+            f.write(_hdf(HDF_DATA))
+        with mock.patch.object(sys, "path", [d] + sys.path), mock.patch.dict(sys.modules):
+            sys.modules.pop("h5py", None)
+            assert hp._terrain_datasets(p) == 1
+        # no /Terrain: the file must be closed although the error is still held
+        with open(p, "wb") as f:
+            f.write(_hdf(HDF_DATA).replace(b"Terrain\0", b"Xerrain\0", 1))
+        with mock.patch.dict(sys.modules, {"h5py": None}):
+            try:
+                hp._terrain_datasets(p)
+                raise AssertionError("expected an error")
+            except RuntimeError as e:
+                held = e
+                if os.path.isdir("/proc/self/fd"):
+                    names = [os.path.realpath(os.path.join("/proc/self/fd", n))
+                             for n in os.listdir("/proc/self/fd")]
+                    assert os.path.realpath(p) not in names, (held, names)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 @test
@@ -254,11 +296,15 @@ def test_prebuild_terrain_child_does_not_get_the_gis_settings_of_qgis():
     with _pkg() as folder, mock.patch.dict(os.environ, qgis):
         data = os.path.join(os.path.dirname(folder), "GDAL", "common", "data")   # HEC-RAS's own
         os.makedirs(data)
+        ras = os.path.dirname(folder)
+        os.makedirs(os.path.join(ras, "GDAL", "bin64"))
         fake = _Fake()
         assert _prebuild(folder, fake)[0]
         env = fake.calls[0][1]["env"]
         assert env["GDAL_DATA"] == env["PROJ_DATA"] == env["PROJ_LIB"] == data
         assert "GDAL_DRIVER_PATH" not in env
+        assert env["PATH"] == os.pathsep.join([ras, os.path.join(ras, "GDAL", "bin64"),
+                                               os.environ.get("PATH", "")])
 
 
 @test
@@ -300,7 +346,8 @@ def test_prebuild_terrain_skips_without_a_rasmap_or_rasprocess():
         real = os.path.isfile
 
         def installed(p):
-            return "HEC-RAS" in str(p) and ("7.0.2" in str(p) or "6.6" in str(p)) or real(p)
+            return "Program Files (x86)" in str(p) and ("7.0.2" in str(p) or "6.6" in str(p)) \
+                or real(p)
         with mock.patch.object(hp.os.path, "isfile", installed):
             with mock.patch.dict(os.environ, {"NDBREACH_RASPROCESS": folder}):
                 fake = _Fake()
@@ -332,7 +379,7 @@ def test_prebuild_terrain_real_process_with_an_error_code():
         log = []
         with mock.patch.dict(os.environ, {"NDBREACH_RASPROCESS": sys.executable}):
             assert hp.prebuild_terrain(folder, None, log=log.append) == ""
-        assert "exit code 2" in "\n".join(log), log
+        assert "ended with exit code" in "\n".join(log), log
         assert _terrain(folder) == [RAW] and _rasmap(folder) == RASMAP
 
 
@@ -367,7 +414,8 @@ def test_prebuild_terrain_vc2010_folder_is_a_setting():
     with _pkg() as folder:
         # unset: PATH is left alone, also on a PC where some built-in folder would exist
         fake = _Fake()
-        with mock.patch.object(hp.os.path, "isdir", lambda p: True):
+        ras = os.path.join(os.path.dirname(folder), "GDAL")          # tested on its own above
+        with mock.patch.object(hp.os.path, "isdir", lambda p: not str(p).startswith(ras)):
             assert _prebuild(folder, fake)[0]
         assert fake.calls[0][1]["env"].get("PATH") == os.environ.get("PATH")
     with _pkg() as folder:
@@ -424,6 +472,8 @@ def test_prebuild_terrain_package_when_it_works():
     assert "2. RAS Mapper: *Project > Create a New RAS Terrain*" in steps
     assert "3. Right-click the geometry > *Manage Geometry Associations*" in steps
     # which version to open it in: it used to say 'made by HEC-RAS 7.0.2' and 'Start HEC-RAS 6.6'
+    assert "Open the project in the version that made it." in readme2
+    assert "STEPS IN HEC-RAS 6.6" not in readme
     assert "2. Start HEC-RAS 7.0.2. File >" in readme and "Start HEC-RAS 6.6" not in readme
     for made_by, start in (("HEC-RAS 7.0.2", "HEC-RAS 7.0.2"), ("HEC-RAS 6.6", "HEC-RAS 6.6"),
                            ("HEC-RAS", "the HEC-RAS version that made the terrain")):
