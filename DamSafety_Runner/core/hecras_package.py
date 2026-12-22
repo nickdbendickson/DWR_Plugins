@@ -103,6 +103,10 @@ def windows_readme(m, info, notes, version, run_tool, terrain_prebuilt=""):
     b = info["breach"]
     res2d = getattr(m, "reservoir_mode", "storage_area") == "2d"         # 3.116.0
     vunits = "feet" if u == "ft" else "meters"
+    # a terrain made by another version than the 6.6 these steps are written for: open it there
+    other = terrain_prebuilt if terrain_prebuilt not in ("", "HEC-RAS 6.6") else ""
+    if other == "HEC-RAS":                                       # version not known
+        other = "the HEC-RAS version that made the terrain"
     # 3.x: terrain-dependent lines, switched on whether the terrain was pre-built at export.
     terrain_files_line = "  Terrain\\{}.tif   ground elevations in {}, {:g} {} cells".format(
         m.terrain_name, u, info["terrain_cell"], u)
@@ -146,6 +150,11 @@ def windows_readme(m, info, notes, version, run_tool, terrain_prebuilt=""):
         "  using the results for anything official.",
         "- Tested target: HEC-RAS 6.6 on Windows. Other 6.x versions should open it and",
         "  upgrade the files; 7.x and HEC-RAS 2025 were not considered.",
+    ] + ([
+        "- BUT the terrain in this package was made by {}.".format(terrain_prebuilt),
+        "  Open the package in that version. Opening this terrain in another version has not",
+        "  been tried; to use 6.6, make the terrain again there (step 4).",
+    ] if other else []) + [
         "",
         "WHAT IS IN THE FOLDER",
         "  {0}.prj   the HEC-RAS project - open this one".format(m.name),
@@ -172,7 +181,8 @@ def windows_readme(m, info, notes, version, run_tool, terrain_prebuilt=""):
         "1. Copy the whole folder (or unzip the .zip) to a local drive, for example",
         "   C:\\HEC_Models\\{}\\. Keep the folder structure. Avoid OneDrive/network folders.".format(
             m.name),
-        "2. Start HEC-RAS 6.6. File > Open Project... and pick {}.prj.".format(m.name),
+        "2. Start {}. File > Open Project... and pick {}.prj.".format(
+            other or "HEC-RAS 6.6", m.name),
         "   If HEC-RAS asks to convert or upgrade the files, say yes.",
         "3. Open RAS Mapper (the globe button). If it asks for a projection, choose",
         "   GIS\\Projection.prj in this folder. (Or: Project > Set Projection.)",
@@ -308,10 +318,18 @@ def _hecras_label(rasprocess):
     return "HEC-RAS " + ver if re.match(r"\d+(\.\d+)+$", ver) else "HEC-RAS"
 
 
-def _rasprocess_env(log):
-    """The environment for RasProcess.exe: this one, no GDAL .aux.xml files, and the folder in
-    NDBREACH_HECRAS_VC2010_DIR (if set) first on PATH."""
+def _rasprocess_env(rasprocess, log):
+    """The environment for RasProcess.exe: this one without the GDAL, PROJ and Python settings of
+    QGIS (with those RasProcess can write a Terrain.hdf with nothing in it and still return 0), HEC-RAS's
+    own GDAL data folder, no GDAL .aux.xml files, and the folder in NDBREACH_HECRAS_VC2010_DIR (if
+    set) first on PATH."""
     env = dict(os.environ)
+    for k in ("GDAL_DATA", "GDAL_DRIVER_PATH", "GDAL_SKIP", "PROJ_DATA", "PROJ_LIB",
+              "PROJ_NETWORK", "PYTHONPATH", "PYTHONHOME"):
+        env.pop(k, None)
+    data = os.path.join(os.path.dirname(rasprocess), "GDAL", "common", "data")
+    if os.path.isdir(data):
+        env["GDAL_DATA"] = env["PROJ_DATA"] = env["PROJ_LIB"] = data
     env["GDAL_PAM_ENABLED"] = "NO"
     vc = (env.get(VC2010_DIR_ENV) or "").strip()
     if vc and os.path.isdir(vc):
@@ -319,6 +337,63 @@ def _rasprocess_env(log):
     elif vc:
         log("terrain pre-build: {}={} is not a folder; ignoring it.".format(VC2010_DIR_ENV, vc))
     return env
+
+
+def _said(r):
+    """': <the end of what the process printed>', or '' when it printed nothing."""
+    parts = [b.decode("utf-8", "replace") if isinstance(b, bytes) else b
+             for b in (r.stdout, r.stderr) if b]
+    text = " ".join(" ".join(parts).split())
+    return ": " + ("..." + text[-400:] if len(text) > 400 else text) if text else ""
+
+
+def _terrain_datasets(path):
+    """How many datasets a terrain HDF holds under /Terrain, read with h5py or else GDAL. Raises
+    when the file is not readable HDF5, has no /Terrain, or neither reader is installed."""
+    try:
+        import h5py
+    except ImportError:
+        h5py = None
+    if h5py is not None:
+        found = []
+        with h5py.File(path, "r") as f:
+            f["Terrain"].visititems(
+                lambda name, o: found.append(name) if isinstance(o, h5py.Dataset) else None)
+        return len(found)
+    try:
+        from osgeo import gdal
+    except ImportError:
+        gdal = None
+    if gdal is None or gdal.GetDriverByName("HDF5") is None:
+        raise RuntimeError("neither h5py nor GDAL's HDF5 driver is installed")
+
+    def count(group):
+        return len(group.GetMDArrayNames() or []) + sum(
+            count(group.OpenGroup(n)) for n in group.GetGroupNames() or [])
+    ds = gdal.OpenEx(path, gdal.OF_MULTIDIM_RASTER)
+    terrain = ds.GetRootGroup().OpenGroup("Terrain") if ds is not None else None
+    if terrain is None:
+        raise RuntimeError("not an HDF5 file with a /Terrain group")
+    return count(terrain)
+
+
+def _check_built_terrain(out_hdf, said=""):
+    """Raises unless RasProcess left a terrain HEC-RAS can use. Exit code 0 is no proof:
+    RasProcess 7.0.2 returns it for a missing input file, and a run that fails while it puts the
+    HDF together leaves a small valid HDF5 file with an empty /Terrain group."""
+    if not (os.path.isfile(out_hdf) and os.path.getsize(out_hdf) > 0):
+        raise RuntimeError("RasProcess made no Terrain.hdf" + said)
+    folder = os.path.dirname(out_hdf)
+    if not any(fn.startswith("Terrain.") and fn.lower().endswith(".tif") and
+               os.path.getsize(os.path.join(folder, fn)) > 0 for fn in os.listdir(folder)):
+        raise RuntimeError("RasProcess made no Terrain.*.tif beside Terrain.hdf" + said)
+    try:
+        n = _terrain_datasets(out_hdf)
+    except Exception as e:                                          # noqa
+        raise RuntimeError("Terrain.hdf could not be checked ({}){}".format(e, said))
+    if not n:
+        raise RuntimeError("RasProcess made a Terrain.hdf with no terrain in it ({:,} bytes){}".format(
+            os.path.getsize(out_hdf), said))
 
 
 def _register_terrain(rasmaps):
@@ -388,12 +463,11 @@ def prebuild_terrain(folder, model, units_ft=True, log=None):
             r = hw._popen_run(
                 [rp, "CreateTerrain", "units=" + ("Feet" if units_ft else "Meters"),
                  "stitch=true", "prj=" + prj, "out=" + out_hdf] + tifs,
-                cwd=folder, timeout=PREBUILD_TIMEOUT_S, text=False, env=_rasprocess_env(log))
+                cwd=folder, timeout=PREBUILD_TIMEOUT_S, text=False, env=_rasprocess_env(rp, log))
             if r.returncode:
-                raise RuntimeError("RasProcess ended with exit code {}".format(r.returncode))
-            # exit code 0 is no proof: RasProcess 7.0.2 returns it for a missing input file
-            if not (os.path.isfile(out_hdf) and os.path.getsize(out_hdf) > 0):
-                raise RuntimeError("RasProcess made no Terrain.hdf")
+                raise RuntimeError("RasProcess ended with exit code {}{}".format(
+                    r.returncode, _said(r)))
+            _check_built_terrain(out_hdf, _said(r))
             size = os.path.getsize(out_hdf)
             for fn in sorted(os.listdir(tmp)):
                 os.replace(os.path.join(tmp, fn), os.path.join(terrain_dir, fn))
@@ -433,7 +507,8 @@ def _readme_terrain_ready(folder, made_by):
     with open(p, "w", encoding="utf-8", newline="") as f:
         f.write(t.replace(head, head + nl + "**The terrain is already built** "
                           "(`Terrain/Terrain.hdf`, made by {}) and set in the `.rasmap`: skip "
-                          "steps 2 and 3. If your HEC-RAS version does not accept it, delete the "
+                          "steps 2 and 3. Open the project in the version that made it. If your "
+                          "HEC-RAS version does not accept it, delete the "
                           "`Terrain/Terrain.*` files and do them.".format(made_by) + nl, 1))
 
 
