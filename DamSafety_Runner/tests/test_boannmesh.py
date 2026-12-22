@@ -528,7 +528,7 @@ def boannmesh_tells_a_notch_the_chamfer_cannot_fix_it():
 
 @test
 def boannmesh_reports_a_corner_on_the_20_deg_boundary_in_one_list_only():
-    """3.184.0: sharp_corners decides membership on the raw angle but reports it rounded to one
+    """3.185.0: sharp_corners decides membership on the raw angle but reports it rounded to one
     decimal, so filtering the 20-40 band on the reported angle put a corner of 19.97 deg in both
     lists at once: the under-20 line (raw 19.97 < 20) and the band (rounded 20.0 >= 20). One
     corner read as a failure and as a 20-40 warning in the same report, which also contradicted
@@ -568,7 +568,7 @@ def boannmesh_reports_a_corner_on_the_20_deg_boundary_in_one_list_only():
 
 @test
 def boannmesh_names_a_remedy_the_configured_chamfer_can_carry_out():
-    """3.184.0: the chamfer's threshold is configurable (perim_chamfer_deg /
+    """3.185.0: the chamfer's threshold is configurable (perim_chamfer_deg /
     NDBREACH_HECRAS_PERIM_CHAMFER_DEG, 1-90 deg) and a set-back of 0 blunts nothing, but the
     3.182.0 warning read hecras_perim.MIN_ANGLE_DEG for both the band and the remedy. With the
     threshold at 25 it told the engineer "perim_chamfer on blunts it" about a 35 deg corner that
@@ -643,7 +643,7 @@ def boannmesh_names_a_remedy_the_configured_chamfer_can_carry_out():
 
 @test
 def boannmesh_check_reads_the_chamfer_settings_of_its_own_process():
-    """3.184.0: `boannmesh check` prints gate()'s warnings verbatim, so the perimeter-corner
+    """3.185.0: `boannmesh check` prints gate()'s warnings verbatim, so the perimeter-corner
     remedy has to read the chamfer settings this process can see. check_area() called gate()
     with no chamfer, so with NDBREACH_HECRAS_PERIM_CHAMFER_DEG set the CLI named the
     hecras_perim defaults and told the engineer to turn on a chamfer that would leave the
@@ -680,3 +680,22 @@ def boannmesh_check_reads_the_chamfer_settings_of_its_own_process():
     # and a set-back of 0, which blunts nothing whatever the threshold says
     none_ft = remedy({"NDBREACH_HECRAS_PERIM_CHAMFER_FT": "0"})
     assert "set to move nothing (perim_chamfer_ft 0)" in none_ft, none_ft
+
+
+@test
+def test_sharp_corners_keeps_short_closing_edge_for_gate_alignment():
+    # gate() classifies corner k with interior_angles[k] indexed off sharp_corners' k, so the two
+    # must strip the closing repeat identically. Both use exact np.array_equal (3.184.0): an OPEN
+    # ring whose ends are one short edge apart at UTM-northing scale (np.allclose would merge them)
+    # keeps every vertex, so sharp_corners' index still addresses interior_angles' array 1:1.
+    from nd_breach_runner.core import hecras_perim as hp
+    r = np.array([[5200000.0, 300000.0], [5200000.0, 300600.0], [5200600.0, 300600.0],
+                  [5200600.0, 300000.0], [5200030.0, 300000.0]])
+    assert np.allclose(r[0], r[-1]) and not np.array_equal(r[0], r[-1]), "sanity for the regression"
+    inner = hp.interior_angles(r)
+    assert len(inner) == len(r), "interior_angles dropped a real vertex"
+    sc = bm.sharp_corners(r, 200.0)          # 200 deg -> every vertex (edge angle < 180) qualifies
+    assert len(sc) == len(r), (len(sc), len(r))
+    for k, x, y, _ in sc:                    # each k addresses the same vertex in r and in inner
+        assert (x, y) == (float(r[k][0]), float(r[k][1])), (k, x, y)
+        assert k < len(inner)

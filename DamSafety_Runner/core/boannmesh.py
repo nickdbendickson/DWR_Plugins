@@ -187,7 +187,7 @@ def sharp_corners(perimeter, min_deg=MIN_CORNER_DEG):
     """Perimeter corners sharper than min_deg (the angle between the two edges at the corner;
     a repeated vertex counts as 0): [(index, x, y, degrees)], sharpest first."""
     r = np.asarray(perimeter, float)
-    if len(r) > 1 and np.allclose(r[0], r[-1]):
+    if len(r) > 1 and np.array_equal(r[0], r[-1]):   # exact repeat only; see hecras_perim.interior_angles
         r = r[:-1]
     a = np.roll(r, 1, 0) - r
     b = np.roll(r, -1, 0) - r
@@ -366,7 +366,7 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=Fals
     whose perimeter is despiked); otherwise they are a risk: HEC-RAS 7.0.2 overflowed on an
     11.3 deg spike in two sets and meshed it in a third, and meshed Grok Run A with 14.9 and
     19.8 deg corners (PC, 12-08), so the corner alone does not decide it.
-    3.184.0: `chamfer` is the perimeter chamfer this build resolved (hecras_perim.settings(),
+    3.185.0: `chamfer` is the perimeter chamfer this build resolved (hecras_perim.settings(),
     which the export already has as pc_cfg). It decides the REMEDY the perimeter-corner warning
     names, not the band those warnings cover: the band is what HEC-RAS may choke on, which no
     setting of this build's changes. Without it the hecras_perim defaults are read, which is
@@ -392,7 +392,7 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=Fals
         why.append("{} computation point(s) outside the perimeter".format(q["points_outside"]))
     from . import hecras_perim as hperim
     sharp = sharp_corners(per)
-    # 3.184.0: sharp_corners selects on the raw angle but reports it rounded to one decimal, so
+    # 3.185.0: sharp_corners selects on the raw angle but reports it rounded to one decimal, so
     # every angle compared against a threshold below is the RAW one and the rounded value is only
     # ever displayed. Mixing the two is what let a corner of 19.97 deg read "is 20 deg (under
     # 20: HEC-RAS can overflow)" and sit in the 20-40 band at the same time.
@@ -433,7 +433,7 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=Fals
     # corners near the dam or breach and cuts that would cross the outline, so even a convex
     # corner here may be one the chamfer saw and declined: the chamfer's own note in the same
     # list says which, and this line points at it rather than promising a fix.
-    # 3.184.0: the REMEDY follows the chamfer that will actually run; the band does not.
+    # 3.185.0: the REMEDY follows the chamfer that will actually run; the band does not.
     # hecras_perim.settings() resolves the chamfer's threshold from the perim_chamfer_deg build
     # option or NDBREACH_HECRAS_PERIM_CHAMFER_DEG (1 to 90 deg), with MIN_ANGLE_DEG only as its
     # default, and a set-back of 0 blunts nothing at all (it also turns the chamfer off). The
@@ -449,7 +449,7 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=Fals
     cham_deg = float(cham.get("deg", hperim.MIN_ANGLE_DEG))
     moves = float(cham.get("setback_ft", hperim.SETBACK_FT)) > 0.0
     if face_deg > MIN_CORNER_DEG:
-        # 3.184.0: sharp_corners decides membership on the raw angle but reports it rounded to
+        # 3.185.0: sharp_corners decides membership on the raw angle but reports it rounded to
         # one decimal, so filtering this band on the reported angle put a corner of, say, 19.97
         # deg in both lists: the under-20 line above (raw 19.97 < 20) and this band (rounded
         # 20.0 >= 20), one corner read as a failure and as a 20-40 warning in the same report.
@@ -467,12 +467,12 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=Fals
                 fix = ("the perimeter chamfer never blunts a notch, so the outline itself "
                        "needs editing")
             elif not moves:
-                # 3.184.0: perim_chamfer_ft 0 means "do not move corners", which also turns the
+                # 3.185.0: perim_chamfer_ft 0 means "do not move corners", which also turns the
                 # chamfer off (hecras_perim.settings), so "turn it on" cannot move this corner.
                 fix = ("the perimeter chamfer is set to move nothing (perim_chamfer_ft 0), so "
                        "the outline itself needs editing")
             elif raw >= cham_deg:
-                # 3.184.0: the configured chamfer only blunts corners under its own threshold,
+                # 3.185.0: the configured chamfer only blunts corners under its own threshold,
                 # so this corner is above what it will touch however it is switched. The test is
                 # on the raw angle because chamfer_ring's own test is (hecras_perim: "if ang >=
                 # min_deg: continue"); comparing the rounded one told a 39.97 deg corner that a
@@ -652,7 +652,7 @@ def _nominal(pts):
 def check_area(a, perimeter_tol=None):
     per = np.asarray(a["perimeter"], float)
     cell = a["cell"] or _nominal(a["points"])
-    # 3.184.0: `boannmesh check` prints gate()'s warnings verbatim, so the perimeter-corner
+    # 3.185.0: `boannmesh check` prints gate()'s warnings verbatim, so the perimeter-corner
     # remedy has to read the same chamfer settings this process can see. Without it the CLI
     # named the hecras_perim defaults while NDBREACH_HECRAS_PERIM_CHAMFER_DEG / _FT were set,
     # telling the engineer to turn on a chamfer that would leave the corner where it is.
