@@ -8,7 +8,11 @@ README) -> OUT. Refuses a non-empty OUT unless --force (then replaces what it wr
 DamSafety_Core/boann in this repository is the copy people edit (Nick, 2026-12-06); the private
 boann repository is a re-export. At each release: export from the released commit into a clone
 of the boann repo (--force), run its tests (python3 tests/run_tests.py), and commit as
-"Boann <BOANN_VERSION>". DamIT keeps vendoring DamSafety_Core/boann by commit (its BOANN.lock).
+"Boann <BOANN_VERSION>". An export into an empty folder is not enough to run the tests:
+test_boann_release_prebuilt_gate.py imports the boann repo's own tools/verify_prebuilts.py, which the
+kit does not carry (nor tools/, docs/ and LICENSE; an export leaves the clone's in place). A folder
+the kit does carry (tests/, .github/) is replaced whole, so a file added only to the boann repo there
+is deleted by the next export: add it to tools/boann_repo too. DamIT keeps vendoring DamSafety_Core/boann by commit (its BOANN.lock).
 """
 import argparse
 import os

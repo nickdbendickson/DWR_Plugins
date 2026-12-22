@@ -253,6 +253,8 @@ def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None
         reservoir_mode = o["engine"] == "builtin-reservoir"
         sim_s = None
         last_valid, grew = 0, False
+        out = on_edge = rset = bld = None
+        growing = None                 # why the last attempt ended before a flood was run
         for attempt in range(1, o["max_attempts"] + 1):
             res["attempts"] = attempt
             if cancel is not None and cancel():
@@ -290,6 +292,7 @@ def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None
                     grew = True
                     log(f"{case['dam_id']}: downstream trace leaves the clip; "
                         f"enlarging to {radius:.0f} m before the flood run")
+                    out, growing = None, f"the downstream trace leaves the clip (enlarged to {radius:.0f} m)"
                     continue
 
             # ---- reservoir in the grid (built-in engine only)
@@ -306,7 +309,9 @@ def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None
                         reservoir_mode = False
                         notes.append("reservoir larger than the maximum clip; used injection instead")
                     else:
-                        radius = min(radius * 2, o["radius_max_m"]); continue
+                        radius = min(radius * 2, o["radius_max_m"])
+                        out, growing = None, f"the reservoir reaches the terrain edge (clip enlarged to {radius:.0f} m)"
+                        continue
 
             # ---- corridor
             if use_corr:
@@ -425,6 +430,13 @@ def simulate(case, load_dem, load_manning=None, opts=None, log=None, cancel=None
                 continue
             break
 
+        if out is None:
+            # Every attempt ended while the clip was still being enlarged: there is no flood to
+            # report, and gt, on_edge and the rest below belong to no run. Say so instead of
+            # failing on an unbound name.
+            raise RuntimeError(
+                f"no flood was run in {o['max_attempts']} attempt(s): {growing}; raise max_attempts "
+                f"or start from a larger clip (radius_m)")
         notes.extend(res.pop("attempt_notes", []))
         res.update({"status": "ok", "cell_m": cell, "sim_s": sim_s, "gt": gt,
                     "depth": out["depth"], "vel": out["vel"], "dv": out["dv"],
