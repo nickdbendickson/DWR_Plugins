@@ -394,3 +394,35 @@ def test_fill_notch_note_mentions_face_errors_or_is_none():
     assert n and "face errors" in n and "notch" in n
     _, empty = hp.fill_sharp_notches(_needle_ring(mouth=400.0), cell=100.0)
     assert hp.notch_note(empty, "ft") is None
+
+
+# --- 3.184.0: interior_angles strips the closing repeat EXACTLY (np.array_equal), so routing
+# fill_sharp_notches through the public wrapper cannot drop a real vertex and desync its loop ---
+def _short_closing_edge_ring():
+    """An OPEN ring whose two ends are one short edge apart at a UTM-northing-scale coordinate
+    (~5,200,000): np.allclose (rtol 1e-5 -> ~52 units there) would merge them, but they are two
+    distinct real vertices. This is the case hecras_model.despike_ring / chamfer_ring use
+    np.array_equal to avoid."""
+    return np.array([[5200000.0, 300000.0], [5200000.0, 300600.0], [5200600.0, 300600.0],
+                     [5200600.0, 300000.0], [5200030.0, 300000.0]])
+
+
+@test
+def test_interior_angles_keeps_a_short_closing_edge_vertex():
+    r = _short_closing_edge_ring()
+    assert np.allclose(r[0], r[-1]), "sanity: np.allclose WOULD merge these ends"
+    assert not np.array_equal(r[0], r[-1]), "sanity: they are distinct vertices"
+    angs = hp.interior_angles(r)
+    assert len(angs) == len(r), "interior_angles dropped a real vertex (allclose, not array_equal)"
+    # an EXACT closing repeat is still dropped, as before
+    closed = np.vstack([r, r[0]])
+    assert len(hp.interior_angles(closed)) == len(r), "an exact closing repeat must still be dropped"
+
+
+@test
+def test_fill_notch_no_indexerror_on_short_closing_edge():
+    # regression: with the inner measure as np.allclose-based interior_angles, this ring made the
+    # per-pass angle array one short of the ring and the loop raised IndexError mid-export
+    closed = np.vstack([_short_closing_edge_ring(), _short_closing_edge_ring()[0]])
+    new, info = hp.fill_sharp_notches(closed, cell=100.0)   # must not raise
+    assert len(new) >= 4 and not info["filled"], info

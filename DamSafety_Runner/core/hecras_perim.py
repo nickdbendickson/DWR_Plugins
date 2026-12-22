@@ -160,9 +160,14 @@ def interior_angles(ring):
     sharp_corners does). Over 180 is a reflex vertex - a notch cut into the outline - which
     chamfer_ring never blunts, so a caller naming the chamfer as the remedy for a sharp corner
     has to tell the two apart: sharp_corners measures the unsigned angle between the two edges
-    and reads a 30 deg notch and a 30 deg spike alike."""
+    and reads a 30 deg notch and a 30 deg spike alike. The closing repeat is matched EXACTLY
+    (np.array_equal, as despike_ring / chamfer_ring do), never np.allclose: at projected
+    coordinates near 5,200,000 allclose's relative tolerance merges vertices tens of units
+    apart, so an open ring whose two ends are a short edge apart would lose a real vertex and
+    shift every index past it (boannmesh.sharp_corners matches this, so the gate's inner[k]
+    classification stays aligned)."""
     r = np.asarray(ring, float).reshape(-1, 2)
-    if len(r) > 1 and np.allclose(r[0], r[-1]):
+    if len(r) > 1 and np.array_equal(r[0], r[-1]):
         r = r[:-1]
     return _ring_angles(r)
 
@@ -375,7 +380,7 @@ def fill_sharp_notches(ring, cell, max_area_cell2=NOTCH_MAX_AREA_CELL2,
     tip that it cannot connect, and it stops with "N face errors detected on the perimeter of
     the mesh" (exit 6). `hecras_model.despike_ring` drops CONVEX needles and `chamfer_ring`
     skips reflex corners, so nothing caught this class. Here a reflex vertex (interior angle
-    over 180, from `_ring_angles`) is dropped -- joining its two neighbours, which fills the
+    over 180, from the public `interior_angles`) is dropped -- joining its two neighbours, which fills the
     notch -- when the cut-off triangle is at most `max_area_cell2` cell^2 AND the notch mouth
     (the chord between the neighbours) is at most `max_mouth_cell` cells, the chord does not
     cross the outline (`_chord_is_clear`), and the tip is not within `protect_tol` of a
@@ -396,7 +401,7 @@ def fill_sharp_notches(ring, cell, max_area_cell2=NOTCH_MAX_AREA_CELL2,
     mmax = float(max_mouth_cell) * cell
     # drop one needle per pass (sharpest-filling first), recomputing after each, like despike_ring
     while len(r) > 3:
-        angs = _ring_angles(r)
+        angs = interior_angles(r)       # public 0..360 reflex/convex measure (#786); r is open here
         n = len(r)
         prot = np.zeros(n, bool)
         if protect_tol > 0.0:

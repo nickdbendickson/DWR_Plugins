@@ -524,3 +524,178 @@ def boannmesh_tells_a_notch_the_chamfer_cannot_fix_it():
     w = face_warns(g)
     assert len(w) == 1 and "perim_chamfer on" in w[0], w
     assert "notch into the outline" not in w[0], w
+
+
+@test
+def boannmesh_reports_a_corner_on_the_20_deg_boundary_in_one_list_only():
+    """3.185.0: sharp_corners decides membership on the raw angle but reports it rounded to one
+    decimal, so filtering the 20-40 band on the reported angle put a corner of 19.97 deg in both
+    lists at once: the under-20 line (raw 19.97 < 20) and the band (rounded 20.0 >= 20). One
+    corner read as a failure and as a 20-40 warning in the same report, which also contradicted
+    3.182.0's "corners under 20 degrees keep their old behaviour". The same rounding made the
+    under-20 line itself read "is 20 deg (under 20: ...)", so every angle gate() prints is now
+    the raw one and only the threshold tests use a fixed number."""
+    _need()
+
+    def face_warns(g):
+        return [w for w in g["warn"] if "face errors detected on the perimeter" in w]
+
+    r = _corner_ring(19.97)
+    # the straddle this test is about: raw under 20 (so sharp_corners' own 20 deg call takes
+    # it) while the angle it reports rounds to exactly 20.0
+    under = bm.sharp_corners(r)
+    assert [t[0] for t in under] == [3], under
+    assert under[0][3] == 20.0, under
+    assert [t[0] for t in bm.sharp_corners(r, 40.0)] == [3], bm.sharp_corners(r, 40.0)
+
+    # risk (or why, with sharp_fail) names it once, at its real angle; not the band as well
+    g = bm.gate(_grid(), r, 100.0, clip=bm.perimeter_clip(r))
+    corner_risks = [w for w in g["risk"] if "perimeter corner" in w]
+    assert len(corner_risks) == 1, g["risk"]
+    assert "is 19.97 deg (under 20" in corner_risks[0], corner_risks   # not "is 20 deg (under 20"
+    assert not face_warns(g), g["warn"]
+
+    gf = bm.gate(_grid(), r, 100.0, clip=bm.perimeter_clip(r), sharp_fail=True)
+    assert not gf["ok"] and any("is 19.97 deg (under 20" in w for w in gf["why"]), gf["why"]
+    assert not face_warns(gf), gf["warn"]
+
+    # a corner clear of the boundary is still banded, so this did not just empty the band
+    r35 = _corner_ring(35.0)
+    g35 = bm.gate(_grid(), r35, 100.0, clip=bm.perimeter_clip(r35))
+    assert len(face_warns(g35)) == 1, g35["warn"]
+    assert "is 35 deg (20-40 deg:" in face_warns(g35)[0], g35["warn"]   # a round angle is bare
+
+
+@test
+def boannmesh_names_a_remedy_the_configured_chamfer_can_carry_out():
+    """3.185.0: the chamfer's threshold is configurable (perim_chamfer_deg /
+    NDBREACH_HECRAS_PERIM_CHAMFER_DEG, 1-90 deg) and a set-back of 0 blunts nothing, but the
+    3.182.0 warning read hecras_perim.MIN_ANGLE_DEG for both the band and the remedy. With the
+    threshold at 25 it told the engineer "perim_chamfer on blunts it" about a 35 deg corner that
+    chamfer_ring(min_deg=25) provably leaves. The band itself must NOT narrow with the setting:
+    how sharp a corner HEC-RAS 7.0.2 reports a face error on (33.8 and 39.0 deg on Absaraka) is
+    a property of HEC-RAS, and narrowing it would silence exactly those corners."""
+    _need()
+    from nd_breach_runner.core import hecras_perim as hp
+
+    def face_warns(g):
+        return [w for w in g["warn"] if "face errors detected on the perimeter" in w]
+
+    r = _corner_ring(35.0)
+    clip = bm.perimeter_clip(r)
+
+    # the chamfer really does leave this corner once its threshold is below 35
+    low = hp.settings_for_export({}, environ={"NDBREACH_HECRAS_PERIM_CHAMFER": "on",
+                                              "NDBREACH_HECRAS_PERIM_CHAMFER_DEG": "25"})[0]
+    assert low["deg"] == 25.0 and low["setback_ft"] > 0.0, low
+    kept, info = hp.chamfer_ring(r, min_deg=low["deg"], setback=low["setback_ft"])
+    assert not info["chamfered"] and np.array_equal(kept, r), info
+    at40, info40 = hp.chamfer_ring(r, min_deg=40.0, setback=low["setback_ft"])
+    assert info40["chamfered"] and not np.array_equal(at40, r), info40
+
+    # default (no chamfer passed): exactly as 3.182.0 worded it
+    w = face_warns(bm.gate(_grid(), r, 100.0, clip=clip))
+    assert len(w) == 1 and "perim_chamfer on" in w[0], w
+
+    # threshold below the corner: still warned, but pointed at the outline
+    w = face_warns(bm.gate(_grid(), r, 100.0, clip=clip, chamfer=low))
+    assert len(w) == 1, w
+    assert "is 35 deg (20-40 deg:" in w[0], w        # the band did not narrow to 20-25
+    assert "set to blunt corners under 25 deg" in w[0], w
+    assert "the outline itself needs editing" in w[0], w
+    assert "perim_chamfer on" not in w[0], w
+
+    # a set-back of 0 means the chamfer moves nothing, whatever the threshold says
+    none_ft = hp.settings_for_export({}, environ={"NDBREACH_HECRAS_PERIM_CHAMFER_FT": "0"})[0]
+    assert none_ft["setback_ft"] == 0.0 and none_ft["mode"] is False, none_ft
+    w = face_warns(bm.gate(_grid(), r, 100.0, clip=clip, chamfer=none_ft))
+    assert len(w) == 1 and "set to move nothing (perim_chamfer_ft 0)" in w[0], w
+    assert "perim_chamfer on" not in w[0], w
+
+    # the configured default (40 deg, non-zero set-back) keeps the original wording
+    plain = hp.settings_for_export({}, environ={"NDBREACH_HECRAS_PERIM_CHAMFER": "on"})[0]
+    assert plain["deg"] == 40.0, plain
+    w = face_warns(bm.gate(_grid(), r, 100.0, clip=clip, chamfer=plain))
+    assert len(w) == 1 and "perim_chamfer on" in w[0], w
+
+    # The remedy's threshold test must read the RAW angle, as chamfer_ring's own does
+    # ("if ang >= min_deg: continue"), not the one sharp_corners reports rounded to a decimal.
+    # The first cut of this fix compared the rounded value, so every corner whose raw angle
+    # rounds up to the threshold was told the chamfer leaves it while the chamfer blunts it.
+    for raw_deg, cfg in ((39.97, plain), (39.99, plain), (24.97, low), (24.9, low)):
+        rr = _corner_ring(raw_deg)
+        blunted = hp.chamfer_ring(rr, min_deg=cfg["deg"], setback=cfg["setback_ft"])[1]
+        assert blunted["chamfered"], (raw_deg, cfg["deg"], blunted)
+        ww = face_warns(bm.gate(_grid(), rr, 100.0, clip=bm.perimeter_clip(rr), chamfer=cfg))
+        assert len(ww) == 1, (raw_deg, ww)
+        assert "so it leaves this one" not in ww[0], (raw_deg, cfg["deg"], ww[0])
+        assert "perim_chamfer on" in ww[0], (raw_deg, ww[0])
+        # and the angle printed is the real one, not the value rounded towards the threshold
+        assert "is {:g} deg ".format(raw_deg) in ww[0], (raw_deg, ww[0])
+
+    # and a corner genuinely above the configured threshold still says so
+    above = _corner_ring(25.03)
+    assert not hp.chamfer_ring(above, min_deg=low["deg"],
+                               setback=low["setback_ft"])[1]["chamfered"]
+    ww = face_warns(bm.gate(_grid(), above, 100.0, clip=bm.perimeter_clip(above), chamfer=low))
+    assert len(ww) == 1 and "so it leaves this one" in ww[0], ww
+
+
+@test
+def boannmesh_check_reads_the_chamfer_settings_of_its_own_process():
+    """3.185.0: `boannmesh check` prints gate()'s warnings verbatim, so the perimeter-corner
+    remedy has to read the chamfer settings this process can see. check_area() called gate()
+    with no chamfer, so with NDBREACH_HECRAS_PERIM_CHAMFER_DEG set the CLI named the
+    hecras_perim defaults and told the engineer to turn on a chamfer that would leave the
+    corner exactly where it is."""
+    _need()
+
+    r = _corner_ring(35.0)
+    area = {"perimeter": r, "points": _grid(), "cell": 100.0}
+
+    def remedy(environ):
+        keep = {k: os.environ.get(k) for k in environ}
+        os.environ.update(environ)
+        try:
+            g, _ = bm.check_area(area)
+        finally:
+            for k, v in keep.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        w = [x for x in g["warn"] if "face errors detected on the perimeter" in x]
+        assert len(w) == 1, (environ, g["warn"])
+        return w[0]
+
+    # the default environment keeps 3.182.0's wording
+    assert "perim_chamfer on" in remedy({}), remedy({})
+
+    # a threshold below the corner: the CLI must not promise the chamfer will blunt it
+    low = remedy({"NDBREACH_HECRAS_PERIM_CHAMFER": "on",
+                  "NDBREACH_HECRAS_PERIM_CHAMFER_DEG": "25"})
+    assert "set to blunt corners under 25 deg" in low, low
+    assert "perim_chamfer on" not in low, low
+
+    # and a set-back of 0, which blunts nothing whatever the threshold says
+    none_ft = remedy({"NDBREACH_HECRAS_PERIM_CHAMFER_FT": "0"})
+    assert "set to move nothing (perim_chamfer_ft 0)" in none_ft, none_ft
+
+
+@test
+def test_sharp_corners_keeps_short_closing_edge_for_gate_alignment():
+    # gate() classifies corner k with interior_angles[k] indexed off sharp_corners' k, so the two
+    # must strip the closing repeat identically. Both use exact np.array_equal (3.184.0): an OPEN
+    # ring whose ends are one short edge apart at UTM-northing scale (np.allclose would merge them)
+    # keeps every vertex, so sharp_corners' index still addresses interior_angles' array 1:1.
+    from nd_breach_runner.core import hecras_perim as hp
+    r = np.array([[5200000.0, 300000.0], [5200000.0, 300600.0], [5200600.0, 300600.0],
+                  [5200600.0, 300000.0], [5200030.0, 300000.0]])
+    assert np.allclose(r[0], r[-1]) and not np.array_equal(r[0], r[-1]), "sanity for the regression"
+    inner = hp.interior_angles(r)
+    assert len(inner) == len(r), "interior_angles dropped a real vertex"
+    sc = bm.sharp_corners(r, 200.0)          # 200 deg -> every vertex (edge angle < 180) qualifies
+    assert len(sc) == len(r), (len(sc), len(r))
+    for k, x, y, _ in sc:                    # each k addresses the same vertex in r and in inner
+        assert (x, y) == (float(r[k][0]), float(r[k][1])), (k, x, y)
+        assert k < len(inner)
