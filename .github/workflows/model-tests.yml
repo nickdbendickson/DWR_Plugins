@@ -1,7 +1,7 @@
 name: Model tests
 
 # The Runner's whole --models suite: the fast tests plus every test that runs a real model, on a
-# patched LISFLOOD-FP 8.3 and a conda ANUGA 4.0.1. About an hour of CPU, so it runs every night on
+# patched LISFLOOD-FP 8.3 and a conda ANUGA 4.0.1. 75 to 95 minutes, so it runs every night on
 # main and on demand (Actions > Model tests > Run workflow), not on every pull request. It was a
 # per-PR job (`model-tests`, 60-90 min) until 2026-12-14; ci.yml's `model-tests` job now runs only
 # the cheap subset (gmsh tests + LISFLOOD-FP-only model tests) on a pull request.
@@ -20,7 +20,9 @@ jobs:
   model-tests:
     name: model-tests (full)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # A pass took 75 min on 2026-12-20; on slower runners on 12-19 and 12-21 the same suite was still
+    # going at 90 min and was cancelled, so the limit leaves room for a slow runner.
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash -el {0}
@@ -74,6 +76,9 @@ jobs:
       - name: Runner model suite (LISFLOOD-FP + ANUGA)
         env:
           QT_QPA_PLATFORM: offscreen
+          # Print each result as it happens: block-buffered, a cancelled run's log cannot say which
+          # test was running or how long each one took.
+          PYTHONUNBUFFERED: "1"
         run: |
           cd "$GITHUB_WORKSPACE"
           export NDBREACH_LISFLOOD="$HOME/lisflood-nd/lisflood"
