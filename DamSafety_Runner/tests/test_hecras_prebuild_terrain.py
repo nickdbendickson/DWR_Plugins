@@ -250,17 +250,16 @@ def test_prebuild_terrain_log_has_what_rasprocess_said():
 
 
 @test
-def test_prebuild_terrain_broken_h5py_and_closed_files():
+def test_prebuild_terrain_broken_h5py_is_not_used():
+    # an h5py built for another numpy fails with ValueError: GDAL reads the file instead
     try:
         from osgeo import gdal
     except ImportError:
         gdal = None
     if gdal is None or gdal.GetDriverByName("HDF5") is None:
         raise Skip("no GDAL HDF5 driver here")
-    gdal_raises = gdal.GetUseExceptions()
     d = tempfile.mkdtemp()
     try:
-        # an h5py built for another numpy fails with ValueError: GDAL reads the file instead
         with open(os.path.join(d, "h5py.py"), "w") as f:
             f.write("raise ValueError('numpy.dtype size changed')")
         p = os.path.join(d, "t.hdf")
@@ -269,30 +268,34 @@ def test_prebuild_terrain_broken_h5py_and_closed_files():
         with mock.patch.object(sys, "path", [d] + sys.path), mock.patch.dict(sys.modules):
             sys.modules.pop("h5py", None)
             assert hp._terrain_datasets(p) == 1
-        # no /Terrain: the file must be closed although the error is still held
-        p = os.path.join(d, "Terrain.hdf")
-        for fn, data in (("Terrain.hdf", _hdf(HDF_DATA).replace(b"Terrain\0", b"Xerrain\0", 1)),
-                         ("Terrain.x.tif", b"x")):
-            with open(os.path.join(d, fn), "wb") as f:
-                f.write(data)
-        for use in (gdal.UseExceptions, gdal.DontUseExceptions):     # GDAL raises, or returns None
-            use()
-            with mock.patch.dict(sys.modules, {"h5py": None}):
-                try:
-                    hp._check_built_terrain(p)
-                    raise AssertionError("expected an error")
-                except RuntimeError as e:
-                    assert "could not be checked" in str(e), e
-                    if os.path.isdir("/proc/self/fd"):
-                        names = [os.path.realpath(os.path.join("/proc/self/fd", n))
-                                 for n in os.listdir("/proc/self/fd")]
-                        assert os.path.realpath(p) not in names, (use.__name__, e)
     finally:
-        if gdal_raises:
-            gdal.UseExceptions()
-        else:
-            gdal.DontUseExceptions()
         shutil.rmtree(d, ignore_errors=True)
+
+
+@test
+def test_prebuild_terrain_failed_check_closes_the_file():
+    # Windows cannot delete an open file, and a reader's error keeps its file open while it lives
+    # (GDAL 3.13 raises on a missing /Terrain). A stand-in reader, so that GDAL's exception mode,
+    # which the whole process shares, is left alone.
+    opened = []
+
+    class File:
+        def __del__(self):
+            opened[0] = "closed"
+
+    def reader(path):
+        f = File()
+        opened.append("open")
+        raise RuntimeError("no /Terrain in {}".format(type(f).__name__))
+    with _pkg() as folder:
+        def rmtree(path, *a, **k):
+            opened.append(opened[0])                          # its state when the folder goes
+            return real(path, *a, **k)
+        real = shutil.rmtree
+        with mock.patch.object(hp.shutil, "rmtree", rmtree):
+            ok, log = _prebuild(folder, _Fake(), datasets=reader)
+        assert ok == "" and "could not be checked (no /Terrain" in log, log
+        assert opened == ["closed", "closed"], opened
 
 
 @test
