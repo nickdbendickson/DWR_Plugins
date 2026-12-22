@@ -1,4 +1,4 @@
-"""Boann ACC on a quadtree (boann/hydro/kernels_accq.metal, engine_accq.py; Boann
+"""Boann ACC on a quadtree (DamSafety_Core/boann/hydro/kernels_accq.metal, engine_accq.py; Boann
 quadtree design phase Q5, 2026-12-07):
 
 the kernel copies of the uniform ACC's functions are word for word kernels_acc9.metal's (the face

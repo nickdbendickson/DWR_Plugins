@@ -17,6 +17,9 @@ on:
       - "DamSafety_Runner/tests/test_boann_losses.py"
       - "DamSafety_Runner/tests/test_boann_losses_more.py"
       - "DamSafety_Runner/tests/test_boann_ice_n_visc.py"
+      - "DamSafety_Runner/tests/test_boann_metal_more.py"
+      - "DamSafety_Runner/tests/test_boann_breakline_thin_fill.py"
+      - "DamSafety_Runner/tests/test_boann_structure.py"
       - "DamSafety_Runner/tests/test_boann_source_cfl.py"
       - "DamSafety_Runner/tests/test_boann_acc_advection.py"
       - "DamSafety_Runner/tests/test_boann_acc9.py"
@@ -113,6 +116,8 @@ jobs:
         run: python -m nd_breach_runner.tests.test_boann_terrain_breach
       - name: Water-level (HFIX / HVAR) boundary, GPU against the CPU build
         run: python -m nd_breach_runner.tests.test_boann_water_level
+      - name: Pump, thin-fill breakline and restart (Metal GPU == CPU build)
+        run: python -m nd_breach_runner.tests.test_boann_metal_more
       - name: Speed test (small valley)
         run: python -m DamSafety_Core.boann.hydro.bench --size small --out "$RUNNER_TEMP"
       - name: Speed test (medium valley, GPU only)
