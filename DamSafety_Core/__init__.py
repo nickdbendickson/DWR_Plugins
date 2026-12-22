@@ -4,12 +4,29 @@
     damsuite/   the shared package (dam records, curves, settings, packs, version checks ...)
     ui/         the shared window files (tokens, widgets, suite settings, home, styles)
     alias.py    `<Plugin>.damsuite` -> `DamSafety_Core.damsuite` (one module object per module)
+    damsuite_core/  a vendored copy of damsuite-core, the suite's QGIS-free core (FILES.json
+                names its commit); the top-level name damsuite_core is that copy (below)
 
     defaults.json  the shared defaults every tool starts from (damsuite/shared_defaults.py)
 
 The other plugins list this one in plugin_dependencies. It adds an About entry and a Shared
-defaults entry under the suite menu and nothing else; importing it has no side effects.
+defaults entry under the suite menu and nothing else; importing it has no side effects but the
+two below (the transform guard, and the lazy damsuite_core alias, which imports nothing).
 """
+
+
+def _register_damsuite_core():
+    """Core 1.27.0: damsuite-core's own modules import each other as `damsuite_core.x`, so that
+    top-level name has to be the vendored copy. Lazy: nothing is imported until something imports
+    damsuite_core or DamSafety_Core.damsuite_core.<sub> (DamSafety_Core/alias.py register())."""
+    try:
+        from . import alias
+        alias.register("damsuite_core", __name__ + ".damsuite_core")
+    except Exception:
+        pass
+
+
+_register_damsuite_core()
 
 
 def _install_transform_guard():

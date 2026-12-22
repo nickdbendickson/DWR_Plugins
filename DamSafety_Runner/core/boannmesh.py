@@ -187,7 +187,7 @@ def sharp_corners(perimeter, min_deg=MIN_CORNER_DEG):
     """Perimeter corners sharper than min_deg (the angle between the two edges at the corner;
     a repeated vertex counts as 0): [(index, x, y, degrees)], sharpest first."""
     r = np.asarray(perimeter, float)
-    if len(r) > 1 and np.allclose(r[0], r[-1]):
+    if len(r) > 1 and np.array_equal(r[0], r[-1]):   # exact repeat only; see hecras_perim.interior_angles
         r = r[:-1]
     a = np.roll(r, 1, 0) - r
     b = np.roll(r, -1, 0) - r
@@ -360,12 +360,17 @@ def quality(points, perimeter, cell, cl=None, fc=None):
 
 
 def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=False,
-         culvert_ends=None, base_cell=None):
+         culvert_ends=None, base_cell=None, chamfer=None):
     """The final check: HEC-RAS's own limits (hecras_breaklines.voronoi_precheck) plus quality().
     Perimeter corners under MIN_CORNER_DEG fail only with sharp_fail (the Runner's own build,
     whose perimeter is despiked); otherwise they are a risk: HEC-RAS 7.0.2 overflowed on an
     11.3 deg spike in two sets and meshed it in a third, and meshed Grok Run A with 14.9 and
     19.8 deg corners (PC, 12-08), so the corner alone does not decide it.
+    3.185.0: `chamfer` is the perimeter chamfer this build resolved (hecras_perim.settings(),
+    which the export already has as pc_cfg). It decides the REMEDY the perimeter-corner warning
+    names, not the band those warnings cover: the band is what HEC-RAS may choke on, which no
+    setting of this build's changes. Without it the hecras_perim defaults are read, which is
+    right for a caller that does not configure the chamfer.
     Returns {'ok', 'check' (precheck summary), 'quality' (without private keys), 'why' [text],
     'risk' [text], 'warn' [text], 'culvert_ends' (with culvert_ends [(name, xy)]: the ends in a
     cell under CULVERT_END_FRAC of base_cell^2, base_cell defaulting to cell),
@@ -385,17 +390,104 @@ def gate(points, perimeter, cell, clip=None, perimeter_tol=None, sharp_fail=Fals
         why.append("{} perimeter cell(s) cut in two".format(chk["split_cells"]))
     if q["points_outside"]:
         why.append("{} computation point(s) outside the perimeter".format(q["points_outside"]))
+    from . import hecras_perim as hperim
     sharp = sharp_corners(per)
+    # 3.185.0: sharp_corners selects on the raw angle but reports it rounded to one decimal, so
+    # every angle compared against a threshold below is the RAW one and the rounded value is only
+    # ever displayed. Mixing the two is what let a corner of 19.97 deg read "is 20 deg (under
+    # 20: HEC-RAS can overflow)" and sit in the 20-40 band at the same time.
+    # hecras_perim.interior_angles is the unrounded measure, indexed as sharp_corners indexes it
+    # (both drop a repeated closing vertex); over 180 is a notch, whose unsigned angle is 360-a.
+    inner = hperim.interior_angles(per) if len(per) > 2 else ()
+
+    def _raw(k, shown):
+        """The unsigned angle at vertex k, unrounded; `shown` if there is no angle for it."""
+        if k >= len(inner):
+            return float(shown)
+        a = float(inner[k])
+        return 360.0 - a if a > 180.0 else a
+
     risk = []
     for k, x, y, deg in sharp[:WORST_N]:
         (why if sharp_fail else risk).append("perimeter corner {} at ({:.1f}, {:.1f}) is {:g} deg (under {:g}: HEC-RAS "
-                   "can overflow)".format(k + 1, x, y, deg, MIN_CORNER_DEG))
+                   "can overflow)".format(k + 1, x, y, round(_raw(k, deg), 2), MIN_CORNER_DEG))
     if len(sharp) > WORST_N:
         (why if sharp_fail else risk).append("{} more sharp perimeter corner(s)".format(
             len(sharp) - WORST_N))
     # warnings only: HEC-RAS meshed sets with grid points on perimeter corners (PC
     # hybrid_B4_00, 12-08); the Runner's own build still clears them (fix_faces)
     warn = []
+    # 3.182.0: perimeter corners of MIN_CORNER_DEG to hecras_perim.MIN_ANGLE_DEG (20-40 deg) pass
+    # the 20 deg check but can still sliver a boundary face: HEC-RAS 7.0.2 stopped the Absaraka
+    # ND00199 export with "2 face errors detected on the perimeter of the mesh" on 33.8 and
+    # 39.0 deg corners. A warning only (never in why), so no mesh that passed before fails now.
+    #
+    # The remedy named has to match the corner, which takes a second angle. sharp_corners
+    # measures the unsigned angle between the two edges, so a 30 deg spike sticking out of the
+    # outline and a 30 deg notch cut into it both read 30: the notch's interior angle is 330.
+    # The chamfer goes by the interior angle (hecras_perim._ring_angles) and never blunts a
+    # reflex vertex, because blunting one would add area; the hecras_perim test named
+    # "perim chamfer leaves a sharp reflex notch alone" pins that. So a notch told
+    # "perim_chamfer on fixes it" sends the engineer to a switch that provably cannot move
+    # that corner. And the chamfer runs before this gate (hecras_model._build), leaving
+    # corners near the dam or breach and cuts that would cross the outline, so even a convex
+    # corner here may be one the chamfer saw and declined: the chamfer's own note in the same
+    # list says which, and this line points at it rather than promising a fix.
+    # 3.185.0: the REMEDY follows the chamfer that will actually run; the band does not.
+    # hecras_perim.settings() resolves the chamfer's threshold from the perim_chamfer_deg build
+    # option or NDBREACH_HECRAS_PERIM_CHAMFER_DEG (1 to 90 deg), with MIN_ANGLE_DEG only as its
+    # default, and a set-back of 0 blunts nothing at all (it also turns the chamfer off). The
+    # 3.182.0 line read the constant for both, so with the threshold at 25 a 35 deg corner was
+    # told "perim_chamfer on blunts it" while chamfer_ring(min_deg=25) moved nothing.
+    #
+    # The band itself stays on the constant on purpose. How sharp a corner HEC-RAS may report a
+    # face error on is a property of HEC-RAS, not of this build's settings: 7.0.2 stopped on
+    # 33.8 and 39.0 deg. Narrowing the band to a lowered chamfer threshold would have silenced
+    # the warning on exactly those corners, which is the opposite of what the band is for.
+    cham = dict(chamfer or {})
+    face_deg = float(hperim.MIN_ANGLE_DEG)
+    cham_deg = float(cham.get("deg", hperim.MIN_ANGLE_DEG))
+    moves = float(cham.get("setback_ft", hperim.SETBACK_FT)) > 0.0
+    if face_deg > MIN_CORNER_DEG:
+        # 3.185.0: sharp_corners decides membership on the raw angle but reports it rounded to
+        # one decimal, so filtering this band on the reported angle put a corner of, say, 19.97
+        # deg in both lists: the under-20 line above (raw 19.97 < 20) and this band (rounded
+        # 20.0 >= 20), one corner read as a failure and as a 20-40 warning in the same report.
+        # The band is the complement of that list by vertex index, which no rounding straddles.
+        under = {t[0] for t in sharp}
+        mid = [t for t in sharp_corners(per, face_deg) if t[0] not in under]
+        band = "({:g}-{:g} deg: HEC-RAS 7.0.2 may report 'face errors detected on the perimeter "
+        band += "of the mesh'; {})"
+        for k, x, y, deg in mid[:WORST_N]:
+            notch = k < len(inner) and float(inner[k]) > 180.0
+            raw = _raw(k, deg)
+            what = ("perimeter corner {} at ({:.1f}, {:.1f}) is a {:g} deg notch into the outline "
+                    if notch else "perimeter corner {} at ({:.1f}, {:.1f}) is {:g} deg ")
+            if notch:
+                fix = ("the perimeter chamfer never blunts a notch, so the outline itself "
+                       "needs editing")
+            elif not moves:
+                # 3.185.0: perim_chamfer_ft 0 means "do not move corners", which also turns the
+                # chamfer off (hecras_perim.settings), so "turn it on" cannot move this corner.
+                fix = ("the perimeter chamfer is set to move nothing (perim_chamfer_ft 0), so "
+                       "the outline itself needs editing")
+            elif raw >= cham_deg:
+                # 3.185.0: the configured chamfer only blunts corners under its own threshold,
+                # so this corner is above what it will touch however it is switched. The test is
+                # on the raw angle because chamfer_ring's own test is (hecras_perim: "if ang >=
+                # min_deg: continue"); comparing the rounded one told a 39.97 deg corner that a
+                # 40 deg chamfer leaves it, when that chamfer blunts exactly such a corner.
+                fix = ("the perimeter chamfer is set to blunt corners under {:g} deg "
+                       "(perim_chamfer_deg), so it leaves this one; the outline itself needs "
+                       "editing".format(cham_deg))
+            else:
+                fix = ("the perimeter chamfer, perim_chamfer on, blunts it unless the chamfer "
+                       "note says it was left alone")
+            warn.append(what.format(k + 1, x, y, round(raw, 2))
+                        + band.format(MIN_CORNER_DEG, face_deg, fix))
+        if len(mid) > WORST_N:
+            warn.append("{} more perimeter corner(s) between {:g} and {:g} deg".format(
+                len(mid) - WORST_N, MIN_CORNER_DEG, face_deg))
     if chk["short_perimeter_faces"]:
         warn.append("{} sliver perimeter face(s)".format(chk["short_perimeter_faces"]))
     if chk["perimeter_corners_near_edge"]:
@@ -517,8 +609,11 @@ def _read_xy(lines, k, n):
 def read_g01(path):
     """The 2D flow areas of a HEC-RAS geometry file: [{'name', 'perimeter', 'points',
     'cell'}] ('cell' from 'Storage Area Point Generation Data', None if blank)."""
-    with open(path, encoding="utf-8", errors="replace") as f:
-        lines = f.read().splitlines()
+    # Latin-1 (every byte maps to one character) and split on the file's own line end, the
+    # same as boannmesh_cvt.rewrite_g01_points, so an area name read here matches there
+    with open(path, encoding="latin-1", newline="") as f:
+        raw = f.read()
+    lines = raw.split("\r\n" if "\r\n" in raw else "\n")
     areas, cur, k = [], None, 0
     while k < len(lines):
         ln = lines[k]
@@ -557,8 +652,170 @@ def _nominal(pts):
 def check_area(a, perimeter_tol=None):
     per = np.asarray(a["perimeter"], float)
     cell = a["cell"] or _nominal(a["points"])
+    # 3.185.0: `boannmesh check` prints gate()'s warnings verbatim, so the perimeter-corner
+    # remedy has to read the same chamfer settings this process can see. Without it the CLI
+    # named the hecras_perim defaults while NDBREACH_HECRAS_PERIM_CHAMFER_DEG / _FT were set,
+    # telling the engineer to turn on a chamfer that would leave the corner where it is.
+    from . import hecras_perim as hperim
+    cham, _ = hperim.settings_for_export()
     return gate(a["points"], per, cell, clip=perimeter_clip(per),
-                perimeter_tol=perimeter_tol), cell
+                perimeter_tol=perimeter_tol, chamfer=cham), cell
+
+
+def _generate(args):
+    """`boannmesh generate`: rebuild a HEC-RAS export's 2D computation points with a centroidal
+    Voronoi tessellation (core/boannmesh_cvt).
+
+    Every selected area is generated, face-fixed and gated FIRST, in memory. Only when every
+    area passes is anything written: the .g01.bak (unless --no-backup; an existing one, the
+    earlier original, is kept), then all areas in one replace of the .g01. A gate failure, a
+    missing GDAL or a bad argument leaves the .g01 byte-for-byte as it was and exits non-zero
+    (1 = an area failed the gate, 2 = cannot run). It also refuses (2) a .g01 with culvert
+    connections unless --allow-culverts (barrel ends are not refitted here), and one whose
+    .g01.hdf already holds a preprocessed mesh unless --drop-hdf (HEC-RAS would keep the old
+    mesh). Breaklines AND connection lines are kept as faces, each area with its own lines only.
+    --units m converts the perimeter face tolerances."""
+    import glob
+    import shutil
+    import tempfile
+    from . import boannmesh_cvt as cvt
+    if args.count is not None and args.count < 1:
+        print("boannmesh: --count must be a positive number of cells (got {})".format(args.count))
+        return 2
+    try:                                        # the gate builds the cells with GDAL: check now
+        from osgeo import ogr  # noqa: F401
+    except ImportError as e:
+        print("boannmesh: generate needs GDAL's Python bindings (osgeo) for the mesh gate ({}); "
+              "nothing was changed".format(e))
+        return 2
+    g01 = args.path
+    if os.path.isdir(g01):
+        found = sorted(glob.glob(os.path.join(g01, "*.g01")))
+        if not found:
+            print("boannmesh: no .g01 file in {}".format(g01))
+            return 2
+        if len(found) > 1:
+            print("boannmesh: {} holds {} .g01 files ({}); name the one to rewrite".format(
+                g01, len(found), ", ".join(os.path.basename(f) for f in found)))
+            return 2
+        g01 = found[0]
+    try:
+        areas = read_g01(g01)
+        bls = cvt.read_g01_breaklines(g01, connections=True)
+    except (OSError, ValueError) as e:
+        print("boannmesh: cannot read {}: {}".format(g01, e))
+        return 2
+    culv = [b["name"] for b in bls if b.get("culvert")]
+    if culv and not args.allow_culverts:
+        # the full export also fits each barrel end into a full cell and checks the
+        # connection alignment; generate only keeps faces on the connection lines
+        print("boannmesh: {} has culvert connection(s) ({}). generate keeps faces on every "
+              "connection and breakline but does not refit barrel ends; rebuild the export with "
+              "NDBREACH_HECRAS_MESH=cvt instead, or pass --allow-culverts. Nothing was changed."
+              .format(g01, ", ".join(culv)))
+        return 2
+    hdf = g01 + ".hdf"
+    if os.path.exists(hdf) and not args.drop_hdf:
+        # HEC-RAS preprocessing skips mesh generation when this HDF already has cells, so the
+        # old mesh would run instead of the new points
+        print("boannmesh: {} exists (an already-preprocessed mesh, which HEC-RAS would keep "
+              "using). Pass --drop-hdf to move it aside to .hdf.stale. Nothing was changed."
+              .format(hdf))
+        return 2
+    if args.area:
+        areas = [a for a in areas if a["name"] == args.area]
+    if not areas:
+        print("boannmesh: no 2D area with computation points in {}".format(g01))
+        return 2
+    print("boannmesh generate: {} ({} area(s): {})".format(
+        g01, len(areas), ", ".join(a["name"] for a in areas)))
+    all_lines = [b["line"] for b in bls]
+    ft = 1.0 if args.units == "ft" else 0.3048          # the .g01's length unit, per foot
+    ptol = (hbl.PERIM_SHORT_MIN * ft, hbl.PERIM_VERTEX_MIN * ft)
+    new_pts, failed = {}, []
+    for a in areas:
+        per = np.asarray(a["perimeter"], float)
+        cell = a["cell"] or _nominal(a["points"])
+        target = args.count or len(a["points"])
+        lines = cvt.lines_for_area(all_lines, per, tol=0.5 * cell)   # only this area's lines
+        try:
+            res = cvt.generate(per, cell, lines=lines, target_count=target)
+        except ValueError as e:                 # CvtCountError, a bad size field
+            print("{}: FAIL - {}".format(a["name"], e))
+            failed.append(a["name"])
+            continue
+        # the sample-based CVT can leave a few cells over HEC-RAS's 8-face limit near junctions and
+        # the coarse fringe; hbl.fix_faces removes them (keeping the breakline pairs), the same step
+        # the full export runs after the seed points are made
+        pts2, _, finfo = hbl.fix_faces(res["points"], per, protected=res["fixed_mask"],
+                                       clip=perimeter_clip(per), perimeter_tol=ptol)
+        g = cvt.quality(pts2, per, cell, junctions=res["junctions"])
+        c = g["cvt"]
+        print("{}: {:,} points (was {:,}); {}".format(
+            a["name"], len(pts2), len(a["points"]),
+            "OK - HEC-RAS can mesh it" if g["ok"] else "FAIL - " + "; ".join(g["why"])))
+        print("  faces/cell {}; mean {}; max {}; centroid offset/h {}; neighbour ratio {}; "
+              "{} breakline junction(s)".format(
+                  c["faces_histogram"], c["mean_faces"], c["max_faces"],
+                  c["mean_centroid_offset_over_h"], c["max_neighbour_ratio"],
+                  c["breakline_junctions"]))
+        for w in g["risk"]:
+            print("  RISK: {} - fix: remove the corner".format(w))
+        if g["ok"]:
+            new_pts[a["name"]] = pts2
+        else:
+            failed.append(a["name"])
+    if failed:
+        print("boannmesh: {} area(s) failed ({}); {} was NOT changed".format(
+            len(failed), ", ".join(failed), g01))
+        return 1
+    # every area passed: write them all to a temporary copy, then replace the .g01 once
+    fd, tmp = tempfile.mkstemp(suffix=".g01", dir=os.path.dirname(os.path.abspath(g01)))
+    os.close(fd)
+    try:
+        shutil.copyfile(g01, tmp)
+        for name, pts in new_pts.items():
+            cvt.rewrite_g01_points(tmp, name, pts)
+        kept_bak = False
+        if not args.no_backup:
+            # keep the FIRST backup: a second `generate` would otherwise overwrite the original
+            # .g01 with an already-rewritten one and the hand-made points could not be restored
+            if os.path.exists(g01 + ".bak"):
+                kept_bak = True
+            else:
+                shutil.copyfile(g01, g01 + ".bak")
+        moved_hdf = False
+        if os.path.exists(hdf):                     # only reached with --drop-hdf
+            # move the old mesh aside FIRST: if HEC-RAS still holds it open this fails and the
+            # .g01 has not been touched yet
+            os.replace(hdf, hdf + ".stale")
+            moved_hdf = True
+        try:
+            os.replace(tmp, g01)
+        except BaseException:
+            if moved_hdf:
+                os.replace(hdf + ".stale", hdf)
+            raise
+        if moved_hdf:
+            print("moved the old preprocessed mesh aside: {}.stale".format(hdf))
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    man = os.path.join(os.path.dirname(os.path.abspath(g01)), "PACKAGE_MANIFEST.json")
+    if os.path.exists(man):
+        print("NOTE: {} still records the old .g01 (size, SHA-256, cell count); it no longer "
+              "matches this geometry.".format(man))
+    if args.no_backup:
+        print("points rewritten in {}".format(g01))
+    elif kept_bak:
+        print("points rewritten in {} (the existing .g01.bak, the earlier original, was kept)"
+              .format(g01))
+    else:
+        print("points rewritten in {} (.g01.bak written)".format(g01))
+    return 0
 
 
 def main(argv=None):
@@ -575,7 +832,20 @@ def main(argv=None):
     c.add_argument("--crs", help="CRS name for the GeoJSON, e.g. EPSG:2266")
     c.add_argument("--json", help="write the report here")
     c.add_argument("--units", default="ft", help="length unit name for the text (ft or m)")
+    gn = sub.add_parser("generate", help="rebuild an export's 2D computation points with a CVT")
+    gn.add_argument("path", help="the export folder or a .g01 file")
+    gn.add_argument("--area", help="only this 2D area (name)")
+    gn.add_argument("--count", type=int, help="target cell count (default: keep the current count)")
+    gn.add_argument("--no-backup", action="store_true", help="do not write a .g01.bak")
+    gn.add_argument("--units", choices=("ft", "m"), default="ft",
+                    help="the .g01's length unit (sets the perimeter face tolerances)")
+    gn.add_argument("--allow-culverts", action="store_true",
+                    help="rewrite even with culvert connections (barrel ends are not refitted)")
+    gn.add_argument("--drop-hdf", action="store_true",
+                    help="move an existing .g01.hdf (old preprocessed mesh) aside to .hdf.stale")
     args = ap.parse_args(argv)
+    if args.cmd == "generate":
+        return _generate(args)
     if args.cmd != "check":
         ap.print_help()
         return 2

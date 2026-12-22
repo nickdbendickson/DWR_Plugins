@@ -906,6 +906,13 @@ def engine_key(st):
         k["boann_version"] = lfmod.boann_version()
     if boann_links_on(st):
         k["culvert_links"] = True        # 3.133.0: culverts are links, not cuts
+    # 3.179.0: an ANUGA engine forced in the environment (NDBREACH_ANUGA_ENGINE: CPU ANUGA or
+    # LiBan's GPU), so a run, or a finished worker, of the other engine is not adopted. The
+    # ANUGA Python itself (LiBan or not) is already in the key (anuga_python); 'auto' and unset
+    # add nothing, so earlier checkpoints still resume.
+    eng = (os.environ.get("NDBREACH_ANUGA_ENGINE") or "").strip().lower()
+    if eng and eng != "auto":
+        k["anuga_engine"] = eng
     return k
 
 
@@ -3185,6 +3192,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if not boann_links_on(st):           # read per pass: guessed culverts join later
             _cut_open["before"] = None
             _cut_open["notches"] = ()
+            _cut_open["links"] = []
             return dem_for("lisflood", bnds, cell), []
         g = dem_for(structmod.MODEL_BOANN_LINKS, bnds, cell)
         specs, fallback, notes = structmod.boann_culverts(st.structures, g)
@@ -3196,6 +3204,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             fallback = [(s, nm) for s, nm in fallback if not getattr(s, "no_cut", False)]
         _cut_open["before"] = None
         _cut_open["notches"] = ()
+        _cut_open["links"] = list(specs)      # 3.180.0: culvert links, for the breakline crests
         if fallback:
             # 3.160.0: remember the grid BEFORE the cut and the notches, so the breakline
             # crest through each cut can be lowered to the same invert (opened_breaklines).
@@ -3215,7 +3224,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         return g, specs
 
     _bl_cache = {}
-    _cut_open = {"before": None, "notches": ()}
+    _cut_open = {"before": None, "notches": (), "links": []}
 
     def breaklines_for(dem):
         """3.153.0: the Boann breaklines of this run ([(name, (m, 3) x y crest_m)] in the model
@@ -3256,10 +3265,40 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                                         or blmod.WIDTH_DEFAULT_M))
         return _bl_cache["lines"]
 
+    def bridge_culvert_cuts(lines):
+        """3.180.0: the breaklines with the crest carried across the bare-earth cut where a
+        culvert link crosses a road or rail line (boann_breaklines.bridge_culvert_cuts). A 1 m
+        bare-earth crest raster shows the channel cut through the fill, so the sampled crest
+        drops to the ditch floor and Boann leaves that face open beside the culvert. Only the
+        culvert links of this pass count (a culvert cut into the DEM stays open), and a dip at
+        a bridge or notch stays open. Without culvert links the lines are returned as they are."""
+        links = _cut_open.get("links") or []
+        if not lines or not links:
+            # no bridges this pass, so the key cannot keep an earlier pass's records
+            report["boann_breakline_culvert_bridges"] = []
+            return lines
+        openings = []
+        try:
+            # (x, y, half span): an inventory bridge is a point, and its opening can be tens of
+            # metres wide, so the half span goes through with it
+            openings += [(x, y, h) for x, y, h in _bridge_points(st)]
+        except Exception:                                        # noqa - report only
+            pass
+        for s_ in getattr(st, "structures", None) or []:
+            if s_.kind in (structmod.KIND_BRIDGE, structmod.KIND_NOTCH):
+                ln = np.asarray(s_.line, dtype=float)
+                if len(ln) >= 2:
+                    openings.append((ln[0][0], ln[0][1], ln[-1][0], ln[-1][1]))
+                elif len(ln) == 1:
+                    openings.append((ln[0][0], ln[0][1]))
+        bridged, recs = blmod.bridge_culvert_cuts(lines, links, openings, log=log)
+        report["boann_breakline_culvert_bridges"] = recs
+        return bridged
+
     def opened_breaklines(dem):
         """The run's breaklines, with the crest lowered to the notch invert where a fallback
         culvert was cut into the DEM. A line that crosses no such cut is unchanged."""
-        lines = breaklines_for(dem)
+        lines = bridge_culvert_cuts(breaklines_for(dem))
         before, notches = _cut_open["before"], _cut_open["notches"]
         if not lines or not notches or before is None:
             return lines
@@ -3607,7 +3646,12 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         log("Resuming from the checkpoint in {}".format(model_dir))
     elif st.resume:
         _old = _saved_checkpoint_key(model_dir)
-        if _old is not None and len(_parts) > 5 and _old == _hash(*_parts[:5]):
+        # 3.179.0: a forced ANUGA engine alone (anuga_engine) is not a pre-3.114.0 checkpoint
+        if _old is not None and len(_parts) > 5 and set(_parts[5]) == {"anuga_engine"} \
+                and _old == _hash(*_parts[:5]):
+            log("The checkpoint in {} was made without NDBREACH_ANUGA_ENGINE={}; it is not "
+                "reused: starting over.".format(model_dir, _parts[5]["anuga_engine"]))
+        elif _old is not None and len(_parts) > 5 and _old == _hash(*_parts[:5]):
             log("The checkpoint in {} was made before Runner 3.114.0, without the flood engine's "
                 "CFL and Boann version in its key ({}); it may have run at the old default CFL "
                 "0.7, so it is not reused: starting over.".format(
@@ -5737,6 +5781,8 @@ def adopt_final_engine(out_folder, final_model, st=None, dam_xy=None, log=None):
             "depth_terrain", "terrain_sample", "datum_check", "datum_stop", "depth_warnings",
             "depth_fine", "fine_stop")}
         summary["hecras_depth_basis"] = hecras_depth_basis_line(hst)
+    if isinstance(hst, dict) and isinstance(hst.get("quality"), dict):
+        report["hecras_quality"] = hst["quality"]      # 3.173.0: graded by run_health
     report["summary"] = summary
     report["screening_pass_lisflood"] = screening
     report["final_engine"] = {"model": final_model, "figures_from": dict(paths),

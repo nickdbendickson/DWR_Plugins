@@ -1,0 +1,61 @@
+name: Mirror the QGIS LTR CI image
+
+# ci.yml's plugin-suites-ltr-run jobs run in the official qgis/qgis:release-3_34 image. Docker Hub
+# rate-limits the shared GitHub runner addresses (HTTP 429 from auth.docker.io), which fails all
+# six jobs before a single test runs. This copies the image into this repository's own GHCR
+# namespace (ghcr.io/<owner>/qgis-ci:release-3_34), which a job in this repository pulls with its
+# GITHUB_TOKEN and no Docker Hub account. Only the one image is copied, with one added label
+# (org.opencontainers.image.source) that links the package to this repository so GITHUB_TOKEN can
+# read it.
+#
+# Run it by hand once (Actions -> "Mirror the QGIS LTR CI image" -> Run workflow) before pointing
+# ci.yml's `container:` at the mirror; it then refreshes every Monday so the mirror follows the
+# QGIS project's rebuilds of the release-3_34 branch. Not a merge gate.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: mirror-qgis-image
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Copy qgis/qgis:release-3_34 to GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Build and push the mirror (retries Docker Hub rate limits)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SRC: qgis/qgis:release-3_34
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          dst="ghcr.io/${owner}/qgis-ci:release-3_34"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          mkdir -p /tmp/mirror
+          printf 'FROM %s\nLABEL org.opencontainers.image.source="https://github.com/%s"\n' \
+            "$SRC" "$GITHUB_REPOSITORY" > /tmp/mirror/Dockerfile
+          retry() {
+            local n=0 delay=20
+            until "$@"; do
+              n=$((n + 1))
+              if [ "$n" -ge 8 ]; then
+                echo "::error::gave up after $n attempts: $*"
+                return 1
+              fi
+              echo "::warning::attempt $n failed; retrying in ${delay}s"
+              sleep "$delay"
+              delay=$((delay * 2 > 300 ? 300 : delay * 2))
+            done
+          }
+          retry docker build --pull -t "$dst" /tmp/mirror
+          retry docker push "$dst"
+          echo "Mirrored $SRC to $dst" >> "$GITHUB_STEP_SUMMARY"

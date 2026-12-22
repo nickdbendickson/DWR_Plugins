@@ -40,7 +40,7 @@ Caveats:
 | BNSF KO fid 99 | 900.0 | 911.1 | about 11 | bridge, water in channel under track |
 | BNSF KO fid 124 | 934.3 (934.0–934.3 along profile; 935.7 is the peak within the search radius, used by the report) | 940.4 | about 6 on the profile (report: about 5) | bridge, water in channel under track |
 | BNSF Hillsboro fid 128 | 871.6 | 895.3 | about 24 | bridge, water in channel under track |
-| BNSF KO fid 193, 6 pieces near the dam | 1029.87 | track 1030.2–1031.4 at the pieces | **0.3–1.4** | water ponded against the north-east side of the embankment; track crown above WSE but only just |
+| BNSF KO fid 193, 6 pieces near the dam | 1029.87 | track 1030.2–1031.3 at the pieces | **0.3–1.4** | water ponded against the north-east side of the embankment; track crown above WSE but only just |
 | BNSF KO fid 193 bridge (E 624680) | 1014.1 | 1025.7 | about 11.6 | bridge, channel under track |
 
 **BNSF KO fid 193 near the dam is the weak point.** Along the track the crown falls from 1031.3 ft at the north-west piece to 1030.2 ft at the south-east end of the listed pieces (E 624259, N 5201800), against a ponded WSE of 1029.87 ft. So the minimum margin is **about 0.3 to 0.4 ft**, not 0.4 to 1.4 ft as a safe range. Depth on the embankment side reaches 1.85 ft (Hazard) and 4.46 ft in the 1-cell halo. The velocity there is low (0.16–0.41 ft/s), so this is ponded water, not flow over the track. About 40–100 m south-east the track drops below 1029.9 ft, but no water reaches it there in Boann, so it is not overtopped.
@@ -83,7 +83,7 @@ Same DEM, inflow, domain and 10 m grid. Wet = depth ≥ 0.1 ft.
 | IoU ≥ 0.1 ft within / beyond 10 km of the dam | 0.689 / 0.288 | |
 | East limit of flooding | E 666,215 | E 643,825 |
 | Max depth (ft) | 12.95 | 12.83 |
-| Max velocity beyond 300 m of inflow (ft/s) | 14.66 | 11.82 |
+| Max velocity away from the inflow (ft/s) | 14.66 (more than 30 m from the breach cell, per the [Run 4 report](absaraka_run4_20261214.md)) | 11.82 (first logged as beyond 300 m of the inflow; not re-checked, so the two may not use the same distance) |
 | Max velocity (ft/s) | 26.15 | 71.84 (inflow-cell spike) |
 
 - Paired cells wet in both: depth bias (LF − Boann) −0.02 ft, MAE 0.52 ft, r 0.875 (n 130,075). Velocity bias +0.18 ft/s, MAE 0.41 ft/s, r 0.904.
