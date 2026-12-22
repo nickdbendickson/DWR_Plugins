@@ -216,12 +216,15 @@ export function readSections(features: ServiceFeature[]): PlssSection[] {
 export async function fetchPlss(strip: FloodStrip, fetchFn: Fetch = fetch as unknown as Fetch, now = new Date()): Promise<PlssCache> {
   const bbox = padBbox(stripBbox(strip));
   const sections: PlssSection[] = [];
+  // resultOffset advances by the rows actually received, not by PAGE: a service whose maxRecordCount is below PAGE
+  // answers a flagged short page, and `page * PAGE` would skip the sections between the received count and PAGE.
+  let offset = 0;
   for (let page = 0; page < MAX_PAGES; page++) {
     const ctl = typeof AbortController === "undefined" ? null : new AbortController();
     const timer = ctl ? setTimeout(() => ctl.abort(), 30_000) : null;
     let body: { features?: ServiceFeature[]; exceededTransferLimit?: boolean; properties?: { exceededTransferLimit?: boolean }; error?: { message?: string } };
     try {
-      const res = await fetchFn(plssQueryUrl(bbox, page * PAGE), ctl ? { signal: ctl.signal } : undefined);
+      const res = await fetchFn(plssQueryUrl(bbox, offset), ctl ? { signal: ctl.signal } : undefined);
       if (!res.ok) throw new Error(`the BLM PLSS service answered HTTP ${res.status}`);
       body = (await res.json()) as typeof body;
     } catch (e) {
@@ -240,7 +243,8 @@ export async function fetchPlss(strip: FloodStrip, fetchFn: Fetch = fetch as unk
     const flagged = body.exceededTransferLimit ?? body.properties?.exceededTransferLimit ?? false;
     const more = flagged || feats.length >= PAGE;
     if (!more || feats.length === 0) break;
-    if (page === MAX_PAGES - 1) throw new Error(`PLSS lookup stopped at ${MAX_PAGES * PAGE} sections; draw a smaller area.`);
+    offset += feats.length;
+    if (page === MAX_PAGES - 1) throw new Error(`PLSS lookup stopped after ${MAX_PAGES} pages (${offset} sections); draw a smaller area.`);
   }
   const seen = new Set<string>();
   return {

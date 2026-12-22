@@ -2640,7 +2640,7 @@ def build_parser():
         p.add_argument("--threads", type=int, default=None,
                        help="model threads. 0 (default) = automatic: "
                        "LISFLOOD-FP uses all cores; ANUGA uses "
-                       "NDBREACH_ANUGA_THREADS, else CPUs - 2, at most 4. A count above the "
+                       "NDBREACH_ANUGA_THREADS, else Apple Silicon performance cores, else CPUs - 2, at most 4. A count above the "
                        "CPUs is clamped to them for ANUGA")
 
     def datum(p):                                                 # 3.12.0

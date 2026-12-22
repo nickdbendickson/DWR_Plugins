@@ -56,6 +56,9 @@ TABS = (
         ("culvertprep", "Culvert prep: corrected copy of the structures layer\u2026",
          "Culvert inverts set to the lowest native fine ground in a new copy (the input is not "
          "changed); changes over the limit are flagged for review, with a change log."),
+        ("downloaddem", "Download a DEM\u2026",
+         "A USGS 3DEP DEM for one dam. With DamSafety Screening installed, the same button is that "
+         "plugin's Download DEM tool (county, state, ND LiDAR, or 1 m lidar tiles)."),
     )),
     ("Results", (
         ("products", "Flood polygons and EAP map from rasters\u2026", "Polygons, arrival contours, map."),

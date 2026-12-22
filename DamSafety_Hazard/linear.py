@@ -292,9 +292,10 @@ BATCH_FEATURES = 500
 def _fill_nodata_line_depths(pts, depths, samplers, to_v=None):
     """Apply the 20 m NoData-receptor rule to line sample points (roads / rail).
 
-    A NoData sample on a grid coarser than 20 m takes the peak depth (and later
-    the peak velocity, option C, at the wet-stretch stage) from wet cells in the
-    3x3 neighbourhood. At 20 m or finer the sample stays dry (NaN) and is flagged.
+    A NoData sample on a grid coarser than 20 m takes the peak depth from wet
+    cells in the 3x3 neighbourhood (the velocity of a sample the velocity raster
+    does not cover is filled at the wet-stretch stage, _fill_stretch_velocity).
+    At 20 m or finer the sample stays dry (NaN) and is flagged.
     A finite 0 is left dry. Returns (depths, flags) where flags[i] is
     nodata_neighbourhood / nodata_dry_review / None.
     """
@@ -321,6 +322,109 @@ def _fill_nodata_line_depths(pts, depths, samplers, to_v=None):
 
 def _depth_reader(sampler):
     return lambda xy: sampler.values_at(np.asarray(xy)[:, 0], np.asarray(xy)[:, 1])
+
+
+# A NoData sample scored dry on a fine grid (FLAG_DRY_REVIEW) is noted on the wet stretches it
+# touches: the stretch's own samples and this many samples past each end (LINE_SAMPLE_STEP_FT
+# apart). Not the whole line part: one hole kilometres away is not this stretch's condition.
+NODATA_FLAG_NEIGHBOUR_SAMPLES = 1
+
+VEL_FILL_STRETCH = "stretch"          # NaN velocities filled with the stretch's peak finite velocity
+VEL_FILL_FEATURE = "feature"          # ... with the peak finite velocity of the whole line feature
+VEL_FILL_NONE = "none"                # no finite velocity on the feature: 0 (depth only), vel_unknown
+
+
+def _fill_stretch_velocity(v, feature_peak=None):
+    """Velocities of one wet stretch with its NaN samples (wet cells the velocity raster does
+    not cover) filled, the line-receptor counterpart of structures._fill_missing_velocity
+    (2.22.5): the stretch's own peak finite velocity, else the feature's (`feature_peak`),
+    else 0 and the stretch is velocity-unknown. Filling with 0 read the stretch on the
+    optimistic side of the ACER vehicle curves (a lower velocity is a less severe zone) and
+    wrote Max_Vel_fps 0.0 with no word about the gap.
+
+    Returns (filled array, info): info is None when nothing was missing, else a dict with
+    n_missing, n, basis (VEL_FILL_STRETCH / VEL_FILL_FEATURE / VEL_FILL_NONE) and fill.
+    """
+    v = np.asarray(v, dtype=np.float64)
+    missing = np.isnan(v)
+    n_missing = int(missing.sum())
+    if not n_missing:
+        return v, None
+    finite = v[~missing]
+    if finite.size:
+        basis, fill = VEL_FILL_STRETCH, float(finite.max())
+    elif feature_peak is not None:
+        basis, fill = VEL_FILL_FEATURE, float(feature_peak)
+    else:
+        basis, fill = VEL_FILL_NONE, 0.0
+    return np.where(missing, fill, v), {"n_missing": n_missing, "n": int(v.size),
+                                        "basis": basis, "fill": fill}
+
+
+def velocity_note(r):
+    """The Notes text for a stretch whose velocity samples were partly or wholly NoData
+    (vel_fill / vel_unknown from _stretches), '' when every sample had a velocity."""
+    info = r.get("vel_fill")
+    if not info:
+        return ""
+    if info.get("basis") == VEL_FILL_NONE:
+        return ("velocity raster has no data on this stretch - velocity unknown (Max_Vel_fps "
+                "blank in the road / rail table), zone / DV from depth alone (velocity 0) - "
+                "verify")
+    whose = "stretch's" if info.get("basis") == VEL_FILL_STRETCH else "line's"
+    return ("velocity NoData on {} of {} samples - filled with the {} peak velocity "
+            "{:.1f} ft/s - verify".format(info.get("n_missing"), info.get("n"), whose,
+                                          info.get("fill") or 0.0))
+
+
+def _flag_runs(flags, flag):
+    """(start, end) inclusive index pairs of consecutive line samples carrying `flag`."""
+    runs, start = [], None
+    flags = flags or ()
+    for i, f in enumerate(flags):
+        if f == flag and start is None:
+            start = i
+        elif f != flag and start is not None:
+            runs.append((start, i - 1))
+            start = None
+    if start is not None:
+        runs.append((start, len(flags) - 1))
+    return runs
+
+
+def _isolated_hole_row(pts, h0, h1, dist, samplers):
+    """The Line_Crown_Check record of a run of nodata_dry_review samples (h0..h1) that no wet
+    run comes within NODATA_FLAG_NEIGHBOUR_SAMPLES of (#791). The samples scored dry (depth
+    NoData on a fine grid, wet cells beside the line), so there is no wet stretch to carry the
+    flag and the line is not counted here; the row shows the hole, typically the channel cut
+    under a bridge / culvert where the line may actually be overtopped, to the reviewer."""
+    j0, j1 = max(0, h0 - 1), min(len(pts) - 1, h1 + 1)
+    seg = pts[j0:j1 + 1]
+    if len(seg) < 2:
+        seg = np.vstack([seg, seg])
+    sg = QgsGeometry.fromPolylineXY([QgsPointXY(x, y) for x, y in seg])
+    n = h1 - h0 + 1
+    try:
+        length_ft = max(LINE_SAMPLE_STEP_FT, dist.length_ft(sg))
+    except Exception:
+        length_ft = LINE_SAMPLE_STEP_FT * n
+    cell_m = ND.nodata_policy(sampler_cell_size_m(samplers["depth"])).get("cell_m")
+    note = (ND.note_for_flag(ND.FLAG_DRY_REVIEW, cell_m) or ND.FLAG_DRY_REVIEW) + (
+        "; {} NoData sample{} scored dry with no wet sample within {:g} ft along the line: not "
+        "counted here, but the line may be overtopped at the hole (channel cut under a bridge "
+        "/ culvert) - verify".format(n, "s" if n != 1 else "",
+                                     NODATA_FLAG_NEIGHBOUR_SAMPLES * LINE_SAMPLE_STEP_FT))
+    zeros = np.zeros(n)
+    return {
+        "geom": sg, "length_ft": length_ft, "depth": zeros, "vel": zeros.copy(),
+        "xs": pts[h0:h1 + 1, 0].copy(), "ys": pts[h0:h1 + 1, 1].copy(),
+        "max_depth": 0.0, "grid_max_depth": 0.0, "max_vel": 0.0, "dv_max": 0.0,
+        "arrival": None, "sampling": ND.SAMPLING_CENTRE_NODATA_DRY,
+        "nodata_flag": ND.FLAG_DRY_REVIEW, "nodata_note": note, "nodata_hole": True,
+        "line_check": {"decision": CR.DECISION_NODATA_DRY, "basis": CR.BASIS_GRID,
+                       "crown_ft": None, "wse_ft": None, "freeboard_ft": None,
+                       "overtop_ft": None, "note": note},
+    }
 
 
 def _check_record(decision, c, fallback_note):
@@ -363,17 +467,39 @@ def _stretches(pending, samplers, to_v, to_r, dist, checked=None):
     depths = filled
     runs = []                                   # (feature, points, depths, i0, i1, flags)
     for (feat, pts), d, fl in zip(pending, depths, line_flags):
-        for i0, i1 in wet_runs(d):
+        wet = wet_runs(d)
+        for i0, i1 in wet:
             runs.append((feat, pts, d, i0, i1, fl))
-        # a NoData sample scored dry on a fine grid has no wet run: still flag
-        # the feature via a zero-length note on neighbouring stretches below
+        # a NoData sample scored dry on a fine grid has no wet run. One within
+        # NODATA_FLAG_NEIGHBOUR_SAMPLES of a wet run is noted on that stretch (near_flags
+        # below); one with no wet run beside it gets its own Line_Crown_Check row, so the
+        # hole - where the line may actually be overtopped - is shown, not lost (#791).
+        if checked is not None:
+            for h0, h1 in _flag_runs(fl, ND.FLAG_DRY_REVIEW):
+                if not any(i0 - NODATA_FLAG_NEIGHBOUR_SAMPLES <= h1
+                           and h0 <= i1 + NODATA_FLAG_NEIGHBOUR_SAMPLES for i0, i1 in wet):
+                    checked.append((feat, _isolated_hole_row(pts, h0, h1, dist, samplers)))
     if not runs:
         return
     wx = np.concatenate([pts[i0:i1 + 1, 0] for _f, pts, _d, i0, i1, _fl in runs])
     wy = np.concatenate([pts[i0:i1 + 1, 1] for _f, pts, _d, i0, i1, _fl in runs])
     vx, vy = transform_xy(wx, wy, to_v)
     v_all = samplers["vel"].values_at(vx, vy)
-    v_all = np.where(np.isnan(v_all), 0.0, v_all)
+    vel_ok = bool(getattr(samplers["vel"], "ok", False))
+    if not vel_ok:
+        # no velocity raster at all: depth alone, velocity 0 everywhere (as before)
+        v_all = np.where(np.isnan(v_all), 0.0, v_all)
+    # the peak finite velocity of each line feature over all its wet runs: the fill for a
+    # stretch that has no finite velocity of its own (_fill_stretch_velocity)
+    feat_peak = {}
+    off = 0
+    for feat, _pts, _d, i0, i1, _fl in runs:
+        k = i1 - i0 + 1
+        fin = v_all[off:off + k]
+        fin = fin[np.isfinite(fin)]
+        if fin.size:
+            feat_peak[feat.id()] = max(feat_peak.get(feat.id(), 0.0), float(fin.max()))
+        off += k
     ax, ay = transform_xy(wx, wy, to_r)
     a_all = samplers["arr"].values_at(ax, ay)
     off = 0
@@ -381,6 +507,9 @@ def _stretches(pending, samplers, to_v, to_r, dist, checked=None):
         k = i1 - i0 + 1
         vs, a = v_all[off:off + k], a_all[off:off + k]
         off += k
+        vel_fill = None
+        if vel_ok:
+            vs, vel_fill = _fill_stretch_velocity(vs, feat_peak.get(feat.id()))
         j0, j1 = i0, i1
         if j1 == j0:                      # single wet sample -> short segment
             j0, j1 = max(0, i0 - 1), min(len(pts) - 1, i1 + 1)
@@ -399,12 +528,22 @@ def _stretches(pending, samplers, to_v, to_r, dist, checked=None):
             "arrival": float(np.nanmin(a)) if np.isfinite(a).any() else None,
         }
         st["grid_max_depth"] = st["max_depth"]
+        if vel_fill is not None:
+            st["vel_missing"] = True
+            st["vel_fill"] = vel_fill
+            if vel_fill["basis"] == VEL_FILL_NONE:
+                # no finite velocity anywhere on the feature: the velocity is unknown, not 0
+                st["vel_unknown"] = True
+                st["max_vel"] = None
         run_flags = [f for f in (fl[i0:i1 + 1] if fl is not None else ()) if f]
+        near_flags = [f for f in (fl[max(0, i0 - NODATA_FLAG_NEIGHBOUR_SAMPLES):
+                                     i1 + 1 + NODATA_FLAG_NEIGHBOUR_SAMPLES]
+                                  if fl is not None else ()) if f]
         if ND.FLAG_NEIGHBOURHOOD in run_flags:
             st["sampling"] = ND.SAMPLING_NEIGHBOURHOOD
             st["nodata_flag"] = ND.FLAG_NEIGHBOURHOOD
-        elif ND.FLAG_DRY_REVIEW in (fl or []):
-            # a dry-review sample sits next to this stretch
+        elif ND.FLAG_DRY_REVIEW in near_flags:
+            # a dry-review sample sits next to this stretch (not just anywhere on the line)
             st["sampling"] = st.get("sampling") or ND.SAMPLING_CENTRE_NODATA_DRY
             st["nodata_flag"] = ND.FLAG_DRY_REVIEW
         else:
@@ -776,7 +915,8 @@ def analyze_roads(road_layer, samplers, analysis_crs, transform_ctx, filter_rect
             "bridge": reader.is_bridge(attrs), "aadt": aadt, "aadt_year": year,
             "aadt_source": src, "nd_class": nd_cls, "nd_basis": nd_basis,
             "nd_judgment": judge, "vehicle_zone": vzone, "persons": persons,
-            "beyond_chart": bool(veh and vmax is not None and st["max_vel"] > vmax), **st})
+            "beyond_chart": bool(veh and vmax is not None and st["max_vel"] is not None
+                                 and st["max_vel"] > vmax), **st})
     _checked(checked, local or [], "Road", reader.road_name)
     log_message("Roads: {} inundated stretches".format(len(results)))
     return results
@@ -980,6 +1120,9 @@ def check_note(r):
     extra = r.get("nodata_note") or ""
     if extra:
         n = extra + ("; " + n if n else "")
+    vn = velocity_note(r)
+    if vn:
+        n = vn + ("; " + n if n else "")
     return n
 
 
@@ -1034,7 +1177,10 @@ def checked_to_layer(rows, crs, name="Line_Crown_Check"):
             lc.get("decision") or "", lc.get("basis") or CR.BASIS_GRID,
             _r2(lc.get("crown_ft")), _r2(lc.get("wse_ft")), _r2(lc.get("freeboard_ft")),
             _r2(lc.get("overtop_ft")), _nz(lc.get("x")), _nz(lc.get("y")),
-            "; ".join(x for x in ((CR.NOTE_ARRIVAL_UNKNOWN if lc.get("arrival_unknown")
+            # #790: the velocity gap is a condition of the stretch whatever the decision, and
+            # a stretch not counted is seen only here
+            "; ".join(x for x in (velocity_note(r),
+                                  (CR.NOTE_ARRIVAL_UNKNOWN if lc.get("arrival_unknown")
                                    else ""), lc.get("note") or lc.get("how") or "") if x)])
         feats.append(f)
     add_features_batched(lyr.dataProvider(), feats, FEATURE_BATCH_SIZE)

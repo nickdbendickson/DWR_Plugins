@@ -48,6 +48,8 @@ route 2. For the newest code on `main`: route 1 (needs git, Python 3 and a C++ c
 
 **Routes 3 and 4 install the latest [GitHub Release](https://github.com/nickdbendickson/DWR_Plugins/releases/latest).** Each release is a dated `vYYYY.MM.DD` tag of `main`; the plugin versions in it are in that release's notes and in `DamSafety_Core/damsuite/versions.py`. `main` is usually a few days ahead of the newest release, so for the newest code build from a checkout (route 1). Release LISFLOOD-FP binaries are built from Zenodo record 13121119 with `DamSafety_Runner/scripts/patch_lisflood.py`.
 
+**Linux checkout.** `bash tools/linux/install_dwr_suite.sh` links Core, Setup, Data, Runner, Hazard and Screening into the QGIS profile and enables them. `--check` reports QGIS, `g++` (Boann's first-run compile) and Open Sans. Restart QGIS after it runs. `export QGIS_PLUGINPATH` to the repository root is the alternative to the links. Screening is in that set because the Terrain page's Download DEM is Screening's tool when it is installed; the Runner also registers `ndbreach:downloaddem` for a USGS 3DEP DEM of one dam when Screening is absent. Start here → Download the dam list… fetches only the DWR dams and dam lines, which is enough to continue. Build an offline pack… is the rest.
+
 **1. Build the zips from a checkout (current main, any OS with git and Python 3).**
 
     git clone https://github.com/nickdbendickson/DWR_Plugins.git

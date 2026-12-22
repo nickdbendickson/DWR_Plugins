@@ -5,7 +5,7 @@ qgisMaximumVersion=4.99
 supportsQt6=True
 description=Keeps an offline copy of North Dakota structure and building-footprint data on this computer and downloads new versions when the sources change.
 about=Downloads and maintains local North Dakota copies of the National Structure Inventory (NSI API; NSI 2026 and NSI 2022 merged into one layer by default), Microsoft building footprints, OpenStreetMap (Geofabrik), optionally FEMA/ORNL USA Structures, and optionally the USACE-NSI/nsi-generator source code. Each dataset is checked cheaply (checksum, ETag or latest commit) and only re-downloaded when it changed. Updates are staged and verified before replacing the local copy, so the data stays usable offline and an interrupted update never leaves partial files. Layers already in the project are reloaded after an update.
-version=1.11.6
+version=1.12.1
 plugin_dependencies=DamSafety Core
 author=PierreD
 repository=https://github.com/nickdbendickson/DWR_Plugins
@@ -16,7 +16,9 @@ tags=north dakota,nsi,structures,building footprints,offline,update
 icon=damit.svg
 experimental=False
 deprecated=False
-changelog=1.11.6 - (2026-12-14) Settings shows the pack in use from the suite data folder (Start here, Suite setup) instead of No pack yet when no pack was built here.
+changelog=1.12.1 - (2026-12-16) A dam-list download can build beside Build offline pack. It no longer clears or sets the pack engine's shared cancel flag, so cancelling one build does not stop or resume the other. A busy or down Overpass is told apart from a parse error (a JSON offset such as char 50242 no longer reads as HTTP 502), and the Geofabrik extract is built once per pack build instead of a second time when the probe has already fallen back to it.
+    1.12.0 - (2026-12-16) An Overpass read that fails with HTTP 502, 503, 504 or 429 switches that build to the Geofabrik North Dakota extract instead of retrying the same query.
+    1.11.6 - (2026-12-14) Settings shows the pack in use from the suite data folder (Start here, Suite setup) instead of No pack yet when no pack was built here.
     1.11.5 - (2026-12-08) Marked stable (experimental=False): the offline pack it builds is on every install path, so QGIS lists it in the Plugin Manager browse list without ticking Show also experimental plugins. No tool, default or number changes.
     1.11.4 - (2026-12-02) If DamSafety Core is not installed, the plugin says to install it and restart QGIS. No data result changes.
     1.11.3 - (2026-12-02) Marked experimental so QGIS hides it from the Plugin Manager browse list unless Show also experimental plugins is ticked. The suite installer still installs and enables it. No tool, default or number changes.

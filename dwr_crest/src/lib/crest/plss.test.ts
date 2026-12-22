@@ -199,7 +199,8 @@ describe("online lookup, cache and offline message (no network: fetch is faked)"
     assert.ok(urls[0].startsWith(`${PLSS_SECTION_LAYER}/query?`));
     assert.match(urls[0], /f=geojson/);
     assert.match(urls[0], /outSR=4326/);
-    assert.match(urls[1], /resultOffset=1000/);
+    // the second page starts where the first ended (20 sections received), not at PAGE
+    assert.match(urls[1], /resultOffset=20(&|$)/);
     assert.equal(cache.sections.length, secs.length);
     assert.equal(cache.attribution, PLSS_ATTRIBUTION);
     const dam = { ...ND, plss: JSON.parse(JSON.stringify(cache)) as PlssCache };
@@ -221,6 +222,21 @@ describe("online lookup, cache and offline message (no network: fetch is faked)"
     const cache = await fetchPlss(STRIP, fake, new Date("2026-10-30T14:57:43Z"));
     assert.equal(urls.length, 2, "a full page without the flag still fetches the next page");
     assert.equal(cache.sections.length, 1000);
+  });
+
+  it("a service with maxRecordCount 500 (flagged short pages): every section, no gap between pages", async () => {
+    const base = FIXTURE.sections[0] as PlssSection;
+    const all = Array.from({ length: 1200 }, (_, i) => ({ ...base, id: `SYN-${i}`, plssid: `SYN-${i}` }));
+    const urls: string[] = [];
+    const fake = async (url: string) => {
+      urls.push(url);
+      const off = Number(new URL(url).searchParams.get("resultOffset"));
+      return page(all.slice(off, off + 500).map(asService), off + 500 < all.length); // the server's own limit, below PAGE
+    };
+    const cache = await fetchPlss(STRIP, fake, new Date("2026-10-30T14:57:43Z"));
+    assert.deepEqual(urls.map((u) => new URL(u).searchParams.get("resultOffset")), ["0", "500", "1000"]);
+    assert.equal(cache.sections.length, 1200, "sections 500..999 were skipped when the offset advanced by PAGE");
+    assert.ok(cache.sections.some((s) => s.id === "SYN-750"));
   });
 
   it("a strip past the cached box asks again (offline: says it needs a connection)", () => {

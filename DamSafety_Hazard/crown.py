@@ -59,6 +59,11 @@ DECISION_NO_ARRIVAL = "skipped: no arrival time"   # no longer returned (2.22.2)
 NOTE_ARRIVAL_UNKNOWN = ("arrival unknown: the arrival raster has no value on this wet stretch; "
                         "counted on depth / velocity with no warning time (conservative)")
 DECISION_BELOW_CROWN = "skipped: WSE not above the centreline crown"
+# #791 follow-up: a run of nodata_dry_review samples with no wet run beside it on the line is
+# not a wet stretch (depth NoData scored dry) but it is shown in Line_Crown_Check, since the
+# hole - the channel cut under a bridge / culvert, typically - is where the line may actually
+# be overtopped. Not counted; the row is the reviewer's pointer.
+DECISION_NODATA_DRY = "not sampled: depth NoData scored dry (nodata_dry_review)"
 
 
 def _json(path):

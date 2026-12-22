@@ -19,6 +19,12 @@
     },
     "@eslint/eslintrc": {
       "minimatch": "^11.0.10"
+    },
+    "@babel/core": {
+      "semver": "6.3.2"
+    },
+    "@babel/helper-compilation-targets": {
+      "semver": "6.3.2"
     }
   },
   "scripts": {

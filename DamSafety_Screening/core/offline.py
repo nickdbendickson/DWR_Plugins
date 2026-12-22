@@ -62,25 +62,55 @@ def _query_page(url, bbox, offset, page):
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
-def _query(url, bbox, feedback=None, name=""):
-    """All features in the box. ArcGIS pages at 2,000 records."""
+QUERY_PAGE = 2000             # rows asked for per request (ArcGIS's usual maxRecordCount)
+QUERY_CEILING = 250000        # rows per layer after which the download stops and warns
+
+
+def _exceeded_transfer_limit(fc):
+    """The service's 'there are more rows' flag, or None when the answer has none. f=geojson
+    answers carry it under "properties" (classic f=json at the top level)."""
+    for holder in (fc, fc.get("properties") or {}):
+        if isinstance(holder, dict) and "exceededTransferLimit" in holder:
+            return bool(holder["exceededTransferLimit"])
+    return None
+
+
+def _query(url, bbox, feedback=None, name="", page=QUERY_PAGE, ceiling=QUERY_CEILING):
+    """All features in the box, page by page.
+
+    Paging goes on while the service flags more rows (exceededTransferLimit) or sent a full
+    page (an answer without the flag), and the offset advances by the rows actually received:
+    a service whose maxRecordCount is below `page` answers a flagged SHORT page, and stopping
+    at the first short page (or advancing by `page`) silently truncated the layer. Stops, with
+    a warning, when `ceiling` rows have been read (a box that large is not one county).
+    """
     feats = []
     offset = 0
-    page = 2000
-    while offset < 250000:
+    pages = 0
+    while True:
         fc = _query_page(url, bbox, offset, page)
         if "error" in fc:
             raise RuntimeError(fc["error"].get("message") or fc["error"])
         batch = fc.get("features") or []
         feats.extend(batch)
-        if feedback is not None and (offset == 0 or len(feats) % 2000 == 0):
-            feedback.pushInfo("{}: {} features".format(name, len(feats)))
-        if len(batch) < page or not fc.get("exceededTransferLimit", len(batch) == page):
-            if len(batch) < page:
-                break
-        offset += len(batch)
+        pages += 1
         if not batch:
             break
+        flagged = _exceeded_transfer_limit(fc)
+        more = flagged if flagged is not None else len(batch) >= page
+        if not more:
+            break
+        offset += len(batch)
+        if offset >= ceiling:
+            msg = ("{}: stopped at {} features ({} pages) - the service reports more; the "
+                   "layer is incomplete, download a smaller area".format(name, len(feats), pages))
+            if feedback is not None and hasattr(feedback, "pushWarning"):
+                feedback.pushWarning(msg)
+            elif feedback is not None:
+                feedback.pushInfo("WARNING " + msg)
+            break
+    if feedback is not None:
+        feedback.pushInfo("{}: {} features in {} page(s)".format(name, len(feats), pages))
     return feats
 
 

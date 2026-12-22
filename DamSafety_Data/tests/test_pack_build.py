@@ -742,6 +742,37 @@ def test_osm_builds_geofabrik_when_overpass_down(tmp_path, monkeypatch):
     assert any("Overpass API is not answering" in x for x in lines), lines
 
 
+def test_osm_geofabrik_not_built_twice_when_the_build_fails(tmp_path, monkeypatch):
+    """The probe says Overpass is down and the Geofabrik build fails, so there is no file and
+    Overpass is read after all. That read failing busy must not start the same ~200 MB download
+    a second time in one pack build: the extract is built once and the Overpass error stands."""
+    data = tmp_path / "data"; data.mkdir()
+    monkeypatch.setenv("NDSUITE_DATA", str(data))
+    monkeypatch.setenv("NDSUITE_OSM_GEOFABRIK", "1")
+    monkeypatch.setattr(PB, "_overpass_down", lambda ctx: "HTTP Error 504: Gateway Time-out")
+
+    built = {"n": 0}
+
+    def fake_build(ctx, out_dir):
+        built["n"] += 1
+        raise RuntimeError("no space left on device")
+    monkeypatch.setattr(PB, "_build_osm_geofabrik", fake_build)
+
+    # what packengine.fetch_osm raises when a tile comes back on a busy service
+    busy = "1 of 4 areas failed: Overpass: {} (HTTP Error 503: Service Unavailable)".format(
+        PB.C.OVERPASS_URL)
+
+    def busy_overpass(ctx, name, label, kind, spec, bbox):
+        raise BP.BuildError(busy)
+    monkeypatch.setattr(BP, "_run_one", busy_overpass)
+
+    out = tmp_path / "o"; out.mkdir()
+    r, lines = _build(out, None, only=["OSM_lifelines"], hifld_folder=None)
+    assert built["n"] == 1, built
+    assert r["failed"].get("OSM_lifelines") == busy, r["failed"]
+    assert any("NOT built from Geofabrik" in x for x in lines), lines
+
+
 def test_osm_uses_overpass_when_up(tmp_path, monkeypatch):
     """1.9.0: with no file and Overpass answering its test, the layer is read from Overpass as
     before (no Geofabrik download)."""
@@ -891,3 +922,38 @@ def test_the_sample_dam_is_left_out_of_partial_builds_and_other_areas(tmp_path, 
         fields=dict(SD.SAMPLES["T-SAMPLE"].fields, lon=-97.0)))
     r, _ = _build(out, nlcd, sample_fetch=never)                 # outside the pack's area
     assert r["sample"] == "" and r["sample_error"] == ""
+
+
+def test_isolated_build_leaves_the_shared_cancel_flag_alone():
+    from DamSafety_Data.damsuite import packengine as ENG
+    ENG._CANCEL.set()
+    PB._begin_build_cancel(True)
+    assert ENG._CANCEL.is_set()
+    assert PB._mark_build_cancel(True, lambda: True) is True
+    assert ENG._CANCEL.is_set()
+    ENG._CANCEL.clear()
+    assert PB._mark_build_cancel(True, lambda: False) is False
+    assert not ENG._CANCEL.is_set()
+    ENG._CANCEL.set()
+    PB._begin_build_cancel(False)
+    assert not ENG._CANCEL.is_set()
+    assert PB._mark_build_cancel(False, lambda: True) is True
+    assert ENG._CANCEL.is_set()
+    ENG._CANCEL.clear()
+
+
+def test_build_passes_isolate_cancel(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(PB, "check_target", lambda out, active=(): (
+        str(tmp_path / "p2"), str(tmp_path / "p1"), str(tmp_path / "wk")))
+
+    def fake_build(*args):
+        seen["isolate"] = args[-1]
+        return {"failed": {}}
+
+    monkeypatch.setattr(PB, "_build", fake_build)
+    monkeypatch.setattr(PB, "_lock", lambda wk, log: str(tmp_path / "no-lock"))
+    PB.build(str(tmp_path), only=["DWR_dams"], isolate_cancel=True, sample=False)
+    assert seen["isolate"] is True
+    PB.build(str(tmp_path), only=["DWR_dams"], sample=False)
+    assert seen["isolate"] is False
