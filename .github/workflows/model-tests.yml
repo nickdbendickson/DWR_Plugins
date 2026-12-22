@@ -1,7 +1,9 @@
 name: Model tests
 
 # The Runner's whole --models suite: the fast tests plus every test that runs a real model, on a
-# patched LISFLOOD-FP 8.3 and a conda ANUGA 4.0.1. 75 to 95 minutes, so it runs every night on
+# patched LISFLOOD-FP 8.3 and a conda ANUGA 4.0.1. 75 to 95 minutes of tests, in 4 parallel slices
+# (tools/ci_runner_shard.py --models --shard I/4; ci.yml's fast-checks-core runs its --verify 4, so
+# no test is dropped or run twice). It runs every night on
 # main and on demand (Actions > Model tests > Run workflow), not on every pull request. It was a
 # per-PR job (`model-tests`, 60-90 min) until 2026-12-14; ci.yml's `model-tests` job now runs only
 # the cheap subset (gmsh tests + LISFLOOD-FP-only model tests) on a pull request.
@@ -18,11 +20,15 @@ permissions:
 
 jobs:
   model-tests:
-    name: model-tests (full)
+    name: model-tests (full, slice ${{ matrix.slice }}/4)
     runs-on: ubuntu-latest
-    # A pass took 75 min on 2026-12-20; on slower runners on 12-19 and 12-21 the same suite was still
-    # going at 90 min and was cancelled, so the limit leaves room for a slow runner.
-    timeout-minutes: 150
+    # Unsplit, a pass took 75 min on 2026-12-20, and on slower runners on 12-19 and 12-21 the suite
+    # was still going at 90 min and was cancelled. The limit is per slice.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false   # a red slice must not hide the results of the others
+      matrix:
+        slice: [1, 2, 3, 4]
     defaults:
       run:
         shell: bash -el {0}
@@ -73,7 +79,7 @@ jobs:
           unzip -q lisflood.zip
           bash "$GITHUB_WORKSPACE/DamSafety_Runner/scripts/build_lisflood_linux.sh" \
             "$RUNNER_TEMP/LISFLOOD-FP-8.3/source" "$HOME/lisflood-nd"
-      - name: Runner model suite (LISFLOOD-FP + ANUGA)
+      - name: Runner model suite (LISFLOOD-FP + ANUGA), slice ${{ matrix.slice }} of 4
         env:
           QT_QPA_PLATFORM: offscreen
           # Print each result as it happens: block-buffered, a cancelled run's log cannot say which
@@ -82,4 +88,4 @@ jobs:
         run: |
           cd "$GITHUB_WORKSPACE"
           export NDBREACH_LISFLOOD="$HOME/lisflood-nd/lisflood"
-          python -m nd_breach_runner.tests.run_tests --models
+          python tools/ci_runner_shard.py --models --shard ${{ matrix.slice }}/4

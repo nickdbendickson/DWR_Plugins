@@ -1179,11 +1179,32 @@ def _dv_text(v):
     return str(v).strip()
 
 
+# A US thousands-grouped number: 1,234 or 12,345,678.9. Anything else with a
+# comma is read with a decimal comma (2,5 -> 2.5), as dvchart.py reads every comma.
+_THOUSANDS_GROUPED = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?$")
+
+
 def _dv_num(v, default=None):
+    """float(v), or default when v is empty or not a number.
+
+    A string with commas: thousands groups ('2,000' -> 2000.0, '1,234.5' ->
+    1234.5, the form a US attribute table or CSV export writes) are read as
+    such; a comma not grouping three digits is a decimal comma ('2,5' -> 2.5).
+    dvchart.py replaced every comma with a point, which read '2,000' as 2.0
+    and could not read '1,234.5' at all.
+    """
     if v is None or v == "":
         return default
     try:
-        return float(str(v).strip().replace(",", "."))
+        text = str(v).strip()
+        if "," in text:
+            if _THOUSANDS_GROUPED.match(text):
+                text = text.replace(",", "")
+            elif "." in text:
+                return default
+            else:
+                text = text.replace(",", ".")
+        return float(text)
     except (TypeError, ValueError):
         return default
 

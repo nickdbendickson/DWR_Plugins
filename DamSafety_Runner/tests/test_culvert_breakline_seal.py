@@ -277,11 +277,14 @@ def crest_opens_between_a_cut_road_and_a_channel_already_below_the_invert():
     g = _boann(cut.masked())
     ln = bl.Line("35TH", dict(opened)["35TH"][:, :2], z=dict(opened)["35TH"][:, 2])
     faces = bl.place([ln], g, cut.masked())
+    uncut = bl.place([bl.Line("35TH", road[0][1][:, :2], z=road[0][1][:, 2])], g, cut.masked())
     ytop = g.ytop
 
-    def at(y):
-        return [k for k in faces if abs(_face_xy(k, g.nx, DX, ytop)[0] - 100.0) < 1.0
+    def at(y, crest=faces):
+        return [k for k in crest if abs(_face_xy(k, g.nx, DX, ytop)[0] - 100.0) < 1.0
                 and abs(_face_xy(k, g.nx, DX, ytop)[1] - y) < 3.0]
+
+    assert at(35.0, uncut), "the uncut crest holds the face over the cut"
 
     assert at(35.0) == [], "the face between the cut road and the low channel must drop"
     for y in (25.0, 45.0):

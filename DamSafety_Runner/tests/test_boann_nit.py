@@ -37,7 +37,7 @@ def _mods():
 
 def _need_cpu_build():
     from nd_breach_runner.core.metalflood import backends as mfb
-    if not (mfb.prebuilt_available() or mfb.find_compiler()) or os.name == "nt":
+    if not (mfb.prebuilt_available() or mfb.find_compiler()):
         raise Skip("no CPU build of the engine here")
 
 

@@ -23,8 +23,8 @@ from nd_breach_runner.core.metalflood import backends as mfb
 from nd_breach_runner.core.metalflood import engine_acc9 as e9
 from nd_breach_runner.core.metalflood import engine_accq as eq
 from nd_breach_runner.core.metalflood import qtmesh
-from nd_breach_runner.tests.registry import Skip, test
 from nd_breach_runner.tests.test_boann_fvq import _deck, _results, _valley
+from nd_breach_runner.tests.registry import Skip, test
 
 HERE = os.path.dirname(os.path.abspath(mfb.__file__))
 COPIED = ("a9_max", "a9_min", "a9_inv73", "a9_series", "a9_crest_cap", "a9_stepping", "a9_begin",
@@ -47,8 +47,6 @@ def _quiet(*_a, **_k):
 def _need_cpu_build():
     if mfb.prebuilt_available(ab.ACCQ_SPEC) and mfb.prebuilt_available(ab.ACC9_SPEC):
         return
-    if os.name == "nt":
-        raise Skip("the engine's CPU build is not made on Windows (a release ships it prebuilt)")
     if not mfb.find_compiler():
         raise Skip("no C++ compiler for the engine's CPU build")
 
@@ -360,18 +358,21 @@ def boann_accq_dry_tile_skip_changes_no_bit():
 
 @test
 def boann_accq_refuses_what_it_does_not_run_yet():
-    """Run-on infiltration is refused with a message, never run without it (culverts and bridges
-    run since Boann 12.4.0: test_boann_qt_structures.py; an in-terrain breach since Boann 13.6.0:
-    test_boann_qt_breach.py; the other losses since 13.8.0: test_boann_qt_losses.py)."""
-    for word in ("runon",):
-        deck = types.SimpleNamespace(culverts=[], bridges=[], breach=None,
-                                     losses=types.SimpleNamespace(runon=True))
-        try:
-            eq.refuse(deck)
-            raise AssertionError("the quadtree ACC ran a deck with a {}".format(word))
-        except eq.EngineError as e:
-            if word not in str(e):
-                raise AssertionError(str(e))
+    """A structurefile is refused with a message, never run without it. Run-on infiltration now
+    runs per fine cell on the quadtree and is no longer refused (test_boann_qt_losses.py; culverts
+    and bridges run since Boann 12.4.0: test_boann_qt_structures.py; an in-terrain breach since
+    Boann 13.6.0: test_boann_qt_breach.py; the other losses since 13.8.0: test_boann_qt_losses.py)."""
+    runs = types.SimpleNamespace(structures=None, culverts=[], bridges=[], breach=None,
+                                 losses=types.SimpleNamespace(runon=True))
+    eq.refuse(runs)  # run-on is no longer refused: this must not raise
+    bad = types.SimpleNamespace(structures=object(), culverts=[], bridges=[], breach=None,
+                                losses=types.SimpleNamespace(runon=False))
+    try:
+        eq.refuse(bad)
+        raise AssertionError("the quadtree ACC ran a deck with a structurefile")
+    except eq.EngineError as e:
+        if "structurefile" not in str(e):
+            raise AssertionError(str(e))
 
 
 @test

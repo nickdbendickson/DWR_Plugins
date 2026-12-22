@@ -39,6 +39,7 @@ Differences from the tool, on purpose:
   gate (lines 274-312) fails the run as an "extent mismatch", because no
   dam is left to test; that is unchanged here and reported.
 """
+import hashlib
 import json
 import os
 import sqlite3
@@ -80,7 +81,8 @@ CLIP_EDGE_WARNING = ("flood reached the edge of the cached clip and 'Terrain for
 BASE_KEYS = ("base_depth", "base_vel", "incr_depth")
 SIM_META_KEYS = ("edge_flag", "cascade", "sim_s", "run_s", "radius_m", "attempts", "dv_kind", "reservoir_in_grid",
                  "buildings", "baseline_cfs", "corridor_hw_m",
-                 "buildings_text", "cascade_text", "n_cascade")
+                 "buildings_text", "cascade_text", "n_cascade",
+                 "inputs")                     # input_digest of the run that wrote the rasters
 _TOOL_NOTES = ("US rasters", "US raster write failed", "polygon write failed")
 SCENARIOS = ("td", "sd")
 TERRAIN_SOURCES = ("cache", "3dep", "local")
@@ -89,6 +91,56 @@ DEFAULTS = dict(engine="builtin", scenario="td", grid_m=10.0, simh=4.0, simmax=1
                 corrw_ft=5280.0, cascade="flag", ndef=0.05, nmult=1.0, workers=1, tmo_min=120.0,
                 skiptri=True, keep=False, baseline=False, baseline_cfs=0.0, buildings="none",
                 building_raise_ft=10.0, building_n=0.15, lid="structure_id")
+
+
+# What one dam's flood is computed from, besides the terrain and the options (input_digest).
+CASE_KEYS = ("breach_xy", "flow_az", "t", "q", "hb_m", "bb_m", "bavg_m", "vw_m3", "tf_s", "start_elev",
+             "invert", "dam_line_xy", "pool_elev", "v_below_m3", "others", "_streams", "_protect", "_roads",
+             "_bld")
+_OPTS_NOT_HASHED = ("workdir", "keep", "threads_per_run")
+
+
+def _file_stamp(path):
+    """[path, size, mtime_ns] of a file, or None."""
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError, ValueError):
+        return None
+    return [os.path.abspath(path), st.st_size, st.st_mtime_ns]
+
+
+def _digestable(o):
+    if isinstance(o, np.ndarray):
+        a = np.ascontiguousarray(o)
+        return ["ndarray", str(a.dtype), list(a.shape), hashlib.sha256(a.tobytes()).hexdigest()]
+    if hasattr(o, "item"):
+        return o.item()
+    if hasattr(o, "tolist"):
+        return o.tolist()
+    return str(o)
+
+
+def input_digest(rec, opts, tsrc, clip_path):
+    """sha256 of what one dam's flood is computed from.
+
+    The case (hydrograph, breach point, direction and parameters, dam line,
+    pool and storage below it, the nearby streams, protected lines, roads and
+    buildings, the cascade candidates), the run options, the terrain source,
+    the cached clip's size and mtime, and the core version. Written to
+    <id>_<scen>_sim.json as "inputs"; the cached rasters are reused only
+    while it matches, so a rerun after a changed hydrograph, terrain or
+    breach parameter simulates again instead of reporting the old flood as
+    "cached" (#48).
+    """
+    payload = {
+        "case": {k: rec.get(k) for k in CASE_KEYS},
+        "opts": {k: v for k, v in opts.items() if k not in _OPTS_NOT_HASHED},
+        "terrain_source": tsrc,
+        "clip": _file_stamp(clip_path) if clip_path else None,
+        "core_version": CORE_VERSION,
+    }
+    raw = json.dumps(payload, sort_keys=True, default=_digestable).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def clip_edge_warning(edge, tsrc):
@@ -583,13 +635,20 @@ def run(dam, work, reach, fetch=None):
                     "notes": [] if rec["skip"] == "triage" else [rec["skip"]]}
         pth = paths(dam_id)
         need = MAIN + (BASE_KEYS if baseline else ())
-        if all(os.path.exists(pth[k]) for k in need):
+        digest = input_digest(rec, opts, tsrc, loader._cached(dam_id))
+        meta_p = _sim_meta_path(outdir, dam_id, scen)
+        meta = read_sim_meta(meta_p) if all(os.path.exists(pth[k]) for k in need) else None
+        if meta is not None and not meta and earlier.get(dam_id):
+            meta = earlier[dam_id]
+            write_sim_meta(meta_p, meta)
+        # Rasters from a run that recorded its inputs are reused only while those match;
+        # rasters without a record (an older core, the plugin tool) are reused as before.
+        stale = bool(meta) and meta.get("inputs") not in (None, digest)
+        if stale:
+            log.pushInfo("{}: the cached flood rasters were made from other inputs (hydrograph, terrain, "
+                         "breach parameters or options); simulating again".format(dam_id))
+        if meta is not None and not stale:
             out = {"dam_id": dam_id, "status": "cached", "notes": [], "cascade": [], "base_run": False}
-            meta_p = _sim_meta_path(outdir, dam_id, scen)
-            meta = read_sim_meta(meta_p)
-            if not meta and earlier.get(dam_id):
-                meta = earlier[dam_id]
-                write_sim_meta(meta_p, meta)
             out.update(meta or {})
             out["notes"] = list(out.get("notes") or [])
             out["cascade"] = list(out.get("cascade") or [])
@@ -606,6 +665,8 @@ def run(dam, work, reach, fetch=None):
                     out["notes"].append("US rasters (ft, ft/s) in " + d)
             except Exception as exc:
                 out["notes"].append("US raster write failed: {}".format(exc))
+            if not (meta or {}).get("inputs"):
+                out["notes"].append("cached flood from a run that did not record its inputs; they were not checked")
             return out
         cached_half = None
         cached = loader._cached(dam_id)
@@ -647,6 +708,7 @@ def run(dam, work, reach, fetch=None):
                  bld_polys=rec.get("_bld"), terrain_fetch=terrain_fetch if tsrc != "cache" else None)
         r = rn.simulate(rec, load_dem, load_man, o, log=note)
         r["log"] = logs
+        r["inputs"] = digest
         if r.get("depth") is not None and r.get("gt") is not None:
             for k, key in (("depth", "depth"), ("vel", "vel"), ("dv", "dv"), ("arrive", "arrive_h")):
                 if r.get(key) is None:

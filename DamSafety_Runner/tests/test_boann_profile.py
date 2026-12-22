@@ -47,8 +47,6 @@ SPECS = {"acc": a9b.ACC9_SPEC, "fv": mfb.FV_SPEC, "fv2": mfb.FV2_SPEC,
 def _need_cpu_build():
     if mfb.prebuilt_available():
         return
-    if os.name == "nt":
-        raise Skip("the engine's CPU build is not made on Windows (a release ships it prebuilt)")
     if not mfb.find_compiler():
         raise Skip("no C++ compiler for the engine's CPU build")
 
@@ -167,9 +165,10 @@ def boann_profile_changes_no_result_on_the_cpu_build():
             if solver not in NO_WINDOW:
                 assert pn["window_cell_steps"] > 0, (solver, pn)
                 # the cell updates the kernels really ran: the window's, less what the dry-cell skip
-                # of the ACC solver (Runner 3.76.0) and the sub-grid local inertial (3.92.0) left out
+                # of the ACC solver (Runner 3.76.0) and the sub-grid local inertial (3.92.0) left out,
+                # and the dry-tile skip of FV1, FV2 and DG2 (on by default on the CPU build)
                 assert 0.0 < pn["host"]["run_share_of_window"] <= 1.0, (solver, pn)
-                skips = solver == "acc"
+                skips = solver in ("acc", "fv", "fv2", "dg2")
                 assert pn["host"]["cell_updates_run"] == on["cell_steps"] if skips \
                     else pn["host"]["run_share_of_window"] == 1.0, (solver, pn)
                 wet = pn["wet"]
