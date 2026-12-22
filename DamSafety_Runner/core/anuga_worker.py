@@ -60,6 +60,14 @@ optional:
                   The named folder is only read; new checkpoints go to this job's own folder.
   resume_ref_job  (3.12.6) see resume_from
 
+  engine          (3.179.0) "auto" (default), "anuga", "liban", "liban-metal" or
+                  "liban-opencl"; NDBREACH_ANUGA_ENGINE in the worker's environment wins.
+                  "auto" runs the step on the GPU only when the ANUGA Python is LiBan (the
+                  Metal/OpenCL fork of ANUGA 4.2, github.com/nickdbendickson/LiBan) and it
+                  finds a GPU (Metal, or an OpenCL GPU); plain ANUGA runs exactly as before.
+                  A back end that cannot take this domain falls back to the CPU and says why
+                  (stats["engine"]). Not part of the checkpoint fingerprint.
+
   (3.10.70; absent = off. Never part of the checkpoint fingerprint; results never change)
   dt_diag_every   yield steps between rows of timestep_diag.csv (core/anuga_dtdiag.py: the
                   internal dt and the triangle limiting it); NDBREACH_ANUGA_DT_DIAG=0|1 and
@@ -529,8 +537,10 @@ CKPT_KEYS = ("ckpt_every_min", "ckpt_every_steps", "ckpt_keep", "ckpt_dir",
 # not part of the fingerprint: the thread count and gmsh's own report (timings) do not
 # change the model, so a run can resume with another thread count
 # 3.10.70: nor the read-only time-step diagnostic (a run resumes with it turned on or off)
+# 3.179.0: nor the engine (CPU ANUGA or LiBan's GPU): a run can resume on the other one
 FINGERPRINT_SKIP = CKPT_KEYS + ("threads", "mesh_stats", "keep_fine_maxima",
-                                 "keep_fine_support", "fine_maxima_crs") + anuga_dtdiag.DT_DIAG_KEYS
+                                 "keep_fine_support", "fine_maxima_crs",
+                                 "engine") + anuga_dtdiag.DT_DIAG_KEYS
 PARTIAL_NAME = "anuga_partial.npz"
 META_NAME = "checkpoint.json"
 # 3.12.6 (DWR-2801 r3): an explicit resume from a named checkpoint folder (resume_from)
@@ -682,7 +692,12 @@ def envelope_class(anuga):
         return cls
 
     class Envelope(anuga.Operator):
-        """Updates the maxima every time step, not just at yield steps."""
+        """Updates the maxima every time step, not just at yield steps. 3.179.0: on LiBan's
+        GPU back ends (engine) the same update runs as a device kernel (liban_kind), and the
+        arrays below are filled from the device at every yield step."""
+
+        liban_kind = "envelope"
+        wet_depth = 0.001          # envelope_update's wet test for the max WSE
 
         def __init__(self, dom, arrival_depth, vmin_depth):
             anuga.Operator.__init__(self, dom, description="envelope", label="envelope")
@@ -791,7 +806,10 @@ def outflow_boundary_class(anuga):
 
     class Outflow_boundary(base):
         """Transmissive for water leaving the domain, a wall (mirrored normal momentum) for
-        water that would enter it: a closed or clipped edge never gains water."""
+        water that would enter it: a closed or clipped edge never gains water. 3.179.0: LiBan
+        runs the same rule as a device kernel (liban_kind) and sets inward_edges at yields."""
+
+        liban_kind = "outflow"
 
         def __init__(self, domain=None):
             if base is not object:
@@ -997,6 +1015,143 @@ def runtime_note(threads, rt_n, rt_name, note=""):
         extra = "the OpenMP runtime ({}) reports {} thread(s), not {}".format(
             rt_name, rt_n, threads)
     return "; ".join(x for x in (note, extra) if x)
+
+
+# 3.179.0: the engine. LiBan (github.com/nickdbendickson/LiBan) is ANUGA 4.2 with GPU back ends
+# (Metal on Apple Silicon, OpenCL elsewhere) behind domain.set_compute_mode; installed as the
+# ANUGA Python it is imported as `anuga`. The Runner's outflow-only edge and Envelope run on
+# the device (liban_kind above); the inlet and Boyd culverts run ANUGA's own code on their
+# cells only. Metal is single precision on a local datum: on the 198k-triangle Absaraka deck
+# (6 h) it matched ANUGA's CPU run to 0.00 cm max depth, CSI 1.000, 10x faster on an M2 Pro.
+ENGINE_ENV = "NDBREACH_ANUGA_ENGINE"
+ENGINES = ("auto", "anuga", "liban", "liban-metal", "liban-opencl")
+
+
+def engine_setting(job, environ=None):
+    """The engine asked for: NDBREACH_ANUGA_ENGINE, else the job's 'engine', else 'auto'.
+    An unknown value reads as 'auto' (said in the note)."""
+    env = os.environ if environ is None else environ
+    raw = (env.get(ENGINE_ENV) or "").strip().lower()
+    src = ENGINE_ENV
+    if not raw:
+        raw = str(job["engine"]).strip().lower() if "engine" in job else ""
+        src = "job"
+    if not raw:
+        return "auto", ""
+    if raw not in ENGINES:
+        return "auto", "{}={!r} is not one of {}; using auto".format(src, raw, ", ".join(ENGINES))
+    return raw, ""
+
+
+def liban_candidates(anuga, want, opencl_gpus=None, metal=None):
+    """The LiBan compute modes to try for `want`, best first ([] = CPU ANUGA). Pure apart
+    from the probes: `metal` (bool) and `opencl_gpus` (bool, an OpenCL device of GPU type)
+    default to asking liban.backends / pyopencl."""
+    if want == "anuga":
+        return []
+    modes = getattr(getattr(anuga, "Domain", None), "COMPUTE_MODES", ()) or ()
+    if "metal" not in modes and "opencl" not in modes:
+        return []                                   # plain ANUGA: nothing to try
+    if metal is None:
+        try:
+            from liban.backends import available_backends
+            metal = "metal" in available_backends()
+        except Exception:                           # noqa: BLE001
+            metal = False
+    if opencl_gpus is None:
+        opencl_gpus = _opencl_gpu_present()
+    out = []
+    if want in ("auto", "liban", "liban-metal") and metal and "metal" in modes:
+        out.append("metal")
+    if "opencl" in modes and (want == "liban-opencl" or (want in ("auto", "liban") and opencl_gpus)):
+        out.append("opencl")
+    if want == "liban-metal" and not out:
+        return []
+    return out
+
+
+def _opencl_gpu_present():
+    """True when pyopencl sees a device of GPU type (a CPU OpenCL driver is no faster)."""
+    try:
+        import pyopencl as cl
+        return any(d.type & cl.device_type.GPU for p in cl.get_platforms() for d in p.get_devices())
+    except Exception:                               # noqa: BLE001
+        return False
+
+
+def _compute_mode(domain):
+    """The domain's current compute mode, or '' when it cannot be read. Plain ANUGA
+    records 'legacy' or 'unified' (get_compute_mode / compute_mode). LiBan adds
+    'metal' and 'opencl'."""
+    getter = getattr(domain, "get_compute_mode", None)
+    if callable(getter):
+        try:
+            mode = getter()
+        except Exception:                           # noqa: BLE001
+            mode = None
+        if mode:
+            return str(mode).strip().lower()
+    mode = getattr(domain, "compute_mode", None)
+    if isinstance(mode, str) and mode.strip():
+        return mode.strip().lower()
+    return ""
+
+
+def _force_cpu_mode(domain):
+    """If a resumed domain is still on a LiBan GPU mode, put it on ANUGA's CPU
+    (legacy). A checkpoint is pickled after the engine is applied. legacy and
+    unified are left as the domain was built, including a plain ANUGA domain
+    whose default came from ANUGA_DEFAULT_COMPUTE_MODE. Returns a note when the
+    switch fails, else ""."""
+    if _compute_mode(domain) not in ("metal", "opencl"):
+        return ""
+    fn = getattr(domain, "set_compute_mode", None)
+    if fn is None:
+        return ""
+    try:
+        fn("legacy")
+    except Exception as e:                          # noqa: BLE001
+        return "could not return the domain to the CPU ({})".format(str(e)[:200])
+    return ""
+
+
+def apply_engine(anuga, domain, want, note=""):
+    """Puts the domain on the engine asked for. Returns the stats["engine"] record. A LiBan
+    back end that cannot take this domain (an unsupported boundary or operator, no device)
+    is reported and the run stays on ANUGA's CPU path, as before. A domain resumed
+    from a LiBan GPU checkpoint is put back on legacy when the run stays on the CPU,
+    so it does not stay on the GPU while the record says anuga-cpu. A legacy or
+    unified domain is left as it was built."""
+    rec = {"requested": want, "used": "anuga-cpu", "note": note or ""}
+    tried = []
+    for mode in liban_candidates(anuga, want):
+        try:
+            domain.set_compute_mode(mode)
+            b = domain._liban_get_backend()
+            rec.update(used="liban-" + mode, device=str(getattr(b, "device_label", "?")),
+                       precision=str(getattr(b, "precision", "?")))
+            try:
+                from liban._operators import OperatorRunner
+                rec["operators"] = [list(p) for p in OperatorRunner(b).describe()]
+            except Exception:                       # noqa: BLE001 - a record only
+                pass
+            break
+        except Exception as e:                      # noqa: BLE001
+            tried.append("{}: {}".format(mode, str(e)[:200]))
+            try:
+                domain.set_compute_mode("legacy")
+            except Exception:                       # noqa: BLE001
+                pass
+    if rec["used"] == "anuga-cpu":
+        stuck = _force_cpu_mode(domain)
+        if stuck:
+            rec["note"] = (rec["note"] + "; " if rec["note"] else "") + stuck
+    if tried:
+        rec["fallbacks"] = tried
+    if want not in ("auto", "anuga") and rec["used"] == "anuga-cpu":
+        rec["note"] = (rec["note"] + "; " if rec["note"] else "") + \
+            "{} asked for, but this ANUGA Python has no usable LiBan GPU back end".format(want)
+    return rec
 
 
 def checkpoint_config(job):
@@ -1676,6 +1831,14 @@ def main(job_path, out_path):
         domain, info = build_domain()
         env = Envelope(domain, arrival_depth, vmin_depth)
     ntri = info["triangles"]
+    # 3.179.0: CPU ANUGA, or LiBan's GPU when the ANUGA Python is LiBan (engine)
+    want, enote = engine_setting(job)
+    engine = apply_engine(anuga, domain, want, enote)
+    print("ANUGA engine: {}{}{}".format(
+        engine["used"], " on " + engine["device"] if engine.get("device") else "",
+        " ({})".format(engine["precision"]) if engine.get("precision") else ""), flush=True)
+    for line in engine.get("fallbacks", []) + ([engine["note"]] if engine["note"] else []):
+        print("ANUGA engine note: " + line, flush=True)
     mtimer = None                  # 3.12.4: the every-N-minutes checkpoint timer (monotonic)
     if ck is not None and ck["checkpoint"]:
         err, nbytes = trial_pickle(domain)
@@ -1930,6 +2093,7 @@ def main(job_path, out_path):
     if omp_note:
         stats["omp_note"] = omp_note
     stats["host_pauses"] = clock.summary()
+    stats["engine"] = engine
     if dtdiag is not None:
         stats["dt_diag"] = dtdiag.finish()
     fine_record = anuga_fine_maxima.retain(

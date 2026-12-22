@@ -553,6 +553,15 @@ RUN_LOG = "Hazard_Classification_Run_Log.txt"
 # next run when the rasters, layers and the settings that shape it are
 # unchanged. In memory only - it lives as long as QGIS does.
 _EVAL_CACHE = {}
+# The schema of evaluation_key's parts AND of what the sampling stage computes: bump it
+# whenever the stretch / structure records the stage produces change meaning, so a project
+# re-run with 'Re-use the last evaluation' (the default, in memory or from
+# QA/_evaluation_cache.bin) samples again instead of serving the old records. The plugin
+# version on the on-disk cache is the other gate; a fix that ships without a version bump
+# needs this one. 3: wet road / rail stretch velocities are filled from the stretch / line
+# peak (vel_fill, vel_unknown, Max_Vel_fps None), nodata_dry_review marks only the
+# stretches a hole touches, isolated holes get their own Line_Crown_Check row (#790, #791).
+EVAL_KEY_VERSION = 3
 _EVAL_KEYS = ("extent_buffer_ft", "keep_dry", "download_nsi", "download_address",
               "download_usa_structures", "download_rail", "download_crossings",
               "download_roads", "download_crossings_structures", "download_dams",
@@ -804,7 +813,7 @@ def evaluation_key(cfg):
     report and EAP options) are not part of it."""
     import hashlib
     import json
-    parts = {"version": 2}
+    parts = {"version": EVAL_KEY_VERSION}
     parts["scenarios"] = [[sc.name, sc.role, sc.baseline] + [
         _file_sig(pth) for pth in (sc.depth, sc.velocity, sc.arrival, sc.dv) if pth]
         + _plan_sig(sc) for sc in cfg.get("scenarios") or []]

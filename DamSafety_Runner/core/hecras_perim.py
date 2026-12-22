@@ -33,6 +33,8 @@ DEG_ENV = "NDBREACH_HECRAS_PERIM_CHAMFER_DEG"
 FT_ENV = "NDBREACH_HECRAS_PERIM_CHAMFER_FT"
 MIN_ANGLE_DEG = 40.0                            # a corner sharper than this slivers a boundary face
 SETBACK_FT = 40.0                               # ... and is blunted this far back along each edge
+NOTCH_MAX_AREA_CELL2 = 1.5                      # fill an inward notch only if dropping its tip adds <= this many cell^2
+NOTCH_MAX_MOUTH_CELL = 1.5                      # ... and the notch mouth (neighbour to neighbour) is <= this many cells
 _ON = {"on", "1", "yes", "true", "merge"}
 _OFF = {"off", "0", "no", "false", "none"}
 
@@ -150,6 +152,24 @@ def _ring_angles(ring):
         turn = float((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) * wind
         out[i] = ang if turn >= 0.0 else 360.0 - ang       # left turn on a CCW ring = convex
     return out
+
+
+def interior_angles(ring):
+    """3.182.0: the interior angle at every vertex of a perimeter ring, 0..360 degrees, indexed
+    the way boannmesh.sharp_corners indexes it (a repeated closing vertex is dropped first, as
+    sharp_corners does). Over 180 is a reflex vertex - a notch cut into the outline - which
+    chamfer_ring never blunts, so a caller naming the chamfer as the remedy for a sharp corner
+    has to tell the two apart: sharp_corners measures the unsigned angle between the two edges
+    and reads a 30 deg notch and a 30 deg spike alike. The closing repeat is matched EXACTLY
+    (np.array_equal, as despike_ring / chamfer_ring do), never np.allclose: at projected
+    coordinates near 5,200,000 allclose's relative tolerance merges vertices tens of units
+    apart, so an open ring whose two ends are a short edge apart would lose a real vertex and
+    shift every index past it (boannmesh.sharp_corners matches this, so the gate's inner[k]
+    classification stays aligned)."""
+    r = np.asarray(ring, float).reshape(-1, 2)
+    if len(r) > 1 and np.array_equal(r[0], r[-1]):
+        r = r[:-1]
+    return _ring_angles(r)
 
 
 def _segments_cross(p1, p2, q1, q2):
@@ -309,3 +329,136 @@ def note(info, units_name="ft"):
             for r in info["left"]))
     return (txt + " (so HEC-RAS does not report 'face errors detected on the perimeter of the "
             "mesh'; {}=off turns this off).".format(MODE_ENV))
+
+
+def _proper_cross(p1, p2, q1, q2):
+    """True only when the open segments p1-p2 and q1-q2 meet at a point interior to both. A
+    shared endpoint or a collinear touch is NOT a crossing (every orientation test is strict)."""
+    def o(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    d1, d2 = o(q1, q2, p1), o(q1, q2, p2)
+    d3, d4 = o(p1, p2, q1), o(p1, p2, q2)
+    return ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0))
+
+
+def _vertex_removal_clear(r, i):
+    """True if vertex i can be dropped (its neighbours i-1 and i+1 joined directly) leaving a
+    simple polygon. Unlike `_chord_is_clear` (built for the chamfer's set-back chords, whose
+    ends are NEW points), the join chord here ends ON existing vertices i-1 and i+1, so the four
+    edges that touch those two vertices are excluded and an endpoint touch is not a crossing.
+    Rejects only when the chord properly crosses another edge, or the filled triangle
+    (i-1, i, i+1) swallows another vertex of the ring."""
+    n = len(r)
+    pa, b, pc = r[(i - 1) % n], r[i], r[(i + 1) % n]
+    skip = {(i - 2) % n, (i - 1) % n, i % n, (i + 1) % n}
+    for k in range(n):
+        if k in skip:
+            continue
+        if _proper_cross(pa, pc, r[k], r[(k + 1) % n]):
+            return False
+    tri = np.array([pa, b, pc], float)
+    for k in range(n):
+        if k in ((i - 1) % n, i % n, (i + 1) % n):
+            continue
+        p = r[k]
+        s1 = (tri[1][0] - tri[0][0]) * (p[1] - tri[0][1]) - (tri[1][1] - tri[0][1]) * (p[0] - tri[0][0])
+        s2 = (tri[2][0] - tri[1][0]) * (p[1] - tri[1][1]) - (tri[2][1] - tri[1][1]) * (p[0] - tri[1][0])
+        s3 = (tri[0][0] - tri[2][0]) * (p[1] - tri[2][1]) - (tri[0][1] - tri[2][1]) * (p[0] - tri[2][0])
+        if (s1 >= 0 and s2 >= 0 and s3 >= 0) or (s1 <= 0 and s2 <= 0 and s3 <= 0):
+            return False
+    return True
+
+
+def fill_sharp_notches(ring, cell, max_area_cell2=NOTCH_MAX_AREA_CELL2,
+                       max_mouth_cell=NOTCH_MAX_MOUTH_CELL, protect_lines=(),
+                       protect_pts=(), protect_tol=0.0):
+    """Delete every CONCAVE (reflex) perimeter needle whose removal fills only a small sliver.
+
+    HEC-RAS builds a 2D area's boundary faces from the perimeter polygon alone. Besides the
+    sharp CONVEX corners `chamfer_ring` blunts, a narrow CONCAVE needle -- a one-vertex inward
+    notch about a cell wide -- makes HEC-RAS place computation cells on both sides of the notch
+    tip that it cannot connect, and it stops with "N face errors detected on the perimeter of
+    the mesh" (exit 6). `hecras_model.despike_ring` drops CONVEX needles and `chamfer_ring`
+    skips reflex corners, so nothing caught this class. Here a reflex vertex (interior angle
+    over 180, from the public `interior_angles`) is dropped -- joining its two neighbours, which fills the
+    notch -- when the cut-off triangle is at most `max_area_cell2` cell^2 AND the notch mouth
+    (the chord between the neighbours) is at most `max_mouth_cell` cells, the chord does not
+    cross the outline (`_chord_is_clear`), and the tip is not within `protect_tol` of a
+    protected line or point (the dam connection, the breach). Unlike the chamfer this ADDS a
+    little area, which is reported. `cell`, `protect_tol` and the ring are all in the same
+    (model) units. Returns (new_ring ndarray, info); the ring is returned unchanged when
+    nothing is filled. Symmetric to despike_ring, and meant to run for EVERY layout (the
+    default grid is the one that hit this on Absaraka)."""
+    ring = np.asarray(ring, float).reshape(-1, 2)
+    closed_dup = len(ring) > 1 and np.array_equal(ring[0], ring[-1])
+    r = ring[:-1] if closed_dup else ring
+    info = {"n_in": int(len(r)), "cell": float(cell), "max_area_cell2": float(max_area_cell2),
+            "max_mouth_cell": float(max_mouth_cell), "filled": [], "left": [],
+            "added_area": 0.0}
+    if len(r) < 4 or not cell > 0.0:
+        return ring, info
+    amax = float(max_area_cell2) * cell * cell
+    mmax = float(max_mouth_cell) * cell
+    # drop one needle per pass (sharpest-filling first), recomputing after each, like despike_ring
+    while len(r) > 3:
+        angs = interior_angles(r)       # public 0..360 reflex/convex measure (#786); r is open here
+        n = len(r)
+        prot = np.zeros(n, bool)
+        if protect_tol > 0.0:
+            for pl in protect_lines or ():
+                pl = np.asarray(pl, float).reshape(-1, 2)
+                if len(pl):
+                    prot |= _min_dist_to_polyline(r, pl) <= protect_tol
+            for pp in protect_pts or ():
+                pp = np.asarray(pp, float).reshape(-1, 2)
+                if len(pp):
+                    prot |= _min_dist_to_polyline(r, pp[:1]) <= protect_tol
+        best = None
+        left = []
+        for i in range(n):
+            if angs[i] <= 180.0:                         # convex: despike_ring owns needles
+                continue
+            pa, pc = r[(i - 1) % n], r[(i + 1) % n]
+            mouth = float(np.hypot(*(pa - pc)))
+            area = 0.5 * abs(float((pa[0] - r[i][0]) * (pc[1] - r[i][1])
+                                   - (pa[1] - r[i][1]) * (pc[0] - r[i][0])))
+            if area > amax or mouth > mmax:
+                continue                                 # a wide / gentle reflex bend, not a needle
+            rec = {"xy": [round(float(r[i][0]), 2), round(float(r[i][1]), 2)],
+                   "wedge_deg": round(360.0 - float(angs[i]), 2),
+                   "area": round(area, 1), "mouth": round(mouth, 1)}
+            if prot[i]:
+                left.append(dict(rec, why="within {:g} of the dam or breach".format(protect_tol)))
+                continue
+            if not _vertex_removal_clear(r, i):
+                left.append(dict(rec, why="the fill would cross the outline"))
+                continue
+            if best is None or area < best[0]:
+                best = (area, i, rec)
+        if best is None:
+            info["left"] = left
+            break
+        _, i, rec = best
+        info["filled"].append(rec)
+        info["added_area"] = round(info["added_area"] + rec["area"], 1)
+        r = np.delete(r, i, axis=0)
+    new = np.vstack([r, r[0]]) if closed_dup else r
+    return new, info
+
+
+def notch_note(info, units_name="ft"):
+    """The build note for fill_sharp_notches (None when it filled nothing)."""
+    if not info or not info.get("filled"):
+        return None
+    u = units_name
+    txt = ("Perimeter: filled {} narrow inward notch(es), adding {:.0f} {}^2, so HEC-RAS does "
+           "not report 'face errors detected on the perimeter of the mesh': {}".format(
+               len(info["filled"]), info["added_area"], u,
+               "; ".join("at {:.0f}, {:.0f} ({:.1f} deg wedge, mouth {:.0f} {})".format(
+                   f["xy"][0], f["xy"][1], f["wedge_deg"], f["mouth"], u)
+                   for f in info["filled"])))
+    if info.get("left"):
+        txt += "; left as they are: {}".format("; ".join(
+            "at {:.0f}, {:.0f} ({})".format(f["xy"][0], f["xy"][1], f["why"])
+            for f in info["left"]))
+    return txt + "."
