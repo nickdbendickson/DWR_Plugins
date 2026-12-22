@@ -4,7 +4,8 @@ NOT TESTED ON WINDOWS YET (the tests mock every program). The chain only uses it
 when Ras.exe is found; when a step fails, the chain falls back to waiting for a manual run
 (RasMapper), so a dam is never lost to it.
 
-The package written by ndbreach:hecrasexport has no terrain HDF: HEC-RAS needs the terrain made
+The package written by ndbreach:hecrasexport has no terrain HDF (unless it was exported with
+NDBREACH_HECRAS_PREBUILD_TERRAIN=1, core/hecras_package): HEC-RAS needs the terrain made
 once (RAS Mapper > Create a New RAS Terrain from Terrain/<name>.tif). run_plan() checks for it
 first and raises TerrainMissing (-> the chain waits for the terrain or the results).
 
@@ -247,7 +248,7 @@ def child_env(env=None):
     return e
 
 
-def _popen_run(cmd, cwd=None, timeout=None, capture_output=True, text=True):
+def _popen_run(cmd, cwd=None, timeout=None, capture_output=True, text=True, env=None):
     """Like subprocess.run, but the child starts its own process group / tree, and on timeout the
     whole tree is killed (not just the direct child) before TimeoutExpired is re-raised. This is
     the default runner; the tests inject their own. Needs real Windows to verify fully."""
@@ -257,7 +258,7 @@ def _popen_run(cmd, cwd=None, timeout=None, capture_output=True, text=True):
     else:
         kw["start_new_session"] = True
     p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         text=text, env=child_env(), **kw)
+                         text=text, env=child_env(env), **kw)
     try:
         out, err = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

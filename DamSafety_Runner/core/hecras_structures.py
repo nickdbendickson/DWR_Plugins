@@ -833,7 +833,9 @@ def add_to_package(package, run, out, log=None, breaklines=True, fit=True, when=
                                   "package without them".format(g01[0], ", ".join(
                                       g["connections"][1:])))
     terrain = os.path.join(out, "Terrain")
-    tif = [os.path.join(terrain, f) for f in os.listdir(terrain) if f.lower().endswith(".tif")]
+    # 'Terrain.*' is HEC-RAS's own copy of the DEM (a terrain made at export or in RAS Mapper)
+    tif = [os.path.join(terrain, f) for f in os.listdir(terrain)
+           if f.lower().endswith(".tif") and not f.startswith("Terrain.")]
     if len(tif) != 1:
         shutil.rmtree(out, ignore_errors=True)
         raise hm.HecRasModelError("expected one terrain GeoTIFF in {}".format(terrain))

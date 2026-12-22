@@ -6596,6 +6596,9 @@ def reservoir_row(m, info, L):
                     c.get("why") or "not carved")))
 
 
+README_STEPS_HEADING = "## Steps left to do in HEC-RAS (6.x)"
+
+
 def write_readme(path, m, info, notes, dam, params):
     u = m.units
     L = u.len_name
@@ -6629,7 +6632,7 @@ def write_readme(path, m, info, notes, dam, params):
         "| `Terrain/{0}.tif` | DEM in that system, elevations in {1}, {2:g} {1} cells |".format(
             m.terrain_name, L, info["terrain_cell"]),
         "| `GIS/HECRAS Layout.gpkg` | The same geometry as layers, to check in QGIS |", "",
-        "## Steps left to do in HEC-RAS (6.x)", "",
+        README_STEPS_HEADING, "",
         "HEC-RAS makes two files itself, in its own binary format: the terrain and the "
         "preprocessed geometry.", "",
         "1. Open `{}.prj` in HEC-RAS. Open RAS Mapper; if it asks for the projection, choose "
