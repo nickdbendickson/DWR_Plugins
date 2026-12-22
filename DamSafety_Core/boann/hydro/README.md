@@ -688,6 +688,10 @@ deck's `.culvert` file and the engine stay in metres.
   metres as above), source, surveyed, note, units): edit it, then hand the same file to every engine.
 - `boann prep deck CULVERTS.geojson OUT.culvert [--origin X0 Y0]`: that file as the deck's
   `culvertfile`, coordinates shifted by the deck's origin.
+- `boann prep channels DEM OUT.geojson --guide route.geojson --fine LIDAR [--fine-origin X0 Y0]
+  [--snap N]` (Boann 14.16.0): a width-aware `channelfile` for `channel_dem thalweg` traced as a
+  4-connected chain of deck cells along the guide, one vertex per cell centre with the fine-DEM
+  minimum as its invert and the half-depth width (see "Width-aware channels" below).
 - `boann prep check CULVERTS DEM [--origin X0 Y0]`: what a culvert file (.geojson or
   .culvert) would hit before a run: an end off the grid, no cell under the soffit, inlet and
   outlet patches that overlap or two culverts sharing cells (errors, exit 1), and an invert
@@ -1099,6 +1103,8 @@ channel_width 4               # m: for features without a width
 channel_depth 0.6             # m: bank above the channel invert, for features without a depth
 channel_dem mean              # mean (default): the DEM is the cell's mean ground, the invert is z - D (1 - w)
                               # invert: the DEM already holds the channel bed in the cell (a minimum resample, a burned-in DEM)
+                              # thalweg (14.16.0): the lines' own inverts, bed min(z, invert), bank the DEM (below)
+channel_join 15               # thalweg: join line ends meeting another line only at a corner (m; default 1.5 dx, 0 off)
 ```
 
 - **Cells.** The line is walked cell by cell (4-connected; a corner crossing goes through the side
@@ -1130,6 +1136,44 @@ channel_dem mean              # mean (default): the DEM is the cell's mean groun
   the patches' water-surface plan area (w dx^2 while the water is in the channel, dx^2 over the
   bank) and the receiving patch shares the volume by plan area (the giving patch gives in
   proportion to its water, as before). Tests: `DamSafety_Runner/tests/test_boann_channel_culvert.py`.
+- **Thalweg inverts (`channel_dem thalweg`, Boann 14.16.0).** On a mean-ground DEM the `mean`
+  rule lowers a channel cell only D (1 - w): a wide channel (w 0.9-0.95, the 0.95 cap) barely
+  drops, however deep it is. With `channel_dem thalweg` the lines carry their own inverts and each
+  channel cell's bed is min(z, the line's invert in the cell), its bank the DEM (D = z - bed); w
+  and the face widths stay as they are, so the plan share no longer lifts the bed. No kernel
+  change (the bed is the deck's z, as every mode). Inverts are metres in the DEM's datum: a third
+  coordinate on every position, or an `inverts` list per feature (one per position; it wins over
+  the third coordinate), or text lines `name width depth xyz x1 y1 inv1 ...` (`-` for the depth);
+  a `widths` list (or text `xyzw ... inv w ...`) gives each vertex its own width in every mode.
+  A cell holding vertices takes their lowest invert, otherwise the line's invert half way along
+  its visit; where lines share a cell the lowest invert wins; an invert above the DEM leaves the
+  ground (never raised, with a note) and one more than 20 m below it stops the deck. A corner
+  crossing steps through the side cell with the lower DEM bed, and a line's end that touches
+  another line's cell only at a corner is joined through the lower side cell (half a cell of
+  channel, the lower invert, channel faces both ways) when the end is within `channel_join` m of
+  that line (default 1.5 dx; 0 off). `mean` and `invert` decks ignore inverts and run bit for bit
+  as before. Tests: `DamSafety_Runner/tests/test_boann_channel_thalweg.py`.
+
+  ```
+  channelfile thalweg.geojson   # from boann prep channels (positions [x, y, invert], widths)
+  channel_dem thalweg
+  ```
+- **Building the line (`boann prep channels`, grid/thalweg.py).** `boann prep channels DEM
+  OUT.geojson --guide route.geojson --fine LIDAR [--fine-origin X0 Y0] [--snap N]` turns a guide
+  line (a drawn route, a drainage line, a flood path; in the deck DEM's coordinates) into the
+  ordered deck cells it passes, adds at each diagonal step the side cell with the lower fine-DEM
+  minimum (so the chain is 4-connected and the connector carries the thalweg), and writes one
+  vertex per cell centre with invert = the fine-DEM minimum in the cell and width = the channel's
+  width at half depth (the run of fine ground below min + 0.5 (mean - min) on the section square
+  to the route through the cell centre; `--width-frac`, held to `--min-width` 1 m ..
+  `--max-width`, at most 0.9 dx). `--snap N` re-traces the cheapest 4-connected path within N
+  cells of the guide on the fine minimum. `--fine-origin`: the fine DEM's coordinates are the
+  deck's plus (X0, Y0) (a deck written with a local origin). Offline check on the Absaraka
+  10 m deck (s 11.8-15.8 km, the HEC front path as the guide, the 1 m lidar): 471 cells (355 route
+  cells, 116 corner connectors), one 4-connected component; bed minus the test8b HEC cell-minimum
+  bed P10 / median / P90 -0.14 / 0.00 / +0.24 ft, step sills along the route -0.10 / +0.05 /
+  +0.27 ft (the 1 m minimum against HEC's own cell minimum); half-depth width 4.0 / 6.0 / 8.5 m;
+  every culvert patch (145) unchanged.
 - A deck without `channelfile`, or one whose lines miss the grid, runs bit for bit as before.
 
 Synthetic check (6 km x 400 m plane, slope 0.0002, n 0.05, 4 m x 0.6 m ditch, 20 m3/s for 6 h;
