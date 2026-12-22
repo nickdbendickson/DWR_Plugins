@@ -63,10 +63,20 @@ def test_main_exit_codes():
         os.makedirs(os.path.join(root, name))
         with open(os.path.join(root, name, "result.json"), "w") as f:
             json.dump(result(), f)
-    assert G.main(["check", root, "--full"]) == 1                              # no baseline: red
-    assert G.main(["check", root, "--full", "--allow-missing-baseline"]) == 0  # explicit skip
-    os.remove(os.path.join(root, "boann_dg2", "result.json"))
-    assert G.main(["check", root, "--full", "--allow-missing-baseline"]) == 1  # a run that died
+    # the recorded file may hold by-hand baselines by now; this test needs a file with none
+    pr_only = {k: v for k, v in BASE.items() if k != "runs"}
+    pr_only["runs"] = dict(BASE["runs"])
+    bl = os.path.join(root, "baseline_pr_only.json")
+    with open(bl, "w") as f:
+        json.dump(pr_only, f)
+    saved, G.BASELINE = G.BASELINE, bl
+    try:
+        assert G.main(["check", root, "--full"]) == 1                              # no baseline: red
+        assert G.main(["check", root, "--full", "--allow-missing-baseline"]) == 0  # explicit skip
+        os.remove(os.path.join(root, "boann_dg2", "result.json"))
+        assert G.main(["check", root, "--full", "--allow-missing-baseline"]) == 1  # a run that died
+    finally:
+        G.BASELINE = saved
 
 
 def test_make_and_baseline_file():
