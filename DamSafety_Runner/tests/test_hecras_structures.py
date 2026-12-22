@@ -254,6 +254,9 @@ def hecras_structures_add_to_package_round_trip():
                  "invert_up_m": 997.0 * hm.FT, "invert_dn_m": 996.5 * hm.FT, "name": "KO-x"}]
         with open(os.path.join(bm, "run_report.json"), "w") as f:
             json.dump({"structures_used": used, "work_crs": "EPSG:{}".format(EPSG)}, f)
+        # HEC-RAS's own copy of the DEM beside it (a terrain made at export) is not a second DEM
+        raw, = os.listdir(os.path.join(pk, "Terrain"))
+        shutil.copy(os.path.join(pk, "Terrain", raw), os.path.join(pk, "Terrain", "Terrain." + raw))
         out = os.path.join(tmp, "OUT")
         info = hs.add_to_package(pk, os.path.join(tmp, "RUN"), out)
         assert [c["source_name"] for c in info["exported"]] == ["KO-x"], info["skipped"]
