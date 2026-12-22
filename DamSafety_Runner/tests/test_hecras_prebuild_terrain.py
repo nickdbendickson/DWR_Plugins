@@ -29,22 +29,23 @@ RAW = "SYN_1 Terrain.tif"
 MADE = ("Terrain.hdf", "Terrain.vrt", "Terrain." + RAW)      # what RasProcess 7.0.2 writes
 
 # three small HDF5 files (h5py, libver='earliest'), zlib + base64
+# (not secrets: the pragma is for the secret scan in .github/workflows/security.yml)
 HDF_STUB = (                                                   # an empty /Terrain, 1,832 bytes
-    "eNrr9HBx4+WS4mIAAQ4OBhYGAQZk8B8KNNhR+TD5BCjNCKU7oPQKJpg4I1hOAiouCDUfXV1IkKsrSPV/NACz5wEr"
-    "hOZgGAUjEXi4OgaA6AgoH5ZKTzChqgtJLSpKzMyDp0cPCu3FlX49mCH8DFbk9MuAM/2OgtH0i5x+YeVYByt6eoOA"
-    "ACrZG+zn7wJKwTD7FJhR7UFPx6MAOwAAb31C4Q==")
+    "eNrr9HBx4+WS4mIAAQ4OBhYGAQZk8B8KNNhR+TD5BCjNCKU7oPQKJpg4I1hOAiouCDUfXV1IkKsrSPV/NACz5wEr"  # pragma: allowlist secret
+    "hOZgGAUjEXi4OgaA6AgoH5ZKTzChqgtJLSpKzMyDp0cPCu3FlX49mCH8DFbk9MuAM/2OgtH0i5x+YeVYByt6eoOA"  # pragma: allowlist secret
+    "ACrZG+zn7wJKwTD7FJhR7UFPx6MAOwAAb31C4Q==")  # pragma: allowlist secret
 HDF_GROUPS = (                                                 # groups in it, but no dataset
-    "eNrr9HBx4+WS4mIAAQ4OBhYGAQZk8B8KLPhR+TD5BCjNCKU7oPQKJpg4I1hOAiouCDUfXV1IkKsrSPV/NACz5wEr"
-    "hOZgGAUjEXi4OgaA6AgoH5ZKTzChqgtJLSpKzMyDp0cPCu3FlX49mCH8DFbi0u8LztH0O5p+EekXlp46WFHVBUf6"
-    "xRsqwFIxolx1INPeYD9/F1AKhqU7BWbU8ho9HY8C0sqBAHYIv4CTuHLgA+9oOTBaDmDWYxM4UdUZoLWrKK3H0MsB"
-    "DXZU89HT8SggrRyI4IbwK3iRywEGnOXAKBgtB5DLAVi+nMGLnt6g+ZNK9qKXAwbcqPagp+NRgB0AAFVNd5Q=")
+    "eNrr9HBx4+WS4mIAAQ4OBhYGAQZk8B8KLPhR+TD5BCjNCKU7oPQKJpg4I1hOAiouCDUfXV1IkKsrSPV/NACz5wEr"  # pragma: allowlist secret
+    "hOZgGAUjEXi4OgaA6AgoH5ZKTzChqgtJLSpKzMyDp0cPCu3FlX49mCH8DFbi0u8LztH0O5p+EekXlp46WFHVBUf6"  # pragma: allowlist secret
+    "xRsqwFIxolx1INPeYD9/F1AKhqU7BWbU8ho9HY8C0sqBAHYIv4CTuHLgA+9oOTBaDmDWYxM4UdUZoLWrKK3H0MsB"  # pragma: allowlist secret
+    "DXZU89HT8SggrRyI4IbwK3iRywEGnOXAKBgtB5DLAVi+nMGLnt6g+ZNK9qKXAwbcqPagp+NRgB0AAFVNd5Q=")  # pragma: allowlist secret
 HDF_DATA = (                                                   # /Terrain/SYN_1 Terrain/0/Min Max
-    "eNrr9HBx4+WS4mIAAQ4OBhYGAQZk8B8KJkii8mHyCVCaEUp3QOkVTDBxRrCcBFRcEGo+urqQIFdXkOr/aABmzwNW"
-    "CM3BMApGIvBwdQwA0RFQPiyVnmBCVReSWlSUmJkHT48eFNqLK/16MEP4GazEpd8XnKPpdzT9ItIvLD11sKKqC470"
-    "izdUgKViRLnqQKa9wX7+LqAUDEt3Csyo5TV6Oh4FpJUDAewQfgEnceXAB97RcmC0HMCsxyZwoqozQGtXUVqPoZcD"
-    "Guyo5qOn41FAWjkQwQ3hV/ASVw54SIyWA6PlAGY5MIMXVZ1vZp6Cb2IFzcoBA27UcgA9HY8CXOUAKyTMGGF8DQjN"
-    "xIgSnkxo5TiMzwwsQUBiggrywD43uGXGIM7BIF4PlWcFxhBInokJYiAHtMRhZvQQwF5yVAxwiDTYU9BMHQWjYBSM"
-    "glEwCkbBEATo7UoL/tEwIQcAAIvrf94=")
+    "eNrr9HBx4+WS4mIAAQ4OBhYGAQZk8B8KJkii8mHyCVCaEUp3QOkVTDBxRrCcBFRcEGo+urqQIFdXkOr/aABmzwNW"  # pragma: allowlist secret
+    "CM3BMApGIvBwdQwA0RFQPiyVnmBCVReSWlSUmJkHT48eFNqLK/16MEP4GazEpd8XnKPpdzT9ItIvLD11sKKqC470"  # pragma: allowlist secret
+    "izdUgKViRLnqQKa9wX7+LqAUDEt3Csyo5TV6Oh4FpJUDAewQfgEnceXAB97RcmC0HMCsxyZwoqozQGtXUVqPoZcD"  # pragma: allowlist secret
+    "Guyo5qOn41FAWjkQwQ3hV/ASVw54SIyWA6PlAGY5MIMXVZ1vZp6Cb2IFzcoBA27UcgA9HY8CXOUAKyTMGGF8DQjN"  # pragma: allowlist secret
+    "xIgSnkxo5TiMzwwsQUBiggrywD43uGXGIM7BIF4PlWcFxhBInokJYiAHtMRhZvQQwF5yVAxwiDTYU9BMHQWjYBSM"  # pragma: allowlist secret
+    "glEwCkbBEATo7UoL/tEwIQcAAIvrf94=")  # pragma: allowlist secret
 
 
 def _hdf(blob):
