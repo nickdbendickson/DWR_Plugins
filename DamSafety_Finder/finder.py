@@ -283,10 +283,6 @@ def _horizontal_unit(s):
     if s is None or s.IsGeographic():
         return None, ""
     if s.IsCompound():
-        try:
-            proj = s.CloneGeogCS() and s.GetAttrValue("PROJCS")
-        except Exception:
-            proj = None
         # Horizontal unit of a compound CRS: PROJCS|UNIT, else the first length unit that is not vertical.
         name = (s.GetAttrValue("PROJCS|UNIT") or s.GetAttrValue("PROJCRS|LENGTHUNIT") or "").lower()
         kind = _unit_kind(name)
