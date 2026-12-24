@@ -47,7 +47,7 @@ from .compat import _first, enum_value, DIST_FEET, DIST_MILES
 from .compat import legend_manual
 from .constants import (
     PLUGIN_NAME, PLUGIN_VERSION, CLASS_HIGH, CLASS_JUDGMENT, CLASS_LOW, ZONE_LABELS,
-    ND_POLICY_REF, TM11_REF,
+    ND_POLICY_REF, TM11_REF, marked_class,
 )
 from .helpers import log_message, prepare_output_path, same_path, add_layer_to_project
 from .styles import style_depth
@@ -76,6 +76,7 @@ ROAD_WIDTHS = [58, 22, 30, 18, 14, 14, 20, 16, 64]
 ND_WIDTHS = [14, 102, 32, 22]
 TM_WIDTHS = [63, 18]
 SCEN_WIDTHS = [24, 12, 12, 8, 14, 12]
+SCEN_WIDTHS_MARKED = [15, 22, 22, 7, 12, 11]    # room for a class's INCOMPLETE mark
 
 
 def _fit_widths(table, weights, total):
@@ -521,11 +522,13 @@ def _summary_page(layout, dam_name, res, scenario, all_results):
     _label(layout, "{} - dam hazard classification (screening)".format(dam_name),
            MARGIN, MARGIN, PAGE_W - 2 * MARGIN, 9, 0, size=14, bold=True)
     sub = "ND hazard: {}    ACER TM 11: {} (lives in jeopardy {:.1f})    governing " \
-          "scenario: {}{}".format(nd["cls"].upper(), tm11["cls"].upper(), tm11["lij"],
-                                 scenario.name,
+          "scenario: {}{}".format(marked_class(nd["cls"].upper(), nd.get("incomplete")),
+                                 marked_class(tm11["cls"].upper(), tm11.get("incomplete")),
+                                 tm11["lij"], scenario.name,
                                  "    (incremental - consequences the breach adds)"
                                  if res.get("incremental") else "")
-    _label(layout, sub, MARGIN, 20, PAGE_W - 2 * MARGIN, 6, 0, size=9, bold=True)
+    # (8 mm: two lines, for the INCOMPLETE marks)
+    _label(layout, sub, MARGIN, 20, PAGE_W - 2 * MARGIN, 8, 0, size=9, bold=True)
     left_w = 170.0
     _label(layout, "North Dakota Dam Safety Standards - " + ND_POLICY_REF, MARGIN, 28,
            left_w, 5, 0, size=8, bold=True)
@@ -544,14 +547,17 @@ def _summary_page(layout, dam_name, res, scenario, all_results):
     if len(breaches) > 1:
         _label(layout, "Scenarios (the most severe governs)", rx, 90, rw, 5, 0, size=8,
                bold=True)
-        srows = [[name, r["nd"]["cls"], r["tm11"]["cls"], "{:.1f}".format(r["tm11"]["lij"]),
+        marked = any(r[k].get("incomplete") for _n, r in breaches for k in ("nd", "tm11"))
+        srows = [[name, marked_class(r["nd"]["cls"], r["nd"].get("incomplete")),
+                  marked_class(r["tm11"]["cls"], r["tm11"].get("incomplete")),
+                  "{:.1f}".format(r["tm11"]["lij"]),
                   r.get("method") or "", (r.get("incremental") or {}).get("baseline", "")]
                  for name, r in breaches]
         if len(srows) > 8:
             log_message("Report: {} scenario rows exceed frame - table continues "
                         "on extra page".format(len(srows)))
         _table(layout, SCEN_HEAD, srows, 0, rx, 96, rw, 40, size=6, repeat=True,
-               title="scenarios", widths=SCEN_WIDTHS)
+               title="scenarios", widths=SCEN_WIDTHS_MARKED if marked else SCEN_WIDTHS)
     judg = nd.get("judgment") or []
     margin = (res.get("margin") or {}).get("lines") or []
     text = ("Classification margin (5.3(f)): " + " ".join(margin[:2]) + "\n\n"

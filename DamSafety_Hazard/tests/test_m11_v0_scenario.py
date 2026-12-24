@@ -52,6 +52,7 @@ def _load_classification():
     constants.ND_AADT_LOW_BELOW = 500
     constants.CLASS_JUDGMENT = 2
     constants.vehicle_curve_available = lambda: False
+    constants.incomplete_text = lambda items: "INCOMPLETE" if items else ""
     sys.modules["DamSafety_Hazard.constants"] = constants
 
     helpers = types.ModuleType("DamSafety_Hazard.helpers")

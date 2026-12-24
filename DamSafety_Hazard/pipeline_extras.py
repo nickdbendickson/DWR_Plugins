@@ -126,6 +126,8 @@ def sensitivity_step(run, gov, governing, structs, base_snaps, layers, inputs, o
                 same_method=same, base_snap=base[0] if base else None,
                 incremental=bool(governing.get("incremental")),
                 roads_evaluated=inputs["roads_on"], rail_evaluated=inputs["rail_on"],
+                structs_evaluated=inputs.get("structs_on", True),
+                structs_failed=int(governing.get("structs_failed") or 0),
                 nd_base=governing["nd"], tm11_base=governing["tm11"])
         finally:
             restore(structs, governing["snap"])          # what it scaled is put back

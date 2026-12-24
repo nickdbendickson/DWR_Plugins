@@ -25,7 +25,7 @@ from .compat import WKB_NOGEOMETRY, FT_STRING
 from .constants import (
     ND_POLICY_REF, TM11_REF, ND_HIGH, ND_MEDIUM, ND_LOW, ND_RANK,
     TM11_SIGNIFICANT_MAX_LIJ, PLUGIN_NAME, PLUGIN_VERSION, CLASS_HIGH, ND_AADT_LOW_BELOW,
-    CLASS_JUDGMENT, vehicle_curve_available,
+    CLASS_JUDGMENT, vehicle_curve_available, incomplete_text,
 )
 from .helpers import create_memory_layer, export_layer_to_formats, prepare_output_path
 from .structures import OUT_PROBABLE, OUT_JUDGMENT, OUT_ECONOMIC, OUT_FAILED, TYPE_MOBILE
@@ -64,7 +64,8 @@ def _failed_structures(structs, structs_failed):
 
 
 def _incomplete(structs_evaluated, roads_evaluated, rail_evaluated, n_failed=0):
-    """The incomplete list the portfolio / history / summary show (classify_nd)."""
+    """The incomplete list the portfolio / history / summary show (classify_nd,
+    classify_tm11)."""
     inc = [n for n, ok in (("structures", structs_evaluated), ("roads", roads_evaluated),
                            ("railroads", rail_evaluated)) if not ok]
     if n_failed and structs_evaluated:           # audit R2
@@ -309,7 +310,7 @@ def tm11_rows(tm11):
     [(item, value)]."""
     g = tm11.get
     inc = "included" if g("judgment_included", True) else "not included"
-    return [
+    rows = [
         ("Persons in habitable structures - high danger zone",
          "{:,.0f}".format(g("lij_structures_high") or 0)),
         ("Persons in habitable structures - judgment zone ({})".format(inc),
@@ -322,10 +323,21 @@ def tm11_rows(tm11):
         ("Table 1: Low 0 / Significant 1 - 6 / High > 6", str(g("cls", "")).upper()),
         ("Without judgment-zone items (TM 11 Table 1)", str(g("cls_without_judgment", ""))),
     ]
+    if g("incomplete"):                         # its own short row: the report's frame is full
+        rows.insert(-1, (incomplete_text(g("incomplete")), "minimum"))
+    return rows
 
 
-def classify_tm11(structs, roads, judgment_as_probable=True):
-    """ACER TM 11 Table 1 by lives in jeopardy."""
+def _tm11_incomplete_note(incomplete):
+    return ("{} - not evaluated, so not counted: the lives in jeopardy and the class are a "
+            "minimum".format(incomplete_text(incomplete)))
+
+
+def classify_tm11(structs, roads, judgment_as_probable=True, structs_evaluated=True,
+                  roads_evaluated=True, structs_failed=0):
+    """ACER TM 11 Table 1 by lives in jeopardy. Persons in what was not evaluated are not
+    counted: "incomplete" lists it as classify_nd does (without railroads, which TM 11 does
+    not use) and a note says that the lives in jeopardy and the class are a minimum."""
     hab = [s for s in structs if s["habitable"] == "Yes" and not s.get("dwelling_extra")]
     lij_high = sum(s["persons"] for s in hab if s.get("zone") == CLASS_HIGH)
     lij_judg = sum(s["persons"] for s in hab if s.get("zone") == CLASS_JUDGMENT)
@@ -336,7 +348,9 @@ def classify_tm11(structs, roads, judgment_as_probable=True):
 
     def table1(n):
         return "Low" if n <= 0 else ("Significant" if n <= TM11_SIGNIFICANT_MAX_LIJ else "High")
-    notes = []
+    incomplete = _incomplete(structs_evaluated, roads_evaluated, True,
+                             _failed_structures(structs, structs_failed)[1])
+    notes = [_tm11_incomplete_note(incomplete)] if incomplete else []
     if not vehicle_curve_available():
         notes.append("Motorists not counted - ACER Figure 4 (passenger vehicle) curve not "
                      "configured")
@@ -345,7 +359,7 @@ def classify_tm11(structs, roads, judgment_as_probable=True):
             "lij_structures_judgment": lij_judg, "lij_vehicles_high": veh,
             "lij_vehicles_judgment": veh_j, "judgment_included": judgment_as_probable,
             "cls_without_judgment": table1(int(math.ceil(lij_high + veh - 1e-9))),
-            "mobile_homes": mobiles, "notes": notes}
+            "mobile_homes": mobiles, "notes": notes, "incomplete": incomplete}
 
 
 def _road_list(rs, n=4):
@@ -643,6 +657,43 @@ def extra_criteria(nd, structs, res, cfg, total=False):
     return nd
 
 
+def _final_nd_class(structs, roads, rails, res, cfg, total=False, view=None,
+                    raise_unclassified=True, **kw):
+    """The ND class of classify_nd + extra_criteria on a fresh result, as the pipeline makes
+    it; nothing passed in is changed. view: the records extra_criteria reads when they are
+    not `structs` (pipeline s_view beside s_class, the 'reviewed' habitability rule)."""
+    nd = classify_nd(structs, roads, rails, **kw)
+    if raise_unclassified or nd.get("cls") in ND_RANK:
+        extra_criteria(nd, structs if view is None else view, res if res is not None else {},
+                       dict(cfg or {}), total=total)
+    return nd["cls"]
+
+
+def _as_ruled(structs, cfg):
+    """`structs` as classify_nd / classify_tm11 had them under the habitability rule of the
+    run (the pipeline gives lone_point_judgment and ms_rule_judgment the records before it)."""
+    from .dvchart import structs_for_rule
+    return structs_for_rule(structs, (cfg or {}).get("habitable_rule"))
+
+
+def _nd_comparer(roads, rails, res, cfg, kw):
+    """cls_of(structs, view=None) for the "without them" / "on another basis" checks below:
+    the class with the raises of extra_criteria (sole access, lifeline facilities), which can
+    hold it whatever these structures do. A caller that gives neither res nor cfg gets the
+    structure classes alone: those raises are not known, so a drop they would prevent may be
+    reported, never the other way round."""
+    if res is None and cfg is None:
+        return lambda structs, view=None: classify_nd(structs, roads, rails, **kw)["cls"]
+    return lambda structs, view=None: _final_nd_class(structs, roads, rails, res, cfg,
+                                                      view=view, **kw)
+
+
+def _nd_drops(as_run, alt, final):
+    """True when the final class rests on what `alt` leaves out: the same comparison made
+    with everything in it gives the final class, and `alt` a lower one."""
+    return as_run == final and ND_RANK.get(alt, -1) < ND_RANK.get(as_run, -1)
+
+
 def nd_class_without_judgment(structs, roads, rails, res, cfg, total=False, **kw):
     """2.21.1 (DWR-4031): the ND class with the ACER judgment-zone dwellings NOT counted
     as probable loss of life (they still count as inundated, 5.2.2) - the ND counterpart
@@ -650,11 +701,8 @@ def nd_class_without_judgment(structs, roads, rails, res, cfg, total=False, **kw
     nothing passed in is changed."""
     kw = dict(kw)
     kw["judgment_as_probable"] = False
-    nd0 = classify_nd(structs, roads, rails, **kw)
-    if nd0.get("cls") in ND_RANK:
-        extra_criteria(nd0, structs, res if res is not None else {}, dict(cfg or {}),
-                       total=total)
-    return nd0["cls"]
+    return _final_nd_class(structs, roads, rails, res, cfg, total=total,
+                           raise_unclassified=False, **kw)
 
 
 def without_judgment_text(nd, tm11):
@@ -666,25 +714,37 @@ def without_judgment_text(nd, tm11):
     return t
 
 
-def lone_point_judgment(nd, tm11, structs, roads, rails, **kw):
+def lone_point_judgment(nd, tm11, structs, roads, rails, res=None, cfg=None, **kw):
     """2.18.54 (Docs & QA, H1): when the ND or TM 11 class rests on 911 address points with
     no building (counted habitable by the ND site address rule - H1 default), say so in the
-    judgment items and the TM 11 notes. The class is not changed. Returns the message."""
-    from .structures import lone_911_counted
+    judgment items and the TM 11 notes. The class is not changed. res, cfg: the scenario's
+    results and the settings, as extra_criteria had them. Returns the message."""
+    from .structures import lone_911_counted, OUT_DRY
     lone = lone_911_counted(structs)
     if not lone:
         return ""
     ids = {id(r) for r in lone}
     rest = [r for r in structs if id(r) not in ids]
-    # (raw structure classes - the access / facility raises of extra_criteria do not
-    # depend on these points)
+    # (final classes: the sole-access cut-off of another house or a lifeline facility can hold
+    # the class without these points)
     kw = dict(kw)
     tm11_j = kw.pop("tm11_judgment", True)     # 2.22.0: TM 11 has its own setting
-    nd1 = classify_nd(structs, roads, rails, **kw)
-    nd2 = classify_nd(rest, roads, rails, **kw)
-    tm2 = classify_tm11(rest, roads, judgment_as_probable=tm11_j)
-    nd_rests = nd2["cls"] != nd1["cls"] and ND_RANK.get(nd2["cls"], -1) < \
-        ND_RANK.get(nd["cls"], -1)
+    nd_of = _nd_comparer(roads, rails, res, cfg, kw)
+    s_run, s_rest = _as_ruled(structs, cfg), _as_ruled(rest, cfg)
+    nd2 = nd_of(s_rest, rest)
+    tm2 = classify_tm11(s_rest, roads, judgment_as_probable=tm11_j)
+    as_run = nd_of(s_run, structs)
+    nd_rests = _nd_drops(as_run, nd2, nd["cls"])
+    cut = [r for r in structs if r.get("lone_address") and r.get("cut_off")
+           and r.get("habitable") == "Yes" and r.get("outcome") in (None, OUT_DRY)]
+    if cut and not nd_rests:
+        # the cut-off that holds the class can itself be a dry 911 point with no building: the
+        # class then rests on the flooded and the cut-off points together, and both are named
+        ids.update(id(r) for r in cut)
+        rest = [r for r in structs if id(r) not in ids]
+        nd3 = nd_of(_as_ruled(rest, cfg), rest)
+        if _nd_drops(as_run, nd3, nd["cls"]):
+            nd_rests, nd2, lone = True, nd3, lone + cut
     if not nd_rests and tm2["cls"] == tm11["cls"]:
         # 2.18.54 review (Docs & QA #134 nit 8): a lighter, always-on line - how much of
         # the LIJ comes from these points, even when the class does not depend on them
@@ -708,7 +768,7 @@ def lone_point_judgment(nd, tm11, structs, roads, rails, **kw):
         return msg
     what = []
     if nd_rests:
-        what.append("ND {} (without them {})".format(nd["cls"], nd2["cls"]))
+        what.append("ND {} (without them {})".format(nd["cls"], nd2))
     if tm2["cls"] != tm11["cls"]:
         what.append("TM 11 {} (without them {}, LIJ {:.1f})".format(
             tm11["cls"], tm2["cls"], tm2["lij"]))
@@ -718,7 +778,11 @@ def lone_point_judgment(nd, tm11, structs, roads, rails, **kw):
                len(lone), " and ".join(what), "; ".join(
                    "structure {} ({}, {}, {:.1f} ft)".format(
                        r["id"], (r["sources"][0].get("addr_text") or "no address"),
-                       r.get("outcome"), r.get("max_depth") or 0.0) for r in lone[:4])
+                       r.get("outcome"), r.get("max_depth") or 0.0)
+                   if r.get("outcome") not in (None, OUT_DRY) else
+                   "structure {} ({}, dry, loses all mapped road access)".format(
+                       r["id"], (r["sources"][0].get("addr_text") or "no address"))
+                   for r in lone[:4])
                + ("" if len(lone) <= 4 else " and {} more".format(len(lone) - 4))))
     at = nd.get("struct_items", 0)
     nd["judgment"].insert(at, msg)
@@ -728,7 +792,7 @@ def lone_point_judgment(nd, tm11, structs, roads, rails, **kw):
 
 
 def velocity_hinge_judgment(nd, tm11, structs, roads, rails, near_ft=None,
-                            borderline_higher=False, **kw):
+                            borderline_higher=False, res=None, cfg=None, view=None, **kw):
     """2.25.0: does the class rest on velocity? The zone of a structure is read at its PEAK
     velocity (2.22.3), and peak velocity is the model output that differs most between
     solvers and grids. For the habitable structures flagged vel_hinge (structures.apply_type:
@@ -736,7 +800,8 @@ def velocity_hinge_judgment(nd, tm11, structs, roads, rails, near_ft=None,
     alone) the class is computed again on each of those two bases; a judgment item and
     nd["velocity_hinge"] say how many structures hinge on velocity and whether the ND or the
     TM 11 class would be lower. Roads and rail are held as run. The class is NOT changed.
-    Returns the message ('' when no counted structure hinges on velocity)."""
+    res, cfg: as lone_point_judgment; view: the records extra_criteria had, when they are not
+    `structs`. Returns the message ('' when no counted structure hinges on velocity)."""
     from . import structures as ST
     kw = dict(kw)
     tm11_j = kw.pop("tm11_judgment", True)
@@ -752,26 +817,26 @@ def velocity_hinge_judgment(nd, tm11, structs, roads, rails, near_ft=None,
     if not hinge:
         return ""
     ids = {id(r) for r in hinge}
-    nd1 = classify_nd(structs, roads, rails, **kw)
+    nd_of = _nd_comparer(roads, rails, res, cfg, kw)
+    nd1 = nd_of(structs, view)
     out = nd["velocity_hinge"]
     out.update(structures=len(hinge), ids=[r["id"] for r in hinge])
     alts, what = {}, []
     for basis, key in ((ST.VEL_P95, VEL_KEY_P95), (ST.VEL_DEPTH, VEL_KEY_DEPTH)):
         alt = [ST.velocity_view(r, basis, one_d, near, borderline_higher) if id(r) in ids
                else r for r in structs]
-        nd2 = classify_nd(alt, roads, rails, **kw)
+        # (final classes, as lone_point_judgment; `view` as it is: a hinging structure is
+        # flooded on every basis, so it is in no cut-off of extra_criteria)
+        nd2 = nd_of(alt, view)
         tm2 = classify_tm11(alt, roads, judgment_as_probable=tm11_j)
-        # (raw structure classes, as lone_point_judgment: the access / facility raises of
-        # extra_criteria do not depend on these zones)
-        nd_low = nd2["cls"] != nd1["cls"] and ND_RANK.get(nd2["cls"], -1) < \
-            ND_RANK.get(nd["cls"], -1)
+        nd_low = _nd_drops(nd1, nd2, nd["cls"])
         tm_low = tm2["cls"] != tm11["cls"]
-        alts[basis] = (nd2["cls"], tm2["cls"], nd_low, tm_low)
-        out[key] = {"nd": nd2["cls"] if nd_low else nd["cls"], "tm11": tm2["cls"],
+        alts[basis] = (nd2, tm2["cls"], nd_low, tm_low)
+        out[key] = {"nd": nd2 if nd_low else nd["cls"], "tm11": tm2["cls"],
                     "nd_lower": bool(nd_low), "tm11_differs": bool(tm_low)}
         bits = []
         if nd_low:
-            bits.append("ND {}".format(nd2["cls"].upper()))
+            bits.append("ND {}".format(nd2.upper()))
         if tm_low:
             bits.append("TM 11 {}".format(tm2["cls"]))
         if bits:
@@ -803,15 +868,16 @@ def velocity_hinge_judgment(nd, tm11, structs, roads, rails, near_ft=None,
     return msg
 
 
-def ms_rule_judgment(nd, tm11, structs, roads, rails, clip_fn=None, **kw):
+def ms_rule_judgment(nd, tm11, structs, roads, rails, clip_fn=None, res=None, cfg=None, **kw):
     """2.18.54 review 2/3 (Docs & QA should-fix; PierreD): when the 300 ft no-building rule
     dropped or kept lone 911 points, a judgment item says how many and the imagery dates
     used (NAIP 2025 flight dates, or the assumed fallback and why); every point it dropped
     that is wet in a High or Judgment zone is named, with the ND / TM 11 class and LIJ it
     would give if counted, and so is every one it kept as possibly newer than the imagery.
     Lone 911 points that are possibly misplaced (far from their address on their own street)
-    and wet get their own item. clip_fn(rec) -> a NAIP 2025 clip path ('' = none). The class
-    is not changed. Returns the messages joined ('' when there is nothing to say)."""
+    and wet get their own item. clip_fn(rec) -> a NAIP 2025 clip path ('' = none). res, cfg:
+    as lone_point_judgment. The class is not changed. Returns the messages joined ('' when
+    there is nothing to say)."""
     from .structures import (ms_rule_dropped, ms_rule_counted_copy, ms_rule_source_line,
                              ms_rule_kept, lone_misplaced, OUT_DRY, OUT_TRACE)
     from .constants import CLASS_HIGH, CLASS_JUDGMENT
@@ -851,13 +917,14 @@ def ms_rule_judgment(nd, tm11, structs, roads, rails, clip_fn=None, **kw):
         if wd:
             ids = {id(r) for r in wd}
             alt = [ms_rule_counted_copy(r) if id(r) in ids else r for r in structs]
-            nd2 = classify_nd(alt, roads, rails, **kw)
-            tm2 = classify_tm11(alt, roads, judgment_as_probable=tm11_j)
+            s_alt = _as_ruled(alt, cfg)
+            nd2 = _nd_comparer(roads, rails, res, cfg, kw)(s_alt, alt)
+            tm2 = classify_tm11(s_alt, roads, judgment_as_probable=tm11_j)
             msg += (" Wet in a High or Judgment zone and not counted: {}. Counted, they would "
                     "give ND {} / TM 11 {} (LIJ {:.1f}); now ND {} / TM 11 {} (LIJ {:.1f}) - "
                     "confirm on imagery that no dwelling stands there.".format(
                         "; ".join(name(r, r["ms_dropped"]) for r in wd),
-                        nd2["cls"], tm2["cls"], tm2.get("lij") or 0.0, nd["cls"], tm11["cls"],
+                        nd2, tm2["cls"], tm2.get("lij") or 0.0, nd["cls"], tm11["cls"],
                         tm11.get("lij") or 0.0))
         wk = [r for r in kept if hz(r)]
         if wk:
@@ -932,7 +999,7 @@ def summary_lines(nd, tm11, structs, roads, rails, dam_name, sources, one_d, ext
     # evaluation failed, never reads as a clean class on the headline line (the same list
     # the portfolio row and the run snapshot carry)
     if nd.get("incomplete"):
-        bits.append("INCOMPLETE ({})".format(", ".join(str(x) for x in nd["incomplete"])))
+        bits.append(incomplete_text(nd["incomplete"]))
     suffix = ("  |  " + "; ".join(bits)) if bits else ""
     L.append("ND HAZARD CLASSIFICATION (screening): {}{}".format(nd["cls"].upper(), suffix))
     L.append("  Basis: " + ND_POLICY_REF)
@@ -943,8 +1010,9 @@ def summary_lines(nd, tm11, structs, roads, rails, dam_name, sources, one_d, ext
         L.append("ND STANDARDS SECTION 5.2 CRITERIA")
         L.extend(criteria_text(nd))
     L.append("")
-    L.append("ACER TM 11 CLASSIFICATION: {}  (lives in jeopardy = {:.1f})".format(
-        tm11["cls"].upper(), tm11["lij"]))
+    tm_mark = incomplete_text(tm11.get("incomplete"))
+    L.append("ACER TM 11 CLASSIFICATION: {}  (lives in jeopardy = {:.1f}){}".format(
+        tm11["cls"].upper(), tm11["lij"], "  |  " + tm_mark if tm_mark else ""))
     L.append("  Basis: {} Table 1 (Low 0, Significant 1-6, High > 6)".format(TM11_REF))
     L.append("  Structures, high danger zone: {} persons; judgment zone: {} persons ({})".format(
         tm11["lij_structures_high"], tm11["lij_structures_judgment"],
@@ -1026,8 +1094,10 @@ def write_summary(output_folder, lines, nd, tm11, transform_ctx):
     # 2.18.51: REG_05.2026 classes are High / Medium / Low; the ACER TM 11 Table 1 class
     # (Low / Significant / High) is a reference, said so in the item, never the ND class
     rows += [("TM 11 classification (ACER TM 11 Table 1 reference, not the ND class)",
-              tm11["cls"]),
-             ("TM 11 lives in jeopardy", "{:.1f}".format(tm11["lij"])),
+              tm11["cls"])]
+    if tm11.get("incomplete"):
+        rows.append(("TM 11 not evaluated", _tm11_incomplete_note(tm11["incomplete"])))
+    rows += [("TM 11 lives in jeopardy", "{:.1f}".format(tm11["lij"])),
              ("TM 11 without judgment-zone items", tm11["cls_without_judgment"])]
     if nd.get("cls_without_judgment"):                  # 2.21.1 (DWR-4031)
         rows.append(("ND classification without judgment-zone items",

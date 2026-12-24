@@ -77,7 +77,7 @@ import shutil
 import time
 
 from .constants import (OUTPUT_FOLDER_NAME, SUBDIR_QA, PLUGIN_NAME, PLUGIN_VERSION,
-                        DOWNLOAD_FOLDER_NAME)
+                        DOWNLOAD_FOLDER_NAME, classes_text, incomplete_marks)
 
 FOLDER = "Ensemble"
 CSV_FILE = "Class_Probability.csv"
@@ -657,6 +657,8 @@ def extract_result(res):
     except (TypeError, ValueError):
         lij = 0.0
     return {"nd": nd.get("cls") or "", "tm11": tm.get("cls") or "", "lij": round(lij, 2),
+            "incomplete": list(nd.get("incomplete") or ()),
+            "tm11_incomplete": list(tm.get("incomplete") or ()),
             "reason": (list(nd.get("reasons") or []) or [""])[0][:250],
             "judgment_items": len(nd.get("judgment") or []),
             "crs": (crs.authid() or crs.toWkt()) if crs is not None else "",
@@ -725,7 +727,9 @@ def classify_run(run, kw, resume=True, gate=False, dam_folder=None, progress=Non
     key = run_key(kw)
     if resume:
         old = load_result(out, key)
-        if old is not None and old.get("status") == "done":
+        # (a result saved before "tm11_incomplete" cannot say that its classes are a minimum:
+        # the run is classified again)
+        if old is not None and old.get("status") == "done" and "tm11_incomplete" in old:
             old["reused"] = True
             return old
     t0 = time.monotonic()
@@ -776,6 +780,23 @@ NO_BREACH_ITEM = "No breach"
 NOT_CLASSIFIED = "no breach - not classified"
 
 
+def _classes(r):
+    """"ND Low / TM 11 Low" of a run result, with the incomplete marks."""
+    return classes_text(r.get("nd"), r.get("tm11"), r.get("incomplete"),
+                        r.get("tm11_incomplete"))
+
+
+def _incomplete_note(runs):
+    """How many classified runs have a class that is a minimum, and why; "" when none."""
+    marks = [m for m in (incomplete_marks(r.get("incomplete"), r.get("tm11_incomplete"))
+                         for r in runs) if m]
+    if not marks:
+        return ""
+    kinds = sorted(set(marks))
+    return "the classes of {} of {} classified run(s) are a minimum: {}{}".format(
+        len(marks), len(runs), "; ".join(kinds[:3]), "; ..." if len(kinds) > 3 else "")
+
+
 def aggregate(items, match_units=MATCH_FT, no_breach_class=None):
     """Class distribution of an ensemble. items: [{"id", "weight", "status", "nd", "tm11",
     "lij", "structures": [...], ...}] - the classified runs (status "done") and the runs in
@@ -792,7 +813,8 @@ def aggregate(items, match_units=MATCH_FT, no_breach_class=None):
     Returns {"n", "n_breach", "weighted", "weight_note", "total_weight", "breach_weight",
     "nd": {cls: {"runs", "weight", "p", "p_breach", "ids"}}, "tm11": ..., "no_breach":
     {"runs", "weight", "p", "ids", "nd", "tm11", "basis"}, "structures": [...],
-    "lij": {"min", "mean", "max"}} (lives in jeopardy over the breach runs)."""
+    "lij": {"min", "mean", "max"} (lives in jeopardy over the breach runs), "incomplete":
+    _incomplete_note of the breach runs}."""
     ws, weighted, note = _weights(items)
     tot = sum(ws) or 1.0
     nb = [(it, w) for it, w in zip(items, ws) if it.get("status") == STATUS_NO_BREACH]
@@ -817,7 +839,9 @@ def aggregate(items, match_units=MATCH_FT, no_breach_class=None):
     no_breach = {"runs": len(nb), "weight": sum(w for _it, w in nb),
                  "p": sum(w for _it, w in nb) / tot, "ids": [it["id"] for it, _w in nb],
                  "nd": nbc.get("nd") or NOT_CLASSIFIED, "tm11": nbc.get("tm11") or
-                 NOT_CLASSIFIED, "basis": nbc.get("basis") or ""}
+                 NOT_CLASSIFIED, "basis": nbc.get("basis") or "",
+                 "incomplete": nbc.get("incomplete"),
+                 "tm11_incomplete": nbc.get("tm11_incomplete")}
     from . import history as HIS
     clusters = []
     for it, w in br:
@@ -854,6 +878,7 @@ def aggregate(items, match_units=MATCH_FT, no_breach_class=None):
             "total_weight": tot, "breach_weight": btot,
             "nd": dist("nd", ND_CLASSES), "tm11": dist("tm11", TM11_CLASSES),
             "no_breach": no_breach, "structures": srows,
+            "incomplete": _incomplete_note([it for it, _w in br]),
             "lij": {"min": min(v for v, _w in lij) if lij else 0.0,
                     "max": max(v for v, _w in lij) if lij else 0.0,
                     "mean": (sum(w * v for v, w in lij) / btot) if lij and btot else 0.0}}
@@ -882,8 +907,10 @@ def summary_line(agg, n_failed=0, reference=None, unfinished=False):
         _dist_text(agg["nd"], ND_CLASSES, nb), _dist_text(agg["tm11"], TM11_CLASSES, nb)))
     if nb["runs"]:
         text += ("; the dam did not fail in {} of {} run(s) (P {:.2f}) - the class "
-                 "probabilities are over all runs; the no-breach case alone: ND {} / TM 11 "
-                 "{}".format(nb["runs"], agg["n"], nb["p"], nb["nd"], nb["tm11"]))
+                 "probabilities are over all runs; the no-breach case alone: {}".format(
+                     nb["runs"], agg["n"], nb["p"], _classes(nb)))
+    if agg.get("incomplete"):
+        text += "; WARNING: " + agg["incomplete"]
     if n_failed:
         text += "; {} failed run(s) left out".format(n_failed)
     if reference and reference.get("mismatch"):
@@ -912,8 +939,10 @@ def _reference(dam_folder, info, base_kw, ens_root, reviews, resume, progress, l
                         _dam_name(dam_folder), info.get("baseline"), reviews)
     r = classify_run(run, kw, resume=resume, progress=progress, log=log)
     ref = {"status": r.get("status"), "nd": r.get("nd"), "tm11": r.get("tm11"),
+           "incomplete": r.get("incomplete"), "tm11_incomplete": r.get("tm11_incomplete"),
            "lij": r.get("lij"), "dam_nd": (snap or {}).get("nd"),
            "dam_tm11": (snap or {}).get("tm11"), "dam_time": (snap or {}).get("time"),
+           "dam_text": _classes(dict(snap or {}, tm11_incomplete=HIS.tm11_incomplete(snap))),
            "message": r.get("message") or "", "mismatch": False}
     if r.get("status") == "done" and snap:
         ref["mismatch"] = (snap.get("nd") != r.get("nd") or snap.get("tm11") != r.get("tm11"))
@@ -980,10 +1009,9 @@ def run_ensemble(ensemble_folder, dam_folder, base_cfg=None, config_json=None,
                              sub(0, "Reference run"), None)
             step = 1
             if ref and ref.get("mismatch"):
-                say("WARNING: the reference run gives ND {} / TM 11 {}, the dam's last run ND {} "
-                    "/ TM 11 {} - the ensemble's settings or data do not reproduce the dam's "
-                    "classification".format(ref["nd"], ref["tm11"], ref["dam_nd"],
-                                            ref["dam_tm11"]))
+                say("WARNING: the reference run gives {}, the dam's last run {} - the "
+                    "ensemble's settings or data do not reproduce the dam's "
+                    "classification".format(_classes(ref), ref["dam_text"]))
         results = []
         seeds = [os.path.join(dam_folder, OUTPUT_FOLDER_NAME)]
         osm_from_run = None
@@ -1001,9 +1029,9 @@ def run_ensemble(ensemble_folder, dam_folder, base_cfg=None, config_json=None,
                      "structures": [], "gate": "", "reused": False,
                      "message": "the dam does not fail in this run (runner status 'no "
                                 "breach') - not classified, counted as 'No breach'; the "
-                                "no-breach case alone: ND {} / TM 11 {}".format(
-                                    nb_class.get("nd") or NOT_CLASSIFIED,
-                                    nb_class.get("tm11") or NOT_CLASSIFIED)}
+                                "no-breach case alone: {}".format(_classes(dict(
+                                    nb_class, nd=nb_class.get("nd") or NOT_CLASSIFIED,
+                                    tm11=nb_class.get("tm11") or NOT_CLASSIFIED)))}
                 results.append(r)
                 say("  {}: no breach (counted as 'No breach')".format(run["id"]))
                 continue
@@ -1024,8 +1052,8 @@ def run_ensemble(ensemble_folder, dam_folder, base_cfg=None, config_json=None,
                 if (downloads or not info["local"]) and osm_from_run is None and \
                         base_kw.get("osm_layer") in (None, "auto"):
                     osm_from_run = _outline_file_of(out)
-            say("  {}: {}".format(run["id"], "ND {} / TM 11 {}{}".format(
-                r.get("nd"), r.get("tm11"), " (kept from an earlier study)" if r.get("reused")
+            say("  {}: {}".format(run["id"], "{}{}".format(
+                _classes(r), " (kept from an earlier study)" if r.get("reused")
                 else "") if r["status"] == "done" else "FAILED - " + r.get("message", "")))
     except CancelledByUser:
         say("Cancelled - the runs finished so far are kept; run the ensemble again to "
@@ -1095,10 +1123,10 @@ def _no_breach_class(runs, info, base_kw, ens_root, name, reviews, resume, progr
     if r.get("status") != STATUS_DONE:
         return {"nd": None, "tm11": None, "basis": "{} (the no-breach flood could not be "
                 "classified: {})".format(NOT_CLASSIFIED, r.get("message") or "?")}
-    return {"nd": r.get("nd"), "tm11": r.get("tm11"),
-            "basis": "ND {} / TM 11 {} - {} ({}) classified on its own as a flood, not "
-                     "added to any class".format(r.get("nd"), r.get("tm11"), src["from"],
-                                                 os.path.basename(src["depth"]))}
+    return {"nd": r.get("nd"), "tm11": r.get("tm11"), "incomplete": r.get("incomplete"),
+            "tm11_incomplete": r.get("tm11_incomplete"),
+            "basis": "{} - {} ({}) classified on its own as a flood, not added to any "
+                     "class".format(_classes(r), src["from"], os.path.basename(src["depth"]))}
 
 
 def _outline_file_of(out):
@@ -1171,6 +1199,8 @@ def write_outputs(qa, dam_folder, agg, results, notes, ref, text, info):
             det = agg["weight_note"] if agg and agg["n"] else "no run"
             if agg and agg["n"] and agg["no_breach"]["runs"]:
                 det += "; P(class | the dam fails) = {}".format(_pct(v.get("p_breach", 0.0)))
+            if v["runs"] and agg.get("incomplete"):
+                det += "; " + agg["incomplete"]
             rows.append({"Section": section, "Item": c, "Runs": v["runs"],
                          "Weight": "{:g}".format(v["weight"]), "Probability": _pct(v["p"]),
                          "Run_IDs": " ".join(v["ids"]), "X": "", "Y": "", "CRS": "",
@@ -1223,7 +1253,9 @@ def run_row(r, dam_folder):
             "Parameters": _params_text(r.get("params")), "Baseline": r.get("baseline", ""),
             "Reused": "yes" if r.get("reused") else "",
             "Seconds": r.get("seconds", ""),
-            "Message": "; ".join(x for x in (r.get("message"), r.get("note")) if x),
+            "Message": "; ".join(x for x in (
+                incomplete_marks(r.get("incomplete"), r.get("tm11_incomplete")),
+                r.get("message"), r.get("note")) if x),
             "Output_Folder": os.path.relpath(r["folder"], dam_folder) if r.get("folder")
             else ""}
 
@@ -1246,16 +1278,15 @@ def render_html(dam_folder, agg, results, notes, ref, text, info):
            "<p class='caveat'><b>Read this first.</b> {}</p>".format(e(CAVEAT))]
     if ref and ref.get("mismatch"):
         out.append("<p class='warn'>The reference run (the dam's own rasters with the "
-                   "ensemble's settings and data) gives ND {} / TM 11 {}, the dam's last run "
-                   "({}) ND {} / TM 11 {}: the ensemble does not reproduce the dam's "
-                   "classification - find out why before using these numbers.</p>".format(
-                       e(str(ref.get("nd"))), e(str(ref.get("tm11"))),
-                       e(str(ref.get("dam_time") or "")), e(str(ref.get("dam_nd"))),
-                       e(str(ref.get("dam_tm11")))))
+                   "ensemble's settings and data) gives {}, the dam's last run ({}) {}: the "
+                   "ensemble does not reproduce the dam's classification - find out why "
+                   "before using these numbers.</p>".format(
+                       e(_classes(ref)), e(str(ref.get("dam_time") or "")),
+                       e(ref["dam_text"])))
     elif ref:
         out.append("<p class='note'>Reference run (the dam's own rasters with the ensemble's "
-                   "settings and data): ND {} / TM 11 {}{}.</p>".format(
-                       e(str(ref.get("nd"))), e(str(ref.get("tm11"))),
+                   "settings and data): {}{}.</p>".format(
+                       e(_classes(ref)),
                        " - the same as the dam's last run" if ref.get("dam_nd") else
                        " (the dam has no last-run snapshot to compare with)"))
     out.append("<p class='note'><b>{}</b></p>".format(e(text)))

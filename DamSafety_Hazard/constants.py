@@ -231,6 +231,37 @@ TM11_REF = "USBR ACER Technical Memorandum No. 11 (1988)"
 TM11_PERSONS_PER_DWELLING = 3      # "three residents per dwelling"
 TM11_SIGNIFICANT_MAX_LIJ = 6       # Table 1: Low 0, Significant 1-6, High > 6
 
+
+# ------------------------------------------------------------------------------
+# A class that is a minimum: the one wording, wherever a person reads a class.
+# `incomplete` is the list classification._incomplete makes (what was not evaluated).
+# The class word stays first - the summary and the run log are parsed back.
+# ------------------------------------------------------------------------------
+def incomplete_text(incomplete):
+    """"INCOMPLETE (structures, roads)", or "" when everything was evaluated."""
+    names = ", ".join(str(x) for x in incomplete or ())
+    return "INCOMPLETE ({})".format(names) if names else ""
+
+
+def marked_class(cls, incomplete):
+    """The class word with its incomplete mark after it (as given when complete or empty)."""
+    mark = incomplete_text(incomplete)
+    return "{} - {}".format(cls, mark) if cls and mark else cls
+
+
+def classes_text(nd, tm11, nd_incomplete=None, tm11_incomplete=None):
+    """"ND Low / TM 11 Low", each class with its own incomplete mark."""
+    return "ND {} / TM 11 {}".format(marked_class(nd, nd_incomplete),
+                                     marked_class(tm11, tm11_incomplete))
+
+
+def incomplete_marks(nd_incomplete, tm11_incomplete):
+    """The marks alone, for a message beside bare class words: "ND INCOMPLETE (...), TM 11
+    INCOMPLETE (...)", or "" when both are complete."""
+    return ", ".join("{} {}".format(name, incomplete_text(inc)) for name, inc in (
+        ("ND", nd_incomplete), ("TM 11", tm11_incomplete)) if inc)
+
+
 # ------------------------------------------------------------------------------
 # North Dakota Dam Safety Standards Policy REG_05.2026 (effective 2026-04-01)
 # Section 5.2 Failure Consequences

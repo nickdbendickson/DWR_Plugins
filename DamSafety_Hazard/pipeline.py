@@ -24,7 +24,7 @@ from .constants import (
     DEFAULT_VEHICLE_OCCUPANCY, DEFAULT_VEHICLE_SPEED_MPH, RAIL_CROSSING_SEARCH_MI,
     DEFAULT_EXTENT_BUFFER_FT, DEFAULT_NEAR_THRESHOLD_FT, DEFAULT_INCREMENTAL_DEPTH_FT,
     DEFAULT_ACCESS_SEARCH_FT, DEFAULT_WARNING_ISSUED_HR, ND_RANK, DAM_SEARCH_FT, LIFELINE_SOURCES,
-    lifeline_fetches,
+    lifeline_fetches, classes_text, marked_class,
     ND_ROADS_URL, HPMS_ND_URLS, ND_COUNTY_ROADS_URL,
     GRP_RESULTS, GRP_ZONES, GRP_SAMPLES, GRP_HYDRAULICS, GRP_EAP, STRUCTURES_FAMILY, SUBDIR_CLASSIFICATION, SUBDIR_EAP, SUBDIR_QA, OUTPUT_SUBDIRS, MAPBOOK_DEFAULT_SCALE, TRAVEL_STATION_MI, DEFAULT_PARCEL_MAX_ACRES,
     HYDRO3DHP_FLOWLINE_URL, NDDOT_AADT_URL, NDDOT_AADT_LAYERS, ZONE_LABELS, CROSSING_RADIUS_FT,
@@ -899,6 +899,13 @@ def resolve_boundary_file(cfg, log=None):
     return out
 
 
+def _classes(res, key=""):
+    """"ND Low / TM 11 Low" of a result dict, with the incomplete marks. key "_total": the
+    classes without the baseline."""
+    nd, tm11 = res["nd" + key], res["tm11" + key]
+    return classes_text(nd["cls"], tm11["cls"], nd.get("incomplete"), tm11.get("incomplete"))
+
+
 def run_classification(cfg, progress=None, log=None, deferred=False):
     """Returns a dict: governing, per-scenario results, lines, outputs,
     structs, layers. Every run (also a failed one) leaves
@@ -940,8 +947,7 @@ def finish_run(res, progress=None, log=None):
         for fn in list(run.post):
             fn()
         del run.post[:]                       # res["post"] is this list
-        status = "ND {} / TM 11 {} (governing scenario {})".format(
-            res["nd"]["cls"], res["tm11"]["cls"], res["governing"])
+        status = "{} (governing scenario {})".format(_classes(res), res["governing"])
         _si_csv_copies(run)
         return res
     except Exception as e:
@@ -1742,6 +1748,8 @@ def _write_dam_record(run, cfg, res):
         tm = res.get("tm11") or {}
         rec.add_status("classified", DAM_RECORD_TOOL, PLUGIN_VERSION, result={
             "nd_class": nd.get("cls"), "tm11_class": tm.get("cls"),
+            "nd_incomplete": list(nd.get("incomplete") or ()),
+            "tm11_incomplete": list(tm.get("incomplete") or ()),
             "lives_in_jeopardy": tm.get("lij"), "governing": res.get("governing"),
             "output_folder": os.path.relpath(run.out, folder)
             if os.path.normcase(os.path.abspath(run.out)).startswith(
@@ -1749,7 +1757,8 @@ def _write_dam_record(run, cfg, res):
             "chain": chain, "quick_rerun": bool(cfg.get("quick_rerun"))})
         rec.save()
         run.sources.append("dam.json: status 'classified' recorded ({} / {})".format(
-            nd.get("cls"), tm.get("cls")))
+            marked_class(nd.get("cls"), nd.get("incomplete")),
+            marked_class(tm.get("cls"), tm.get("incomplete"))))
     except ValueError as e:
         run.log(">>> WARNING: dam.json not updated ({}) - it is left as it is".format(e))
     except CancelledByUser:
@@ -2004,18 +2013,25 @@ def _classify_and_write(run, cfg, state):
         s_class = DVC.structs_for_rule(s_view, hab_rule)
         s_other = DVC.structs_for_rule(s_view, DVC.RULE_REVIEWED
                                        if hab_rule == DVC.RULE_LEGACY else DVC.RULE_LEGACY)
+        tm_flags = {"structs_evaluated": inputs.get("structs_on", True),
+                    "roads_evaluated": inputs["roads_on"],
+                    "structs_failed": int(res.get("structs_failed") or 0)}
         try:
             nd = classify_nd(s_class, r_view, l_view, judgment_as_probable=nd_judge,
                              one_d=one_d,
                              roads_evaluated=inputs["roads_on"], rail_evaluated=inputs["rail_on"],
                              structs_evaluated=inputs.get("structs_on", True),
                              structs_failed=int(res.get("structs_failed") or 0))  # audit R2
-            tm11 = classify_tm11(s_class, r_view, judgment_as_probable=judge)
+            tm11 = classify_tm11(s_class, r_view, judgment_as_probable=judge, **tm_flags)
             if nd.get("structs_failed"):                                   # audit R2
                 run.log(">>> WARNING: {}: ND classification {} is INCOMPLETE - {} structure(s) "
                         "could not be evaluated and are not counted as dry; re-run or review "
                         "them before the class is used".format(
                             sc.name, nd["cls"].upper(), nd["structs_failed"]))
+            if tm11["incomplete"]:
+                run.log(">>> WARNING: {}: ACER TM 11 classification {}; the lives in jeopardy "
+                        "and the class are a minimum".format(
+                            sc.name, marked_class(tm11["cls"].upper(), tm11["incomplete"])))
         except Exception as e:
             run.log(">>> ERROR: classification failed for {}: {}: {}".format(
                 sc.name, type(e).__name__, e))
@@ -2045,7 +2061,7 @@ def _classify_and_write(run, cfg, state):
             except Exception as e:              # noqa - never fails the result
                 run.log("ND class without judgment-zone items: {}".format(e))
         try:                                    # 2.18.54: class resting on lone 911 points
-            lone_point_judgment(nd, tm11, s_view, r_view, l_view,
+            lone_point_judgment(nd, tm11, s_view, r_view, l_view, res=res, cfg=cfg,
                                 judgment_as_probable=nd_judge, tm11_judgment=judge,
                                 one_d=one_d, roads_evaluated=inputs["roads_on"],
                                 rail_evaluated=inputs["rail_on"],
@@ -2054,7 +2070,7 @@ def _classify_and_write(run, cfg, state):
             run.log("lone 911 point check: {}".format(e))
         try:                                    # 2.18.54 review 2: the 300 ft rule's drops
             ms_rule_judgment(nd, tm11, s_view, r_view, l_view, judgment_as_probable=nd_judge,
-                             tm11_judgment=judge,
+                             tm11_judgment=judge, res=res, cfg=cfg,
                              clip_fn=clips.clip,
                              misplaced_m=float(cfg.get("misplaced_911_m") or 0) or None,
                              one_d=one_d, roads_evaluated=inputs["roads_on"],
@@ -2066,6 +2082,7 @@ def _classify_and_write(run, cfg, state):
             vh = velocity_hinge_judgment(nd, tm11, s_class, r_view, l_view,
                                          near_ft=cfg["near_ft"],
                                          borderline_higher=cfg["borderline_higher"],
+                                         res=res, cfg=cfg, view=s_view,
                                          judgment_as_probable=nd_judge, tm11_judgment=judge,
                                          one_d=one_d, roads_evaluated=inputs["roads_on"],
                                          rail_evaluated=inputs["rail_on"],
@@ -2091,7 +2108,8 @@ def _classify_and_write(run, cfg, state):
                                structs_failed=int(res.get("structs_failed") or 0))
             extra_criteria(nd_t, structs, res, cfg, total=True)
             res["nd_total"] = nd_t
-            res["tm11_total"] = classify_tm11(structs, res["roads"], judgment_as_probable=judge)
+            res["tm11_total"] = classify_tm11(structs, res["roads"], judgment_as_probable=judge,
+                                              **tm_flags)
     clip_line = clips.summary()                 # 2.18.54 review 3: NAIP 2025 clips
     if clip_line:
         run.sources.append(clip_line)
@@ -3432,9 +3450,12 @@ def _result_items(run, gov, governing):
         "Future development": governing.get("future_geoms") or [],
     }
     items = [{"section": "Result", "item": "ND hazard classification (screening)",
-              "found": "", "result": nd["cls"].upper(), "geoms": []},
+              "found": "", "result": marked_class(nd["cls"].upper(), nd.get("incomplete")),
+              "geoms": []},
              {"section": "Result", "item": "ACER TM 11 (lives in jeopardy {:.1f})".format(
-                 tm11["lij"]), "found": "", "result": tm11["cls"].upper(), "geoms": []}]
+                 tm11["lij"]), "found": "",
+              "result": marked_class(tm11["cls"].upper(), tm11.get("incomplete")),
+              "geoms": []}]
     for c in nd.get("criteria", []):
         if c["section"] == "Result":
             continue
@@ -3668,15 +3689,15 @@ def _extra_sections(run, breaches, gov, qa_rows, inputs):
     scen = []
     for sc in breaches:
         r = run.results[sc.name]
-        line = "{}{}: ND {} / TM 11 {} (lives in jeopardy {:.1f})".format(
+        line = "{}{}: {} (lives in jeopardy {:.1f})".format(
             sc.name, " [GOVERNS]" if sc is gov and len(breaches) > 1 else "",
-            r["nd"]["cls"], r["tm11"]["cls"], r["tm11"]["lij"])
+            _classes(r), r["tm11"]["lij"])
         inc = r.get("incremental")
         if inc:
             line += "; incremental vs '{}': {} structure(s), {} road and {} rail stretch(es) " \
-                "charged to the breach (without baseline: ND {} / TM 11 {})".format(
+                "charged to the breach (without baseline: {})".format(
                     inc["baseline"], inc["structures"], inc["roads"], inc["rails"],
-                    r["nd_total"]["cls"], r["tm11_total"]["cls"])
+                    _classes(r, "_total"))
         scen.append(line)
     sec["scenarios"] = scen
     ext = []

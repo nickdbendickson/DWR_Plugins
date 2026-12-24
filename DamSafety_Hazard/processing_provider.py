@@ -41,7 +41,7 @@ from qgis.core import (
 from .compat import _first
 from .constants import (
     PLUGIN_NAME, DEFAULT_EXTENT_BUFFER_FT, OUTPUT_FOLDER_NAME, MAPBOOK_SCALES,
-    MAPBOOK_DEFAULT_SCALE,
+    MAPBOOK_DEFAULT_SCALE, incomplete_marks, incomplete_text,
 )
 from .helpers import CancelledByUser, get_layer_path
 
@@ -167,6 +167,8 @@ def write_worker_result(path, cfg, res):
             "output_folder": cfg.get("output_folder") or "",
             "governing": str(res.get("governing") or ""),
             "nd": nd.get("cls") or "", "tm11": tm.get("cls") or "", "lij": lij,
+            "incomplete": list(nd.get("incomplete") or ()),
+            "tm11_incomplete": list(tm.get("incomplete") or ()),
             "reasons": [str(r) for r in (nd.get("reasons") or [])],
             "judgment_items": len(nd.get("judgment") or []),
             "report": str(res.get("report") or ""), "one_d": bool(cfg.get("one_d"))}
@@ -416,6 +418,10 @@ class ClassifyAlgorithm(_Base):
         self.addOutput(QgsProcessingOutputFolder("OUTPUT_FOLDER", "Output folder"))
         self.addOutput(QgsProcessingOutputString("ND_CLASS", "ND hazard class"))
         self.addOutput(QgsProcessingOutputString("TM11_CLASS", "ACER TM 11 class"))
+        self.addOutput(QgsProcessingOutputString("ND_INCOMPLETE", "What the ND class did not "
+                                                 "evaluate (empty: complete)"))
+        self.addOutput(QgsProcessingOutputString("TM11_INCOMPLETE", "What the ACER TM 11 class "
+                                                 "did not evaluate (empty: complete)"))
         self.addOutput(QgsProcessingOutputFile("REPORT_PDF", "PDF report"))
         self.addOutput(QgsProcessingOutputFile("SUMMARY", "Summary (TXT)"))
 
@@ -536,7 +542,10 @@ class ClassifyAlgorithm(_Base):
                 feedback.pushInfo("WARNING: the result file {} could not be written: {}"
                                   .format(result_path, e))
         return {"OUTPUT_FOLDER": cfg["output_folder"], "ND_CLASS": res["nd"]["cls"],
-                "TM11_CLASS": res["tm11"]["cls"], "REPORT_PDF": res.get("report"),
+                "TM11_CLASS": res["tm11"]["cls"],
+                "ND_INCOMPLETE": incomplete_text(res["nd"].get("incomplete")),
+                "TM11_INCOMPLETE": incomplete_text(res["tm11"].get("incomplete")),
+                "REPORT_PDF": res.get("report"),
                 "SUMMARY": os.path.join(cfg["output_folder"],
                                         "Hazard_Classification_Summary.txt")}
 
@@ -828,14 +837,17 @@ def _prepare_dam(folder, cfg_over):
 
 
 def _classified(row, nd_cls, tm11_cls, lij, reasons, judgment_items, report, one_d,
-                message=None):
-    """Fill a batch row of a classified dam (both modes write the same values)."""
+                message=None, incomplete=None, tm11_incomplete=None):
+    """Fill a batch row of a classified dam (both modes write the same values). The class
+    columns hold the class word; Message says what a class did not evaluate."""
+    marks = incomplete_marks(incomplete, tm11_incomplete)
+    if message is None:
+        message = _ONE_D_NOTE if one_d else ""
     row.update({"Status": "done", "ND_Class": nd_cls or "", "TM11_Class": tm11_cls or "",
                 "Lives_In_Jeopardy": "{:.1f}".format(float(lij or 0.0)),
                 "Governing_Reason": (list(reasons or []) or [""])[0][:250],
                 "Judgment_Items": judgment_items, "Report": report or "",
-                "Message": message if message is not None else
-                (_ONE_D_NOTE if one_d else "")})
+                "Message": "; ".join(x for x in (marks, message) if x)})
     return row
 
 
@@ -861,7 +873,8 @@ def _batch_sequential(folders, cfg_over, progress, log):
             nd = res["nd"]
             _classified(row, nd["cls"], res["tm11"]["cls"], res["tm11"]["lij"],
                         nd["reasons"], len(nd.get("judgment") or []), res.get("report"),
-                        kw["one_d"])
+                        kw["one_d"], incomplete=nd.get("incomplete"),
+                        tm11_incomplete=res["tm11"].get("incomplete"))
         except CancelledByUser:
             raise
         except Exception as e:
@@ -884,7 +897,8 @@ def _worker_outcome(row, ok, message, result_path, one_d, snap_mark):
     if res is not None:
         return _classified(row, res.get("nd"), res.get("tm11"), res.get("lij"),
                            res.get("reasons"), res.get("judgment_items", ""),
-                           res.get("report"), one_d)
+                           res.get("report"), one_d, incomplete=res.get("incomplete"),
+                           tm11_incomplete=res.get("tm11_incomplete"))
     folder = row["Folder"]
     mark = WT.file_mark(WT.snapshot_path(folder))
     snap = HIS.read_snapshot(WT.qa_folder(folder)) if mark != snap_mark else None
@@ -892,7 +906,8 @@ def _worker_outcome(row, ok, message, result_path, one_d, snap_mark):
         return _classified(row, snap.get("nd"), snap.get("tm11"), snap.get("lij"), [], "",
                            "", one_d, "classes read from QA/Last_Run_Snapshot.json - the "
                            "worker wrote no result file (is this plugin version enabled in "
-                           "the qgis_process profile?)")
+                           "the qgis_process profile?)", incomplete=snap.get("incomplete"),
+                           tm11_incomplete=HIS.tm11_incomplete(snap))
     row.update({"Status": "failed", "Message": "the worker finished but wrote neither its "
                 "result file nor a new QA/Last_Run_Snapshot.json"})
     return row

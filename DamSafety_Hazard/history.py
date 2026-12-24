@@ -18,6 +18,8 @@ import math
 import os
 import time
 
+from .constants import marked_class
+
 SNAPSHOT_FILE = "Last_Run_Snapshot.json"
 CHANGES_FILE = "Changes_Since_Last_Run.csv"
 SNAPSHOT_VERSION = 1
@@ -92,8 +94,8 @@ def make_snapshot(nd, tm11, structs, roads, lifelines, crs_id, dam_name, cfg, sc
             "plugin_version": _pv, "dam": dam_name, "crs": crs_id or "", "governing": governing,
             "nd": nd.get("cls"), "nd_reasons": list(nd.get("reasons") or []),
             "incomplete": list(nd.get("incomplete") or ()),
-            "tm11": tm11.get("cls"), "lij": round(float(
-                tm11.get("lij") or 0.0), 1),
+            "tm11": tm11.get("cls"), "tm11_incomplete": tm11.get("incomplete"),
+            "lij": round(float(tm11.get("lij") or 0.0), 1),
             "structures": st, "roads": rd,
             "lifelines": sorted({"{} ({})".format(n or "(unnamed)", c or "")
                                  for n, c in lifelines or []}),
@@ -111,6 +113,16 @@ def read_snapshot(folder):
             else None
     except (OSError, ValueError):
         return None
+
+
+def tm11_incomplete(snap):
+    """What the TM 11 class of a snapshot did not evaluate, or None when it does not say. A
+    snapshot without the field (or a result without it): its ND list less the railroads,
+    which TM 11 does not use."""
+    got = (snap or {}).get("tm11_incomplete")
+    if got is None and (snap or {}).get("incomplete") is not None:
+        got = [x for x in snap["incomplete"] if x != "railroads"]
+    return got
 
 
 def write_snapshot(folder, snap):
@@ -165,13 +177,20 @@ def diff(before, now, match_units):
         return ["No earlier run to compare with (first run with v2.5, or the snapshot was "
                 "removed)."], rows
     lines.append("Compared with the run of {}: ND {} -> {}, TM 11 {} -> {} (LIJ {} -> "
-                 "{}).".format(before.get("time", "?"), before.get("nd"), now.get("nd"),
-                               before.get("tm11"), now.get("tm11"), before.get("lij"),
-                               now.get("lij")))
+                 "{}).".format(before.get("time", "?"),
+                               marked_class(before.get("nd"), before.get("incomplete")),
+                               marked_class(now.get("nd"), now.get("incomplete")),
+                               marked_class(before.get("tm11"), tm11_incomplete(before)),
+                               marked_class(now.get("tm11"), tm11_incomplete(now)),
+                               before.get("lij"), now.get("lij")))
     if before.get("nd") != now.get("nd"):
         rows.append(["ND class", "dam", before.get("nd"), now.get("nd"), "", ""])
     if before.get("tm11") != now.get("tm11"):
         rows.append(["TM 11 class", "dam", before.get("tm11"), now.get("tm11"), "", ""])
+    for what, b, n in (("ND not evaluated", before.get("incomplete"), now.get("incomplete")),
+                       ("TM 11 not evaluated", tm11_incomplete(before), tm11_incomplete(now))):
+        if b is not None and n is not None and list(b) != list(n):  # None: older, not recorded
+            rows.append([what, "dam", ", ".join(b) or "-", ", ".join(n) or "-", "", ""])
     if (before.get("crs") or "") != (now.get("crs") or ""):
         lines.append("The analysis CRS changed ({} -> {}) - structures cannot be matched by "
                      "location.".format(before.get("crs") or "?", now.get("crs") or "?"))
