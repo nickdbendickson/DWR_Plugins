@@ -18,6 +18,9 @@ on:
       - "DamSafety_Runner/tests/test_boann_losses_more.py"
       - "DamSafety_Runner/tests/test_boann_ice_n_visc.py"
       - "DamSafety_Runner/tests/test_boann_metal_more.py"
+      - "DamSafety_Runner/tests/test_boann_metal_private.py"
+      - "DamSafety_Runner/tests/test_boann_first_step.py"
+      - "DamSafety_Runner/tests/test_boann_breach_trigger.py"
       - "DamSafety_Runner/tests/test_boann_breakline_thin_fill.py"
       - "DamSafety_Runner/tests/test_boann_structure.py"
       - "DamSafety_Runner/tests/test_boann_source_cfl.py"
@@ -81,8 +84,24 @@ jobs:
         run: python -m nd_breach_runner.tests.test_boann_source_cfl
       - name: advection deck runs plain ACC (Boann 9.0.0)
         run: python -m nd_breach_runner.tests.test_boann_acc_advection
+      # by name: the module's other tests are of the CPU build, which ci.yml's Runner fast suite runs
       - name: Boann 9 clean-room ACC (acc9; Apple GPU == float64 CPU)
-        run: python -m nd_breach_runner.tests.test_boann_acc9
+        run: >-
+          python -m nd_breach_runner.tests.test_boann_acc9
+          boann9_acc_lake_at_rest_every_edge_kind
+          boann9_acc_closed_box_dam_break_conserves_mass
+          boann9_acc_inflow_balance_and_breach_cell_ignores_cfl
+          boann9_acc_rain_fills_a_closed_box_to_rate_times_time
+          boann9_acc_manning_normal_depth
+          boann9_acc_level_edge_fills_and_drains
+          boann9_acc_breach_in_terrain_writes_bed_and_pool
+          boann9_acc_gauges_measure_the_8x_faces
+          boann9_acc_cpu_threads_bit_identical
+          boann9_acc_dry_tile_skip_changes_nothing
+          boann9_acc_float32_cpu_build_matches_float64
+          boann9_acc_metal_matches_float64
+          boann9_acc_metal_adds_all_the_water_at_any_depth
+          boann9_acc_metal_losses_keep_the_rain
       - name: The Mac OpenMP CPU build
         run: python -m nd_breach_runner.tests.test_boann_dry_skip
       - name: FV / FV2 / DG2 GPU dry-tile skip (on == off bit for bit)
@@ -116,8 +135,16 @@ jobs:
         run: python -m nd_breach_runner.tests.test_boann_terrain_breach
       - name: Water-level (HFIX / HVAR) boundary, GPU against the CPU build
         run: python -m nd_breach_runner.tests.test_boann_water_level
-      - name: Pump, thin-fill breakline and restart (Metal GPU == CPU build)
+      - name: Pump, thin-fill breakline, restart and a narrow flood (Metal GPU == CPU build)
         run: python -m nd_breach_runner.tests.test_boann_metal_more
+      - name: Grids in the GPU's own memory (DAMSAFETY_MF_METAL_MEM=private changes no result)
+        run: python -m nd_breach_runner.tests.test_boann_metal_private
+      - name: First step of an inflow on dry ground (FV2 and DG2 make no water)
+        run: python -m nd_breach_runner.tests.test_boann_first_step
+      - name: Rain on a deep reservoir reaches the breach trigger (ACC, float32)
+        run: >-
+          python -c "from nd_breach_runner.tests import test_boann_breach_trigger as t;
+          t.breach_trigger_is_met_by_rain_on_a_deep_reservoir_on_metal()"
       - name: Speed test (small valley)
         run: python -m DamSafety_Core.boann.hydro.bench --size small --out "$RUNNER_TEMP"
       - name: Speed test (medium valley, GPU only)

@@ -29,11 +29,15 @@ is a lower bound on the real flow.
 ```
 <QGIS python> cascade_case.py build --out BUILT --buffer 7000
 <QGIS python> boann_gate.py make BUILT ROOT
-<QGIS python> boann_gate.py run ROOT/boann_fv1_90
-<QGIS python> boann_gate.py run ROOT/boann_dg2_90
+DAMSAFETY_MF_BACKEND=cpu <QGIS python> boann_gate.py run ROOT/boann_fv1_90
+DAMSAFETY_MF_BACKEND=cpu <QGIS python> boann_gate.py run ROOT/boann_dg2_90
 <QGIS python> cascade_case.py score ROOT
 <QGIS python> boann_gate.py check ROOT
 ```
+
+`DAMSAFETY_MF_BACKEND=cpu` keeps the runs on the CPU build, which the gate is recorded on; without
+it a Mac's GPU or an Intel Arc on Windows is used. (In PowerShell:
+`$env:DAMSAFETY_MF_BACKEND = "cpu"` first.)
 
 `--buffer 7000` is required for Boann: at the default 3500 m the Edenville model's north edge is
 all NoData (the corridor reaches the edge of the terrain tile), and Boann refuses a .bci edge

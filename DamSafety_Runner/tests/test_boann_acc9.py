@@ -973,6 +973,9 @@ if __name__ == "__main__":
     import sys
     from nd_breach_runner.tests.registry import TESTS
     names = sys.argv[1:]                    # some tests by name, or all of them
+    unknown = set(names) - {fn.__name__ for fn in TESTS if fn.__module__ == "__main__"}
+    if unknown:                             # a renamed test must not drop out of a CI job unseen
+        raise SystemExit("no such test here: " + ", ".join(sorted(unknown)))
     for fn in list(TESTS):
         if fn.__module__ == "__main__" and (not names or fn.__name__ in names):
             try:

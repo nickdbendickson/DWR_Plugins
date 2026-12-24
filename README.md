@@ -107,14 +107,16 @@ Windows, Linux x64 and Apple Silicon.
    sample dam…*: it sets up one real dam with its terrain and opens the breach Runner on it.
 3. **Boann** (the default flood engine; nothing to install from a release). It lives in DamSafety
    Core and runs every solver on any CPU. On a Mac with Apple silicon it uses the Metal GPU by
-   itself; on Windows the CPU build is the default and an Intel Arc or other OpenCL GPU is
-   opt-in. Release zips carry the CPU libraries. From a checkout (route 1) the first run compiles
-   them once with the computer's C++ compiler (`c++`, `clang++` or `g++`; on Windows MinGW-w64
-   `g++`, for example from Git for Windows or MSYS2), which takes a minute or two. To install
-   one: Linux `sudo apt install g++`; macOS `xcode-select --install`; Windows MSYS2
-   (`pacman -S mingw-w64-ucrt-x86_64-gcc`, then put its `ucrt64\bin` on PATH). Which Boann
-   solver and cell size to pick for which job is in `docs/USER_GUIDE.md`, *Your first dam* and
-   *Which flood engine to pick*.
+   itself. On Windows with an Intel Arc, ACC, FV1, FV2, DG2 and sub-grid FV use the Arc by
+   themselves, while NIT and the quadtree solvers run on the CPU; any other OpenCL GPU has to be
+   asked for. Set `DAMSAFETY_MF_BACKEND=cpu` before starting QGIS to use the CPU for every solver;
+   the run report's *Boann ran on* row says which was used. Release zips carry the CPU libraries.
+   From a checkout (route 1) the first run compiles them once with the computer's C++ compiler
+   (`c++`, `clang++` or `g++`; on Windows MinGW-w64 `g++`, for example from Git for Windows or
+   MSYS2), which takes a minute or two. To install one: Linux `sudo apt install g++`; macOS
+   `xcode-select --install`; Windows MSYS2 (`pacman -S mingw-w64-ucrt-x86_64-gcc`, then put its
+   `ucrt64\bin` on PATH). Which Boann solver and cell size to pick for which job is in
+   `docs/USER_GUIDE.md`, *Your first dam* and *Which flood engine to pick*.
    **Boann is all a run needs.** Steps 4 and 5 (LISFLOOD-FP and ANUGA) are optional, as is
    HEC-RAS (the Runner writes a HEC-RAS 2D package; HEC-RAS itself is installed separately).
 4. **LISFLOOD-FP** (optional: only to match an existing LISFLOOD-FP model; a build with the

@@ -142,9 +142,10 @@ def engine_note(index, cell_m=None):
             return "Recommended (auto) could not be checked ({})".format(e)
     if i == 1:
         return ("Boann, fast (ACC): the everyday run, on 4 m cells. No separate install; it "
-                "runs on a Mac GPU, OpenCL or the CPU. Tick Final run (EAP) for a result you sign. "
-                "Recommended (auto) picks Boann on a Mac with an Apple GPU, otherwise "
-                "LISFLOOD-FP when that is installed, otherwise Boann on the CPU.")
+                "runs on a Mac's GPU, on an Intel Arc on Windows, or on the CPU. Tick Final run "
+                "(EAP) for a result you sign. Recommended (auto) picks Boann on a Mac with "
+                "an Apple GPU, otherwise LISFLOOD-FP when that is installed, otherwise Boann (on "
+                "an Intel Arc on Windows, else on the CPU).")
     return ""
 
 

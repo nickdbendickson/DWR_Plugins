@@ -239,8 +239,18 @@ checks, so a renamed Runner setting or a changed routing shows there.
 `boann_dg2_60.json` beside `as_observed.json` (the observed breach with Boann ACC, with Boann
 sub-grid FV and Boann sub-grid local inertial, each at its default r = 4, so 120 m cells that
 keep their 30 m sub-cells, and with Boann DG2 on 60 m cells; the Boann sub-grid channels run went
-with that engine, retired in Boann 8.8.0). After
-`score.py CASE --runs boann_acc,boann_subfv,boann_subli,boann_dg2_60`,
+with that engine, retired in Boann 8.8.0). Run each one on the CPU build, which the gate is recorded
+on; without the variable a Mac's GPU or an Intel Arc on Windows is used (in PowerShell set it first:
+`$env:DAMSAFETY_MF_BACKEND = "cpu"`):
+
+```
+DAMSAFETY_MF_BACKEND=cpu <QGIS python> DamSafety_Runner/scripts/ndbreach_cli.py run CASE/boann_acc.json
+DAMSAFETY_MF_BACKEND=cpu <QGIS python> DamSafety_Runner/scripts/ndbreach_cli.py run CASE/boann_subfv.json
+DAMSAFETY_MF_BACKEND=cpu <QGIS python> DamSafety_Runner/scripts/ndbreach_cli.py run CASE/boann_subli.json
+DAMSAFETY_MF_BACKEND=cpu <QGIS python> DamSafety_Runner/scripts/ndbreach_cli.py run CASE/boann_dg2_60.json
+```
+
+After `score.py CASE --runs boann_acc,boann_subfv,boann_subli,boann_dg2_60`,
 `boann_gate.py check CASE` compares each run with `boann_baseline.json` and exits 1 when it got
 worse by more than the band.
 `.github/workflows/boann-validation.yml` does all of it on every pull request that touches Boann.

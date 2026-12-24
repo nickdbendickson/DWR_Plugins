@@ -58,6 +58,7 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUNBUFFERED: "1"
+      DAMSAFETY_MF_BACKEND: cpu   # these gates are of the CPU build
     steps:
       - uses: actions/checkout@v7
       # the CPU kernel cache under the runner's temp folder (the runner context is not available
@@ -130,6 +131,7 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUNBUFFERED: "1"
+      DAMSAFETY_MF_BACKEND: cpu   # these gates are of the CPU build
     steps:
       - uses: actions/checkout@v7
       - name: Engine cache folder
@@ -209,6 +211,7 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUNBUFFERED: "1"
+      DAMSAFETY_MF_BACKEND: cpu   # these gates are of the CPU build
       DAMSAFETY_MF_THREADS: "2"
     steps:
       - uses: actions/checkout@v7
