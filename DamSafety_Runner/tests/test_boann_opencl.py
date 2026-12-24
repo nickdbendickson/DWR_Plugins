@@ -7,7 +7,7 @@ files, translated to OpenCL C, on a GPU that is not Apple's (Intel Arc, AMD, NVI
   held to (test_metalflood.metalflood_gpu_matches_cpu_build and the FV2 / DG2 twins), two OpenCL
   runs bit for bit, and the dry-tile skip on == off bit for bit on OpenCL.
 
-OpenCL is never picked by 'auto'; nothing here changes a run that does not ask for it."""
+'auto' picks OpenCL only for an Intel Arc on Windows (test_boann_auto_backend.py)."""
 import os
 import shutil
 import tempfile
@@ -19,7 +19,7 @@ from nd_breach_runner.core.metalflood import backends as mfb
 from nd_breach_runner.core.metalflood import engine as mfe
 from nd_breach_runner.core.metalflood import engine_fv as fve
 from nd_breach_runner.core.metalflood import engine_subfv as sfe
-from nd_breach_runner.core.metalflood.cases import read_asc, valley_deck, diagonal_valley_deck
+from nd_breach_runner.core.metalflood.cases import read_asc, valley_deck, diagonal_valley_deck, slot_channel_deck
 from nd_breach_runner.core.metalflood.cases import write_asc as _write_asc
 from nd_breach_runner.tests.registry import Skip, test
 from nd_breach_runner.tests.test_boann_rain import _need_cpu_build
@@ -110,6 +110,29 @@ def boann_opencl_solvers_match_cpu_build():
                 assert abs(sb["mass_error_m3"]) < 1e-4 * max(sb["injected_m3"], 1.0), (solver, sb)
             print("  {:<4} OpenCL vs CPU: steps {} vs {}, worst {}".format(
                 solver, sb["steps"], sa["steps"], w))
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def boann_opencl_window_follows_a_narrow_flood():
+    """A flood 5 cells wide between high banks, FV1, FV2 and DG2: the water reaches the far end of
+    the channel, no water is lost, and the peak depths match the CPU build. Before Boann 14.16.4 a
+    SIMD group whose first cell was dry did not report its wet cells, the run window stopped
+    growing at row 71, and the water past it was lost."""
+    _need_opencl()
+    d = tempfile.mkdtemp(prefix="boann_ocl_slot_")
+    try:
+        for solver in ("fv1", "fv2", "dg2"):
+            a = slot_channel_deck(os.path.join(d, solver + "_cpu"))
+            b = slot_channel_deck(os.path.join(d, solver + "_ocl"))
+            sa = _run(solver, a, "cpu")
+            sb = _run(solver, b, "opencl")
+            h = _res(os.path.dirname(b), "max")
+            last = int(np.flatnonzero((h > 0.01).any(axis=1)).max())
+            assert last == h.shape[0] - 1, (solver, "the water stops at row", last)
+            assert abs(sb["mass_error_m3"]) < 1e-4 * sb["injected_m3"], (solver, sb)
+            _compare(os.path.dirname(a), os.path.dirname(b), sa, sb, solver + " slot")
     finally:
         shutil.rmtree(d, True)
 
@@ -334,6 +357,15 @@ def boann_opencl_copy_modes_agree():
 
 
 @test
+def boann_opencl_nit_rain_on_deep_water_keeps_its_volume():
+    """15.0.0: light rain on deep pools is all there on the OpenCL device too (test_boann_nit.py has the
+    why)."""
+    _need_opencl_device()
+    from nd_breach_runner.tests.test_boann_nit import _deep_rain_keeps_its_volume
+    _deep_rain_keeps_its_volume(lambda deck: _run("nit", deck, "opencl"), sim=1800.0)
+
+
+@test
 def boann_opencl_copy_modes_agree_with_a_breach():
     """The in-terrain breach reads the maxima at the notch and lowers z between batches: the same
     result files, byte for byte, in every way the grids reach the GPU (ACC, FV1)."""
@@ -406,13 +438,17 @@ def boann_opencl_full_profile_times_kernels_and_changes_nothing():
 if __name__ == "__main__":
     for fn in (boann_opencl_translates_every_kernel_file,
                boann_opencl_solvers_match_cpu_build,
+               boann_opencl_window_follows_a_narrow_flood,
                boann_opencl_fvq_matches_cpu_build,
                boann_opencl_accq_matches_cpu_build,
                boann_opencl_qt_culverts_match_cpu_build,
+               boann_opencl_qt_breach_matches_cpu_build,
+               boann_opencl_qt_losses_match_cpu_build,
                boann_opencl_subfv_matches_cpu_build,
                boann_opencl_repeats_bit_for_bit,
                boann_opencl_tile_skip_is_inert,
                boann_opencl_copy_modes_agree,
+               boann_opencl_nit_rain_on_deep_water_keeps_its_volume,
                boann_opencl_copy_modes_agree_with_a_breach,
                boann_opencl_fast_mode_within_tolerance,
                boann_opencl_full_profile_times_kernels_and_changes_nothing):
