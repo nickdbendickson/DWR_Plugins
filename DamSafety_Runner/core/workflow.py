@@ -892,7 +892,8 @@ def engine_key(st):
     """3.114.0: what the flood engine itself brings to a run that key_settings cannot see, for the
     checkpoint key: {"flood_cfl"} the Courant number an ACC-family run uses (the user's, else the
     engine's default, lisflood.acc_default_cfl - 0.6 since Runner 3.105.0 / Boann 8.0.0, 0.7
-    before), and {"boann_version"} for every Boann engine. A checkpoint written before 3.114.0
+    before), and {"boann_version", "boann_backend"} for every Boann engine: its version and the
+    device it would run on here (lisflood.boann_plan). A checkpoint written before 3.114.0
     has neither, so after a change of the default (or of Boann) it no longer matches: RESUME
     starts the dam over instead of reusing results made at the old default. {} for the built-in
     engine and LISFLOOD-FP's FV2 / MWDG2 solvers, whose earlier checkpoints still resume."""
@@ -904,6 +905,8 @@ def engine_key(st):
         k["flood_cfl"] = float(uc) if uc is not None else lfmod.acc_default_cfl(exe)
     if lfmod.is_gpu_any(exe):
         k["boann_version"] = lfmod.boann_version()
+        # the device too: a dam begun on the CPU (ACC: float64) does not go on on a GPU (float32)
+        k["boann_backend"] = lfmod.boann_plan(exe)[0]
     if boann_links_on(st):
         k["culvert_links"] = True        # 3.133.0: culverts are links, not cuts
     # 3.179.0: an ANUGA engine forced in the environment (NDBREACH_ANUGA_ENGINE: CPU ANUGA or
@@ -3657,7 +3660,9 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 "0.7, so it is not reused: starting over.".format(
                     model_dir, ", ".join("{} {}".format(k, v) for k, v in _parts[5].items())))
         else:
-            log("No matching checkpoint (nothing saved, or the settings changed): starting over.")
+            log("No matching checkpoint (nothing saved, or the settings{} changed): starting "
+                "over.".format(", Boann's version or its device" if lfmod.is_gpu_any(
+                    st.lisflood_exe) else ""))
     _detached_anuga_check(model_dir, state.key, log)       # 3.12.2
 
     # --- inflow point -------------------------------------------------------------
@@ -4505,6 +4510,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if bmsg not in warnings:
             warnings.append(bmsg)
             log(bmsg)
+    # the device Boann is expected to use; after the passes the report names the one(s) used
+    boann_on = lfmod.gpu_backend_note(st.lisflood_exe) if lfmod.is_gpu_any(st.lisflood_exe) else ""
     if lfmod.is_gpu(st.lisflood_exe):
         # 3.168.0: Boann's ACC is the suite's own clean-room local-inertial solver (Boann 8.7.0+),
         # and the final run for a result you sign is Boann FV1 (Runner 3.136.0), not LISFLOOD-FP
@@ -4512,8 +4519,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 "on {}), not LISFLOOD-FP itself. It matches LISFLOOD-FP 8.3 within millimetres "
                 "across the test cases (DWR-2801 at 30 m, Lake Delhi 2010). ACC is for "
                 "screening and everyday runs: for an EAP map or a class you sign, run it again "
-                "with 'Final run (EAP): Boann FV1 on 4 m cells' ticked.".format(
-                    lfmod.gpu_backend_note()))
+                "with 'Final run (EAP): Boann FV1 on 4 m cells' ticked.".format(boann_on))
         if gmsg not in warnings:
             warnings.append(gmsg)
             log(gmsg)
@@ -4528,8 +4534,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 "ditches instead of spreading: the flood edge is narrower and arrives early "
                 "(Soukup ravine, 16 m cells: 85% of the FV1 4 m wet area, about 10 min early). "
                 "Confirm a final hazard classification with a LISFLOOD-FP or FV1 run."
-                .format(
-                    lfmod.gpu_backend_note(), getattr(st, "user_subgrid_r", None) or 4))
+                .format(boann_on, getattr(st, "user_subgrid_r", None) or 4))
         if lmsg not in warnings:
             warnings.append(lmsg)
             log(lmsg)
@@ -4550,7 +4555,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 "itself. It is well balanced (lake at rest to machine precision) and reproduces the "
                 "analytical dam-break (Ritter) solution; it is a different numerical scheme from "
                 "LISFLOOD-FP, checked against HEC-RAS 2D, TRITON and laboratory dam breaks (see "
-                "docs/USER_GUIDE.md, Which flood engine to pick).".format(_scheme, lfmod.gpu_backend_note()))
+                "docs/USER_GUIDE.md, Which flood engine to pick).".format(_scheme, boann_on))
         if fmsg not in warnings:
             warnings.append(fmsg)
             log(fmsg)
@@ -4988,7 +4993,10 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     if stop_reason:
         report["cut_off"] = {
             "reason": stop_reason,
-            "detail": next((w for w in warnings if "still" in w.lower() or "cap" in w.lower() or "limit" in w.lower() or "hole" in w.lower()), stop_reason)
+            # not the engine's own sentence: Boann's says "shock-capturing"
+            "detail": next((w for w in warnings if not w.startswith("This run uses") and (
+                "still" in w.lower() or "cap" in w.lower() or "limit" in w.lower()
+                or "hole" in w.lower())), stop_reason)
         }
     # H08: a wide shallow sheet can carry a large share of the breach volume off the model
     # through its edges while every edge stays under the depth tolerance, so the modelled flood
@@ -5087,6 +5095,22 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         lf_base_arrays = write_qa("_base", lf_base_env, "lisflood", init_grid)
         res.gauges_base = dict(lf_base_env.gauges)
         add_pass_notes(warnings, lf_base_env.notes, os.path.join(model_dir, "lisflood_base"))
+
+    # the device(s) the passes did run on (an Arc that cannot start or hold the grid falls back)
+    _stats = [p.get("stats") or {} for p in iterations] + [getattr(lf_base_env, "stats", None) or {}]
+    devices = lfmod.boann_devices(_stats)
+    if devices:
+        report["boann_devices"] = devices
+        # once each: a resumed run's saved warnings already hold the corrected sentence
+        warnings[:] = list(dict.fromkeys(
+            w.replace("on " + boann_on, "on " + "; ".join(devices)) for w in warnings))
+    if len({s["boann_backend"] for s in _stats if s.get("boann_backend")}) > 1:
+        msg = ("Boann's passes of this dam did not all run on the same device: {}. Peak depths "
+               "normally agree within millimetres; to have one device throughout, set "
+               "DAMSAFETY_MF_BACKEND=cpu and run the dam again.".format("; ".join(devices)))
+        if msg not in warnings:
+            warnings.append(msg)
+            log(msg)
 
     # --- ANUGA ------------------------------------------------------------------------
     an_base_env = None
@@ -6863,6 +6887,7 @@ def _manifest_effective(report, summary, st):
                                             if "flood_cfl" in ek else None),
                "acc_theta": stats.get("acc_theta"),
                "boann_version": ek.get("boann_version"),
+               "boann_devices": report.get("boann_devices"),
                "passes": len(runs),
                "anuga_runs": len(report.get("anuga_runs") or []) or None}
         dam = report.get("dam") or {}
@@ -7032,6 +7057,8 @@ def render_report(r):
              "| Domain | {} x {} mi after {} run(s) of {} |".format(
                  s["domain_mi"][0], s["domain_mi"][1], s["lisflood_runs"],
                  r.get("flood_engine_short", "LISFLOOD-FP"))]
+    if r.get("boann_devices"):
+        lines.append("| Boann ran on | {} |".format("; ".join(r["boann_devices"])))
     if (r.get("dam_line") or {}).get("source"):           # 3.20.13
         lines.append("| Dam line | {} |".format(dwr_lines.describe(r["dam_line"])))
     _dl = dpc.report_line(r.get("dam_point_check"))      # 3.20.11 (critique 17)

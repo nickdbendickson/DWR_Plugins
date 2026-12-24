@@ -60,8 +60,10 @@ def test_kit_has_the_ported_boann_tests():
 
 
 def test_common_has_the_helpers_every_module_imports():
-    defined = {n.name for n in _tree(os.path.join(KIT_TESTS, "common.py")).body
-               if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+    body = _tree(os.path.join(KIT_TESTS, "common.py")).body
+    defined = {n.name for n in body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+    defined |= {t.id for n in body if isinstance(n, ast.Assign)   # and its constants (KERNEL_DIR)
+                for t in n.targets if isinstance(t, ast.Name)}
     for h in REQUIRED_HELPERS:
         assert h in defined, "tests/common.py lacks " + h
     for name in _py_files(KIT_TESTS):

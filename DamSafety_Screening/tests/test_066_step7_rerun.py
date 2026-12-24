@@ -77,6 +77,7 @@ try:
             assert p1["notes"] == ["flood reaches the terrain edge at the maximum clip - result truncated"], p1
             assert p1["reservoir_in_grid"] is False and p1["buildings_text"] == "none"
         assert set(rbs.previous_sim_rows(gp, "sd")) == {"DWR-3"}
+        assert "sim_engine" not in p1                                   # a layer without the engine: not recorded
         for dest in ("", None, "memory:", "TEMPORARY_OUTPUT", "ogr:dbname='x.gpkg' table=\"t\"",
                      os.path.join(base, "missing.gpkg")):
             assert rbs.previous_sim_rows(dest, "td") == {}, dest

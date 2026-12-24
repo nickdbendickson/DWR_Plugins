@@ -441,8 +441,8 @@ def metalflood_clock_and_clip_total_survive_a_clipping_batch():
         seen = {"t": 0.0, "clip": 0.0, "n": 0}
         orig = mod.Engine.batch
 
-        def batch(self, t, t_event, nsteps, clip, _o=orig):
-            out = dict(_o(self, t, t_event, nsteps, clip))
+        def batch(self, t, t_event, nsteps, clip, land=False, _o=orig):
+            out = dict(_o(self, t, t_event, nsteps, clip, land))
             if out["steps"]:
                 out["clip"] = out["clip"] + 0.25          # as if the depth >= 0 clip had acted
             seen["t"] += out["t_local"]
@@ -1019,30 +1019,42 @@ def sgc_engine_is_retired_and_its_slot_kept():
 def recommended_auto_engine_choice():
     """Runner 3.44.0: 'Recommended (auto)' is appended (no saved index moves), labels are plain (no
     'Apple GPU' - the engine also runs on the CPU), and choose_auto picks Boann ACC on an Apple GPU,
-    else an installed LISFLOOD-FP, else Boann on the CPU, else nothing (with a reason)."""
+    else an installed LISFLOOD-FP, else Boann on an Intel Arc (Windows) or on the CPU, else nothing
+    (with a reason). An Arc changes the words, not the engine."""
     import os
     import tempfile
     from unittest import mock
     from nd_breach_runner.core import lisflood as lf
     from nd_breach_runner.core.metalflood import backends as mfb
+    from nd_breach_runner.core.metalflood import opencl_backend as mfo
     for w in ("auto", " Auto ", "recommended", "Recommended (auto)"):
         assert lf.is_auto_word(w), w
     assert not lf.is_auto_word("gpu") and not lf.is_auto_word("")
     fake_lf = os.path.join(tempfile.mkdtemp(prefix="autolf_"), "lisflood")
     open(fake_lf, "w").close()
-    with mock.patch.object(mfb, "metal_available", return_value=(True, "M2 Pro")):
-        exe, why = lf.choose_auto(fake_lf)
-        assert exe == lf.GPU_EXE and "GPU" in why, why
-    with mock.patch.object(mfb, "metal_available", return_value=(False, "not macOS")):
-        exe, why = lf.choose_auto(fake_lf)
-        assert exe == fake_lf and "LISFLOOD-FP" in why, why
-        with mock.patch.object(mfb, "prebuilt_available", return_value=True):
-            exe, why = lf.choose_auto("")
-            assert exe == lf.GPU_EXE and "CPU" in why, why
-        with mock.patch.object(mfb, "prebuilt_available", return_value=False), \
-                mock.patch.object(mfb, "find_compiler", return_value=None):
-            exe, why = lf.choose_auto(os.path.join(os.path.dirname(fake_lf), "missing"))
-            assert exe == "" and "no flood engine" in why, why
+    env = {k: v for k, v in os.environ.items() if k != "DAMSAFETY_MF_BACKEND"}
+    with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.object(mfb, "metal_available", return_value=(True, "M2 Pro")):
+            exe, why = lf.choose_auto(fake_lf)
+            assert exe == lf.GPU_EXE and "GPU" in why, why
+        with mock.patch.object(mfb, "metal_available", return_value=(False, "not macOS")):
+            exe, why = lf.choose_auto(fake_lf)
+            assert exe == fake_lf and "LISFLOOD-FP" in why, why
+            with mock.patch.object(mfb, "prebuilt_available", return_value=True), \
+                    mock.patch.object(mfo, "arc_available", return_value=(False, "no Arc")):
+                exe, why = lf.choose_auto("")
+                assert exe == lf.GPU_EXE and "CPU" in why, why
+            arc = (True, "Intel(R) Arc(TM) Test GPU")
+            with mock.patch.object(mfb, "prebuilt_available", return_value=True), \
+                    mock.patch.object(mfo, "arc_available", return_value=arc), \
+                    mock.patch.object(sys, "platform", "win32"):
+                exe, why = lf.choose_auto("")
+                assert exe == lf.GPU_EXE and "Arc" in why and "CPU" not in why, why
+                assert lf.choose_auto(fake_lf)[0] == fake_lf
+            with mock.patch.object(mfb, "prebuilt_available", return_value=False), \
+                    mock.patch.object(mfb, "find_compiler", return_value=None):
+                exe, why = lf.choose_auto(os.path.join(os.path.dirname(fake_lf), "missing"))
+                assert exe == "" and "no flood engine" in why, why
     try:
         from nd_breach_runner import algorithms as algs
     except ImportError:
