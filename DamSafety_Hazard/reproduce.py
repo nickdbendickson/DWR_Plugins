@@ -66,7 +66,8 @@ import zipfile
 from .damsuite.safe_xml import ET
 
 from . import history as HIS
-from .constants import PLUGIN_NAME, PLUGIN_VERSION, SUBDIR_QA, LIFELINE_SOURCES, lifeline_names
+from .constants import PLUGIN_NAME, PLUGIN_VERSION, SUBDIR_QA, LIFELINE_SOURCES, \
+    classes_text, lifeline_names
 
 RUN_SETTINGS_FILE = "Run_Settings.json"
 PACKAGE_SETTINGS_FILE = "Run_Settings_package.json"
@@ -1382,14 +1383,15 @@ def reproduce(package_folder, work_folder, run=None, progress=None, log=None,
             rows.append(dict(zip(CHECK_FIELDS, ["Method", "Compared by " + text, fpath, "", "",
                                                 "", ""])))
     head = {"IDENTICAL": "IDENTICAL - the reproduction gives the same result as the package "
-                         "(ND {} / TM 11 {}, lives in jeopardy {})",
+                         "({}, lives in jeopardy {})",
             "DIFFERENT": "DIFFERENT - the reproduction does not give the package's result "
                          "({} difference(s), see below)",
             "NOT COMPARED": "NOT COMPARED - see below",
             "FAILED": "FAILED - the reproduction run did not finish"}[status]
     if status == "IDENTICAL":
-        head = head.format((now or {}).get("nd"), (now or {}).get("tm11"),
-                           (now or {}).get("lij"))
+        n = now or {}
+        head = head.format(classes_text(n.get("nd"), n.get("tm11"), n.get("incomplete"),
+                                        HIS.tm11_incomplete(n)), n.get("lij"))
     elif status == "DIFFERENT":
         head = head.format(sum(1 for r in rows if r["Kind"] == "Result"))
     summary = [head] + lines

@@ -55,7 +55,8 @@ import time
 import numpy as np
 
 from . import history as HIS
-from .constants import PLUGIN_NAME, PLUGIN_VERSION, OUTPUT_FOLDER_NAME, SUBDIR_QA, DAM_SEARCH_FT
+from .constants import PLUGIN_NAME, PLUGIN_VERSION, OUTPUT_FOLDER_NAME, SUBDIR_QA, \
+    DAM_SEARCH_FT, incomplete_marks, marked_class
 from .helpers import log_message, dam_display_name, prepare_output_path
 from .compat import MSG_WARNING
 
@@ -305,7 +306,8 @@ def _class_of(snapshot):
         return {"nd": "", "tm11": "", "lij": None, "time": "", "plugin_version": ""}
     return {"nd": snap.get("nd") or "", "tm11": snap.get("tm11") or "",
             "lij": snap.get("lij"), "time": snap.get("time") or "",
-            "plugin_version": snap.get("plugin_version") or ""}
+            "plugin_version": snap.get("plugin_version") or "",
+            "incomplete": snap.get("incomplete"), "tm11_incomplete": HIS.tm11_incomplete(snap)}
 
 
 def _snap_date(text):
@@ -585,10 +587,15 @@ def class_text(entry):
     c = entry.get("class") or {}
     bits = []
     if c.get("nd"):
-        bits.append("ND {}".format(c["nd"]))
+        bits.append("ND {}".format(marked_class(c["nd"], c.get("incomplete"))))
     if c.get("tm11"):
-        bits.append("TM 11 {}".format(c["tm11"]))
+        bits.append("TM 11 {}".format(marked_class(c["tm11"], c.get("tm11_incomplete"))))
     return " / ".join(bits) or "class unknown"
+
+
+def _class_marks(entry):
+    c = entry.get("class") or {}
+    return incomplete_marks(c.get("incomplete"), c.get("tm11_incomplete"))
 
 
 def _higher_class(down, up):
@@ -767,6 +774,9 @@ def _row(up, down, got, threshold, flag_on):
     if not msgs:
         msgs.append("{} is inside {}'s breach flood; depth below the screening threshold".format(
             down["name"], up["name"]))
+    for d in (up, down):
+        if _class_marks(d):
+            msgs.append("{}'s classes are a minimum: {}".format(d["name"], _class_marks(d)))
     return {"Upstream": up["name"], "Downstream": down["name"], "Depth_ft": _fmt(depth),
             "First_Arrival_hr": _fmt(got["arrival"]), "Velocity_fps": _fmt(got["velocity"]),
             "Max_Depth_Within_Tol_ft": _fmt(got["max_depth"]),
@@ -775,6 +785,7 @@ def _row(up, down, got, threshold, flag_on):
             "Upstream_TM11": (up.get("class") or {}).get("tm11", ""),
             "Downstream_ND": (down.get("class") or {}).get("nd", ""),
             "Downstream_TM11": (down.get("class") or {}).get("tm11", ""),
+            "Downstream_Incomplete": _class_marks(down),        # for summary_lines, not a column
             "Cascade_Candidate": "YES" if cascade else "no",
             "Class_Order_Flag": "YES" if order else ("no" if known else "unknown"),
             "Vintage_Flag": "YES" if vint else "no",
@@ -812,6 +823,8 @@ def _dam_rows(entries, rows):
             status = (status + "; " if status else "") + w
         if pt is None:
             status = (status + "; " if status else "") + "location unknown"
+        if _class_marks(e):
+            status = (status + "; " if status else "") + _class_marks(e)
         out.append({"Dam": e["name"], "Folder": e.get("folder", ""),
                     "Location": "{:.6f}, {:.6f}".format(pt[1], pt[0]) if pt else "location unknown",
                     "Location_Source": e.get("location_source", ""),
@@ -928,10 +941,11 @@ def summary_lines(res, max_rows=12):
     if not rows and read:
         lines.append("no dam lies in another dam's breach flood (within the tolerance)")
     for r in casc[:max_rows]:
-        lines.append("CASCADE CANDIDATE: {} -> {}: {} ft at {}{} ({} ND / {} TM 11)".format(
+        lines.append("CASCADE CANDIDATE: {} -> {}: {} ft at {}{} ({} ND / {} TM 11{})".format(
             r["Upstream"], r["Downstream"], r["Depth_ft"], r["Downstream"],
             ", arrival {} h".format(r["First_Arrival_hr"]) if r["First_Arrival_hr"] else "",
-            r["Downstream_ND"] or "?", r["Downstream_TM11"] or "?"))
+            r["Downstream_ND"] or "?", r["Downstream_TM11"] or "?",
+            "; " + r["Downstream_Incomplete"] if r.get("Downstream_Incomplete") else ""))
     for r in order[:max_rows]:
         lines.append("CLASS ORDER: {} -> {}: the downstream dam's hazard exceeds the upstream "
                      "dam's - check whether {}'s incremental consequences must include {}'s "

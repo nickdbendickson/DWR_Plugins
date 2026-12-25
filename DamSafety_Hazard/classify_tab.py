@@ -24,6 +24,7 @@ from .compat import (GEOM_POINT, GEOM_LINE, GEOM_POLYGON, MSG_CRITICAL, MSG_WARN
 from .constants import (
     TM11_PERSONS_PER_DWELLING, DEFAULT_MIN_UNVERIFIED_AREA_FT2,
     DEFAULT_VEHICLE_OCCUPANCY, DEFAULT_VEHICLE_SPEED_MPH, vehicle_curve_available,
+    marked_class,
     DEFAULT_NEAR_THRESHOLD_FT, DEFAULT_ACCESS_SEARCH_FT,
     DEFAULT_WARNING_ISSUED_HR, MAPBOOK_SCALES, MAPBOOK_DEFAULT_SCALE,
     TRAVEL_STATION_MI, DEFAULT_PARCEL_MAX_ACRES,
@@ -910,11 +911,10 @@ class ClassificationTabMixin(object):
         self.class_result_text.setPlainText("\n".join(lines))
         for line in lines:
             log_message(line)
-        nd, tm11 = res["nd"], res["tm11"]
-        self._update_status("Hazard classification: ND {} / TM 11 {}".format(
-            nd["cls"], tm11["cls"]), True)
-        self._log(">>> Hazard classification finished: ND {}, TM 11 {}".format(
-            nd["cls"], tm11["cls"]))
+        nd, tm11 = (marked_class(r["cls"], r.get("incomplete")) for r in (res["nd"],
+                                                                          res["tm11"]))
+        self._update_status("Hazard classification: ND {} / TM 11 {}".format(nd, tm11), True)
+        self._log(">>> Hazard classification finished: ND {}, TM 11 {}".format(nd, tm11))
         if hasattr(self, "_populate_review"):
             self._populate_review()
         if hasattr(self, "_populate_facility_review"):
@@ -1016,8 +1016,10 @@ class ClassificationTabMixin(object):
             "  (governing scenario: {})".format(res["governing"])
         veh = "" if vehicle_curve_available() else "  - motorists not counted"
         self.result_label.setText("ND: {}    ACER TM 11: {} (lives in jeopardy {:.1f}){}{}"
-                                  .format(nd["cls"].upper(), tm11["cls"].upper(), tm11["lij"],
-                                          gov, veh))
+                                  .format(marked_class(nd["cls"].upper(), nd.get("incomplete")),
+                                          marked_class(tm11["cls"].upper(),
+                                                       tm11.get("incomplete")),
+                                          tm11["lij"], gov, veh))
         items = res.get("result_items") or []
         self._result_rows = items
         t = self.result_table

@@ -25,7 +25,7 @@ import numpy as np
 from qgis.core import QgsRasterLayer, QgsCoordinateTransform
 
 from .constants import (CLASS_HIGH, CLASS_JUDGMENT, DEFAULT_INCREMENTAL_DEPTH_FT,
-                        vehicle_curve_available)
+                        marked_class, vehicle_curve_available)
 from .helpers import transform_xy, classify_values, curve_pair
 
 ROLE_BREACH, ROLE_BASELINE = "breach", "baseline"
@@ -639,7 +639,8 @@ def comparison_rows(results, governing=None):
         # scenario. Fall back to re-deriving for results from before this fix.
         wet_hab = r["wet_hab"] if "wet_hab" in r else wet_habitable(s_view)
         out.append({"Scenario": name, "Baseline": inc.get("baseline") or "-",
-                    "ND class": nd["cls"], "TM 11 class": tm["cls"],
+                    "ND class": marked_class(nd["cls"], nd.get("incomplete")),
+                    "TM 11 class": marked_class(tm["cls"], tm.get("incomplete")),
                     "Lives in jeopardy": "{:.1f}".format(tm["lij"]),
                     "Habitable structures flooded": str(wet_hab),
                     "Population at risk": "{:.0f}".format(c.get("par") or 0),

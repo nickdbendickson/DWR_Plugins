@@ -101,7 +101,7 @@ import time
 
 from . import history as HIS
 from .constants import PLUGIN_NAME, PLUGIN_VERSION, OUTPUT_FOLDER_NAME, SUBDIR_QA, \
-    SUBDIR_CLASSIFICATION
+    SUBDIR_CLASSIFICATION, incomplete_text
 from .damsuite import dam_record as DR, chain as CH
 
 HTML_FILE = "Dam_Portfolio.html"
@@ -245,6 +245,12 @@ def clean_nid(nid):
     return s if s and s.lower() not in ("none", "''", '""') else None
 
 
+def _incomplete_in(flags):
+    """The incomplete list of a class heading's flags (constants.incomplete_text), or None."""
+    m = re.search(r"INCOMPLETE \(((?:[^()]|\([^()]*\))*)\)", flags)
+    return m.group(1).split(", ") if m else None
+
+
 def summary_facts(parsed):
     """Classes, lives in jeopardy, NID and the optional-analysis lines from a
     parsed summary."""
@@ -257,6 +263,7 @@ def summary_facts(parsed):
         f["nd"] = cls.strip().capitalize()
         if flags.strip():
             f["nd_flags"] = flags.strip()
+        f["incomplete"] = _incomplete_in(flags)
         f["nd_reasons"] = [x for x in lines if not x.startswith("Basis:")]
     h, lines = section(parsed, "ACER TM 11 CLASSIFICATION")
     if h:
@@ -265,6 +272,7 @@ def summary_facts(parsed):
         if m:
             f["tm11"] = m.group(1).capitalize()
             f["lij"] = float(m.group(2))
+            f["tm11_incomplete"] = _incomplete_in(h[m.end():])
         f["tm11_lines"] = lines
     _h, lines = section(parsed, "NATIONAL INVENTORY OF DAMS")
     for x in lines:
@@ -1021,7 +1029,7 @@ def dam_row(folder, parent_watch=None, parent_series=None, screen_index=None, to
         # history.history_lines).
         inc = snap.get("incomplete")
         if inc:
-            notes.append("INCOMPLETE ({})".format(", ".join(str(x) for x in inc)))
+            notes.append(incomplete_text(inc))       # covers TM 11: its list is part of this
     else:
         if sf.get("nd"):
             row["ND_Class"] = sf["nd"]

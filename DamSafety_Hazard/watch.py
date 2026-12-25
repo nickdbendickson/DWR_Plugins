@@ -53,7 +53,8 @@ import tempfile
 import time
 
 from . import history as HIS
-from .constants import OUTPUT_FOLDER_NAME, SUBDIR_QA, PLUGIN_NAME, PLUGIN_VERSION
+from .constants import OUTPUT_FOLDER_NAME, SUBDIR_QA, PLUGIN_NAME, PLUGIN_VERSION, \
+    incomplete_marks
 
 WATCH_FIELDS = ["Alert", "Dam", "Status", "ND_Before", "ND_Now", "TM11_Before", "TM11_Now",
                 "LIJ_Before", "LIJ_Now", "Flooded_Habitable_Before", "Flooded_Habitable_Now",
@@ -152,6 +153,17 @@ def flooded_habitable(snap):
                if s.get("habitable") == "Yes" and s.get("outcome") not in _DRY)
 
 
+def _incomplete_bits(before, after):
+    """What the classes of the two runs did not evaluate: a class can read lower, or change,
+    only because a layer was missing."""
+    out = []
+    for when, snap in (("the earlier run", before), ("this run", after)):
+        marks = incomplete_marks((snap or {}).get("incomplete"), HIS.tm11_incomplete(snap))
+        if marks:
+            out.append("{}: {}".format(when, marks))
+    return out
+
+
 def summarise(name, folder, before, after, changes=()):
     """One watch row from the dam's snapshots before / after the re-run and
     the change rows of that run. Pure data: testable without QGIS."""
@@ -161,8 +173,9 @@ def summarise(name, folder, before, after, changes=()):
                 or "", "LIJ_Now": (after or {}).get("lij", ""),
                 "Flooded_Habitable_Now": flooded_habitable(after)})
     if before is None:
-        row.update({"Alert": ALERT_NEW, "Message": "no earlier run to compare with - this run "
-                    "is the baseline for the next watch"})
+        row.update({"Alert": ALERT_NEW, "Message": "; ".join(
+            ["no earlier run to compare with - this run is the baseline for the next watch"]
+            + _incomplete_bits(None, after))})
         return row
     row.update({"ND_Before": before.get("nd") or "", "TM11_Before": before.get("tm11") or "",
                 "LIJ_Before": before.get("lij", ""), "Compared_With": before.get("time") or "",
@@ -211,7 +224,7 @@ def summarise(name, folder, before, after, changes=()):
                    "changes NOT checked".format(HIS.CHANGES_FILE))
         if row["Alert"] == ALERT_NONE:
             row["Alert"] = ALERT_REVIEW
-    row["Message"] = "; ".join(why) or "no change"
+    row["Message"] = "; ".join((why or ["no change"]) + _incomplete_bits(before, after))
     return row
 
 

@@ -68,7 +68,7 @@ import numpy as np
 from .constants import (
     DEFAULT_NEAR_THRESHOLD_FT, DEFAULT_INCREMENTAL_DEPTH_FT,
     DEFAULT_VEHICLE_OCCUPANCY, DEFAULT_VEHICLE_SPEED_MPH, CLASS_HIGH, CLASS_JUDGMENT,
-    ZONE_LABELS, SUBDIR_QA, vehicle_curve_available,
+    ZONE_LABELS, SUBDIR_QA, vehicle_curve_available, incomplete_marks,
 )
 from .helpers import classify_values, curve_pair, prepare_output_path
 from .hazard import zone_margins
@@ -430,8 +430,13 @@ def _classify(structs, roads, rails, opts):
         s_view, r_view, l_view = structs, roads, rails
     nd = classify_nd(s_view, r_view, l_view, judgment_as_probable=opts["judgment"],
                      one_d=opts["one_d"], roads_evaluated=opts["roads_evaluated"],
-                     rail_evaluated=opts["rail_evaluated"])
-    tm = classify_tm11(s_view, r_view, judgment_as_probable=opts.get("tm11_judgment", True))
+                     rail_evaluated=opts["rail_evaluated"],
+                     structs_evaluated=opts["structs_evaluated"],
+                     structs_failed=opts["structs_failed"])
+    tm = classify_tm11(s_view, r_view, judgment_as_probable=opts.get("tm11_judgment", True),
+                       structs_evaluated=opts["structs_evaluated"],
+                       roads_evaluated=opts["roads_evaluated"],
+                       structs_failed=opts["structs_failed"])
     extra_criteria(nd, s_view, opts["res"] if opts["res"] is not None else {},
                    opts["cfg"] or {})
     return nd, tm
@@ -490,7 +495,8 @@ def run(structs, roads=None, rails=None, *, factors=DEFAULT_FACTORS, split=False
         incremental_ft=None, same_method=True, base_snap=None, incremental=None,
         roads_evaluated=True, rail_evaluated=True, occupancy=None, speed_mph=None,
         nd_base=None, tm11_base=None, chunk_cells=CHUNK_CELLS,
-        max_changes=MAX_CHANGES_PER_ROW, progress_cb=None):
+        max_changes=MAX_CHANGES_PER_ROW, progress_cb=None, structs_evaluated=True,
+        structs_failed=0):
     """Re-classify with scaled depth / velocity (see the module text).
 
     structs: the evaluated structures of ONE breach scenario, evaluated with
@@ -552,6 +558,7 @@ def run(structs, roads=None, rails=None, *, factors=DEFAULT_FACTORS, split=False
         "speed_mph": float(_opt(cfg, "speed_mph", DEFAULT_VEHICLE_SPEED_MPH)
                            if speed_mph is None else speed_mph),
         "roads_evaluated": bool(roads_evaluated), "rail_evaluated": bool(rail_evaluated),
+        "structs_evaluated": bool(structs_evaluated), "structs_failed": int(structs_failed or 0),
         "res": res, "cfg": cfg, "chunk_cells": max(1000, int(chunk_cells)),
         "max_changes": max(1, int(max_changes)), "veh": vehicle_curve_available(),
         "veh_vel": velocity, "_cache": {},
@@ -622,6 +629,11 @@ def run(structs, roads=None, rails=None, *, factors=DEFAULT_FACTORS, split=False
         del s2, r2, l2
     rows.sort(key=lambda r: (_MODE_ORDER[r["mode"]] if not r["is_base"] else -1, r["factor"]))
     verdict, cchanges = _verdict(base_row, rows, fac)
+    marks = incomplete_marks(nd0.get("incomplete"), tm0.get("incomplete"))
+    if marks:                                   # the same for every row: nothing is re-read
+        verdict += "; {} - the classes are a minimum".format(marks)
+        for r in rows:
+            r["note"] = "; ".join(x for x in (r["note"], marks) if x)
     if progress_cb:
         progress_cb(100, "Sensitivity done")
     result.update({

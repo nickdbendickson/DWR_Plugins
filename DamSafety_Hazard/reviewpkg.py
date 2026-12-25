@@ -58,7 +58,7 @@ import re
 import time
 import zipfile
 
-from .constants import PLUGIN_NAME, PLUGIN_VERSION
+from .constants import PLUGIN_NAME, PLUGIN_VERSION, classes_text
 from . import modelchain as MC
 
 REPORT_HTML = "Review_Report.html"
@@ -304,15 +304,18 @@ def _c_files(files):
 
 
 def _c_result(ctx):
+    from . import history as HIS
     s = ctx["snapshot"]
     if not s:
         return _item("C02", "Result as packaged", "no Last_Run_Snapshot.json in the package "
                      "(the run had 'compare with the last run' off) - see the summary in "
                      "01_Report", "MISSING", RECORD_DIR + "/Last_Run_Snapshot.json")
     return _item("C02", "Result as packaged",
-                 "run of {}: ND {} / TM 11 {} (lives in jeopardy {}), governing scenario {}"
+                 "run of {}: {} (lives in jeopardy {}), governing scenario {}"
                  "; {} flooded / cut-off habitable structure(s) in the snapshot".format(
-                     s.get("time") or "?", s.get("nd") or "?", s.get("tm11") or "?",
+                     s.get("time") or "?", classes_text(
+                         s.get("nd") or "?", s.get("tm11") or "?", s.get("incomplete"),
+                         HIS.tm11_incomplete(s)),
                      s.get("lij") if s.get("lij") is not None else "?",
                      s.get("governing") or "?",
                      sum(1 for x in s.get("structures") or [] if x.get("habitable") == "Yes")),

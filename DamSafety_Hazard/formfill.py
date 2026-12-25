@@ -36,7 +36,8 @@ from xml.sax.saxutils import escape as _xml_escape
 
 from . import history as HIS
 from . import portfolio as PF
-from .constants import PLUGIN_NAME, OUTPUT_FOLDER_NAME, SUBDIR_QA, SUBDIR_CLASSIFICATION
+from .constants import PLUGIN_NAME, OUTPUT_FOLDER_NAME, SUBDIR_QA, SUBDIR_CLASSIFICATION, \
+    marked_class
 
 VALUES_CSV = "Form_Values.csv"
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}")
@@ -56,13 +57,14 @@ FORM_KEYS = [
     ("HYDRAULIC_MODEL", "Hydraulic model type as the summary states it (1D / 2D)"),
     ("GOVERNING_SCENARIO", "Governing breach scenario (snapshot)"),
     ("ND_CLASS", "ND hazard potential classification, screening result (High / Medium / "
-                 "Low)"),
+                 "Low; followed by INCOMPLETE and what was not evaluated)"),
     ("ND_BASIS", "Basis of the ND classification as the summary states it"),
     ("ND_GOVERNING_CRITERION", "First ND reason of the summary - the criterion that sets the "
                                "class"),
     ("ND_GOVERNING_SECTION", "ND standards section of that reason (the [..] at its end)"),
     ("ND_REASONS", "All ND reasons of the summary, '; ' separated"),
-    ("TM11_CLASS", "USBR ACER TM 11 classification, screening result"),
+    ("TM11_CLASS", "USBR ACER TM 11 classification, screening result (followed by INCOMPLETE "
+                   "and what was not evaluated)"),
     ("LIVES_IN_JEOPARDY", "TM 11 lives in jeopardy (snapshot, else the summary)"),
     ("TM11_WITHOUT_JUDGMENT", "TM 11 class without the judgment-zone items (summary)"),
     ("ND_WITHOUT_JUDGMENT", "ND class without the judgment-zone items counted as probable "
@@ -174,7 +176,10 @@ def available_values(output_folder):
     v["HYDRAULIC_MODEL"] = parsed["header"].get("model")
     v["GOVERNING_SCENARIO"] = snap.get("governing") or None
     # ---- ND
-    v["ND_CLASS"] = snap.get("nd") or sf.get("nd")
+    # a form shows the class as text: the incomplete mark goes with it
+    marks = snap or sf
+    nd_inc, tm_inc = marks.get("incomplete"), HIS.tm11_incomplete(marks)
+    v["ND_CLASS"] = marked_class(snap.get("nd") or sf.get("nd"), nd_inc)
     _h, nd_lines = PF.section(parsed, "ND HAZARD CLASSIFICATION")
     basis = [x for x in nd_lines if x.startswith("Basis:")]
     v["ND_BASIS"] = basis[0].split(":", 1)[1].strip() if basis else None
@@ -189,7 +194,7 @@ def available_values(output_folder):
         v["ND_GOVERNING_SECTION"] = m.group(1) if m else None
         v["ND_REASONS"] = "; ".join(reasons)
     # ---- TM 11
-    v["TM11_CLASS"] = snap.get("tm11") or sf.get("tm11")
+    v["TM11_CLASS"] = marked_class(snap.get("tm11") or sf.get("tm11"), tm_inc)
     lij = snap.get("lij") if snap.get("lij") is not None else sf.get("lij")
     v["LIVES_IN_JEOPARDY"] = _fmt(float(lij), 1) if lij is not None else None
     for x in sf.get("tm11_lines") or []:
@@ -197,10 +202,11 @@ def available_values(output_folder):
             # 2.21.1: "<TM 11 class> (TM 11 Table 1); ND class: <ND class>"
             val = x.split(":", 1)[1].strip()
             tm, _s, rest = val.partition(";")
-            v["TM11_WITHOUT_JUDGMENT"] = tm.replace("(TM 11 Table 1)", "").strip()
+            v["TM11_WITHOUT_JUDGMENT"] = marked_class(
+                tm.replace("(TM 11 Table 1)", "").strip(), tm_inc)
             m = re.search(r"ND class:\s*(\S+)", rest)
             if m:
-                v["ND_WITHOUT_JUDGMENT"] = m.group(1).capitalize()
+                v["ND_WITHOUT_JUDGMENT"] = marked_class(m.group(1).capitalize(), nd_inc)
     # ---- consequences
     _h, cons = PF.section(parsed, "CONSEQUENCES")
     for x in cons:

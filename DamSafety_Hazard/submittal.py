@@ -36,7 +36,7 @@ import time
 import zipfile
 
 from .constants import PLUGIN_NAME, PLUGIN_VERSION, ND_POLICY_REF, SUBDIR_QA, \
-    SUBDIR_CLASSIFICATION, SUBDIR_EAP
+    SUBDIR_CLASSIFICATION, SUBDIR_EAP, classes_text, marked_class
 
 SUBMITTAL_DIR = "Submittal"
 COVER_NAME = "Cover_Letter_TEMPLATE.txt"
@@ -187,8 +187,13 @@ def read_result(out_folder):
     jeopardy, governing scenario, time) from its snapshot, or {}."""
     from . import history as HIS
     snap = HIS.read_snapshot(os.path.join(out_folder, SUBDIR_QA)) or {}
-    return {k: snap.get(k) for k in ("dam", "nd", "tm11", "lij", "governing", "time")
-            if snap.get(k) is not None}
+    out = {k: snap.get(k) for k in ("dam", "nd", "tm11", "lij", "governing", "time")
+           if snap.get(k) is not None}
+    for k, inc in (("incomplete", snap.get("incomplete")),
+                   ("tm11_incomplete", HIS.tm11_incomplete(snap))):
+        if inc:
+            out[k] = inc
+    return out
 
 
 def missing_items(rows, data_missing=()):
@@ -214,8 +219,10 @@ def cover_letter(result, dam_name, enclosures, when=None, not_enclosed=None):
     engineer completes and signs it; the classification stated is the
     plugin's screening result until the engineer confirms it."""
     when = when or time.strftime("%B %d, %Y")
-    nd = str(result.get("nd") or "[ND hazard class]").upper()
-    tm = str(result.get("tm11") or "[TM 11 class]").upper()
+    nd = marked_class(str(result.get("nd") or "[ND hazard class]").upper(),
+                      result.get("incomplete"))
+    tm = marked_class(str(result.get("tm11") or "[TM 11 class]").upper(),
+                      result.get("tm11_incomplete"))
     lij = result.get("lij")
     lines = [
         "[Engineering firm letterhead]",
@@ -269,9 +276,10 @@ def readme(dam_name, result, rows, when, profile=None, data=None, chain="", warn
              "Made {} by {} v{} from the files of the last classification run".format(
                  when, PLUGIN_NAME, PLUGIN_VERSION), ""]
     if result:
-        lines += ["Run of {}: ND {} / TM 11 {} (governing scenario {})".format(
-            result.get("time") or "?", result.get("nd") or "?", result.get("tm11") or "?",
-            result.get("governing") or "?"), ""]
+        lines += ["Run of {}: {} (governing scenario {})".format(
+            result.get("time") or "?", classes_text(
+                result.get("nd") or "?", result.get("tm11") or "?", result.get("incomplete"),
+                result.get("tm11_incomplete")), result.get("governing") or "?"), ""]
     if profile:
         lines += ["Settings profile: '{}' (profile hash sha256 {}){}".format(
             profile.get("name") or "?", profile.get("sha256") or "?",
