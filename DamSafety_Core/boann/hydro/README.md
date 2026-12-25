@@ -25,6 +25,25 @@ the same kernels (a C++ compiler, or a prebuilt library); another OpenCL GPU run
 `--backend` or `DAMSAFETY_MF_BACKEND=metal|opencl|cpu` forces one: `cpu` brings back the
 float64 ACC, which can differ by more than round-off where ACC rings at a wet-dry front (theta 1).
 
+`--precision single|double` (Boann 16.1.0; `precision` in the deck, `DAMSAFETY_MF_PRECISION`) sets the
+numbers any solver computes in, on the CPU or a GPU:
+
+| Solver | CPU, `auto` | GPU, `auto` | `single` | `double` |
+|---|---|---|---|---|
+| `acc`, `accq`, `nit` | double | single | CPU, Metal, OpenCL | CPU, OpenCL |
+| `fv`, `fv2`, `dg2`, `fvq`, `subfv` | single | single | CPU, Metal, OpenCL | CPU, OpenCL |
+
+Single is right for most flood maps. Double is for a small inflow or light rain on deep water, for a
+mass balance that must close, and for checking whether a result depends on rounding. It needs an OpenCL
+GPU with double precision (`boann check` says which has it); no Apple GPU has, so there `--backend metal`
+stops and `auto` runs the CPU build. On Windows `auto` keeps to the Intel Arc in double as in single. A run never falls back to single by itself, and `run.json` records
+what ran.
+
+What double costs, on a valley of 1.1 million cells: next to nothing on the CPU (ACC 1.09, FV2 0.96, DG2 1.02
+times the single run). On an Intel Arc 140T: ACC 1.25, `accq` 1.4, FV1 1.7,
+`fvq` 1.9, NIT 2.1, sub-grid FV 3.0, FV2 3.6 and DG2 3.7 times, and its kernels take about twice as long to
+compile. (Measured with other programs running: take them as a guide.)
+
 ## Files
 
 | File | What it is |
@@ -33,6 +52,7 @@ float64 ACC, which can differ by more than round-off where ACC rings at a wet-dr
 | `kernels_fv.metal` | The shock-capturing HLLC finite-volume scheme (FV1/FV2/DG2), as Metal kernels. |
 | `mf_shim.h`, `cpu_kernels_fv.cpp` | The CPU build of `kernels_fv.metal`, compiled as C++, and the fast ASCII grid writer. |
 | `backends.py` | `MetalBackend` / `CpuBackend`, parameterised by a `Spec`: one Metal/`ctypes` and one C++ build path. |
+| `precision.py` | `--precision`: the words, and the double text of the finite-volume kernels, made from their float source. |
 | `fvdeck.py` | The FV family's deck (boundaries through `bc9.py`) and the terrain breach. |
 | `breach_trigger.py` | The breach file's optional level-and-duration start (`trigger_level_m`, `trigger_duration_s`), shared by every solver that cuts the notch. |
 | `engine_fv.py`, `engine_fv2.py`, `engine_dg2.py`, `engine_subfv.py`, `engine_nit.py` | The FV1/FV2/DG2, sub-grid FV and NIT drivers: the same deck and result files. |
@@ -61,6 +81,7 @@ compile smoke so a PATH stub without headers is skipped); it is compiled once in
 ```
 python3 boann.py run DECK.par [--solver acc|accq|fv|fv2|fvq|dg2|subfv|nit]
                               [--backend auto|metal|cpu|opencl]
+                              [--precision auto|single|double]
                               [--no-limiter] [--progress] [--quiet] [--stats-json stats.json]
                               [--profile]
 python3 boann.py run CASE.toml [--solver ...] [--backend ...]   # a TOML case (Boann 10.1.0)
@@ -69,6 +90,7 @@ python3 boann.py init [CASE.toml] [--preset everyday|final|screen]   # a comment
 python3 boann.py check        # the device a run would use here
 python3 boann.py solvers      # the solvers and the Runner engine words that pick each
 python3 boann.py version      # Boann's version (version.py) and each solver's
+python3 boann.py DECK.par [--solver ...] [--backend ...] [-v]   # the old short form of run: no other option
 ```
 
 From a Boann checkout use the repo-root `boann.py`, `python -m boann.hydro`, or after
@@ -134,8 +156,8 @@ value holds up to that time and the last from then on. Every solver ends a time 
 
 ACC, `accq` and NIT take a series' exact integral over each step. FV1, FV2, DG2, `fvq` and `subfv`
 read it once per time step (at the step's start, `subfv` at its end), so on a ramp they are off by up
-to half a step of the change. On dry ground a step is `initial_tstep` long (shorter on FV2 and DG2
-where a point inflow enters it, 15.0.1): a 10 minute storm in
+to half a step of the change. On dry ground a step is `initial_tstep` long (shorter where a point
+inflow enters it: FV2 and DG2 from 15.0.1, the others from 16.0.2): a 10 minute storm in
 one-minute rain data lost 4 % of its rain with `initial_tstep` 60, 1.6 to 1.9 % with 30, and 0.2 % or
 less with the default 10. Give these solvers an `initial_tstep` well under the spacing of the data,
 and write a sudden change as two knots at one time. They land on both knots of a lone jump written
@@ -208,7 +230,11 @@ the outflow over an open edge in steps of 1e-4 m3/s per cell face. Where a face 
 1e-3 m3/s (cells of 1 to 5 cm, or a thin sheet of rain water on cells of about 1 m), `outflow_m3`,
 the `.mass` outflow and the volume error can be well off, up to 90 % and more in tests. Depths and speeds
 do not use that sum. `run.json` warns when the error passes 1 % of the water. ACC on the CPU does not have
-this limit; on a GPU it adds the outflow up in the same steps.
+this limit; on a GPU it adds the outflow up in the same steps. Since 16.0.0 FV1, FV2, DG2 and `fvq` add in
+steps of 6e-8 m3/s where rain or melt falls, and plots of 1 to 10 m cells whose volume error read up to 18 % close
+to 0.02 %. Cells of 1 to 5 cm still read 2 to 100 % under rain. Without rain they add as before, so that no `.mass` file moves. There the sum also
+begins again from 0 past 429,000 m3/s of outflow, in FV2 and DG2 past 215,000: a dam break past that has
+`outflow_m3` far too low and a warning of a volume error (35 % in a test), and right depths.
 
 **0 for an interval.** An interval in the deck is in seconds of simulated time. A negative one, or
 one that is not a number, stops the run. `sampleint` and `ncint` longer than the run, or `inf`, count as 0;
@@ -596,23 +622,49 @@ in Boann 9.0.0, when the 8.x ACC kernels were deleted. `acc9` still names it.
   one `lossint` is a few micrometres, and on 150 m of water 10 and 15 mm of it came to 0, on 70 m 44 mm
   to 17 (ACC). Each cell is now owed what has not landed, and gets it with the next interval's: 1 to
   12.5 mm/h on 5 to 300 m come back to 0.02 mm in ACC, `accq` and NIT, and FV1 no longer loses it on deep water.
-  *Not cured in the finite-volume solvers.* FV1, FV2, DG2 and `fvq` compute in float32 on every backend, the
-  CPU included, and still lose rain on deep water, or make it, as in 14.19.1, and not only a light one. What a
-  flat closed pool gained of half an hour's rain, on cells of 10, 30 and 90 m (FV2 and `fvq` as FV1):
+  *The finite-volume solvers (Boann 16.0.0).* FV1, FV2, DG2 and `fvq` compute in float32 on every backend, the
+  CPU included, and up to 15.0.0 lost rain on deep water, or made it, and not only a light one. What a flat
+  closed pool gained of half an hour's rain then, on cells of 10, 30 and 90 m (FV2 and `fvq` as FV1):
 
-  | Rain | FV1 | DG2 |
-  |---|---|---|
-  | 2 mm/h on 5 m of water | 134, 89, 104 % | 180, 120, 100 % |
-  | 5 mm/h on 20 m | 0, 143, 95 % | 0, 192, 128 % |
-  | 20 mm/h on 70 m | 0, 0, 89 % | 0, 0, 120 % |
-  | 100 mm/h on 70 m | 160, 107, 107 % | 0, 72, 96 % |
-  | 100 mm/h on 90 m | 181, 121, 101 % | 0, 82, 109 % |
+  | Rain | FV1, 15.0.0 | DG2, 15.0.0 | all four, 16.0.0 |
+  |---|---|---|---|
+  | 2 mm/h on 5 m of water | 134, 89, 104 % | 180, 120, 100 % | 100.0 % |
+  | 5 mm/h on 20 m | 0, 143, 95 % | 0, 192, 128 % | 100.0 % |
+  | 20 mm/h on 70 m | 0, 0, 89 % | 0, 0, 120 % | 100.0 % |
+  | 100 mm/h on 70 m | 160, 107, 107 % | 0, 72, 96 % | 100.0 % |
+  | 100 mm/h on 90 m | 181, 121, 101 % | 0, 82, 109 % | 100.0 % |
 
-  Of 300 mm in a day the 90 m deep reservoir rose 0 m on 30 m cells in FV1 and DG2; on 90 m cells 0 m in DG2 and
-  0.48 m in FV1, FV2 and `fvq`. For rain on a reservoir use ACC or NIT, which gained all of it in every
-  case here. `run.json` and the console now warn where the volume error is over 5 % of the rain (and over
-  0.01 % of all the water: 9 mm on 90 m). They cannot where the pool is a small part of a grid whose other
-  cells keep their rain.
+  Of 300 mm in a day the 90 m deep reservoir rose 0 m on 30 m cells in FV1 and DG2; it now rises 0.300 m in all
+  four, on 30 and 90 m cells, and a breach waiting on `trigger_level_m` fires. In a run where rain falls each
+  cell keeps what rounding leaves over of its depth and adds it at the next step (`mf_add`; `mf_add_rk` through
+  FV2's and DG2's two stages): rain, its share under `losses`, the flow between cells and inflows alike. On
+  still pools 0 to 300 m deep, cells of 2 to 90 m and 1 to 200 mm/h for up to half an hour, with and without losses
+  and run-on, the CPU build and OpenCL were off by no more than half the spacing of float32 numbers a cell
+  (4 micrometres at 70 m), which a cell still keeps when the run ends, and 0.1 % of the rain. The runoff of a pool's
+  banks, of which FV1 lost up to 94 %, and an inflow while it rains are kept too. On rain decks
+  without deep water peak depths move by up to 1 mm and speeds by up to 0.001 m/s. With a pool 20 or 90 m deep in
+  the grid (1 to 300 mm/h for 15 minutes, cells of 5 and 30 m) the pool's level moved by the rain regained or no
+  longer made, up to 0.05 m, depths elsewhere by a few mm, and speeds by up to 0.02 m/s, in DG2 0.04 m/s. It
+  takes one more number a cell in FV1 and `fvq`, two in FV2 and DG2 (2 to 9 % of the grids' memory), and no run
+  time that could be measured. Restart files hold them.
+  *Without rain*, in runs whose rain or melt series is never above 0, these four compute as before, bit for bit
+  (a melt series above 0 counts even where there is no snow to melt), and so *still lose a small inflow, or thin
+  runoff, into deep water*. FV1 kept, of an hour's inflow at one cell of a closed lake of 3.2 km2 (90 m cells): of
+  0.1 m3/s 5 % at 20 m and none at 70 m; of 1 m3/s 95 % at 20 m, 2 % at 70 m and 1 % at 150 m; of 10 m3/s 101, 105
+  and 72 %. FV2 kept 62 % of 1 m3/s at 20 m and 2 % of 10 m3/s at 150 m. Of 12 hours' inflow into
+  the same lake:
+
+  | Inflow | FV1, `fvq` | FV2 | DG2 | ACC |
+  |---|---|---|---|---|
+  | 1 m3/s, 20 m deep | 94.9 % | 57.9 % | 42.8 % | 100.0 % |
+  | 3 m3/s, 20 m | 97.6 % | 106.8 % | 98.1 % | 100.0 % |
+  | 1 m3/s, 70 m | 0.2 % | 0.1 % | 0.1 % | 100.0 % |
+  | 3 m3/s, 70 m | 4.5 % | 0.5 % | 0.3 % | 100.0 % |
+
+  Use ACC for these. `run.json` and the console warn where the volume error is over 5 % of the rain, or since
+  16.0.0 of the inflow (and over 0.01 % of all the water: 9 mm on 90 m), in any solver. They cannot where the
+  pool is a small part of a grid whose other cells keep their water, and an inflow under 0.01 % of the water is
+  too small to be named.
   *NIT in float32* also keeps its clock to the time the steps add up to: it rounded each constant step the
   same way and ran up to 1.6 % fast or slow over days, and an inflow's volume with it (now under 0.001 %
   over 72 h). And it lands on snapshots and a `sim_time` float32 cannot hold exactly, 600.1 s say, where
@@ -686,7 +738,9 @@ barrel); coupling after Fernandez-Pato, Caviedes-Voullieme & Garcia-Navarro (202
   [length=end-to-end] [n=0.013] [ke=from inlet] [inlet=box_wingwall_30_75|...] [wall=0.15]
   [br=0] [tr=0] [bm=area|energy]`
   (metres, map coordinates; the ends are just outside the embankment toes; `rise` is the pipe
-  diameter). An empty file changes nothing. Optional .par keys: `culvert_coupling patch|cell`
+  diameter). Every number must be finite, `length` and `n` above 0, `ke` and `wall` 0 or more; any
+  other value stops the run with the file, the line and the key (16.0.1). An empty file changes
+  nothing. Optional .par keys: `culvert_coupling patch|cell`
   (default patch; cell = one cell each end, for comparison only), `culvert_sense` (m from each
   patch to the cells the levels are read on; default the rise, at least one cell; 0 = the
   patches themselves), `culvert_relax` (s, default 10), `culvert_drawcap` (default 0.5),
@@ -887,8 +941,9 @@ the area to float32 rounding and is FV1's volume bit for bit; on the 200 m kinem
 1 % DG2 drains 0.952 / 0.928 of the rain against FV1's 0.955 / 0.930 and the exact kinematic plane's
 0.964 / 0.942, its peak depths within 2 mm of FV1's; a zero rain writes the same files as none; a
 rain run with losses resumes from a restart bit for bit; the losses and return-flow tests pass on
-DG2. A deck without rain runs as before on FV1, FV2 and DG2 (byte-identical to 14.7.0). FV2 and
-sub-grid FV still stop with a message on a rain deck.
+DG2. Since 16.0.0 rain on deep water is kept (see "Rain and inflow in float32"). A deck without rain
+runs as before on FV1, FV2 and DG2 (byte-identical to 14.7.0). Only sub-grid FV still stops with a
+message on a rain deck.
 
 ## Ice cover, depth-varying n and DG2 eddy viscosity (Boann 14.6.0)
 
@@ -1743,8 +1798,8 @@ forward Euler in time:
   a dam-break film's momentum at the front.
 - **Rainfall on FV2 (Boann 14.10.0)**: FV1's single-rate series, sampled at the step start, adds
   rate x dt of depth to every valid cell at each SSP-RK2 stage (so the blend books rate x dt),
-  times each cell's share under `losses`. A flat closed box matches ACC within 1e-6 m. DG2 and
-  sub-grid FV stop with a message on a rainfall deck.
+  times each cell's share under `losses`. A flat closed box matches ACC within 1e-6 m. Only
+  sub-grid FV stops with a message on a rainfall deck.
 - **FV2 friction inside each RK2 stage (Boann 8.11.0)**: `U* = F(U^n + dt L(U^n))`,
   `U^{n+1} = ½ U^n + ½ F(U* + dt L(U*))`. With friction only on the blended step, the frictionless
   predictor drove a thin sheet on a slope 10–20× past its steady speed and the corrector's fluxes
@@ -1764,13 +1819,23 @@ forward Euler in time:
   unlimited DG2's float32 slope noise, as before.
 - `dt = min(initial_tstep, cfl · dx / max_cell(|u|+c, |v|+c))`, `cfl` capped at 0.45 (the 2-D
   explicit stability limit), computed on the GPU every step. That is the speed of the water already
-  there. On FV2 and DG2 (15.0.1), where a point source would more than double the depth of its cell
-  in the step, the wave speed of the depth it reaches counts too (`mf_src_dt`): the first step of an
-  inflow on dry ground used to be `initial_tstep` long whatever the inflow, and the depth clip made
-  water (`test_boann_first_step.py`). FV1, `fvq` and sub-grid FV keep the old step. They make no
-  water, but a large inflow that starts at once can leave too high a peak in its own cell (22 m for
-  5.3 m in that test's case at `initial_tstep` 10); a short `initial_tstep` avoids it. FREE edges let
-  water out only, and
+  there. Where a point source would more than double the depth of its cell in the step, the wave
+  speed of the depth it reaches counts too (`mf_src_dt`; FV2 and DG2 from 15.0.1, FV1, `fvq` and
+  sub-grid FV from 16.0.2): the first step of an inflow on dry ground used to be `initial_tstep`
+  long whatever the inflow. The peak in the source cell was then too high (22 m for 5.3 m on FV1 in
+  `test_boann_first_step.py`'s case at `initial_tstep` 10), and the depth clip could make water: on
+  FV2 and DG2 with any large sudden inflow, on FV1 and `fvq` less, and most where it then fell at
+  once. Where the source cell is on a FREE edge whose ground falls outward, FV1 and `fvq` count the
+  outflow speed too, also after the inflow stops (several times the steps on a steep edge); on FV2
+  and DG2 keep a point inflow a cell or more inside such an edge, or they can make water there.
+  Sub-grid FV
+  takes the rule by volume, on the wet part of the cell, and for the largest inflow in the step
+  (`mf_src_dt_sub`, `mf_series_max`); while its source cell is still dry it takes short steps from
+  up to `initial_tstep` before the inflow starts. A peak shorter than its step can still be missed
+  (the run warns). On steep ground its later
+  steps can still be coarse: on a 20 % slope under 40 and 80 m cells (r = 4 and 8) peaks well below
+  the source were 0.8 and 1.6 m off; `cfl` 0.2 or `initial_tstep` 1 brought both within 0.4 m.
+  FREE edges let water out only, and
   (14.0.0) the ground and the water go on past them: the edge face is solved like an interior face
   against a ghost one cell out whose bed keeps the bed's fall to the edge and whose surface falls
   by that or by the surface's own fall into the edge cell, whichever is more; the edge cell keeps

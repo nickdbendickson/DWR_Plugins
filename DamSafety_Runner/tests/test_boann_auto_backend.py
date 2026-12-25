@@ -20,19 +20,19 @@ from nd_breach_runner.core.metalflood import subfv_backend as sb
 from nd_breach_runner.core.metalflood.cases import read_asc, valley_deck
 from nd_breach_runner.tests.registry import Skip, test
 
+def need_cpu_build():
+    from nd_breach_runner.core.metalflood import backends as be
+    if be.prebuilt_available():
+        return
+    if not be.find_compiler():
+        raise Skip("no C++ compiler for the CPU build")
+
 ARC = "Intel(R) Arc(TM) 140T GPU (16GB)"
 RUN = {"acc": e9.run_par, "fv1": ef.run_par,
        "dg2": lambda p, **kw: ef.run_par(p, order=3, **kw), "subfv": es.run_par}
 
-
-def need_cpu_build():
-    if not (be.prebuilt_available() or be.find_compiler()):
-        raise Skip("no C++ compiler for the engine's CPU build")
-
-
 def _device(name, gpu=True):
     return ("platform", 0, name, "OpenCL 3.0", gpu, 2 ** 34, 128)
-
 
 class _Fake:
     kind, device, fail = "opencl", "stand-in", None
@@ -47,7 +47,6 @@ class _Fake:
 
     def close(self):
         pass
-
 
 class _Computer:
     """A Windows PC (or `platform`) whose OpenCL lists `devices`, its backend a stand-in."""
@@ -70,10 +69,8 @@ class _Computer:
             if v is not None:
                 os.environ[k] = v
 
-
 def _arc(spec, log=None):
     return be.auto_arc(spec, log)
-
 
 @test
 def boann_auto_takes_an_arc_on_windows_for_the_timed_solvers_only():
@@ -81,9 +78,13 @@ def boann_auto_takes_an_arc_on_windows_for_the_timed_solvers_only():
         for spec in (be.FV_SPEC, be.FV2_SPEC, be.DG2_SPEC, sb.SUBFV_SPEC, ab.ACC9_GPU_SPEC):
             assert _arc(spec) is not None and _arc(spec).auto, spec.name
         assert ab.make("auto").real is np.float32
+        for spec in (be.FV_SPEC, be.FV2_SPEC, be.DG2_SPEC, sb.SUBFV_SPEC):       # and in double
+            bk = be.make_backend("auto", spec=spec, prec="double")
+            assert bk.kind == "opencl" and bk.spec.real is np.float64, spec.name
+        bk = ab.make("auto", prec="double")
+        assert bk.inner.kind == "opencl" and bk.real is np.float64
         for spec in (be.FVQ_SPEC, ab.ACCQ_GPU_SPEC, nb.NIT_SPEC, nb.NIT_SPEC_F32):
             assert _arc(spec) is None, spec.name
-
 
 @test
 def boann_auto_leaves_other_devices_and_systems_on_the_cpu():
@@ -100,14 +101,12 @@ def boann_auto_leaves_other_devices_and_systems_on_the_cpu():
         os.environ["DAMSAFETY_MF_CL_DEVICE"] = "7"            # no such device: the CPU, no error
         assert _arc(be.FV_SPEC) is None
 
-
 @test
 def boann_auto_falls_back_when_the_arc_does_not_start():
     said = []
     with _Computer([_device(ARC)], fail="no driver"):
         assert _arc(be.FV_SPEC, said.append) is None
     assert any("no driver" in s and "CPU build" in s for s in said), said
-
 
 @test
 def boann_auto_runs_on_the_cpu_when_the_grids_do_not_fit():
@@ -130,10 +129,8 @@ def boann_auto_runs_on_the_cpu_when_the_grids_do_not_fit():
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-
 def _no_metal(*_a, **_k):
     raise be.BackendError("not in this test")
-
 
 @test
 def boann_auto_on_a_real_arc_matches_the_cpu():
@@ -158,7 +155,6 @@ def boann_auto_on_a_real_arc_matches_the_cpu():
             finally:
                 shutil.rmtree(d, ignore_errors=True)
         assert float(np.abs(got["auto"] - got["cpu"]).max()) < 0.02, engine
-
 
 if __name__ == "__main__":
     from nd_breach_runner.tests.registry import TESTS
