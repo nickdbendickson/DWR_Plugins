@@ -193,6 +193,9 @@ class RunSettings:
     # 3.88.0, so every earlier checkpoint still resumes.
     user_cfl = None
     user_theta = None
+    # 3.188.0: "single" or "double" for a Boann engine (the run tool's BOANN_PRECISION, the CLI's
+    # model.boann_precision); None = DAMSAFETY_MF_PRECISION, else each solver's own
+    boann_precision = None
 
     def __init__(self, **kw):
         self.tier = TIER_LISFLOOD
@@ -673,6 +676,8 @@ class RunSettings:
                 d[k] = v if isinstance(v, str) else "polygons ({})".format(len(v))
             elif k in _WALL_KEYS and not v:
                 continue                 # audit P2: automatic - the report stays as before
+            elif k == "boann_precision" and v in ("auto", None, ""):
+                continue                 # 3.188.0: each solver's own - the report stays as before
             elif k == "steep_fv1" and not v:
                 continue                 # 3.112.0: off - the report stays as before
             elif k == "final_run" and not v:
@@ -843,6 +848,9 @@ def key_settings(st):
     # a different flood); left at the engine's default it stays out, so earlier checkpoints resume
     if getattr(st, "user_subgrid_r", None) is None:
         d.pop("user_subgrid_r", None)
+    # 3.188.0: the precision of a Boann run is in engine_key (with the environment's word), and
+    # means nothing to any other engine
+    d.pop("boann_precision", None)
     # 3.79.0: likewise the sub-grid local-inertial flux weighting, off unless asked for
     if not getattr(st, "user_subgrid_upwind", False):
         d.pop("user_subgrid_upwind", None)
@@ -893,7 +901,8 @@ def engine_key(st):
     checkpoint key: {"flood_cfl"} the Courant number an ACC-family run uses (the user's, else the
     engine's default, lisflood.acc_default_cfl - 0.6 since Runner 3.105.0 / Boann 8.0.0, 0.7
     before), and {"boann_version", "boann_backend"} for every Boann engine: its version and the
-    device it would run on here (lisflood.boann_plan). A checkpoint written before 3.114.0
+    device it would run on here (lisflood.boann_plan), with "boann_precision" when single or double
+    was asked for. A checkpoint written before 3.114.0
     has neither, so after a change of the default (or of Boann) it no longer matches: RESUME
     starts the dam over instead of reusing results made at the old default. {} for the built-in
     engine and LISFLOOD-FP's FV2 / MWDG2 solvers, whose earlier checkpoints still resume."""
@@ -906,7 +915,11 @@ def engine_key(st):
     if lfmod.is_gpu_any(exe):
         k["boann_version"] = lfmod.boann_version()
         # the device too: a dam begun on the CPU (ACC: float64) does not go on on a GPU (float32)
-        k["boann_backend"] = lfmod.boann_plan(exe)[0]
+        prec = getattr(st, "boann_precision", None)
+        k["boann_backend"] = lfmod.boann_plan(exe, prec)[0]
+        prec = lfmod.boann_precision_word(prec, exe)
+        if prec != "auto":
+            k["boann_precision"] = prec
     if boann_links_on(st):
         k["culvert_links"] = True        # 3.133.0: culverts are links, not cuts
     # 3.179.0: an ANUGA engine forced in the environment (NDBREACH_ANUGA_ENGINE: CPU ANUGA or
@@ -4163,6 +4176,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             kw["subgrid_r"] = int(st.user_subgrid_r)
         if getattr(st, "user_subgrid_upwind", False):
             kw["subgrid_upwind"] = True
+        if getattr(st, "boann_precision", None):
+            kw["boann_precision"] = st.boann_precision
         if stability["on"] and stability["kind"] == lfmod.STABILITY_KIND_CHECKER and \
                 getattr(st, "lisflood_solver", lfmod.SOLVER_ACC) == lfmod.SOLVER_ACC:
             # 3.88.0: a checkerboarded run is cured by the smaller time step alone; theta stays
@@ -4511,7 +4526,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             warnings.append(bmsg)
             log(bmsg)
     # the device Boann is expected to use; after the passes the report names the one(s) used
-    boann_on = lfmod.gpu_backend_note(st.lisflood_exe) if lfmod.is_gpu_any(st.lisflood_exe) else ""
+    boann_on = (lfmod.gpu_backend_note(st.lisflood_exe, getattr(st, "boann_precision", None))
+                if lfmod.is_gpu_any(st.lisflood_exe) else "")
     if lfmod.is_gpu(st.lisflood_exe):
         # 3.168.0: Boann's ACC is the suite's own clean-room local-inertial solver (Boann 8.7.0+),
         # and the final run for a result you sign is Boann FV1 (Runner 3.136.0), not LISFLOOD-FP

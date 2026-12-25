@@ -8,7 +8,7 @@ compiler (most Windows ones) can still run Boann, on every core.
         --cxx x86_64-w64-mingw32-g++-posix --extra=-static                 (cross-compiled)
 
 For each engine (ACC, FV1, FV2, DG2, sub-grid FV, sub-grid local inertial, NIT (float64,
-float32 and its flow-tree / barrier library), and BoannGrid's
+float32 and its flow-tree / barrier library), the finite-volume ones in double too, and BoannGrid's
 fill and D4/D8 flow) it writes the OpenMP build
 <spec>_cpu_<source hash>_omp<ext> (unless --no-openmp or the compiler has none) and the one-core
 build <spec>_cpu_<source hash><ext>, with exactly the command backends.cpu_build_command gives the
@@ -35,6 +35,8 @@ from DamSafety_Core.boann.grid import flow as mt_flow          # noqa: E402
 
 SPECS = (be.FV_SPEC, be.FV2_SPEC, be.DG2_SPEC, be.FVQ_SPEC, sfb.SUBFV_SPEC, nib.NIT_SPEC, nib.NIT_SPEC_F32, nit_t.flow_spec(), a9b.ACC9_SPEC,
          a9b.ACC9_GPU_SPEC, a9b.ACCQ_SPEC, a9b.ACCQ_GPU_SPEC, mt_fill.SPEC, mt_flow.SPEC, mt_flow.SPEC8)
+# Boann 16.1.0: the finite-volume solvers in double precision (the others have theirs above)
+SPECS += tuple(be.double_spec(s) for s in (be.FV_SPEC, be.FV2_SPEC, be.DG2_SPEC, be.FVQ_SPEC, sfb.SUBFV_SPEC))
 
 
 def main(argv=None):

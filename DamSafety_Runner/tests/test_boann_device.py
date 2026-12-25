@@ -41,6 +41,7 @@ CPU_STATS = {"backend": "cpu", "device": "CPU (4 cores, float64 C++ build of the
 ARC_USED = ARC_STATS["device"] + ", float32"
 CPU_USED = CPU_STATS["device"] + ", float64"
 VAR = "DAMSAFETY_MF_BACKEND"
+PVAR = "DAMSAFETY_MF_PRECISION"
 
 
 @contextlib.contextmanager
@@ -48,6 +49,7 @@ def _env(word):
     """DAMSAFETY_MF_BACKEND set to word (None: not set)."""
     with mock.patch.dict(os.environ):
         os.environ.pop(VAR, None)
+        os.environ.pop(PVAR, None)
         if word is not None:
             os.environ[VAR] = word
         yield
@@ -117,6 +119,162 @@ def boann_plan_is_the_device_boann_picks_for_every_solver_and_word():
         with _computer("linux", word=word):
             kind, says = lf.boann_plan(lf.GPU_EXE)
             assert kind == "" and word in says, (word, kind, says)
+
+
+def _asked_choice(solver, word, prec):
+    """_boanns_choice for a run that asks for a precision."""
+    from nd_breach_runner.core.metalflood.subfv_backend import SUBFV_SPEC
+    if solver in ("acc", "accq"):
+        b = a9b.make(word, quadtree=solver == "accq", prec=prec)
+        return b.kind, np.dtype(b.real).name
+    if solver == "nit":
+        b = nib.make_backend(word, precision=prec)
+        return b.kind, np.dtype(nib.real_dtype(b)).name
+    b = mfb.make_backend(word, spec=SPECS.get(solver, SUBFV_SPEC), prec=prec)
+    return b.kind, np.dtype(b.spec.real).name
+
+
+@test
+def boann_plan_is_boanns_choice_in_single_and_double_too():
+    """3.188.0: for every solver, computer, device word and precision the Runner names the device
+    and the numbers Boann then uses; double never lands on a GPU that has none."""
+    for name, kw, fp64 in (("Windows with an Arc", dict(platform="win32", arc=True), True),
+                           ("an Arc without double", dict(platform="win32", arc=True), False),
+                           ("Windows without", dict(platform="win32"), True),
+                           ("Linux", dict(platform="linux"), True),
+                           ("a Mac", dict(platform="darwin", metal=True), True)):
+        for word in (None, "cpu"):
+            for prec in ("auto", "single", "double"):
+                for solver, exe in ENGINES.items():
+                    if not fp64 and prec == "double":
+                        with _computer(word=word, **kw), \
+                                mock.patch.object(lf, "_opencl_double", return_value=False):
+                            kind, says = lf.boann_plan(exe, prec)
+                        assert (kind, "float64" in says) == ("cpu", True), (name, solver, says)
+                        continue
+                    with _computer(word=word, **kw), \
+                            mock.patch.object(lf, "_opencl_double", return_value=True):
+                        kind, says = lf.boann_plan(exe, prec)
+                        got = _asked_choice(solver, lf.boann_word(exe), prec)
+                    assert (kind, True) == (got[0], got[1] in says), (
+                        name, word, prec, solver, kind, says, got)
+                    assert prec == "auto" or got[1] == {"single": "float32",
+                                                        "double": "float64"}[prec]
+    # double on Windows stays on the Arc for the solvers 'auto' runs there
+    with _computer("win32", arc=True), mock.patch.object(lf, "_opencl_double", return_value=True):
+        assert {s for s, e in ENGINES.items() if lf.boann_plan(e, "double")[0] == "opencl"} == {
+            "acc", "fv", "fv2", "dg2", "subfv"}
+    # asked for by name on a GPU that has no double: nothing runs, and the words say why
+    with _computer("darwin", metal=True, word="metal"):
+        kind, says = lf.boann_plan(lf.GPU_EXE, "double")
+        assert kind == "" and "no double precision" in says, says
+    with _computer("win32", arc=True, word="opencl"), \
+            mock.patch.object(lf, "_opencl_double", return_value=False):
+        kind, says = lf.boann_plan(lf.GPU_EXE, "double")
+        assert kind == "" and "no double precision" in says, says
+
+
+@test
+def boann_precision_reaches_the_solver_the_key_and_the_command_line():
+    """The setting beats DAMSAFETY_MF_PRECISION, which beats auto. A run that asks for none calls
+    Boann as before and keeps its checkpoint key; one that asks is another run."""
+    from nd_breach_runner.scripts import ndbreach_cli as cli
+    d = tempfile.mkdtemp(prefix="ndbr_prec_")
+    seen = []
+
+    def solver(par, backend=None, **kw):
+        seen.append(kw.get("precision", "not passed"))
+        return dict(CPU_STATS)
+    try:
+        with _env("cpu"), mock.patch.object(mf, "run_par", solver):
+            for env, asked in ((None, None), (None, "single"), ("double", None),
+                               ("double", "single"), ("double", "auto"), (" Double ", None)):
+                os.environ.pop(PVAR, None)
+                if env:
+                    os.environ[PVAR] = env
+                lf._run_gpu(d, os.path.join(d, "run.par"),
+                            lf.LisfloodSettings(lf.GPU_EXE, boann_precision=asked))
+        want = ["not passed", "single", "double", "single"]
+        assert seen[:4] == want and seen[5] == "double", seen
+        with _env("cpu"):
+            assert wf.RunSettings().boann_precision is None
+            plain = wf.RunSettings(lisflood_exe=lf.GPU_FV_EXE)
+            assert "boann_precision" not in wf.key_settings(plain)
+            assert "boann_precision" not in wf.engine_key(plain)
+            assert "boann_precision" not in plain.as_dict()
+            asks = wf.RunSettings(lisflood_exe=lf.GPU_FV_EXE)
+            asks.boann_precision = "double"
+            assert wf.engine_key(asks)["boann_precision"] == "double"
+            assert asks.as_dict()["boann_precision"] == "double"
+            assert wf.key_settings(asks) == wf.key_settings(plain)      # engine_key holds it
+            asks.boann_precision = "auto"
+            assert "boann_precision" not in asks.as_dict()
+            assert wf.engine_key(asks) == wf.engine_key(plain)
+            os.environ[PVAR] = "double"
+            assert wf.engine_key(plain)["boann_precision"] == "double"
+            assert wf.engine_key(wf.RunSettings(lisflood_exe="/x/lisflood")) == {"flood_cfl": 0.6}
+            # a word Boann does not know, and double on the single-precision CPU build
+            for word, prec, part in (("cpu", "quad", "quad"), ("cpu32", "double", "cpu32")):
+                os.environ[VAR], os.environ[PVAR] = word, prec
+                for exe in ENGINES.values():
+                    try:
+                        lf.boann_plan(exe)
+                    except lf.ModelError as e:
+                        assert part in str(e), e
+                    else:
+                        raise AssertionError((exe, word, prec))
+        kind = cli.MODEL_KEYS["boann_precision"]
+        assert kind == ("boann_precision", ("enum", lf.BOANN_PRECISIONS)), kind
+        try:
+            cli._check_value("model.boann_precision", "quad", kind[1])
+        except Exception as e:
+            assert "boann_precision" in str(e), e
+        else:
+            raise AssertionError("model.boann_precision accepted quad")
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def boann_precision_on_the_run_tool():
+    """The run tool's BOANN_PRECISION reaches the settings; Automatic, the default, sets nothing."""
+    import importlib
+    from nd_breach_runner.tests import fake_qgis as fq
+    fq.install()
+    import nd_breach_runner.algorithms as algs
+    importlib.reload(algs)
+    a = algs.RunDamAlgorithm()
+    a.initAlgorithm()
+    ctx = fq.QgsProcessingContext()
+    params = {"FLOOD_ENGINE": algs.FLOOD_ENGINES.index("gpu-fv")}
+    with _env("cpu"):
+        for i, want in ((None, None), (0, None), (1, "single"), (2, "double")):
+            p = dict(params) if i is None else dict(params, BOANN_PRECISION=i)
+            st = a.run_settings(p, ctx, need_models=False)
+            assert st.boann_precision == want, (i, st.boann_precision)
+            assert wf.engine_key(st).get("boann_precision") == want, i
+
+
+@test
+def boann_run_in_double_says_so():
+    """A real pass, each way, on the CPU build: boann_run.json names the numbers it used."""
+    from nd_breach_runner.core.metalflood.cases import valley_deck
+    from nd_breach_runner.tests.test_boann_first_step import need_cpu_build
+    need_cpu_build()
+    d = tempfile.mkdtemp(prefix="ndbr_prec_")
+    try:
+        with _env("cpu"):
+            for exe, auto in ((lf.GPU_EXE, "float64"), (lf.GPU_FV_EXE, "float32")):
+                for prec, want in ((None, auto), ("single", "float32"), ("double", "float64")):
+                    w = os.path.join(d, "{}_{}".format(lf.boann_solver(exe), prec))
+                    par = valley_deck(w, ny=20, nx=30, sim_s=120.0, hole=False, pond=False,
+                                      gauge=False, free="E")
+                    lf._run_gpu(w, par, lf.LisfloodSettings(exe, boann_precision=prec))
+                    rec = lf.boann_run_record(w)
+                    assert rec["boann_precision"] == want, (exe, prec, rec)
+                    assert lf.boann_devices([rec])[0].endswith(", " + want), rec
+    finally:
+        shutil.rmtree(d, True)
 
 
 @test

@@ -256,24 +256,39 @@ def with_earlier_row(meta, row, depth_tif):
 
 
 def device_kind(device):
-    """'CPU', 'CPU (float32)', 'OpenCL GPU' or 'Apple GPU' for a Boann device text: another computer's core count
-    is not another device."""
+    """'CPU', 'CPU (float32)', 'OpenCL GPU', 'OpenCL GPU (float64)' or 'Apple GPU' for a Boann device text: another
+    computer's core count is not another device."""
     d = str(device)
     if d.startswith("CPU"):
         return "CPU" if "float64" in d else "CPU (float32)"
-    return "OpenCL GPU" if "(OpenCL" in d else "Apple GPU"
+    if "(OpenCL" in d:
+        return "OpenCL GPU (float64)" if "double precision" in d else "OpenCL GPU"
+    return "Apple GPU"
 
 
 def present_device_kind(available_text):
     """The device_kind Boann ACC would use now: the DAMSAFETY_MF_BACKEND word, else what metalflood.available()
-    says of this computer."""
+    says of this computer, in the precision DAMSAFETY_MF_PRECISION asks for."""
     word = (os.environ.get("DAMSAFETY_MF_BACKEND") or "auto").lower()
-    asked = {"cpu": "CPU", "cpu32": "CPU (float32)", "opencl": "OpenCL GPU", "metal": "Apple GPU"}.get(word)
+    prec = boann_precision()
+    cpu = "CPU (float32)" if prec == "single" else "CPU"
+    gpu = "OpenCL GPU (float64)" if prec == "double" else "OpenCL GPU"
+    asked = {"cpu": cpu, "cpu32": "CPU (float32)", "opencl": gpu, "metal": "Apple GPU"}.get(word)
     if asked:
         return asked
     if available_text.startswith("Apple GPU"):
-        return "Apple GPU"
-    return "OpenCL GPU" if "through OpenCL" in available_text else "CPU"
+        return cpu if prec == "double" else "Apple GPU"          # an Apple GPU has no double
+    return gpu if "through OpenCL" in available_text else cpu
+
+
+def boann_precision():
+    """'auto', 'single' or 'double': DAMSAFETY_MF_PRECISION as Boann reads it (Boann 16.1.0), together with the
+    device word. ValueError for a word Boann does not know, or a device that has no such precision."""
+    from ..core.metalflood import backends as mfb
+    try:
+        return mfb.choose("auto")[1]
+    except mfb.BackendError as e:
+        raise ValueError(str(e))
 
 
 def maybe_old_acc(r):
@@ -546,7 +561,7 @@ class RunBreachSim(UnitAlgorithm):
                 "Boann, fast (LISFLOOD-FP 8.3's ACC scheme as GPU kernels: on the Apple GPU of a Mac, on an "
                 "Intel Arc GPU on Windows, elsewhere on the CPU build of the same kernels, which may need a "
                 "C++ compiler; nothing to download; set DAMSAFETY_MF_BACKEND=cpu before starting QGIS to use "
-                "the CPU), "
+                "the CPU, and DAMSAFETY_MF_PRECISION=double or single to choose its precision), "
                 "the built-in engine (nothing to install; explicit finite-volume shallow-water "
                 "solver like DSS-WISE, exact maximum depth x velocity), or the built-in engine with "
                 "the reservoir in the grid: the reservoir starts full at the top of dam, its bed "
@@ -721,8 +736,12 @@ class RunBreachSim(UnitAlgorithm):
             if not _ok:
                 raise QgsProcessingException("The GPU engine cannot run here: {}. Choose another "
                                              "engine.".format(_why))
-            feedback.pushInfo("GPU engine: {}".format(_why))
-            boann_version, boann_kind = _mf.BOANN_VERSION, present_device_kind(_why)
+            try:                                 # before any dam: a bad word would fail every one of them
+                boann_kind = present_device_kind(_why)
+            except ValueError as e:
+                raise QgsProcessingException("Boann cannot run as asked: {}.".format(e))
+            feedback.pushInfo("GPU engine: {}; a run here uses: {}".format(_why, boann_kind))
+            boann_version = _mf.BOANN_VERSION
         if engine.startswith("lisflood") and not (exe and os.path.exists(exe)):
             raise QgsProcessingException("The LISFLOOD-FP engines need the LISFLOOD-FP executable; "
                                          "choose a built-in engine or give the executable.")

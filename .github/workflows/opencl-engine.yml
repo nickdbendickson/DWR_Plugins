@@ -17,6 +17,8 @@ on:
       - "DamSafety_Runner/tests/test_boann_opencl.py"
       - "DamSafety_Runner/tests/test_boann_auto_backend.py"
       - "DamSafety_Runner/tests/test_boann_first_step.py"
+      - "DamSafety_Runner/tests/test_boann_fv_rain.py"
+      - "DamSafety_Runner/tests/test_boann_precision.py"
       - "DamSafety_Runner/tests/test_boann_breach_trigger.py"
       - "DamSafety_Runner/tests/test_boann_tracker.py"
       - "DamSafety_Runner/tests/test_boann_fvq.py"
@@ -82,10 +84,18 @@ jobs:
           boann9_acc_opencl_matches_float64
           boann9_acc_opencl_adds_all_the_water_at_any_depth
           boann9_acc_opencl_losses_keep_the_rain
-      - name: First step of an inflow on dry ground (FV2 and DG2 make no water)
+      - name: First step of an inflow on dry ground (every finite-volume solver)
         env:
           DAMSAFETY_MF_CL_OPTIONS: "-cl-opt-disable"
         run: python -m nd_breach_runner.tests.test_boann_first_step
+      - name: Rain on deep water in the finite-volume solvers (OpenCL)
+        env:
+          DAMSAFETY_MF_CL_OPTIONS: "-cl-opt-disable"
+        run: python -m nd_breach_runner.tests.test_boann_fv_rain
+      - name: Single and double precision (OpenCL in double == the CPU build in double)
+        env:
+          DAMSAFETY_MF_CL_OPTIONS: "-cl-opt-disable"
+        run: python -m nd_breach_runner.tests.test_boann_precision
       - name: Rain on a deep reservoir reaches the breach trigger; ACC samples when due (float32)
         env:
           DAMSAFETY_MF_CL_OPTIONS: "-cl-opt-disable"

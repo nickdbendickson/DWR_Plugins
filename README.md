@@ -109,7 +109,8 @@ Windows, Linux x64 and Apple Silicon.
    Core and runs every solver on any CPU. On a Mac with Apple silicon it uses the Metal GPU by
    itself. On Windows with an Intel Arc, ACC, FV1, FV2, DG2 and sub-grid FV use the Arc by
    themselves, while NIT and the quadtree solvers run on the CPU; any other OpenCL GPU has to be
-   asked for. Set `DAMSAFETY_MF_BACKEND=cpu` before starting QGIS to use the CPU for every solver;
+   asked for. Set `DAMSAFETY_MF_BACKEND=cpu` before starting QGIS to use the CPU for every solver,
+   and `DAMSAFETY_MF_PRECISION=double` (or `single`) to choose the precision;
    the run report's *Boann ran on* row says which was used. Release zips carry the CPU libraries.
    From a checkout (route 1) the first run compiles them once with the computer's C++ compiler
    (`c++`, `clang++` or `g++`; on Windows MinGW-w64 `g++`, for example from Git for Windows or
