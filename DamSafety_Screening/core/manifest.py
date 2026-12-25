@@ -200,6 +200,15 @@ def changed_inputs(manifest):
 
 
 # ------------------------------------------------------------ per-dam manifests (tool 8) --
+def flood_record(depth_tif):
+    """{sim_engine, boann_version, boann_device} of the run that made a tool-7 depth raster, from the
+    <dam>_<scenario>_sim.json tool 7 keeps beside it; only what that file holds ({} for none)."""
+    end = "_depth.tif"
+    p = str(depth_tif or "")
+    m = read(p[:-len(end)] + "_sim.json") if p.endswith(end) else None
+    return {k: m[k] for k in ("sim_engine", "boann_version", "boann_device") if (m or {}).get(k)}
+
+
 def dam_manifest(dam_folder, dam_id, rasters, result, params, version=None):
     """<dam folder>/_screening_model/run_manifest.json for one dam: its tool-7 rasters as
     outputs (the files ND Dam Hazard will classify) and the screening class. `rasters`:
@@ -217,6 +226,7 @@ def dam_manifest(dam_folder, dam_id, rasters, result, params, version=None):
          "inputs": {}, "outputs": {k: dict(path=str(p), **chain.file_digest(str(p))) for k, p in outs.items()},
          "extra": {"screening_result": {k: v for k, v in (result or {}).items()
                                         if isinstance(v, (str, int, float, bool)) or v is None},
+                   "flood": flood_record(outs.get("depth")),
                    "note": "Screening-level rasters (metres) from ND Dam Breach Screening tool 7; the class "
                            "is a screening preview, not ND Dam Hazard's classification."}}
     m["damsuite_core"] = core_version()

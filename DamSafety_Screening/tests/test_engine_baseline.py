@@ -1,9 +1,11 @@
 """v0.11 runner options on a small synthetic valley (built-in engine): no-breach baseline and
 incremental depth (BASELINE / BASELINE_CFS), buildings as obstructions (raised DEM / Manning n),
-and gridutil.rasterize_polygons.  Pure numpy; no QGIS."""
+and gridutil.rasterize_polygons.  Pure numpy; no QGIS.
+Last, Boann ACC on the same valley at 10 m (its CPU build; skipped when it cannot run here)."""
 import os, sys, time
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))   # DamSafety_Core
 from core import runner as rn, breach_hydro as bh, gridutil as gu  # noqa: E402
 
 # ---- rasterize_polygons -------------------------------------------------------------------
@@ -145,4 +147,35 @@ assert np.array_equal(r6["depth"], r0["depth"]) and any("no footprint polygons" 
 # unknown mode is a reported failure, not a crash
 r7 = rn.simulate(case, load_dem, opts=dict(opts, buildings="float", bld_polys=polys))
 assert r7["status"] == "FAILED" and any("buildings mode" in n for n in r7["notes"])
+
+# ---- Boann ACC on 10 m cells ------------------------------------------------------------------
+# 14.15.1 gave a peak depth of 15.28 m here, 53 checkerboarded cells and status 'ok'; 15.0.1 gives 5.22 m and
+# none. The first 70 minutes of the flood, and 20 m cells, do not show it.
+from core import metalflood as mf  # noqa: E402
+ok, why = mf.available()
+if not ok:
+    print("SKIP Boann ACC at 10 m: " + why)
+else:
+    keep = os.environ.get("DAMSAFETY_MF_BACKEND")
+    os.environ["DAMSAFETY_MF_BACKEND"] = "cpu"
+    try:
+        t0 = time.time()
+        r8 = rn.simulate(case, load_dem, opts=dict(opts, engine="gpu", cell=10.0, sim_s=5400.0, sim_max_s=5400.0))
+    finally:
+        os.environ.pop("DAMSAFETY_MF_BACKEND")
+        if keep is not None:
+            os.environ["DAMSAFETY_MF_BACKEND"] = keep
+    assert r8["status"] == "ok" and r8["cell_m"] == 10.0, r8["notes"]
+    d8 = r8["depth"]
+    ground, gt10 = load_dem(case["breach_xy"], opts["radius_m"], 10.0)
+    assert gt10 == r8["gt"] and ground.shape == d8.shape
+    w, deep = ground + d8, d8 > 0.3
+    c = w[1:-1, 1:-1]
+    near = np.stack([w[:-2, 1:-1], w[2:, 1:-1], w[1:-1, :-2], w[1:-1, 2:]])
+    judged = deep[1:-1, 1:-1] & deep[:-2, 1:-1] & deep[2:, 1:-1] & deep[1:-1, :-2] & deep[1:-1, 2:]
+    rough = judged & ((c > near.max(axis=0) + 0.1) | (c < near.min(axis=0) - 0.1))   # above, or below, all four
+    print("Boann %s ACC, 10 m, CPU: %.0f s, max depth %.2f m, speed %.2f m/s, %d of %d deep cells checkerboarded" % (
+        mf.BOANN_VERSION, time.time() - t0, d8.max(), r8["vel"].max(), rough.sum(), judged.sum()))
+    assert 4.0 < d8.max() < 6.0, d8.max()
+    assert judged.sum() > 1000 and not rough.any(), (int(rough.sum()), int(judged.sum()))
 print("OK")

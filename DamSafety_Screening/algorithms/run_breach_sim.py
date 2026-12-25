@@ -123,7 +123,7 @@ ENGINES = ["LISFLOOD-FP ACC (fast, local inertial)", "LISFLOOD-FP FV1 (full shal
            "Built-in (no install; hydrograph injection)",
            "Built-in, reservoir in the grid (gradual breach, like DSS-WISE)",
            # 0.21.0, appended (indices 0-3 unchanged)
-           "Boann, fast (ACC; Mac GPU or any CPU)"]
+           "Boann, fast (ACC; Mac GPU, Intel Arc on Windows, or CPU)"]
 TERRAIN = ["Cached clips only (tool 2)", "USGS 3DEP service", "Local DEM folder"]
 SCENARIOS = ["td - top of dam (ND standard)", "sd - sunny day"]
 EXE_FILTER = "All files (*)"     # the LISFLOOD-FP binary has no extension on macOS / Linux
@@ -137,8 +137,13 @@ BASE_KEYS = ("base_depth", "base_vel", "incr_depth")                 # extra ras
 #: terrain-edge flag, cascade, notes, run times and clip radius instead of a blank row (steps 8 and 10 read them).
 SIM_META_KEYS = ("edge_flag", "cascade", "sim_s", "run_s", "radius_m", "attempts", "dv_kind", "reservoir_in_grid",
                  "buildings", "baseline_cfs", "corridor_hw_m",
+                 "sim_engine", "boann_version", "boann_device",      # what made the flood (the last two: Boann only)
                  "buildings_text", "cascade_text", "n_cascade")      # the last three: carried from an earlier layer
-_TOOL_NOTES = ("US rasters", "US raster write failed", "polygon write failed")   # written again by each run
+BOANN_NOTE = "flood by Boann"                                  # sim_notes: the version and device of a Boann flood
+CACHED_NOTE = "stored flood, not run again"                     # sim_notes: see cached_flood_note
+DEVICE_SEP = ", then "                  # between the devices of a dam whose runs did not all use the same one
+_TOOL_NOTES = ("US rasters", "US raster write failed", "polygon write failed",
+               BOANN_NOTE, CACHED_NOTE)                         # written again by each run
 
 
 def _sim_meta_path(outdir, dam_id, scen):
@@ -198,14 +203,18 @@ def previous_sim_rows(dest, scen):
             cols = [c[1] for c in con.execute("PRAGMA table_info({})".format(q))]
             if not {"dam_id", "sim_status"} <= set(cols):
                 continue
-            want = [c for c in ("dam_id", "sim_status", "scenario", "edge_flag", "sim_h", "sim_run_s", "dv_kind",
-                                "attempts", "radius_m", "res_in_grid", "buildings", "n_cascade", "cascade",
-                                "sim_notes") if c in cols]
+            want = [c for c in ("dam_id", "sim_status", "scenario", "sim_engine", "depth_tif", "edge_flag", "sim_h",
+                                "sim_run_s", "dv_kind", "attempts", "radius_m", "res_in_grid", "buildings",
+                                "n_cascade", "cascade", "sim_notes") if c in cols]
             for row in con.execute("SELECT {} FROM {}".format(", ".join('"{}"'.format(c) for c in want), q)):
                 v = dict(zip(want, row))
                 if str(v.get("sim_status")) not in ("ok", "cached") or (v.get("scenario") or scen) != scen:
                     continue
                 r = {}
+                # a 'cached' row written before the engine was kept names the engine chosen for that re-run, not
+                # the one that made the rasters: only an 'ok' row says who made the raster it names
+                if v["sim_status"] == "ok" and v.get("sim_engine") and v.get("depth_tif"):
+                    r["sim_engine"], r["depth_tif"] = v["sim_engine"], v["depth_tif"]
                 if v.get("edge_flag") in ("YES", "no"):
                     r["edge_flag"] = v["edge_flag"] == "YES"
                 if v.get("sim_h"):
@@ -229,6 +238,87 @@ def previous_sim_rows(dest, scen):
     finally:
         con.close()
     return out
+
+
+def with_earlier_row(meta, row, depth_tif):
+    """`meta` (read_sim_meta) filled from the earlier layer's `row` (previous_sim_rows): the whole row when there
+    is no meta, else only a missing sim_engine. The row's engine counts only when the row names this very
+    `depth_tif`; the layer may be of a run with another output folder."""
+    row = dict(row or {})
+    made = row.pop("depth_tif", None)
+    if not made or os.path.normcase(os.path.abspath(made)) != os.path.normcase(os.path.abspath(depth_tif)):
+        row.pop("sim_engine", None)
+    if not meta:
+        return row
+    if not meta.get("sim_engine") and row.get("sim_engine"):
+        return dict(meta, sim_engine=row["sim_engine"])
+    return meta
+
+
+def device_kind(device):
+    """'CPU', 'CPU (float32)', 'OpenCL GPU' or 'Apple GPU' for a Boann device text: another computer's core count
+    is not another device."""
+    d = str(device)
+    if d.startswith("CPU"):
+        return "CPU" if "float64" in d else "CPU (float32)"
+    return "OpenCL GPU" if "(OpenCL" in d else "Apple GPU"
+
+
+def present_device_kind(available_text):
+    """The device_kind Boann ACC would use now: the DAMSAFETY_MF_BACKEND word, else what metalflood.available()
+    says of this computer."""
+    word = (os.environ.get("DAMSAFETY_MF_BACKEND") or "auto").lower()
+    asked = {"cpu": "CPU", "cpu32": "CPU (float32)", "opencl": "OpenCL GPU", "metal": "Apple GPU"}.get(word)
+    if asked:
+        return asked
+    if available_text.startswith("Apple GPU"):
+        return "Apple GPU"
+    return "OpenCL GPU" if "through OpenCL" in available_text else "CPU"
+
+
+def maybe_old_acc(r):
+    """True when a stored flood is, or may be, a Boann ACC run from before 15.0.0 (its depths can be metres too
+    high on fine grids, seen at 8 and 10 m cells)."""
+    if r.get("sim_engine") not in (None, "gpu"):
+        return False
+    try:
+        return int(str(r.get("boann_version")).split(".")[0]) < 15
+    except ValueError:
+        return True                              # not recorded
+
+
+def cached_flood_note(r, engine, version=None, kind=None):
+    """What a cached dam's stored engine, Boann version and device (`r`) lack or have different from this run's
+    (`engine`; for Boann its `version` and device_kind `kind`), as one sim_notes entry; "" when all match."""
+    made = r.get("sim_engine")
+    diff = []
+    if not made:
+        diff.append("engine not recorded")
+    elif made != engine:
+        diff.append("made with engine {}, this run is set to {}".format(made, engine))
+    if made == "gpu":
+        ver, dev = r.get("boann_version"), r.get("boann_device")
+        if not ver:
+            diff.append("Boann version not recorded")
+        elif engine == "gpu" and ver != version:
+            diff.append("made with Boann {}, this is Boann {}".format(ver, version))
+        if not dev:
+            diff.append("device not recorded")
+        elif engine == "gpu" and {device_kind(d) for d in dev.split(DEVICE_SEP)} != {kind}:
+            diff.append("ran on {}, a run now would use {}".format(dev, kind))
+    return "{} ({})".format(CACHED_NOTE, ", ".join(diff)) if diff else ""
+
+
+def cached_floods_warning(ids, n_old, outdir, scen):
+    """The one warning for the cached dams `ids` that have a cached_flood_note, `n_old` of them maybe_old_acc."""
+    text = ("{} dam(s) kept their stored flood, and its engine, Boann version or device is not this run's or was not "
+            "recorded (see sim_notes): {}{}.".format(len(ids), ", ".join(ids[:12]), " ..." if len(ids) > 12 else ""))
+    if n_old:
+        text += (" {} of them may be from Boann ACC before 15.0.0, whose depths on fine grids (seen at 8 and 10 m "
+                 "cells) can be metres too high: run those again.".format(n_old))
+    return text + (" Nothing is run again by itself. To run a dam again, delete its <dam_id>_{}_depth.tif in {} and run "
+                   "step 7 again. To run every dam again, choose step 7 under 'Run again from this step' in the "
+                   "Screening window, or give a new output folder.".format(scen, outdir))
 
 
 def _polys_near(source, xy, radius):
@@ -453,9 +543,10 @@ class RunBreachSim(UnitAlgorithm):
                 "The time limit is 120 minutes per dam.\n"
                 "Runs a 2D dam-break flood for every dam, several dams at once.\n"
                 "ENGINES: LISFLOOD-FP ACC (fastest; needs the LISFLOOD-FP program), LISFLOOD-FP FV1, "
-                "the GPU engine (LISFLOOD-FP 8.3's ACC scheme as GPU kernels: on the Apple GPU of a Mac, "
-                "elsewhere on the CPU build of the same kernels, which needs a C++ compiler; nothing to "
-                "download; it matched LISFLOOD-FP within millimetres on the test cases), "
+                "Boann, fast (LISFLOOD-FP 8.3's ACC scheme as GPU kernels: on the Apple GPU of a Mac, on an "
+                "Intel Arc GPU on Windows, elsewhere on the CPU build of the same kernels, which may need a "
+                "C++ compiler; nothing to download; set DAMSAFETY_MF_BACKEND=cpu before starting QGIS to use "
+                "the CPU), "
                 "the built-in engine (nothing to install; explicit finite-volume shallow-water "
                 "solver like DSS-WISE, exact maximum depth x velocity), or the built-in engine with "
                 "the reservoir in the grid: the reservoir starts full at the top of dam, its bed "
@@ -474,7 +565,12 @@ class RunBreachSim(UnitAlgorithm):
                 "crest; with 'breach', an overtopped dam that is also in this batch fails too, its "
                 "own hydrograph starting when the flood reaches it.\n"
                 "Dams cleared by tool 6 (triage) are skipped unless picked for the audit. "
-                "Resumes: dams with existing result rasters are read, not re-run.\nA second set, Runner names, is written into <dam_id>/: Depth (Max).tif in feet, Velocity (Max).tif in ft/s, D x V (Max).tif in ft^2/s, Arrival Time.tif in hours. The *_depth.tif working grids stay metres.\n"
+                "Resumes: dams with existing result rasters are read, not re-run (sim_status 'cached'), whatever "
+                "engine or Boann version made them. sim_engine and sim_notes give the engine, Boann version and "
+                "device that made each flood, and the log warns when they are not this run's or were not "
+                "recorded. To run a dam again, delete its <dam_id>_<scenario>_depth.tif in the output folder "
+                "first, or give a new output folder; 'Run again from this step' in the Screening window clears "
+                "the whole step.\nA second set, Runner names, is written into <dam_id>/: Depth (Max).tif in feet, Velocity (Max).tif in ft/s, D x V (Max).tif in ft^2/s, Arrival Time.tif in hours. The *_depth.tif working grids stay metres.\n"
                 "NO-BREACH BASELINE (v0.11, off by default): screening models the breach flood only. "
                 "With BASELINE on, a second run of the same domain releases only a steady ambient flow "
                 "of BASELINE_CFS (a value YOU choose - the tool does not know the spillway or stream "
@@ -618,6 +714,7 @@ class RunBreachSim(UnitAlgorithm):
             feedback.pushInfo(f"No-breach baseline on: steady ambient flow {base_cfs:g} cfs at the dam site "
                               "(screening approximation of ND's flood-scenario comparison; roughly doubles "
                               "the run time)")
+        boann_version = boann_kind = None
         if engine == "gpu":
             from ..core import metalflood as _mf
             _ok, _why = _mf.available()
@@ -625,6 +722,7 @@ class RunBreachSim(UnitAlgorithm):
                 raise QgsProcessingException("The GPU engine cannot run here: {}. Choose another "
                                              "engine.".format(_why))
             feedback.pushInfo("GPU engine: {}".format(_why))
+            boann_version, boann_kind = _mf.BOANN_VERSION, present_device_kind(_why)
         if engine.startswith("lisflood") and not (exe and os.path.exists(exe)):
             raise QgsProcessingException("The LISFLOOD-FP engines need the LISFLOOD-FP executable; "
                                          "choose a built-in engine or give the executable.")
@@ -801,11 +899,11 @@ class RunBreachSim(UnitAlgorithm):
                 out = {"dam_id": dam_id, "status": "cached", "notes": [], "cascade": [], "base_run": False}
                 # 0.66.0: what the run that made these rasters knew (else the earlier layer's row for this dam)
                 meta_p = _sim_meta_path(outdir, dam_id, scen)
-                meta = read_sim_meta(meta_p)
-                if not meta and earlier.get(dam_id):
-                    meta = earlier[dam_id]
-                    write_sim_meta(meta_p, meta)     # rasters made before 0.66.0: keep the carry beside them
-                out.update(meta or {})
+                kept = read_sim_meta(meta_p)
+                meta = with_earlier_row(kept, earlier.get(dam_id), pth["depth"])
+                if meta != kept:
+                    write_sim_meta(meta_p, meta)     # made before 0.66.0, or before the engine was kept: keep the carry
+                out.update(meta)
                 out["notes"] = list(out.get("notes") or [])
                 out["cascade"] = list(out.get("cascade") or [])
                 for k in MAIN:
@@ -874,8 +972,13 @@ class RunBreachSim(UnitAlgorithm):
             o = dict(opts, radius_m=r0, radius_max_m=rmax if tsrc != "cache" else r0, dem_cell=dem_cell,
                      bld_polys=rec.get("_bld"),
                      terrain_fetch=terrain_fetch if tsrc != "cache" else None)
+            rn.take_boann_devices()                 # this thread's earlier dam (a failed one leaves its own)
             r = rn.simulate(rec, load_dem, load_man, o, log=note, cancel=feedback.isCanceled,
                             progress=on_progress)
+            r["sim_engine"] = engine
+            if engine == "gpu":
+                r["boann_version"] = boann_version
+                r["boann_device"] = DEVICE_SEP.join(rn.take_boann_devices()) or None
             r["log"] = logs
             if r.get("depth") is not None and r.get("gt") is not None:
                 for k, key in (("depth", "depth"), ("vel", "vel"), ("dv", "dv"), ("arrive", "arrive_h")):
@@ -925,6 +1028,9 @@ class RunBreachSim(UnitAlgorithm):
                 done_n, live, cap = prog["done"], dict(prog["live"]), prog["cap"] or 1.0
             feedback.setProgress(_bar(done_n, live, cap))
 
+        stale = []                              # (dam id, maybe_old_acc) of the cached dams with a cached_flood_note
+        floods = {}                             # for the run manifest: what made each dam's flood
+
         def on_done(rec, r):
             done[0] += 1
             with prog_lock:
@@ -937,12 +1043,22 @@ class RunBreachSim(UnitAlgorithm):
             st = r.get("status", "FAILED")
             counts[st] = counts.get(st, 0) + 1
             put(a, "scenario", scen); put(a, "sim_status", st)
-            put(a, "sim_engine", engine if st in ("ok", "cached") else None)
+            put(a, "sim_engine", r.get("sim_engine") if st in ("ok", "cached") else None)
             notes = list(dict.fromkeys(r.get("notes") or []))   # 0.66.0: a cached dam may repeat one
             carried = " ".join(str(get(f, k) or "") for k in (
                 "stor_notes", "status", "source", "brch_notes"))
             if PROPOSED_PHRASE in carried and PROPOSED_PHRASE not in " ".join(notes):
                 notes.insert(0, PROPOSED_PHRASE)
+            if st in ("ok", "cached"):
+                floods[rec["dam_id"]] = {"sim_status": st, **{k: r.get(k) for k in (
+                    "sim_engine", "boann_version", "boann_device")}}
+                if r.get("boann_version"):
+                    notes.append("{} {} (ACC) on {}".format(
+                        BOANN_NOTE, r["boann_version"], r.get("boann_device") or "a device not recorded"))
+            old = cached_flood_note(r, engine, boann_version, boann_kind) if st == "cached" else ""
+            if old:
+                notes.append(old)
+                stale.append((rec["dam_id"], maybe_old_acc(r)))
             put(a, "sim_notes", "; ".join(notes))
             if st in ("ok", "cached"):
                 pth = paths(rec["dam_id"])
@@ -1003,5 +1119,8 @@ class RunBreachSim(UnitAlgorithm):
         feedback.pushInfo("{} dams, engine {}, {} at a time".format(len(cases), engine, workers))
         rn.run_batch(cases, worker, workers=workers, cancel=feedback.isCanceled, on_done=on_done,
                      tick=tick)
+        if stale:
+            feedback.pushWarning(cached_floods_warning([d for d, _ in stale], sum(o for _, o in stale), outdir, scen))
+        self.manifest_extra = {"boann_version": boann_version, "floods": dict(sorted(floods.items()))}
         feedback.pushInfo("simulations: " + ", ".join(f"{k} {v}" for k, v in counts.items() if v))
         return {"OUT": dest}

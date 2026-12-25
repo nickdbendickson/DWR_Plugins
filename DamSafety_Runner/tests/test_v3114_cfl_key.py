@@ -75,10 +75,12 @@ def test_v3114_engine_key_names_the_cfl_and_boann_version():
     from nd_breach_runner.core import workflow as wf
     bv = lf.boann_version()
     for exe in (lf.GPU_EXE, lf.GPU_SUBLI_EXE):
+        # Boann 15: and the device it would run on here
         assert wf.engine_key(wf.RunSettings(lisflood_exe=exe)) == \
-            {"flood_cfl": 0.6, "boann_version": bv}, exe
+            {"flood_cfl": 0.6, "boann_version": bv, "boann_backend": lf.boann_plan(exe)[0]}, exe
         assert wf.engine_key(wf.RunSettings(lisflood_exe=exe, user_cfl=0.7))["flood_cfl"] == 0.7
-    assert wf.engine_key(wf.RunSettings(lisflood_exe=lf.GPU_FV_EXE)) == {"boann_version": bv}
+    assert wf.engine_key(wf.RunSettings(lisflood_exe=lf.GPU_FV_EXE)) == \
+        {"boann_version": bv, "boann_backend": lf.boann_plan(lf.GPU_FV_EXE)[0]}
     assert wf.engine_key(wf.RunSettings(lisflood_exe="/x/lisflood")) == {"flood_cfl": 0.6}
     st = wf.RunSettings(lisflood_exe="/x/lisflood")
     st.lisflood_solver = lf.SOLVER_FV2

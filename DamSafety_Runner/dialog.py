@@ -1263,16 +1263,17 @@ class NDBreachRunnerDialog(QDialog):
         if not hasattr(self, "boann_chip"):
             return
         try:
-            from .core.metalflood import backends as mfb
-            gpu, why = mfb.metal_available()
-            cpu = bool(mfb.prebuilt_available() or mfb.find_compiler())
-            if gpu:
-                self.boann_chip.set_state(True, "on this Mac's GPU", hint=why)
-            elif cpu:
-                self.boann_chip.set_state(True, "on the CPU", hint="Boann needs no separate install")
+            from .core import lisflood as lf
+            kind, words = lf.boann_plan()                    # Boann, fast: the starting choice
+            if kind == "metal":
+                self.boann_chip.set_state(True, "on this Mac's GPU", hint=words)
+            elif kind == "opencl":
+                self.boann_chip.set_state(True, "on the GPU (OpenCL)", hint=words)
+            elif kind:
+                self.boann_chip.set_state(True, "on the CPU", hint="Boann needs no separate "
+                                          "install. It runs on {}".format(words))
             else:
-                self.boann_chip.set_state(False, "no CPU build and no Apple GPU",
-                                          hint="Boann needs no separate install")
+                self.boann_chip.set_state(False, "no device to run on", hint=words)
         except Exception:                                        # noqa
             self.boann_chip.set_state(None, hint=MODEL_HINT)
 

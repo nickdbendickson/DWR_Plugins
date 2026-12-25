@@ -589,8 +589,9 @@ BOANN_DIR = _boann_dir()
 # Before Runner 3.101.1 the engine "executables" were <Runner>/core/metalflood/engine*.py; a saved
 # setting or an older manifest may still hold that path: resolve_exe maps it to the same file here.
 # 3.22.0: Boann, the GPU flood engine (core/metalflood): LISFLOOD-FP 8.3's ACC scheme as GPU kernels, run on the
-# Apple GPU through Metal, or on other computers through the CPU build of the same kernels (every
-# core; shipped prebuilt, else compiled once). Like the built-in engine it is chosen only by name, never as a
+# Apple GPU through Metal, on an Intel Arc on Windows through OpenCL (Boann 14.19.0), or on other
+# computers through the CPU build of the same kernels (every core; shipped prebuilt, else compiled
+# once; boann_plan). Like the built-in engine it is chosen only by name, never as a
 # fallback, and its "executable" is its engine.py so the existence checks and the manifest work.
 GPU_EXE = os.path.join(BOANN_DIR, "engine.py")
 GPU_WORDS = ("gpu", "metal", "gpu engine", "metalflood")
@@ -664,8 +665,9 @@ GPU_ACCQ_WORDS = ("gpu-accq", "metal-accq", "accq", "acc-quadtree", "quadtree ac
 # 3.44.0: "Recommended (auto)": the engine is picked for this computer, by an explicit choice only
 # (never as a silent fallback for a named engine). A Mac with an Apple GPU runs Boann's ACC scheme
 # (the same scheme as LISFLOOD-FP 8.3, matched within millimetres, many times faster there); any
-# other computer runs LISFLOOD-FP when one is installed, else Boann ACC on its CPU build. The run
-# report names the engine that ran, so the choice is always on the record.
+# other computer runs LISFLOOD-FP when one is installed, else Boann ACC (on an Intel Arc on Windows,
+# else its CPU build). The run report names the engine that ran, so the choice is always on the
+# record.
 AUTO_WORDS = ("auto", "recommended", "recommended (auto)", "automatic")
 # 3.91.0 (PierreD 2026-11-24, on the DWR-2801 2 m LiDAR test): where "Recommended (auto)" would run
 # Boann ACC and the model cell is this fine or finer, it runs Boann's sub-grid local inertial at its
@@ -708,20 +710,23 @@ def choose_auto(lisflood_exe="", cell_m=None):
         gpu, why, cpu = False, str(e), False
     if gpu:
         if fine:
-            return GPU_SUBLI_EXE, ("Recommended (auto): Boann on this Mac's GPU." + subli_why +
+            return GPU_SUBLI_EXE, ("Recommended (auto): Boann on {}.".format(
+                                       gpu_backend_note(GPU_SUBLI_EXE)) + subli_why +
                                    " (as close to the fine run as plain ACC on the fine cells, "
                                    "many times faster)")
-        return GPU_EXE, ("Recommended (auto): Boann ACC on this Mac's GPU, a local-inertial "
-                         "scheme like LISFLOOD-FP's and many times faster here")
+        return GPU_EXE, ("Recommended (auto): Boann ACC on {}, a local-inertial scheme like "
+                         "LISFLOOD-FP's and many times faster here".format(
+                             gpu_backend_note(GPU_EXE)))
     if lisflood_exe and os.path.isfile(str(lisflood_exe)):
         return str(lisflood_exe), ("Recommended (auto): LISFLOOD-FP (installed here; no Apple "
                                    "GPU: {})".format(why))
     if cpu:
         if fine:
-            return GPU_SUBLI_EXE, ("Recommended (auto): Boann on the CPU (no LISFLOOD-FP found and "
-                                   "no Apple GPU: {}).".format(why) + subli_why)
-        return GPU_EXE, ("Recommended (auto): Boann ACC on the CPU (no LISFLOOD-FP found and no "
-                         "Apple GPU: {})".format(why))
+            return GPU_SUBLI_EXE, ("Recommended (auto): Boann on {} (no LISFLOOD-FP found and no "
+                                   "Apple GPU: {}).".format(gpu_backend_note(GPU_SUBLI_EXE), why) +
+                                   subli_why)
+        return GPU_EXE, ("Recommended (auto): Boann ACC on {} (no LISFLOOD-FP found and no Apple "
+                         "GPU: {})".format(gpu_backend_note(GPU_EXE), why))
     return "", ("Recommended (auto) found no flood engine: no Apple GPU, no LISFLOOD-FP and no "
                 "Boann CPU build. Install LISFLOOD-FP with the suite installer.")
 
@@ -845,6 +850,106 @@ def is_gpu_any(exe):
             or is_gpu_quadtree(exe))
 
 
+def boann_solver(exe):
+    """Boann's own word for the solver of an engine path ("acc" for plain ACC)."""
+    return ("fvq" if is_gpu_fvq(exe) else "accq" if is_gpu_accq(exe) else
+            "dg2" if is_gpu_dg2(exe) else
+            "subfv" if is_gpu_subfv(exe) else "nit" if is_gpu_subli(exe) else
+            "fv2" if is_gpu_fv2(exe) else
+            "fv" if is_gpu_fv(exe) else "acc")
+
+
+# Boann's local-inertial solvers are float64 on the CPU build and float32 on a GPU; the
+# finite-volume ones (FV1, FV2, DG2, sub-grid FV, quadtree FV1) are float32 everywhere.
+BOANN_F64_ON_CPU = ("acc", "accq", "nit")
+BOANN_RUN_FILE = "boann_run.json"           # the device a pass ran on, beside its lisflood.log
+BOANN_DEVICE_WORDS = ("auto", "cpu", "cpu32", "metal", "opencl")
+
+
+def boann_word(exe=None):
+    """The device word of DAMSAFETY_MF_BACKEND for the engine exe (None = Boann ACC), the one both
+    boann_plan and _run_gpu use. Boann's finite-volume solvers and NIT do not know cpu32 (ACC's
+    float32 CPU build) and take it, like a misspelt word, for "auto": here cpu32 is their CPU
+    build, and an unknown word is a ModelError."""
+    w = (os.environ.get("DAMSAFETY_MF_BACKEND") or "auto").strip().lower() or "auto"
+    if w not in BOANN_DEVICE_WORDS:
+        raise ModelError("DAMSAFETY_MF_BACKEND={}: Boann knows no such device; use {} or {}.".format(
+            w, ", ".join(BOANN_DEVICE_WORDS[:-1]), BOANN_DEVICE_WORDS[-1]))
+    return "cpu" if w == "cpu32" and boann_solver(exe) not in ("acc", "accq") else w
+
+
+def boann_plan(exe=None):
+    """(backend, words): the device Boann would use here for the engine exe (None = Boann ACC),
+    by Boann's own rule (backends.make_backend): boann_word, where "auto" is a Mac's GPU, else
+    (Boann 14.19.0) an Intel Arc on Windows for ACC, FV1, FV2, DG2 and sub-grid FV, else the CPU
+    build. backend: "metal", "opencl", "cpu", "cpu32", or "" when nothing can run. What a run
+    did use is in its stats (boann_device): an Arc that cannot start falls back to the CPU."""
+    from .metalflood import backends as mfb
+    key = boann_solver(exe)
+    want = boann_word(exe)
+    metal, why = mfb.metal_available()
+    if metal and want in ("auto", "metal"):
+        return "metal", "the Apple GPU ({}; float32)".format(why)
+    arc = (want == "auto" and sys.platform == "win32"
+           and {"acc": "acc9g"}.get(key, key) in mfb.AUTO_ARC)
+    if arc or want == "opencl":
+        from .metalflood import opencl_backend as mfo
+        try:
+            ok, name = mfo.arc_available() if arc else mfo.opencl_available()
+        except mfb.BackendError as e:           # DAMSAFETY_MF_CL_DEVICE names no device here
+            ok, name = False, str(e)
+        if ok:
+            return "opencl", "the GPU, {} (OpenCL; float32)".format(name)
+        if want == "opencl":
+            return "", "nothing: DAMSAFETY_MF_BACKEND=opencl, but {}".format(name)
+    if want == "metal":
+        return "", "nothing: DAMSAFETY_MF_BACKEND=metal, but there is no Metal GPU ({})".format(why)
+    if mfb.prebuilt_available() or mfb.find_compiler():
+        f64 = key in BOANN_F64_ON_CPU and want != "cpu32"
+        return ("cpu32" if want == "cpu32" else "cpu",
+                "the CPU build of the GPU kernels ({}), every core where built with OpenMP".format(
+                    "float64" if f64 else "float32"))
+    return "", "nothing: no Metal GPU ({}) and no C++ compiler for the CPU build".format(why)
+
+
+def _write_boann_run(workdir, stats):
+    """Keep the device a Boann pass ran on in BOANN_RUN_FILE (its stats' backend / device)."""
+    stats = stats if isinstance(stats, dict) else {}
+    dev = str(stats.get("device") or "")
+    kind = str(stats.get("backend") or "")
+    prec = stats.get("precision") or (
+        "float64" if kind == "cpu" and "float64" in dev else "float32")
+    rec = {"boann_backend": kind, "boann_device": dev, "boann_precision": prec,
+           "boann_version": boann_version()}
+    with open(os.path.join(workdir, BOANN_RUN_FILE), "w", encoding="utf-8") as f:
+        json.dump(rec, f, indent=1)
+    return rec
+
+
+def boann_run_record(workdir):
+    """{"boann_backend", "boann_device", "boann_precision", "boann_version"} of the Boann pass run
+    in workdir, {} when it has none (another engine, or a pass before this was kept)."""
+    try:
+        with open(os.path.join(workdir, BOANN_RUN_FILE), encoding="utf-8") as f:
+            rec = json.load(f)
+        return rec if isinstance(rec, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def boann_devices(stats):
+    """The distinct devices of Boann passes, from their stats, in order: ["device, precision"].
+    A pass before the device was kept (an older checkpoint), or of another engine, gives none."""
+    return list(dict.fromkeys("{}, {}".format(s["boann_device"], s.get("boann_precision"))
+                              for s in stats if (s or {}).get("boann_device")))
+
+
+def boann_engine_text(name):
+    """A Boann engine's NAME without the ", on the GPU via Metal" four of them carry on every
+    device (the device a run used is in BOANN_RUN_FILE)."""
+    return str(name).replace(", on the GPU via Metal", "")
+
+
 def boann_info(exe):
     """Boann's version and the solver an engine word / path picks, for the run manifest
     (software.boann, beside the Runner's own version): {"version", "solver", "engine",
@@ -853,15 +958,11 @@ def boann_info(exe):
         return None
     from .metalflood.version import BOANN_VERSION
     from .metalflood import cli as _cli
-    key = ("fvq" if is_gpu_fvq(exe) else "accq" if is_gpu_accq(exe) else
-           "dg2" if is_gpu_dg2(exe) else
-           "subfv" if is_gpu_subfv(exe) else "nit" if is_gpu_subli(exe) else
-           "fv2" if is_gpu_fv2(exe) else
-           "fv" if is_gpu_fv(exe) else "acc")
+    key = boann_solver(exe)
     info = {"version": BOANN_VERSION, "solver": key}
     try:
         mod = _cli.solver_module(key)
-        info.update(engine=mod.NAME, engine_version=mod.VERSION)
+        info.update(engine=boann_engine_text(mod.NAME), engine_version=mod.VERSION)
     except Exception:
         pass
     return info
@@ -872,17 +973,10 @@ def is_inprocess(exe):
     return is_builtin(exe) or is_gpu_any(exe)
 
 
-def gpu_backend_note():
-    """Which device Boann will use here, in words (for logs and the self-test)."""
+def gpu_backend_note(exe=None):
+    """Which device Boann will use here for the engine exe, in words (for logs)."""
     try:
-        from .metalflood import backends as mfb
-        ok, why = mfb.metal_available()
-        if ok:
-            return "the Apple GPU ({})".format(why)
-        if mfb.prebuilt_available() or mfb.find_compiler():
-            return ("the CPU build of the GPU kernels, every core where built with OpenMP (no "
-                    "Metal GPU here: {})".format(why))
-        return "nothing: no Metal GPU ({}) and no C++ compiler for the CPU build".format(why)
+        return boann_plan(exe)[1]
     except Exception as e:  # a description only
         return "unknown ({})".format(e)
 
@@ -959,19 +1053,19 @@ def describe_exe(exe):
         return ("Boann, fast on a quadtree (ACC local inertial, fine cells where the ground needs "
                 "them; NOT LISFLOOD-FP)")
     if is_gpu_subfv(exe):
-        return ("Boann, sub-grid finite volume (coarse HLLC with per-cell LiDAR sub-cells on the "
-                "GPU; NOT LISFLOOD-FP)")
+        return ("Boann, sub-grid finite volume (coarse HLLC with per-cell LiDAR sub-cells; "
+                "NOT LISFLOOD-FP)")
     if is_gpu_subli(exe):
         return ("Boann, sub-grid local inertial NIT (coarse local inertial with per-cell LiDAR "
-                "sub-cells on the GPU; NOT LISFLOOD-FP)")
+                "sub-cells; NOT LISFLOOD-FP)")
     if is_gpu_dg2(exe):
-        return ("Boann, discontinuous Galerkin 2nd order (RKDG2 shallow water on the GPU; "
+        return ("Boann, discontinuous Galerkin 2nd order (RKDG2 shallow water; "
                 "NOT LISFLOOD-FP)")
     if is_gpu_fv2(exe):
         return ("Boann, shock-capturing 2nd order (MUSCL + SSP-RK2 HLLC finite-volume shallow "
-                "water on the GPU; NOT LISFLOOD-FP)")
+                "water; NOT LISFLOOD-FP)")
     if is_gpu_fv(exe):
-        return ("Boann, shock-capturing (HLLC finite-volume shallow water on the GPU; "
+        return ("Boann, shock-capturing (HLLC finite-volume shallow water; "
                 "NOT LISFLOOD-FP)")
     if exe and os.path.abspath(str(exe)).startswith(BUNDLED_DIR + os.sep):
         return "LISFLOOD-FP bundled with the plugin ({})".format(exe)
@@ -1027,6 +1121,10 @@ def engine_name(exe):
 
 class ModelError(RuntimeError):
     pass
+
+
+class BoannDeviceError(ModelError):
+    """The GPU a Boann pass ran on failed part way: the computer's fault, not the dam's."""
 
 
 def _not_a_program(err):
@@ -1678,11 +1776,12 @@ def _run_builtin(workdir, par, st, progress=None, cancel=None, log=None):
 
 
 def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
-    """Run core/metalflood in-process: on the Apple GPU when there is one, else the CPU build of
-    the same kernels. The scheme is chosen from st.exe: the local-inertial ACC engine, the 1st-order
+    """Run core/metalflood in-process, on the device boann_plan names, and keep the device it ran
+    on in BOANN_RUN_FILE. The scheme is chosen from st.exe: the local-inertial ACC engine, the 1st-order
     shock-capturing FV engine, the 2nd-order FV2 engine, or the 2nd-order DG2 (discontinuous
     Galerkin) engine. Writes lisflood.log whose first line is the engine name."""
     from . import metalflood as mf
+    from .metalflood import backends as mfb
     t0 = time.time()
     lines = []
     exe = st.exe
@@ -1727,18 +1826,24 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
     def prog(t, sim):
         if progress:
             progress(min(100.0, 100.0 * t / sim), "{} t = {:.2f} h".format(tag, t / 3600.0))
-    backend = os.environ.get("DAMSAFETY_MF_BACKEND") or "auto"
+    backend = boann_word(exe)
+    if backend == "auto" and os.environ.get("DAMSAFETY_MF_BACKEND"):
+        os.environ["DAMSAFETY_MF_BACKEND"] = "auto"     # Boann reads it again, spaces and all
     # 3.154.0: Boann's breakline warnings of this run, kept beside lisflood.log for read_results
     # (a resumed run too); one from an earlier run never outlives it
     notes_path = os.path.join(workdir, BOANN_NOTES_FILE)
-    if os.path.exists(notes_path):
-        os.remove(notes_path)
+    for old in (notes_path, os.path.join(workdir, BOANN_RUN_FILE)):
+        if os.path.exists(old):
+            os.remove(old)
     wr = getattr(st, "breaklines_written", None)
     if wr and wr[0] < wr[1]:
         say("Breaklines: {} of the {} line(s) meet this pass's grid; the others are left out of "
             "its deck.".format(wr[0], wr[1]))
     try:
         stats = runner(par, progress=prog, cancel=cancel, log=say, backend=backend)
+        ran = boann_devices([_write_boann_run(workdir, stats)])
+        if ran:
+            say("{} ran on {}.".format(tag, ran[0]))
         # Boann 14.1.0 puts its breakline warnings only into the stats it returns
         bk = (stats.get("breaklines") if isinstance(stats, dict) else None) or {}
         ws = [str(w) for w in bk.get("warnings") or []]
@@ -1758,9 +1863,22 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
             raise ModelError("{} Boann: {} {}".format(
                 _breakline_pointer(tag), e, _runner_breakline_sentence(st, e)))
         raise ModelError("{}: {}".format(tag, e))
+    except mfb.BackendError as e:
+        # Boann falls back to the CPU only when 'auto' finds an Arc that cannot start or cannot
+        # hold the grid; a GPU that fails part way (a driver reset, the computer's sleep) stops
+        # the run, and no pass is tried again on the CPU in silence: one dam keeps one device
+        kind, words = boann_plan(exe)
+        if kind not in ("metal", "opencl"):
+            raise ModelError("{}: {}".format(tag, e))
+        raise BoannDeviceError(
+            "{}: the computer's device ({}) failed during the run: {}. Run it again with Resume "
+            "on (it is off by default; --resume on the command line): Resume keeps the finished "
+            "passes on the same device. To use the CPU instead, set the environment variable "
+            "DAMSAFETY_MF_BACKEND=cpu before starting the program; the dam then starts "
+            "over.".format(tag, words, e))
     finally:
         with open(os.path.join(workdir, "lisflood.log"), "w", encoding="utf-8") as f:
-            f.write(name + " " + version + "\n" + "\n".join(lines) + "\n")
+            f.write(boann_engine_text(name) + " " + version + "\n" + "\n".join(lines) + "\n")
     return time.time() - t0
 
 
@@ -2158,6 +2276,8 @@ def read_results(workdir, dem, st, hydrograph, name="run"):
     notes += [n for n in _boann_notes(workdir, st) if n not in notes]   # 3.154.0
     if getattr(st, "breaklines_written", None):
         stats["breaklines_written"] = list(st.breaklines_written)        # 3.154.0
+    if is_gpu_any(getattr(st, "exe", None)):
+        stats.update(boann_run_record(workdir))      # the device this pass ran on
     return Envelopes(dem.like(hmax, nodata=np.nan, dtype=f32), dem.like(vmax, nodata=np.nan, dtype=f32),
                      dem.like(arr, nodata=np.nan, dtype=f32), dem.like(wse, nodata=np.nan, dtype=f32),
                      stats, notes, read_gauges(workdir, st, name),
@@ -2268,32 +2388,33 @@ def check_lisflood(exe, workdir, solver=SOLVER_ACC, sgc=False):
            else "Boann (shock-capturing)" if is_gpu_fv(exe)
            else "Boann" if is_gpu(exe) else "LISFLOOD-FP")
     msg = ("{} ran: {} cells reached 0.3 m.".format(who, thr_wet))
+    on = "; ".join(boann_devices([env.stats]))         # the device it did run on
     if is_builtin(exe):
         msg += (" This is the built-in numpy screening engine (local inertial), NOT LISFLOOD-FP; "
                 "its results are preliminary estimates.")
     if is_gpu(exe):
         msg += (" This is Boann (LISFLOOD-FP 8.3's ACC scheme on {}), NOT LISFLOOD-FP "
-                "itself.".format(gpu_backend_note()))
+                "itself.".format(on))
     if is_gpu_fv(exe):
         msg += (" This is Boann, shock-capturing (HLLC finite-volume shallow water on "
-                "{}), NOT LISFLOOD-FP itself.".format(gpu_backend_note()))
+                "{}), NOT LISFLOOD-FP itself.".format(on))
     if is_gpu_fv2(exe):
         msg += (" This is Boann, shock-capturing 2nd order (MUSCL + SSP-RK2 HLLC finite-volume "
-                "shallow water on {}), NOT LISFLOOD-FP itself.".format(gpu_backend_note()))
+                "shallow water on {}), NOT LISFLOOD-FP itself.".format(on))
     if is_gpu_dg2(exe):
         msg += (" This is Boann, discontinuous Galerkin 2nd order (RKDG2 shallow water on "
-                "{}), NOT LISFLOOD-FP itself.".format(gpu_backend_note()))
+                "{}), NOT LISFLOOD-FP itself.".format(on))
     if is_gpu_subfv(exe):
         msg += (" This is Boann, sub-grid finite volume (coarse HLLC with per-cell LiDAR sub-cells "
-                "on {}), NOT LISFLOOD-FP itself.".format(gpu_backend_note()))
+                "on {}), NOT LISFLOOD-FP itself.".format(on))
     if is_gpu_subli(exe):
         msg += (" This is Boann, sub-grid local inertial NIT (coarse local inertial with per-cell "
-                "LiDAR sub-cells on {}), NOT LISFLOOD-FP itself.".format(gpu_backend_note()))
+                "LiDAR sub-cells on {}), NOT LISFLOOD-FP itself.".format(on))
     if is_gpu_quadtree(exe):
         msg += (" This is Boann, {} on a block quadtree (fine cells where the ground needs them, "
                 "coarser cells elsewhere, on {}), NOT LISFLOOD-FP itself.".format(
                     "shock-capturing HLLC" if is_gpu_fvq(exe) else "ACC local inertial",
-                    gpu_backend_note()))
+                    on))
     if not patched and not is_inprocess(exe):
         msg += (" The arrival-depth patch is NOT active (arrival time will be the first "
                 "wetting, about 1 mm). Rebuild with scripts/build_lisflood_linux.sh on Linux or "

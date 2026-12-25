@@ -31,7 +31,8 @@
 //     slopes -> faces -> cont sweep; dt is set once from U^n. The source, depth>=0 clip and the
 //     running maxima are applied as in FV1, the maxima on the final stage;
 //   - dt = min(initial_tstep, cfl dx / max_cell(|u|+c, |v|+c)), cfl capped at MF_CFL_CAP, computed
-//     on the GPU every step from the wave speeds of U^n;
+//     on the GPU every step from the wave speeds of U^n, and at a point source also from the depth
+//     its inflow reaches in the step (mf_src_dt, 15.0.1);
 //   - domain edges use first-order ghost cells (Boann 9 spec, "FV1, FV2 and DG2 edge rules"; see
 //     mf_edge_face): closed = reflective wall; FREE = transmissive for OUTFLOW only (an inward
 //     velocity is cut to 0); HFIX / HVAR = a water-level ghost from the outgoing Riemann
@@ -548,14 +549,14 @@ inline SRM mf_crest(float zL, float hL, float zR, float hR, float zc, float g) {
 // the crest's free-overflow cap (Boann 11.1.0): FV1's mf_crest_cap, byte for byte.
 #define MF_CREST_C 1.7046f
 #define MF_CREST_M 0.67f
-inline F3 mf_crest_cap(F3 fl, float etaL, float etaR, float zc) {
+inline F3 mf_crest_cap(F3 fl, float etaL, float etaR, float zc, float wc) {
     float eu = fmax(etaL, etaR), ed = fmin(etaL, etaR);
     float sg = etaL > etaR ? 1.0f : -1.0f;
     if (!(eu > zc) || fl.h * sg <= 0.0f) {
         return fl;
     }
     float H = eu - zc, Hd = ed - zc;
-    float w = MF_CREST_C * H * sqrt(H);
+    float w = (wc < 0.0f ? -wc : MF_CREST_C) * H * sqrt(H);   // wc < 0: the line's own C is -wc
     if (Hd > MF_CREST_M * H) {
         float s = Hd / H;
         w = w * fmin(1.0f, s * sqrt(1.0f - s) / (MF_CREST_M * sqrt(1.0f - MF_CREST_M)));
@@ -568,6 +569,18 @@ inline F3 mf_crest_cap(F3 fl, float etaL, float etaR, float zc) {
         fl.mt *= r;
     }
     return fl;
+}
+
+// the push a capped crest face owes its upstream cell, on a line with its own C only (wc < 0). The
+// cap scales the whole momentum flux, its pressure too, by |q| / |q0|; the stopped part of the
+// water still leans on the crest, so without this the next cell piles up and the pool behind it
+// stands too low (C 1.2 gave the level of 1.43 on 2 m cells). 0 at the default C.
+inline float mf_crest_push(float q0, float q, float etaL, float etaR, float zc, float wc, float g) {
+    if (!(wc < 0.0f) || !(fabs(q0) > fabs(q))) {
+        return 0.0f;
+    }
+    float H = fmax(etaL, etaR) - zc;
+    return (1.0f - fabs(q) / fabs(q0)) * 0.5f * g * H * H;
 }
 
 // -- culverts and pumps (FV2, Boann 14.10.0; FV1's culvert link of 10.7.0 and pump of 13.4.0) ----
@@ -1027,6 +1040,32 @@ inline BF mf_structure(device const float* ser_q, uint o, float zs, float sL, fl
 kernel void k_stage_p_fv2(MF_ARGS_FV2) { st[S_STAGE] = 0u; }
 kernel void k_stage_c_fv2(MF_ARGS_FV2) { st[S_STAGE] = 1u; }
 
+// The step for a cell that a point source fills (15.0.1). S_WMAX knows only the water already there,
+// so on dry ground a step used to be initial_tstep long whatever the inflow: the predictor stood the
+// step's whole inflow up in the cell and the corrector, its dt set before that water was there,
+// drained more than the cell held (the depth clip then made the difference). Where the step would
+// more than double the cell's depth, the wave speed of the depth it ends at counts too:
+// dt (un + sqrt(g (hc + r dt))) <= cfl dx, r = q / dx^2, un the cell's larger |velocity component|.
+// Newton from above on a convex function: every iterate stays on the upper side of the root. A
+// source in water it does not double (an established flow) leaves the step alone.
+inline float mf_src_dt(float dt, float q, float hc, float un, float cfl, float dx, float g) {
+    float r = q / (dx * dx);
+    float h0 = fmax(hc, 0.0f);
+    if (!(r * dt > h0)) {
+        return dt;
+    }
+    float t = dt;
+    for (uint k = 0u; k < 40u; ++k) {
+        float c = sqrt(g * (h0 + r * t));
+        float f = t * (un + c) - cfl * dx;
+        if (!(f > 1.0e-4f * cfl * dx)) {
+            break;                                     // the step already fits, or has converged
+        }
+        t -= f / (un + c + 0.5f * t * g * r / c);
+    }
+    return t;
+}
+
 // one thread: at stage 0, the step's dt from the CFL condition (max wave speed of U^n over the
 // window) and the source rates at the start of the step, and save U^n for the RK2 blend. At stage
 // 1 dt is already set (reused) and U^n is already saved, so this only resets the per-step atomics.
@@ -1061,10 +1100,6 @@ kernel void k_begin_fv2(MF_ARGS_FV2) {
         if (wm > 1.0e-6f) {
             dt = fmin(dt, cfl * p.dx / wm);
         }
-        if (p.clip_end != 0u && dt >= rem) {
-            dt = rem;
-        }
-        sf[S_DT] = dt;
         float tm = p.t0 + t;
         if (p.n_culv != 0u) {
             mf_culvert_clear(src, s_cell, ser_q, p);   // before the point sources, which a cell may share
@@ -1078,6 +1113,20 @@ kernel void k_begin_fv2(MF_ARGS_FV2) {
             src[s_cell[i]] += q;
             qin += q;
         }
+        // the inflow's own wave speed counts in the CFL (mf_src_dt); sources sharing a cell are
+        // summed by now
+        for (uint i = 0; i < p.n_src; ++i) {
+            uint e = s_cell[i];
+            if (src[e] > 0.0f) {
+                float he = h[e];
+                dt = mf_src_dt(dt, src[e], he, fmax(fabs(mf_vel(hu[e], he)), fabs(mf_vel(hv[e], he))),
+                               cfl, p.dx, p.g);
+            }
+        }
+        if (p.clip_end != 0u && dt >= rem) {
+            dt = rem;
+        }
+        sf[S_DT] = dt;
         sf[S_QIN] = qin;
         sf[S_VIN] += qin * dt;
         // the culverts are planned by k_culv_rate_fv2 and booked by k_culv_apply_fv2, dispatched
@@ -1235,6 +1284,7 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
                 float uR = mf_fvel(hu[rr], h[rr], -0.5f * sR.u, hRe);
                 float vR = mf_fvel(hv[rr], h[rr], -0.5f * sR.v, hRe);
                 float zl = z[l], zr = z[rr];
+                float pL = 0.0f, pR = 0.0f;   // an own-C crest's push in the bed terms
                 uint zo = mf_zfind(ser_q, ok[l], f, 0u, p);
                 float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
                 bool crest = zc > fmax(zl, zr);
@@ -1264,7 +1314,14 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
                     fl.h = sf2.h; fl.mn = sf2.mn; fl.mt = sf2.mt; bxL = sf2.bL; bxR = sf2.bR;
                     split = true;
                 } else if (crest) {
-                    fl = mf_crest_cap(fl, zl + h[l], zr + h[rr], zc);
+                    float q0 = fl.h;
+                    fl = mf_crest_cap(fl, zl + h[l], zr + h[rr], zc, ser_q[zo + 3u]);
+                    if (ser_q[zo + 3u] < 0.0f) {   // a line with its own C: the push
+                        float pu = mf_crest_push(q0, fl.h, zl + h[l], zr + h[rr], zc,
+                                                 ser_q[zo + 3u], g);
+                        if (fl.h > 0.0f) { bxL += pu; pL = pu; } else { bxR += pu; pR = pu; }
+                        split = true;
+                    }
                 }
                 if (p.n_bface != 0u && (ok[l] & MF_OK_BX) != 0u) {
                     uint bo = mf_bface(ser_q, f, 0u, p);
@@ -1272,6 +1329,7 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
                         BF bf = mf_bridge_cap(ser_q, bo, zl + h[l], zr + h[rr],
                                               crest ? zc : fmax(zl, zr), hLs, hRs, vL, vR, g, fl,
                                               bxL, bxR, h[l], h[rr], uL, uR);
+                        if (bf.h != fl.h) { bf.bL -= pL; bf.bR -= pR; }   // the cap has the push
                         fl.h = bf.h; fl.mn = bf.mn; fl.mt = bf.mt; bxL = bf.bL; bxR = bf.bR;
                         split = true;
                     }
@@ -1341,6 +1399,7 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
                 float nD = mf_fvel(hv[d], h[d], -0.5f * sD.v, hDe);
                 float tD = mf_fvel(hu[d], h[d], -0.5f * sD.u, hDe);
                 float zu = z[u], zd = z[d];
+                float pL = 0.0f, pR = 0.0f;   // an own-C crest's push in the bed terms
                 uint zo = mf_zfind(ser_q, ok[u], f, 1u, p);
                 float zc = zo != 0xFFFFFFFFu ? ser_q[zo + 2u] : MF_NOCREST;
                 bool crest = zc > fmax(zu, zd);
@@ -1366,7 +1425,14 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
                     fl.h = sf2.h; fl.mn = sf2.mn; fl.mt = sf2.mt; byU = sf2.bL; byD = sf2.bR;
                     split = true;
                 } else if (crest) {
-                    fl = mf_crest_cap(fl, zu + h[u], zd + h[d], zc);
+                    float q0 = fl.h;
+                    fl = mf_crest_cap(fl, zu + h[u], zd + h[d], zc, ser_q[zo + 3u]);
+                    if (ser_q[zo + 3u] < 0.0f) {   // a line with its own C: the push
+                        float pu = mf_crest_push(q0, fl.h, zu + h[u], zd + h[d], zc,
+                                                 ser_q[zo + 3u], g);
+                        if (fl.h > 0.0f) { byU += pu; pL = pu; } else { byD += pu; pR = pu; }
+                        split = true;
+                    }
                 }
                 if (p.n_bface != 0u && (ok[u] & MF_OK_BY) != 0u) {
                     uint bo = mf_bface(ser_q, f, 1u, p);
@@ -1374,6 +1440,7 @@ kernel void k_faces_fv2(MF_ARGS_FV2) {
                         BF bf = mf_bridge_cap(ser_q, bo, zu + h[u], zd + h[d],
                                               crest ? zc : fmax(zu, zd), hUs, hDs, tU, tD, g, fl,
                                               byU, byD, h[u], h[d], nU, nD);
+                        if (bf.h != fl.h) { bf.bL -= pL; bf.bR -= pR; }   // the cap has the push
                         fl.h = bf.h; fl.mn = bf.mn; fl.mt = bf.mt; byU = bf.bL; byD = bf.bR;
                         split = true;
                     }
@@ -1531,7 +1598,7 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
     float hxL = fmax(0.0f, etaxL - zxL);
     float hyD = fmax(0.0f, etayD - zyD);
     float hyU = fmax(0.0f, etayU - zyU);
-    bool sW = false, sN = false;       // the west / north face is a structure face (its hs word)
+    bool sW = false, sN = false;       // the west / north face has an hs word
     if (p.n_zface != 0u) {
         // a crest or structure face's h* on its crest / sill from the cell's average depth, as
         // k_faces_fv2 took it
@@ -1549,6 +1616,7 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
             float zb = fmax(z[i - 1u], zi);
             sW = zo != 0xFFFFFFFFu && ser_q[zo + 3u] > 0.5f;
             if (zc > zb || sW) hxL = fmax(0.0f, zi + h0c - fmax(zc, zb));
+            sW = sW || (zc > zb && ser_q[zo + 3u] < 0.0f);   // a crest with its own C: hs too
         }
         if (hhy) {
             uint zo = mf_zfind(ser_q, ok[i], i + nx, 1u, p);
@@ -1563,6 +1631,7 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
             float zb = fmax(z[i - nx], zi);
             sN = zo != 0xFFFFFFFFu && ser_q[zo + 3u] > 0.5f;
             if (zc > zb || sN) hyU = fmax(0.0f, zi + h0c - fmax(zc, zb));
+            sN = sN || (zc > zb && ser_q[zo + 3u] < 0.0f);   // a crest with its own C: hs too
         }
     }
     float half_g = 0.5f * g;
@@ -1742,7 +1811,7 @@ kernel void k_cont_fv2(MF_ARGS_FV2) {
             atomic_fetch_max_explicit((device atomic_uint*)(st + S_WNEXT), as_type<uint>(wm),
                                       memory_order_relaxed);
         }
-        if (wet) {
+        if (rmin != 0xffffffffu) {   // any wet cell in the group, not only this first one
             atomic_fetch_min_explicit((device atomic_uint*)(st + S_RMIN), rmin, memory_order_relaxed);
             atomic_fetch_max_explicit((device atomic_uint*)(st + S_RMAX), rmax, memory_order_relaxed);
             atomic_fetch_min_explicit((device atomic_uint*)(st + S_CMIN), cmin, memory_order_relaxed);

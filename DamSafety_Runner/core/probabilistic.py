@@ -1122,6 +1122,12 @@ def run_probabilistic(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_x
                                                            "formation_time_hr", "rise_time_hr")}
                                  for m, p in params.items()})}
 
+    # Boann's version, device and solver: finished runs of another one are not reused. Only for a
+    # Boann engine, so a LISFLOOD-FP study keeps its keys
+    boann = {k: v for k, v in workflow.engine_key(st).items() if k.startswith("boann_")}
+    if boann:
+        common["boann"] = dict(boann, solver=lfmod.boann_solver(st.lisflood_exe))
+
     def key_of(smp):
         return workflow._hash(common, _stable({k: v for k, v in smp.items() if k != "u"}))
 
@@ -1187,6 +1193,8 @@ def run_probabilistic(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_x
             r = workflow.run_dam(dam, dam_xy, cst, terrain_src, writer, folder, inflow_xy,
                                  workflow._span(progress, 15 + 80.0 * i / n,
                                                 15 + 80.0 * (i + 1) / n), log, cancel)
+        except lfmod.BoannDeviceError:
+            raise           # not this run's fault: stop, and go on from here when run again
         except (brmod.BreachInputError, lfmod.ModelError) as e:
             row["status"] = "failed: {}".format(str(e)[:200])
             out.warnings.append("Run {}: {}".format(smp["run"], e))
