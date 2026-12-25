@@ -4,6 +4,7 @@ wall that a culvert must level with no loss and that stays still at rest, a deck
 culvert file running exactly as one with none, and the flat-channel test (a fill with one box
 culvert, 3 m3/s) holding the upstream pool at the HDS-5 headwater, on the float64 and float32
 CPU builds."""
+
 import os
 import shutil
 import tempfile
@@ -13,25 +14,33 @@ import numpy as np
 from nd_breach_runner.core.metalflood import culvert as cv
 from nd_breach_runner.core.metalflood import culvert_cases as cc
 from nd_breach_runner.core.metalflood import engine_acc9 as e9
-from nd_breach_runner.tests.registry import test
+from nd_breach_runner.tests.registry import Skip, test
 
+def need_cpu_build():
+    from nd_breach_runner.core.metalflood import backends as be
+    if be.prebuilt_available():
+        return
+    if not be.find_compiler():
+        raise Skip("no C++ compiler for the CPU build")
+
+def kernel_source(name):
+    """Text of a Metal kernel file shipped in DamSafety_Core/boann/hydro."""
+    from nd_breach_runner.core.metalflood import backends as be
+    with open(os.path.join(os.path.dirname(os.path.abspath(be.__file__)), name), encoding="utf-8") as f:
+        return f.read()
 
 def _quiet(*_a, **_k):
     pass
 
-
 def _run(par, backend="cpu"):
     return e9.run_par(par, backend=backend, log=_quiet)
-
 
 def _res(par, ext):
     return os.path.join(os.path.dirname(par), "res", "run" + ext)
 
-
 def _box():
     return cv.Culvert("c1", 0.0, 5.0, 12.0, 5.0, "box", 3.5, 1.0, 0.5, 0.5, length=10.0,
                       n=0.012, ke=0.5)
-
 
 @test
 def boann_culvert_hds5_hand_check():
@@ -40,7 +49,6 @@ def boann_culvert_hds5_hand_check():
     hw, inlet = _box().headwater(3.0, 0.9, False)
     assert not inlet, "expected outlet control"
     assert abs(hw - 0.972) < 0.002, hw
-
 
 @test
 def boann_culvert_table_matches_direct_solve():
@@ -60,7 +68,6 @@ def boann_culvert_table_matches_direct_solve():
         hw_need, _ = c.headwater(q, max(hw - dh, 0.0), False)
         worst = max(worst, abs(hw_need - hw))
     assert worst < 0.002, worst
-
 
 @test
 def boann_culvert_reader_refuses_bad_lines():
@@ -82,10 +89,100 @@ def boann_culvert_reader_refuses_bad_lines():
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
+_FINITE = ("inv_up", "inv_dn", "span", "rise", "br", "tr")
+_BAD_NUMBERS = (
+    [("length", v, "a finite number above 0") for v in ("0", "-5", "nan", "inf")]
+    + [("n", v, "a finite number above 0") for v in ("0", "-0.013", "nan", "inf")]
+    + [("ke", v, "a finite number, 0 or more") for v in ("-0.5", "nan", "inf")]
+    + [("wall", v, "a finite number, 0 or more") for v in ("-0.15", "nan", "inf")]
+    + [(k, v, "a finite number") for k in _FINITE for v in ("nan", "inf", "-inf")])
+_ENDS = ("x_up", "y_up", "x_dn", "y_dn")
+
+def _refusal(f, *a, **k):
+    """The message of the CulvertError f raises."""
+    try:
+        f(*a, **k)
+    except cv.CulvertError as e:
+        return str(e)
+    raise AssertionError("accepted: {} {}".format(a, k))
+
+@test
+def boann_culvert_refuses_bad_numbers():
+    """A length or n that is 0, negative or not finite, a negative ke or wall, and any other
+    number that is not finite: a CulvertError with the culvert, the key and the value. They used
+    to end in a ZeroDivisionError or a NaN headwater, or to run."""
+    good = dict(x_up=0.0, y_up=0.0, x_dn=10.0, y_dn=0.0, shape="box", span=2.0, rise=1.0,
+                inv_up=0.0, inv_dn=0.0)
+    bad = _BAD_NUMBERS + [(k, v, "a finite number") for k in _ENDS + ("barrels",)
+                          for v in ("nan", "inf", "-inf")]
+    for key, val, rule in bad:
+        msg = _refusal(cv.Culvert, "c1", **dict(good, **{key: float(val)}))
+        assert msg == "c1: {} must be {}, not {!r}".format(key, rule, float(val)), msg
+    # the limits themselves are fine, and length None is the distance between the ends
+    c = cv.Culvert("c1", ke=0.0, wall=0.0, br=0.0, tr=0.0, length=None, **good)
+    assert c.length == 10.0 and c.ke == 0.0 and c.wall == 0.0
+    assert np.isfinite(c.headwater(3.0, 0.9)[0])
+
+@test
+def boann_culvert_reader_refuses_bad_numbers_with_the_line():
+    """The same values in a culvert file: the message starts with the file and the line. A line
+    without length takes the distance between the ends."""
+    d = tempfile.mkdtemp(prefix="culv_")
+    try:
+        p = os.path.join(d, "run.culvert")
+
+        def write(ends, kv):
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("# two culverts\nok 0 9 10 9 shape=box span=2 rise=1 inv_up=0 inv_dn=0\n")
+                f.write("c1 {} {}\n".format(" ".join(ends), " ".join(
+                    "{}={}".format(k, v) for k, v in kv.items())))
+        ends = ["0", "0", "10", "0"]
+        good = dict(shape="box", span="2", rise="1", inv_up="0", inv_dn="0")
+        write(ends, good)
+        assert [c.length for c in cv.read_culverts(p)] == [10.0, 10.0]
+        for key, val, rule in _BAD_NUMBERS:
+            write(ends, dict(good, **{key: val}))
+            msg = _refusal(cv.read_culverts, p)
+            assert msg == "run.culvert line 3: c1: {} must be {}, not {!r}".format(
+                key, rule, float(val)), msg
+        for k, key in enumerate(_ENDS):
+            write(ends[:k] + ["nan"] + ends[k + 1:], good)
+            msg = _refusal(cv.read_culverts, p)
+            assert msg == "run.culvert line 3: c1: {} must be a finite number, not nan".format(
+                key), msg
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+@test
+def boann_culvert_engines_report_a_bad_number():
+    """ACC, NIT, FV1 and sub-grid FV stop on a deck whose culvert has n=0 with an EngineError that
+    carries the file, the line and the key."""
+    need_cpu_build()
+    from nd_breach_runner.core.metalflood import engine_subfv as es
+
+    def run_subfv(par):
+        return es.run_par(par, backend="cpu", log=_quiet)
+    for run, extra in ((_run, []), (_run_nit, ["subgrid 2"]), (_run_fv, []),
+                       (run_subfv, ["subgrid 2"])):
+        d = tempfile.mkdtemp(prefix="culv_")
+        try:
+            par = cc.u2_box(d, dx=1.0, sim=60.0, extra=extra)
+            with open(os.path.join(d, "run.culvert"), "a", encoding="utf-8") as f:
+                f.write("c2 17.5 6 22.5 6 shape=box span=1 rise=1 inv_up=0.2 inv_dn=0.2 n=0\n")
+            try:
+                run(par)
+            except e9.EngineError as e:
+                assert "run.culvert line 2: c2: n must be a finite number above 0, not 0.0" \
+                    in str(e), str(e)
+            else:
+                raise AssertionError("the run started")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
 @test
 def boann_culvert_box_at_rest_stays_still():
     """Equal water both sides of the wall: no flow, nothing moves, float64 and float32."""
+    need_cpu_build()
     for backend in ("cpu", "cpu32"):
         d = tempfile.mkdtemp(prefix="culv_")
         try:
@@ -98,11 +195,11 @@ def boann_culvert_box_at_rest_stays_still():
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_box_levels_both_sides_without_loss():
     """2 m of water west of the wall, dry east: the culvert levels the two sides (1 m each) and
     the volume is unchanged to the last bit the mass check keeps."""
+    need_cpu_build()
     d = tempfile.mkdtemp(prefix="culv_")
     try:
         par = cc.u2_box(d, dx=1.0, sim=2400.0, extra=["theta 0.7"])
@@ -115,10 +212,10 @@ def boann_culvert_box_levels_both_sides_without_loss():
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_empty_file_changes_nothing():
     """A deck with an empty culvert file runs bit for bit as the same deck with none."""
+    need_cpu_build()
     d = tempfile.mkdtemp(prefix="culv_")
     try:
         outs = []
@@ -137,7 +234,6 @@ def boann_culvert_empty_file_changes_nothing():
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
-
 def _g1(d, backend, coupling="patch", dx=1.0):
     par = cc.g1_channel(d, dx, sim=1800.0, massint=2.0,
                         extra=["theta 0.7", "culvert_coupling " + coupling])
@@ -148,7 +244,6 @@ def _g1(d, backend, coupling="patch", dx=1.0):
     hw = _box().headwater(q, dn - 0.5, False)[0] + 0.5
     return q, up, dn, hw
 
-
 @test
 def boann_culvert_channel_holds_hds5_headwater():
     """The flat channel (3 m3/s through one box culvert under a fill, tailwater held at 1.9 m),
@@ -156,6 +251,7 @@ def boann_culvert_channel_holds_hds5_headwater():
     averaged over the last 700 s) is within 3 cm of the HDS-5 headwater for the flow and
     tailwater the run reaches, on the float64 and float32 builds; the float32 pool is within
     5 mm of the float64 one."""
+    need_cpu_build()
     pools = []
     for backend in ("cpu", "cpu32"):
         d = tempfile.mkdtemp(prefix="culv_")
@@ -168,32 +264,26 @@ def boann_culvert_channel_holds_hds5_headwater():
             shutil.rmtree(d, ignore_errors=True)
     assert abs(pools[0] - pools[1]) < 0.005, pools
 
-
 # -- NIT and FV1 (Boann culverts on the other solvers) -------------------------------------------
 
 def _run_nit(par, **kw):
     from nd_breach_runner.core.metalflood import engine_nit as en
     return en.run_par(par, backend="cpu", log=_quiet, **kw)
 
-
 def _run_fv(par, order=1):
     from nd_breach_runner.core.metalflood import engine_fv as ef
     return ef.run_par(par, backend="cpu", log=_quiet, order=order)
 
-
 def _run_dg2(par):
     return _run_fv(par, 3)
 
-
 def _run_fv2(par):
     return _run_fv(par, 2)
-
 
 def _sides(par):
     h = np.loadtxt(os.path.join(os.path.dirname(par), "res", "run-0001.wd"), skiprows=6)
     xc = np.arange(h.shape[1]) + 0.5
     return h[:, xc < 19.0].mean(), h[:, xc > 21.0].mean()
-
 
 @test
 def boann_culvert_nit_box_levels_both_sides_without_loss():
@@ -201,6 +291,7 @@ def boann_culvert_nit_box_levels_both_sides_without_loss():
     box to 1 m each side (within 1 cm at r = 1; within 5 cm at r = 4, where the undamped box
     still swings through the culvert at 40 min: NIT has no theta damping) with the volume
     unchanged to rounding."""
+    need_cpu_build()
     for r, tol in ((1, 0.01), (4, 0.05)):
         d = tempfile.mkdtemp(prefix="culv_")
         try:
@@ -213,10 +304,10 @@ def boann_culvert_nit_box_levels_both_sides_without_loss():
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_nit_box_at_rest_stays_still():
     """NIT, equal water both sides: no culvert flow and no volume change, float64 and float32."""
+    need_cpu_build()
     for prec in (None, "f32"):
         d = tempfile.mkdtemp(prefix="culv_")
         try:
@@ -228,11 +319,11 @@ def boann_culvert_nit_box_at_rest_stays_still():
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_nit_ends_in_one_coarse_cell_are_left_out():
     """A culvert shorter than a NIT coarse cell joins that cell to itself: it is left out with a
     note, and the run is the run without it."""
+    need_cpu_build()
     d = tempfile.mkdtemp(prefix="culv_")
     try:
         par = cc.u2_box(d, dx=1.0, sim=60.0, extra=["subgrid 16"])
@@ -244,11 +335,11 @@ def boann_culvert_nit_ends_in_one_coarse_cell_are_left_out():
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_nit_and_fv1_empty_file_change_nothing():
     """NIT, FV1, FV2 and DG2: a deck with an empty culvert file runs bit for bit as the deck with
     none."""
+    need_cpu_build()
     for runner in (_run_nit, _run_fv, _run_fv2, _run_dg2):
         d = tempfile.mkdtemp(prefix="culv_")
         try:
@@ -270,11 +361,11 @@ def boann_culvert_nit_and_fv1_empty_file_change_nothing():
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_fv1_box_levels_and_rests():
     """FV1 (float32): the culvert levels the closed box to 1 m each side, the volume kept to
     float32 rounding; with equal water both sides nothing flows."""
+    need_cpu_build()
     d = tempfile.mkdtemp(prefix="culv_")
     try:
         par = cc.u2_box(d, dx=1.0, sim=2400.0)
@@ -291,11 +382,11 @@ def boann_culvert_fv1_box_levels_and_rests():
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_fv1_channel_holds_hds5_headwater():
     """FV1, the flat channel at 1 m and 3.3 m cells: Q settles at 3 m3/s and the upstream pool is
     within 1 cm of the HDS-5 headwater for that flow and tailwater."""
+    need_cpu_build()
     for dx in (1.0, 10.0 / 3.0):
         d = tempfile.mkdtemp(prefix="culv_")
         try:
@@ -310,12 +401,12 @@ def boann_culvert_fv1_channel_holds_hds5_headwater():
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_dg2_box_levels_and_rests():
     """DG2 (float32): the culvert levels the closed box to 1 m each side with the volume kept to
     float32 rounding and nothing clipped; with equal water both sides nothing flows and nothing
     moves (Boann 14.1.0)."""
+    need_cpu_build()
     d = tempfile.mkdtemp(prefix="culv_")
     try:
         par = cc.u2_box(d, dx=1.0, sim=2400.0)
@@ -332,11 +423,11 @@ def boann_culvert_dg2_box_levels_and_rests():
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_dg2_channel_holds_hds5_headwater():
     """DG2, the flat channel at 1 m and 3.3 m cells: Q settles at 3 m3/s and the upstream pool is
     within 1 cm of the HDS-5 headwater for that flow and tailwater (Boann 14.1.0)."""
+    need_cpu_build()
     for dx in (1.0, 10.0 / 3.0):
         d = tempfile.mkdtemp(prefix="culv_")
         try:
@@ -351,12 +442,12 @@ def boann_culvert_dg2_channel_holds_hds5_headwater():
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_fv2_box_levels_and_rests():
     """FV2 (float32): the culvert levels the closed box to 1 m each side with the volume kept to
     float32 rounding and nothing clipped; with equal water both sides nothing flows and nothing
     moves (Boann 14.10.0)."""
+    need_cpu_build()
     d = tempfile.mkdtemp(prefix="culv_")
     try:
         par = cc.u2_box(d, dx=1.0, sim=2400.0)
@@ -373,12 +464,12 @@ def boann_culvert_fv2_box_levels_and_rests():
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_fv2_channel_holds_hds5_headwater_and_fv1s_pool():
     """FV2, the flat channel at 1 m and 3.3 m cells: Q settles at 3 m3/s, the upstream pool is
     within 1 cm of the HDS-5 headwater for that flow and tailwater and within 5 mm of FV1's pool
     (Boann 14.10.0)."""
+    need_cpu_build()
     for dx in (1.0, 10.0 / 3.0):
         pools = []
         for order in (1, 2):
@@ -396,43 +487,6 @@ def boann_culvert_fv2_channel_holds_hds5_headwater_and_fv1s_pool():
             finally:
                 shutil.rmtree(d, ignore_errors=True)
         assert abs(pools[0] - pools[1]) < 0.005, (dx, pools)
-
-
-@test
-def boann_culvert_fv2_link_is_fv1s_byte_for_byte():
-    """kernels_fv2.metal (Boann 14.10.0) carries copies of kernels_fv.metal's whole culvert and pump
-    link (MF_CBLK to the end of mf_culvert_apply): each kernel file is compiled alone, so they
-    cannot share one. The code of the copy (every line but the comment lines between the
-    functions) must stay byte-identical."""
-    from nd_breach_runner.core import lisflood as lf
-
-    def code(name):
-        with open(os.path.join(lf.BOANN_DIR, name), encoding="utf-8") as f:
-            s = f.read()
-        s = s[s.index("#define MF_CBLK"):s.index("\n}\n", s.index("inline float mf_culvert_apply(")) + 3]
-        return [ln for ln in s.split("\n") if not ln.startswith("//")]
-    fv, f2 = code("kernels_fv.metal"), code("kernels_fv2.metal")
-    assert len(fv) > 180 and fv == f2
-
-
-@test
-def boann_culvert_dg2_rating_lookup_is_fv1s_byte_for_byte():
-    """kernels_dg2.metal carries copies of kernels_fv.metal's culvert table lookup (mf_ctab) and
-    patch clear (mf_culvert_clear): each kernel file is compiled alone, so they cannot share one.
-    The copies must stay byte-identical, so a change to one is a change to both."""
-    from nd_breach_runner.core import lisflood as lf
-
-    def block(name, fn):
-        with open(os.path.join(lf.BOANN_DIR, name), encoding="utf-8") as f:
-            s = f.read()
-        a = s.index("inline " + fn)
-        return s[a:s.index("\n}\n", a) + 3]
-    for fn in ("float mf_ctab(", "void mf_culvert_clear(", "uint mf_cbase(", "uint mf_ctail("):
-        fv, dg = block("kernels_fv.metal", fn), block("kernels_dg2.metal", fn)
-        assert len(fv) > 40 and fv == dg, fn
-
-
-
 
 # -- blockage scenario (10.12.0: reduced area, bottom-up) ------------------------------------------
 
@@ -458,7 +512,6 @@ def boann_culvert_blocked_table_matches_direct_solve():
         else:
             assert abs(got - want) <= 0.01 * want + 1e-3, (hw, tw, got, want)
 
-
 def _g1_blocked(d, run, br, tr, extra=()):
     par = cc.g1_channel(d, 1.0, sim=1800.0, massint=2.0,
                         extra=list(extra) + ["culvert_blockage {:g}".format(br),
@@ -469,13 +522,13 @@ def _g1_blocked(d, run, br, tr, extra=()):
     q, up, dn = a[:, 1].mean(), a[:, 2].mean(), a[:, 3].mean()
     return par, s, q, up, dn
 
-
 @test
 def boann_culvert_blockage_raises_the_pool_to_the_blocked_hds5():
     """The flat channel with the culvert blocked half (culvert_blockage 0.5, from the start): the
     steady pool stands at the blocked culvert's HDS-5 headwater (rise 0.5 m on 0.5 m of sediment)
     within 1 cm on ACC, FV1, FV2 and DG2, about 20 cm above the open culvert's, and the run reports
     the culvert blocked."""
+    need_cpu_build()
     from nd_breach_runner.core.metalflood import engine_fv as ef
     for name, run, extra in (("acc", lambda p: e9.run_par(p, backend="cpu", log=_quiet),
                               ["theta 0.7"]),
@@ -492,11 +545,11 @@ def boann_culvert_blockage_raises_the_pool_to_the_blocked_hds5():
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_culvert_blockage_not_triggered_changes_nothing():
     """A blockage whose trigger the water never reaches (50 rises) leaves every output file as
     the open culvert's, on ACC, NIT, FV1, FV2 and DG2, and the run reports it not blocked."""
+    need_cpu_build()
     from nd_breach_runner.core.metalflood import engine_fv as ef
     for name, run, extra in (("acc", lambda p: e9.run_par(p, backend="cpu", log=_quiet), []),
                              ("nit", lambda p: _run_nit(p), ["subgrid 2"]),
@@ -518,7 +571,6 @@ def boann_culvert_blockage_not_triggered_changes_nothing():
             shutil.rmtree(d0, ignore_errors=True)
             shutil.rmtree(d1, ignore_errors=True)
 
-
 @test
 def boann_culvert_energy_blockage_matches_the_published_loss():
     """The energy-loss method's blocked entrance loss k'e = ((1 + sqrt(ke)) / (1 - br) - 1)^2
@@ -539,12 +591,12 @@ def boann_culvert_energy_blockage_matches_the_published_loss():
     hw_open = float(c.inlet_hw(1.5, 0.0))
     assert abs(float(cb.inlet_hw(0.75, 0.0)) - hw_open) < 1e-12
 
-
 @test
 def boann_culvert_energy_blockage_raises_the_pool_to_the_blocked_hds5():
     """The flat channel (outlet control) with the culvert's entrance half blocked
     (culvert_blockage_method energy): the steady pool stands at the HDS-5 headwater with the
     blocked entrance loss within 1 cm on ACC, FV1, FV2 and DG2."""
+    need_cpu_build()
     from nd_breach_runner.core.metalflood import engine_fv as ef
     for name, run, extra in (("acc", lambda p: e9.run_par(p, backend="cpu", log=_quiet),
                               ["theta 0.7"]),
@@ -561,3 +613,39 @@ def boann_culvert_energy_blockage_raises_the_pool_to_the_blocked_hds5():
             assert s["culverts"][0]["blockage_method"] == "energy", s["culverts"][0]
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+@test
+def boann_culvert_fv2_link_is_fv1s_byte_for_byte():
+    """kernels_fv2.metal (Boann 14.10.0) carries copies of kernels_fv.metal's whole culvert and pump
+    link (MF_CBLK to the end of mf_culvert_apply): each kernel file is compiled alone, so they
+    cannot share one. The code of the copy (every line but the comment lines between the
+    functions) must stay byte-identical."""
+    def code(name):
+        s = kernel_source(name)
+        s = s[s.index("#define MF_CBLK"):s.index("\n}\n", s.index("inline float mf_culvert_apply(")) + 3]
+        return [ln for ln in s.split("\n") if not ln.startswith("//")]
+    fv, f2 = code("kernels_fv.metal"), code("kernels_fv2.metal")
+    assert len(fv) > 180 and fv == f2
+
+@test
+def boann_culvert_dg2_rating_lookup_is_fv1s_byte_for_byte():
+    """kernels_dg2.metal carries copies of kernels_fv.metal's culvert table lookup (mf_ctab) and
+    patch clear (mf_culvert_clear): each kernel file is compiled alone, so they cannot share one.
+    The copies must stay byte-identical, so a change to one is a change to both."""
+    def block(name, fn):
+        s = kernel_source(name)
+        a = s.index("inline " + fn)
+        return s[a:s.index("\n}\n", a) + 3]
+    for fn in ("float mf_ctab(", "void mf_culvert_clear(", "uint mf_cbase(", "uint mf_ctail("):
+        fv, dg = block("kernels_fv.metal", fn), block("kernels_dg2.metal", fn)
+        assert len(fv) > 40 and fv == dg, fn
+
+if __name__ == "__main__":
+    from nd_breach_runner.tests.registry import TESTS
+    for fn in list(TESTS):
+        if fn.__module__ == "__main__":
+            try:
+                fn()
+                print("ok  ", fn.__name__, flush=True)
+            except Skip as e:
+                print("skip", fn.__name__, e, flush=True)

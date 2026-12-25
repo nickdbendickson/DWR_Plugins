@@ -1177,6 +1177,16 @@ Boann's own command line and case files (DamSafety Core) gained a lot between 13
 - **Standalone kit, 14.11.1:** the CPU build picks its compiler by compiling and linking a tiny program (`$CXX`, then `g++`, `clang++`, `c++`), so a `c++` on the path that is a clang without the C++ standard headers no longer makes `boann check` report ready while every CPU solver fails.
 - **Culvert seating, 14.11.2 and 14.11.3.** The on-axis strip is still tried first, so a culvert it already places is unchanged. When that strip is road fill above the barrel top, Boann 14.11.2 looks off the barrel axis, within the same 3 cells, for the nearest cell whose bed is below the soffit (the channel beside the fill). Boann 14.11.3 reads the level from the cells on the barrel axis one cell past the end; when that whole layer is above the soffit, the levels come from the inlet cell. A side pit in that window is not the gauge, so the road is cut when the on-axis layer says it should be. A culvert with no cell below the soffit in that reach still raises the same error, and the Runner cuts it into the DEM. A culvert whose outward layer already had a cell below the soffit is unchanged by 14.11.3. The Runner half of the Absaraka fix is in *A fallback culvert cut and the road breakline*.
 
+## Boann 15.0.1 to 16.1.0: what moves and what to run again
+
+DamSafety Core went from Boann 15.0.1 to 16.1.0. What it means for a run:
+- **Default precision does not change.** ACC, quadtree ACC and NIT stay double on the CPU and single on a GPU. FV1, FV2, DG2, quadtree FV1 and sub-grid FV stay single. Optional double precision is `--precision double` on Boann's command line, the deck word `precision`, or `DAMSAFETY_MF_PRECISION=double`. An Apple GPU has no double: asking Metal for it stops, and `auto` takes the CPU build.
+- **FV1, FV2, DG2 and quadtree FV1 keep rain on deep water (16.0.0).** Up to 15.0.1 a reservoir tens of metres deep could take a storm and not rise, and a breach waiting on a water level might not fire. Run again any of those solvers with rain on a deep reservoir or lake. Rain without deep water moves peak depths by up to about 1 mm.
+- **An inflow that starts at once on dry ground (16.0.2).** FV1, quadtree FV1 and sub-grid FV now shorten that first step, as FV2 and DG2 did from 15.0.1. The source cell no longer stands too high. A breach hydrograph that starts gently barely moves.
+- **Screening ACC on the CPU does not move** from this update. Step 7 still warns when it reuses a flood made by another Boann version.
+- **A dam started under Boann 15.0.1 starts over** instead of resuming, so one dam does not mix two versions.
+- **Without rain, a small inflow into deep water is still rounded away** on the finite-volume solvers. Use ACC there, or ask for double precision.
+
 ## Boann 14.16 to 15.0.1: what moves and what to run again
 
 DamSafety Core went from Boann 14.15.1 to 15.0.1 in one step. What it means for a run:
@@ -1279,6 +1289,7 @@ Offline runs now use `offline_packs_20261029_full`. The older `offline_packs_202
 
 ## Not verified in this guide
 
+- The Boann 15.0.1 to 16.1.0 update (*Boann 15.0.1 to 16.1.0: what moves and what to run again*) was written from `DamSafety_Core/boann/hydro/version.py` and the Boann README at commit 7f270585. No QGIS window was opened and no heavy hydraulic gate was run for it.
 - The Boann 14.16 to 15.0.1 update (the device and rain wording and *Boann 14.16 to 15.0.1: what moves and what to run again*) was written from `DamSafety_Core/boann/hydro/version.py`, the Boann README and old-against-new runs of Runner and Screening decks on one Windows PC with an Intel Arc. No QGIS window was opened for it.
 - The Runner 3.169.0 section (*The first domain, growth in proportion to the outflow, and the breach site*) was written from `docs/CHANGELOG.md`, `DamSafety_Runner/core/domain_sizing.py`, `core/workflow.py`, `scripts/ndbreach_cli.py` and `DamSafety_Core/damsuite/midcrest.py` on the PR branch, and from `tests/test_v3169.py`. The Absaraka figures are the PR's. No QGIS window was opened and no model was run for the guide.
 - The 2026-12-14 update (Runner 3.161.0 through 3.167.0, Boann 14.11.2 and 14.11.3) was written from `docs/CHANGELOG.md`, the merged pull requests (#724, #728, #723, #736, #737, #738) and the source on main at 105f5091 (`DamSafety_Runner/algorithms.py`, `core/workflow.py`, `core/lisflood.py`, `core/hecras_model.py`, `core/hecras_corners.py`, `core/hecras_bridges.py`, `core/hecras_solver.py`, `DamSafety_Core/boann/hydro/version.py`). No QGIS window was opened, no model was run, and no HEC-RAS export was rebuilt. Menu labels, environment variables, defaults and the log sentences are the ones in that source.

@@ -1,4 +1,4 @@
-"""Boann quadtree FV1 (DamSafety_Core/boann/hydro/qtmesh.py, kernels_fvq.metal, engine_fvq.py;
+"""Boann quadtree FV1 (boann/hydro/qtmesh.py, kernels_fvq.metal, engine_fvq.py;
 Boann quadtree design phase Q2, 2026-12-07):
 
 the kernel copies of the uniform FV1's face, edge and series functions are word for word
@@ -29,9 +29,9 @@ from nd_breach_runner.core.metalflood.culvert_cases import _asc
 from nd_breach_runner.tests.registry import Skip, test
 
 HERE = os.path.dirname(os.path.abspath(mfb.__file__))
-COPIED = ("mf_vel", "mf_mm", "mf_froude", "mf_srm_bed", "mf_srm", "mf_crest", "mf_hllc",
+COPIED = ("mf_vel", "mf_add", "mf_book", "mf_booked", "mf_mm", "mf_froude", "mf_srm_bed", "mf_srm", "mf_crest", "mf_hllc",
           "mf_ghost_wall", "mf_free_un", "mf_ghost_level", "mf_series", "mf_free_und",
-          "mf_edge_face", "mf_crest_cap",
+          "mf_edge_face", "mf_crest_cap", "mf_src_dt",
           # Boann 12.4.0: the culvert link
           "mf_ctab", "mf_patch_eta", "mf_patch_depth", "mf_culvert_clear", "mf_pump",
           "mf_culvert_rate", "mf_culvert_apply",
@@ -45,17 +45,14 @@ COPIED_LINES = ("#define MF_NODATA", "#define MF_TEPS", "#define MF_HVEL", "#def
                 "#define MF_OK_BX", "#define MF_BBLK", "#define MF_BSWITCH", "#define MF_NOFACE",
                 "struct BF ")
 
-
 def _quiet(*_a, **_k):
     pass
-
 
 def _need_cpu_build():
     if mfb.prebuilt_available(mfb.FVQ_SPEC) and mfb.prebuilt_available(mfb.FV_SPEC):
         return
     if not mfb.find_compiler():
         raise Skip("no C++ compiler for the engine's CPU build")
-
 
 def _func(lines, name):
     for i, ln in enumerate(lines):
@@ -66,13 +63,11 @@ def _func(lines, name):
             return "\n".join(lines[i:k + 1])
     raise AssertionError("no function {}".format(name))
 
-
 def _line(lines, prefix):
     for ln in lines:
         if ln.startswith(prefix):
             return ln
     raise AssertionError("no line {!r}".format(prefix))
-
 
 @test
 def boann_fvq_kernel_copies_match_the_uniform_fv1():
@@ -89,7 +84,6 @@ def boann_fvq_kernel_copies_match_the_uniform_fv1():
     for pre in COPIED_LINES:
         if _line(fv, pre) != _line(fq, pre):
             raise AssertionError("kernels_fvq.metal's {!r} line differs".format(pre))
-
 
 def _check_mesh(m, valid):
     ny, nx = valid.shape
@@ -119,7 +113,6 @@ def _check_mesh(m, valid):
             ok = m.r0[L] + m.size[L] == m.r0[R] == m.fr[k]
         if not ok:
             raise AssertionError("face {} does not sit between its cells".format(k))
-
 
 @test
 def boann_fvq_mesh_rules():
@@ -154,7 +147,6 @@ def boann_fvq_mesh_rules():
                                   [3, 2, 1, 0, 0, 0]]))
     z = np.zeros((64, 96))
     _check_mesh(qtmesh.Mesh(z, z == 0, z + 0.03, z, 5.0, lv), z == 0)
-
 
 def _deck(d, z, h, dx=5.0, sim=600.0, free="E", extra=(), source=None, rain=None,
           gauge=None, line=None):
@@ -193,7 +185,6 @@ def _deck(d, z, h, dx=5.0, sim=600.0, free="E", extra=(), source=None, rain=None
         f.write("\n".join(lines) + "\n")
     return path
 
-
 def _results(d):
     out = {e: read_asc(os.path.join(d, "res", "run." + e))
            for e in ("max", "maxVc", "maxDV", "inittm", "maxtm", "mxe")}
@@ -206,14 +197,12 @@ def _results(d):
                 out[ext] = f.read()
     return out
 
-
 def _valley(ny=40, nx=56, dx=5.0):
     yy, xx = np.mgrid[0:ny, 0:nx]
     z = 0.002 * xx * dx + 0.3 * np.exp(-((xx - 30) ** 2 + (yy - 20) ** 2) / 30.0)
     z[5:8, 40:44] = np.nan
     h = np.where(xx < 15, np.maximum(2.0 - np.nan_to_num(z), 0), 0.0)
     return z, h
-
 
 @test
 def boann_fvq_fine_depths_keep_each_leafs_volume():
@@ -249,7 +238,6 @@ def boann_fvq_fine_depths_keep_each_leafs_volume():
     if not shallow or not deep:
         raise AssertionError("the case should hold both kinds of leaf ({}, {})".format(
             shallow, deep))
-
 
 @test
 def boann_fvq_all_fine_mesh_is_the_uniform_fv1_bit_for_bit():
@@ -288,7 +276,6 @@ def boann_fvq_all_fine_mesh_is_the_uniform_fv1_bit_for_bit():
     if sa["steps"] != sb["steps"]:
         raise AssertionError("steps {} vs {}".format(sa["steps"], sb["steps"]))
 
-
 @test
 def boann_fvq_lake_stays_at_rest_across_level_jumps():
     """Gate G2: a lake over a bumpy bed on a mesh of every level and every jump stays at rest:
@@ -314,7 +301,6 @@ def boann_fvq_lake_stays_at_rest_across_level_jumps():
     eta = z + r["wd1"]
     if np.abs(eta - 3.0).max() > 6e-4:
         raise AssertionError("the level moved by {}".format(np.abs(eta - 3.0).max()))
-
 
 @test
 def boann_fvq_volume_balances_on_four_levels():
@@ -346,7 +332,6 @@ def boann_fvq_volume_balances_on_four_levels():
     if abs(s["mass_error_m3"]) > lim:
         raise AssertionError("volume error {:.3g} m3 of {:.4g} injected (uniform {:.3g})".format(
             s["mass_error_m3"], s["injected_m3"], su["mass_error_m3"]))
-
 
 @test
 def boann_fvq_dam_break_stays_in_the_uniform_band():
@@ -384,7 +369,6 @@ def boann_fvq_dam_break_stays_in_the_uniform_band():
                                                      sa["steps"]))
     if abs(sb["mass_error_m3"]) > 1e-4 * sb["final_volume_m3"] + 0.05:
         raise AssertionError("volume error {}".format(sb["mass_error_m3"]))
-
 
 @test
 def boann_fvq_dry_tile_skip_changes_no_bit():
@@ -441,7 +425,6 @@ def boann_fvq_dry_tile_skip_changes_no_bit():
     if sa["steps"] != sb["steps"]:
         raise AssertionError("steps {} vs {}".format(sa["steps"], sb["steps"]))
 
-
 @test
 def boann_fvq_plane_relief_coarsens_an_even_slope_not_its_ditch():
     """Boann 13.7.0, `qt_relief plane`: on a 5 % slope the mean rule keeps every tile fine (an
@@ -473,7 +456,6 @@ def boann_fvq_plane_relief_coarsens_an_even_slope_not_its_ditch():
     finally:
         shutil.rmtree(d, True)
 
-
 @test
 def boann_fvq_refuses_what_it_does_not_run_yet():
     """A water-level edge (HFIX/HVAR) is refused with a message, never run without it. Run-on
@@ -499,7 +481,6 @@ def boann_fvq_refuses_what_it_does_not_run_yet():
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def boann_fvq_is_a_cli_solver():
     from nd_breach_runner.core.metalflood import cli
@@ -508,7 +489,6 @@ def boann_fvq_is_a_cli_solver():
             raise AssertionError(w)
     if cli.solver_versions().get("fvq", ("", ""))[1] != eq.VERSION:
         raise AssertionError("boann version does not list the quadtree solver")
-
 
 def fvq_gpu_vs_cpu(backend):
     """The quadtree FV1 on backend against the CPU build: a dam break down a bumpy valley on a
@@ -551,7 +531,6 @@ def fvq_gpu_vs_cpu(backend):
         raise AssertionError("volume error {}".format(sb["mass_error_m3"]))
     return worst, sa["steps"], sb["steps"]
 
-
 @test
 def boann_fvq_metal_matches_cpu_build():
     """Gate G8 on the Apple GPU: the quadtree FV1 on Metal within the uniform FV1's GPU
@@ -562,11 +541,10 @@ def boann_fvq_metal_matches_cpu_build():
     _need_cpu_build()
     print("  fvq Metal vs CPU: {}".format(fvq_gpu_vs_cpu("metal")))
 
-
 if __name__ == "__main__":
     from nd_breach_runner.tests.registry import TESTS
-    for fn in TESTS:
-        if fn.__module__ == "__main__" or fn.__module__.endswith("test_boann_fvq"):
+    for fn in list(TESTS):
+        if fn.__module__ == "__main__":
             try:
                 fn()
                 print("ok  ", fn.__name__, flush=True)

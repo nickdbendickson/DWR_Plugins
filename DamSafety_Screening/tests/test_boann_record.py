@@ -110,17 +110,17 @@ try:
         assert rbs.present_device_kind(text) == want, (word, text)
     os.environ.pop("DAMSAFETY_MF_BACKEND", None)
 
-    def note(engine="gpu", version="15.0.1", kind="OpenCL GPU", **made):
+    def note(engine="gpu", version="16.1.0", kind="OpenCL GPU", **made):
         n = rbs.cached_flood_note(made, engine, version, kind)
         assert "; " not in n and (not n or n.startswith(rbs.CACHED_NOTE)), n     # sim_notes is split on "; "
         return n
 
-    same = dict(sim_engine="gpu", boann_version="15.0.1", boann_device=ARC)
+    same = dict(sim_engine="gpu", boann_version="16.1.0", boann_device=ARC)
     assert note(**same) == "" and note("builtin", None, None, sim_engine="builtin") == ""
     assert note(kind="CPU", **dict(same, boann_device=CPU.replace("16", "8"))) == ""     # another core count
     assert "engine not recorded" in note()
     assert "engine lisflood-acc, this run is set to gpu" in note(sim_engine="lisflood-acc")
-    assert "Boann 14.15.1, this is Boann 15.0.1" in note(**dict(same, boann_version="14.15.1"))
+    assert "Boann 14.15.1, this is Boann 16.1.0" in note(**dict(same, boann_version="14.15.1"))
     n = note(sim_engine="gpu")
     assert "Boann version not recorded" in n and "device not recorded" in n
     assert "a run now would use CPU" in note(kind="CPU", **same)
@@ -138,7 +138,7 @@ try:
     cols = [(c, "TEXT") for c in ("dam_id", "scenario", "sim_status", "sim_engine", "depth_tif", "sim_notes")]
     tif = os.path.join(base, "7_simulations", "D1_td_depth.tif")
     data = [{"dam_id": "D1", "scenario": "td", "sim_status": "ok", "sim_engine": "lisflood-acc", "depth_tif": tif,
-             "sim_notes": "kept; {} 15.0.1 (ACC) on {}; {} (engine not recorded)".format(
+             "sim_notes": "kept; {} 16.1.0 (ACC) on {}; {} (engine not recorded)".format(
                  rbs.BOANN_NOTE, CPU, rbs.CACHED_NOTE)},
             {"dam_id": "D2", "scenario": "td", "sim_status": "cached", "sim_engine": "gpu", "depth_tif": tif}]
     _gpkg.write(gp, {"sims": ("Point", cols, [(("Point", (float(i), 0.0)), r) for i, r in enumerate(data)])})
