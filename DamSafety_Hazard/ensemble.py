@@ -943,9 +943,14 @@ def _reference(dam_folder, info, base_kw, ens_root, reviews, resume, progress, l
            "lij": r.get("lij"), "dam_nd": (snap or {}).get("nd"),
            "dam_tm11": (snap or {}).get("tm11"), "dam_time": (snap or {}).get("time"),
            "dam_text": _classes(dict(snap or {}, tm11_incomplete=HIS.tm11_incomplete(snap))),
-           "message": r.get("message") or "", "mismatch": False}
+           "message": r.get("message") or "", "mismatch": False, "other_layers": False}
     if r.get("status") == "done" and snap:
         ref["mismatch"] = (snap.get("nd") != r.get("nd") or snap.get("tm11") != r.get("tm11"))
+        # (None: a snapshot from before the list was kept, so not known)
+        ref["other_layers"] = any(a is not None and b is not None and list(a) != list(b)
+                                  for a, b in (
+            (snap.get("incomplete"), r.get("incomplete")),
+            (HIS.tm11_incomplete(snap), r.get("tm11_incomplete"))))
     return ref
 
 
@@ -1012,6 +1017,10 @@ def run_ensemble(ensemble_folder, dam_folder, base_cfg=None, config_json=None,
                 say("WARNING: the reference run gives {}, the dam's last run {} - the "
                     "ensemble's settings or data do not reproduce the dam's "
                     "classification".format(_classes(ref), ref["dam_text"]))
+            elif ref and ref.get("other_layers"):
+                say("WARNING: the reference run gives {}, the dam's last run {} - the same "
+                    "classes, but the two did not evaluate the same layers".format(
+                        _classes(ref), ref["dam_text"]))
         results = []
         seeds = [os.path.join(dam_folder, OUTPUT_FOLDER_NAME)]
         osm_from_run = None
@@ -1281,6 +1290,13 @@ def render_html(dam_folder, agg, results, notes, ref, text, info):
                    "ensemble's settings and data) gives {}, the dam's last run ({}) {}: the "
                    "ensemble does not reproduce the dam's classification - find out why "
                    "before using these numbers.</p>".format(
+                       e(_classes(ref)), e(str(ref.get("dam_time") or "")),
+                       e(ref["dam_text"])))
+    elif ref and ref.get("other_layers"):
+        out.append("<p class='warn'>The reference run (the dam's own rasters with the "
+                   "ensemble's settings and data) gives {}, the dam's last run ({}) {}: the "
+                   "same classes, but the two did not evaluate the same layers - check the "
+                   "ensemble's layers before using these numbers.</p>".format(
                        e(_classes(ref)), e(str(ref.get("dam_time") or "")),
                        e(ref["dam_text"])))
     elif ref:

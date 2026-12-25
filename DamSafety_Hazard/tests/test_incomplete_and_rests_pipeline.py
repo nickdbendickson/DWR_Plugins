@@ -8,7 +8,8 @@ tests check on the functions alone:
    flooded 911 point with no building, and the three "class rests on" checks get the results,
    the settings and the records of the run.
 
-And the dams-in-series row, where the mark stands beside the explanation, not in its place.
+And the dams-in-series row, where the mark stands beside the explanation, not in its place, and
+the ensemble's reference run, which is not "the same" when it evaluated other layers.
 
     QT_QPA_PLATFORM=offscreen python3 DamSafety_Hazard/tests/test_incomplete_and_rests_pipeline.py
 """
@@ -31,7 +32,7 @@ _app.setPrefixPath(os.environ.get("QGIS_PREFIX_PATH", "/home/box/miniforge3/envs
 _app.initQgis()
 
 from DamSafety_Hazard import pipeline as PL, report as RP, selftest as T  # noqa: E402
-from DamSafety_Hazard import series as SR  # noqa: E402
+from DamSafety_Hazard import ensemble as EN, history as HIS, series as SR  # noqa: E402
 from DamSafety_Hazard.compat import FT_INT, FT_STRING, WKB_POLYGON  # noqa: E402
 from DamSafety_Hazard.helpers import create_memory_layer  # noqa: E402
 from DamSafety_Hazard.scenarios import Scenario  # noqa: E402
@@ -184,12 +185,45 @@ def series_row():
         msg)
 
 
+def ensemble_reference(tmp):
+    """The dam's last run evaluated everything but the railroads; the reference run varies."""
+    dam = os.path.join(tmp, "Ref")
+    os.makedirs(EN._qa(dam))
+    depth = os.path.join(dam, "depth.tif")
+    open(depth, "w").close()
+    keep = EN.classify_run, EN.run_config
+    EN.run_config = lambda *a, **k: ({}, None)
+    try:
+        for snap_inc, inc, tm_inc, same in (
+                (["railroads"], ["railroads"], [], True),
+                (["railroads"], ["roads", "railroads"], ["roads"], False),
+                (None, ["roads"], ["roads"], True)):            # an old snapshot: not known
+            snap = {"version": HIS.SNAPSHOT_VERSION, "nd": "Low", "tm11": "Low", "lij": 0.0,
+                    "time": "2026-12-01 10:00"}
+            if snap_inc is not None:
+                snap["incomplete"] = snap_inc
+            with open(os.path.join(EN._qa(dam), HIS.SNAPSHOT_FILE), "w") as fh:
+                json.dump(snap, fh)
+            EN.classify_run = lambda *a, **k: {
+                "status": "done", "nd": "Low", "tm11": "Low", "lij": 0.0, "incomplete": inc,
+                "tm11_incomplete": tm_inc}
+            ref = EN._reference(dam, {"dam_scenario": {"depth": depth}}, {}, tmp, None, False,
+                                None, None)
+            text = EN.render_html(dam, None, [], [], ref, "", {})
+            check("ensemble reference run, last run {} / reference {}".format(snap_inc, inc),
+                  not ref["mismatch"] and same == ("the same as the dam's last run" in text)
+                  and same != ("did not evaluate the same layers" in text), (ref, text[-900:]))
+    finally:
+        EN.classify_run, EN.run_config = keep
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="hazrun_")
     try:
         incomplete_run(tmp)
         held_run(tmp)
         series_row()
+        ensemble_reference(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("\n{} failure(s)".format(len(FAILS)))
