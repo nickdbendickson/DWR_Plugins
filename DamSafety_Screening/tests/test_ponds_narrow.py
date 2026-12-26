@@ -189,13 +189,45 @@ if CHECK:
     assert len(runs) == 1 and runs[0]["len_m"] >= max(p.min_run_m, 6.0), [x["len_m"] for x in runs]
     # other water on that same foot is not low ground: the stretch ends there
     other = np.zeros(dem.shape, bool)
-    other[48, 45] = True
+    other[47:50, 40:53] = True                                      # other water across the dam foot
+    other &= ~water
     d = dem.copy()
     d[other] = 96.0
     runs = pd._shore_runs(d, water, other, 2.0, 101.5, pd._profile(d, water, other, 2.0, centre, p), p)
     assert all(x["len_m"] < p.min_run_m for x in runs), [x["len_m"] for x in runs]
     r = pd.analyze_pond(d, water, 2.0, other=other)
     assert r.pond_type != E, r.notes
+    # high ground next to a nodata cell still ends the stretch: the two low spots stay apart
+    width, row, skew = 3, 10, 2
+    dem = np.full((80, 81 + width), 101.0)
+    water = np.zeros(dem.shape, bool)
+    water[10:70, 40:40 + width] = True
+    dem[water] = 100.0
+    dem[row:row + 2, :37] = dem[max(row + skew, 0):row + skew + 2, 42 + width:] = 97.0
+    r = pd.analyze_pond(dem, water, 2.0)
+    assert r.pond_type != E, r.notes
+    d = dem.copy()
+    d[11, 44] = np.nan                                              # nodata beside the high ground between the low spots
+    r = pd.analyze_pond(d, water, 2.0)
+    assert r.pond_type != E, r.notes
+    assert not any("a dam at the end of a long, narrow reservoir" in n for n in r.notes), r.notes
+    p = pd.PondParams()
+    centre = (float(np.nonzero(water)[0].mean()), float(np.nonzero(water)[1].mean()))
+    runs = pd._shore_runs(d, water, None, 2.0, 100.0, pd._profile(d, water, None, 2.0, centre, p), p)
+    assert all(x["len_m"] < p.min_run_m for x in runs), [x["len_m"] for x in runs]
+    # dry ground beside water is not wet: other water next to the foot does not split a continuous dam
+    dem, water, _o = sh.valley_dam(h=2.5, aspect=5, side=0.35, az=0.0)
+    r = pd.analyze_pond(dem, water, 2.0)
+    assert r.pond_type == E and not r.no_flood, r.notes
+    other = np.zeros(dem.shape, bool)
+    other[50, 43] = True                                           # beside the foot, not on the low toe
+    d = dem.copy()
+    d[other] = r.pool_m
+    rr = pd.analyze_pond(d, water, 2.0, other=other)
+    assert rr.pond_type == E and not rr.no_flood, rr.notes
+    centre = (float(np.nonzero(water)[0].mean()), float(np.nonzero(water)[1].mean()))
+    runs = pd._shore_runs(d, water, other, 2.0, r.pool_m, pd._profile(d, water, other, 2.0, centre, p), p)
+    assert len(runs) == 1 and runs[0]["len_m"] >= max(p.min_run_m, 6.0), [x["len_m"] for x in runs]
     # ------------------------------------------------------------ DWR lists the long reservoir as a dugout
     dem, water, _o = sh.valley_dam(h=4.0, aspect=15, az=0.0)
     r = pd.analyze_pond(dem, water, 2.0, dwr_dugout="9001")
