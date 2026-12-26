@@ -1341,6 +1341,21 @@ def _rasterize(polys, gt, shape):
     return out
 
 
+def _burn(geoms, gt, shape):
+    """Bool grid of the cells whose centre is in any OGR polygon, by GDAL (a big lake has too many points for
+    _rasterize)."""
+    src = ogr.GetDriverByName("Memory").CreateDataSource("others")
+    lay = src.CreateLayer("others", None, ogr.wkbUnknown)
+    for g in geoms:
+        f = ogr.Feature(lay.GetLayerDefn())
+        f.SetGeometry(g)
+        lay.CreateFeature(f)
+    ds = gdal.GetDriverByName("MEM").Create("", shape[1], shape[0], 1, gdal.GDT_Byte)
+    ds.SetGeoTransform(gt)
+    gdal.RasterizeLayer(ds, [1], lay, burn_values=[1])
+    return ds.GetRasterBand(1).ReadAsArray() > 0
+
+
 @_records_run("ponds")
 def run_ponds(waterbodies, dem, out_gpkg, known=None, bbox=None, cell=2.0, z_feet=None, params=None,
               id_field=None, type_field=None, dug_words=("excavat", "dugout", "pit"),
@@ -1365,16 +1380,24 @@ def run_ponds(waterbodies, dem, out_gpkg, known=None, bbox=None, cell=2.0, z_fee
     ct = _transform(lyr, _srs(WORK_EPSG))
     ll = osr.CoordinateTransformation(_srs(WORK_EPSG), _srs(4326))
     feats = []
+    pad = p.ring_m + 4 * cell
+    waters, envs = [], []            # every water body in reach, whatever its size: no ground to a pond beside it
     for f in lyr:
         g = f.GetGeometryRef()
         if g is None:
             continue
         g = g.Clone()
         g.Transform(ct)
+        env = g.GetEnvelope()                                      # (xmin, xmax, ymin, ymax)
+        reach = 2.0 * pad                                          # a pond's window reaches pad past the bbox
+        if bbox is not None and (env[1] < bbox[0] - reach or env[0] > bbox[2] + reach
+                                 or env[3] < bbox[1] - reach or env[2] > bbox[3] + reach):
+            continue
+        waters.append(g)
+        envs.append(env)
         area = g.GetArea() / AC_M2
         if area < min_ac or (max_ac and area > max_ac):
             continue
-        env = g.GetEnvelope()                                      # (xmin, xmax, ymin, ymax)
         if bbox is not None and (env[1] < bbox[0] or env[0] > bbox[2] or env[3] < bbox[1] or env[2] > bbox[3]):
             continue
         c = g.PointOnSurface()
@@ -1385,20 +1408,24 @@ def run_ponds(waterbodies, dem, out_gpkg, known=None, bbox=None, cell=2.0, z_fee
         if rings:
             ra = rd.rect_of([q for pr in rings for q in pr[0]])[0]
             rect = round(g.GetArea() / ra, 2) if ra > 0 else None
-        feats.append((wb_id, wb_type, rings, env, (c.GetX(), c.GetY()), area, rect))
+        feats.append((wb_id, wb_type, rings, env, (c.GetX(), c.GetY()), area, rect, len(waters) - 1))
     ds = None
     log("{} water bod(ies) between {:g} and {:g} ac, {} known structure(s)".format(
         len(feats), min_ac, max_ac or float("inf"), len(kn)))
     rows, results, failed = [], [], 0
     left_out, beside_low = 0, []            # natural depressions not listed, and those beside lower ground
-    pad = p.ring_m + 4 * cell
-    for i, (wb_id, wb_type, polys, env, (px, py), area, rect) in enumerate(feats):
+    envs = np.array(envs, float).reshape(-1, 4)
+    for i, (wb_id, wb_type, polys, env, (px, py), area, rect, own) in enumerate(feats):
         if cancelled():
             break
         box = (env[0] - pad, env[2] - pad, env[1] + pad, env[3] + pad)
         try:
             z, gt = warp_dem(dem, box, cell, z_feet)
             water = _rasterize(polys, gt, z.shape)
+            near = np.nonzero((envs[:, 1] > box[0]) & (envs[:, 0] < box[2])
+                              & (envs[:, 3] > box[1]) & (envs[:, 2] < box[3]))[0]
+            near = [waters[k] for k in near if k != own]
+            other = _burn(near, gt, z.shape) if near else None
             mods = nwi_modifiers(wb_type)
             hint = ("x" in mods or any(w in wb_type.lower() for w in dug_words)) if wb_type else False
             pool_over = None
@@ -1411,7 +1438,8 @@ def run_ponds(waterbodies, dem, out_gpkg, known=None, bbox=None, cell=2.0, z_fee
                         pool_over = float(np.median(we[wet]))
                 except Exception as e:
                     log("water body {}: could not read the water-elevation mosaic ({})".format(wb_id, e))
-            res = pd.analyze_pond(z, water, cell, params=p, excavated_hint=hint, pool_override=pool_over)
+            res = pd.analyze_pond(z, water, cell, params=p, other=other, excavated_hint=hint,
+                                  pool_override=pool_over)
         except (RuntimeError, ValueError) as e:
             failed += 1
             log("water body {}: {}".format(wb_id, e))

@@ -306,6 +306,28 @@ class Runs(unittest.TestCase):
         self.assertEqual(len(res["rows"]), 1, res)
         self.assertIn("measured LiDAR water surface", res["rows"][0]["pool_method"])
 
+    def test_the_water_of_a_lower_pond_is_not_the_foot_of_a_dam(self):
+        # run_ponds did not tell the engine where the other water is, so the lower pond beside this one read as
+        # ground far below it: an embankment pond where Screening tool 16 finds none
+        c = tc.CELL
+        dem = np.full((120, 120), 100.5)
+        dem[50:70, 40:60], dem[40:80, 65:100] = 100.0, 96.0
+        path = os.path.join(self.tmp, "beside.tif")
+        write_dem(path, dem)
+        top = Y0 + 120 * c
+
+        def box(r0, r1, c0, c1):
+            x0, x1, y0, y1 = X0 + c0 * c, X0 + c1 * c, top - r1 * c, top - r0 * c
+            return "POLYGON (({a} {c}, {b} {c}, {b} {d}, {a} {d}, {a} {c}))".format(a=x0, b=x1, c=y0, d=y1)
+        wb = write_layer(self.vec, "beside", [(box(50, 70, 40, 60), {"wb": "upper"}),
+                                              (box(40, 80, 65, 100), {"wb": "lower"})], fields=("wb",))
+        area = 20 * 20 * c * c / 4046.8564224
+        for max_ac in (0, 1.5 * area):                       # the lower one counts also when it is too big to list
+            res = self.f.run_ponds(wb, path, self.out, cell=c, max_ac=max_ac, id_field="wb", keep_depressions=True,
+                                   dug_rect=2.0, log=lambda *_: None)
+            kinds = {r["wb_id"]: r["kind"] for r in res["rows"]}
+            self.assertEqual(kinds["upper"], "natural depression", kinds)
+
     def test_a_dam_at_the_end_of_a_long_narrow_pool_is_a_pond(self):
         # Finder 0.8: the impounded arc was a compass angle from the middle of the water, so the dam of
         # a pool about 10 times longer than wide was a 'natural depression' and was skipped without a word

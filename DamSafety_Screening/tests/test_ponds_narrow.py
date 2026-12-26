@@ -128,6 +128,19 @@ for noise in (0.0, 0.1):
                 assert dry is None or r.no_flood == dry, (name, noise, az, r.no_flood_reason)
 
 if CHECK:
+    # ------------------------------------------------------------ the two banks of a narrow pond are not one run
+    for width in (2, 3, 4):
+        dem = np.full((80, 81 + width), 101.0)
+        water = np.zeros(dem.shape, bool)
+        water[10:70, 40:40 + width] = True
+        dem[water] = 100.0
+        dem[39:41, :34] = dem[39:41, 46 + width:] = 97.0            # a 4 m gap in the ground on each side
+        p = pd.PondParams()
+        prof = pd._profile(dem, water, None, 2.0, (39.5, 39.5 + width / 2.0), p)
+        runs = pd._shore_runs(dem, water, None, 2.0, 100.0, prof, p)
+        assert len(runs) == 2 and all(r["len_m"] < p.min_run_m for r in runs), (width, [r["len_m"] for r in runs])
+        r = pd.analyze_pond(dem, water, 2.0)
+        assert r.pond_type != E, (width, r.notes)
     # ------------------------------------------------------------ DWR lists the long reservoir as a dugout
     dem, water, _o = sh.valley_dam(h=4.0, aspect=15, az=0.0)
     r = pd.analyze_pond(dem, water, 2.0, dwr_dugout="9001")

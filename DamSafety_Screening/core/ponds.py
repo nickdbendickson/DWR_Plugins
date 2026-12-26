@@ -45,9 +45,11 @@ import numpy as np
 
 try:  # scipy ships with the QGIS bundles
     from scipy import ndimage as ndi
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
 except Exception:  # pragma: no cover
-    ndi = cKDTree = None
+    ndi = cKDTree = coo_matrix = connected_components = None
 
 from . import storage as st
 
@@ -253,13 +255,16 @@ def _shore_runs(dem, water, other, cell, pool, prof, p):
     if not hits:
         return []
     keys = np.array(sorted(hits))
-    mark = np.zeros(water.shape, bool)
-    mark[er[keys], ec[keys]] = True
-    eight = np.ones((3, 3), bool)
-    lab, n = ndi.label(ndi.binary_dilation(mark, eight), eight)
+    # one stretch: hits up to 3 cells apart that look the same way (within 90 degrees), so the two banks of a pond
+    # a few cells wide are not one
+    pairs = cKDTree(np.column_stack([er[keys], ec[keys]])).query_pairs(3.0, p=np.inf, output_type="ndarray")
+    a, b = keys[pairs[:, 0]], keys[pairs[:, 1]]
+    pairs = pairs[vr[a] * vr[b] + vc[a] * vc[b] > 0.0]
+    n, lab = connected_components(coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
+                                             shape=(keys.size, keys.size)), directed=False)
     runs = []
-    for k in range(1, n + 1):
-        ii = keys[lab[er[keys], ec[keys]] == k]
+    for k in range(n):
+        ii = keys[lab == k]
         toe = min(hits[i][1] for i in ii)
         low = np.array([i for i in ii if hits[i][1] <= toe + 0.1])
         # breached in the middle of the lowest ground
