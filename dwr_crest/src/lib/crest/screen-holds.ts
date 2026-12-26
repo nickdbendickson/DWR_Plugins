@@ -12,7 +12,7 @@
 import { downstreamDirection } from "./aoi.ts";
 import { DEM_STOP_FT, damLocation, elevationsMissing } from "./engine.ts";
 import { isGenericSeed } from "./seeds.ts";
-import type { Analysis, DamRecord } from "./types.ts";
+import type { Analysis, DamRecord, HomesGap } from "./types.ts";
 
 export type ScreenHold = {
   /** The label's words, as in "Review (911 points not looked up)". */
@@ -23,10 +23,24 @@ export type ScreenHold = {
    * still stands and the triage does not count this one.
    */
   padOnly?: boolean;
+  /** Homes are missing from the list. More homes can only raise the class, so a High stands with the tag beside it. */
+  onlyRaises?: boolean;
 };
 
-/** Every hold analyze() puts on this record's screen, in the order the first one names the label. */
-export function reviewHolds(dam: DamRecord, result: Pick<Analysis, "datum">): ScreenHold[] {
+/** The hold for homes inside the flood that are not on the record (nd911.ts nd911Gap). Not one of analyze()'s own. */
+export function gapHold(gap: HomesGap): ScreenHold {
+  if (gap.homes == null) return { tag: "911 homes not all checked", reason: gap.why ?? "", onlyRaises: true };
+  const n = gap.homes;
+  const homes = `${n} home${n === 1 ? "" : "s"}`;
+  return {
+    tag: `${homes} not screened`,
+    reason: `${homes} inside the ${gap.against} ${n === 1 ? "is" : "are"} not screened: the flood reaches ${n === 1 ? "a 911 address point that is" : "911 address points that are"} not on this record. Open the Flood step to add ${n === 1 ? "it" : "them"}, or to leave ${n === 1 ? "it" : "them"} out.`,
+    onlyRaises: true,
+  };
+}
+
+/** Every hold analyze() puts on this record's screen, in the order the first one names the label, then the missing homes. */
+export function reviewHolds(dam: DamRecord, result: Pick<Analysis, "datum" | "homesGap">): ScreenHold[] {
   const missing = elevationsMissing(dam);
   if (missing)
     return [
@@ -73,20 +87,33 @@ export function reviewHolds(dam: DamRecord, result: Pick<Analysis, "datum">): Sc
       tag: "crest does not match the DEM",
       reason: `The crest is more than ${DEM_STOP_FT} ft from the DEM crest. Check the crest or the location, or confirm the value.`,
     });
+  if (result.homesGap) out.push(gapHold(result.homesGap));
   return out;
 }
 
 /**
  * Put the holds on a screen that ranked the receptors itself. The level becomes Review, as analyze() makes it; a class
  * above Low that the receptors did reach stays in the label, so a held High is never hidden. A screen already at
- * Review keeps its own, more specific label and gains the reasons.
+ * Review keeps its own, more specific label and gains the reasons. When all that is wrong is missing homes, a High
+ * stays High and the label says so, as the engine does for unresolved receptors.
  */
 export function applyHolds(screen: Analysis["screen"], holds: ScreenHold[], by: string): void {
   if (!holds.length) return;
-  if (screen.level !== "Review") {
+  if (screen.level === "High" && holds.every((h) => h.onlyRaises)) {
+    const tag = holds.map((h) => h.tag).join("; ");
+    screen.label = screen.label.endsWith(")") ? `${screen.label.slice(0, -1)}; ${tag})` : `${screen.label} (${tag})`;
+  } else if (screen.level !== "Review") {
     const ranked = screen.level === "Low" ? "" : `; ${screen.label} ${by}`;
     screen.label = `Review (${holds[0].tag}${ranked})`;
     screen.level = "Review";
   }
   screen.reasons.unshift(...holds.map((h) => h.reason));
+}
+
+/** The desk analysis with the homes it is missing: carried for the run of record and the triage, and held on its screen. */
+export function withHomesGap(result: Analysis, gap: HomesGap | null): Analysis {
+  if (!gap) return result;
+  const screen = { ...result.screen, reasons: [...result.screen.reasons] };
+  applyHolds(screen, [gapHold(gap)], "on the desk screen");
+  return { ...result, homesGap: gap, screen };
 }

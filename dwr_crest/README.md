@@ -87,6 +87,8 @@ list:
 - **Open desk file or dam.json** reads that file back. *Add to this desk* never changes a dam already on the desk: a
   dam that is already there and identical is left alone, and one with the same id but different content is added
   beside it as "(from file)". *Replace this desk* makes the desk exactly the file's dams.
+- **Restore samples** adds back the sample dams that are missing. It never removes or changes a dam on the desk; the
+  original of a sample you have edited is added beside it.
 - A **dam.json** from the Report step opens too. One written since 2026-11-13 carries the whole record
   (`crest_record`, without the terrain layer) and comes back as it was. An older one, or the desktop's dam-folder
   `dam.json`, holds the engineering inputs only: it opens as a new record with those inputs and a note that receptors,
@@ -231,6 +233,12 @@ DWR"), "edited (NID: x)" with a revert, or "not in NID: enter a value". **Unlink
   not change the screen.
 - **Surface area** is never filled. The NID normal-pool area is shown as a reference and the DWR maximum-pool area has
   a **Use** button.
+- **Structures** on a dam filled from the NID are the ND 911 address points inside its flood, looked up and added on the
+  Flood step. When a later flood (a terrain layer, a changed input, an imported run) reaches more of them, the Flood
+  step adds those too; a home you remove stays out. Until then the Screen, the Report and the triage say how many homes
+  are not screened, and the class reads Review (a High stays High, with the count beside it). A record saved before
+  2026-12-25 does not know which homes were removed, so Crest asks you to add them or leave them out. With an imported
+  run as the source of record the homes are tested against the run's own flood, once its rasters are loaded.
 - **NID hazard** is shown in grey as reported to the NID (FEMA class). It is not used by the screen and is not the class
   of record.
 

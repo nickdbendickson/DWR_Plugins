@@ -178,6 +178,18 @@ export function applyPads(receptors: ReceptorSeed[], pads: PadResult[]): Recepto
 }
 
 /**
+ * The pads of `read` (a lookupPads answer, started a while ago) on the receptors as they are now: a home removed,
+ * added or classified while the terrain was read stays as the user left it.
+ */
+export function takePads(now: ReceptorSeed[], read: ReceptorSeed[]): ReceptorSeed[] {
+  const by = new Map(read.map((r) => [r.id, r]));
+  return now.map((r) => {
+    const p = by.get(r.id);
+    return p?.padSource && !r.padSource ? { ...r, padFt: p.padFt, padSource: p.padSource, padNote: p.padNote } : r;
+  });
+}
+
+/**
  * Fetch 3DEP terrain for the outline corridor and compute the pads. A failed terrain request still gives "estimated"
  * pads (the screen holds at Review), but their notes carry the request's error ("terrain request failed (The 3DEP
  * terrain service answered 502.)"), and the failure is logged, so a 502 or a timeout is never read as "no terrain at

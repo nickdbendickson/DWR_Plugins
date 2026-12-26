@@ -185,7 +185,7 @@ export function triageDam(dam: DamRecord, result: Analysis, outline: OutlineStat
   if (large) decisive.push(`Large flood: ${ac(releasedAcFt)} ac-ft released (≥ ${GATE_VOLUME_ACFT}), where the fast layers can badly under-predict.`);
   decisive.push(...hard);
   if (flooded) decisive.push(`${plural(flooded, "structure or receptor is", "structures or receptors are")} flooded in Crest's screen: something is at stake, so the class should rest on a model run.`);
-  if (decisive.length) return done("needs-runner", confidence, shift, [...decisive, ...soft]);
+  if (decisive.length) return done("needs-runner", confidence, shift, [...decisive, ...held, ...soft]);
 
   if (unresolved) soft.push(`${plural(unresolved, "receptor lies", "receptors lie")} past the desk reach and could not be screened.`);
   if (held.length)

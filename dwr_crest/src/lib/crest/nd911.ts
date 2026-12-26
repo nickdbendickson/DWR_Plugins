@@ -1,9 +1,9 @@
 import { downstreamDirection, toLocal, type XY } from "./aoi.ts";
 import { csvCell } from "./csv.ts";
-import { damLocation } from "./engine.ts";
+import { damLocation, elevationsMissing } from "./engine.ts";
 import { DEPTH_BANDS, exportFloodStripGeoJson, exportFloodStripKml, type FloodStrip } from "./floodstrip.ts";
 import { bboxContains, padBbox, plssKmlLines, plssProperties, stripBbox, type Bbox, type PlssTable } from "./plss.ts";
-import type { Analysis, DamRecord, ReceptorSeed } from "./types.ts";
+import type { Analysis, DamRecord, HomesGap, ReceptorSeed, ResultsOfRecord } from "./types.ts";
 
 /**
  * ND NG911 Site/Structure Address Points near the flood strip (PierreD, 2026-10-30: "is it possible to show the 911
@@ -14,8 +14,10 @@ import type { Analysis, DamRecord, ReceptorSeed } from "./types.ts";
  * below are requested; the points that come back are saved on the dam record, so the map, the list and the exports
  * keep working offline afterwards. Nothing statewide is bundled.
  *
- * The points only inform: they never change the desk screen by themselves. "Add as structures for review" turns
- * chosen points into receptor seeds that the user then classifies (habitable or not), and they can be removed again.
+ * On a sample or hand-made dam the points only inform: "Add as structures for review" turns chosen points into receptor
+ * seeds that the user then classifies (habitable or not), and they can be removed again. On a picked ND dam the ones
+ * inside the flood are the screen's structures: Crest adds them, again when a later flood reaches more, and a home that
+ * is inside but not on the record holds the screen (nd911Gap) unless the user left it out.
  */
 
 export const ND911_LAYER =
@@ -450,18 +452,84 @@ export function removeNd911Seeds(receptors: ReceptorSeed[], ids?: string[]): Rec
   return receptors.filter((r) => !(r.source === "nd911" && (!only || only.has(r.id))));
 }
 
-/** True when a picked ND dam (receptorSource "nd911") should look its 911 points up without a click. */
-export function wantsNd911Lookup(dam: DamRecord, state: Nd911State): boolean {
-  return dam.receptorSource === "nd911" && !dam.nd911AutoAdded && state.state === "lookup";
+/** Crest may add homes to this record by itself: the first time, and later only when what the user took out is known. */
+const mayAutoAdd = (dam: DamRecord) => dam.receptorSource === "nd911" && (!dam.nd911AutoAdded || dam.nd911Removed != null);
+
+/** The listed homes the screen does not have: not on the record, and not left out by the user. */
+export function nd911Pending(dam: DamRecord, table: Nd911Table): Nd911Row[] {
+  const out = new Set(dam.nd911Removed ?? []);
+  return table.rows.filter((r) => !r.added && !out.has(seedId(r.nguid, r.lon, r.lat)));
 }
 
 /**
- * For a picked ND dam: once the points are listed, add every point inside the strip as a receptor seed (once; later
- * removals and classifications stick). Null when there is nothing to do.
+ * True when a picked ND dam (receptorSource "nd911") should look its 911 points up without a click: the first time,
+ * and again when the flood has grown past the box that was looked up.
+ */
+export function wantsNd911Lookup(dam: DamRecord, state: Nd911State): boolean {
+  return mayAutoAdd(dam) && state.state === "lookup";
+}
+
+/**
+ * For a picked ND dam: once the points are listed, add every point inside the flood as a receptor seed. A later flood
+ * (a terrain layer, a changed input, an imported run) adds the homes it newly reaches; removals and classifications
+ * stick. Null when there is nothing to do.
  */
 export function nd911AutoPatch(dam: DamRecord, state: Nd911State, result: Pick<Analysis, "flood">): Partial<DamRecord> | null {
-  if (dam.receptorSource !== "nd911" || dam.nd911AutoAdded || state.state !== "ready") return null;
-  return { receptors: addNd911Seeds(dam.receptors, state.table.rows, result), nd911AutoAdded: true };
+  if (!mayAutoAdd(dam) || state.state !== "ready") return null;
+  const rows = nd911Pending(dam, state.table);
+  if (dam.nd911AutoAdded && rows.length === 0) return null;
+  return { receptors: addNd911Seeds(dam.receptors, rows, result), nd911AutoAdded: true, nd911Removed: dam.nd911Removed ?? [] };
+}
+
+/**
+ * The record with new receptors and the user's left-out list. On a record without a list (nd911Removed in types.ts) it
+ * starts only once nothing listed is in doubt; until then the homes stay counted by nd911Gap.
+ */
+function withRemoved(dam: DamRecord, receptors: ReceptorSeed[], removed: Set<string>, table: Nd911Table | null): Partial<DamRecord> {
+  if (dam.receptorSource !== "nd911") return { receptors };
+  const have = new Set(receptors.map((r) => r.id));
+  const settled = !!table && table.rows.every((r) => [have, removed].some((s) => s.has(seedId(r.nguid, r.lon, r.lat))));
+  return { receptors, ...(dam.nd911Removed || settled ? { nd911Removed: [...removed] } : {}) };
+}
+
+/** The user adds these listed homes (back). */
+export function nd911AddPatch(dam: DamRecord, rows: Nd911Row[], result: Pick<Analysis, "flood">, table: Nd911Table | null): Partial<DamRecord> {
+  const removed = new Set(dam.nd911Removed ?? []);
+  for (const r of rows) removed.delete(seedId(r.nguid, r.lon, r.lat));
+  return withRemoved(dam, addNd911Seeds(dam.receptors, rows, result), removed, table);
+}
+
+/** The user takes these homes out, or leaves out ones that were never added (seed ids; all the 911 homes by default). */
+export function nd911LeaveOutPatch(dam: DamRecord, ids: string[] | undefined, table: Nd911Table | null): Partial<DamRecord> {
+  const out = ids ?? dam.receptors.filter((r) => r.source === "nd911").map((r) => r.id);
+  return withRemoved(dam, removeNd911Seeds(dam.receptors, out), new Set([...(dam.nd911Removed ?? []), ...out]), table);
+}
+
+/** Which imported run this is, by what its files hold: the same run imported again keeps its key. */
+export function nd911RunKey(ref: ResultsOfRecord): string {
+  const s = ref.stats;
+  return JSON.stringify([ref.source, ref.label, ref.files, ref.crs, s.cells, s.wetAcAll, s.peakDepthAllFt]);
+}
+
+/**
+ * What the screen of a picked ND dam is missing after its first 911 lookup, or null when every home inside the flood is
+ * on the record or was left out by the user. `state` is the 911 list against the flood shown now, `against` its name,
+ * `fromRun` whether that flood is the run of record's own.
+ */
+export function nd911Gap(dam: DamRecord, state: Nd911State, against: string, fromRun: boolean): HomesGap | null {
+  if (dam.receptorSource !== "nd911" || !dam.nd911AutoAdded || elevationsMissing(dam)) return null;
+  const rec = dam.resultsOfRecord;
+  if (rec && !fromRun) {
+    if (dam.nd911RunKey === nd911RunKey(rec)) return null;
+    const why = `The homes inside the ${rec.label} flood are not checked: the run's rasters are not loaded, so it is not known whether it reaches homes that are not on this record. Import the run again on Results, then open the Flood step.`;
+    return { homes: null, against, why };
+  }
+  if (state.state === "none")
+    return { homes: null, against, why: "There is no flood strip to test the 911 address points against, so homes the flood reaches may be missing from the screen. Check the dam location and the downstream direction." };
+  if (state.state !== "ready")
+    return { homes: null, against, why: `The ${against} reaches past the 911 address points saved with this dam, so homes there are not screened and how many is not known. Look them up on the Flood step.` };
+  const n = nd911Pending(dam, state.table).length;
+  return n ? { homes: n, against } : null;
 }
 
 // ---- exports ------------------------------------------------------------------------------------------------

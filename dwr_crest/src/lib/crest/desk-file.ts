@@ -142,6 +142,8 @@ const READ: { [K in keyof Required<DamRecord>]: (v: unknown) => unknown } = {
   judgmentAsProbable: bool,
   receptorSource: oneOf(["nd911"] as const),
   nd911AutoAdded: bool,
+  nd911Removed: (v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? v : undefined),
+  nd911RunKey: longText,
   demCheckedKeep: bool,
   nidId: longText,
   nidHazard: oneOf(["Low", "Significant", "High", "Undetermined"] as const),

@@ -431,6 +431,8 @@ export function prefillPatch(
       receptors: [],
       receptorSource: "nd911",
       nd911AutoAdded: undefined,
+      nd911Removed: undefined,
+      nd911RunKey: undefined,
       nd911: undefined,
       judgmentAsProbable: false,
     } as Partial<DamRecord>);
