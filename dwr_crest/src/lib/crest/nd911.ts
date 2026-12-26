@@ -453,7 +453,7 @@ export function removeNd911Seeds(receptors: ReceptorSeed[], ids?: string[]): Rec
 }
 
 /** Crest may add homes to this record by itself: the first time, and later only when what the user took out is known. */
-const mayAutoAdd = (dam: DamRecord) => dam.receptorSource === "nd911" && (!dam.nd911AutoAdded || dam.nd911Removed != null);
+const mayAutoAdd = (dam: DamRecord) => dam.receptorSource === "nd911" && (!dam.nd911AutoAdded || (dam.nd911Removed != null && !dam.nd911RemovedPartial));
 
 /** The listed homes the screen does not have: not on the record, and not left out by the user. */
 export function nd911Pending(dam: DamRecord, table: Nd911Table): Nd911Row[] {
@@ -482,14 +482,16 @@ export function nd911AutoPatch(dam: DamRecord, state: Nd911State, result: Pick<A
 }
 
 /**
- * The record with new receptors and the user's left-out list. On a record without a list (nd911Removed in types.ts) it
- * starts only once nothing listed is in doubt; until then the homes stay counted by nd911Gap.
+ * The record with new receptors and the user's left-out list. On a record saved without a list (nd911Removed in types.ts)
+ * the list is partial until nothing listed is in doubt: what the user leaves out is kept, the other homes stay counted by
+ * nd911Gap, and Crest adds none by itself.
  */
 function withRemoved(dam: DamRecord, receptors: ReceptorSeed[], removed: Set<string>, table: Nd911Table | null): Partial<DamRecord> {
   if (dam.receptorSource !== "nd911") return { receptors };
   const have = new Set(receptors.map((r) => r.id));
   const settled = !!table && table.rows.every((r) => [have, removed].some((s) => s.has(seedId(r.nguid, r.lon, r.lat))));
-  return { receptors, ...(dam.nd911Removed || settled ? { nd911Removed: [...removed] } : {}) };
+  const partial = (!dam.nd911Removed || !!dam.nd911RemovedPartial) && !settled;
+  return { receptors, nd911Removed: [...removed], nd911RemovedPartial: partial || undefined };
 }
 
 /** The user adds these listed homes (back). */

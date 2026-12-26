@@ -152,11 +152,13 @@ export type DamRecord = {
   nd911AutoAdded?: boolean;
   /**
    * The 911 homes the user took out or left out (receptor seed ids): never added again by Crest. Present (even empty)
-   * means every home inside the flood is either on the record or in this list, so homes a later flood reaches can be
-   * added. Absent on a record saved before 2026-12-25, where a missing home may have been removed on purpose: those are
-   * counted against the screen instead (nd911.ts nd911Gap).
+   * and not nd911RemovedPartial means every home inside the flood is either on the record or in this list, so homes a
+   * later flood reaches can be added. Absent on a record saved before 2026-12-25, where a missing home may have been
+   * removed on purpose: those are counted against the screen instead (nd911.ts nd911Gap).
    */
   nd911Removed?: string[];
+  /** On such an older record: nd911Removed holds what was left out since, and other homes are still in doubt. */
+  nd911RemovedPartial?: boolean;
   /** The imported run (nd911.ts nd911RunKey) whose own flood the 911 homes were last checked against, all accounted for. */
   nd911RunKey?: string;
   /** Set when the record was filled from the NID (ND dam picker). Optional, so crest-desk-v2 state still loads. */

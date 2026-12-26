@@ -17,7 +17,8 @@ and a dam whose later flood reaches more 911 homes is screened on them too.
 - **Homes a later flood reaches are added, or counted.** The Flood step adds them and looks the points up again when
   the flood outgrows the saved box. `nd911Removed` on the record keeps what you took out. Until they are added the
   label says "Review (3 homes not screened)" on the Screen, Report, `dam.json` and triage; a High stays High with the
-  count. A record saved before this has no such list, so it asks: add them, or leave them out. With a run of record,
+  count. A record saved before this has no such list, so it asks: add them, or leave them out. What you leave out one
+  at a time is kept meanwhile (`nd911RemovedPartial`). With a run of record,
   its own flood is what counts, checked once its rasters are loaded (`nd911RunKey`). Test: `nd911-gap.test.ts`.
 - **A dam added by hand is handed off under its own id.** The "NEW" in the NID box was the folder name, `DAM_ID` and
   `only_ids` for every such dam. `handoff_id()` (`crest-desktop/crest/handoff.py`) and `dam.json` use the record's id

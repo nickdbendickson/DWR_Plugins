@@ -24,6 +24,7 @@ import type { OutlineState } from "./outline.ts";
 import { analysisOfRecord } from "./results.ts";
 import { SAMPLE_DAMS } from "./samples.ts";
 import { withHomesGap } from "./screen-holds.ts";
+import { recordFromFile } from "./desk-file.ts";
 import { triageDam } from "./triage.ts";
 import type { DamRecord, ResultsOfRecord } from "./types.ts";
 
@@ -137,9 +138,37 @@ describe("a record saved before removals were kept", () => {
     // Only some of them: still not settled, still held.
     if (rows.length > 1) {
       const some = { ...legacy, ...nd911AddPatch(legacy, rows.slice(0, 1), desk, st.table) };
-      assert.equal(some.nd911Removed, undefined);
+      assert.equal(some.nd911RemovedPartial, true);
+      assert.equal(nd911AutoPatch(some, nd911State(some, layer, true), desk), null, "nothing is added by itself yet");
       assert.equal(gapOn(some, layer)!.homes, rows.length - 1);
     }
+  });
+
+  it("homes taken out one at a time stay out, and the count goes down to nothing", () => {
+    const st = nd911State(legacy, layer, true);
+    assert.ok(st.state === "ready");
+    // One that was on the record, then each missing one by itself.
+    const ids = [legacy.receptors[0].id, ...st.table.rows.filter((r) => !r.added).map((r) => seedId(r.nguid, r.lon, r.lat))];
+    let d = legacy;
+    ids.forEach((id, i) => {
+      const now = nd911State(d, layer, true);
+      assert.ok(now.state === "ready");
+      d = { ...d, ...nd911LeaveOutPatch(d, [id], now.table) };
+      assert.ok(d.nd911Removed!.includes(id), "what the user left out was not kept");
+      assert.equal(gapOn(d, layer)?.homes ?? 0, newHomes - i);
+      assert.equal(!!d.nd911RemovedPartial, i < ids.length - 1);
+      assert.equal(nd911AutoPatch(d, nd911State(d, layer, true), desk), null);
+    });
+    assert.deepEqual([...d.nd911Removed!].sort(), [...ids].sort());
+  });
+
+  it("the partial list survives a saved desk file", () => {
+    const st = nd911State(legacy, layer, true);
+    assert.ok(st.state === "ready");
+    const d = { ...legacy, ...nd911LeaveOutPatch(legacy, [legacy.receptors[0].id], st.table) };
+    const back = recordFromFile(JSON.parse(JSON.stringify(d)))!;
+    assert.equal(back.nd911RemovedPartial, true);
+    assert.equal(nd911AutoPatch(back, nd911State(back, layer, true), desk), null);
   });
 });
 
