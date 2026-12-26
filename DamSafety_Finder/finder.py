@@ -1390,6 +1390,7 @@ def run_ponds(waterbodies, dem, out_gpkg, known=None, bbox=None, cell=2.0, z_fee
     log("{} water bod(ies) between {:g} and {:g} ac, {} known structure(s)".format(
         len(feats), min_ac, max_ac or float("inf"), len(kn)))
     rows, results, failed = [], [], 0
+    left_out, beside_low = 0, []            # natural depressions not listed, and those beside lower ground
     pad = p.ring_m + 4 * cell
     for i, (wb_id, wb_type, polys, env, (px, py), area, rect) in enumerate(feats):
         if cancelled():
@@ -1422,6 +1423,9 @@ def run_ponds(waterbodies, dem, out_gpkg, known=None, bbox=None, cell=2.0, z_fee
             res.notes.append("dugout by its shape: the outline fills {:.0%} of its smallest "
                              "rectangle".format(rect))
         if kind == pd.T_DEPRESSION and not keep_depressions:
+            left_out += 1
+            if not res.no_flood:
+                beside_low.append(wb_id)
             continue
         results.append(res)
         st = ls.check(px, py, kn, match_ft * FT, unsure_factor, polygons=polys)
@@ -1451,6 +1455,11 @@ def run_ponds(waterbodies, dem, out_gpkg, known=None, bbox=None, cell=2.0, z_fee
                           lambda r: "{} {}".format(r["kind"], r["wb_id"]))
     write_points(out_gpkg, "screening_ponds", SCREEN_FIELDS, dams)
     log(_summary(rows, "pond(s) and dugout(s)") + (" ({} failed)".format(failed) if failed else ""))
+    if left_out:
+        log("{} natural depression(s) not listed ('Also list natural depressions' lists them)".format(left_out)
+            + ("; {} of them beside lower ground, so 'no flood' is not certain - check on an aerial image: water "
+               "body {}{}".format(len(beside_low), ", ".join(beside_low[:20]), ", ..." if len(beside_low) > 20 else "")
+               if beside_low else ""))
     return {"rows": rows, "counts": {"kinds": pd.type_counts(results), "status": ls.status_counts(rows)},
             "gpkg": out_gpkg, "csv": out_csv, "failed": failed, "screening": len(dams),
             "cancelled": bool(cancelled())}

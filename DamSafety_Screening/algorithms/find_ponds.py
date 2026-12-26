@@ -206,6 +206,12 @@ class FindPonds(UnitAlgorithm):
             "least your 'minimum arc' = EMBANKMENT POND: the crest (top of dam) is the lowest rim of "
             "those sectors, the natural ground the breach cuts down to is their lowest toe, and the "
             "breach point is the rim of the sector with the lowest toe, flow away from the water. "
+            "A dam at the end of a LONG, NARROW reservoir covers only a small arc seen from the middle of "
+            "the water, so under the minimum arc the ground is also read straight out from every point of "
+            "the shore (0.85.0): 20 ft (6 m, at least 3 cells) of unbroken shore with a pool that much above "
+            "the toe and a face falling at least twice your 'head' value is an EMBANKMENT POND too, with "
+            "confidence low, because a road or a natural bank beside lower ground looks the same - check "
+            "those on an aerial image. "
             "Otherwise the water sits in a hole: a DUGOUT when the banks are steep, a raised spoil "
             "rim surrounds it or the layer's own type field says excavated, else a NATURAL "
             "DEPRESSION.\n"
@@ -223,7 +229,8 @@ class FindPonds(UnitAlgorithm):
             "above the natural ground is released. Empty = no change. "
             "EVERY THRESHOLD IS YOUR VALUE: the starting values are not standards. Natural depressions "
             "(prairie potholes) are left out of the dam layer unless you ask for them and are listed "
-            "in the excluded-water-bodies layer with the reason. Check the classes on a few ponds "
+            "in the excluded-water-bodies layer with the reason; a warning names those beside lower "
+            "ground, for which 'no breach flood' is not certain. Check the classes on a few ponds "
             "against an aerial image before running a whole county. Screening only: the LiDAR is not a "
             "survey, small ponds are rarely hydro-flattened, and the official classification is the "
             "Department's. Not run in a real QGIS.")
@@ -289,7 +296,7 @@ class FindPonds(UnitAlgorithm):
             "SHAPE", "Below-pool shape factor (calibration, as tool 3)", NUM_DOUBLE, 1.0, minValue=0.1,
             maxValue=1.5))
         P(QgsProcessingParameterBoolean(
-            "KEEP_DEP", "Also write natural depressions to the dam layer (they never flood)",
+            "KEEP_DEP", "Also write natural depressions to the dam layer (most have no breach flood)",
             defaultValue=False))
         cm.distance_params(P, "RADIUS_FT", "RADIUS", "Half-width of the terrain clip kept for each breachable "
                            "pond (ft)", 5000.0, min_ft=600.0)
@@ -492,6 +499,7 @@ class FindPonds(UnitAlgorithm):
         total = total or 1
         counts, results = {}, []
         n_size = n_fail = n_clip = n_empty = 0
+        held_out = []                                        # depressions left out beside lower ground
         used_ids = set()
         pad = pad_m(pp, cell)
 
@@ -600,7 +608,12 @@ class FindPonds(UnitAlgorithm):
             if res.no_flood:
                 counts["no breach flood"] = counts.get("no breach flood", 0) + 1
             if res.pond_type == pd.T_DEPRESSION and not keep_dep:
-                excluded(wb_id, wb_type, res.pond_type, "natural depression: " + res.no_flood_reason,
+                why_dep = res.no_flood_reason
+                if not res.no_flood:                         # 0.85.0: never left out without a word
+                    held_out.append(wb_id)
+                    why_dep = ("no embankment was found, but there is lower ground beside it ({:.1f} ft under "
+                               "its lowest rim): check an aerial image".format(res.height_m / FT_M))
+                excluded(wb_id, wb_type, res.pond_type, "natural depression: " + why_dep,
                          area_ac, res.pool_m, "; ".join(res.notes), xy)
                 continue
 
@@ -701,6 +714,13 @@ class FindPonds(UnitAlgorithm):
             if n_size:
                 why.append("{} are outside {} - {} ac".format(n_size, min_ac, max_ac))
             feedback.pushWarning("No pond or dugout written: " + ("; ".join(why) or "no water body was read"))
+        if held_out:
+            feedback.pushWarning(
+                "{} natural depression(s) beside lower ground were left out without an embankment found, but "
+                "also without 'no breach flood' (water body {}{}). Their reason is in the 'Water bodies not "
+                "written' layer: check them on an aerial image, or tick 'Also write natural depressions' to "
+                "screen them.".format(
+                    len(held_out), ", ".join(held_out[:20]), ", ..." if len(held_out) > 20 else ""))
         if only and not results and not n_fail:
             raise QgsProcessingException("None of the water bodies matches the chosen IDs ({}); give a value of "
                                          "the ID field, a pond ID (POND-...) or a feature id.".format(

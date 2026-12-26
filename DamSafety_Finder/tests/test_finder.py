@@ -306,6 +306,42 @@ class Runs(unittest.TestCase):
         self.assertEqual(len(res["rows"]), 1, res)
         self.assertIn("measured LiDAR water surface", res["rows"][0]["pool_method"])
 
+    def test_a_dam_at_the_end_of_a_long_narrow_pool_is_a_pond(self):
+        # Finder 0.8: the impounded arc was a compass angle from the middle of the water, so the dam of
+        # a pool about 10 times longer than wide was a 'natural depression' and was skipped without a word
+        n, c = 500, tc.CELL                                          # 1500 m of valley falling south
+        y, x = (np.arange(n)[:, None] + 0.5) * c, (np.arange(200)[None, :] + 0.5) * c
+        bed = 100.0 + (1200.0 - y) * 0.005
+        dem = bed + 0.15 * np.maximum(np.abs(x - 200.0) - 5.0, 0.0)
+        dem = np.maximum(dem, 105.0 - np.maximum(np.abs(y - 1200.0) - 2.0, 0.0) / 2.5)     # 5 m dam
+        wet = (y < 1200.0) & (dem < 104.0)
+        dem = np.where(wet, 104.0, dem)
+        # and a pothole on a hillside (3 % to the west) beside the valley: no dam, lower ground beside it
+        hx, hy = np.meshgrid((np.arange(150) + 0.5) * c, (np.arange(n) + 0.5) * c)
+        d = np.hypot(hx - 225.0, hy - 700.0) - 50.0
+        hill = np.minimum(200.0 + 0.03 * (hx - 225.0), 199.0 + np.maximum(d, 0.0) * 0.05)
+        hill = np.where(d < 0, 199.0, hill)
+        path = os.path.join(self.tmp, "narrow.tif")
+        write_dem(path, np.hstack([dem, hill]))
+        top = Y0 + n * c
+        r = np.nonzero(wet.any(axis=1))[0]
+        side = [(X0 + np.nonzero(wet[i])[0][0] * c, X0 + (np.nonzero(wet[i])[0][-1] + 1) * c, top - (i + 0.5) * c) for i in r]
+        ring = [(a, q) for a, _b, q in side] + [(b, q) for _a, b, q in side[::-1]]
+        hole = [(X0 + 200 * c + 225.0 + 50.0 * math.cos(t), top - 700.0 + 50.0 * math.sin(t))
+                for t in np.linspace(0.0, 2.0 * math.pi, 48, endpoint=False)]
+        geoms = [("POLYGON ((" + ", ".join("{} {}".format(*q) for q in g + g[:1]) + "))", {"wb": w})
+                 for g, w in ((ring, "coulee"), (hole, "pothole"))]
+        wb = write_layer(self.vec, "narrow", geoms, fields=("wb",))
+        said = []
+        res = self.f.run_ponds(wb, path, self.out, cell=3.0, max_ac=0, id_field="wb", log=said.append)
+        self.assertEqual([(q["wb_id"], q["kind"], q["no_flood"], q["confidence"]) for q in res["rows"]],
+                         [("coulee", "embankment pond", "no", "low")], res["rows"])
+        self.assertAlmostEqual(res["rows"][0]["height_ft"], 5.0 / 0.3048, delta=2.0)
+        self.assertEqual(res["screening"], 1)
+        left = [m for m in said if "not listed" in m]
+        self.assertEqual(len(left), 1, said)
+        self.assertTrue("1 natural depression(s)" in left[0] and "pothole" in left[0], left)
+
     def test_crossings_with_fills(self):
         self.emb()
         res = self.f.run_crossings(self.roads, self.streams, self.out, known=[self.culverts],
