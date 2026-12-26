@@ -129,7 +129,8 @@ def lock_problems(folder=PACKAGE, root=ROOT):
 def vendor(checkout, commit, folder=PACKAGE, root=ROOT):
     """Replace the copy with boann/ of a commit in a boann clone (git archive, so local edits in
     that clone never come along), each file checked against that commit's FILES.json, then write
-    BOANN.lock. Build output already in the copy (SKIP_DIRS) is left alone. Returns the commit."""
+    BOANN.lock. Build output is neither copied from the commit (a release commit of boann carries
+    prebuilt libraries) nor removed from the copy (SKIP_DIRS). Returns the commit."""
     full = subprocess.check_output(["git", "-C", checkout, "rev-parse", "--verify",
                                     commit + "^{commit}"], text=True).strip()
     data = subprocess.check_output(["git", "-C", checkout, "archive", "--format=tar", full,
@@ -145,6 +146,13 @@ def vendor(checkout, commit, folder=PACKAGE, root=ROOT):
             else:
                 tar.extractall(tmp)
         src = os.path.join(tmp, "boann")
+        for d, subdirs, names in os.walk(src):       # build output a commit may carry stays out
+            for sub in [x for x in subdirs if x in SKIP_DIRS]:
+                shutil.rmtree(os.path.join(d, sub))
+                subdirs.remove(sub)
+            for name in names:
+                if name.endswith(SKIP_SUFFIX):
+                    os.remove(os.path.join(d, name))
         problems = check(src)
         if problems:
             raise SystemExit("boann at {} does not match its own FILES.json: {}".format(

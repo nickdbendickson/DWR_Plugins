@@ -513,6 +513,7 @@ def test_boann_vendor_copies_a_commit_and_writes_the_lock():
         _w(src, "boann/hydro/engine_fv.py", "X = 1\n")
         _w(src, "boann/grid/fill.py", "Y = 1\n")
         _w(src, "tests/test_x.py", "pass\n")
+        _w(src, "boann/hydro/prebuilt/win-x64/lib.dll", "a release commit's library\n")
         boann_files.write(os.path.join(src, "boann"))
         _git(src, "init", "-q")
         _git(src, "add", "-A")
@@ -527,6 +528,7 @@ def test_boann_vendor_copies_a_commit_and_writes_the_lock():
             assert f.read() == "X = 1\n"
         assert not os.path.exists(os.path.join(pkg, "hydro", "gone.py"))
         assert os.path.isfile(os.path.join(pkg, "hydro", "prebuilt", "linux", "lib.so"))
+        assert not os.path.exists(os.path.join(pkg, "hydro", "prebuilt", "win-x64"))
         assert not os.path.exists(os.path.join(root, "DamSafety_Core", "tests"))
         assert boann_files.check(pkg) == [] and boann_files.lock_problems(pkg, root) == []
         with open(os.path.join(root, "BOANN.lock"), encoding="utf-8") as f:
