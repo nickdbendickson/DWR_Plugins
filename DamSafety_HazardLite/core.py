@@ -264,6 +264,20 @@ def _txt(v):
 # --------------------------------------------------------------- structures --
 RESIDENTIAL_PLACE = ("RESIDENCE", "MOBILE HOME", "SINGLE FAMILY", "MULTI-FAMILY",
                      "MULTI - FAMILY", "DUPLEX", "APARTMENT")
+# 0.4.0: the 911 Place_Type spellings DamSafety Hazard reads as a mobile home (its
+# structures.PLACE_TYPES, kind _PT_MOBILE). A copy, because Hazard Lite installs without
+# DamSafety Hazard; tests/test_core.py compares the two.
+MOBILE_PLACE = {
+    "mobile home", "mobile residence", "manufactured home", "trailer", "mobile homes",
+    "mobile home park", "mobile home court", "mobile home community", "mobile home parks",
+    "trailer park", "trailer court", "trailer home", "trailer house", "manufactured homes",
+    "manufactured housing", "manufactured home park", "manufactured home community",
+    "manufactured housing community", "mhp"}
+
+
+def is_mobile_place(value):
+    """A 911 Place_Type that means a mobile home (read as Hazard's place_type_info does)."""
+    return " ".join(re.sub(r"[_\-/]+", " ", str(value).lower()).split()) in MOBILE_PLACE
 
 
 def structures(grid, bounds, address_path, outline_path, judgment_high=False, exclude_ag=True):
@@ -329,7 +343,8 @@ def structures(grid, bounds, address_path, outline_path, judgment_high=False, ex
                 d, v = np.array([0.0]), np.array([np.nan])
             else:
                 continue
-        kind = "mobile" if ("MANUFACTURED" in s["occ"].upper() or "MOBILE HOME" in s["place"]) else "house"
+        kind = "mobile" if ("MANUFACTURED" in s["occ"].upper() or any(
+            is_mobile_place(p) for p in s["place"])) else "house"
         # FEMA Agriculture outlines (barns, sheds, bins) are out-buildings under 5.2.1.1 unless the
         # 911 point or the occupancy marks a dwelling. Excluded by default (exclude_ag).
         is_ag = "AGRICULTURE" in (s["occ"].upper() + " " + s["occ_cls"].upper())

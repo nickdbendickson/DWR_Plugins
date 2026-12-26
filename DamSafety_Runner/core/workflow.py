@@ -2491,6 +2491,11 @@ def _raise_crest_after_start(dem, dam, st, tb_on, dam_xy, inflow_xy, warnings=No
         nraise += lfmod.raise_crest(
             dem, dam_xy, inflow_xy, top_m,
             length_m=(dam.crest_length_ft or 400.0) * FT, line_xy=ln)
+    if warnings is not None and lines == [None] and inflow_xy is not None and \
+            tuple(dam_xy) == tuple(inflow_xy):
+        warnings.append("The crest was not raised to the top of dam in the model grid: the breach "
+                        "inflow point is the dam point and there is no dam line, so the wall has "
+                        "no direction. Give a dam line, or an inflow point below the dam.")
     if not tb_on:
         how = "along the dam line" if getattr(dam, "crest_line_xy", None) else "at the crest point"
     else:

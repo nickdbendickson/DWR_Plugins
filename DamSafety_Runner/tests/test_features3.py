@@ -283,6 +283,70 @@ def animation_from_the_workflow():
     shutil.rmtree(d)
 
 
+@test
+def nested_coarse_run_starts_on_the_ground_not_a_raised_valley():
+    """3.190.0: the coarse run's stand-in dam has the breach inflow at the dam point, and the
+    crest raise took that for a crest through every cell: all ground below the interface level
+    was lifted to it, and the downstream flood ran shallow on a flat bed. The bed handed to the
+    engine is the terrain's; no engine runs here (stopped at write_inputs)."""
+    from nd_breach_runner.core import nested, workflow
+    st = _settings(cell_size_m=50.0, initial_length_mi=3.0, sim_time_hr=2.0)
+    src = SyntheticTerrain()
+    fg = Grid(np.zeros((41, 150)), -100.0, 205.0, 10.0, np.nan, "")
+    depth = np.where(np.abs(fg.y_centers())[:, None] < 60.0, 2.0, np.nan) * np.ones((41, 150))
+    t = np.linspace(0.0, 7200.0, 25)
+    q = np.interp(t, [0.0, 1800.0, 7200.0], [0.0, 200.0, 0.0])
+
+    class Fine(object):
+        plan, grid, base_si, gauges_base = object(), fg, None, {}
+        final_si = {k: depth.copy() for k in ("depth", "velocity", "wse", "arrival")}
+        warnings, final, t_ref_hr = [], {}, 0.0
+        gauges = {"interface": (t, q)}
+        summary = {"storage_at_failure_acft": 500.0, "peak_breach_cfs": 7000.0}
+
+    class Stop(Exception):
+        pass
+    beds, calls = [], []
+    real_run, real_write = workflow.run_dam, workflow.lfmod.write_inputs
+
+    def run_dam(dam, dam_xy, s, *a, **k):
+        calls.append(s)
+        return Fine if len(calls) == 1 else real_run(dam, dam_xy, s, *a, **k)
+
+    def write_inputs(wd, dem, *a, **k):
+        beds.append(dem)
+        raise Stop()
+    d = tempfile.mkdtemp()
+    workflow.run_dam, workflow.lfmod.write_inputs = run_dam, write_inputs
+    try:
+        nested.run_nested(_dam(), (0.0, 0.0), st, src, npy_writer, os.path.join(d, "T1"), None,
+                          fine_cell_m=10.0, reach_mi=0.8)
+        raise AssertionError("the coarse run did not reach write_inputs")
+    except Stop:
+        pass
+    finally:
+        workflow.run_dam, workflow.lfmod.write_inputs = real_run, real_write
+        shutil.rmtree(d, ignore_errors=True)
+    bed = beds[0]
+    ground = src.read((bed.x0, bed.y0 - bed.ny * bed.dx, bed.x0 + bed.nx * bed.dx, bed.y0),
+                      bed.dx).data
+    assert ground.shape == bed.data.shape
+    up = bed.data - ground
+    assert np.nanmax(up) < 0.5, "{} cells raised, up to {:.2f} m".format(
+        int((up > 0.5).sum()), float(np.nanmax(up)))
+
+
+@test
+def raise_crest_without_a_line_or_a_direction_raises_nothing():
+    """The crest and inflow points coincide and there is no dam line: no wall has a direction
+    here, and every cell of the grid used to count as the crest."""
+    from nd_breach_runner.core import lisflood as lf
+    g = Grid(np.zeros((20, 20)), 0.0, 200.0, 10.0, np.nan, "")
+    assert lf.raise_crest(g, (100.0, 100.0), (100.0, 100.0), 5.0) == 0
+    assert float(g.data.max()) == 0.0
+    assert lf.raise_crest(g, (100.0, 100.0), (130.0, 100.0), 5.0, length_m=100.0) > 0
+
+
 @model_test
 def nested_run_hands_the_interface_flow_downstream():
     from nd_breach_runner.core import nested

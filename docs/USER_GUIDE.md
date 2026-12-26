@@ -117,6 +117,7 @@ The Runner's **Flood engine** list (`FLOOD_ENGINE`; `model.lisflood_exe` on the 
 - **Cost of double.** About nothing on the CPU. On an Intel Arc, on a 1.1 million cell case: ACC took 1.25 times as long, FV1 1.7, FV2 3.6 and DG2 3.7. It also takes about twice the memory.
 - An Apple GPU has no double, so a double run goes to the CPU there; with `DAMSAFETY_MF_BACKEND=metal` it stops with a message.
 - The run report's **Boann ran on** row names the precision used. A run in another precision starts over instead of resuming, and Screening's step 7 says when a stored flood was made in the other one.
+- **Estimate the run time for one dam** and `ndbreach estimate` time their test flood in the precision you chose (Runner 3.189.2). Before, the estimate for a double run could be too low. The wizard does not ask for a precision, so its estimate is for Automatic or `DAMSAFETY_MF_PRECISION`.
 
 **Manning's n.** Use the default (0.05) or a land-cover grid. Do not raise n to slow a front that looks too fast: on Toce a higher n moved the wrong things. Use FV1 instead.
 

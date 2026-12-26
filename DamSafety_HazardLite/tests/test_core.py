@@ -228,9 +228,50 @@ def rule_parity_checks():
     check("passenger codes read exactly as the Runner's nd_hazard", not bad, bad)
 
 
+def mobile_place_checks():
+    """0.4.0: a 911 Place_Type that DamSafety Hazard reads as a mobile home (structures.
+    PLACE_TYPES, kind _PT_MOBILE) is one here: only the exact MOBILE HOME was, and a TRAILER in
+    4 ft of water was judged on the house chart (or dropped, on an Agriculture outline)."""
+    import ast
+    with open(os.path.join(ROOT, "DamSafety_Hazard", "structures.py"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    table = next(n.value for n in tree.body if isinstance(n, ast.Assign)
+                 and getattr(n.targets[0], "id", "") == "PLACE_TYPES")
+    want = {k.value for k, v in zip(table.keys, table.values)
+            if getattr(v.elts[1], "id", "") == "_PT_MOBILE"}
+    check("Hazard's mobile-home place types were read", len(want) > 10 and "trailer" in want, want)
+    check("the mobile-home place types are Hazard's",
+          getattr(core, "MOBILE_PLACE", None) == want, want ^ set(getattr(core, "MOBILE_PLACE", ())))
+    tmp = tempfile.mkdtemp()
+    try:
+        S, places = ogr.OFTString, sorted(want) + ["Mobile_Home", " trailer  HOUSE ", "RESIDENCE"]
+        adr, outl = os.path.join(tmp, "a.gpkg"), os.path.join(tmp, "o.gpkg")
+        write_layer(adr, ogr.wkbPoint, [("ADDRESS", S), ("Place_Type", S), ("Site_NGUID", S)], [
+            (pt(30 + i, 60), {"ADDRESS": "{} CT".format(i), "Place_Type": p, "Site_NGUID": str(i)})
+            for i, p in enumerate(places)] + [
+            (pt(81, 46), {"ADDRESS": "AG", "Place_Type": "TRAILER", "Site_NGUID": "ag"})])
+        write_layer(outl, ogr.wkbMultiPolygon, [("BUILD_ID", ogr.OFTInteger), ("PRIM_OCC", S)],
+                    [(box(80, 45, 82, 47), {"BUILD_ID": 1, "PRIM_OCC": "Agriculture"})])
+        grid = core.Grid(*write_rasters(tmp))
+        found, n_ag = core.structures(grid, grid.bounds(), adr, outl)
+        got = {r["address"]: r for r in found}
+        for i, p in enumerate(places):
+            r = got["{} CT".format(i)]
+            mobile = p != "RESIDENCE"
+            check("Place_Type '{}': {} chart".format(p, "mobile-home" if mobile else "house"),
+                  ("mobile" in r["chart"], r["nd_class"]) == (mobile, "High" if mobile else "Medium"),
+                  (r["chart"], r["nd_class"]))
+        check("a TRAILER on an Agriculture outline is a dwelling",
+              n_ag == 0 and got.get("AG", {}).get("nd_class") == "High", (n_ag, got.get("AG")))
+    finally:
+        grid = None
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     peak_pair_checks()
     rule_parity_checks()
+    mobile_place_checks()
     # the chart table must stay the suite's signed-off table
     sys.path.insert(0, os.path.join(ROOT, "DamSafety_Core", "damsuite"))    # Core 1.0.0
     import tm11_curves

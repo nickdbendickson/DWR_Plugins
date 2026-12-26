@@ -68,6 +68,7 @@
  "test_boann_culvert.boann_culvert_fv2_channel_holds_hds5_headwater_and_fv1s_pool": 9.4,
  "test_boann_culvert.boann_culvert_nit_and_fv1_empty_file_change_nothing": 1.2,
  "test_boann_culvert.boann_culvert_nit_box_levels_both_sides_without_loss": 2.4,
+ "test_boann_culvert.boann_culvert_pipe_runs_and_an_unequal_one_stops": 8.9,
  "test_boann_culvert.boann_culvert_table_matches_direct_solve": 2.1,
  "test_boann_culvert_links.runner_boann_link_holds_the_pool_a_cut_drains": 4.2,
  "test_boann_deck_edges.boann_deck_edges_a_run_of_several_passes_is_not_resumed": 1.0,

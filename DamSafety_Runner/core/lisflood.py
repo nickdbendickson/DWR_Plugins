@@ -1385,6 +1385,8 @@ def raise_crest(dem, crest_xy, inflow_xy, top_m, length_m=200.0, width_m=12.0,
 
     The dam line is burned across its length. A point and a length are only
     the fallback, and that fallback was raising one cell on a long embankment.
+    Without a line, crest and inflow points that coincide give the wall no
+    direction: nothing is raised (3.190.0; every cell used to count as crest).
     The source DEM is not changed.
     """
     if dem is None or top_m is None or (crest_xy is None and not line_xy):
@@ -1395,6 +1397,8 @@ def raise_crest(dem, crest_xy, inflow_xy, top_m, length_m=200.0, width_m=12.0,
     if not use_line:
         vx = (inflow_xy[0] - crest_xy[0]) if inflow_xy else 0.0
         vy = (inflow_xy[1] - crest_xy[1]) if inflow_xy else 1.0
+        if vx == 0 and vy == 0:
+            return 0
         n = (vx * vx + vy * vy) ** 0.5 or 1.0
         px, py = -vy / n, vx / n
         vx, vy = vx / n, vy / n
@@ -2476,10 +2480,11 @@ def known_rate(exe):
     return RATES.get(os.path.abspath(str(exe)))
 
 
-def calibrate(exe, workdir, threads=0, cell_m=10.0, sim_s=1800.0):
+def calibrate(exe, workdir, threads=0, cell_m=10.0, sim_s=1800.0, boann_precision=None):
     """Time a synthetic breach flood to measure this computer's LISFLOOD-FP
     speed. Returns cell-seconds of simulation per wall second at `cell_m`
-    (steps scale with 1/cell size), or None when it could not run."""
+    (steps scale with 1/cell size), or None when it could not run. A Boann engine is timed in
+    `boann_precision` (as RunSettings.boann_precision) and says why when it cannot run (ModelError)."""
     import time
     from .breach import Hydrograph
     os.makedirs(workdir, exist_ok=True)
@@ -2489,12 +2494,16 @@ def calibrate(exe, workdir, threads=0, cell_m=10.0, sim_s=1800.0):
     dem = Grid(z[::-1], 0.0, nr * cell_m, cell_m)
     hy = Hydrograph(np.array([0.0, 600.0, sim_s]), np.array([300.0, 300.0, 0.0]), "calibration")
     st = LisfloodSettings(exe, threads=threads, arrival_depth_m=0.3, sim_time_s=sim_s,
-                          massint_s=300.0)
+                          massint_s=300.0, boann_precision=boann_precision)
     try:
         par = write_inputs(workdir, dem, (40.0, nr * cell_m / 2 + 5), hy, st)
         t0 = time.time()
         run(workdir, par, st)
         dt = time.time() - t0
+    except ModelError:
+        if is_gpu_any(exe):
+            raise
+        return None
     except Exception:
         return None
     rate = nr * nc * sim_s / max(dt, 1e-3)

@@ -118,8 +118,10 @@ FIELD_SYNONYMS = {
                   "topofdamstorage", "maximumstorage", "storagetop", "normalstorage", "normalpoolvol"],
     "F_TOP": ["topofdam", "topofdamelevation", "topofdamelev", "damcrest", "crestelevation",
               "crestelev", "crestelev", "topdam", "topelev"],
-    "F_AREA": ["normalarea", "surfacearea", "surfaceareaac", "surfaceareaacres", "reservoirarea", "area",
-               "maxsurfacearea", "surfarea"],
+    # 3.190.0: the area at the top of dam: the DWR's max_pool_area (max_pool_a in a shapefile)
+    # first, and never a normal-pool area (NORMAL_AREA_RE), which stood first here before
+    "F_AREA": ["maxpoolarea", "maxpoola", "maxsurfacearea", "surfacearea", "surfaceareaac",
+               "surfaceareaacres", "reservoirarea", "area", "surfarea"],
     "F_PMF": ["pmfelevation", "pmfelev", "pmfwse", "pmfmaxelevation", "maxpmfelev",
               "pmflevel"],
     "F_BOTTOM": ["breachbottom", "breachbottomelevation", "breachbottomelev", "bottomelev",
@@ -138,14 +140,33 @@ def _norm(s):
     return re.sub(r"[^a-z0-9]", "", str(s).lower())
 
 
+# a surface area at the normal pool: normal_area, normal_are (shapefile), NORMAL_POOL_AREA, ...
+NORMAL_AREA_RE = re.compile(r"norm.*are")
+
+
+def normal_area_note(field_names, mapping):
+    """3.190.0: the log line when a layer has a normal-pool area and no area at the top of dam
+    ('' otherwise). The reservoir curve joins F_AREA to the storage at the top of dam, so a
+    normal-pool area there makes the storage too flat and the breach peak too low."""
+    normal = [str(n) for n in field_names if NORMAL_AREA_RE.search(_norm(n))]
+    if mapping.get("F_AREA") or not normal:
+        return ""
+    return ("F_AREA left blank: '{}' is the area at the normal pool, not at the top of dam (it "
+            "can make the breach peak too low). The Runner's default reservoir shape is used; "
+            "give a top of dam area for a better one.".format(normal[0]))
+
+
 def suggest_fields(field_names):
     """Map F_* keys to the layer's field names by name. Returns
     ({key: field name}, [how each was found]); keys with no match are absent."""
     names = list(field_names)
     norm = {_norm(n): n for n in names}
     taken, out, how = set(), {}, []
+    normal_area = {n for k, n in norm.items() if NORMAL_AREA_RE.search(k)}
     for key, syns in FIELD_SYNONYMS.items():
         hit = None
+        if key == "F_AREA":
+            taken |= normal_area
         for s in syns:
             n = norm.get(_norm(s))
             if n is not None and n not in taken:
@@ -165,7 +186,8 @@ def suggest_fields(field_names):
             taken.add(hit)
             out[key] = hit
             how.append("{} -> {} ({})".format(key, hit, why))
-    return out, how
+    note = normal_area_note(names, out)
+    return out, how + ([note] if note else [])
 
 
 # --------------------------------------------------------------------------------------

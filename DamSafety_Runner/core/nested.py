@@ -301,6 +301,10 @@ def run_nested(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=None,
     coarse.user_baseline_obj = hy_b
     coarse.inflow_width_m = width
     coarse.breach_xy = None
+    # 3.190.0: nothing is a dam at the interface: no crest to raise, no notch to cut. The crest
+    # raise lifted the whole valley floor below the interface level to it.
+    coarse.raise_crest = False
+    coarse.breach_in_terrain = False
     coarse.gauges = list(base.gauges)
     coarse.edits = copy.deepcopy(base.edits) if base.edits is not None else None
     coarse.products = False

@@ -78,6 +78,8 @@ every item was exercised against the simulated QGIS (three flavours: 3.28, 3.40,
   unusual pond type, borderline class, the report's review queue - with Zoom to, Accept, Exclude,
   Set pond type, Move breach point, Add note. Decisions go to `review_decisions.csv` and into the
   layers (`rev_decision`, `rev_by`, `rev_date`, `rev_note`; a moved point gets `dir_conf = reviewed`).
+  A step that runs again puts them back into the layers it writes (0.84.0); the log warns of one that no longer
+  applies (the dam is gone, or the moved point is more than 5 km from where the dam is now).
   Tools 5, 6, 7, 8 and 12 skip an excluded dam ("excluded by review"); tool 8 leaves its class empty.
 - **Both kinds in one folder (tool 18, Merge dams and ponds).** `Both` on the Simple tab runs 1-4 and
   16, then appends the ponds to copies of the dam layers (`18_dams_all.gpkg`, `18_breach_points_all.gpkg`,
@@ -112,9 +114,15 @@ and the chain (tool 15, "ponds and dugouts instead of 1-4") know it.
   shoreline; the ground around the water is cut into 16 compass sectors; in each, rim = top of the
   embankment face, toe = its foot. A sector holds water above the ground when pool - toe >= your
   head value. An arc of at least your minimum arc = embankment pond (crest = lowest rim of those
-  sectors, breach at the sector with the lowest toe, flow away from the water). Otherwise a dugout
+  sectors, breach at the sector with the lowest toe, flow away from the water). Since 0.85.0 a dam
+  at the end of a long, narrow reservoir counts too: it covers only a small arc seen from the middle
+  of the water, so under the minimum arc the ground is also read straight out from every point of the
+  shore, and 20 ft (6 m, at least 3 cells) of unbroken shore held by a face makes an embankment pond
+  with low confidence (a road or a natural bank beside lower ground looks the same: check it on an
+  aerial image). Otherwise a dugout
   (steep banks, a raised spoil rim, or the layer's own "excavated" words) or a natural depression
-  (left out unless you ask for it; listed with the reason in the excluded layer).
+  (left out unless you ask for it; listed with the reason in the excluded layer, and named in a
+  warning when there is lower ground beside it, because then "no breach flood" is not certain).
 - Dugouts release only what is above the natural ground. When nothing is above grade (or the rim
   is lower than the 0.3 m breach height tool 5 can route) the pond is marked `no_flood = YES`: no
   flood is simulated and tool 8 reports "Low - no breach flood".
@@ -394,7 +402,9 @@ Nothing downloads when QGIS or the window opens.
 7. Run breach flood simulations - several dams at once; engines: LISFLOOD-FP ACC or FV1, or
    the built-in engine (no install), optionally with the reservoir in the grid and a gradual
    breach. Automatic cell size, downstream corridor, run length, clip growth, road-crossing
-   cuts and cascade check. Resumable.
+   cuts and cascade check. Resumable: a finished dam is read back while its hydrograph, breach
+   point, terrain, roughness, grid, times, lines and buildings are the same (0.84.0), else it is
+   run again; floods made before 0.84.0 have no record of these and are run again once.
 7b. Detailed runs with ND Breach Runner - sends the dams that matter (default: High and Medium
    from tool 8) to the ND Dam Breach Runner plugin and brings its class back (see below).
 8. Hazard classification - ND Dam Safety Standards Sec. 5.2 / 5.3 through core/nd_hazard.py
@@ -434,9 +444,11 @@ the same class from the same flood. Never edit the copies; re-copy them from the
 converts the screening's metres and m/s to feet and ft/s.
 
 - What is checked (5.2 / 5.3): habitable structures, roads, railroads, lifeline facilities
-  (optional layer, points or polygons) and the other dams of the input layer that the flood
-  reaches (5.3 cascading: the dam gets at least their existing class - `haz_existing`, or DWR
-  `hazard_cla`; an unknown class is taken as Medium and listed as a data gap).
+  (optional layer, points or polygons) and the other dams that the flood reaches, in the input
+  layer and (0.84.0) in the whole DWR / NID inventory (5.3 cascading: the dam gets at least their
+  existing class - `haz_existing`, or DWR `hazard_cla`; an unknown class is taken as Medium and
+  listed as a data gap). `hz_dams` says which dams were known; without an inventory `hz_gaps` says
+  5.3 was not checked, and a class below High goes to review.
 - Habitable structures: potentially lethal on the charts -> High; inundated at any depth ->
   at least Medium (economic loss). A habitable structure in the charts' judgment zone is
   Medium by rule (PierreD, 10/30/2026: not potentially lethal; the old setting that made it High

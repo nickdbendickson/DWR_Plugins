@@ -69,6 +69,10 @@ class Sensitivity(UnitAlgorithm):
         P(QgsProcessingParameterRasterLayer("NLCD", "NLCD land cover (optional)", optional=True))
         P(QgsProcessingParameterFeatureSource("BLD", "Structures", [SRC_POINT,
                                               SRC_POLYGON], optional=True))
+        P(QgsProcessingParameterFeatureSource("ALL_DAMS", "All dams with their hazard class (as tool 8)", [SRC_POINT],
+                                              optional=True))
+        P(QgsProcessingParameterFeatureSource("ALL_DAMS_NID", "All dams: the NID dams too (as tool 8)", [SRC_POINT],
+                                              optional=True))
         P(QgsProcessingParameterFeatureSource("ROADS", "Roads", [SRC_LINE], optional=True))
         P(QgsProcessingParameterFeatureSource("RAIL", "Railroads", [SRC_LINE], optional=True))
         for key, label, parent, default in (
@@ -81,7 +85,9 @@ class Sensitivity(UnitAlgorithm):
                 ("R_SOLE", "Roads: sole access field (as tool 8)", "ROADS", "sole_access"),
                 ("L_KIND", "Lifelines: kind field (as tool 8)", "LIFELINES", "kind"),
                 ("DAM_CLASS", "Dams: existing hazard class field (as tool 8, 5.3 cascading)", "DAMS",
-                 "haz_existing")):
+                 "haz_existing"),
+                ("ALL_DAMS_CLS", "All dams: hazard class field (as tool 8)", "ALL_DAMS", "hazard_class"),
+                ("ALL_DAMS_ID", "All dams: structure id field (as tool 8)", "ALL_DAMS", "structure_id")):
             P(QgsProcessingParameterField(key, label, defaultValue=default,
                                           parentLayerParameterName=parent, optional=True))
         P(QgsProcessingParameterFeatureSource("LIFELINES", "Lifeline facilities (as tool 8)",
@@ -162,6 +168,7 @@ class Sensitivity(UnitAlgorithm):
             z = processing.run("nddam:hazardclassification", {
                 "SIM": s["OUT"], "BLD": params.get("BLD"), "ROADS": params.get("ROADS"),
                 "RAIL": params.get("RAIL"), "LIFELINES": params.get("LIFELINES"),
+                "ALL_DAMS": params.get("ALL_DAMS"), "ALL_DAMS_NID": params.get("ALL_DAMS_NID"),    # 0.84.0
                 "ROADS_MORE": self.parameterAsString(params, "ROADS_MORE", context),
                 "AADT_LAYERS": self.parameterAsString(params, "AADT_LAYERS", context),     # 0.58.0
                 "AADT_JOIN": self.parameterAsBool(params, "AADT_JOIN", context),
@@ -169,7 +176,7 @@ class Sensitivity(UnitAlgorithm):
                 "BLD_MORE": self.parameterAsString(params, "BLD_MORE", context),
                 **{k: self.parameterAsString(params, k, context) for k in
                    ("OCC", "PRIM", "ROAD_AADT", "ROAD_CLASS", "RAIL_TRAINS", "RAIL_PAX", "R_SOLE", "L_KIND",
-                    "DAM_CLASS", "UNINHABITED", "PAXCODES")},
+                    "DAM_CLASS", "ALL_DAMS_CLS", "ALL_DAMS_ID", "UNINHABITED", "PAXCODES")},
                 **{k: self.parameterAsEnum(params, k, context) for k in ("UNKNOWN_AADT", "UNKNOWN_TRAINS")},
                 **{k: self.parameterAsDouble(params, k, context) for k in ("MIND_FT", "RDEP_FT", "RULE")},
                 "CRIT": self.parameterAsEnum(params, "CRIT", context), "CURVE": self.parameterAsString(params, "CURVE", context),

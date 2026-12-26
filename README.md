@@ -161,6 +161,10 @@ Windows, Linux x64 and Apple Silicon.
   [DamSafety_Core/README.md](DamSafety_Core/README.md); DamSafety Setup:
   [DamSafety_Setup/README.md](DamSafety_Setup/README.md)).
 
+License: the plugins are GPL-3.0-or-later. The Boann flood engine in `DamSafety_Core/boann/` is
+not: it is proprietary, under [DamSafety_Core/BOANN_LICENSE.txt](DamSafety_Core/BOANN_LICENSE.txt).
+See [LICENSE](LICENSE).
+
 Repository: https://github.com/nickdbendickson/DWR_Plugins (issues:
 https://github.com/nickdbendickson/DWR_Plugins/issues). LISFLOOD-FP 8.3 is GPL-3.0 (University of
 Bristol; the `LICENSE` file in the 8.3 source is the GNU GPL version 3, although the Zenodo

@@ -17,7 +17,7 @@ import os
 
 from ..core import hazard as hz, gridutil as gu
 from ..core import nd_hazard as nh
-from ..core import damrecord_io as dri, handoff as ho
+from ..core import damrecord_io as dri, handoff as ho, inventory as inv
 from ..core import receptor_dump as RD
 from ..core import road_aadt as RA
 from ..core.more_layers import pick, layer_name
@@ -36,7 +36,12 @@ NEW = [("hz_class", FT_STRING), ("hz_conf", FT_STRING),
        ("hz_chart", FT_STRING),
        # 0.58.0: the counts roads without AADT took from the traffic layers, and the review flag
        # when the class is lower than it would be without them
-       ("hz_aadt", FT_STRING), ("hz_aadt_review", FT_STRING)]
+       ("hz_aadt", FT_STRING), ("hz_aadt_review", FT_STRING),
+       # 0.84.0: which dams the 5.3 check of downstream dams knew
+       ("hz_dams", FT_STRING)]
+OWN_DAM_M = 150.0              # an inventory dam this close to the dam is the dam itself (as tool 6)
+SAME_DAM_M = 1600.0 * 0.3048   # a NID dam this close to a DWR one without a shared NID ID is that dam (tool 1)
+NOT_STANDING = ("removed", "breached", "not built", "submerged")      # inventory statuses of no dam to fail
 # enum order = hz.METHODS: ND charts (default), ND 1D 2 ft, ND conservative all wet,
 # then the two comparison-only criteria
 CRIT_LABELS = [hz.METHOD_LABELS[m] for m in hz.METHODS]
@@ -55,8 +60,11 @@ class HazardClassification(UnitAlgorithm):
                 "as ND Dam Breach Runner, sampled the same way, so both plugins give a dam the same "
                 "class from the same flood.\n"
                 "CHECKED: habitable structures (5.2.1.1), roads (5.2.1.2), railroads (5.2.1.3), lifeline "
-                "facilities (5.2.2) and the other dams of the input layer that this dam's flood reaches "
-                "(5.3 cascading). HIGH: potentially lethal to occupants of a habitable structure; "
+                "facilities (5.2.2) and the other dams that this dam's flood reaches (5.3 cascading): those of the "
+                "input layer and, 0.84.0, of the whole inventory (ALL_DAMS, ALL_DAMS_NID; a one-dam run has no "
+                "other dam in its layer). An inventory dam with status Removed, Breached, Not Built or Submerged is "
+                "named in hz_notes, not counted. Without an inventory hz_gaps and hz_dams say what was not checked, "
+                "and a class below High gets hz_conf = review. HIGH: potentially lethal to occupants of a habitable structure; "
                 "interstate or AADT > 2,000; >= 10 trains a day or an active passenger line; a High "
                 "dam reached downstream. MEDIUM: a habitable structure inundated at any depth "
                 "(economic loss); a US / State highway (5.2.1.2(b), any AADT), AADT 500-2,000 or sole access to an occupied location; any other "
@@ -129,6 +137,12 @@ class HazardClassification(UnitAlgorithm):
         P(QgsProcessingParameterFeatureSource("SIM", "Simulation results (tool 7)", [pt]))
         F("DAM_CLASS", "Dams: existing hazard class field (5.3 cascading; DWR hazard_cla also found)",
           "SIM", "haz_existing")
+        P(QgsProcessingParameterFeatureSource("ALL_DAMS", "All dams with their hazard class, for the 5.3 check of "
+                                              "downstream dams (the DWR dams)", [pt], optional=True))
+        F("ALL_DAMS_CLS", "All dams: hazard class field", "ALL_DAMS", "hazard_class")
+        F("ALL_DAMS_ID", "All dams: structure id field", "ALL_DAMS", "structure_id")
+        P(QgsProcessingParameterFeatureSource("ALL_DAMS_NID", "All dams: the NID dams too (those the DWR layer does "
+                                              "not have)", [pt], optional=True))
         P(QgsProcessingParameterFeatureSource("BLD", "Structures (points or polygons)", [pg, pt], optional=True))
         F("OCC", "Structures: occupancy class field", "BLD", "OCC_CLS")
         F("PRIM", "Structures: primary occupancy field (also finds manufactured homes)", "BLD", "PRIM_OCC")
@@ -232,6 +246,49 @@ class HazardClassification(UnitAlgorithm):
             if os.path.exists(p):
                 return p
         return None
+
+    def _inventory(self, params, context):
+        """[(dam id as tool 1 writes it, NID id, (x, y) in EPSG:5070, hazard class, status)] of ALL_DAMS and the dams
+        only ALL_DAMS_NID has."""
+        out, by_nid, free, xy = [], {}, set(), np.empty((0, 2))
+        for key, tag in (("ALL_DAMS", "DWR"), ("ALL_DAMS_NID", "NID")):
+            src = self.parameterAsSource(params, key, context)
+            if src is None:
+                continue
+            chosen = {} if tag == "NID" else {r: self.parameterAsString(params, key + "_" + n, context) or None
+                                              for r, n in (("ID", "ID"), ("HZ", "CLS"))}
+            fld, _notes = inv.resolve_fields(chosen, list(src.fields().names()),
+                                             inv.DWR_ALIASES if tag == "DWR" else inv.NID_ALIASES, tag)
+            fld = {**dict.fromkeys(inv.NID_DEFAULTS), **fld}
+            ta = cm.to_albers(src)
+            for i, f in enumerate(src.getFeatures()):
+                g = f.geometry()
+                if g is None or g.isEmpty():
+                    continue
+                g.transform(ta)
+                p = cm.rep_point(g)
+                if p is None:
+                    continue
+                a = inv.standardize(lambda n, _f=f: _f[n], fld, False, tag, i)
+                nid_id = str((a["nidref"] if tag == "DWR" else a["id"]) or "").strip().upper()
+                if tag == "NID":            # the DWR record of the same dam stands (tool 1): by NID ID, else by place
+                    k = by_nid.get(nid_id)
+                    if k is None and len(xy):
+                        dist = np.hypot(xy[:, 0] - p[0], xy[:, 1] - p[1])
+                        j = int(np.argmin(dist))
+                        k = j if dist[j] <= SAME_DAM_M and j in free else None
+                    if k is not None:
+                        free.discard(k)
+                        if not out[k][3]:
+                            out[k] = out[k][:3] + (str(a["hz"] or ""),) + out[k][4:]
+                        continue
+                elif nid_id:
+                    by_nid[nid_id] = len(out)
+                out.append(("{}-{}".format(tag, a["id"]), nid_id, p, str(a["hz"] or ""), str(a["status"] or "")))
+            if tag == "DWR":
+                xy = np.array([o[2] for o in out], float).reshape(-1, 2)
+                free = {i for i, o in enumerate(out) if not o[1]}
+        return out
 
     def processAlgorithm(self, params, context, feedback):
         sim = self.parameterAsSource(params, "SIM", context)
@@ -416,7 +473,20 @@ class HazardClassification(UnitAlgorithm):
             if p is not None:
                 others.append((str(get(f, "dam_id") or f.id()), p,
                                str(get(f, f_dcls) or "") if f_dcls else ""))
+        # 0.84.0: and the inventory's (a one-dam run, or the edge of a county run, has the others only there)
+        inventory, known = self._inventory(params, context), set()
+        for f in sim.getFeatures():
+            known |= {str(get(f, k) or "").strip().upper() for k in ("dam_id", "nid_id")} - {""}
+        n_layer = len(others)
+        others = [o + ("",) for o in others] + [(oid, p, ocls, st or "-") for oid, nid_id, p, ocls, st in inventory
+                                                if oid.upper() not in known and nid_id not in known]
         oxy = np.array([o[1] for o in others], float).reshape(-1, 2)
+        if inventory:
+            feedback.pushInfo("Downstream dams (ND 5.3): checked against the {:,} dams of the inventory.".format(
+                len(inventory)))
+        else:
+            feedback.pushWarning("Downstream dams (ND 5.3): no dam inventory given (ALL_DAMS, ALL_DAMS_NID): only the "
+                                 "dams of this layer are known, and dams outside it are not checked.")
 
         for i, f in enumerate(sim.getFeatures()):
             if feedback.isCanceled(): break
@@ -597,16 +667,23 @@ class HazardClassification(UnitAlgorithm):
                             l_in.append({"id": lid, "depth_m": s["depth_m"], "x": s["x"], "y": s["y"],
                                          "kind": str(L[kind_f] or "") if kind_f else ""})
                             where[("lifeline", lid)] = ((s["x"], s["y"]), s, "lifeline")
+                gone = []
                 if len(oxy):
                     x0, y0, x1, y1 = grid.extent
+                    own = f.geometry()
+                    own.transform(t_sim)
+                    own = cm.rep_point(own)
                     inside = np.nonzero((oxy[:, 0] >= x0) & (oxy[:, 0] < x1) & (oxy[:, 1] > y0) &
                                         (oxy[:, 1] <= y1))[0]
                     for k in inside:
-                        oid, (x, y), ocls = others[k]
-                        if oid == dam_id:
+                        oid, (x, y), ocls, st = others[k]
+                        if oid == dam_id or st and own is not None and np.hypot(x - own[0], y - own[1]) <= OWN_DAM_M:
                             continue
                         dd, vv = grid.point(x, y)
                         if dd is not None and dd >= mind:
+                            if st.strip().lower() in NOT_STANDING:
+                                gone.append("{} ({})".format(oid, st))
+                                continue
                             d_in.append(hz.nd_downstream_dam(oid, ocls, dd))
                             where[("dam", oid)] = ((x, y), {"depth_m": dd, "vel_ms": vv, "dv_m2s": None},
                                                    "dam")
@@ -726,6 +803,16 @@ class HazardClassification(UnitAlgorithm):
                     isink.addFeature(it)
 
                 cls = c.hazard_class
+                n_other = n_layer - 1
+                if inventory:
+                    known_dams = "inventory: {:,} dams".format(len(inventory))
+                else:
+                    known_dams = "not checked: no dam inventory given" + (
+                        "; only the {} other dam(s) of this layer were".format(n_other) if n_other > 0 else "")
+                    extra_gaps.append("downstream dams (5.3) " + known_dams)
+                if gone:
+                    notes.append("reached but not counted as downstream dams (5.3), by their inventory status: "
+                                 + ", ".join(gone))
                 if bld is None and not extra_bld:
                     notes.append("no structure layer supplied - structures not assessed")
                 if crit == nh.LETHALITY_1D:
@@ -733,6 +820,9 @@ class HazardClassification(UnitAlgorithm):
                 conf = "medium"
                 if str(get(f, "edge_flag")) == "YES":
                     conf = "review"; notes.append("flood reached terrain edge; impacts may be missed")
+                if not inventory and cls != nh.HIGH:
+                    conf = "review"
+                    notes.append("downstream dams (5.3) " + known_dams)
                 if aadt_review:
                     conf = "review"
                     notes.append("class {} rests on matched traffic counts (without them {}; hz_aadt_review)".format(
@@ -760,7 +850,7 @@ class HazardClassification(UnitAlgorithm):
                                 len(joined), tried)] + RA.grouped([(r_name.get(k), k, m["text"])
                                                                    for k, m in joined.items()])[0])
                             if tried else None,
-                            "hz_aadt_review": aadt_review or None})
+                            "hz_aadt_review": aadt_review or None, "hz_dams": known_dams})
                 n_gaps += bool(c.data_gaps or extra_gaps)
                 n_border += bool(c.borderline_raised)
                 for gap in (list(c.data_gaps) + extra_gaps)[:20]:

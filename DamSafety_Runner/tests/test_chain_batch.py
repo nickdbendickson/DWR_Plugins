@@ -695,3 +695,176 @@ def chain_raises_open_file_limit():
     assert CH.raise_open_files(resource_mod=r) == (256, 256)
     assert "ulimit -n 10240" in CH.open_files_note((256, 256))
     assert CH.open_files_note(None) == ""
+
+
+# ------------------------------------------------- a rerun and the later stages ---
+class _ClassOps(FakeOps):
+    """FakeOps whose classification follows the flood the Runner last wrote."""
+
+    def __init__(self, flood):
+        super().__init__()
+        self.flood = flood
+
+    def run(self, stage, dam):
+        out = super().run(stage, dam)
+        p = os.path.join(dam.folder, "flood.txt")
+        if stage == "runner":
+            with open(p, "w") as f:
+                f.write(self.flood)
+        if stage == "classify":
+            with open(p) as f:
+                out["nd_class"] = f.read()
+        return out
+
+    def stages(self):
+        return [s for _d, s in self.calls]
+
+
+METHOD = ("ndbreach", "batch", "METHOD")
+
+
+@test
+def chain_a_rerun_stage_drops_the_later_ones_when_the_run_stops():
+    """3.190.0: a finished dam, a changed Runner setting, and a run that ends before the later
+    stages (stop after Runner, a cancel between stages, QGIS killed in the next stage or in the
+    Runner itself). The next run used to keep the later stages: status 'done' with the class of
+    the old flood."""
+    def dam(root, method, mode="skip", **kw):
+        vals, _cv0 = _cv(OUT_FOLDER=root, SCREENING=False, **kw)
+        vals[METHOD] = method
+        return CH.Dam("A", os.path.join(root, "A"), vals, CH.chain_values(vals)[0], mode=mode)
+
+    class Killed(BaseException):
+        pass
+
+    for mode in ("skip", "run_windows"):
+        for how in ("stop_after", "cancel", "kill_next", "kill_runner"):
+            root = _tmp()
+            try:
+                assert CH.run_dam(dam(root, "0", mode), _ClassOps("Low"))["ND_Class"] == "Low"
+                ops = _ClassOps("High")
+                if how == "stop_after":
+                    r = CH.run_dam(dam(root, "3", mode, STOP_AFTER=CH.STOP_STAGES.index(
+                        "runner")), ops)
+                    assert r["Status"].startswith("stopped after") and r["ND_Class"] == "", r
+                elif how == "cancel":
+                    r = CH.run_dam(dam(root, "3", mode), ops, cancelled=lambda: bool(ops.calls))
+                    assert r["Status"] == "cancelled", r
+                else:
+                    at, real = ("classify" if mode == "skip" else "hec_build"), ops.run
+                    at = "runner" if how == "kill_runner" else at
+
+                    def run(stage, d):
+                        if stage == at:
+                            if stage == "runner":
+                                real(stage, d)          # the rasters are half written
+                            raise Killed()
+                        return real(stage, d)
+                    ops.run = run
+                    try:
+                        CH.run_dam(dam(root, "3", mode), ops)
+                        raise AssertionError("not killed")
+                    except Killed:
+                        pass
+                # the next run: with the new setting, or (killed in the Runner) the old one
+                ops = _ClassOps("High")
+                r = CH.run_dam(dam(root, "0" if how == "kill_runner" else "3", mode), ops)
+                assert r["Status"] == "done" and r["ND_Class"] == "High", (mode, how, r)
+                assert ops.stages()[-1] == "classify", (mode, how, ops.stages())
+                assert ("runner" in ops.stages()) == (how == "kill_runner"), (mode, how)
+                # and then everything is kept
+                ops = _ClassOps("Low")
+                r = CH.run_dam(dam(root, "0" if how == "kill_runner" else "3", mode), ops)
+                assert ops.calls == [] and r["ND_Class"] == "High", (mode, how, r)
+            finally:
+                shutil.rmtree(root, ignore_errors=True)
+
+
+@test
+def chain_state_left_mixed_by_an_earlier_runner_is_not_kept():
+    """3.190.0: a state file of 3.189.0 and earlier can hold a Runner stage that ran after the
+    later stages it feeds: those are run again."""
+    root = _tmp()
+    try:
+        dam = _dams(root, ["A"], mode="skip", SCREENING=False)[0]
+        CH.run_dam(dam, _ClassOps("Low"))
+        sp = os.path.join(CH.chain_dir(dam.folder), CH.STATE_NAME)
+        st = CH.load_state(dam.folder)
+        st["stages"]["classify"].update(started="2026-12-01T10:00:00",
+                                        finished="2026-12-01T10:01:00")
+        st["stages"]["runner"].update(started="2026-12-02T10:00:00",
+                                      finished="2026-12-02T10:30:00")
+        CH.save_json(sp, st)
+        with open(os.path.join(dam.folder, "flood.txt"), "w") as f:
+            f.write("High")
+        ops = _ClassOps("High")
+        r = CH.run_dam(dam, ops)
+        assert ops.stages() == ["classify"] and r["ND_Class"] == "High", (ops.calls, r)
+        # a Runner rerun that moved nothing (3.20.13) keeps the older later stages
+        st["stages"]["runner"]["placement"] = "unchanged"
+        CH.save_json(sp, st)
+        ops = _ClassOps("Low")
+        CH.run_dam(dam, ops)
+        assert ops.calls == [], ops.calls
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+@test
+def chain_a_corrected_dam_runs_again():
+    """3.190.0: the dam's own row in the dams layer (attributes and position) is part of what
+    the Runner stage was made from; a corrected height used to keep the old class."""
+    root = _tmp()
+    try:
+        def dam(mode="skip", **row):
+            d = _dams(root, ["A"], mode=mode, SCREENING=False)[0]
+            d.dam_inputs = dict({"HEIGHT_FT": 10.0, "(position)": "Point (1 2)"}, **row)
+            return d
+        CH.run_dam(dam(), _ClassOps("Low"))
+        ops, log = _ClassOps("Low"), []
+        r = CH.run_dam(dam(), ops, log=log.append)
+        assert ops.calls == [] and r["Message"] == "", (ops.calls, r)
+        r = CH.run_dam(dam(HEIGHT_FT=60.0), _ClassOps("High"), log=log.append)
+        assert r["ND_Class"] == "High", r
+        assert any("HEIGHT_FT" in m and "changed" in m for m in log), log
+        ops = _ClassOps("Low")
+        CH.run_dam(dam(HEIGHT_FT=60.0, **{"(position)": "Point (1 3)"}), ops)
+        assert ops.stages() == ["runner", "classify"], ops.calls
+        # a record from before 3.190.0 does not say: kept, and the summary says so
+        sp = os.path.join(CH.chain_dir(dam().folder), CH.STATE_NAME)
+        st = CH.load_state(dam().folder)
+        st["stages"]["runner"].pop("dam_inputs")
+        CH.save_json(sp, st)
+        ops = _ClassOps("High")
+        r = CH.run_dam(dam(), ops)
+        assert ops.calls == [] and r["Status"] == "done", (ops.calls, r)
+        assert "not recorded" in r["Message"], r
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+@test
+def chain_dam_inputs_of_a_layer_feature():
+    from nd_breach_runner import algorithms_chain as AC
+
+    class Names(object):
+        def names(self):
+            return ["fid", "HEIGHT_FT", "NOTE", "STORAGE"]
+
+    class Crs(object):
+        def authid(self):
+            return "EPSG:4326"
+
+    class Geom(object):
+        def asWkt(self, precision=17):
+            return "Point (-98.5 47.1)"
+
+    class Feat(object):
+        def attribute(self, i):
+            return [7, 32.5, None, 900][i]
+
+        def geometry(self):
+            return Geom()
+    got = AC.dam_inputs((Names(), Crs(), Feat()))
+    assert got == {"HEIGHT_FT": 32.5, "STORAGE": 900,
+                   "(position)": "EPSG:4326 Point (-98.5 47.1)"}, got

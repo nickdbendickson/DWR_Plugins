@@ -353,10 +353,11 @@ print("tool 6: the downstream corridor sends a dam to 2D for a receptor beyond t
       "missing inputs, a flag, the state line or an error")
 
 # ---------------- tool 7 built-in engine, 2 at a time, clip growth from the local folder, cascade breach
-_, o7 = run("runbreachsim", DAMS=T6, BPTS=BPTS, DEMDIR=demdir, TSRC=2, LOCAL=regional, ENGINE=2,
-            SCEN=0, CURVES=curves, CELL=20.0, SIMH=0.0, SIMMAX=8.0, CORR=True, CORRW=300.0, RMAX=3000.0,
-            STREAMS=STREAMS, DAMLINES=DAMLINES, LID="structure_id", CASCADE=2, NDEF=0.05, NMULT=1.0,
-            WORKERS=2, TMO=30.0, SKIPTRI=True, KEEP=False, OUTDIR=os.path.join(work, "sim"))
+P7 = dict(DAMS=T6, BPTS=BPTS, DEMDIR=demdir, TSRC=2, LOCAL=regional, ENGINE=2,
+          SCEN=0, CURVES=curves, CELL=20.0, SIMH=0.0, SIMMAX=8.0, CORR=True, CORRW=300.0, RMAX=3000.0,
+          STREAMS=STREAMS, DAMLINES=DAMLINES, LID="structure_id", CASCADE=2, NDEF=0.05, NMULT=1.0,
+          WORKERS=2, TMO=30.0, SKIPTRI=True, KEEP=False, OUTDIR=os.path.join(work, "sim"))
+_, o7 = run("runbreachsim", **P7)
 t7 = rows(o7["OUT"])
 for k, r in t7.items():
     print(f"tool 7 {k}: {r['sim_status']}, depth {r['max_depth_m']}, attempts {r['attempts']}, radius {r['radius_m']}, "
@@ -366,9 +367,9 @@ assert t7["DWR-1"]["sim_status"] == "ok" and "DWR-2 overtopped" in (t7["DWR-1"][
 assert all(os.path.exists(t7["DWR-1"][k]) for k in ("depth_tif", "vel_tif", "dv_tif", "arrive_tif"))
 T7 = lay(o7["OUT"])
 
-# resume: a second run reads the rasters instead of re-running
-_, o7b = run("runbreachsim", DAMS=T6, BPTS=BPTS, DEMDIR=demdir, ENGINE=2, CELL=20.0, WORKERS=1,
-             OUTDIR=os.path.join(work, "sim"))
+# resume: a second run reads the rasters instead of re-running (0.84.0: one with the same inputs; with others the
+# dam is run again, tests/test_stored_flood_inputs.py)
+_, o7b = run("runbreachsim", **dict(P7, WORKERS=1))
 assert rows(o7b["OUT"])["DWR-1"]["sim_status"] == "cached"
 
 # ---------------- tool 8 with the FEMA / Feinberg criterion (comparison only; enum index 3 since v0.8)

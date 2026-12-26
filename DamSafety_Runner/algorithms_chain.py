@@ -541,6 +541,22 @@ def batch_row(path, dam_id):
     return None
 
 
+def dam_inputs(feature):
+    """3.190.0: what the Runner reads of one dam (a (fields, crs, QgsFeature) tuple), for the
+    resume record: {field: value} without blanks and the fid, and its position."""
+    fields, crs, feat = feature
+    out = {}
+    for i, name in enumerate(fields.names()):
+        v = feat.attribute(i)
+        if hasattr(v, "toString"):                               # QDate, QDateTime
+            v = v.toString()
+        if name.lower() == "fid" or v is None or v != v or str(v) in ("", "NULL"):
+            continue
+        out[name] = v if isinstance(v, (bool, int, float)) else str(v)
+    out["(position)"] = "{} {}".format(crs.authid(), feat.geometry().asWkt(8)).strip()
+    return out
+
+
 def write_point(feature, path):
     """One dam feature (a (fields, crs, QgsFeature) tuple) as a GeoPackage for the Runner's
     batch tool."""
@@ -738,6 +754,7 @@ class ChainBatchAlgorithm(_Base):
             d = CH.Dam(dam_id, os.path.join(out, CH.safe_name(dam_id)), v, dcv, applied,
                        feat, mode, note)
             d.id_field = id_field
+            d.dam_inputs = dam_inputs(feat)
             d.inputs = {"dem": str(dcv.get("DEM") or ""),
                         "hazard_profile": str(dcv.get("HAZARD_PROFILE") or ""),
                         "plan_hdf": str(dcv.get("HEC_PLAN_HDF") or "")}

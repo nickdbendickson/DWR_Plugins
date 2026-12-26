@@ -1,3 +1,5 @@
+import os
+
 from qgis.core import QgsProcessingProvider
 from .algorithms.data_package import DataPackage
 from .algorithms.download_layers import DownloadLayers
@@ -55,6 +57,25 @@ ALGORITHMS = tuple(ST.settings_aware(c, _step_of(c), hidden=_step_of(c) in HIDDE
                    for c in ORIGINAL_ALGORITHMS)
 
 
+def _keep_review(result, feedback):
+    """0.84.0: put the Review tab's decisions back into the layers this run wrote, and warn of the ones that no
+    longer apply (core/review.reapply)."""
+    try:
+        import gc
+        from .core import manifest as mf, review as rv
+        paths = list(mf.output_paths(result).values())
+        if not any(os.path.isfile(rv.log_path(os.path.dirname(os.path.abspath(p)))) for p in paths):
+            return
+        gc.collect()                              # an output layer still held open by the tool is closed first
+        n, problems = rv.reapply(paths)
+    except Exception as e:                                       # noqa - said, never a failed tool
+        n, problems = 0, ["the review decisions were not put back into this step's layers ({})".format(e)]
+    if n:
+        feedback.pushInfo("review decisions kept for {} dam(s)".format(n))
+    for p in problems:
+        feedback.pushWarning("review: " + p)
+
+
 def _with_manifest(cls):
     """0.11: after a tool has run, write a run manifest next to each file / folder it wrote
     (core/manifest.py: what it read and wrote, by content). Done here once for every tool
@@ -66,6 +87,7 @@ def _with_manifest(cls):
     def processAlgorithm(self, params, context, feedback):
         self.manifest_extra = None
         result = inner(self, params, context, feedback)
+        _keep_review(result, feedback)            # before the manifest: it records what the layers hold now
         try:
             from .core import manifest as mf
             # 0.17.46: a tool may add its own run facts (tool 7b: surface_area_source per dam)

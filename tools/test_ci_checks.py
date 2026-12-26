@@ -7,6 +7,7 @@ builds a throw-away repo per test.
 
     python3 tools/test_ci_checks.py
 """
+import json
 import os
 import shutil
 import subprocess
@@ -443,7 +444,19 @@ def test_one_boann_copy_gate():
         _w(root, "DamSafety_Core/boann/hydro/engine_fv.py", "X = 1\n")
         _w(root, "DamSafety_Core/boann/hydro/kernels_fv.metal", "// k\n")
         _w(root, "DamSafety_Core/boann/grid/fill.py", "Y = 1\n")
-        boann_files.write(os.path.join(root, "DamSafety_Core", "boann"))
+        pkg = os.path.join(root, "DamSafety_Core", "boann")
+        boann_files.write(pkg)
+        problems = []                             # a copy with no BOANN.lock is not a pinned copy
+        C.check_one_boann(problems, root, ref="NO-SUCH-REF")
+        assert any("BOANN.lock missing" in p for p in problems), problems
+        _w(root, "BOANN.lock", boann_files.lock_text("0123456789abcdef" * 2 + "01234567", pkg))
+        problems = []                             # and one with no license notice is not stated
+        C.check_one_boann(problems, root, ref="NO-SUCH-REF")
+        assert len(problems) == 4 and "BOANN_LICENSE.txt missing" in problems[0] and \
+            all("LICENSE no longer excepts Boann" in p for p in problems[1:]), problems
+        _w(root, "DamSafety_Core/BOANN_LICENSE.txt", "Boann - Proprietary License\n")
+        _w(root, "LICENSE", "DamSafety_Core/boann/ is NOT licensed under the GNU General Public "
+           "License: see DamSafety_Core/BOANN_LICENSE.txt\n")
         for rel, core in C.BOANN_SHIMS.items():
             _w(root, rel + "/__init__.py", '"""shim"""\nfrom DamSafety_Core import alias as _alias\n'
                "_alias.install(__name__, {!r})\n".format(core))
@@ -467,6 +480,21 @@ def test_one_boann_copy_gate():
                      "DamSafety_Finder/core/flood holds a copy of Boann's engine",
                      "boann FILES.json", "stale"):
             assert want in text, (want, problems)
+        # an edit to the copy that also rewrites FILES.json is still not the copy the lock names
+        boann_files.write(pkg)
+        assert boann_files.check(pkg) == []
+        probs = boann_files.lock_problems(pkg, root)
+        assert len(probs) == 1 and "is not the copy BOANN.lock names" in probs[0], probs
+        # a new version with the old lock, a short commit, and a lock that is not JSON
+        _w(root, "DamSafety_Core/boann/hydro/version.py", 'BOANN_VERSION = "6.3.2"\n')
+        boann_files.write(pkg)
+        probs = boann_files.lock_problems(pkg, root)
+        assert len(probs) == 1 and "says Boann 6.3.1" in probs[0] and "says 6.3.2" in probs[0], probs
+        _w(root, "BOANN.lock", boann_files.lock_text("abc1234", pkg))
+        probs = boann_files.lock_problems(pkg, root)
+        assert len(probs) == 1 and "not a full boann commit SHA" in probs[0], probs
+        _w(root, "BOANN.lock", "boann 6.3.2 abc1234\n")
+        assert boann_files.lock_problems(pkg, root) == ["BOANN.lock is not valid JSON"]
         # version rule: a changed file needs a changed BOANN_VERSION
         base = {"boann_version": "6.3.1", "files": {"hydro/engine.py": "a"}}
         assert boann_files.version_problems(base, {"boann_version": "6.3.1",
@@ -479,6 +507,120 @@ def test_one_boann_copy_gate():
                                                    "files": {"hydro/engine.py": "b"}}) == []
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def test_boann_vendor_copies_a_commit_and_writes_the_lock():
+    """--vendor takes boann/ of a commit (not the clone's working tree), refuses a commit whose
+    files do not match its own FILES.json, keeps build output already in the copy, drops a file
+    the commit no longer has, and writes a lock the check accepts."""
+    import boann_files
+    src, root = tempfile.mkdtemp(prefix="boann_src_"), tempfile.mkdtemp(prefix="boann_dst_")
+    try:
+        _w(src, "boann/hydro/version.py", 'BOANN_VERSION = "7.0.0"\n')
+        _w(src, "boann/hydro/engine_fv.py", "X = 1\n")
+        _w(src, "boann/grid/fill.py", "Y = 1\n")
+        _w(src, "tests/test_x.py", "pass\n")
+        _w(src, "boann/hydro/prebuilt/win-x64/lib.dll", "a release commit's library\n")
+        boann_files.write(os.path.join(src, "boann"))
+        _git(src, "init", "-q")
+        _git(src, "add", "-A")
+        _git(src, "commit", "-qm", "7.0.0")
+        _w(src, "boann/hydro/engine_fv.py", "X = 'edited in the clone, not committed'\n")
+        pkg = os.path.join(root, "DamSafety_Core", "boann")
+        _w(root, "DamSafety_Core/boann/hydro/gone.py", "OLD = 1\n")
+        _w(root, "DamSafety_Core/boann/hydro/prebuilt/linux/lib.so", "built\n")
+        full = boann_files.vendor(src, "HEAD", pkg, root)
+        assert len(full) == 40
+        with open(os.path.join(pkg, "hydro", "engine_fv.py"), encoding="utf-8") as f:
+            assert f.read() == "X = 1\n"
+        assert not os.path.exists(os.path.join(pkg, "hydro", "gone.py"))
+        assert os.path.isfile(os.path.join(pkg, "hydro", "prebuilt", "linux", "lib.so"))
+        assert not os.path.exists(os.path.join(pkg, "hydro", "prebuilt", "win-x64"))
+        assert not os.path.exists(os.path.join(root, "DamSafety_Core", "tests"))
+        assert boann_files.check(pkg) == [] and boann_files.lock_problems(pkg, root) == []
+        with open(os.path.join(root, "BOANN.lock"), encoding="utf-8") as f:
+            lock = json.load(f)
+        assert lock["commit"] == full and lock["boann_version"] == "7.0.0", lock
+        # a commit whose FILES.json is stale is refused and the copy is left as it was
+        _w(src, "boann/hydro/engine_fv.py", "X = 2\n")
+        _git(src, "commit", "-qam", "edit without the manifest")
+        try:
+            boann_files.vendor(src, "HEAD", pkg, root)
+        except SystemExit as e:
+            assert "does not match its own FILES.json" in str(e), str(e)
+        else:
+            raise AssertionError("a commit with a stale FILES.json was vendored")
+        assert boann_files.check(pkg) == [] and boann_files.lock_problems(pkg, root) == []
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_code_change_needs_a_version():
+    """A plugin whose shipped files changed against the base needs a new metadata.txt version;
+    tests, notes and generated manifests do not count, nor does another plugin's RELEASE bump."""
+    def problems(root):
+        out = []
+        C.check_code_needs_version(out, root, "basemain")
+        return out
+    core_meta = "[general]\nname=DamSafety Core\nversion={}\n"
+    with Repo() as root:
+        _w(root, "DamSafety_Core/metadata.txt", core_meta.format("1.0.0"))
+        _w(root, "DamSafety_Hazard/pipeline.py", "X = 1\n")
+        _w(root, "DamSafety_Hazard/tests/test_x.py", "T = 1\n")
+        _w(root, "DamSafety_Runner/core/workflow.py", "W = 1\n")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-qm", "main with code")
+        _git(root, "branch", "-f", "basemain")
+        assert problems(root) == []
+        # not shipped code: a test, a note, a manifest, the docs
+        _w(root, "DamSafety_Hazard/tests/test_x.py", "T = 2\n")
+        _w(root, "DamSafety_Hazard/README.txt", "notes\n")
+        _w(root, "DamSafety_Hazard/NOTES.md", "notes\n")
+        _w(root, "DamSafety_Core/damsuite/FILES.json", "{}\n")
+        _w(root, "docs/CHANGELOG.md", "x\n")
+        _git(root, "add", "-A")
+        assert problems(root) == [], problems(root)
+        # a changed file, staged or not, with the old version
+        _w(root, "DamSafety_Hazard/pipeline.py", "X = 2\n")
+        probs = problems(root)
+        assert len(probs) == 1 and probs[0].startswith("DamSafety_Hazard: 1 file(s) changed "
+                                                       "(DamSafety_Hazard/pipeline.py)"), probs
+        assert "still version=2.18.52" in probs[0], probs
+        # a new file and a deleted file count too
+        _w(root, "DamSafety_Runner/core/new.py", "N = 1\n")
+        _git(root, "add", "-A")
+        os.remove(os.path.join(root, "DamSafety_Runner", "core", "workflow.py"))
+        probs = problems(root)
+        assert len(probs) == 2 and "DamSafety_Runner: 2 file(s) changed" in probs[1], probs
+        # the bump clears it; the Core's versions.py with only RELEASE moved is not Core code
+        _tree(root, hz="2.18.53", rn="3.10.54", hz_entries=("2.18.53", "2.18.52", "2.18.51"),
+              rn_entries=("3.10.54", "3.10.53", "3.10.52"))
+        _git(root, "add", "-A")
+        assert problems(root) == [], problems(root)
+        # any other change to versions.py is Core code
+        with open(os.path.join(root, C.CORE_VERSIONS), "a", encoding="utf-8") as f:
+            f.write("EXTRA = 1\n")
+        probs = problems(root)
+        assert len(probs) == 1 and probs[0].startswith("DamSafety_Core: 1 file(s) changed"), probs
+        _w(root, "DamSafety_Core/metadata.txt", core_meta.format("1.0.1"))
+        assert problems(root) == [], problems(root)
+        # a branch behind the base is compared with where it left it, not with the base's tip
+        _git(root, "add", "-A")
+        _git(root, "commit", "-qm", "branch")
+        _git(root, "checkout", "-q", "-b", "later", "basemain")
+        _w(root, "DamSafety_Hazard/pipeline.py", "X = 'main moved on'\n")
+        _tree(root, hz="2.18.60", hz_entries=("2.18.60", "2.18.52", "2.18.51"))
+        _git(root, "add", "-A")
+        _git(root, "commit", "-qm", "main moves on")
+        _git(root, "branch", "-f", "basemain")
+        _git(root, "checkout", "-q", "-")
+        assert problems(root) == [], problems(root)
+    assert C.is_shipped_code("DamSafety_Runner/core/metalflood/__init__.py")
+    assert C.is_shipped_code("DamSafety_Core/boann/hydro/kernels_fv.metal")
+    assert not C.is_shipped_code("DamSafety_Runner/tests/test_boann_culvert.py")
+    assert not C.is_shipped_code("DamSafety_Core/boann/FILES.json")
+    assert not C.is_shipped_code("DamSafety_Runner/metadata.txt")
 
 
 def test_one_damsuite_core_copy_gate():

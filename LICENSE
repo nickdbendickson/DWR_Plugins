@@ -11,6 +11,17 @@ either version 3 of the License, or (at your option) any later version.
 
 SPDX-License-Identifier: GPL-3.0-or-later
 
+The Boann flood engine in DamSafety_Core/boann/ is the one exception inside
+those folders. It is NOT licensed under the GNU General Public License. It is
+proprietary software, a copy of the Boann engine
+(https://github.com/nickdbendickson/boann), under the terms in
+DamSafety_Core/BOANN_LICENSE.txt: all rights reserved, and no use, copying,
+modification or distribution without the copyright holder's written
+permission. The GPL applies to the plugins' own files; it does not apply to,
+and does not relicense, Boann. Where a plugin zip built from this repository
+carries a copy of Boann (DamSafety Core does), that copy stays under those
+proprietary terms. This file does not override them.
+
 These plugins load inside QGIS and import the QGIS Python API (qgis.*), which
 is GPL. A QGIS plugin is a combined work with QGIS, so it must be
 GPL-compatible — this is also the QGIS plugin-repository requirement.

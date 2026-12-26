@@ -887,6 +887,7 @@ class NDBreachRunnerDialog(QDialog):
             self.settings_file_edit.setText(path)
             DS.set_current_path(path)
             self._save_state()
+        self._update_gear()
 
     def _autosave_settings(self):
         from .damsuite import settings as DS

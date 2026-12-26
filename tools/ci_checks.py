@@ -13,7 +13,11 @@ deterministic, so they can gate every PR cheaply:
                         and Screening's core/metalflood hold only the two-line alias shim; the
                         hash manifest DamSafety_Core/boann/FILES.json (every .py, .metal, .cpp,
                         .h) is current (tools/boann_files.py); against the base branch, a change
-                        to any Boann file needs a BOANN_VERSION change too
+                        to any Boann file needs a BOANN_VERSION change too; BOANN.lock names
+                        the boann repository commit the copy came from and still matches it
+                        (Boann is edited there and copied here: tools/boann_files.py --vendor);
+                        Boann is proprietary, not GPL: DamSafety_Core/BOANN_LICENSE.txt holds
+                        its terms and the repository LICENSE excepts DamSafety_Core/boann/
      one damsuite_core — DamSafety Core 1.27.0: damsuite-core (the QGIS-free core) is vendored once,
                         in DamSafety_Core/damsuite_core/, unedited: its FILES.json (repo, commit,
                         version, sha256 of every file) is current and its byte copies of Core
@@ -31,6 +35,10 @@ deterministic, so they can gate every PR cheaply:
                         notice when it is not fetched): no plugin version is lower, and no
                         changelog entry of the base (metadata.txt changelog= versions,
                         docs/CHANGELOG.md bullet titles and date sections) is missing
+     code and version  — against the base branch: a plugin whose shipped files changed (anything
+                        in its folder but tests/, *.md, README.txt and the generated FILES.json)
+                        has a new version= in its metadata.txt, so no change reaches a user
+                        under an old version number
   3. compile          — py_compile every .py in the suite (catches a syntax error from a bad
                         merge across all plugins in seconds, without importing anything)
   4. window colours   — no window code writes a #rrggbb colour outside tokens.py
@@ -330,9 +338,32 @@ def boann_shim_problems(root=None):
     return out
 
 
+BOANN_LICENSE = CORE + "/BOANN_LICENSE.txt"
+
+
+def boann_license_problems(root=None):
+    """Boann is proprietary and the plugins are GPL: the copy's own terms are beside it
+    (DamSafety_Core/BOANN_LICENSE.txt, in every Core zip) and the repository LICENSE excepts
+    DamSafety_Core/boann/ from the GPL and names that file."""
+    root = root or ROOT
+    out = []
+    path = os.path.join(root, *BOANN_LICENSE.split("/"))
+    if not os.path.isfile(path) or "Proprietary License" not in _read(path):
+        out.append("{} missing or not Boann's proprietary terms (Boann is not GPL)".format(
+            BOANN_LICENSE))
+    lic = os.path.join(root, "LICENSE")
+    text = _read(lic) if os.path.isfile(lic) else ""
+    for want in (BOANN_PACKAGE + "/", BOANN_LICENSE, "NOT licensed under the GNU General Public"):
+        if want not in text:
+            out.append("LICENSE no longer excepts Boann from the GPL (it does not say {!r})"
+                       .format(want))
+    return out
+
+
 def check_one_boann(problems, root=None, ref=None):
     """Core 1.7.0: one copy of Boann. Shims only in the plugins; DamSafety_Core/boann/FILES.json
-    current; against the base, changed Boann files come with a changed BOANN_VERSION."""
+    current; BOANN.lock names the boann commit it was copied from and still matches it; against
+    the base, changed Boann files come with a changed BOANN_VERSION."""
     root = root or ROOT
     for p in boann_shim_problems(root):
         _fail(problems, "one Boann copy: " + p)
@@ -344,6 +375,10 @@ def check_one_boann(problems, root=None, ref=None):
     import boann_files
     for p in boann_files.check(pkg):
         _fail(problems, "boann FILES.json: " + p)
+    for p in boann_files.lock_problems(pkg, root):
+        _fail(problems, "one Boann copy: " + p)
+    for p in boann_license_problems(root):
+        _fail(problems, "one Boann copy: " + p)
     ref = ref or base_ref(root)
     if not ref:
         print("  base branch not available; skipping the BOANN_VERSION comparison")
@@ -761,6 +796,90 @@ def check_against_base(problems, root=None, ref=None):
                   .format(len(gone), ref, "; ".join(g[:70] for g in gone[:5])))
 
 
+VERSIONED = PLUGINS + (CORE,)
+# files in a plugin folder that are not what a user runs: the version book itself, the plugin's
+# own notes, and the hash manifests tools write from the other files
+NOT_SHIPPED_CODE = ("metadata.txt", "README.txt", "FILES.json")
+
+
+def _release_blanked(text):
+    """A damsuite versions.py text with its RELEASE dict emptied."""
+    return re.sub(r"^RELEASE\s*=\s*\{[^}]*\}", "RELEASE = {}", text or "", flags=re.M)
+
+
+def changed_files(root, ref):
+    """(base, [tracked files that differ between the working tree and base]): base is the merge
+    base of ref and HEAD, or ref itself where git cannot find one (CI's shallow clone, where HEAD
+    is the merge with ref). (None, []) when git cannot say."""
+    def run(*args):
+        try:
+            r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
+                               timeout=120)
+        except Exception:
+            return None
+        return r.stdout if r.returncode == 0 else None
+    base = (run("merge-base", ref, "HEAD") or "").strip() or ref
+    out = run("diff", "--name-only", "--no-renames", "-z", base, "--")
+    if out is None:
+        return None, []
+    return base, [f for f in out.split("\0") if f]
+
+
+def is_shipped_code(rel):
+    """Whether a file of a plugin folder (posix path from the repository root) is part of what the
+    plugin does: not its tests, its notes, or the files tools/ write from the others."""
+    parts = rel.split("/")
+    name = parts[-1]
+    return not ("tests" in parts[1:-1] or "__pycache__" in parts or name in NOT_SHIPPED_CODE
+                or name.endswith((".md", ".pyc")))
+
+
+def code_version_problems(root, base, changed):
+    """One problem per plugin whose shipped files are in `changed` while its metadata.txt
+    version= is what it was at `base`. The Core's damsuite/versions.py does not count when only
+    its RELEASE dict moved (another plugin's bump)."""
+    out = []
+    for plugin in VERSIONED:
+        files = sorted(f for f in changed if f.startswith(plugin + "/") and is_shipped_code(f))
+        vrel = CORE_VERSIONS.replace(os.sep, "/")
+        if vrel in files:
+            new = os.path.join(root, CORE_VERSIONS)
+            if os.path.isfile(new) and _release_blanked(_git_show(root, base, vrel)) == \
+                    _release_blanked(_read(new)):
+                files.remove(vrel)
+        if not files:
+            continue
+        old = _git_show(root, base, plugin + "/metadata.txt")
+        path = os.path.join(root, plugin, "metadata.txt")
+        if old is None or not os.path.isfile(path):
+            continue                                     # a new plugin, or one being removed
+        ov, nv = metadata_version(old), metadata_version(_read(path))
+        if ov and ov == nv:
+            out.append("{}: {} file(s) changed ({}{}) but metadata.txt is still version={} "
+                       "(a change ships under a new version: bump it, add the changelog= entry "
+                       "and the docs/CHANGELOG.md line)".format(
+                           plugin, len(files), ", ".join(files[:3]),
+                           " ..." if len(files) > 3 else "", nv))
+    return out
+
+
+def check_code_needs_version(problems, root=None, ref=None):
+    """Against the base: a plugin whose shipped files changed has a new metadata.txt version."""
+    root = root or ROOT
+    ref = ref or base_ref(root)
+    if not ref:
+        print("  base branch (CI_BASE_REF / origin/main) not available; skipping the code and "
+              "version comparison (git fetch origin main)")
+        return
+    base, changed = changed_files(root, ref)
+    if base is None:
+        print("  git could not compare with {}; skipping the code and version comparison"
+              .format(ref))
+        return
+    for p in code_version_problems(root, base, changed):
+        _fail(problems, p)
+
+
 def check_compile(problems):
     import py_compile
     n = 0
@@ -1057,6 +1176,7 @@ def main():
                      ("versions", check_versions),
                      ("version bookkeeping", check_version_bookkeeping),
                      ("versions and changelogs vs main", check_against_base),
+                     ("code changes carry a version vs main", check_code_needs_version),
                      ("cross-plugin identical", check_cross_plugin_identical),
                      ("window colours", check_window_colours),
                      ("message-box checks in run handlers", check_message_box_checks),

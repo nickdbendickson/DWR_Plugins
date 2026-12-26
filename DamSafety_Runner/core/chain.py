@@ -708,6 +708,33 @@ def stage_kept(rec, fp):
     return bool(req) and os.path.exists(str(req))
 
 
+def older_than_its_input(stage, recs):
+    """3.190.0: did an earlier stage finish after this stage's recorded run started? Then the
+    record was made from a result that is no longer there. A Runner before 3.190.0 could leave
+    such a state file: a stage run again, then a stop before the later ones. A Runner rerun that
+    placed the dam where it was (3.20.13) is no such change."""
+    began = str((recs.get(stage) or {}).get("started") or "")
+    for s in STAGES[:STAGES.index(stage)]:
+        up = recs.get(s) or {}
+        if began and up.get("status") == "done" and up.get("placement") != "unchanged" and \
+                str(up.get("finished") or "") > began:
+            return True
+    return False
+
+
+def dam_changes(rec, dam_inputs):
+    """3.190.0: the names of the dam's own values (its row and position in the dams layer) that
+    are not what the recorded Runner stage used; None when the record does not say (made before
+    3.190.0)."""
+    if not dam_inputs:
+        return []
+    old = (rec or {}).get("dam_inputs")
+    if not isinstance(old, dict):
+        return None
+    new = _jsonable(dam_inputs)
+    return sorted(k for k in set(old) | set(new) if old.get(k) != new.get(k))
+
+
 # --------------------------------------------------------------- one dam ----
 class Dam(object):
     """One dam of the batch: its ID, folder, resolved values and the run's state."""
@@ -717,6 +744,7 @@ class Dam(object):
         self.dam_id, self.folder, self.values, self.cv = dam_id, folder, values, cv
         self.applied = applied or {}
         self.feature = feature
+        self.dam_inputs = None     # 3.190.0: {field: value} and position of the feature
         self.mode, self.mode_note = mode, mode_note
         self.outputs = {}          # stage -> outputs (also from kept stages)
         self.notes = []
@@ -755,7 +783,23 @@ def run_dam(dam, ops, skip_done=True, log=None, cancelled=lambda: False):
             break
         fp = fingerprint(stage_inputs(stage, dam.values, dam.cv))
         rec = recs.get(stage)
-        if skip_done and not rerun and stage_kept(rec, fp):
+        kept = skip_done and not rerun and stage_kept(rec, fp)
+        if kept and older_than_its_input(stage, recs):
+            log("{}: {} was run before the stage it depends on was run again; it runs again"
+                .format(dam.dam_id, STAGE_LABELS[stage]))
+            kept = False
+        changed = dam_changes(rec, dam.dam_inputs) if stage == "runner" else []
+        if kept and changed:
+            log("{}: the dam's row in the dams layer has changed since the Runner ran ({}); it "
+                "runs again".format(dam.dam_id, ", ".join(changed)))
+            kept = False
+        elif kept and changed is None:
+            note = ("the dam's own values (height, storage, position) were not recorded when "
+                    "its Runner stage ran (before Runner 3.190.0), so a correction made since "
+                    "is not seen; untick 'Skip stages already done' to run it again")
+            log("{}: {}".format(dam.dam_id, note))
+            dam.notes.append(note)
+        if kept:
             dam.outputs[stage] = rec.get("outputs") or {}
             row["Stage_" + stage] = "kept"
             row["Last_Stage"] = stage
@@ -767,7 +811,7 @@ def run_dam(dam, ops, skip_done=True, log=None, cancelled=lambda: False):
         # them reads the files the rerun rewrites (KEEP_AFTER_RULE_MODES)
         before = None
         base = base_fingerprint(stage, dam.values, dam.cv) if stage == "runner" else None
-        if skip_done and not rerun and base is not None and \
+        if skip_done and not rerun and base is not None and changed == [] and \
                 getattr(dam, "mode", None) in KEEP_AFTER_RULE_MODES and \
                 stage_kept(rec, (rec or {}).get("fingerprint")) and \
                 (rec.get("fingerprint_base") or rec.get("fingerprint")) == base:
@@ -779,7 +823,14 @@ def run_dam(dam, ops, skip_done=True, log=None, cancelled=lambda: False):
                "outputs": {}, "message": ""}
         if base is not None:
             rec["fingerprint_base"] = base
+        if stage == "runner" and dam.dam_inputs:
+            rec["dam_inputs"] = dam.dam_inputs
         recs[stage] = rec
+        # 3.190.0: the later stages were made from what this one is about to replace. Their
+        # records go now, and the state is written before the stage starts, so a run that ends
+        # here (stop after, cancel, QGIS closed) cannot leave them to be kept by the next one
+        later = {s: recs.pop(s) for s in STAGES[STAGES.index(stage) + 1:] if s in recs}
+        write_state()
         try:
             out = ops.run(stage, dam) or {}
             rec.update(status="done", outputs=out)
@@ -787,6 +838,7 @@ def run_dam(dam, ops, skip_done=True, log=None, cancelled=lambda: False):
             if before is not None and same_placement(before, placement_of(dam.folder)):
                 rerun = False
                 rec["placement"] = "unchanged"
+                recs.update(later)
                 log("{}: {} run again for the 3.20.13 dam placement rules; the dam point, "
                     "dam line and inflow point are where the recorded run put them, so the "
                     "later stages are kept".format(dam.dam_id, STAGE_LABELS[stage]))

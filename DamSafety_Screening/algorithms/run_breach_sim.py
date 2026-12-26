@@ -138,7 +138,8 @@ BASE_KEYS = ("base_depth", "base_vel", "incr_depth")                 # extra ras
 SIM_META_KEYS = ("edge_flag", "cascade", "sim_s", "run_s", "radius_m", "attempts", "dv_kind", "reservoir_in_grid",
                  "buildings", "baseline_cfs", "corridor_hw_m",
                  "sim_engine", "boann_version", "boann_device",      # what made the flood (the last two: Boann only)
-                 "buildings_text", "cascade_text", "n_cascade")      # the last three: carried from an earlier layer
+                 "buildings_text", "cascade_text", "n_cascade",      # these three: carried from an earlier layer
+                 "inputs")                                           # flood_inputs of the run that made the rasters
 BOANN_NOTE = "flood by Boann"                                  # sim_notes: the version and device of a Boann flood
 CACHED_NOTE = "stored flood, not run again"                     # sim_notes: see cached_flood_note
 DEVICE_SEP = ", then "                  # between the devices of a dam whose runs did not all use the same one
@@ -181,6 +182,67 @@ def read_sim_meta(path):
         return meta if isinstance(meta, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _plain(o):
+    if isinstance(o, np.ndarray):
+        import hashlib
+        return [str(o.dtype), list(o.shape), hashlib.sha256(np.ascontiguousarray(o).tobytes()).hexdigest()]
+    return _jsonable(o)
+
+
+def _digest(what):
+    """A short SHA-256 of numbers, texts and arrays."""
+    import hashlib
+    import json
+    return hashlib.sha256(json.dumps(what, sort_keys=True, default=_plain).encode("utf-8")).hexdigest()[:16]
+
+
+def _content(path):
+    """The SHA-256 of a file's content; what is not a file (another kind of layer source) as it is named."""
+    from ..damsuite import chain
+    name = str(path or "")
+    return chain.file_digest(name.split("|")[0]).get("sha256") or name
+
+
+def flood_inputs(rec, opts, tsrc, clip, mosaic, nlcd):
+    """0.84.0: {what: digest} of what one dam's flood is made from. Kept in <dam>_<scen>_sim.json; a stored flood is
+    reused only while every digest is the same. `clip`: the dam's cached terrain (by content), `mosaic`: the name of
+    the local DEM folder's mosaic (it changes with the folder's files), `nlcd`: the land cover file (by content).
+    Left out, as they do not change what was asked for: the engine and its version (cached_flood_note says when they
+    differ), the time limit, how many dams run at once, the baseline (its flow is kept as baseline_cfs)."""
+    others = rec.get("others") or []
+    if opts["cascade"] != "breach":                    # only listed: their own breach does not matter
+        others = [{k: od.get(k) for k in ("dam_id", "line_xy")} for od in others]
+    built = opts["buildings"] != "none"
+    return {
+        "breach and hydrograph": _digest([rec.get(k) for k in (
+            "breach_xy", "flow_az", "t", "q", "hb_m", "bb_m", "bavg_m", "vw_m3", "tf_s", "start_elev", "invert",
+            "pool_elev", "v_below_m3")]),
+        "terrain": _digest([_content(clip), tsrc, mosaic]),
+        "roughness": _digest([opts["manning_default"], opts["n_mult"], _content(nlcd)]),
+        "grid, time and extent": _digest([opts[k] for k in (
+            "cell", "sim_s", "sim_max_s", "corridor", "corridor_hw_m", "radius_max_m")]),
+        "streams, roads and dam lines": _digest([rec.get(k) for k in (
+            "_streams", "_protect", "_roads", "dam_line_xy")] + [opts["cascade"], others]),
+        "buildings": _digest([opts[k] for k in ("buildings", "building_raise_m", "building_n")] + [rec.get("_bld")]
+                             if built else None)}
+
+
+def changed_flood_inputs(meta, now, baseline_cfs=None):
+    """What a stored flood (`meta`: read_sim_meta) was made from that is not so `now` (flood_inputs), as a list; None
+    when it has no record. `baseline_cfs`: the flow of the no-breach baseline when one is asked for."""
+    made = meta.get("inputs")
+    if not isinstance(made, dict):
+        return None
+    out = [k for k in now if made.get(k) != now[k]]
+    if baseline_cfs is not None and abs((meta.get("baseline_cfs") or 0.0) - baseline_cfs) > 1e-9:
+        out.append("baseline flow")
+    return out
+
+
+def _listed(ids):
+    return ", ".join(ids[:12]) + (" ..." if len(ids) > 12 else "")
 
 
 def previous_sim_rows(dest, scen):
@@ -331,7 +393,7 @@ def cached_floods_warning(ids, n_old, outdir, scen):
     if n_old:
         text += (" {} of them may be from Boann ACC before 15.0.0, whose depths on fine grids (seen at 8 and 10 m "
                  "cells) can be metres too high: run those again.".format(n_old))
-    return text + (" Nothing is run again by itself. To run a dam again, delete its <dam_id>_{}_depth.tif in {} and run "
+    return text + (" Nothing is run again for that alone. To run a dam again, delete its <dam_id>_{}_depth.tif in {} and run "
                    "step 7 again. To run every dam again, choose step 7 under 'Run again from this step' in the "
                    "Screening window, or give a new output folder.".format(scen, outdir))
 
@@ -480,7 +542,10 @@ def _write_flood_polygons(outdir, dam_id, scen, r):
         vds = None
         mds = None
 
+    import glob
     stem = os.path.join(outdir, "{}_{}".format(dam_id, scen))
+    for p in glob.glob(glob.escape(stem) + "_*.geojson"):     # an earlier flood's: a class this one lacks stays else
+        os.remove(p)
     polygonize(wet, stem + "_extent.geojson", "kind", "extent")
     vel = r.get("vel")
     if vel is not None:
@@ -580,10 +645,13 @@ class RunBreachSim(UnitAlgorithm):
                 "crest; with 'breach', an overtopped dam that is also in this batch fails too, its "
                 "own hydrograph starting when the flood reaches it.\n"
                 "Dams cleared by tool 6 (triage) are skipped unless picked for the audit. "
-                "Resumes: dams with existing result rasters are read, not re-run (sim_status 'cached'), whatever "
-                "engine or Boann version made them. sim_engine and sim_notes give the engine, Boann version and "
+                "Resumes: a dam's result rasters are read, not re-run (sim_status 'cached'), when they were made from "
+                "the same hydrograph, breach point, terrain, roughness, grid, times, stream, road and dam lines and "
+                "buildings (kept in <dam_id>_<scenario>_sim.json); else the dam is run again and the log says what "
+                "changed. Rasters made before Screening 0.84.0 have no such record and are run again. The engine and "
+                "the Boann version do not count: sim_engine and sim_notes give the engine, Boann version and "
                 "device that made each flood, and the log warns when they are not this run's or were not "
-                "recorded. To run a dam again, delete its <dam_id>_<scenario>_depth.tif in the output folder "
+                "recorded. To run a dam again all the same, delete its <dam_id>_<scenario>_depth.tif in the output folder "
                 "first, or give a new output folder; 'Run again from this step' in the Screening window clears "
                 "the whole step.\nA second set, Runner names, is written into <dam_id>/: Depth (Max).tif in feet, Velocity (Max).tif in ft/s, D x V (Max).tif in ft^2/s, Arrival Time.tif in hours. The *_depth.tif working grids stay metres.\n"
                 "NO-BREACH BASELINE (v0.11, off by default): screening models the breach flood only. "
@@ -899,6 +967,35 @@ class RunBreachSim(UnitAlgorithm):
 
         MAIN = ("depth", "vel", "dv", "arrive")
 
+        # 0.84.0: a stored flood is read back only when it was made from what this run would make it from
+        need = MAIN + (BASE_KEYS if baseline else ())
+        no_record, moved = [], []
+        for rec in cases:
+            if feedback.isCanceled():
+                break
+            if rec.get("skip"):
+                continue
+            dam_id = rec["dam_id"]
+            rec["_inputs"] = flood_inputs(rec, opts, tsrc, loader._cached(dam_id),
+                                          os.path.basename(loader.vrt or ""), nlcd_src)
+            if all(os.path.exists(paths(dam_id)[k]) for k in need):
+                changed = changed_flood_inputs(read_sim_meta(_sim_meta_path(outdir, dam_id, scen)), rec["_inputs"],
+                                               base_cfs if baseline else None)
+                rec["_reuse"] = changed == []
+                if changed is None:
+                    no_record.append(dam_id)
+                elif changed:
+                    moved.append("{} ({})".format(dam_id, "; ".join(changed)))
+        if no_record:
+            feedback.pushWarning(
+                "{} dam(s) have a stored flood with no record of what it was made from (made before Screening 0.84.0, "
+                "or stopped while it was written). It cannot be shown to belong to the present breach, terrain and "
+                "settings, so it is not used and these dams are run again: {}. To keep the old rasters, stop this run "
+                "and give another output folder.".format(len(no_record), _listed(no_record)))
+        if moved:
+            feedback.pushInfo("{} dam(s) are run again: what their stored flood was made from has changed: {}".format(
+                len(moved), _listed(moved)))
+
         def worker(rec):
             dam_id = rec["dam_id"]
             if rec.get("skip"):
@@ -913,8 +1010,7 @@ class RunBreachSim(UnitAlgorithm):
                 return {"dam_id": dam_id, "status": "triage" if rec["skip"] == "triage" else "FAILED",
                         "notes": [] if rec["skip"] == "triage" else [rec["skip"]]}
             pth = paths(dam_id)
-            need = MAIN + (BASE_KEYS if baseline else ())
-            if all(os.path.exists(pth[k]) for k in need):
+            if rec.get("_reuse"):
                 out = {"dam_id": dam_id, "status": "cached", "notes": [], "cascade": [], "base_run": False}
                 # 0.66.0: what the run that made these rasters knew (else the earlier layer's row for this dam)
                 meta_p = _sim_meta_path(outdir, dam_id, scen)
@@ -999,7 +1095,13 @@ class RunBreachSim(UnitAlgorithm):
                 r["boann_version"] = boann_version
                 r["boann_device"] = DEVICE_SEP.join(rn.take_boann_devices()) or None
             r["log"] = logs
+            r["inputs"] = rec["_inputs"]
             if r.get("depth") is not None and r.get("gt") is not None:
+                # an earlier flood's record goes first (a stop between the rasters leaves none, so the dam runs again)
+                # and its baseline, which does not belong to this flood
+                for p in [_sim_meta_path(outdir, dam_id, scen)] + [pth[k] for k in BASE_KEYS]:
+                    if os.path.exists(p):
+                        os.remove(p)
                 for k, key in (("depth", "depth"), ("vel", "vel"), ("dv", "dv"), ("arrive", "arrive_h")):
                     if r.get(key) is None:
                         continue
