@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Runner 3.189.2: the run-time estimate and the Monte Carlo FV1 check follow the Boann precision (no flood result moves).**
+  - The Estimate tool and `ndbreach estimate` time their test flood in the run's precision. `lisflood.calibrate` ignored it, so the estimate for a run in double could be too low (DG2 on an Intel Arc: about 3.7 times). When Boann cannot run in that precision, both say why. The wizard has no precision setting, so its estimate is for Automatic or `DAMSAFETY_MF_PRECISION`, as before.
+  - In a study on another engine, such as LISFLOOD-FP, the key of the Boann FV1 check (`probabilistic._fv1_check`) holds the precision when one is chosen; a finished check was used again after the precision changed. Such a study with a precision chosen runs its check once more. The keys of a study with none chosen, and of a Boann study, do not move.
 - **Runner 3.189.0: single or double precision for the Boann engines (no result moves unless chosen).**
   - `BOANN_PRECISION` on the run tool (advanced, appended: 0 Automatic, the default; 1 Single; 2 Double), `model.boann_precision` in a command-line config (`auto`, `single`, `double`), or `DAMSAFETY_MF_PRECISION`. The run's own setting wins over the variable.
   - `lisflood.boann_plan` names the device and precision Boann will really use: an Apple GPU or an OpenCL device without double precision gives way to the CPU when Boann chooses the device, and stops the run when the device was asked for by name.
