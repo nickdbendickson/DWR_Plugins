@@ -25,6 +25,17 @@ const ok = (r: ReturnType<typeof openDeskFile>) => {
 /** What a record looks like after JSON (NaN -> null) and back through the reader (null -> NaN). */
 const viaJson = (d: DamRecord) => JSON.parse(JSON.stringify(d));
 
+describe("dam.json export: a hand-made record is not called NEW", () => {
+  const idOf = (d: DamRecord) => JSON.parse(exportDamJson(d, analyze(d))).dam_id;
+  it("two new records go out under their own ids; a typed NID stays", () => {
+    const [a, b] = [blankDam(), blankDam()];
+    assert.equal(a.nid, "NEW");
+    assert.deepEqual([idOf(a), idOf(b)], [a.id, b.id]);
+    assert.notEqual(a.id, b.id);
+    assert.equal(idOf({ ...a, nid: "ND00199" }), "ND00199");
+  });
+});
+
 describe("desk file", () => {
   it("round-trips the whole desk, including a terrain layer and blank outlet levels", () => {
     const withLayer = {

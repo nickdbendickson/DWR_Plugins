@@ -61,7 +61,8 @@ Get layers
   Downloads those layers, or writes the pack path so a headless chain can see it.
 
 Write the dam folder
-  <work>/dams/<id>/ with dam.json, the drawn geometries, hydrograph.csv,
+  <work>/dams/<id>/ (the NID ID, or the record's own desk-... id while the NID
+  box still says NEW) with dam.json, the drawn geometries, hydrograph.csv,
   inputs/breach_hydrograph.csv, the LISFLOOD .par .bci .bdy, and the flood strip.
   No model is started.
 

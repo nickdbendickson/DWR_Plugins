@@ -16,6 +16,15 @@ export function exportHydrographCsv(series: SeriesPoint[]): string {
   return lines.join("\n") + "\n";
 }
 
+/**
+ * The id a dam is handed off under: its NID, or the desk's own record id while the NID box still holds the "NEW" every
+ * hand-made record starts with (samples.ts blankDam). Same rule as crest-desktop/crest/handoff.py handoff_id().
+ */
+export function handoffId(dam: Pick<DamRecord, "id" | "nid">): string {
+  const nid = (dam.nid ?? "").trim();
+  return nid && nid.toUpperCase() !== "NEW" ? nid : dam.id;
+}
+
 /** Minimal dam.json matching fields the Runner / Screening read. */
 export function exportDamJson(dam: DamRecord, analysis: Analysis, shared: Shared = mergeDefaults({}), now = new Date()): string {
   const loc = damLocation(dam);
@@ -25,7 +34,7 @@ export function exportDamJson(dam: DamRecord, analysis: Analysis, shared: Shared
     // disk can be matched to a build and a method years on. The Runner and the Screening plugin ignore unknown keys.
     crest_version: CREST_VERSION,
     engine_version: ENGINE_VERSION,
-    dam_id: dam.nid || dam.id,
+    dam_id: handoffId(dam),
     name: dam.name,
     height_ft: dam.heightFt,
     storage_acft: dam.storageAcFt,
