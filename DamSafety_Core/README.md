@@ -36,6 +36,14 @@ a version bump in `metadata.txt` plus `docs/CHANGELOG.md`; a plugin version bump
 `damsuite/versions.py`. `python3 tools/ci_checks.py` runs the same checks as CI's `fast-checks`.
 Tests: `DamSafety_Core/tests/`.
 
+## Boann's license
+
+Boann (`boann/`) is proprietary software and is not under the GPL that covers the rest of this
+plugin. Its terms are in [BOANN_LICENSE.txt](BOANN_LICENSE.txt): all rights reserved, and no use,
+copying, modification or distribution without the copyright holder's written permission. The
+repository's `LICENSE` says the same. `tools/ci_checks.py` ("one Boann copy") fails when either
+notice is missing.
+
 ## Updating Boann
 
 `boann/` is a copy of the `boann` package of one commit of the boann repository

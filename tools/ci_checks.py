@@ -15,7 +15,9 @@ deterministic, so they can gate every PR cheaply:
                         .h) is current (tools/boann_files.py); against the base branch, a change
                         to any Boann file needs a BOANN_VERSION change too; BOANN.lock names
                         the boann repository commit the copy came from and still matches it
-                        (Boann is edited there and copied here: tools/boann_files.py --vendor)
+                        (Boann is edited there and copied here: tools/boann_files.py --vendor);
+                        Boann is proprietary, not GPL: DamSafety_Core/BOANN_LICENSE.txt holds
+                        its terms and the repository LICENSE excepts DamSafety_Core/boann/
      one damsuite_core — DamSafety Core 1.27.0: damsuite-core (the QGIS-free core) is vendored once,
                         in DamSafety_Core/damsuite_core/, unedited: its FILES.json (repo, commit,
                         version, sha256 of every file) is current and its byte copies of Core
@@ -336,6 +338,28 @@ def boann_shim_problems(root=None):
     return out
 
 
+BOANN_LICENSE = CORE + "/BOANN_LICENSE.txt"
+
+
+def boann_license_problems(root=None):
+    """Boann is proprietary and the plugins are GPL: the copy's own terms are beside it
+    (DamSafety_Core/BOANN_LICENSE.txt, in every Core zip) and the repository LICENSE excepts
+    DamSafety_Core/boann/ from the GPL and names that file."""
+    root = root or ROOT
+    out = []
+    path = os.path.join(root, *BOANN_LICENSE.split("/"))
+    if not os.path.isfile(path) or "Proprietary License" not in _read(path):
+        out.append("{} missing or not Boann's proprietary terms (Boann is not GPL)".format(
+            BOANN_LICENSE))
+    lic = os.path.join(root, "LICENSE")
+    text = _read(lic) if os.path.isfile(lic) else ""
+    for want in (BOANN_PACKAGE + "/", BOANN_LICENSE, "NOT licensed under the GNU General Public"):
+        if want not in text:
+            out.append("LICENSE no longer excepts Boann from the GPL (it does not say {!r})"
+                       .format(want))
+    return out
+
+
 def check_one_boann(problems, root=None, ref=None):
     """Core 1.7.0: one copy of Boann. Shims only in the plugins; DamSafety_Core/boann/FILES.json
     current; BOANN.lock names the boann commit it was copied from and still matches it; against
@@ -352,6 +376,8 @@ def check_one_boann(problems, root=None, ref=None):
     for p in boann_files.check(pkg):
         _fail(problems, "boann FILES.json: " + p)
     for p in boann_files.lock_problems(pkg, root):
+        _fail(problems, "one Boann copy: " + p)
+    for p in boann_license_problems(root):
         _fail(problems, "one Boann copy: " + p)
     ref = ref or base_ref(root)
     if not ref:

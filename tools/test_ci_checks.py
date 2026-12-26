@@ -450,6 +450,13 @@ def test_one_boann_copy_gate():
         C.check_one_boann(problems, root, ref="NO-SUCH-REF")
         assert any("BOANN.lock missing" in p for p in problems), problems
         _w(root, "BOANN.lock", boann_files.lock_text("0123456789abcdef" * 2 + "01234567", pkg))
+        problems = []                             # and one with no license notice is not stated
+        C.check_one_boann(problems, root, ref="NO-SUCH-REF")
+        assert len(problems) == 4 and "BOANN_LICENSE.txt missing" in problems[0] and \
+            all("LICENSE no longer excepts Boann" in p for p in problems[1:]), problems
+        _w(root, "DamSafety_Core/BOANN_LICENSE.txt", "Boann - Proprietary License\n")
+        _w(root, "LICENSE", "DamSafety_Core/boann/ is NOT licensed under the GNU General Public "
+           "License: see DamSafety_Core/BOANN_LICENSE.txt\n")
         for rel, core in C.BOANN_SHIMS.items():
             _w(root, rel + "/__init__.py", '"""shim"""\nfrom DamSafety_Core import alias as _alias\n'
                "_alias.install(__name__, {!r})\n".format(core))
