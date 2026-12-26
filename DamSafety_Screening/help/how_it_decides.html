@@ -70,7 +70,7 @@ Department of Water Resources'.</p>
   <tr><th>Parameter</th><th>In the picture</th><th>Effect</th></tr>
   <tr><td><code>HEAD_FT</code> <span class="your">YOUR value</span></td><td>the green head</td><td>A sector holds water above the ground when pool - toe is at least this. Higher = fewer, surer embankment ponds; lower = small berms count.</td></tr>
   <tr><td><code>FACE_DEG</code> <span class="your">YOUR value</span></td><td>the dashed face</td><td>Ground falling steeper than this is embankment; gentler is the natural slope. Prairie slopes are usually under 5 degrees.</td></tr>
-  <tr><td><code>ARC</code> <span class="your">YOUR value</span></td><td>plan view below</td><td>How much of the shore (degrees of 360) must hold water above the ground for an embankment pond.</td></tr>
+  <tr><td><code>ARC</code> <span class="your">YOUR value</span></td><td>plan view below</td><td>How much of the shore (degrees of 360) must hold water above the ground for an embankment pond. A dam at the end of a long, narrow reservoir covers less and is still found (below the plan view).</td></tr>
   <tr><td><code>CREST_FT</code>, <code>RING_FT</code> <span class="your">YOUR value</span></td><td>the search distances</td><td>How far from the water the rim is looked for, and how far the face is followed to its toe. Raise RING when the notes say the face is still falling at the edge.</td></tr>
   <tr><td><code>DEPTH_FT</code> <span class="your">YOUR value</span></td><td>below the pool</td><td>The LiDAR cannot see under the water; the storage below the pool uses this greatest depth and the shoreline slope (as step 3).</td></tr>
   <tr><td><code>RELEASE_AF</code> <span class="your">YOUR value</span></td><td>-</td><td>Below this volume above the natural ground the pond is marked "no breach flood".</td></tr>
@@ -100,6 +100,13 @@ Department of Water Resources'.</p>
   <text x="330" y="124" font-size="13" fill="#444">A dugout releases only the water above the natural ground (crest to toe);</text>
   <text x="330" y="142" font-size="13" fill="#444">none, or less than RELEASE_AF = "no breach flood": steps 5-8 skip the flood, class Low.</text>
 </svg>
+<p><b>Long, narrow reservoirs (0.85.0).</b> Seen from the middle of the water, a dam at the far end fills only a part
+of one sector, and the valley sides decide that sector. So when the arc is under ARC the ground is also read straight
+out from every point of the shore, with the same rim, toe and head. At least 20 ft (6 m, and 3 cells) of unbroken shore
+with a pool HEAD_FT above the toe, and a face that falls at least twice HEAD_FT, is an embankment pond too. Its
+confidence is always low and it goes to the review list, because a road or a natural bank beside lower ground looks the
+same. Where the arc is large enough but the pool stands more than 1.5 times higher over the toe when read from the
+shore, the crest and toe of the shore are used. A shorter stretch does not change the type, but then "no breach flood" is worked out from its toe.</p>
 <p class="note">What the tool cannot tell: a man-made from a natural embankment (a road fill or a glacial ridge that holds
 water is an "embankment pond"), a steep natural kettle from a dugout, an old dugout with slumped banks from a
 depression. Check a township's classes on an aerial image before a county run.</p>

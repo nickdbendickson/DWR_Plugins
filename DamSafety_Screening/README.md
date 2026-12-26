@@ -114,9 +114,15 @@ and the chain (tool 15, "ponds and dugouts instead of 1-4") know it.
   shoreline; the ground around the water is cut into 16 compass sectors; in each, rim = top of the
   embankment face, toe = its foot. A sector holds water above the ground when pool - toe >= your
   head value. An arc of at least your minimum arc = embankment pond (crest = lowest rim of those
-  sectors, breach at the sector with the lowest toe, flow away from the water). Otherwise a dugout
+  sectors, breach at the sector with the lowest toe, flow away from the water). Since 0.85.0 a dam
+  at the end of a long, narrow reservoir counts too: it covers only a small arc seen from the middle
+  of the water, so under the minimum arc the ground is also read straight out from every point of the
+  shore, and 20 ft (6 m, at least 3 cells) of unbroken shore held by a face makes an embankment pond
+  with low confidence (a road or a natural bank beside lower ground looks the same: check it on an
+  aerial image). Otherwise a dugout
   (steep banks, a raised spoil rim, or the layer's own "excavated" words) or a natural depression
-  (left out unless you ask for it; listed with the reason in the excluded layer).
+  (left out unless you ask for it; listed with the reason in the excluded layer, and named in a
+  warning when there is lower ground beside it, because then "no breach flood" is not certain).
 - Dugouts release only what is above the natural ground. When nothing is above grade (or the rim
   is lower than the 0.3 m breach height tool 5 can route) the pond is marked `no_flood = YES`: no
   flood is simulated and tool 8 reports "Low - no breach flood".
