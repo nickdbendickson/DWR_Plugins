@@ -833,9 +833,11 @@ def changed_inputs(work, step):
 # was Medium, not High): steps 6 and 8 made before it show out of date. Step 6's rule moves to 0.58.0 (it covers
 # the 0.52.0 one): its corridor now counts a local road matched to over 2,000 as High-capable, so an older clear
 # could be wrong and tool 7 must not keep skipping it.
+# 0.84.0: step 8's check of downstream dams knew only the dams of step 7's layer (one, in a one-dam run).
 RESULTS_MOVED = {"6": ("0.58.0", "tri_aadt", "the rating guard and the downstream corridor check (0.52.0) and "
                                              "the traffic counts for roads without AADT"),
-                 "8": ("0.58.0", "hz_aadt", "the traffic counts for roads without AADT")}
+                 "8": ("0.84.0", "hz_dams", "the check of downstream dams against the whole inventory (ND 5.3) and "
+                                            "the traffic counts for roads without AADT (0.58.0)")}
 
 
 def _version_tuple(text):
@@ -1047,6 +1049,16 @@ def defaults(step, work, settings, include=None):
             for key, fld in names.items():
                 put(key, PKG_FIELDS[table].get(fld))
 
+    def all_dams(key):
+        """The DWR dams and their class / id fields as step 1 reads them (a field map, else the aliases)."""
+        dwr_uri = src("dwr")
+        put(key, dwr_uri)
+        if dwr_uri:
+            from .inventory import DWR_ALIASES, match_fields
+            saved, found = _saved_field_map(work, S), match_fields(_layer_fields(dwr_uri), DWR_ALIASES)
+            put(key + "_CLS", saved.get("DWR_HZ") or found.get("HZ"))
+            put(key + "_ID", saved.get("DWR_ID") or found.get("ID"))
+
     for param, rel in LAYOUT[step].items():               # the outputs
         if param != "DAMS_FOLDER" and step not in FIXED_OUTPUTS:
             put(param, os.path.join(work, rel))
@@ -1121,13 +1133,7 @@ def defaults(step, work, settings, include=None):
         # 0.52.0 downstream corridor: waterbody shores, the DWR dams for the cascade rule, and the
         # local DEM (when there is one) to prove a closed basin where the streams end
         put("WATERBODIES", src("waterbodies"))
-        dwr_uri = src("dwr")
-        put("CORR_DAMS", dwr_uri)
-        if dwr_uri:                     # its class / id fields as step 1 reads them (a field map, else the aliases)
-            from .inventory import DWR_ALIASES, match_fields
-            saved, found = _saved_field_map(work, S), match_fields(_layer_fields(dwr_uri), DWR_ALIASES)
-            put("CORR_DAMS_CLS", saved.get("DWR_HZ") or found.get("HZ"))
-            put("CORR_DAMS_ID", saved.get("DWR_ID") or found.get("ID"))
+        all_dams("CORR_DAMS")
         put("CORR_TERRAIN", 2 if S.get("local_dem") else 0)
         put("CORR_LOCAL", S.get("local_dem"))
         fields("rail", {"RAIL_PAX": "passenger", "RAIL_TRAINS": "trains_day"})   # as step 8
@@ -1212,6 +1218,8 @@ def defaults(step, work, settings, include=None):
                 put(key, (S.get(name) or "").strip())
     elif step == "8":
         put("SIM", o("7"))
+        all_dams("ALL_DAMS")                    # 0.84.0: the 5.3 check of downstream dams, in a one-dam run too
+        put("ALL_DAMS_NID", src("nid"))
         put("BLD", src("structures"))
         fields("structures", {"OCC": "occ_cls", "PRIM": "prim_occ"})
         put("ROADS", src("roads"))
@@ -1243,6 +1251,8 @@ def defaults(step, work, settings, include=None):
         put("DAMLINES", damlines())
         put("PROTECT", src("finder_dams"))
         put("NLCD", src("nlcd"))
+        all_dams("ALL_DAMS")                  # 0.84.0: as step 8
+        put("ALL_DAMS_NID", src("nid"))
         put("BLD", src("structures"))
         put("ROADS", src("roads"))
         put("RAIL", src("rail"))
@@ -1723,6 +1733,8 @@ def chain_summary(step, work, settings):
                 "footprints = " + shown if bld else "NO footprint layer - nothing will be done"))
     if step == "8" and p.get("INCREMENTAL"):
         lines.append("step 8: impacts counted from the incremental depth (needs step 7's baseline)")
+    if step == "8" and not (p.get("ALL_DAMS") or p.get("ALL_DAMS_NID")):
+        lines.append("step 8: no dam inventory - downstream dams outside this run are not checked (ND 5.3)")
     for slot, label, _pkg in LAYER_SLOTS:
         param = {"structures": "BLD", "roads": "ROADS", "rail": "RAIL", "lifelines": "LIFELINES"}.get(slot)
         if step in ("6", "8") and param:
