@@ -646,7 +646,8 @@ TEMPLATE = {
                  "F_AREA, F_PMF, F_BOTTOM, F_CREST, F_US, F_DS, F_LENGTH, F_POOL to columns. "
                  "Point columns x_field/y_field (auto: x/y, easting/northing, lon/lat) are in "
                  "the DEM's CRS unless crs says otherwise (needs GDAL). Values in the table "
-                 "win over the 'dam' section. use_dwr_lines (3.20.13): each dam's DWR dam line "
+                 "win over the 'dam' section, which only stands in for a column the table does "
+                 "not have (a blank cell stays blank). use_dwr_lines (3.20.13): each dam's DWR dam line "
                  "(layers.dam_lines, else the offline pack's DWR_dam_lines; matched by the "
                  "structure id column - structure_id_field, else structure_id, a DWR-NNNN dam "
                  "ID or the NID in the DWR dams) is its dam line and the point goes to its "
@@ -1197,11 +1198,10 @@ def _open_gdal(cfg, d, path, dam_pt, cache):
 # building a run from the configuration
 # --------------------------------------------------------------------------------------
 def dam_dict(cfg, row=None):
-    """The dam section, overridden by the values of a table row."""
+    """The dam section, overridden by the values of a table row. A None in the row is a blank
+    cell of that dam (3.190.0): it stays blank, the dam section does not fill it."""
     d = dict(cfg.section("dam"))
-    for k, v in (row or {}).items():
-        if v is not None:
-            d[k] = v
+    d.update(row or {})
     return d
 
 
@@ -2217,6 +2217,19 @@ def cmd_batch(args):
     if used:
         say("Columns matched by name: " + "; ".join(used))
     dflt = cfg.section("dam")
+    area_note = nd_data.normal_area_note(headers, fld)              # 3.190.0
+    first = not int(getattr(args, "only_row", 0) or 0)              # not in a worker's child
+    if area_note and first:
+        say(area_note)
+    # 3.190.0: the dam section speaks for a column the table does not have, for every dam
+    whole = ["{} = {}".format(dk, dflt[dk]) for key, dk in BATCH_TO_DAM.items()
+             if not fld.get(key) and dflt.get(dk) not in (None, "")
+             and not (key == "F_AREA" and area_note)]
+    if whole and first:
+        say("Check: the table has no column for these, so every dam gets the value of the "
+            "config's dam section{}: {}".format(
+                " (still the template's example dam)" if dflt.get("dam_id") ==
+                TEMPLATE["dam"]["dam_id"] else "", "; ".join(whole)))
     for key, dk, what in (("F_ID", "dam_id", "the dam ID"),
                           ("F_HEIGHT", "dam_height_ft", "the dam height (ft)"),
                           ("F_STORAGE", "storage_top_acft", "the storage at the top of dam")):
@@ -2341,7 +2354,17 @@ def cmd_batch(args):
                 continue
             raw = row.get(col)
             vals[dk] = ((raw or "").strip() or None) if dk in ("dam_id", "name") else num(raw)
-        dam_id = str(vals.get("dam_id") or dflt.get("dam_id") or "row{}".format(i + 1)).strip()
+        if fld.get("F_AREA"):
+            vals["surface_area_top_ac"] = vals["surface_area_top_ac"] or None    # 0: not recorded
+        elif area_note:
+            vals["surface_area_top_ac"] = None
+        # 3.190.0: a blank cell is this dam's missing value; the dam section (in the template an
+        # example dam) does not fill it. A blank height or storage fails the dam
+        blank = ["{} (the config's {} is not used)".format(dk, dflt[dk])
+                 for dk in vals if vals[dk] is None and dflt.get(dk) not in (None, "")
+                 and not (dk == "surface_area_top_ac" and area_note)]
+        dam_id = str(vals.get("dam_id") or (not fld.get("F_ID") and dflt.get("dam_id"))
+                     or "row{}".format(i + 1)).strip()
         vals["dam_id"] = dam_id
         folder = os.path.join(out_root, safe_name(dam_id))
         out = dict.fromkeys(BATCH_FIELDS, "")
@@ -2371,6 +2394,8 @@ def cmd_batch(args):
             continue
         seen.add(folder)
         results.append(out)
+        if blank and first:
+            say("Check ({}): blank in the table: {}".format(dam_id, "; ".join(blank)))
         if workers > 1:                                      # run after the list is known
             queue.append((i, row, dam_id, vals, folder, out, pr))
         elif run_one(i, row, dam_id, vals, folder, out, pr):
