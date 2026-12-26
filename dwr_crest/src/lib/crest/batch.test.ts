@@ -214,7 +214,9 @@ describe("one structure through the desk path", () => {
     assert.ok(row.layer === "outline" || row.layer === "routed");
     assert.equal(row.structuresInside, 0);
     assert.ok(row.triage);
-    assert.equal(row.screen, "Low");
+    // No 911 point inside, and roads are not looked up: an empty list is held at Review, not called Low.
+    assert.equal(row.screen, "Review");
+    assert.equal(row.screenLabel, "Review (no structures or roads listed)");
   });
 
   it("never calls a dam trivial when the 911 lookup failed: structures unknown (null), at least uncertain, and the note says so", async () => {
@@ -228,13 +230,14 @@ describe("one structure through the desk path", () => {
     assert.equal(row.structuresInside, null, "a failed lookup is unknown, never 0");
     assert.equal(row.structuresFlooded, null);
     assert.match(row.reason ?? "", /^911 lookup failed \(the ND GIS Hub service answered HTTP 502\); structures unknown\./);
-    // The same structure with the lookup working is trivial on this synthetic valley, so the downgrade is what held it.
+    assert.equal(row.triage!.recommendation, "uncertain");
+    assert.match(row.triage!.summary, /911 lookup failed/);
+    // With the lookup working and no 911 point in reach the list is empty: nothing was screened, so it is not trivial either.
     const ok = await runStructure(S(), { fetchDem: fakeDem, fetchNd911: noNd911 });
     assert.equal(ok.row.structuresInside, 0);
-    if (ok.row.triage?.recommendation === "trivial") {
-      assert.equal(row.triage!.recommendation, "uncertain");
-      assert.match(row.triage!.summary, /911 lookup failed/);
-    }
+    assert.equal(ok.row.triage!.recommendation, "uncertain");
+    assert.match(ok.row.triage!.summary, /Nothing was screened/);
+    assert.doesNotMatch(ok.row.triage!.summary, /911 lookup failed/);
   });
 
   it("reports needs-data without fetching anything, and a terrain failure as failed", async () => {

@@ -43,6 +43,41 @@ def safe_name(value) -> str:
     return text or "dam"
 
 
+#: What the desk puts in the NID box of a dam added by hand (samples.ts blankDam). It is a placeholder, not an ID:
+#: every new dam has it.
+PLACEHOLDER_NID = "NEW"
+
+
+def handoff_id(dam: dict | None) -> str:
+    """The id a dam is handed off under: its folder in <work>/dams, dam.json's dam_id, DAM_ID and only_ids.
+
+    The NID, or the desk's own unique record id when there is no NID yet. "" when the dam has neither.
+    """
+    dam = dam or {}
+    nid = str(dam.get("nid") or "").strip()
+    if nid and nid.upper() != PLACEHOLDER_NID:
+        return nid
+    return str(dam.get("id") or "").strip()
+
+
+def _old_new_folder_note(dams: Path, folder: Path) -> str | None:
+    """Crest handed every dam added by hand off as "NEW" before 2026-12-25, so <work>/dams/NEW may hold another dam.
+    It is never written to or read for this dam; the note says whose name is on it."""
+    old = dams / PLACEHOLDER_NID
+    if not old.is_dir():
+        return None
+    name = None
+    try:
+        name = json.loads((old / "dam.json").read_text(encoding="utf-8"))["fields"]["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return (
+        f"{old} was written by an earlier Crest, which used that one folder for every dam added by hand"
+        f"{f' (its dam.json is for {name})' if name else ''}. It was not used or changed: this dam is in {folder}. "
+        "Results in the old folder may be another dam's, so run this dam again rather than taking them from there."
+    )
+
+
 def _num(value):
     if isinstance(value, bool) or value is None or value == "":
         return None
@@ -204,10 +239,14 @@ def write_dam_folder(work: Path, dam: dict, analysis: dict, append_status: bool 
     datum_block = analysis.get("datum") if isinstance(analysis.get("datum"), dict) else {}
     breach_block = analysis.get("breach") if isinstance(analysis.get("breach"), dict) else {}
     screen = analysis.get("screen") if isinstance(analysis.get("screen"), dict) else {}
-    dam_id = str(dam.get("nid") or dam.get("id") or "dam")
+    dam_id = handoff_id(dam) or "dam"
     folder = Path(work) / "dams" / safe_name(dam_id)
     folder.mkdir(parents=True, exist_ok=True)
     notes: list[str] = []
+    if str(dam.get("nid") or "").strip().upper() == PLACEHOLDER_NID:
+        old = _old_new_folder_note(folder.parent, folder)
+        if old:
+            notes.append(old)
     geom = dam.get("geometry") if isinstance(dam.get("geometry"), dict) else {}
     breach = _point(geom.get("breachPoint"))
     reservoir = _point(geom.get("reservoirPoint"))

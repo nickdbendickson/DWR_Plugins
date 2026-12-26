@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-12-25 (engine 2026.12.25, from damit: bends in the routed flood, empty receptor lists)
+
+- **The routed flood follows a valley round its bends.** Distance down the traced channel is measured along the channel, so
+  the flood no longer nearly vanishes where a valley turns sharply. ND00199 on its 30 m test terrain: channel 11.1 to
+  14.6 km, 5,893 to 6,289 ac flooded, outflow 19,789 to 18,607 cfs. A straight valley stays within 0.2 ft and 0.05 hr.
+- **An empty receptor list is no longer a clean Low.** It is held at "Review (no structures or roads listed)", also for an
+  imported run. A hold that says more ("911 points not looked up") keeps its own label (`screen-holds.ts`). A list with
+  structures but no road keeps its class, and below High the reasons say roads and railroads were not checked.
+- **Saved terrain layers ask to be rebuilt.** The accuracy envelope has not been re-scored (`docs/accuracy-envelope.md`).
+
+## 2026-12-25 (Low with nothing said, and dams mixed up)
+
+The shared engine files are unchanged and no flood, breach or desk depth moves. Some screens move from Low to Review,
+and a dam whose later flood reaches more 911 homes is screened on them too.
+
+- **An imported run of record keeps the desk's Review holds.** `analysisOfRecord` ranked the receptors on the run from
+  Low up and lost every hold `analyze()` applies (911 points not looked up, elevations missing, crest off the DEM,
+  crest not tied, direction unknown, 911 pads). `src/lib/crest/screen-holds.ts` works them out from the record; its
+  test runs it beside `analyze()`, so a hold added to the engine without its twin shows up. A class the run reached is
+  in the label ("Review (crest does not match the DEM; High on the imported run)"). The triage reads the same holds:
+  a held screen is uncertain, never clearly trivial. Test: `screen-holds.test.ts`.
+- **911 homes are sampled where they are.** Homes made from 911 address points keep `lon` / `lat`; one saved without
+  takes them from the lookup saved with the dam. A saved sample more than 10 m from its home is not used and the home
+  reads unresolved ("re-import the run"). Test: `nd911-receptors.test.ts`.
+- **Homes a later flood reaches are added, or counted.** The Flood step adds them and looks the points up again when
+  the flood outgrows the saved box. `nd911Removed` on the record keeps what you took out. Until they are added the
+  label says "Review (3 homes not screened)" on the Screen, Report, `dam.json` and triage; a High stays High with the
+  count. A record saved before this has no such list, so it asks: add them, or leave them out. What you leave out one
+  at a time is kept meanwhile (`nd911RemovedPartial`). With a run of record,
+  its own flood is what counts, checked once its rasters are loaded (`nd911RunKey`). Test: `nd911-gap.test.ts`.
+- **A dam added by hand is handed off under its own id.** The "NEW" in the NID box was the folder name, `DAM_ID` and
+  `only_ids` for every such dam. `handoff_id()` (`crest-desktop/crest/handoff.py`) and `dam.json` use the record's id
+  until an NID ID is entered. A `dams/NEW` folder from before is not used or changed, and the log names the dam in it.
+  Tests: `tests/test_handoff.py`, `desk-file.test.ts`.
+- **"Apply to this record" with another dam** clears the first dam's imported run (also one still loaded), LISFLOOD-FP
+  point and cell size, starting pool, Manning's n and crest check, and says so first. Test: `nd-dams.test.ts`.
+- **Restore samples adds, never removes.** Test: `store.test.ts`.
+- **A dam with an empty receptor list is no longer triaged "Clearly trivial".** Crest does not look up roads or railroads, so
+  with no structure on the list nothing was screened: the triage reads "Uncertain: run it" and says so, also under an
+  imported run. A dam with receptors that stay dry can still be trivial. Expect many more rural dams under Uncertain in
+  the batch screen. A batch row whose 911 lookup failed gives that reason first. Tests: `triage.test.ts`, `batch.test.ts`.
+
 ## 2026-11-23 (local DEM named in labels)
 
 - **A local DEM chosen in the desk is named on the Flood panel, legend, map credit and inspector (was always "3DEP").**

@@ -9,6 +9,10 @@ routed dams. Re-score when the spread, the reach, the router or a baseline recor
 Scored on trace-version 8 (`outline.ts TRACE_VERSION`; `outline.test.ts` fails with "re-score the envelope" when the
 code's trace version moves past this line without the tables being re-scored).
 
+**Not re-scored for engine 2026.12.25** (2026-12-25: distance along the traced channel is its real length, so the routed
+flood fills valleys that run sideways to the dam's bearing). The tables below are from before that change; re-score the
+four baseline dams before relying on them for a dam on a bending valley.
+
 Crest is a **screening** stand-in. The ND Breach Runner (LISFLOOD-FP 2-D) is the layer of record. This page says where
 a Crest footprint is good enough to screen with and where it is not, so nobody has to guess.
 
