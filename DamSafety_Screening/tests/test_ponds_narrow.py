@@ -141,6 +141,26 @@ if CHECK:
         assert len(runs) == 2 and all(r["len_m"] < p.min_run_m for r in runs), (width, [r["len_m"] for r in runs])
         r = pd.analyze_pond(dem, water, 2.0)
         assert r.pond_type != E, (width, r.notes)
+    # nor joined round its end: 4 m wide low ground on each side, from past the end to well down the banks
+    for width in (2, 3, 4, 6):
+        for row in range(0, 24):
+            for skew in (-1, 0, 2):
+                dem = np.full((80, 81 + width), 101.0)
+                water = np.zeros(dem.shape, bool)
+                water[10:70, 40:40 + width] = True
+                dem[water] = 100.0
+                dem[row:row + 2, :37] = dem[max(row + skew, 0):row + skew + 2, 42 + width:] = 97.0
+                r = pd.analyze_pond(dem, water, 2.0)
+                assert not any("a dam at the end of a long, narrow reservoir" in n for n in r.notes), (width, row, skew, r.notes)
+    # but low ground all round the end is one stretch
+    for width in (3, 4, 6):
+        dem = np.full((80, 81 + width), 101.0)
+        water = np.zeros(dem.shape, bool)
+        water[10:70, 40:40 + width] = True
+        dem[water] = 100.0
+        dem[:5] = 97.0
+        r = pd.analyze_pond(dem, water, 2.0)
+        assert r.pond_type == E and not r.no_flood, (width, r.notes)
     # ------------------------------------------------------------ DWR lists the long reservoir as a dugout
     dem, water, _o = sh.valley_dam(h=4.0, aspect=15, az=0.0)
     r = pd.analyze_pond(dem, water, 2.0, dwr_dugout="9001")

@@ -1381,7 +1381,7 @@ def run_ponds(waterbodies, dem, out_gpkg, known=None, bbox=None, cell=2.0, z_fee
     ll = osr.CoordinateTransformation(_srs(WORK_EPSG), _srs(4326))
     feats = []
     pad = p.ring_m + 4 * cell
-    waters, envs = [], []            # every water body in reach, whatever its size: no ground to a pond beside it
+    waters, envs, far = [], [], []   # every water body in reach, whatever its size: no ground to a pond beside it
     for f in lyr:
         g = f.GetGeometryRef()
         if g is None:
@@ -1389,9 +1389,10 @@ def run_ponds(waterbodies, dem, out_gpkg, known=None, bbox=None, cell=2.0, z_fee
         g = g.Clone()
         g.Transform(ct)
         env = g.GetEnvelope()                                      # (xmin, xmax, ymin, ymax)
-        reach = 2.0 * pad                                          # a pond's window reaches pad past the bbox
+        reach = 2.0 * pad
         if bbox is not None and (env[1] < bbox[0] - reach or env[0] > bbox[2] + reach
                                  or env[3] < bbox[1] - reach or env[2] > bbox[3] + reach):
+            far.append((f.GetFID(), env))
             continue
         waters.append(g)
         envs.append(env)
@@ -1409,6 +1410,18 @@ def run_ponds(waterbodies, dem, out_gpkg, known=None, bbox=None, cell=2.0, z_fee
             ra = rd.rect_of([q for pr in rings for q in pr[0]])[0]
             rect = round(g.GetArea() / ra, 2) if ra > 0 else None
         feats.append((wb_id, wb_type, rings, env, (c.GetX(), c.GetY()), area, rect, len(waters) - 1))
+    # a pond that only touches the bbox can reach far past it, and so can the water beside it
+    if far and feats:
+        fe, we = np.array([e for _i, e in far], float), np.array([q[3] for q in feats], float)
+        we = we + np.array([-pad, pad, -pad, pad])
+        for k in np.nonzero([bool(((we[:, 1] > e[0]) & (we[:, 0] < e[1]) & (we[:, 3] > e[2]) & (we[:, 2] < e[3])).any())
+                             for e in fe])[0]:
+            f = lyr.GetFeature(far[k][0])
+            g = f.GetGeometryRef().Clone() if f is not None else None
+            if g is not None:
+                g.Transform(ct)
+                waters.append(g)
+                envs.append(far[k][1])
     ds = None
     log("{} water bod(ies) between {:g} and {:g} ac, {} known structure(s)".format(
         len(feats), min_ac, max_ac or float("inf"), len(kn)))

@@ -328,6 +328,24 @@ class Runs(unittest.TestCase):
             kinds = {r["wb_id"]: r["kind"] for r in res["rows"]}
             self.assertEqual(kinds["upper"], "natural depression", kinds)
 
+    def test_water_far_past_the_extent_still_counts_beside_a_pond_that_reaches_there(self):
+        # the pond only touches the extent; the lower pond at its other end was not read at all
+        c = tc.CELL
+        dem = np.full((120, 400), 100.5)
+        dem[50:70, 40:300], dem[40:80, 305:340] = 100.0, 96.0
+        path = os.path.join(self.tmp, "past.tif")
+        write_dem(path, dem)
+        top = Y0 + 120 * c
+
+        def box(r0, r1, c0, c1):
+            x0, x1, y0, y1 = X0 + c0 * c, X0 + c1 * c, top - r1 * c, top - r0 * c
+            return "POLYGON (({a} {c}, {b} {c}, {b} {d}, {a} {d}, {a} {c}))".format(a=x0, b=x1, c=y0, d=y1)
+        wb = write_layer(self.vec, "past", [(box(50, 70, 40, 300), {"wb": "upper"}),
+                                            (box(40, 80, 305, 340), {"wb": "lower"})], fields=("wb",))
+        res = self.f.run_ponds(wb, path, self.out, cell=c, max_ac=0, id_field="wb", keep_depressions=True, dug_rect=2.0,
+                               bbox=(X0, Y0, X0 + 45 * c, top), log=lambda *_: None)
+        self.assertEqual([(r["wb_id"], r["kind"]) for r in res["rows"]], [("upper", "natural depression")])
+
     def test_a_dam_at_the_end_of_a_long_narrow_pool_is_a_pond(self):
         # Finder 0.8: the impounded arc was a compass angle from the middle of the water, so the dam of
         # a pool about 10 times longer than wide was a 'natural depression' and was skipped without a word

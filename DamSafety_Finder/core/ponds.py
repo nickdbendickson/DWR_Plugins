@@ -218,7 +218,7 @@ def _shore_runs(dem, water, other, cell, pool, prof, p):
     from the middle of the water, so that sector's band medians are those of the valley sides. From
     its own shore the dam is as plain as on a round pond: for each shore cell the ground is read
     straight out from the shore in the bands of _profile (as far as the next water), smoothed over
-    the 3 nearest shore cells, and given the same rim / toe / head test as a sector. The face must
+    the 3 nearest shore cells of the same bank, and given the same rim / toe / head test as a sector. The face must
     also fall twice the head: a single step on a natural hillside does not."""
     bw, nb = prof["bw"], prof["nb"]
     if not (dem[prof["rr"], prof["cc"]] <= pool - p.min_head_m).any():
@@ -241,7 +241,10 @@ def _shore_runs(dem, water, other, cell, pool, prof, p):
     Z = ndi.map_coordinates(dem, [fr, fc], order=1, mode="nearest")
     Z = np.where(inside & ~wet & ~past, Z, np.nan)
     if er.size >= 3:
-        Z = Z[cKDTree(np.column_stack([er, ec])).query(np.column_stack([er, ec]), k=3)[1]]
+        at = np.column_stack([er, ec])
+        q = cKDTree(at).query(at, k=min(9, er.size))[1]
+        same = vr[q] * vr[:, None] + vc[q] * vc[:, None] > 0.0  # not the bank across a pond a few cells wide
+        Z = np.where((same & (np.cumsum(same, axis=1) <= 3))[:, :, None], Z[q], np.nan)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)    # a band without ground stays NaN
             Z = np.nanmedian(Z, axis=1)
@@ -255,11 +258,19 @@ def _shore_runs(dem, water, other, cell, pool, prof, p):
     if not hits:
         return []
     keys = np.array(sorted(hits))
-    # one stretch: hits up to 3 cells apart that look the same way (within 90 degrees), so the two banks of a pond
-    # a few cells wide are not one
+    # one stretch: hits up to 3 cells apart that look the same way (within 90 degrees) and have low ground between
+    # their feet as well, so the two banks of a pond a few cells wide are not one, nor joined round its end
     pairs = cKDTree(np.column_stack([er[keys], ec[keys]])).query_pairs(3.0, p=np.inf, output_type="ndarray")
     a, b = keys[pairs[:, 0]], keys[pairs[:, 1]]
-    pairs = pairs[vr[a] * vr[b] + vc[a] * vc[b] > 0.0]
+    link = vr[a] * vr[b] + vc[a] * vc[b] > 0.0
+    foot = np.zeros(er.size)
+    foot[keys] = [out[hits[i][3]] for i in keys]
+    for t in np.arange(1, 10) / 10.0:
+        mr, mc = vr[a] * (1 - t) + vr[b] * t, vc[a] * (1 - t) + vc[b] * t
+        far = (foot[a] * (1 - t) + foot[b] * t) / np.maximum(np.hypot(mr, mc), 1e-6)
+        zr, zc = er[a] * (1 - t) + er[b] * t + mr * far, ec[a] * (1 - t) + ec[b] * t + mc * far
+        link &= ndi.map_coordinates(dem, [zr, zc], order=1, mode="nearest") <= pool - p.min_head_m
+    pairs = pairs[link]
     n, lab = connected_components(coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
                                              shape=(keys.size, keys.size)), directed=False)
     runs = []
@@ -393,8 +404,8 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
                          "needed for an embankment pond".format(arc, p.min_arc_deg))
         sel = valid + held
         if held:
-            notes.append("{:.0f} ft of the shore holds water above the ground, too little for an embankment "
-                         "pond - check an aerial image".format(held_ft))
+            notes.append("{:.0f} ft of the shore holds water above the ground, in stretches too short for an "
+                         "embankment pond - check an aerial image".format(held_ft))
             conf_low = True
         berm = sum(1 for d in valid if d["rim"] - d["toe"] >= p.min_head_m)
         why = []
