@@ -167,7 +167,8 @@ def _narrow_enum_combo(combo, chars=28):
 class SettingsGrid(QWidget):
     """The grid. `catalog` = [damsuite.settings.Setting] of this plugin's tools (in tab order),
     `settings` = the damsuite.settings.Settings object edited in place. `on_change(settings)` is
-    called after every edit, load or reset; `on_file(path)` after a load / save."""
+    called after every edit or reset; `on_file(path)` after a load / save. A load does not call
+    on_change: the windows save the file on it, and a load has nothing to save."""
 
     def __init__(self, plugin, catalog, settings=None, parent=None, on_change=None, on_file=None,
                  versions=None, tab_order=None, extra_tabs=()):
@@ -177,6 +178,7 @@ class SettingsGrid(QWidget):
         self.catalog = list(catalog or [])
         self.settings = settings if settings is not None else DS.Settings()
         self.on_change, self.on_file = on_change, on_file
+        self.loading = False                     # True while on_file is called for a load
         self.versions = dict(versions or {})
         self.by_id = DS.index_catalog(self.catalog)
         self.groups = []
@@ -562,6 +564,7 @@ class SettingsGrid(QWidget):
         self.settings.values = loaded.values
         self.settings.meta = loaded.meta
         self.settings.path = path
+        self.settings._base = loaded._base       # the next save merges against this file, not the last one
         unknown = self.settings.unknown(self.catalog, self.plugin)
         bad = []
         for s in self.catalog:
@@ -574,10 +577,15 @@ class SettingsGrid(QWidget):
                 path, ("{} row(s) this version does not know (kept as they are): {}\n".format(
                     len(unknown), ", ".join("{}/{}".format(t, k) for _p, t, k in unknown[:8]))) if unknown else "",
                 ("Values not usable (the starting value is used): " + "; ".join(bad[:8])) if bad else ""))
-        if self.on_change:
-            self.on_change(self.settings)
+        # 1.30.3: not on_change - it is the windows' autosave, and their file box still names the file that was
+        # open, so that file got this one's values. `loading` tells on_file a load from a save: the same file
+        # read again may hold other values
         if self.on_file:
-            self.on_file(path)
+            self.loading = True
+            try:
+                self.on_file(path)
+            finally:
+                self.loading = False
         return True
 
     def save(self, path=None, name=None, replace=False):
