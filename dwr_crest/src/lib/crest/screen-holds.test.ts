@@ -108,7 +108,8 @@ describe("an imported run of record keeps every hold", () => {
 });
 
 describe("a held screen is never triaged as clearly trivial", () => {
-  const unlooked = { ...clear(), storageAcFt: 20, nd911AutoAdded: undefined } as DamRecord;
+  // One home, high and dry: with an empty list the triage is uncertain whatever the holds say (triage.test.ts).
+  const unlooked = { ...clear(), receptors: [home({ padFt: 200 })], storageAcFt: 20, nd911AutoAdded: undefined } as DamRecord;
   it("911 points not looked up, on a confined complete footprint", () => {
     const looked = { ...unlooked, nd911AutoAdded: true };
     assert.equal(triageDam(looked, analyze(looked), confined).recommendation, "trivial");

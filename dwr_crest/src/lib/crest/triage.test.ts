@@ -5,7 +5,7 @@ import { analyze } from "./engine.ts";
 import type { ExtentSensitivity } from "./extent.ts";
 import type { OutlineState, ReachSummary, RoutedSummary } from "./outline.ts";
 import { SAMPLE_DAMS } from "./samples.ts";
-import { CONFIDENCE_SHIFT_M, confidenceOf, triageCsv, triageDam } from "./triage.ts";
+import { CONFIDENCE_SHIFT_M, confidenceOf, NOTHING_SCREENED, triageCsv, triageDam } from "./triage.ts";
 import type { DamRecord, ResultsOfRecord } from "./types.ts";
 
 const big = () => structuredClone(SAMPLE_DAMS.find((d) => d.nid === "ND00199")!); // ~1,600 ac-ft released, 4 receptors flooded
@@ -87,6 +87,23 @@ describe("per-dam triage", () => {
     assert.equal(r.edgeShiftM, 20);
     assert.match(r.summary, /^Clearly trivial: screen only \(high confidence\)/);
     assert.ok(r.reasons.some((x) => /routed-spread probe/.test(x)));
+  });
+
+  it("an empty receptor list is never trivial: nothing was screened, and roads were not checked", () => {
+    const none = { ...small(), receptors: [] };
+    const r = t(none, ready(extent()));
+    assert.equal(r.recommendation, "uncertain");
+    assert.equal(r.confidence, "high"); // the footprint is as good as it was; what is in it is not known
+    assert.equal(r.reasons[0], NOTHING_SCREENED);
+    // An imported run does not say what stands in its flood either.
+    const imported = t({ ...none, resultsOfRecord: runRef }, ready(extent()));
+    assert.equal(imported.recommendation, "uncertain");
+    assert.equal(imported.reasons[0], NOTHING_SCREENED);
+    // Anything on the list that stays dry is a screen: trivial, as before.
+    assert.equal(t(small(), ready(extent())).recommendation, "trivial");
+    assert.equal(t({ ...small(), resultsOfRecord: runRef }, ready(extent())).recommendation, "trivial");
+    // A large flood still needs a Runner run.
+    assert.equal(t({ ...big(), receptors: [] }, ready(extent())).recommendation, "needs-runner");
   });
 
   it("the same dam on open terrain is uncertain, medium confidence (the footprint is a minimum)", () => {

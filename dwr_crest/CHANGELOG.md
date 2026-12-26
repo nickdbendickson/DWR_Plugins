@@ -26,6 +26,10 @@ and a dam whose later flood reaches more 911 homes is screened on them too.
 - **"Apply to this record" with another dam** clears the first dam's imported run (also one still loaded), LISFLOOD-FP
   point and cell size, starting pool, Manning's n and crest check, and says so first. Test: `nd-dams.test.ts`.
 - **Restore samples adds, never removes.** Test: `store.test.ts`.
+- **A dam with an empty receptor list is no longer triaged "Clearly trivial".** Crest does not look up roads or railroads, so
+  with no structure on the list nothing was screened: the triage reads "Uncertain: run it" and says so, also under an
+  imported run. A dam with receptors that stay dry can still be trivial. Expect many more rural dams under Uncertain in
+  the batch screen. A batch row whose 911 lookup failed gives that reason first. Tests: `triage.test.ts`, `batch.test.ts`.
 
 ## 2026-11-23 (local DEM named in labels)
 
