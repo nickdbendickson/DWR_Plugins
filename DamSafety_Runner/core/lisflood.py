@@ -1385,6 +1385,8 @@ def raise_crest(dem, crest_xy, inflow_xy, top_m, length_m=200.0, width_m=12.0,
 
     The dam line is burned across its length. A point and a length are only
     the fallback, and that fallback was raising one cell on a long embankment.
+    Without a line, crest and inflow points that coincide give the wall no
+    direction: nothing is raised (3.190.0; every cell used to count as crest).
     The source DEM is not changed.
     """
     if dem is None or top_m is None or (crest_xy is None and not line_xy):
@@ -1395,6 +1397,8 @@ def raise_crest(dem, crest_xy, inflow_xy, top_m, length_m=200.0, width_m=12.0,
     if not use_line:
         vx = (inflow_xy[0] - crest_xy[0]) if inflow_xy else 0.0
         vy = (inflow_xy[1] - crest_xy[1]) if inflow_xy else 1.0
+        if vx == 0 and vy == 0:
+            return 0
         n = (vx * vx + vy * vy) ** 0.5 or 1.0
         px, py = -vy / n, vx / n
         vx, vy = vx / n, vy / n

@@ -3106,6 +3106,9 @@ class BatchAlgorithm(_Base):
         if used:
             feedback.pushInfo("Fields matched by name: " + "; ".join(
                 "{} -> {}".format(k, fld[k]) for k in used))
+        note = nd_data.normal_area_note(names, fld)              # 3.190.0
+        if note:
+            feedback.pushInfo(note)
         return fld
 
     # -- 3.20.0: several dams at the same time (core/batch_workers.py) ------------------
@@ -3368,16 +3371,10 @@ class BatchAlgorithm(_Base):
 
         def val(feat, key):
             name = fld.get(key)
-            if name:
-                return qio.num(feat[name])
-            if key == "F_AREA":
-                for cand in ("max_pool_area", "max_pool_a", "normal_area", "normal_are",
-                             "SURFACE_AREA", "surface_area"):
-                    if cand in feat.fields().names():
-                        got = qio.num(feat[cand])
-                        if got:
-                            return got
-            return None
+            if not name:
+                return None
+            v = qio.num(feat[name])
+            return (v or None) if key == "F_AREA" else v     # the DWR's 0 ac: not recorded
 
         def run_one(i, feat, dam_id, folder, row, fb):
             """One dam in this session; True when the run was cancelled. 3.20.0: the body of
@@ -3658,6 +3655,13 @@ class CascadeAlgorithm(_Base):
         auto, _how = nd_data.suggest_fields(names)
         fld = {k: (self._str(parameters, k, context) or auto.get(k, ""))
                for k, _d, _n in BATCH_FIELD_KEYS}
+        used = [k for k in fld if fld[k] and not self._str(parameters, k, context)]
+        if used:                                     # 3.190.0: as the batch says it
+            feedback.pushInfo("Fields matched by name: " + "; ".join(
+                "{} -> {}".format(k, fld[k]) for k in used))
+        note = nd_data.normal_area_note(names, fld)
+        if note:
+            feedback.pushInfo(note)
         order = self._str(parameters, "F_ORDER", context)
         feats = list(src_layer.getFeatures())
         if order:
@@ -3680,7 +3684,7 @@ class CascadeAlgorithm(_Base):
             dam = brmod.DamData(
                 dam_id=dam_id, dam_height_ft=val(f, "F_HEIGHT"),
                 storage_top_acft=val(f, "F_STORAGE"), top_of_dam_ft=val(f, "F_TOP"),
-                surface_area_top_ac=val(f, "F_AREA"), pmf_max_wse_ft=val(f, "F_PMF"),
+                surface_area_top_ac=val(f, "F_AREA") or None, pmf_max_wse_ft=val(f, "F_PMF"),
                 breach_bottom_ft=val(f, "F_BOTTOM"), crest_width_ft=val(f, "F_CREST"),
                 us_slope_h=val(f, "F_US"), ds_slope_h=val(f, "F_DS"),
                 crest_length_ft=val(f, "F_LENGTH"),
