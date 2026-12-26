@@ -810,12 +810,47 @@ def _auto_point_sigs():
 def _auto_outline_sig(cfg):
     """2.29.0: osm_layer="auto": the signature of the building-outline file (or project layer)
     the run would use (get_osm_candidates), None when there is none - so adding, editing or
-    removing it is a new evaluation."""
+    removing it is a new evaluation.
+
+    The buildings of a file are signed, not its bytes: get_osm_candidates opens the file, and
+    opening a GeoPackage can switch its journal mode, which rewrites its header (and adds a -wal
+    file while it is open). The same buildings could then give another key on the next call."""
     try:
-        return _layer_sig(get_osm_candidates(cfg["output_folder"] or "",
-                                             cfg.get("dam_folder") or ""))
+        lyr = get_osm_candidates(cfg["output_folder"] or "", cfg.get("dam_folder") or "")
+        if lyr is None:
+            return None
+        path = lyr.source().split("|")[0]
+        if lyr.providerType() != "ogr" or not os.path.isfile(path):
+            return _layer_sig(lyr)
+        return [lyr.name(), lyr.source()] + _features_sig(path, lyr.source())
     except Exception as e:                                       # noqa
         return ["undiscoverable", repr(e)]
+
+
+def _features_sig(path, source):
+    """[layer, count, SHA-256] of the fields, attributes and shapes in a vector file. Read with OGR:
+    QGIS keeps a file it has read features from open for a while, which on Windows locks it."""
+    import hashlib
+    from osgeo import gdal
+    name = next((p[len("layername="):] for p in source.split("|")[1:]
+                 if p.lower().startswith("layername=")), None)
+    ds = gdal.OpenEx(path, gdal.OF_VECTOR | gdal.OF_READONLY)
+    if ds is None:
+        raise OSError("cannot read {}".format(path))
+    lay = ds.GetLayerByName(name) if name else ds.GetLayer(0)
+    defn, srs = lay.GetLayerDefn(), lay.GetSpatialRef()
+    names = [defn.GetFieldDefn(i).GetName() for i in range(defn.GetFieldCount())]
+    h = hashlib.sha256(repr((names, srs.ExportToWkt() if srs is not None else "")).encode("utf-8"))
+    n = 0
+    for f in lay:
+        g = f.GetGeometryRef()
+        h.update(repr([f.GetFID()] + [f.GetField(i) for i in range(len(names))]).encode(
+            "utf-8", "replace"))
+        h.update(bytes(g.ExportToIsoWkb()) if g is not None else b"")
+        n += 1
+    out = [lay.GetName(), n, h.hexdigest()]
+    f = g = lay = defn = srs = ds = None                         # closes the file
+    return out
 
 
 def evaluation_key(cfg):

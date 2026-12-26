@@ -143,6 +143,42 @@ def test_the_outline_file_auto_resolves_to_is_part_of_the_key():
         _restore_env(saved)
 
 
+def test_opening_the_outline_file_does_not_change_the_key():
+    """QGIS can switch a GeoPackage's journal mode when it opens one, which rewrites the file's
+    header: other bytes, the same buildings, so the same key."""
+    import hashlib
+    import sqlite3
+    out = tempfile.mkdtemp()
+    path = os.path.join(out, "FEMA_Structures.gpkg")
+    saved = _clean_env()
+
+    def digest():
+        with open(path, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+
+    try:
+        cfg = _cfg(out)
+        _outlines(path, (0.0, 50.0))
+        key, before = PL.evaluation_key(cfg), digest()
+        for mode in ("WAL", "DELETE", "WAL"):
+            con = sqlite3.connect(path)
+            con.execute("PRAGMA journal_mode={}".format(mode)).fetchall()
+            con.close()
+            assert digest() != before, "the journal switch did not rewrite the file"
+            assert PL.evaluation_key(cfg) == key, mode
+        # one corner moved inside the same bounding box is another building
+        from osgeo import ogr
+        ds = ogr.Open(path, 1)
+        lyr = ds.GetLayer(0)
+        f = lyr.GetNextFeature()
+        f.SetGeometry(ogr.CreateGeometryFromWkt("POLYGON((0 0,10 0,10 10,5 9,0 10,0 0))"))
+        lyr.SetFeature(f)
+        f = lyr = ds = None
+        assert PL.evaluation_key(cfg) != key
+    finally:
+        _restore_env(saved)
+
+
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:
