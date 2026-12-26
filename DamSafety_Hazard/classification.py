@@ -580,7 +580,8 @@ def extra_criteria(nd, structs, res, cfg, total=False):
                 ": already counted in the higher zone" if cfg.get("borderline_higher")
                 else ""))
     wet = [s for s in structs if s.get("outcome") not in (None, OUT_DRY, OUT_TRACE)
-           and s.get("habitable") == "Yes" and not s.get("dwelling_extra")]   # as totals
+           and s.get("habitable") == "Yes" and (not s.get("dwelling_extra")   # as totals
+                                                or s.get("counted_at") is not None)]
     dmg = sum(s.get("damage_usd") or 0 for s in wet)
     if dmg:
         for i, r in enumerate(nd["reasons"]):
@@ -719,12 +720,13 @@ def lone_point_judgment(nd, tm11, structs, roads, rails, res=None, cfg=None, **k
     no building (counted habitable by the ND site address rule - H1 default), say so in the
     judgment items and the TM 11 notes. The class is not changed. res, cfg: the scenario's
     results and the settings, as extra_criteria had them. Returns the message."""
-    from .structures import lone_911_counted, OUT_DRY
+    from .structures import lone_911_counted, settle_dwellings, OUT_DRY
     lone = lone_911_counted(structs)
     if not lone:
         return ""
     ids = {id(r) for r in lone}
-    rest = [r for r in structs if id(r) not in ids]
+    # (2.30.0: without a point that stands for another structure, that structure counts)
+    rest = settle_dwellings([r for r in structs if id(r) not in ids], copies=True)
     # (final classes: the sole-access cut-off of another house or a lifeline facility can hold
     # the class without these points)
     kw = dict(kw)
@@ -741,7 +743,7 @@ def lone_point_judgment(nd, tm11, structs, roads, rails, res=None, cfg=None, **k
         # the cut-off that holds the class can itself be a dry 911 point with no building: the
         # class then rests on the flooded and the cut-off points together, and both are named
         ids.update(id(r) for r in cut)
-        rest = [r for r in structs if id(r) not in ids]
+        rest = settle_dwellings([r for r in structs if id(r) not in ids], copies=True)
         nd3 = nd_of(_as_ruled(rest, cfg), rest)
         if _nd_drops(as_run, nd3, nd["cls"]):
             nd_rests, nd2, lone = True, nd3, lone + cut
@@ -823,8 +825,10 @@ def velocity_hinge_judgment(nd, tm11, structs, roads, rails, near_ft=None,
     out.update(structures=len(hinge), ids=[r["id"] for r in hinge])
     alts, what = {}, []
     for basis, key in ((ST.VEL_P95, VEL_KEY_P95), (ST.VEL_DEPTH, VEL_KEY_DEPTH)):
-        alt = [ST.velocity_view(r, basis, one_d, near, borderline_higher) if id(r) in ids
-               else r for r in structs]
+        alt = ST.settle_dwellings(
+            [ST.velocity_view(r, basis, one_d, near, borderline_higher)
+             if id(r) in ids or r.get("counted_at") is not None or r.get("dup_of")
+             else r for r in structs], copies=True)
         # (final classes, as lone_point_judgment; `view` as it is: a hinging structure is
         # flooded on every basis, so it is in no cut-off of extra_criteria)
         nd2 = nd_of(alt, view)
@@ -879,6 +883,7 @@ def ms_rule_judgment(nd, tm11, structs, roads, rails, clip_fn=None, res=None, cf
     as lone_point_judgment. The class is not changed. Returns the messages joined ('' when
     there is nothing to say)."""
     from .structures import (ms_rule_dropped, ms_rule_counted_copy, ms_rule_source_line,
+                             settle_dwellings,
                              ms_rule_kept, lone_misplaced, OUT_DRY, OUT_TRACE)
     from .constants import CLASS_HIGH, CLASS_JUDGMENT
     from .lone911 import misplaced_text, MISPLACED_911_M
@@ -916,7 +921,8 @@ def ms_rule_judgment(nd, tm11, structs, roads, rails, clip_fn=None, res=None, cf
         wd = [r for r in dropped if hz(r)]
         if wd:
             ids = {id(r) for r in wd}
-            alt = [ms_rule_counted_copy(r) if id(r) in ids else r for r in structs]
+            alt = settle_dwellings([ms_rule_counted_copy(r) if id(r) in ids else r
+                                    for r in structs], copies=True)
             s_alt = _as_ruled(alt, cfg)
             nd2 = _nd_comparer(roads, rails, res, cfg, kw)(s_alt, alt)
             tm2 = classify_tm11(s_alt, roads, judgment_as_probable=tm11_j)

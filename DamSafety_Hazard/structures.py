@@ -1048,8 +1048,11 @@ def _own_911_addresses(rec):
             if s.get("family") == "NDGISHUB" and s.get("addr_text")} - {""}
 
 
+DUP_SAME_ADDRESS = "same address as its FEMA parcel record"
+
+
 def _restored_candidates(structs, addr_dist, nsi_dist):
-    """2.18.54: rec["dup_cands"] on lone 911 structures: [(id, why)] of structures that may
+    """2.18.54: rec["dup_cands"] on lone 911 structures: [(id, why, d)] of structures that may
     already represent the same site (resolved after _interpret, _resolve_restored_dups)."""
     lone = [r for r in structs if r.get("lone_address")]
     for r in structs:
@@ -1081,8 +1084,8 @@ def _restored_candidates(structs, addr_dist, nsi_dist):
                 except Exception:
                     continue
                 if d is not None and 0 <= d <= addr_dist and c["id"] not in \
-                        [i for i, _w in cands]:
-                    cands.append((c["id"], "same address as its FEMA parcel record"))
+                        [i for i, _w, _d in cands]:
+                    cands.append((c["id"], DUP_SAME_ADDRESS, d))
         mine = _own_911_addresses(r)
         near = []
         for c in ngrid.near(p.x(), p.y(), rings=1):
@@ -1098,29 +1101,124 @@ def _restored_candidates(structs, addr_dist, nsi_dist):
                 continue                      # another house with its own 911 address
             near.append((d, c["id"]))
         for d, cid in sorted(near):
-            if cid not in [i for i, _w in cands]:
+            if cid not in [i for i, _w, _d in cands]:
                 cands.append((cid, "NSI residential structure {:.0f} ft away".format(
-                    d * RESTORED_NSI_FT / max(nsi_dist, 1e-12))))
+                    d * RESTORED_NSI_FT / max(nsi_dist, 1e-12)), d))
         if cands:
             r["dup_cands"] = cands
 
 
 def _resolve_restored_dups(structs):
     """2.18.54: a lone 911 structure whose site is already a habitable structure
-    (dup_cands) is the same dwelling: rec["dup_of"] = (id, why), applied by _interpret."""
+    (dup_cands) is the same dwelling: rec["dup_of"] = (id, why), applied by _interpret.
+    2.30.0: a structure stands for no more different addresses than it has dwellings (NSI
+    residential units, at least one), the nearest first and a same-address match before all;
+    a further address is another dwelling. rec["dup_mobile"]: that structure is a mobile
+    home, so the point is judged on the mobile-home curve too."""
     by_id = {r["id"]: r for r in structs}
-    changed = []
-    for r in structs:
-        old = r.get("dup_of")
-        r["dup_of"] = None
-        for cid, why in r.get("dup_cands") or ():
-            c = by_id.get(cid)
-            if c is not None and c.get("habitable") == "Yes" and not c.get("dup_of"):
-                r["dup_of"] = (cid, why)
-                break
-        if r["dup_of"] != old:
-            changed.append(r)
-    return changed
+    old, pairs, taken = {}, [], {}
+    for n, r in enumerate(structs):
+        old[n] = (r.get("dup_of"), r.get("dup_mobile"))
+        r["dup_of"], r["dup_mobile"] = None, False
+        for cid, why, d in r.get("dup_cands") or ():
+            pairs.append((why != DUP_SAME_ADDRESS, d, n, cid, why))
+    for _near, _d, n, cid, why in sorted(pairs):
+        r, c = structs[n], by_id.get(cid)
+        if r["dup_of"] or c is None or c.get("habitable") != "Yes" or c.get("dup_of"):
+            continue
+        have = taken.setdefault(cid, set(_own_911_addresses(c)))
+        mine = _own_911_addresses(r) or {"structure {}".format(r["id"])}
+        homes = sum(1 for u in c.get("nsi_units") or ()
+                    if str(u.get("occtype") or "").upper().startswith("RES"))
+        if why != DUP_SAME_ADDRESS and not (mine & have) and len(have) >= max(1, homes):
+            continue                              # its dwellings are other addresses
+        have |= mine
+        r["dup_of"], r["dup_mobile"] = (cid, why), c.get("acer_type") == TYPE_MOBILE
+    return [r for n, r in enumerate(structs) if (r["dup_of"], r["dup_mobile"]) != old[n]]
+
+
+# 2.30.0: what settle_dwellings changes on a record (kept in rec["_dw_own"] to be put back)
+_DW_KEYS = ("dwelling_extra", "persons", "persons_basis", "pop_night", "pop_day", "lifeline",
+            "site_note", "dwelling_note", "counted_at")
+_NOT_AGAIN = "not counted again"
+
+
+def _dw_revert(rec):
+    own = rec.pop("_dw_own", None)
+    if own is not None:
+        rec.update(own)
+
+
+def _flood_rank(rec, total=False):
+    """How severely a structure is flooded, for settle_dwellings. A structure that floods as
+    badly without the breach (incremental False) ranks as dry unless total."""
+    n = {OUT_ECONOMIC: 1, OUT_JUDGMENT: 2, OUT_PROBABLE: 3}.get(rec.get("outcome"), 0)
+    if not n or (rec.get("incremental") is False and not total):
+        return (0, 0, 0.0)
+    return (n, 4 - (rec.get("zone") or 4), rec.get("max_depth") or 0.0)
+
+
+def settle_dwellings(structs, copies=False, total=False):
+    """2.30.0: which record of one dwelling is counted. A restored 911 point that is the same
+    dwelling as another structure (dup_of) is sampled at its own place; the dwelling is
+    counted once, at the member that is flooded worst: the structure itself unless a point
+    is flooded worse, which then carries the structure's persons while the structure becomes
+    the extra record. It follows from the outcomes of the scenario in the records, so it is
+    called again whenever they change (scenarios.restore, a changed type, scaled floods).
+    copies: change no record, return the list with copies in the changed places; otherwise
+    in place, and the return value says whether anything changed. total: as in _flood_rank."""
+    out = list(structs)
+    groups = {}
+    for i, r in enumerate(out):
+        if r.get("dup_of"):
+            groups.setdefault(r["dup_of"][0], []).append(i)
+    if not groups and not any(r.get("_dw_own") for r in out):
+        return out if copies else False
+    at = {r.get("id"): i for i, r in enumerate(out)}
+    want = {}                                     # index: (own values, values as counted)
+    for hid, members in groups.items():
+        h = at.get(hid)
+        if h is None:
+            continue
+        ok = [i for i in members if out[i].get("habitable") == "Yes"]
+        best = max(ok, key=lambda i: _flood_rank(out[i], total), default=None)
+        host = out[h]
+        if best is None or (host.get("habitable") == "Yes" and _flood_rank(
+                out[best], total) <= _flood_rank(host, total)):
+            continue
+        pt = out[best]
+        h_own = host.get("_dw_own") or {k: host.get(k) for k in _DW_KEYS}
+        p_own = pt.get("_dw_own") or {k: pt.get(k) for k in _DW_KEYS}
+        same = "same dwelling as structure {}"
+        point = dict(p_own, dwelling_extra=False,
+                     lifeline=bool(h_own["lifeline"] or p_own["lifeline"]),
+                     site_note=str(p_own["site_note"] or "").replace(
+                         _NOT_AGAIN, "counted here, once, because the flooding is worse at "
+                         "this point than at that structure"))
+        if p_own["persons_basis"] != "engineer review":
+            basis = h_own["persons_basis"]
+            point.update({k: h_own[k] for k in ("persons", "pop_night", "pop_day")},
+                         persons_basis=basis if basis == "engineer review" else
+                         "{}, {}".format(basis, same.format(hid)))
+        want[best] = (p_own, point)
+        why = same.format(pt.get("id")) + " (its 911 address point, flooded worse)"
+        want[h] = (h_own, dict(h_own, dwelling_extra=True, persons=0, persons_basis=why,
+                               counted_at=pt.get("id"),
+                               dwelling_note=why + " - counted there, not here"))
+    changed = False
+    for i, r in enumerate(out):
+        own, vals = want.get(i) or (r.get("_dw_own"), None)
+        if own is None or (vals is not None and r.get("_dw_own") and all(
+                r.get(k) == v for k, v in vals.items())):
+            continue
+        changed = True
+        if copies:
+            r = out[i] = dict(r)
+        _dw_revert(r)
+        if vals is not None:
+            r.update(vals)
+            r["_dw_own"] = own
+    return out if copies else changed
 
 
 def _has_own_911(rec, merge_dist):
@@ -1928,6 +2026,7 @@ def _interpret(rec, min_area_ft2=DEFAULT_MIN_UNVERIFIED_AREA_FT2,
     shape of a single-wide manufactured home types an otherwise untyped
     dwelling / unverified outline. rec["mobile_park"] (mark_mobile_parks)
     is used whenever it is set."""
+    _dw_revert(rec)                       # 2.30.0: settle_dwellings decides again
     nsi_recs = [s["nsi"] for s in rec["sources"] if s.get("nsi")]
     # FEMA USA Structures occupancy and street address belong to the PARCEL and are
     # copied onto every building on it. They are shown, not used to decide habitability
@@ -2115,7 +2214,7 @@ def _interpret(rec, min_area_ft2=DEFAULT_MIN_UNVERIFIED_AREA_FT2,
                 "counted (unverified); verify".format(nondwelling)
         elif dup:
             site_note = "911 point with no building - the same site as structure {} ({}); " \
-                "not counted again".format(dup[0], dup[1])
+                "{}".format(dup[0], dup[1], _NOT_AGAIN)
         if rec["lone_flags"] and not nondwelling:
             site_note += "; " + "; ".join(rec["lone_flags"])
 
@@ -2292,6 +2391,9 @@ def _interpret(rec, min_area_ft2=DEFAULT_MIN_UNVERIFIED_AREA_FT2,
         rec["_restored_dup"] = True
         rec["persons"] = 0
         rec["persons_basis"] = "same dwelling as structure {} ({})".format(dup[0], dup[1])
+        if rec.get("dup_mobile") and rec["acer_type"] != TYPE_MOBILE:
+            rec["acer_type"] = TYPE_MOBILE        # 2.30.0: one dwelling, one curve
+            rec["type_basis"] = "mobile home, as structure {} (same dwelling)".format(dup[0])
     elif rec.pop("_restored_dup", None):
         rec["dwelling_extra"] = False
     rv = rec.get("review")
@@ -3345,6 +3447,7 @@ def evaluate_structures(structs, samplers, analysis_crs, transform_ctx, one_d=Fa
         _check_snap_flips(structs, dep, analysis_crs, lat)
     except Exception as e:                           # never fails the evaluation
         problems.log("snap check: {}".format(e))
+    settle_dwellings(structs)
     # H4 / 2.16.0: the per-address dwelling collapse is not applied (audit). The
     # collapse_dwellings() step zeroed the persons of every further habitable
     # building sharing one 911/street address (apartment buildings, mobile-home
@@ -3687,6 +3790,8 @@ def structure_notes(rec):
     # 2.18.54 (Docs & QA): the M3 outbuilding / H1 lone-911 reasons were never written
     if rec.get("site_note"):
         notes.append(rec["site_note"])
+    if rec.get("dwelling_note"):                  # 2.30.0: counted at its 911 point
+        notes.append(rec["dwelling_note"])
     sn = rec.get("site_near")
     if sn and not rec.get("lone_address"):
         notes.append(NOTE_SITE_NEAR.format(**sn))

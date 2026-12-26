@@ -24,7 +24,8 @@ about 80,600 lines in DamSafety_Hazard. Only GDAL / OGR and numpy, so `core.run(
 ## Rules (REG_05.2026 Section 5.2, as the ND Dam Hazard plugin codes them)
 
 - **High**: a habitable structure in the high danger zone of Fig. 5.1 (houses) or Fig. 5.2
-  (mobile homes, from FEMA "Manufactured Home" or 911 "MOBILE HOME") [5.2.1.1]. A habitable structure in the
+  (mobile homes, from FEMA "Manufactured Home" or a 911 Place_Type that means one: "MOBILE HOME",
+  "TRAILER", "MANUFACTURED HOME", "MHP" ..., the spellings DamSafety Hazard uses) [5.2.1.1]. A habitable structure in the
   judgment zone is **ND MEDIUM by rule** (0.1.2, PierreD 2026-11-03, as DamSafety Hazard does); only
   structures above the high line drive High. The old "count the judgment zone as High" setting is
   kept as an option, off by default. An overtopped Interstate or road with AADT > 2,000
