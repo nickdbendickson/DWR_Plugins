@@ -78,6 +78,8 @@ every item was exercised against the simulated QGIS (three flavours: 3.28, 3.40,
   unusual pond type, borderline class, the report's review queue - with Zoom to, Accept, Exclude,
   Set pond type, Move breach point, Add note. Decisions go to `review_decisions.csv` and into the
   layers (`rev_decision`, `rev_by`, `rev_date`, `rev_note`; a moved point gets `dir_conf = reviewed`).
+  A step that runs again puts them back into the layers it writes (0.84.0); the log warns of one that no longer
+  applies (the dam is gone, or the moved point is more than 5 km from where the dam is now).
   Tools 5, 6, 7, 8 and 12 skip an excluded dam ("excluded by review"); tool 8 leaves its class empty.
 - **Both kinds in one folder (tool 18, Merge dams and ponds).** `Both` on the Simple tab runs 1-4 and
   16, then appends the ponds to copies of the dam layers (`18_dams_all.gpkg`, `18_breach_points_all.gpkg`,
