@@ -209,6 +209,14 @@ try:
     assert step7("cached", None)[0] == "stale"
     for made in (("ok", "0.83.0"), ("cached", "0.84.0"), ("cached", None, {"terrain": "x"})):
         assert step7(*made)[0] == "done", (made, step7(*made))
+    # one flood without a record is enough, wherever it is in the folder
+    for other in ("AAA_td_sim.json", "ZZZ_td_sim.json"):
+        step7("cached", None, {"terrain": "x"})
+        p = os.path.join(wf.path(work, "7", "OUTDIR"), other)
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write("{}")
+        assert next(r[2] for r in wf.statuses(work, {}) if r[0] == "7") == "stale", other
+        os.remove(p)
     print("OK (a stored flood is reused only when its inputs are the same)")
 finally:
     rbs.rn.simulate = real_simulate

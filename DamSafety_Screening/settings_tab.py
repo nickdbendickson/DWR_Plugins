@@ -464,9 +464,11 @@ class SettingsTabMixin(object):
             self._update_settings_badge()
 
     def _grid_file(self, path):
-        if path and path != self.settings_file_edit.text().strip():
+        moved = bool(path) and path != self.settings_file_edit.text().strip()
+        if moved:
             self.settings_file_edit.setText(path)
             DS.set_current_path(path)
+        if moved or (path and self.grid is not None and self.grid.loading):
             self._apply_window_choices()          # 0.84.0: else the next autosave puts this window's into the file
             self._save_state()
         self._fill_presets()

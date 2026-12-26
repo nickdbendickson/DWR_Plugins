@@ -889,16 +889,16 @@ def _floods_unproven(work):
     made = _version_tuple(str((manifest_of(work, "7") or {}).get("tool") or "").rsplit(" ", 1)[-1])
     if made is not None:
         old = made < (0, 84, 0)
-    else:                                                    # no manifest: a flood stored since has "inputs"
-        sims, old = path(work, "7", "OUTDIR"), True
+    else:                                                    # no manifest: every flood stored since has "inputs"
+        sims, proven = path(work, "7", "OUTDIR"), []
         for name in (os.listdir(sims) if os.path.isdir(sims) else ()):
             if name.endswith("_sim.json"):
                 try:
                     with open(os.path.join(sims, name), encoding="utf-8") as fh:
-                        old = "inputs" not in json.load(fh)
+                        proven.append("inputs" in json.load(fh))
                 except (OSError, ValueError):
-                    pass
-                break
+                    proven.append(False)
+        old = not proven or not all(proven)
     return ("{} dam(s) have a flood stored by an earlier run, reused before Screening 0.84.0 without a check that it "
             "belongs to the present breach, terrain and settings: run it again".format(n)) if old else ""
 

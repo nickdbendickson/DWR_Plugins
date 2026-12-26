@@ -70,6 +70,18 @@ dlg.simh.setValue(18.0)
 dlg._changed()
 assert in_file(b) == dict(B, simh=18.0) and in_file(a) == A, (in_file(b), in_file(a))
 
+# the same file loaded again after another program changed it: its choices, not the window's
+write("b.csv", A)
+assert dlg.grid.load(b, quiet=True)
+assert in_window(dlg) == A and in_file(b) == A, (in_window(dlg), in_file(b))
+dlg._changed()
+assert in_file(b) == A, ("the next autosave put the old choices back", in_file(b))
+# Save does not read the file's choices back over the window's
+dlg.simh.setValue(18.0)
+dlg.grid.save(b)
+assert in_window(dlg)["simh"] == 18.0, in_window(dlg)
+write("b.csv", B)
+
 # 3. the window opened after the file was changed elsewhere
 write("b.csv", A)
 d2 = NDDamScreeningDialog()

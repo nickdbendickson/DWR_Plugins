@@ -178,6 +178,7 @@ class SettingsGrid(QWidget):
         self.catalog = list(catalog or [])
         self.settings = settings if settings is not None else DS.Settings()
         self.on_change, self.on_file = on_change, on_file
+        self.loading = False                     # True while on_file is called for a load
         self.versions = dict(versions or {})
         self.by_id = DS.index_catalog(self.catalog)
         self.groups = []
@@ -577,9 +578,14 @@ class SettingsGrid(QWidget):
                     len(unknown), ", ".join("{}/{}".format(t, k) for _p, t, k in unknown[:8]))) if unknown else "",
                 ("Values not usable (the starting value is used): " + "; ".join(bad[:8])) if bad else ""))
         # 1.30.2: not on_change - it is the windows' autosave, and their file box still names the file that was
-        # open, so that file got this one's values
+        # open, so that file got this one's values. `loading` tells on_file a load from a save: the same file
+        # read again may hold other values
         if self.on_file:
-            self.on_file(path)
+            self.loading = True
+            try:
+                self.on_file(path)
+            finally:
+                self.loading = False
         return True
 
     def save(self, path=None, name=None, replace=False):
