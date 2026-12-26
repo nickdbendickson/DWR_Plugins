@@ -28,7 +28,7 @@ const TIE_BAND = 100;
 /** A routed breach peak past this multiple of the Froehlich (1995) check gets a note (see analyze). */
 export const BREACH_CHECK_RATIO = 1.5;
 
-export const ENGINE_VERSION = "crest-desk-engine 2026.12.01";
+export const ENGINE_VERSION = "crest-desk-engine 2026.12.25";
 
 export const STEPS = [
   { id: "setup", label: "Guided setup" },
@@ -829,7 +829,10 @@ export function analyze(dam: DamRecord): Analysis {
     screen.classOfRecord = dam.classOfRecord;
     screen.reasons.unshift(`Class of record: ${dam.classOfRecord}. This desk screen (${screen.label}) is not the class of record.`);
   }
-  if (dam.receptorSource === "nd911" && !dam.nd911AutoAdded && screen.level !== "Review") {
+  // The empty-list hold (screenReceptors) gives way to a hold that says more about this record: its label is replaced
+  // and its reason stays in the list.
+  const noHold = () => screen.level !== "Review" || screen.label === EMPTY_LIST_LABEL;
+  if (dam.receptorSource === "nd911" && !dam.nd911AutoAdded && noHold()) {
     // No structures yet because the 911 points are not looked up: do not let an empty list read Low. A Review
     // already set (for example Not assessed, no strip to look up in) is more specific and stays.
     screen.level = "Review";
@@ -866,7 +869,7 @@ export function analyze(dam: DamRecord): Analysis {
       screen.level = "Review";
     }
   }
-  if (warnings.some((w) => w.severity === "stop" && w.text.startsWith("DEM crest")) && screen.level !== "Review") {
+  if (warnings.some((w) => w.severity === "stop" && w.text.startsWith("DEM crest")) && noHold()) {
     screen.level = "Review";
     screen.label = "Review (crest does not match the DEM)";
     screen.reasons.unshift(`The crest is more than ${DEM_STOP_FT} ft from the DEM crest. Check the crest or the location, or confirm the value.`);
@@ -931,7 +934,14 @@ type RankedReceptor = Analysis["flood"]["receptors"][number];
 const CLASS_ORDER: Record<"High" | "Medium" | "Low", number> = { High: 3, Medium: 2, Low: 1 };
 const ZONE_ORDER = { low: 1, judgment: 2, high: 3 } as const;
 
-/** ND class from ranked receptors (damsuite classify_nd): the worst receptor class governs. */
+/** The screen's label when there is no receptor to screen (damsuite classify_nd: "Not classified"; never Low). */
+export const EMPTY_LIST_LABEL = "Review (no structures or roads listed)";
+
+/**
+ * ND class from ranked receptors (damsuite classify_nd): the worst receptor class governs. An empty list is not a Low
+ * dam: it is held at Review. A list with no road or railroad on it (a picked dam's 911 or NSI structures) keeps its
+ * class, and unless that is already High the reasons say roads and railroads were not checked.
+ */
 export function screenReceptors(
   receptors: (Pick<RankedReceptor, "name" | "kind" | "depthFt" | "velocityFps" | "zone" | "ndClass" | "rankReason" | "needsJudgment"> & {
     unresolved?: boolean;
@@ -967,7 +977,12 @@ export function screenReceptors(
       judgment.push(`${r.name}: added from a 911 address point; classify it habitable or not (counted as habitable until you do).`);
     }
   });
-  if (reasons.length === 0) reasons.push("No seeded receptor is wet at 0.1 ft or more.");
+  if (receptors.length > 0 && reasons.length === 0) reasons.push("No seeded receptor is wet at 0.1 ft or more.");
+  if (receptors.length > 0 && (level as ScreenLevel) !== "High" && !receptors.some((r) => r.kind === "road")) {
+    reasons.push(
+      "Roads and railroads were not checked: none is on the receptor list, and the structure lookup does not add them. A flooded road or railroad could raise this class (5.2.1.2, 5.2.1.3).",
+    );
+  }
   const outside = receptors.filter((r) => r.unresolved && r.outsideAoi).length;
   const unresolved = receptors.filter((r) => r.unresolved).length - outside;
   if (unresolved > 0) {
@@ -1040,6 +1055,13 @@ export function screenReceptors(
         `Held at Review: resolved receptors screen ${resolvedAs}, but ${unresolvedCounting} unresolved ${what} ${where === "past the reach" ? "past the modeled reach" : where} could raise it. ${outsideCounting > 0 ? "Enlarge the downstream area, extend the reach," : "Extend the reach"} or model the valley.`,
       );
     }
+  }
+  if (receptors.length === 0) {
+    level = "Review";
+    label = EMPTY_LIST_LABEL;
+    reasons.unshift(
+      "Held at Review, not classified: the receptor list is empty, so no structure, road or railroad was screened. An empty list is not a Low dam. Check roads and railroads in the flood area (5.2.1.2, 5.2.1.3) before giving it a class.",
+    );
   }
   reasons.push(
     `ND rules as in damsuite classify_nd: a habitable structure in the TM 11 high zone is High; in the judgment zone it is ${

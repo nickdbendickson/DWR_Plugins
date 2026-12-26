@@ -334,6 +334,42 @@ export function channelPitsNote(s: Pick<OutlineStats, "channelPits">): string | 
  */
 export const PIT_TOL_M = 0.03;
 
+/**
+ * Half-window (m, never under 3 cells) the traced path is averaged over before its length is measured, the same window
+ * the sections take their direction over (sections.ts tangentWindowM). See channelDistances.
+ */
+export const CHANNEL_SMOOTH_M = 60;
+
+/**
+ * Distance down the traced channel (m) at each of its points, starting at `x0` for the first: the length of the path
+ * with the grid's stair-steps averaged out. The path goes cell to cell in eight directions, so its raw length runs up
+ * to 8 % over on a straight valley that crosses the grid at a slant; averaged over CHANNEL_SMOOTH_M each way (less
+ * near the ends, which stay where they are) a straight valley measures its true length, and every bend wider than
+ * that window counts in full whichever way it turns.
+ */
+export function channelDistances(pts: readonly { e: number; n: number }[], cellM: number, x0: number): Float64Array {
+  const P = pts.length;
+  const half = Math.max(3, Math.round(CHANNEL_SMOOTH_M / cellM));
+  const sumE = new Float64Array(P + 1);
+  const sumN = new Float64Array(P + 1);
+  for (let p = 0; p < P; p++) {
+    sumE[p + 1] = sumE[p] + pts[p].e;
+    sumN[p + 1] = sumN[p] + pts[p].n;
+  }
+  const x = new Float64Array(P);
+  let e0 = 0;
+  let n0 = 0;
+  for (let p = 0; p < P; p++) {
+    const w = Math.min(half, p, P - 1 - p);
+    const e = (sumE[p + w + 1] - sumE[p - w]) / (2 * w + 1);
+    const n = (sumN[p + w + 1] - sumN[p - w]) / (2 * w + 1);
+    x[p] = p === 0 ? x0 : x[p - 1] + Math.hypot(e - e0, n - n0);
+    e0 = e;
+    n0 = n;
+  }
+  return x;
+}
+
 /** Margin (m) added around the corridor box when fetching the DEM, so the drainage trace has room to bend. */
 export const TRACE_PAD_M = 500;
 export const searchHalfM = (halfM: number) => Math.max(1.5 * halfM, 150);
@@ -1655,6 +1691,9 @@ async function buildOutlineImpl(
   if (k0 < 0) k0 = fallbackStart();
   if (k0 < 0 || !dom[k0]) return { ok: false, reason: "No terrain outline: no terrain found just below the breach." };
   const path: number[] = [];
+  // The farthest distance reached along the dam's bearing: where the trace stops, and the outline's place on the
+  // schematic's straight stations. It stands still where the channel runs sideways, so it is not the channel's length
+  // (channelDistances gives that, for the sections and the routing).
   const pathA: number[] = [];
   let amax = along[k0];
   for (let k = k0; k >= 0 && path.length < N; k = recv[k]) {
@@ -1672,12 +1711,11 @@ async function buildOutlineImpl(
   // The traced channel as a local-frame polyline, for the section cutter (sections.ts) and the routed flood. Sibling
   // to the cache, so it is not part of what is saved on the dam. Built here so a traceOnly caller can return before the
   // bathtub flood and polygonisation.
+  const pathEn = path.map((k) => ({ e: cellX(k % W), n: cellY((k - (k % W)) / W) }));
+  const pathX = channelDistances(pathEn, cellM, pathA[0] ?? 0);
   const centerline: Centerline = {
     loc: { lon: loc.lon, lat: loc.lat },
-    pts: path.map((k, p) => {
-      const i = k % W;
-      return { e: cellX(i), n: cellY((k - i) / W), x: pathA[p] };
-    }),
+    pts: pathEn.map((q, p) => ({ ...q, x: pathX[p] })),
   };
   if (traceOnly) return { ok: true, centerline, cache: null };
 
@@ -1941,7 +1979,7 @@ async function buildOutlineImpl(
               stop: {
                 pitAcFt: r3(budget.stop.pitM3 / ACRE_FT_M3),
                 heldAcFt: r3(budget.stop.heldM3 / ACRE_FT_M3),
-                atKm: r3(Math.max(0, pathA[cutP]) / 1000),
+                atKm: r3(Math.max(0, pathX[cutP]) / 1000),
                 ...lonLatOfCell(path[cutP]),
                 crossing: budget.stop.crossing,
                 why: budget.stop.why,
@@ -1953,7 +1991,7 @@ async function buildOutlineImpl(
               crossings: budget.crossings.map((x) => {
                 const p0 = pitFirstP.get(pitOrder[x.index])!;
                 return {
-                  atKm: r3(Math.max(0, pathA[p0]) / 1000),
+                  atKm: r3(Math.max(0, pathX[p0]) / 1000),
                   ...lonLatOfCell(path[p0]),
                   pitAcFt: r3(x.pitM3 / ACRE_FT_M3),
                   chargedAcFt: r3(x.chargeM3 / ACRE_FT_M3),

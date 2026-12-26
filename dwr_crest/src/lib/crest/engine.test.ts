@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { analyze } from "./engine.ts";
+import { analyze, EMPTY_LIST_LABEL, screenReceptors } from "./engine.ts";
 import { SAMPLE_DAMS, blankDam, withSampleSeeds } from "./samples.ts";
 import { dwr2801 } from "./fixtures.ts";
 
@@ -90,4 +90,43 @@ test("blankDam leaves elevations blank and does not invent a local-datum offset"
   assert.equal(a.datum.offsetFt, null);
   assert.ok(a.flood.receptors.every((r) => r.sampleSeed === undefined));
   assert.ok(withSampleSeeds(d, a).flood.receptors.every((r) => r.sampleSeed));
+});
+
+describe("a list with no road or railroad on it is not a clean Low", () => {
+  const nd = () => structuredClone(SAMPLE_DAMS.find((d) => d.nid === "ND00199")!);
+  const NOT_CHECKED = /^Roads and railroads were not checked/;
+  const barn = { id: "b", name: "Barn", kind: "barn" as const, station: 0, distanceKm: 2, lateral: 0, padFt: 0 };
+
+  it("an empty list after a finished 911 lookup is held at Review and says why", () => {
+    const s = analyze({ ...nd(), receptors: [], receptorSource: "nd911", nd911AutoAdded: true }).screen;
+    assert.equal(s.level, "Review");
+    assert.equal(s.label, EMPTY_LIST_LABEL);
+    assert.ok(s.reasons.some((r) => /^Held at Review, not classified: the receptor list is empty, so no structure, road or railroad was screened/.test(r)));
+    assert.ok(!s.reasons.some((r) => /No seeded receptor is wet/.test(r)));
+    // An imported run is screened by the same function (results.ts).
+    assert.equal(screenReceptors([]).level, "Review");
+  });
+
+  it("a hold that says more about the record keeps its own label", () => {
+    const s = analyze({ ...nd(), receptors: [], receptorSource: "nd911", nd911AutoAdded: undefined }).screen;
+    assert.equal(s.label, "Review (911 points not looked up)");
+    assert.match(s.reasons[0], /Look them up on the Flood step/);
+  });
+
+  it("structures but no road: Low stays Low and its reasons say roads and railroads were not checked", () => {
+    const s = analyze({ ...nd(), receptors: [barn] }).screen;
+    assert.equal(s.level, "Low");
+    assert.equal(s.label, "Low");
+    assert.equal(s.reasons.filter((r) => NOT_CHECKED.test(r)).length, 1);
+  });
+
+  it("a road on the list, wet or dry, is an ordinary Low with no such line; a High needs none", () => {
+    const road = { ...barn, id: "r", name: "Trail", kind: "road" as const, padFt: 90 };
+    const s = analyze({ ...nd(), receptors: [barn, road] }).screen;
+    assert.equal(s.level, "Low");
+    assert.ok(!s.reasons.some((r) => NOT_CHECKED.test(r)));
+    const high = analyze({ ...nd(), receptors: [{ ...barn, name: "House", kind: "house" as const, distanceKm: 0.5 }] }).screen;
+    assert.equal(high.level, "High");
+    assert.ok(!high.reasons.some((r) => NOT_CHECKED.test(r)));
+  });
 });

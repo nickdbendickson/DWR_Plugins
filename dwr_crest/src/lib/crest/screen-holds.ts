@@ -10,7 +10,7 @@
  * Pure module.
  */
 import { downstreamDirection } from "./aoi.ts";
-import { DEM_STOP_FT, damLocation, elevationsMissing } from "./engine.ts";
+import { DEM_STOP_FT, EMPTY_LIST_LABEL, damLocation, elevationsMissing } from "./engine.ts";
 import { isGenericSeed } from "./seeds.ts";
 import type { Analysis, DamRecord, HomesGap } from "./types.ts";
 
@@ -94,7 +94,8 @@ export function reviewHolds(dam: DamRecord, result: Pick<Analysis, "datum" | "ho
 /**
  * Put the holds on a screen that ranked the receptors itself. The level becomes Review, as analyze() makes it; a class
  * above Low that the receptors did reach stays in the label, so a held High is never hidden. A screen already at
- * Review keeps its own, more specific label and gains the reasons. When all that is wrong is missing homes, a High
+ * Review keeps its own, more specific label and gains the reasons; only the empty-list label gives way to a hold, as in
+ * analyze(). When all that is wrong is missing homes, a High
  * stays High and the label says so, as the engine does for unresolved receptors.
  */
 export function applyHolds(screen: Analysis["screen"], holds: ScreenHold[], by: string): void {
@@ -102,8 +103,8 @@ export function applyHolds(screen: Analysis["screen"], holds: ScreenHold[], by: 
   if (screen.level === "High" && holds.every((h) => h.onlyRaises)) {
     const tag = holds.map((h) => h.tag).join("; ");
     screen.label = screen.label.endsWith(")") ? `${screen.label.slice(0, -1)}; ${tag})` : `${screen.label} (${tag})`;
-  } else if (screen.level !== "Review") {
-    const ranked = screen.level === "Low" ? "" : `; ${screen.label} ${by}`;
+  } else if (screen.level !== "Review" || screen.label === EMPTY_LIST_LABEL) {
+    const ranked = screen.level === "Low" || screen.level === "Review" ? "" : `; ${screen.label} ${by}`;
     screen.label = `Review (${holds[0].tag}${ranked})`;
     screen.level = "Review";
   }

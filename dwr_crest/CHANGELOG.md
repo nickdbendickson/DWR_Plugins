@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-25 (engine 2026.12.25, from damit: bends in the routed flood, empty receptor lists)
+
+- **The routed flood follows a valley round its bends.** Distance down the traced channel is measured along the channel, so
+  the flood no longer nearly vanishes where a valley turns sharply. ND00199 on its 30 m test terrain: channel 11.1 to
+  14.6 km, 5,893 to 6,289 ac flooded, outflow 19,789 to 18,607 cfs. A straight valley stays within 0.2 ft and 0.05 hr.
+- **An empty receptor list is no longer a clean Low.** It is held at "Review (no structures or roads listed)", also for an
+  imported run. A hold that says more ("911 points not looked up") keeps its own label (`screen-holds.ts`). A list with
+  structures but no road keeps its class, and below High the reasons say roads and railroads were not checked.
+- **Saved terrain layers ask to be rebuilt.** The accuracy envelope has not been re-scored (`docs/accuracy-envelope.md`).
+
 ## 2026-12-25 (Low with nothing said, and dams mixed up)
 
 The shared engine files are unchanged and no flood, breach or desk depth moves. Some screens move from Low to Review,
