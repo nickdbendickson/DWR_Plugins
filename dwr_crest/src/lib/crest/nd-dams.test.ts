@@ -160,6 +160,48 @@ describe("prefill", () => {
     assert.ok(!("surfaceAreaAc" in again.patch), "re-applying the same dam leaves area as it was");
   });
 
+  it("refilling with another dam leaves nothing of the first dam's run or model settings", () => {
+    const run = { source: "lisflood", label: "LISFLOOD-FP (first dam)", samples: [] } as unknown as DamRecord["resultsOfRecord"];
+    const cur: DamRecord = {
+      ...filled("ND00199"),
+      resultsOfRecord: run,
+      sourceOfRecordChoice: "desk",
+      lisflood: { cellSizeM: 20, pointX: 600000, pointY: 5200000 },
+      startPool: "elevation",
+      startPoolFt: 1060,
+      roughness: { nChannel: 0.08, nFloodplain: 0.12 },
+      demCheckedKeep: true,
+    };
+    const { patch, replaced, otherDam } = prefillPatch(dam("ND00486"), data, cur);
+    const next = { ...cur, ...patch } as DamRecord;
+    for (const k of ["resultsOfRecord", "sourceOfRecordChoice", "lisflood", "startPool", "startPoolFt", "roughness", "demCheckedKeep"] as const)
+      assert.equal(next[k], undefined, k);
+    assert.equal(otherDam, true);
+    const text = confirmText(replaced);
+    for (const re of [/imported model run/, /LISFLOOD-FP cell size and point/, /starting pool/, /Manning's n/]) assert.match(text, re);
+
+    // The same dam again keeps them: they are this dam's own.
+    const same = prefillPatch(dam("ND00199"), data, cur);
+    assert.equal(same.otherDam, false);
+    const kept = { ...cur, ...same.patch } as DamRecord;
+    assert.equal(kept.resultsOfRecord, run);
+    assert.deepEqual([kept.startPool, kept.startPoolFt, kept.roughness, kept.lisflood], [cur.startPool, cur.startPoolFt, cur.roughness, cur.lisflood]);
+    assert.doesNotMatch(confirmText(same.replaced), /model run|starting pool|Manning/);
+  });
+
+  it("a refilled record starts from the shared defaults, and a new one keeps the ones it was given", () => {
+    const shared = { startPool: "normal", roughness: { nFloodplain: 0.07 } } as const;
+    const fresh = { ...blankDam(), ...shared };
+    const { patch, replaced } = prefillPatch(dam("ND00486"), data, { ...fresh, roughness: { nFloodplain: 0.2 } }, shared);
+    assert.equal(patch.startPool, "normal");
+    assert.deepEqual(patch.roughness, { nFloodplain: 0.07 });
+    assert.doesNotMatch(confirmText(replaced), /starting pool/, "unchanged, so not listed");
+    // "New record from NID" and the batch spread the patch over a record that already has the defaults.
+    const made = { ...fresh, ...prefillPatch(dam("ND00486"), data).patch };
+    assert.equal(made.startPool, "normal");
+    assert.deepEqual(made.roughness, { nFloodplain: 0.07 });
+  });
+
   it("required values missing in the NID become NaN with a red tag; optional ones read not in NID", () => {
     const d: NdDam = { ...dam("ND00486"), nid: "ND99999", nidHeightFt: null, damHeightFt: null, lengthFt: null, yearCompleted: null, name: null, otherNames: null };
     const r = { ...blankDam(), ...prefillPatch(d, data).patch };

@@ -193,7 +193,7 @@ def _house_and_its_address(house_at, address_at):
 
 
 def hidden_address_run(tmp):
-    """2.29.0: the house is dry and its 911 address is 7 ft deep in the high danger zone."""
+    """2.30.0: the house is dry and its 911 address is 7 ft deep in the high danger zone."""
     res, out, _log, _labels, _seen = _run(tmp, "Hidden",
                                           **_house_and_its_address((80.5, 0.5), (90.5, 20.5)))
     lone = [s for s in res["structs"] if s.get("lone_address")]
@@ -213,7 +213,7 @@ def hidden_address_run(tmp):
 
 
 def increment_run(tmp):
-    """2.29.0: the 911 point floods as deep without the breach, the house only with it."""
+    """2.30.0: the 911 point floods as deep without the breach, the house only with it."""
     import numpy as np
     from osgeo import gdal
     folder = os.path.join(tmp, "base")

@@ -725,7 +725,7 @@ def lone_point_judgment(nd, tm11, structs, roads, rails, res=None, cfg=None, **k
     if not lone:
         return ""
     ids = {id(r) for r in lone}
-    # (2.29.0: without a point that stands for another structure, that structure counts)
+    # (2.30.0: without a point that stands for another structure, that structure counts)
     rest = settle_dwellings([r for r in structs if id(r) not in ids], copies=True)
     # (final classes: the sole-access cut-off of another house or a lifeline facility can hold
     # the class without these points)

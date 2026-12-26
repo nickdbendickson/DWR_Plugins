@@ -1111,7 +1111,7 @@ def _restored_candidates(structs, addr_dist, nsi_dist):
 def _resolve_restored_dups(structs):
     """2.18.54: a lone 911 structure whose site is already a habitable structure
     (dup_cands) is the same dwelling: rec["dup_of"] = (id, why), applied by _interpret.
-    2.29.0: a structure stands for no more different addresses than it has dwellings (NSI
+    2.30.0: a structure stands for no more different addresses than it has dwellings (NSI
     residential units, at least one), the nearest first and a same-address match before all;
     a further address is another dwelling. rec["dup_mobile"]: that structure is a mobile
     home, so the point is judged on the mobile-home curve too."""
@@ -1137,7 +1137,7 @@ def _resolve_restored_dups(structs):
     return [r for n, r in enumerate(structs) if (r["dup_of"], r["dup_mobile"]) != old[n]]
 
 
-# 2.29.0: what settle_dwellings changes on a record (kept in rec["_dw_own"] to be put back)
+# 2.30.0: what settle_dwellings changes on a record (kept in rec["_dw_own"] to be put back)
 _DW_KEYS = ("dwelling_extra", "persons", "persons_basis", "pop_night", "pop_day", "lifeline",
             "site_note", "dwelling_note", "counted_at")
 _NOT_AGAIN = "not counted again"
@@ -1159,7 +1159,7 @@ def _flood_rank(rec, total=False):
 
 
 def settle_dwellings(structs, copies=False, total=False):
-    """2.29.0: which record of one dwelling is counted. A restored 911 point that is the same
+    """2.30.0: which record of one dwelling is counted. A restored 911 point that is the same
     dwelling as another structure (dup_of) is sampled at its own place; the dwelling is
     counted once, at the member that is flooded worst: the structure itself unless a point
     is flooded worse, which then carries the structure's persons while the structure becomes
@@ -2026,7 +2026,7 @@ def _interpret(rec, min_area_ft2=DEFAULT_MIN_UNVERIFIED_AREA_FT2,
     shape of a single-wide manufactured home types an otherwise untyped
     dwelling / unverified outline. rec["mobile_park"] (mark_mobile_parks)
     is used whenever it is set."""
-    _dw_revert(rec)                       # 2.29.0: settle_dwellings decides again
+    _dw_revert(rec)                       # 2.30.0: settle_dwellings decides again
     nsi_recs = [s["nsi"] for s in rec["sources"] if s.get("nsi")]
     # FEMA USA Structures occupancy and street address belong to the PARCEL and are
     # copied onto every building on it. They are shown, not used to decide habitability
@@ -2392,7 +2392,7 @@ def _interpret(rec, min_area_ft2=DEFAULT_MIN_UNVERIFIED_AREA_FT2,
         rec["persons"] = 0
         rec["persons_basis"] = "same dwelling as structure {} ({})".format(dup[0], dup[1])
         if rec.get("dup_mobile") and rec["acer_type"] != TYPE_MOBILE:
-            rec["acer_type"] = TYPE_MOBILE        # 2.29.0: one dwelling, one curve
+            rec["acer_type"] = TYPE_MOBILE        # 2.30.0: one dwelling, one curve
             rec["type_basis"] = "mobile home, as structure {} (same dwelling)".format(dup[0])
     elif rec.pop("_restored_dup", None):
         rec["dwelling_extra"] = False
@@ -3790,7 +3790,7 @@ def structure_notes(rec):
     # 2.18.54 (Docs & QA): the M3 outbuilding / H1 lone-911 reasons were never written
     if rec.get("site_note"):
         notes.append(rec["site_note"])
-    if rec.get("dwelling_note"):                  # 2.29.0: counted at its 911 point
+    if rec.get("dwelling_note"):                  # 2.30.0: counted at its 911 point
         notes.append(rec["dwelling_note"])
     sn = rec.get("site_near")
     if sn and not rec.get("lone_address"):

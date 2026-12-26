@@ -1981,7 +1981,11 @@ def cmd_estimate(args):
         return 0
     say("Timing a test flood...")
     with tempfile.TemporaryDirectory(prefix="ndbreach_cal_") as tmp:
-        rate = lfmod.calibrate(p.st.lisflood_exe, tmp, p.st.threads)
+        try:
+            rate = lfmod.calibrate(p.st.lisflood_exe, tmp, p.st.threads,
+                                   boann_precision=p.st.boann_precision)
+        except lfmod.ModelError as e:
+            raise CliError("the test flood did not run: {}".format(e))
     if not rate:
         sys.stderr.write("ndbreach: the LISFLOOD-FP test flood did not run; use `check`\n")
         return 1

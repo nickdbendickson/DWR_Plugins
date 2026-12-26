@@ -122,7 +122,7 @@ def _outlines(path, xs):
 
 
 def test_the_outline_file_auto_resolves_to_is_part_of_the_key():
-    """2.29.0: with osm_layer "auto" (Processing, batch) the FEMA_Structures file the run finds
+    """2.30.0: with osm_layer "auto" (Processing, batch) the FEMA_Structures file the run finds
     was not signed: a building the engineer drew into it was left out of a re-run."""
     out = tempfile.mkdtemp()
     path = os.path.join(out, "FEMA_Structures.gpkg")

@@ -808,7 +808,7 @@ def _auto_point_sigs():
 
 
 def _auto_outline_sig(cfg):
-    """2.29.0: osm_layer="auto": the signature of the building-outline file (or project layer)
+    """2.30.0: osm_layer="auto": the signature of the building-outline file (or project layer)
     the run would use (get_osm_candidates), None when there is none - so adding, editing or
     removing it is a new evaluation.
 
@@ -3431,7 +3431,7 @@ def _incremental(run, sc, res, structs, base, layers, acrs):
                 "flooding of dry places".format(
                     sc.name, base_sc.name if not base_vel else sc.name, thr))
     n_s = mark_structures_incremental(structs, base_snap, thr, same_method=same, one_d=one_d)
-    if ST.settle_dwellings(structs):              # 2.29.0: on what the breach adds
+    if ST.settle_dwellings(structs):              # 2.30.0: on what the breach adds
         if res.get("access_edges") is not None:
             from .access import access_stats
             res["access"] = access_stats(structs, *res["access_edges"])

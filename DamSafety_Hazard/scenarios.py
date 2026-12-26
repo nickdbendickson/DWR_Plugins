@@ -394,7 +394,7 @@ def mark_structures_incremental(structs, base_snap, min_depth_ft=DEFAULT_INCREME
         rec["base_zone"] = base.get("zone")
         # access: only a cut the breach causes is charged to the dam
         if rec.get("cut_off"):
-            # (2.29.0: a dwelling counted at its 911 point in the baseline has no cut_off
+            # (2.30.0: a dwelling counted at its 911 point in the baseline has no cut_off
             # there, only the network answer)
             base_cut = base.get("cut_off")
             if base_cut is None and not base.get("access_unknown"):

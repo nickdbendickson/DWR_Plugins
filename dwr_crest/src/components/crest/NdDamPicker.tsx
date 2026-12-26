@@ -36,6 +36,8 @@ import { sharedNow } from "@/lib/crest/settings-store";
 import { useDesk } from "@/lib/crest/store";
 import type { DamRecord } from "@/lib/crest/types";
 
+import { dropRunsOf } from "./results-flow";
+
 const MAX_OPTIONS = 60;
 
 /**
@@ -88,7 +90,7 @@ export function NdDamPicker({ dam }: { dam: DamRecord }) {
   const counties = useMemo(() => (data ? countyOptions(data.dams) : []), [data]);
   const results = useMemo(() => (data ? searchDams(data.dams, query, county) : []), [data, query, county]);
   const shown = results.slice(0, MAX_OPTIONS);
-  const confirm = useMemo(() => (picked && data ? prefillPatch(picked, data, dam) : null), [picked, data, dam]);
+  const confirm = useMemo(() => (picked && data ? prefillPatch(picked, data, dam, applyDefaults(blankDam(), sharedNow().values)) : null), [picked, data, dam]);
 
   const choose = (d: NdDam) => {
     setPicked(d);
@@ -202,6 +204,7 @@ export function NdDamPicker({ dam }: { dam: DamRecord }) {
               type="button"
               className="h-10 rounded-sm border border-water bg-water px-3 text-card"
               onClick={() => {
+                if (confirm.otherDam) dropRunsOf(dam);
                 update(confirm.patch);
                 setPicked(null);
               }}

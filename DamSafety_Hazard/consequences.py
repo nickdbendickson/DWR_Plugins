@@ -241,7 +241,7 @@ def totals(structs):
     # ST.1: dwelling_extra footprints are the same household (classification already skips)
     wet = [s for s in structs if s.get("max_depth") and s["max_depth"] > 0
            and not s.get("dwelling_extra")]
-    # 2.29.0: a structure whose dwelling is counted at its 911 point keeps its own damage
+    # 2.30.0: a structure whose dwelling is counted at its 911 point keeps its own damage
     bldg = [s for s in structs if s.get("max_depth") and s["max_depth"] > 0
             and (not s.get("dwelling_extra") or s.get("counted_at") is not None)]
     camps = [s for s in wet if s.get("camp") is not None]

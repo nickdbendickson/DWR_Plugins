@@ -828,7 +828,7 @@ def structs_for_rule(structs, rule=RULE_LEGACY):
         c["habitable"] = "Yes" if status == YES else ("No" if status == NO else "Unverified")
         out.append(c)
     if any(c.get("dup_of") for c in out):
-        # 2.29.0: a 911 point listed as the same dwelling as a structure that this rule does
+        # 2.30.0: a 911 point listed as the same dwelling as a structure that this rule does
         # not count is the one that counts
         from .structures import settle_dwellings
         out = settle_dwellings(out, copies=True)
@@ -839,7 +839,7 @@ def tally(structs, wet_min=0.0):
     """Counts of wet structures under the 911 / reviewed rule vs the automatic Habitable flag."""
     t = {"wet_structures": 0, YES: 0, UNVERIFIED: 0, NO: 0, "legacy_habitable": 0,
          "differs": 0, "legacy_yes_reviewed_not": 0, "reviews_applied": 0}
-    # 2.29.0: structures whose dwelling has a flooded 911 point as its other record
+    # 2.30.0: structures whose dwelling has a flooded 911 point as its other record
     points = {r["dup_of"][0] for r in structs or [] if r.get("dup_of") and is_wet(r, wet_min)
               and habitability_status(r)[0] == YES}
     for r in structs or []:

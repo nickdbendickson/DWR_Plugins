@@ -104,7 +104,7 @@ _SLIM_KEYS = ("id", "habitable", "acer_type", "persons", "lifeline", "camp", "cu
               "outcome", "near", "near_raised", "zone_note", "margin_high", "margin_judg",
               "base_depth", "base_zone",
               "dwelling_extra",                 # SX.1: classification filters on this flag
-              # 2.29.0: what structures.settle_dwellings reads and changes
+              # 2.30.0: what structures.settle_dwellings reads and changes
               "dup_of", "_dw_own", "persons_basis", "site_note", "counted_at")
 _RELEVANT = ("Yes", "Unverified")       # "No" (not habitable) cannot change any class
 
