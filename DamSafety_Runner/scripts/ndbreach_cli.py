@@ -263,6 +263,9 @@ MODEL_KEYS = {
     # surface checkerboards.
     "cfl": ("user_cfl", ("num", 0.05, 1.0)),
     "theta": ("user_theta", ("num", 0.05, 1.0)),
+    # 3.188.0: the numbers a Boann engine computes in (Boann 16.1.0). Left out = the environment's
+    # DAMSAFETY_MF_PRECISION, else each solver's own (auto)
+    "boann_precision": ("boann_precision", ("enum", ("auto", "single", "double"))),
     # 3.112.0: when the ACC fast-flow check flags a Boann ACC (gpu) or sub-grid local-inertial
     # (gpu-subli) run - fast, steep flow, where ACC holds too little water and arrives early -
     # run the dam again with Boann FV1 on steep_fv1_cell_m cells (4 m; the run's own cell when

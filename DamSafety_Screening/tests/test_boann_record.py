@@ -35,6 +35,7 @@ RUN_LINE = "Boann ACC (local inertial) 14.7.0 on {}: 60 x 40 cells of 20 m, sim 
 
 base = tempfile.mkdtemp(prefix="boannrec_")
 old_word = os.environ.pop("DAMSAFETY_MF_BACKEND", None)
+old_prec = os.environ.pop("DAMSAFETY_MF_PRECISION", None)
 real_run_par = mf.run_par
 try:
     # ---------------------------------------------------------------- 1. the device of a run, per thread
@@ -109,6 +110,29 @@ try:
             os.environ["DAMSAFETY_MF_BACKEND"] = word
         assert rbs.present_device_kind(text) == want, (word, text)
     os.environ.pop("DAMSAFETY_MF_BACKEND", None)
+
+    # Boann 16.1.0: the precision asked for is part of what a run now would use
+    arc_txt, mac_txt = "Intel(R) Arc(TM) 140T GPU through OpenCL (acc, ...)", "Apple GPU (Apple M2 Pro)"
+    assert rbs.device_kind(ARC.replace(" GB)", " GB), double precision")) == "OpenCL GPU (float64)"
+    for word, prec, text, want in ((None, "double", arc_txt, "OpenCL GPU (float64)"),
+                                   (None, "single", arc_txt, "OpenCL GPU"),
+                                   (None, "double", mac_txt, "CPU"), (None, "single", mac_txt, "Apple GPU"),
+                                   ("cpu", "single", arc_txt, "CPU (float32)"), ("cpu", "double", arc_txt, "CPU"),
+                                   (None, "single", "CPU build", "CPU (float32)")):
+        os.environ.pop("DAMSAFETY_MF_BACKEND", None)
+        if word:
+            os.environ["DAMSAFETY_MF_BACKEND"] = word
+        os.environ["DAMSAFETY_MF_PRECISION"] = prec
+        assert rbs.present_device_kind(text) == want, (word, prec, text)
+    for word, prec in (("cpu", "quad"), ("cpu32", "double")):
+        os.environ["DAMSAFETY_MF_BACKEND"], os.environ["DAMSAFETY_MF_PRECISION"] = word, prec
+        try:
+            rbs.present_device_kind(arc_txt)
+            raise AssertionError((word, prec))
+        except ValueError as e:
+            assert prec in str(e), e
+    os.environ.pop("DAMSAFETY_MF_BACKEND", None)
+    os.environ.pop("DAMSAFETY_MF_PRECISION", None)
 
     def note(engine="gpu", version="16.1.0", kind="OpenCL GPU", **made):
         n = rbs.cached_flood_note(made, engine, version, kind)
@@ -255,4 +279,6 @@ finally:
     os.environ.pop("DAMSAFETY_MF_BACKEND", None)
     if old_word is not None:
         os.environ["DAMSAFETY_MF_BACKEND"] = old_word
+    if old_prec is not None:
+        os.environ["DAMSAFETY_MF_PRECISION"] = old_prec
     shutil.rmtree(base, ignore_errors=True)

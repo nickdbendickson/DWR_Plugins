@@ -859,18 +859,20 @@ def boann_solver(exe):
             "fv" if is_gpu_fv(exe) else "acc")
 
 
-# Boann's local-inertial solvers are float64 on the CPU build and float32 on a GPU; the
-# finite-volume ones (FV1, FV2, DG2, sub-grid FV, quadtree FV1) are float32 everywhere.
+# By default Boann's local-inertial solvers are float64 on the CPU build and float32 on a GPU, and
+# the finite-volume ones (FV1, FV2, DG2, sub-grid FV, quadtree FV1) are float32 everywhere;
+# boann_precision_word changes that (3.189.0, Boann 16.1.0).
 BOANN_F64_ON_CPU = ("acc", "accq", "nit")
 BOANN_RUN_FILE = "boann_run.json"           # the device a pass ran on, beside its lisflood.log
 BOANN_DEVICE_WORDS = ("auto", "cpu", "cpu32", "metal", "opencl")
+BOANN_PRECISIONS = ("auto", "single", "double")
 
 
 def boann_word(exe=None):
     """The device word of DAMSAFETY_MF_BACKEND for the engine exe (None = Boann ACC), the one both
-    boann_plan and _run_gpu use. Boann's finite-volume solvers and NIT do not know cpu32 (ACC's
-    float32 CPU build) and take it, like a misspelt word, for "auto": here cpu32 is their CPU
-    build, and an unknown word is a ModelError."""
+    boann_plan and _run_gpu use. cpu32 is ACC's float32 CPU build: for Boann's finite-volume
+    solvers and NIT it is their ordinary CPU build here, as it was before Boann 16.1.0 (ask for
+    single precision to run NIT in float32), and an unknown word is a ModelError."""
     w = (os.environ.get("DAMSAFETY_MF_BACKEND") or "auto").strip().lower() or "auto"
     if w not in BOANN_DEVICE_WORDS:
         raise ModelError("DAMSAFETY_MF_BACKEND={}: Boann knows no such device; use {} or {}.".format(
@@ -878,17 +880,47 @@ def boann_word(exe=None):
     return "cpu" if w == "cpu32" and boann_solver(exe) not in ("acc", "accq") else w
 
 
-def boann_plan(exe=None):
+def boann_precision_word(asked=None, exe=None):
+    """3.189.0: "auto", "single" or "double" (one of BOANN_PRECISIONS) for the engine exe: the run's
+    own setting (RunSettings.boann_precision), else DAMSAFETY_MF_PRECISION, else "auto", which is
+    what each solver always ran in. A word Boann does not know is a ModelError, and so is double
+    with DAMSAFETY_MF_BACKEND=cpu32, the single-precision CPU build."""
+    from .metalflood import precision as mfp
+    try:
+        w = mfp.wanted(asked)
+    except ValueError as e:
+        raise ModelError("Boann's precision: {}.".format(e))
+    boann_word(exe)                               # an unknown device word stops here too
+    if w == "double" and (os.environ.get("DAMSAFETY_MF_BACKEND") or "").strip().lower() == "cpu32":
+        raise ModelError("Boann was asked for double precision and for its single-precision CPU "
+                         "build (DAMSAFETY_MF_BACKEND=cpu32): use cpu.")
+    return w
+
+
+def _opencl_double():
+    """True when the OpenCL device Boann would use computes in double precision."""
+    from .metalflood import opencl_backend as mfo
+    return bool(mfo.has_double(mfo._load(), mfo._pick(mfo.devices())[1]))
+
+
+def boann_plan(exe=None, precision=None):
     """(backend, words): the device Boann would use here for the engine exe (None = Boann ACC),
     by Boann's own rule (backends.make_backend): boann_word, where "auto" is a Mac's GPU, else
     (Boann 14.19.0) an Intel Arc on Windows for ACC, FV1, FV2, DG2 and sub-grid FV, else the CPU
-    build. backend: "metal", "opencl", "cpu", "cpu32", or "" when nothing can run. What a run
+    build. precision: the run's own word (boann_precision_word); an Apple GPU has no double, nor
+    has every OpenCL device, so "auto" is then the CPU build.
+    backend: "metal", "opencl", "cpu", "cpu32", or "" when nothing can run. What a run
     did use is in its stats (boann_device): an Arc that cannot start falls back to the CPU."""
     from .metalflood import backends as mfb
     key = boann_solver(exe)
     want = boann_word(exe)
+    prec = boann_precision_word(precision, exe)
+    double = prec == "double"
+    fp = "float64" if double else "float32"
     metal, why = mfb.metal_available()
-    if metal and want in ("auto", "metal"):
+    if double and want == "metal":
+        return "", "nothing: DAMSAFETY_MF_BACKEND=metal, but {}".format(mfb.NO_METAL_DOUBLE)
+    if metal and not double and want in ("auto", "metal"):
         return "metal", "the Apple GPU ({}; float32)".format(why)
     arc = (want == "auto" and sys.platform == "win32"
            and {"acc": "acc9g"}.get(key, key) in mfb.AUTO_ARC)
@@ -896,17 +928,20 @@ def boann_plan(exe=None):
         from .metalflood import opencl_backend as mfo
         try:
             ok, name = mfo.arc_available() if arc else mfo.opencl_available()
+            if ok and double and not _opencl_double():
+                ok, name = False, "{} has no double precision".format(name)
         except mfb.BackendError as e:           # DAMSAFETY_MF_CL_DEVICE names no device here
             ok, name = False, str(e)
         if ok:
-            return "opencl", "the GPU, {} (OpenCL; float32)".format(name)
+            return "opencl", "the GPU, {} (OpenCL; {})".format(name, fp)
         if want == "opencl":
             return "", "nothing: DAMSAFETY_MF_BACKEND=opencl, but {}".format(name)
     if want == "metal":
         return "", "nothing: DAMSAFETY_MF_BACKEND=metal, but there is no Metal GPU ({})".format(why)
     if mfb.prebuilt_available() or mfb.find_compiler():
-        f64 = key in BOANN_F64_ON_CPU and want != "cpu32"
-        return ("cpu32" if want == "cpu32" else "cpu",
+        f64 = double or (prec == "auto" and key in BOANN_F64_ON_CPU and want != "cpu32")
+        # cpu32: Boann's name for the float32 CPU build of ACC and quadtree ACC
+        return ("cpu32" if key in ("acc", "accq") and not f64 else "cpu",
                 "the CPU build of the GPU kernels ({}), every core where built with OpenMP".format(
                     "float64" if f64 else "float32"))
     return "", "nothing: no Metal GPU ({}) and no C++ compiler for the CPU build".format(why)
@@ -973,10 +1008,10 @@ def is_inprocess(exe):
     return is_builtin(exe) or is_gpu_any(exe)
 
 
-def gpu_backend_note(exe=None):
+def gpu_backend_note(exe=None, precision=None):
     """Which device Boann will use here for the engine exe, in words (for logs)."""
     try:
-        return boann_plan(exe)[1]
+        return boann_plan(exe, precision)[1]
     except Exception as e:  # a description only
         return "unknown ({})".format(e)
 
@@ -1148,7 +1183,7 @@ class LisfloodSettings:
                  solver=SOLVER_ACC, closed_edges=(), allow_unpatched=False, theta=1.0,
                  cfl=None, limit_slopes=True, max_wall_s=0.0, rate=None, sgc=None, subgrid_r=None,
                  subgrid_upwind=False, terrain_breach=None, culverts=None, storm=None,
-                 breaklines=None):
+                 breaklines=None, boann_precision=None):
         if solver not in SOLVERS:
             raise ModelError("unknown LISFLOOD-FP solver '{}' (one of {})".format(
                 solver, ", ".join(SOLVERS)))
@@ -1190,6 +1225,9 @@ class LisfloodSettings:
         # 3.153.0: Boann breaklines [(name, (m, 3) x y crest_m)] in the work CRS
         # (core/boann_breaklines.py), written to <name>.breakline for the engines that take them
         self.breaklines = list(breaklines or [])
+        # 3.189.0: "single" or "double" for a Boann engine; None = DAMSAFETY_MF_PRECISION, else
+        # each solver's own (boann_precision_word)
+        self.boann_precision = boann_precision
         # v3.11.0: domain edges written as closed walls ("N", "S", "E", "W") instead of free
         # outflow. The near-dam FV1 run closes the edges that face the reservoir: with FV1 a
         # free edge across ponded water brings water INTO the model (see core/refine.py).
@@ -1827,6 +1865,9 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
         if progress:
             progress(min(100.0, 100.0 * t / sim), "{} t = {:.2f} h".format(tag, t / 3600.0))
     backend = boann_word(exe)
+    asked = getattr(st, "boann_precision", None)
+    prec = boann_precision_word(asked, exe)
+    more = {} if prec == "auto" else {"precision": prec}
     if backend == "auto" and os.environ.get("DAMSAFETY_MF_BACKEND"):
         os.environ["DAMSAFETY_MF_BACKEND"] = "auto"     # Boann reads it again, spaces and all
     # 3.154.0: Boann's breakline warnings of this run, kept beside lisflood.log for read_results
@@ -1840,7 +1881,7 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
         say("Breaklines: {} of the {} line(s) meet this pass's grid; the others are left out of "
             "its deck.".format(wr[0], wr[1]))
     try:
-        stats = runner(par, progress=prog, cancel=cancel, log=say, backend=backend)
+        stats = runner(par, progress=prog, cancel=cancel, log=say, backend=backend, **more)
         ran = boann_devices([_write_boann_run(workdir, stats)])
         if ran:
             say("{} ran on {}.".format(tag, ran[0]))
@@ -1867,7 +1908,7 @@ def _run_gpu(workdir, par, st, progress=None, cancel=None, log=None):
         # Boann falls back to the CPU only when 'auto' finds an Arc that cannot start or cannot
         # hold the grid; a GPU that fails part way (a driver reset, the computer's sleep) stops
         # the run, and no pass is tried again on the CPU in silence: one dam keeps one device
-        kind, words = boann_plan(exe)
+        kind, words = boann_plan(exe, asked)
         if kind not in ("metal", "opencl"):
             raise ModelError("{}: {}".format(tag, e))
         raise BoannDeviceError(

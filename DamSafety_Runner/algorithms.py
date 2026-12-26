@@ -1274,6 +1274,19 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   "and still writes a full-resolution map. Empty = 4; 1 to 8. Ignored by the "
                   "other engines.", optional=True,
                   minimum=1, maximum=8, advanced=True)
+        # 3.189.0 (Boann 16.1.0): single or double precision, every Boann solver
+        p = QgsProcessingParameterEnum(
+            "BOANN_PRECISION", "Boann precision (the Boann engines only)",
+            options=["Automatic (as before)", "Single (32-bit)", "Double (64-bit)"], defaultValue=0)
+        set_advanced(p)
+        _set_help(p, "The numbers Boann computes in. Automatic: double for ACC, quadtree ACC and "
+                  "sub-grid local inertial on the CPU, single for everything else. Single is right "
+                  "for most flood maps. Double is for a small inflow or light rain on deep water, "
+                  "for a volume balance that must close, and to check whether a result depends on "
+                  "rounding. It costs little on the CPU and makes a run 1.3 to 4 times longer on an "
+                  "Intel Arc. An Apple GPU has no double: such a run goes to the CPU. Automatic "
+                  "also follows the environment variable DAMSAFETY_MF_PRECISION (single or double).")
+        self.addParameter(p)
         self._text("ANUGA_PYTHON", "ANUGA Python interpreter (a path; a symlink is resolved "
                    "to the real file). Empty = provider setting or auto-detected",
                    advanced=True)
@@ -1500,6 +1513,10 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         if self.parameterDefinition("SUBGRID_R") is not None:
             _sr = self._opt(parameters, "SUBGRID_R", context)
             st.user_subgrid_r = int(_sr) if _sr is not None else None
+        if self.parameterDefinition("BOANN_PRECISION") is not None:         # 3.189.0
+            _bp = lfmod_wall.BOANN_PRECISIONS[self.parameterAsEnum(parameters, "BOANN_PRECISION", context)]
+            if _bp != "auto":
+                st.boann_precision = _bp
         if self.parameterDefinition("NEAR_DAM_N") is not None:              # 3.148.0
             st.near_dam_n_factor = float(g("NEAR_DAM_N") or 1.0)
         if self.parameterDefinition("PIPE_FRACTION") is not None:
