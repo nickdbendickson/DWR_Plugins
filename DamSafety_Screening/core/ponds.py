@@ -22,7 +22,8 @@ HOW
      same rim, toe and head and a face that falls at least twice `min_head_m`: an unbroken stretch of
      `min_run_m` (at least 3 cells) -> embankment pond too, with LOW confidence and a note, because a
      road or a natural bank beside lower ground looks the same.  A shorter stretch leaves the type but
-     counts in step 4, so "no breach flood" is never said over a face that holds water.
+     counts in step 4, so "no breach flood" is never said over a face that holds water.  Over that
+     arc the shore is used only where its head is more than 1.5 times that of the sectors.
   4. The CREST (top of dam) is the lowest rim of the impounding sectors (the water would spill
      there); the natural GROUND the breach cuts down to is the lowest toe of those sectors.  (Of
      the stretches of shore, when those made it an embankment pond.)
@@ -346,9 +347,13 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
         notes.append("shore slope defaulted to 8 deg")
 
     # a dam at the end of a long, narrow reservoir: a small arc from the middle, plain from its shore
-    held = [] if arc >= p.min_arc_deg else _shore_runs(dem, water, other, cell, pool, prof, p)
+    held = _shore_runs(dem, water, other, cell, pool, prof, p)
     held_ft = sum(d["len_m"] for d in held) / FT
     runs = [d for d in held if d["len_m"] >= max(p.min_run_m, 3.0 * cell)]
+    if arc >= p.min_arc_deg:
+        # the sectors decide, unless the valley sides hid most of the dam's height from them too
+        deep = max([d["head"] for d in runs], default=0.0) > 1.5 * max([d["head"] for d in imp], default=0.0)
+        held = runs = runs if deep else []
 
     if dwr_dugout:
         ptype, sel = T_DUGOUT, valid + held
@@ -363,7 +368,13 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
                          "the ground below that shore - check an aerial image".format(held_ft))
             conf_low = True
     elif arc >= p.min_arc_deg:
-        ptype, sel = T_EMBANKMENT, imp
+        ptype, sel = T_EMBANKMENT, runs or imp
+        if runs:
+            notes.append("a long, narrow reservoir: seen from the middle of the water the pool is {:.1f} ft above "
+                         "the toe, straight out from the shore {:.1f} ft, which is used - check the dam on an "
+                         "aerial image".format(max([d["head"] for d in imp], default=0.0) / FT,
+                                               max(d["head"] for d in runs) / FT))
+            conf_low = True
     elif runs:
         ptype, sel = T_EMBANKMENT, runs
         notes.append("{:.0f} ft of the shore holds water above the ground, but only {:.0f} deg seen from the "
@@ -473,8 +484,8 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
         es = sector_of(er, ec, *centre)
         use = {d["s"] for d in imp} if ptype == T_EMBANKMENT else {d["s"] for d in valid}
         crest_len = float(sum(1 for s in es if s in use) * cell)
-        if ptype == T_EMBANKMENT and "len_m" in lead:
-            crest_len = float(sum(d["len_m"] for d in sel))
+        if ptype == T_EMBANKMENT and runs:
+            crest_len = float(sum(d["len_m"] for d in runs))
         if ptype == T_EMBANKMENT and crest_len <= 0:
             crest_len = None
 

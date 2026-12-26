@@ -16,7 +16,7 @@ category=Analysis
 tags=dam,dam safety,lidar,culvert,pond,processing
 experimental=True
 hasProcessingProvider=yes
-changelog=0.8.0 - (2026-12-25) Find ponds and dugouts finds a dam at the end of a long, narrow reservoir (an embankment pond with low confidence; it was a natural depression, skipped without a word, or a dugout). The same rule as Screening 0.85.0's tool 16. The log says how many natural depressions were not listed and names those beside lower ground. The other tools do not change.
+changelog=0.8.0 - (2026-12-25) Find ponds and dugouts finds a dam at the end of a long, narrow reservoir (an embankment pond with low confidence; it was a natural depression, skipped without a word, or a dugout). The height of such ponds that already were embankment ponds was often far too low and is now read from the shore. The same rule as Screening 0.85.0's tool 16. The log says how many natural depressions were not listed and names those beside lower ground. The other tools do not change.
     0.7.6 - (2026-12-02) Help opens the user guide. If DamSafety Core is not installed, the plugin says to install it and restart QGIS. No finder result changes.
     0.7.5 - 2026-11-27 (Windows: a downloaded image tile cut short is asked for again; no result change)
       * The broken tile is removed after the read error is handled, not inside it: the error's traceback kept the tile open, and Windows cannot remove an open file, so the year stayed 'not read' on every later run.

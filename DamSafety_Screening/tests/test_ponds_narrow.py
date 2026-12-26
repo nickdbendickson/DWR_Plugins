@@ -65,9 +65,10 @@ for side in (0.06, 0.15, 0.35):
                 assert not r.no_flood, at                       # the dangerous output: never for a dam
                 assert r.pond_type == pd.T_EMBANKMENT, at
                 assert r.breach_rc is not None and r.flow_az is not None, at
+                # most of the water's height over the toe, in every orientation
+                assert r.head_m > 0.65 * (h - 1.0), (r.head_m, at)
                 if r.arc_deg < 45.0:                            # found from its own shore
                     n_run += 1
-                    assert r.head_m > 0.65 * (h - 1.0), (r.head_m, at)     # most of the water's height
                     assert r.confidence == "low" and any("long, narrow reservoir" in n for n in r.notes), at
                     assert -0.4 < r.crest_m - (100.0 + h) < 0.1, (r.crest_m, at)
                     fall = (h - 1.0) / (aspect * sh.width_at_dam(h, side)) * 30.0     # the bed to the toe
