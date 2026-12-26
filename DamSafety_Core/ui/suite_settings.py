@@ -577,7 +577,7 @@ class SettingsGrid(QWidget):
                 path, ("{} row(s) this version does not know (kept as they are): {}\n".format(
                     len(unknown), ", ".join("{}/{}".format(t, k) for _p, t, k in unknown[:8]))) if unknown else "",
                 ("Values not usable (the starting value is used): " + "; ".join(bad[:8])) if bad else ""))
-        # 1.30.2: not on_change - it is the windows' autosave, and their file box still names the file that was
+        # 1.30.3: not on_change - it is the windows' autosave, and their file box still names the file that was
         # open, so that file got this one's values. `loading` tells on_file a load from a save: the same file
         # read again may hold other values
         if self.on_file:

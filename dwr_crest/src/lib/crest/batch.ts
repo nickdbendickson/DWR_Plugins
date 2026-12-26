@@ -615,7 +615,7 @@ export async function runStructure(s: Structure, deps: BatchDeps = {}): Promise<
       }
     }
     let tri = triageDam(dam, result, outlineState(dam, result, true));
-    if (inside == null && tri.recommendation === "trivial") {
+    if (inside == null && tri.recommendation !== "needs-runner") {
       // No 911 list (the lookup failed, or there was no area to look up in): nothing at stake is KNOWN, which is not
       // the same as nothing at stake. The screen and triage ran on zero receptors, so "clearly trivial" is never
       // allowed; the call is at least uncertain and says why.

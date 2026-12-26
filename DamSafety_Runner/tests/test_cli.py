@@ -606,6 +606,71 @@ def cli_batch_plumbing():
             c.workflow.run_dam = keep
 
 
+def _batch_with_the_template_dam(c, d, table_text, **dam):
+    """`batch` on a table with the template's own dam section left in the config; ({dam ID:
+    DamData given to run_dam}, summary rows, printed text)."""
+    p, cfg = base_config(d)
+    cfg["dam"] = dict(c.TEMPLATE["dam"], point=None, **dam)
+    cfg["scenario"] = {"type": "sunny"}
+    dump(p, cfg)
+    table, fake_exe = os.path.join(d, "dams.csv"), os.path.join(d, "lisflood")
+    for path, text in ((table, table_text), (fake_exe, "x")):
+        with open(path, "w") as f:
+            f.write(text)
+    got = {}
+
+    def fake_run_dam(dam, *a, **k):
+        got[dam.dam_id] = dam
+        return _FakeResult(dam.dam_id)
+    keep, c.workflow.run_dam = c.workflow.run_dam, fake_run_dam
+    try:
+        _code, out, err = run_cli("batch", table, p, "--lisflood", fake_exe)
+    finally:
+        c.workflow.run_dam = keep
+    with open(os.path.join(d, "out", "Batch_Breach_Runs.csv")) as fh:
+        return got, {r["Dam"]: r for r in csv.DictReader(fh)}, out + err
+
+
+@test
+def cli_batch_blank_cells_do_not_take_the_example_dam():
+    """3.190.0: a blank cell of a column the table has took the config's dam section, which in
+    the shipped template is an example dam: 25 ft, 500 ac-ft, ND00001, "Example Dam"."""
+    c = cli()
+    head = "NIDID,Dam Name,Dam Height (ft),Max Storage (acre-feet),Surface Area (acres)," \
+           "Top of Dam (ft),x,y\n"
+    with Tmp() as d:
+        got, rows, text = _batch_with_the_template_dam(
+            c, d, head + "ND00777,Seven,40,,,1850,0,0\n"       # no storage
+            "ND00778,Eight,,900,,1850,0,0\n"                   # no height
+            ",,30,300,,,0,0\n"                                 # no ID, name, top or area
+            "ND00780,Ten,30,300,12,1850,0,0\n", top_of_dam_ft=1234.0)
+        assert sorted(got) == ["ND00780", "row3"], (sorted(got), text)
+        assert rows["ND00777"]["Status"] == "failed", rows
+        assert "storage_top_acft" in rows["ND00777"]["Message"], rows
+        assert rows["ND00778"]["Status"] == "failed", rows
+        assert "dam_height_ft" in rows["ND00778"]["Message"], rows
+        r = got["row3"]
+        assert (r.name, r.dam_height_ft, r.storage_top_acft, r.surface_area_top_ac,
+                r.top_of_dam_ft) == ("", 30.0, 300.0, None, None), r
+        assert got["ND00780"].surface_area_top_ac == 12.0
+        assert "ND00777" in text and "blank in the table" in text, text
+    # a column the table does not have: the dam section's value for every dam, and said so
+    with Tmp() as d:
+        got, rows, text = _batch_with_the_template_dam(
+            c, d, "NIDID,Dam Height (ft),Max Storage (acre-feet),x,y\nND00777,40,900,0,0\n",
+            crest_width_ft=14.0)
+        assert got["ND00777"].crest_width_ft == 14.0, got
+        assert got["ND00777"].surface_area_top_ac == 60.0, got
+        assert "no column" in text and "surface_area_top_ac = 60" in text \
+            and "crest_width_ft = 14" in text, text
+    # a normal-pool area is no area at the top of dam, and no reason to take the example's
+    with Tmp() as d:
+        got, rows, text = _batch_with_the_template_dam(
+            c, d, "national_id,max_dam_height,max_pool_vol,normal_area,x,y\n"
+            "ND00777,40,900,90,0,0\n")
+        assert got["ND00777"].surface_area_top_ac is None and "normal pool" in text, (got, text)
+
+
 @test
 def cli_batch_column_mapping_and_errors():
     c = cli()

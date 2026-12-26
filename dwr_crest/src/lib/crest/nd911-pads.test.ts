@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { analyze } from "./engine.ts";
-import { applyPads, computePads, demAt, FT_PER_M, lookupPads, PAD_NO_TERRAIN_NOTE, padsToRetry, resetFailedPads, sectionBedM } from "./nd911-pads.ts";
+import { applyPads, computePads, demAt, FT_PER_M, lookupPads, PAD_NO_TERRAIN_NOTE, padsToRetry, resetFailedPads, sectionBedM, takePads } from "./nd911-pads.ts";
 import type { DemGrid } from "./outline.ts";
 import { SAMPLE_DAMS } from "./samples.ts";
 import type { DamRecord } from "./types.ts";
@@ -173,5 +173,14 @@ describe("2801-like: channel depth 9.56 ft, house 11 ft above the bed", () => {
     assert.equal(padsToRetry(reset).length, 0);
     const noData = applyPads(base.receptors, [{ id: "nd911-x", padFt: 0, padSource: "estimated", groundFt: null, bedFt: null, note: PAD_NO_TERRAIN_NOTE }]);
     assert.equal(padsToRetry(noData).length, 0, "no terrain at the point is not retried");
+  });
+});
+
+describe("pads that arrive after the list changed", () => {
+  it("do not bring a removed home back, drop an added one, or undo a classification", () => {
+    const seed = (id: string) => ({ id, name: id, kind: "house" as const, station: 0, lateral: 0, padFt: 0, source: "nd911" as const });
+    const read = [seed("a"), seed("b")].map((r) => ({ ...r, padFt: 7, padSource: "dem" as const, padNote: "n" }));
+    const now = [{ ...seed("a"), habitable: false }, seed("c")];
+    assert.deepEqual(takePads(now, read), [{ ...now[0], padFt: 7, padSource: "dem", padNote: "n" }, now[1]]);
   });
 });

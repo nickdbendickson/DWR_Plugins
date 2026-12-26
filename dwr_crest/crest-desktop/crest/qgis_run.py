@@ -18,7 +18,7 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import quote
 
-from crest.handoff import HandoffError, _dem_point, write_dam_folder, write_named_files
+from crest.handoff import HandoffError, _dem_point, handoff_id, write_dam_folder, write_named_files
 from crest import localdem
 from crest.layers import STAGED_DEM_DIR, download_aoi, find_suite_folder, suite_dem, use_offline_pack, write_settings
 
@@ -662,14 +662,14 @@ def run_screening(
     if prepared is None:
         return {"ok": False, "stopped": True, "folder": "", "work": ""}
     root, folder = prepared
-    dam_id = str((dam or {}).get("nid") or (dam or {}).get("id") or "dam")
+    dam_id = handoff_id(dam) or "dam"
     exe = find_qgis_process()
     if not exe:
         log("qgis_process was not found. The chain was not started.")
         log("Install QGIS, or set QGIS_PROCESS to the qgis_process program.")
         return {"ok": False, "stopped": True, "folder": str(folder), "work": str(root)}
     report = root / "preflight.txt"
-    has_id = bool((dam or {}).get("nid") or (dam or {}).get("id"))
+    has_id = bool(handoff_id(dam))
     # A work folder that already ran the chain knows the chain's name for this dam (DWR-2801 for
     # ND00199): both go in only_ids, so a Screening that filters later steps by dam_id alone keeps it.
     known = [n for n in chain_names(root, dam_id) if n.upper() != dam_id.upper()] if has_id else []
@@ -771,7 +771,7 @@ def run_model(
         )
         return {"ok": False, "stopped": True, "folder": str(folder), "work": str(root)}
     dams = root / "dams"
-    dam_id = str(dam.get("nid") or dam.get("id") or "dam")
+    dam_id = handoff_id(dam) or "dam"
     label, cli_tier, builtin = model_choice(model)
     dem = dem_path(root, dam, source)
     if not dem:

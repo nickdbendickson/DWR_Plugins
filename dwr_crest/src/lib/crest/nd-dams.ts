@@ -338,18 +338,26 @@ export const FIELD_LABEL: Record<string, string> = {
   surfaceAreaAc: "surface area (cleared)",
   classOfRecord: "class of record (cleared)",
   geometry: "drawn dam, breach point and AOI (cleared)",
+  resultsOfRecord: "imported model run used as the source of record (cleared)",
+  lisflood: "LISFLOOD-FP cell size and point (cleared)",
+  startPool: "starting pool (back to the shared default)",
+  roughness: "Manning's n (back to the shared default)",
+  demCheckedKeep: "your check of the crest against the DEM (cleared)",
 };
 
 /**
  * Decision 6-8: the patch "Fill this record from the NID" applies, its provenance, and the replaced-field list.
  * Elevations are cleared (NaN, datum unset), never filled. When the record was a different dam, its drawn geometry,
- * class of record, notes and surface area are cleared too, so nothing from the previous dam carries over.
+ * class of record, notes, surface area, imported run and model settings are cleared too, so nothing from the previous
+ * dam carries over. `fresh` is a new record with the shared defaults applied (settings.ts applyDefaults): the starting
+ * pool and Manning's n go back to its values.
  */
 export function prefillPatch(
   d: NdDam,
   data: Pick<NdData, "dwr" | "nidSource"> & { dwrSource?: DwrSource | null },
   current?: DamRecord,
-): { patch: Partial<DamRecord>; replaced: string[] } {
+  fresh?: Pick<DamRecord, "startPool" | "roughness">,
+): { patch: Partial<DamRecord>; replaced: string[]; otherDam: boolean } {
   const asOf = data.nidSource.fetchedUtc.slice(0, 10);
   const dwr = data.dwr.get(d.nid);
   const h = heightFor(d, dwr);
@@ -423,14 +431,34 @@ export function prefillPatch(
       receptors: [],
       receptorSource: "nd911",
       nd911AutoAdded: undefined,
+      nd911Removed: undefined,
+      nd911RemovedPartial: undefined,
+      nd911RunKey: undefined,
       nd911: undefined,
       judgmentAsProbable: false,
     } as Partial<DamRecord>);
     if (current?.surfaceAreaAc != null) replaced.push("surfaceAreaAc");
     if (current?.classOfRecord) replaced.push("classOfRecord");
     if (current?.geometry) replaced.push("geometry");
+    // Only over a record that exists: a new one is spread under this patch with its shared defaults already set.
+    if (current) {
+      Object.assign(patch, {
+        resultsOfRecord: undefined,
+        sourceOfRecordChoice: undefined,
+        lisflood: undefined,
+        startPool: fresh?.startPool,
+        startPoolFt: undefined,
+        roughness: fresh?.roughness,
+        demCheckedKeep: undefined,
+      } as Partial<DamRecord>);
+      if (current.resultsOfRecord) replaced.push("resultsOfRecord");
+      if (current.lisflood) replaced.push("lisflood");
+      if ((current.startPool ?? "top") !== (fresh?.startPool ?? "top") || current.startPoolFt != null) replaced.push("startPool");
+      if (JSON.stringify(current.roughness ?? {}) !== JSON.stringify(fresh?.roughness ?? {})) replaced.push("roughness");
+      if (current.demCheckedKeep) replaced.push("demCheckedKeep");
+    }
   }
-  return { patch, replaced };
+  return { patch, replaced, otherDam };
 }
 
 /** The confirm dialog's text. */

@@ -173,6 +173,79 @@ def held_run(tmp):
           all(k.get("view") is not None for k in calls), [sorted(k) for k in calls])
 
 
+def _house_and_its_address(house_at, address_at):
+    """An NSI house (point) and a 911 point with no building of the same dwelling."""
+    x, y = T.X0, T.Y0
+    far = create_memory_layer("Outlines", WKB_POLYGON, _crs(), [QgsField("building", FT_STRING)])
+    f = QgsFeature(far.fields())
+    f.setGeometry(T._square(x + 4, y - 4, x + 5, y - 3))
+    f.setAttributes(["shed"])
+    far.dataProvider().addFeatures([f])
+    nsi = T._point_layer("NSI", _crs(), [QgsField("fd_id", FT_INT), QgsField("occtype", FT_STRING),
+                                         QgsField("val_struct", FT_INT)],
+                         [((x + house_at[0], y - house_at[1]), (1, "RES1-1SNB", 100000))])
+    pts = T._point_layer(
+        "NDGISHUB_address_points", _crs(),
+        [QgsField("Add_Number", FT_INT), QgsField("St_Name", FT_STRING),
+         QgsField("Placement", FT_STRING), QgsField("Place_Type", FT_STRING)],
+        [((x + address_at[0], y - address_at[1]), (77, "ELM", "Unknown", "Unknown"))])
+    return dict(osm_layer=far, point_sources=[("NSI", nsi), ("NDGISHUB", pts)])
+
+
+def hidden_address_run(tmp):
+    """2.30.0: the house is dry and its 911 address is 7 ft deep in the high danger zone."""
+    res, out, _log, _labels, _seen = _run(tmp, "Hidden",
+                                          **_house_and_its_address((80.5, 0.5), (90.5, 20.5)))
+    lone = [s for s in res["structs"] if s.get("lone_address")]
+    host = [s for s in res["structs"] if any(q.get("nsi") for q in s["sources"])]
+    check("the case: one dwelling, dry at the house, deep at its 911 point",
+          len(lone) == 1 and len(host) == 1 and not host[0].get("max_depth")
+          and (lone[0].get("dup_of") or [None])[0] == host[0]["id"]
+          and lone[0].get("max_depth") == 7.0, [(s["id"], s.get("dup_of"), s.get("max_depth"))
+                                                for s in res["structs"]])
+    nd, tm = res["nd"], res["tm11"]
+    check("it is counted once, where it floods",
+          (nd["cls"], nd["counts"]["habitable_probable"], tm["lij"], tm["cls"])
+          == ("High", 1, 3, "Significant"), (nd["cls"], nd["counts"], tm["lij"], tm["cls"]))
+    row = [r for r in _text(out, "Habitable_Structures*.csv").splitlines()
+           if "flooded worse" in r or "counted here, once" in r]
+    check("the notes say which record counts", len(row) >= 1, row)
+
+
+def increment_run(tmp):
+    """2.30.0: the 911 point floods as deep without the breach, the house only with it."""
+    import numpy as np
+    from osgeo import gdal
+    folder = os.path.join(tmp, "base")
+    os.makedirs(folder)
+    paths, _layers = T._make_rasters(folder)
+    ds = gdal.Open(paths["depth"], gdal.GA_Update)
+    a = ds.GetRasterBand(1).ReadAsArray()
+    a[:, :80] = np.where(a[:, :80] > 0, 0.0, a[:, :80])
+    ds.GetRasterBand(1).WriteArray(a)
+    ds = None
+    breach = os.path.join(tmp, "br")
+    os.makedirs(breach)
+    bp, _layers = T._make_rasters(breach)
+    res, _out, _log, _labels, _seen = _run(
+        tmp, "Increment", **dict(
+            _house_and_its_address((60.5, 20.5), (90.5, 20.5)),
+            scenarios=[Scenario("No breach", paths["depth"], paths["vel"], None,
+                                role="baseline"),
+                       Scenario("Breach", bp["depth"], bp["vel"], bp["arr"],
+                                baseline="No breach")]))
+    tm, total = res["tm11"], res["results"]["Breach"].get("tm11_total") or {}
+    check("the breach is charged with the house it floods",
+          (tm["lij_structures_high"], tm["lij_structures_judgment"]) == (0, 3), tm)
+    check("the total counts the dwelling at its worse place",
+          (total.get("lij_structures_high"), total.get("lij_structures_judgment")) == (3, 0),
+          total)
+    host = [s for s in res["structs"] if any(q.get("nsi") for q in s["sources"])][0]
+    conseq = res["results"]["Breach"]["conseq"]
+    check("its loss of life is the house's", (host.get("par"), host.get("persons")) == (3.0, 3)
+          and conseq["par"] == 3.0, (host.get("par"), host.get("persons"), conseq))
+
+
 def series_row():
     dams = [{"name": n, "arrival": True, "class": {
         "nd": "Low", "tm11": "Low", "lij": 0.0, "time": "", "plugin_version": "",
@@ -222,6 +295,8 @@ def main():
     try:
         incomplete_run(tmp)
         held_run(tmp)
+        hidden_address_run(tmp)
+        increment_run(tmp)
         series_row()
         ensemble_reference(tmp)
     finally:

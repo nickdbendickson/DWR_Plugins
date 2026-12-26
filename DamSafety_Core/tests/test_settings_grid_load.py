@@ -1,4 +1,4 @@
-"""Core 1.30.2: Load... in the settings grid (DamSafety_Core/ui/suite_settings.py) must not write any file.
+"""Core 1.30.3: Load... in the settings grid (DamSafety_Core/ui/suite_settings.py) must not write any file.
 
 It called on_change (each window's autosave, which writes to the path in the window's file box) before on_file
 (which moves the box), so loading file B wrote B's values over file A, the one that was open. It also kept A's
