@@ -396,7 +396,9 @@ Nothing downloads when QGIS or the window opens.
 7. Run breach flood simulations - several dams at once; engines: LISFLOOD-FP ACC or FV1, or
    the built-in engine (no install), optionally with the reservoir in the grid and a gradual
    breach. Automatic cell size, downstream corridor, run length, clip growth, road-crossing
-   cuts and cascade check. Resumable.
+   cuts and cascade check. Resumable: a finished dam is read back while its hydrograph, breach
+   point, terrain, roughness, grid, times, lines and buildings are the same (0.84.0), else it is
+   run again; floods made before 0.84.0 have no record of these and are run again once.
 7b. Detailed runs with ND Breach Runner - sends the dams that matter (default: High and Medium
    from tool 8) to the ND Dam Breach Runner plugin and brings its class back (see below).
 8. Hazard classification - ND Dam Safety Standards Sec. 5.2 / 5.3 through core/nd_hazard.py
@@ -436,9 +438,11 @@ the same class from the same flood. Never edit the copies; re-copy them from the
 converts the screening's metres and m/s to feet and ft/s.
 
 - What is checked (5.2 / 5.3): habitable structures, roads, railroads, lifeline facilities
-  (optional layer, points or polygons) and the other dams of the input layer that the flood
-  reaches (5.3 cascading: the dam gets at least their existing class - `haz_existing`, or DWR
-  `hazard_cla`; an unknown class is taken as Medium and listed as a data gap).
+  (optional layer, points or polygons) and the other dams that the flood reaches, in the input
+  layer and (0.84.0) in the whole DWR / NID inventory (5.3 cascading: the dam gets at least their
+  existing class - `haz_existing`, or DWR `hazard_cla`; an unknown class is taken as Medium and
+  listed as a data gap). `hz_dams` says which dams were known; without an inventory `hz_gaps` says
+  5.3 was not checked, and a class below High goes to review.
 - Habitable structures: potentially lethal on the charts -> High; inundated at any depth ->
   at least Medium (economic loss). A habitable structure in the charts' judgment zone is
   Medium by rule (PierreD, 10/30/2026: not potentially lethal; the old setting that made it High
