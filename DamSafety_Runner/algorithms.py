@@ -3832,7 +3832,11 @@ class EstimateAlgorithm(RunDamAlgorithm):
             return {"REPORT": msg}
         feedback.pushInfo("Timing a test flood...")
         with tempfile.TemporaryDirectory(prefix="ndbreach_cal_") as tmp:
-            rate = lfmod.calibrate(st.lisflood_exe, tmp, st.threads)
+            try:
+                rate = lfmod.calibrate(st.lisflood_exe, tmp, st.threads,
+                                       boann_precision=st.boann_precision)
+            except lfmod.ModelError as e:
+                raise QgsProcessingException("The test flood did not run: {}".format(e))
         if not rate:
             raise QgsProcessingException("The LISFLOOD-FP test flood did not run; use 'Check "
                                          "the model installation'.")

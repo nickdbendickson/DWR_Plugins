@@ -591,6 +591,120 @@ def boann_monte_carlo_keys_name_version_device_and_solver():
 
 
 @test
+def boann_estimate_times_its_test_flood_in_the_precision_asked():
+    """calibrate() passes the precision on, and one that cannot run says why."""
+    d = tempfile.mkdtemp(prefix="ndbr_prec_")
+    seen = []
+
+    def solver(par, backend=None, **kw):
+        seen.append(kw.get("precision", "not passed"))
+        return dict(CPU_STATS)
+    try:
+        with _env("cpu"), mock.patch.object(mf, "run_par", solver), \
+                mock.patch.dict(lf.RATES, clear=True):
+            assert lf.calibrate(lf.GPU_EXE, os.path.join(d, "a"), boann_precision="double")
+            assert lf.calibrate(lf.GPU_EXE, os.path.join(d, "b"))
+            os.environ[VAR] = "cpu32"
+            try:
+                lf.calibrate(lf.GPU_EXE, os.path.join(d, "c"), boann_precision="double")
+            except lf.ModelError as e:
+                assert "cpu32" in str(e), e
+            else:
+                raise AssertionError("no error")
+            assert lf.calibrate(os.path.join(d, "no_lisflood"), os.path.join(d, "e")) is None
+        assert seen == ["double", "not passed"], seen
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def boann_fv1_check_of_a_lisflood_study_is_not_reused_in_another_precision():
+    """The FV1 check of a Monte Carlo study is a Boann run on any study engine. The keys of a study
+    with no precision, and of a Boann study, which holds it already, do not move."""
+    from nd_breach_runner.core import probabilistic as pm
+    from nd_breach_runner.tests.synthetic import SyntheticTerrain, npy_writer
+    d = tempfile.mkdtemp(prefix="ndbr_prec_")
+
+    def study(prec, exe=sys.executable):
+        logs, st = [], _settings(lisflood_exe=exe, products=False, max_iterations=1)
+        st.boann_precision = prec
+        with _boann_models(PLAN_CPU):
+            r = pm.run_probabilistic(_dam(), (0.0, 0.0), st, SyntheticTerrain(), npy_writer,
+                                     os.path.join(d, "B" if exe == lf.GPU_EXE else "L"), n=3,
+                                     seed=7, eap_bands=True, fv1_check=True, log=logs.append)
+        assert r.resumed in (0, 3), r.resumed
+        return r.resumed, any("reusing the finished FV1 run" in m for m in logs), r.eap_fv1_error
+    try:
+        with _env("cpu"):
+            assert study(None)[:2] == (0, False)
+            assert study(None)[:2] == (3, True)
+            assert study("double")[:2] == (3, False)        # LISFLOOD-FP's runs stay, the check does not
+            assert study("double")[:2] == (3, True)
+            os.environ[PVAR] = "quad"
+            resumed, reused, why = study(None)
+            assert (resumed, reused) == (3, False) and "quad" in why, why
+            os.environ.pop(PVAR)
+            # the keys as 3.189.0 wrote them
+            parts, real = [], wf._hash
+
+            def spy(*a):
+                if len(a) == 3 and isinstance(a[2], dict) and "fv1_check" in a[2]:
+                    parts.append(a[2])
+                return real(*a)
+            with mock.patch.object(wf, "_hash", spy):
+                study("double", lf.GPU_EXE)
+                study(None)
+                os.environ[VAR] = "no such device"
+                study(None)
+            assert [sorted(p) for p in parts] == [["engine", "fv1_check"]] * 3, parts
+    finally:
+        shutil.rmtree(d, True)
+
+
+@test
+def boann_precision_reaches_the_test_flood_of_the_estimates():
+    """The Estimate tool and `ndbreach estimate` time it in the run's precision, and pass on what
+    Boann says when it cannot run."""
+    import importlib
+    from nd_breach_runner.scripts import ndbreach_cli as cli
+    from nd_breach_runner.tests import fake_qgis as fq
+    fq.install()
+    import nd_breach_runner.algorithms as algs
+    importlib.reload(algs)
+    seen = []
+
+    def timed(exe, workdir, threads=0, boann_precision=None, **k):
+        seen.append((exe, threads, boann_precision))
+        raise lf.ModelError("Boann's own words")                # each caller stops here
+    for prec in (None, "single", "double"):
+        st = wf.RunSettings(lisflood_exe=lf.GPU_DG2_EXE, threads=3)
+        st.boann_precision = prec
+        del seen[:]
+        p = types.SimpleNamespace(st=st, dam=None, dam_xy=None, inflow_xy=None, folder="", notes=[],
+                                  setup=types.SimpleNamespace(terrain=None))
+        with mock.patch.object(lf, "calibrate", timed), \
+                mock.patch.object(wf, "preview", lambda *a, **k: {"breach_occurs": True}), \
+                mock.patch.object(cli, "load_config", lambda c: None), \
+                mock.patch.object(cli, "prepare", lambda c, a: p), \
+                mock.patch.object(algs.EstimateAlgorithm, "prepare",
+                                  lambda *a: (None, st, None, None, None, None, "")):
+            try:
+                algs.EstimateAlgorithm().processAlgorithm({}, fq.QgsProcessingContext(),
+                                                          fq.QgsProcessingFeedback())
+            except algs.QgsProcessingException as e:
+                assert "Boann's own words" in str(e), e
+            else:
+                raise AssertionError("no message")
+            try:
+                cli.cmd_estimate(types.SimpleNamespace(config=""))
+            except cli.CliError as e:
+                assert "Boann's own words" in str(e), e
+            else:
+                raise AssertionError("no message")
+        assert seen == [(lf.GPU_DG2_EXE, 3, prec)] * 2, seen
+
+
+@test
 def boann_monte_carlo_study_stops_when_the_gpu_fails():
     """A failed GPU is not a failed sample: the study stops and goes on from there when run again.
     Any other model error still leaves one run out."""
