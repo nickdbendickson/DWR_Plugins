@@ -719,9 +719,46 @@ def _from_package(slot, work, settings):
 
 
 # --------------------------------------------------------------- statuses --
-def statuses(work, settings):
+def _older_than_inputs(work, key):
+    """Why a done step is older than what it was made from; '' when it is not."""
+    changed = changed_inputs(work, key)
+    if changed is not None:                                      # 0.11: by content (manifest)
+        return "input(s) changed since this step ran: {}".format(", ".join(changed)) if changed else ""
+    mt = _mtime(work, key)                                       # no manifest: by dates
+    newer = [r for r in _flat_requirements(key) if is_done(work, r)
+             and mt is not None and (_mtime(work, r) or 0) > mt + 1]
+    return "step {} was run again after this one".format(", ".join(newer)) if newer else ""
+
+
+def _wants_quick_screen(settings, include=None):
+    """Is the quick screen (6) part of the run? `include`: the run's optional steps; None = the window's choice."""
+    return "6" in (((settings or {}).get("chain", DEFAULT_SETTINGS["chain"]) or ()) if include is None else include)
+
+
+def quick_screen(work, settings, include=None):
+    """0.84.0: step 6's layer when steps 7 and 12 may leave out the dams it cleared: step 6 is part of the run, and
+    its layer is not older than what it was made from. None otherwise: every dam is simulated."""
+    if not _wants_quick_screen(settings, include) or not out(work, "6"):
+        return None
+    # 0.52.0: nor one made before the rating guard and the corridor
+    return None if results_moved(work, "6") or _older_than_inputs(work, "6") else out(work, "6")
+
+
+def _quick_screen_outdated(work, settings, include=None):
+    """Why step 7's floods rest on a quick screen this run would not use; '' when they do not."""
+    left_out = (sim_status_counts(work) or {}).get("triage")
+    if left_out and not _wants_quick_screen(settings, include):
+        return "the quick screen (6) left out {} dam(s) and is not part of this run".format(len(left_out))
+    used = (((manifest_of(work, "7") or {}).get("inputs") or {}).get("DAMS") or {}).get("path") or ""
+    if os.path.basename(used) == LAYOUT["6"]["OUT"] and not quick_screen(work, settings, ("6",)):
+        return "it read the quick screen (6), which is out of date"
+    return ""
+
+
+def statuses(work, settings, include=None):
     """[(step, title, state, note)] for the window. state: 'done', 'stale' (an earlier step was
-    run again after this one), 'ready', 'waiting', 'optional'. note: what is missing or why."""
+    run again after this one), 'ready', 'waiting', 'optional'. note: what is missing or why.
+    `include`: the optional steps of a run in order (None: the ones ticked in the window)."""
     rows = []
     for key in KEYS:
         done = is_done(work, key)
@@ -738,8 +775,8 @@ def statuses(work, settings):
             rows.append((key, TITLE[key], "done", "made by step 16 (ponds and dugouts)"))
             continue
         if done:
-            changed = changed_inputs(work, key)
-            moved = results_moved(work, key)
+            older = _older_than_inputs(work, key)
+            moved = results_moved(work, key) or (_quick_screen_outdated(work, settings, include) if key == "7" else "")
             failed = failed_floods(work, retry_only=True) if key == "7" else []
             if failed:
                 state = "stale"
@@ -749,22 +786,11 @@ def statuses(work, settings):
             elif moved:
                 state = "stale"
                 notes.insert(0, moved)
-            elif changed is not None:                            # 0.11: by content (manifest)
-                if changed:
-                    state = "stale"
-                    notes.insert(0, "input(s) changed since this step ran: {}".format(
-                        ", ".join(changed)))
-                else:
-                    state = "done"
-            else:                                                # no manifest: by dates
-                mt = _mtime(work, key)
-                newer = [r for r in _flat_requirements(key) if is_done(work, r)
-                         and mt is not None and (_mtime(work, r) or 0) > mt + 1]
-                if newer:
-                    state = "stale"
-                    notes.insert(0, "step {} was run again after this one".format(", ".join(newer)))
-                else:
-                    state = "done"
+            elif older:
+                state = "stale"
+                notes.insert(0, older)
+            else:
+                state = "done"
         elif missing:
             state = "waiting"
             notes.insert(0, "needs step {}".format(" and ".join(missing)))
@@ -932,9 +958,10 @@ def _saved_field_map(work, S):
     return saved
 
 
-def defaults(step, work, settings):
+def defaults(step, work, settings, include=None):
     """The parameters to fill in for tool `step` (only values that are known; a parameter
-    left out keeps its own default)."""
+    left out keeps its own default). `include`: the optional steps of a run in order (None: the
+    ones ticked in the window)."""
     S = default_settings()
     S.update(settings or {})
     p = {}
@@ -958,9 +985,8 @@ def defaults(step, work, settings):
         return out(work, st, param)
 
     def triage():
-        # 0.52.0: never a triage made before the rating guard and the corridor (tool 7 would skip its clears);
-        # tool 5's dams instead (every dam simulated) until step 6 is run again
-        return None if results_moved(work, "6") else o("6")
+        # tool 7 skips the dams it cleared; when it may not be used, tool 5's dams (every dam simulated)
+        return quick_screen(work, S, include)
 
     def dugouts():
         """0.17.54: the DWR dugouts (points and polygons) of the suite folder for tools 1 and 16,
@@ -1595,7 +1621,7 @@ def chain_next(work, settings, include=(), ran=()):
     optional ones in `include`) that is not done - or is out of date - in workflow order, 7b
     never, a step at most once per chain (`ran`). (None, "") when nothing is left; (None,
     text) when the next step cannot start."""
-    rows = {k: state for k, _t, state, _n in statuses(work, settings)}
+    rows = {k: state for k, _t, state, _n in statuses(work, settings, include)}
     both = "18" in include
     for key in KEYS:
         if key in CHAIN_SKIP or key in ran:
@@ -1614,7 +1640,7 @@ def chain_next(work, settings, include=(), ran=()):
 def chain_plan(work, settings, include=()):
     """The steps a run in order is expected to run: those not done or out of date, and every step
     that follows one of them (it is out of date once the earlier one has run again)."""
-    rows = {k: state for k, _t, state, _n in statuses(work, settings)}
+    rows = {k: state for k, _t, state, _n in statuses(work, settings, include)}
     plan = []
     both = "18" in include                               # 0.13: dams AND ponds in one folder
     for key in KEYS:
@@ -1871,7 +1897,7 @@ class Chain(object):
                                         "layer.".format(", ".join(self.ran) or "none", flood))
             return self._end(True, "Nothing left to run; ran step(s) {}.".format(
                 ", ".join(self.ran) or "none (all were done)"))
-        aid, params = algorithm_id(step), defaults(step, self.work, S)
+        aid, params = algorithm_id(step), defaults(step, self.work, S, self.include)
         lacks = chain_problems(step, self.work, S)
         if self.problems:
             lacks += list(self.problems(step, aid, params) or [])
