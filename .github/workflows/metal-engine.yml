@@ -20,6 +20,7 @@ on:
       - "DamSafety_Runner/tests/test_boann_metal_more.py"
       - "DamSafety_Runner/tests/test_boann_metal_private.py"
       - "DamSafety_Runner/tests/test_boann_first_step.py"
+      - "DamSafety_Runner/tests/test_boann_fv_rain.py"
       - "DamSafety_Runner/tests/test_boann_breach_trigger.py"
       - "DamSafety_Runner/tests/test_boann_breakline_thin_fill.py"
       - "DamSafety_Runner/tests/test_boann_structure.py"
@@ -139,8 +140,10 @@ jobs:
         run: python -m nd_breach_runner.tests.test_boann_metal_more
       - name: Grids in the GPU's own memory (DAMSAFETY_MF_METAL_MEM=private changes no result)
         run: python -m nd_breach_runner.tests.test_boann_metal_private
-      - name: First step of an inflow on dry ground (FV2 and DG2 make no water)
+      - name: First step of an inflow on dry ground (FV1, FV2, DG2, fvq and sub-grid FV)
         run: python -m nd_breach_runner.tests.test_boann_first_step
+      - name: Rain on deep water in the finite-volume solvers (Metal GPU == CPU build)
+        run: python -m nd_breach_runner.tests.test_boann_fv_rain
       - name: Rain on a deep reservoir reaches the breach trigger (ACC, float32)
         run: >-
           python -c "from nd_breach_runner.tests import test_boann_breach_trigger as t;

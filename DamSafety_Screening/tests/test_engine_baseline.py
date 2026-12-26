@@ -149,7 +149,7 @@ r7 = rn.simulate(case, load_dem, opts=dict(opts, buildings="float", bld_polys=po
 assert r7["status"] == "FAILED" and any("buildings mode" in n for n in r7["notes"])
 
 # ---- Boann ACC on 10 m cells ------------------------------------------------------------------
-# 14.15.1 gave a peak depth of 15.28 m here, 53 checkerboarded cells and status 'ok'; 15.0.1 gives 5.22 m and
+# 14.15.1 gave a peak depth of 15.28 m here, 53 checkerboarded cells and status 'ok'; 15.0.1 and 16.1.0 give 5.22 m and
 # none. The first 70 minutes of the flood, and 20 m cells, do not show it.
 from core import metalflood as mf  # noqa: E402
 ok, why = mf.available()

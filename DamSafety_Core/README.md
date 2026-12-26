@@ -24,7 +24,7 @@ silicon and Intel) under `boann/hydro/prebuilt/<platform>/`. Without them (a zip
 checkout) the first run compiles the CPU library once with `c++`, `clang++` or `g++` (on Windows
 MinGW-w64 `g++`). On a Mac with Apple silicon Boann uses the Metal GPU with nothing to install.
 On Windows with an Intel Arc, ACC, FV1, FV2, DG2 and sub-grid FV run on the Arc through OpenCL.
-`DAMSAFETY_MF_BACKEND=metal|opencl|cpu` forces a back end. Boann also runs on its own:
+`DAMSAFETY_MF_BACKEND=metal|opencl|cpu` forces a back end. From Boann 16.1.0, `DAMSAFETY_MF_PRECISION=single|double` asks for a precision; unset, each solver keeps the precision it already used. Boann also runs on its own:
 `python3 -m boann.hydro --help` from this folder, and `boann init --preset everyday|final|screen`
 writes a starting case file.
 

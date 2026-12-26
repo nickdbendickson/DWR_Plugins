@@ -29,9 +29,9 @@ from nd_breach_runner.core.metalflood.culvert_cases import _asc
 from nd_breach_runner.tests.registry import Skip, test
 
 HERE = os.path.dirname(os.path.abspath(mfb.__file__))
-COPIED = ("mf_vel", "mf_mm", "mf_froude", "mf_srm_bed", "mf_srm", "mf_crest", "mf_hllc",
+COPIED = ("mf_vel", "mf_add", "mf_book", "mf_booked", "mf_mm", "mf_froude", "mf_srm_bed", "mf_srm", "mf_crest", "mf_hllc",
           "mf_ghost_wall", "mf_free_un", "mf_ghost_level", "mf_series", "mf_free_und",
-          "mf_edge_face", "mf_crest_cap",
+          "mf_edge_face", "mf_crest_cap", "mf_src_dt",
           # Boann 12.4.0: the culvert link
           "mf_ctab", "mf_patch_eta", "mf_patch_depth", "mf_culvert_clear", "mf_pump",
           "mf_culvert_rate", "mf_culvert_apply",
@@ -562,11 +562,10 @@ def boann_fvq_metal_matches_cpu_build():
     _need_cpu_build()
     print("  fvq Metal vs CPU: {}".format(fvq_gpu_vs_cpu("metal")))
 
-
 if __name__ == "__main__":
-    from nd_breach_runner.tests.registry import TESTS
-    for fn in TESTS:
-        if fn.__module__ == "__main__" or fn.__module__.endswith("test_boann_fvq"):
+    from nd_breach_runner.tests.registry import TESTS, Skip
+    for fn in list(TESTS):
+        if fn.__module__ == "__main__":
             try:
                 fn()
                 print("ok  ", fn.__name__, flush=True)

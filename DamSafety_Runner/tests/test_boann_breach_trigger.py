@@ -21,7 +21,7 @@ from nd_breach_runner.core.metalflood import engine_acc9 as e9
 from nd_breach_runner.core.metalflood import engine_fv as efv
 from nd_breach_runner.tests.test_boann_accq import _need_cpu_build
 from nd_breach_runner.tests.test_boann_qt_breach import _deck, _fine, _grid, _out, _ridge, _run
-from nd_breach_runner.tests.registry import test
+from nd_breach_runner.tests.registry import Skip, test
 
 KINDS = ("fv", "acc", "fvq", "accq")
 
@@ -562,27 +562,36 @@ def breach_trigger_is_met_however_often_it_is_checked():
 def _reservoir_rain(backend):
     """12.5 mm/h on a closed reservoir 90 m deep: a trigger 0.02 m above it is met after 96 minutes."""
     from nd_breach_runner.core.metalflood import engine_accq as eaq
+    from nd_breach_runner.core.metalflood import engine_fv as ef
+    from nd_breach_runner.core.metalflood import engine_fvq as efq
     from nd_breach_runner.core.metalflood import qtmesh
     z, h = np.zeros((10, 10)), np.full((10, 10), 90.0)
     cells = [[5, 5, 0.0]]
     spec = dict(version=1, start_s=10.0, formation_s=600.0, invert_start_m=95.0, invert_final_m=94.0,
                 bottom_width_final_m=30.0, side_slope_h=1.0, update_s=300.0, trigger_level_m=90.02,
                 trigger_duration_s=0.0, cells=cells)
-    for kind in ("acc", "accq"):
+    runs = {"acc": e9.run_par, "accq": eaq.run_par, "fvq": efq.run_par,
+            "fv": ef.run_par, "fv2": lambda p, **k: ef.run_par(p, order=2, **k),
+            "dg2": lambda p, **k: ef.run_par(p, order=3, **k)}
+    for kind, run in runs.items():
+        if kind[:2] in ("fv", "dg") and backend == "cpu32":
+            continue                            # they compute in float32 on every backend
         d = tempfile.mkdtemp(prefix="btr_deep_")
         try:
             par = _deck(d, z, h, cells, np.ones_like(h), spec, 7200.0, 30.0)
+            if kind[:2] in ("fv", "dg"):        # they take no pool mask in the rain
+                with open(os.path.join(d, "run.breach.json"), "w", encoding="utf-8") as f:
+                    json.dump(spec, f)
             with open(os.path.join(d, "run.rain"), "w", encoding="utf-8") as f:
                 f.write("c\n2 seconds\n12.5 0\n12.5 1e7\n")
             with open(par, "a", encoding="utf-8") as f:
                 f.write("rainfall run.rain\nfpfric 0.03\n")
-            kw = {"levels": np.zeros(qtmesh.tiles_of(*z.shape), int)} if kind == "accq" else {}
-            st = (eaq if kind == "accq" else e9).run_par(par, backend=backend, log=lambda *_a, **_k: None,
-                                                         **kw)
+            kw = {"levels": np.zeros(qtmesh.tiles_of(*z.shape), int)} if kind.endswith("q") else {}
+            st = run(par, backend=backend, log=lambda *_a, **_k: None, **kw)
             rise = (st["final_volume_m3"] - st["initial_volume_m3"]) / (h.size * 900.0)
             assert abs(rise - 0.025) < 5e-5, (kind, backend, rise)
-            assert st["breach_trigger"]["triggered_at_s"] in (5710.0, 6010.0), (kind, backend,
-                                                                               st["breach_trigger"])
+            tr = st.get("breach_trigger") or st["breach"]
+            assert tr["triggered_at_s"] in (5710.0, 6010.0), (kind, backend, tr)
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -590,7 +599,8 @@ def _reservoir_rain(backend):
 @test
 def breach_trigger_is_met_by_rain_on_a_deep_reservoir_in_float32():
     """15.0.0: in float32 ACC and its quadtree lost all rain on more than 64 m of water. A reservoir 90 m
-    deep rose 0 m in 300 mm of it, and its breach never fired, with no warning of either."""
+    deep rose 0 m in 300 mm of it, and its breach never fired, with no warning of either. 16.0.0: the
+    same in FV1, FV2, DG2 and the quadtree FV1."""
     _need_cpu_build()
     for backend in ("cpu", "cpu32"):
         _reservoir_rain(backend)
@@ -623,3 +633,13 @@ def breach_trigger_duration_is_met_a_rounding_before_its_end():
     assert t - 116400.0 < 3600.0 - 1e-7 and tr.observe(t, 5.1) and tr.fired_at == t
     tr = btr.LevelTrigger(5.0, 3600.0)
     assert not tr.observe(116400.0, 5.1) and not tr.observe(119999.9, 5.1) and tr.observe(120000.0, 5.1)
+
+if __name__ == "__main__":
+    from nd_breach_runner.tests.registry import TESTS, Skip
+    for fn in list(TESTS):
+        if fn.__module__ == "__main__":
+            try:
+                fn()
+                print("ok  ", fn.__name__, flush=True)
+            except Skip as e:
+                print("skip", fn.__name__, e, flush=True)

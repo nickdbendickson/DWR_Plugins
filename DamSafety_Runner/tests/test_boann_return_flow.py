@@ -14,9 +14,16 @@ import tempfile
 import numpy as np
 
 from nd_breach_runner.core.metalflood import losses, outputs
-from nd_breach_runner.tests.registry import test
 from nd_breach_runner.tests.test_boann_losses import RAIN, _engines
-from nd_breach_runner.tests.test_boann_rain import _deck, _need_cpu_build, _slope
+from nd_breach_runner.tests.test_boann_rain import _deck, _slope
+from nd_breach_runner.tests.registry import Skip, test
+
+def need_cpu_build():
+    from nd_breach_runner.core.metalflood import backends as _be
+    if _be.prebuilt_available():
+        return
+    if not _be.find_compiler():
+        raise Skip("no C++ compiler for the engine's CPU build")
 
 B, K_H = 0.4, 2.0
 RET = ("return_frac {}".format(B), "return_k_h {}".format(K_H))
@@ -28,7 +35,7 @@ def boann_return_flow_store_balance_and_drain():
     the store is B x what soaked in; after the rain the store drains as exp(-dt / K) exactly
     (two runs, 1.5 h and 4 h); the box holds the net rain plus the return; the mass check
     closes."""
-    _need_cpu_build()
+    need_cpu_build()
     z = np.full((8, 10), 50.0)
     area = z.size * 100.0
     for name, run, extra in _engines():
@@ -60,7 +67,7 @@ def boann_return_flow_lifts_the_flow_between_two_bursts():
     """Two 1 h bursts of 30 mm/h, 3 h apart, on a sloping plane with a free east edge, CN 75.
     With return flow the outflow in the gap is higher, the total outflow is higher, and the
     extra outflow is no more than what came back."""
-    _need_cpu_build()
+    need_cpu_build()
     rain = ((30.0, 0.0), (30.0, 0.9999), (0.0, 1.0), (0.0, 3.9999), (30.0, 4.0), (30.0, 4.9999),
             (0.0, 5.0), (0.0, 8.0))
     for name, run, extra in _engines():
@@ -90,7 +97,7 @@ def boann_return_flow_lands_on_deep_water_in_float32():
     """15.0.0: what comes back in a loss interval is a few micrometres, less than half the spacing of
     float32 numbers at 150 m, and every interval of it was rounded away and booked nowhere (at 70 m a
     tenth too much came back, or a quarter of it). It is owed to the cell until it lands."""
-    _need_cpu_build()
+    need_cpu_build()
     from nd_breach_runner.core.metalflood import engine_accq as eq
     from nd_breach_runner.core.metalflood import engine_fv, engine_fvq, engine_nit
     from nd_breach_runner.core.metalflood import engine_acc9 as e9
@@ -133,7 +140,7 @@ def boann_return_flow_lands_on_deep_water_in_float32():
 def boann_return_flow_zero_writes_the_same_files():
     """return_frac 0 is off: the run writes the same depth, mass and infiltration files as a
     deck without the words."""
-    _need_cpu_build()
+    need_cpu_build()
     for name, run, extra in _engines():
         d = tempfile.mkdtemp(prefix="ret_zero_" + name + "_")
         try:
@@ -154,7 +161,7 @@ def boann_return_flow_zero_writes_the_same_files():
 def boann_return_flow_restart_resumes_bit_for_bit():
     """Return flow resumed from a restart file writes the same files as the uninterrupted run
     (the store is in the restart file), ACC, FV1 and NIT."""
-    _need_cpu_build()
+    need_cpu_build()
     from nd_breach_runner.core.metalflood import cli
     from nd_breach_runner.core.metalflood.cases import valley_deck
     from nd_breach_runner.tests.test_boann_restart import _compare
@@ -204,3 +211,38 @@ def boann_return_flow_refusals():
             assert word in str(e), (par, e)
         else:
             raise AssertionError("not refused: {}".format(par))
+
+
+@test
+def boann_return_flow_alone_is_water_the_run_held():
+    """16.0.0: 3 mm/h on dry ground that takes 5 all soak in, and half of it comes back: the only water there.
+    The volume error was held against the rain left on the grid, 3e-13 m3, and correct runs warned of errors of
+    up to 511288218 %."""
+    need_cpu_build()
+    import json
+    from nd_breach_runner.core.metalflood import cli
+    from nd_breach_runner.tests.test_boann_acc9 import Case
+    y, x = np.mgrid[0:14, 0:14].astype(float)
+    c = Case(30.0 * (0.05 * np.abs(x - 7.0) + 0.02 * y), dx=30.0, n=0.03, sim=3600.0,
+             rain="c\n2 seconds\n3 0\n3 1e6\n",
+             extra="losses greenampt\nga_ks 5\nga_psi 50\nga_dtheta 0.2\nreturn_frac 0.5\nreturn_k_h 0.3\n")
+    try:
+        for solver in ("acc", "accq", "nit", "fv", "fv2", "dg2", "fvq"):
+            s = cli.run(c.par, solver=solver, backend="cpu", quiet=True, products="none")
+            assert s["return_m3"] > 100.0 and s["rain_m3"] < 1e-3, (solver, s["return_m3"], s["rain_m3"])
+            with open(os.path.join(c.d, "res", "run_run.json"), encoding="utf-8") as f:
+                r = json.load(f)
+            assert not [w for w in r["warnings"] if "volume error" in w], (solver, r["warnings"])
+            assert abs(r["mass_balance"]["error_pct"]) < 1e-4, (solver, r["mass_balance"])
+    finally:
+        c.close()
+
+if __name__ == "__main__":
+    from nd_breach_runner.tests.registry import TESTS, Skip
+    for fn in list(TESTS):
+        if fn.__module__ == "__main__":
+            try:
+                fn()
+                print("ok  ", fn.__name__, flush=True)
+            except Skip as e:
+                print("skip", fn.__name__, e, flush=True)

@@ -34,6 +34,8 @@ def boann_params_abi_matches_the_kernels_for_every_spec():
     _need_compiler()
     specs = [be.FV_SPEC, be.FV2_SPEC, be.DG2_SPEC, be.FVQ_SPEC,
              ab.ACC9_SPEC, ab.ACCQ_SPEC, nb.NIT_SPEC, sb.SUBFV_SPEC]
+    specs += [be.double_spec(s) for s in (be.FV_SPEC, be.FV2_SPEC, be.DG2_SPEC, be.FVQ_SPEC,
+                                          sb.SUBFV_SPEC)] + [ab.ACC9_GPU_SPEC, nb.NIT_SPEC_F32]
     checked = 0
     for spec in specs:
         path = be.build_cpu_library(spec, log=_quiet)
@@ -47,3 +49,14 @@ def boann_params_abi_matches_the_kernels_for_every_spec():
                 spec.name, got, want))
         checked += 1
     assert checked == len(specs), "not every spec was checked"
+
+
+if __name__ == "__main__":
+    from nd_breach_runner.tests.registry import TESTS, Skip
+    for fn in list(TESTS):
+        if fn.__module__ == "__main__":
+            try:
+                fn()
+                print("ok  ", fn.__name__, flush=True)
+            except Skip as e:
+                print("skip", fn.__name__, e, flush=True)
