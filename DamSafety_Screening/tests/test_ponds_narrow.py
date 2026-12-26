@@ -228,6 +228,16 @@ if CHECK:
     centre = (float(np.nonzero(water)[0].mean()), float(np.nonzero(water)[1].mean()))
     runs = pd._shore_runs(d, water, other, 2.0, r.pool_m, pd._profile(d, water, other, 2.0, centre, p), p)
     assert len(runs) == 1 and runs[0]["len_m"] >= max(p.min_run_m, 6.0), [x["len_m"] for x in runs]
+    # dry ground next to pool-level or lower water keeps that dry cell's own height
+    for cell, wval in (((50, 53), r.pool_m), ((49, 51), r.pool_m - 2.0)):
+        other = np.zeros(dem.shape, bool)
+        other[cell] = True
+        d = dem.copy()
+        d[other] = wval
+        runs = pd._shore_runs(d, water, other, 2.0, r.pool_m, pd._profile(d, water, other, 2.0, centre, p), p)
+        assert all(x["len_m"] < 10.0 for x in runs), (cell, wval, [x["len_m"] for x in runs])
+        rr = pd.analyze_pond(d, water, 2.0, other=other)
+        assert rr.pond_type == E and not rr.no_flood, (cell, wval, rr.notes)
     # ------------------------------------------------------------ DWR lists the long reservoir as a dugout
     dem, water, _o = sh.valley_dam(h=4.0, aspect=15, az=0.0)
     r = pd.analyze_pond(dem, water, 2.0, dwr_dugout="9001")

@@ -261,8 +261,8 @@ def _shore_runs(dem, water, other, cell, pool, prof, p):
     # one stretch: hits up to 3 cells apart that look the same way (within 90 degrees) and have low ground between
     # their feet as well, so the two banks of a pond a few cells wide are not one, nor joined round its end.
     # Nodata on dry ground is left out, as in the shore profile; water, other water, off the grid, and high
-    # ground still end the stretch. The water mask and a nodata hole are read on the nearest cell, so a
-    # dry cell beside water stays dry and a hole does not turn neighbouring high ground into a gap.
+    # ground still end the stretch. Bounds, the water mask, nodata and elevation are all read on the same
+    # nearest cell, so neighbouring water or a hole does not change a dry cell's height.
     pairs = cKDTree(np.column_stack([er[keys], ec[keys]])).query_pairs(3.0, p=np.inf, output_type="ndarray")
     a, b = keys[pairs[:, 0]], keys[pairs[:, 1]]
     link = vr[a] * vr[b] + vc[a] * vc[b] > 0.0
@@ -276,11 +276,8 @@ def _shore_runs(dem, water, other, cell, pool, prof, p):
         rr, cc = np.rint(zr).astype(int), np.rint(zc).astype(int)
         inside = (rr >= 0) & (rr < dem.shape[0]) & (cc >= 0) & (cc < dem.shape[1])
         rr, cc = np.clip(rr, 0, dem.shape[0] - 1), np.clip(cc, 0, dem.shape[1] - 1)
-        wet = wet_all[rr, cc]
-        z_near = dem[rr, cc]
-        z_bilin = ndi.map_coordinates(dem, [zr, zc], order=1, mode="nearest")
-        z = np.where(np.isfinite(z_bilin), z_bilin, z_near)
-        link &= inside & ~wet & (~np.isfinite(z) | (z <= pool - p.min_head_m))
+        z = dem[rr, cc]
+        link &= inside & ~wet_all[rr, cc] & (~np.isfinite(z) | (z <= pool - p.min_head_m))
     pairs = pairs[link]
     n, lab = connected_components(coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
                                              shape=(keys.size, keys.size)), directed=False)
