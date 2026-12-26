@@ -14,7 +14,7 @@
  * A file is data from outside: every record is rebuilt field by field onto a blank record, wrong types are dropped
  * with a note, and nothing in it is run or rendered as markup.
  */
-import { blankDam } from "./samples.ts";
+import { blankDam, SAMPLE_DAMS } from "./samples.ts";
 import type { BreachMethod, DamRecord, DatumName, EngineName, FailureMode } from "./types.ts";
 import { CREST_VERSION } from "./version.ts";
 
@@ -435,4 +435,40 @@ export function mergeSummary(
   if (m.unchanged) parts.push(`${n(m.unchanged, "dam")} already on the desk, unchanged`);
   const what = file.kind === "desk" ? "Desk file opened" : "dam.json opened";
   return `${what}: ${parts.join("; ")}.`;
+}
+
+/** A sample as it came, whatever id or name it has now and whatever was looked up or built for it since. */
+const asSample = (d: DamRecord) => ({ ...d, id: "", name: "", outline: undefined, nd911: undefined, plss: undefined });
+
+/**
+ * "Restore samples": the sample dams that are not on the desk any more, added to it. Nothing on the desk is removed or
+ * changed, so there is nothing to confirm. A sample the user has edited stays as edited, and the original comes back
+ * beside it as a second record.
+ */
+export function restoreSamples(
+  existing: DamRecord[],
+  makeId: () => string = () => blankDam().id,
+): { dams: DamRecord[]; /** The first sample added, or null when there was none to add. */ firstId: string | null; note: string } {
+  const dams = [...existing];
+  const ids = new Set(existing.map((d) => d.id));
+  const back: DamRecord[] = [];
+  for (const s of SAMPLE_DAMS) {
+    if (existing.some((d) => same(asSample(d), asSample(s)))) continue;
+    let landed = s;
+    if (ids.has(s.id)) {
+      let id = makeId();
+      while (ids.has(id)) id = makeId();
+      landed = { ...s, id, name: `${s.name} (original sample)` };
+    }
+    ids.add(landed.id);
+    back.push(landed);
+  }
+  dams.push(...back);
+  return {
+    dams,
+    firstId: back[0]?.id ?? null,
+    note: back.length
+      ? `${back.length} sample${back.length === 1 ? "" : "s"} added. The ${existing.length} dam${existing.length === 1 ? "" : "s"} already here stay${existing.length === 1 ? "s" : ""} as ${existing.length === 1 ? "it is" : "they are"}: nothing on the desk was removed or changed.`
+      : "The sample dams are already on the desk; nothing was changed.",
+  };
 }

@@ -287,7 +287,7 @@ export function Desk() {
             <DeskFiles onNote={setOpenNote} />
             <button
               type="button"
-              onClick={restore}
+              onClick={() => setOpenNote(restore())}
               className="inline-flex h-11 items-center gap-2 text-sm text-muted"
             >
               <RotateCcw className="size-4" aria-hidden="true" />
@@ -355,7 +355,7 @@ export function Desk() {
           </div>
           <button
             type="button"
-            onClick={restore}
+            onClick={() => setOpenNote(restore())}
             className="inline-flex h-11 items-center gap-2 text-sm text-muted lg:hidden"
           >
             <RotateCcw className="size-4" aria-hidden="true" />
