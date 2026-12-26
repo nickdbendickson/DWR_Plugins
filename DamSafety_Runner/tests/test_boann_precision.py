@@ -1,7 +1,7 @@
 """Boann 16.1.0: single or double precision for every solver (--precision, the deck word `precision`,
 DAMSAFETY_MF_PRECISION), on the CPU build and on an OpenCL GPU that has double precision.
 
-    python -m nd_breach_runner.tests.test_boann_precision
+    python3 tests/run_tests.py precision
 """
 import ctypes
 import json
@@ -21,15 +21,28 @@ from nd_breach_runner.core.metalflood import opencl_backend as ob
 from nd_breach_runner.core.metalflood import precision as pr
 from nd_breach_runner.core.metalflood import subfv_backend as sb
 from nd_breach_runner.core.metalflood.cases import valley_deck
-from nd_breach_runner.tests.registry import Skip, test
-from nd_breach_runner.tests.test_boann_first_step import grid, need_cpu_build
 from nd_breach_runner.tests.test_boann_acc9 import Case, _need_opencl
+from nd_breach_runner.tests.registry import Skip, test
+
+def need_cpu_build():
+    from nd_breach_runner.core.metalflood import backends as be
+    if be.prebuilt_available():
+        return
+    if not be.find_compiler():
+        raise Skip("no C++ compiler for the CPU build")
+
+def grid(folder, ext, root="run"):
+    """A result grid (rows top to bottom) as float64, NoData kept as -9999."""
+    import numpy as np
+    with open(os.path.join(folder, "results", root + "." + ext)) as f:
+        for _ in range(6):
+            f.readline()
+        return np.loadtxt(f, ndmin=2)
 
 FV = (be.FV_SPEC, be.FV2_SPEC, be.DG2_SPEC, be.FVQ_SPEC, sb.SUBFV_SPEC)
 SOLVERS = ("acc", "accq", "nit", "fv", "fv2", "dg2", "fvq", "subfv")
 MORE = {"accq": ["qt_maxlevel 2"], "fvq": ["qt_maxlevel 2"], "nit": ["subgrid 2"],
         "subfv": ["subgrid 2"]}
-
 
 class Env:
     """Environment variables set for a block, and put back."""
@@ -51,7 +64,6 @@ class Env:
             else:
                 os.environ[k] = v
 
-
 def _raises(kind, words, f, *a, **kw):
     try:
         f(*a, **kw)
@@ -61,18 +73,15 @@ def _raises(kind, words, f, *a, **kw):
         return
     raise AssertionError("no {} from {}".format(kind.__name__, f))
 
-
 def _need_opencl_double():
     _need_opencl()
     cl = ob._load()
     if not ob.has_double(cl, ob._pick(ob.devices())[1]):
         raise Skip("the OpenCL device has no double precision")
 
-
 def _deck(d, solver, **kw):
     kw = dict(dict(ny=30, nx=44, sim_s=1800.0, extra=MORE.get(solver, ())), **kw)
     return valley_deck(d, **kw)
-
 
 @test
 def boann_precision_words_and_their_order():
@@ -94,7 +103,6 @@ def boann_precision_words_and_their_order():
         with Env(DAMSAFETY_MF_BACKEND="metal"):
             _raises(be.BackendError, ("Apple",), be.choose, "auto", "double")
         _raises(be.BackendError, ("Apple",), be.MetalBackend, be.double_spec(be.FV_SPEC))
-
 
 @test
 def boann_precision_double_text_has_no_single_left():
@@ -119,7 +127,6 @@ def boann_precision_double_text_has_no_single_left():
         for (n, a), (m, b) in zip(spec.params_cls._fields_, d.params_cls._fields_):
             assert n == m and b is (ctypes.c_double if a is ctypes.c_float else a), (d.name, n)
 
-
 @test
 def boann_precision_layout():
     d = be.double_spec(be.FV_SPEC)
@@ -128,7 +135,6 @@ def boann_precision_layout():
     assert [(n, np.dtype(t), c) for n, t, c in be.real_layout(d, lay)] == [
         ("h", np.dtype(np.float64), 10), ("st", np.dtype(np.uint32), 3 * be.S_WORDS),
         ("k", np.dtype(np.int32), 3)]
-
 
 def _pairs(backend, solvers):
     """Each solver in single and double: both keep the water and say what they ran in, the results
@@ -156,18 +162,15 @@ def _pairs(backend, solvers):
     finally:
         shutil.rmtree(d, True)
 
-
 @test
 def boann_precision_every_solver_on_the_cpu():
     need_cpu_build()
     _pairs("cpu", SOLVERS)
 
-
 @test
 def boann_precision_opencl_solvers_in_double():
     _need_opencl_double()
     _pairs("opencl", ("acc", "accq", "fv", "nit", "subfv"))
-
 
 @test
 def boann_precision_opencl_double_matches_the_cpu():
@@ -186,7 +189,6 @@ def boann_precision_opencl_double_matches_the_cpu():
     finally:
         shutil.rmtree(d, True)
 
-
 @test
 def boann_precision_double_keeps_a_small_inflow_on_deep_water():
     """What single precision rounds away or up in the finite-volume solvers, double keeps: a trickle
@@ -204,7 +206,6 @@ def boann_precision_double_keeps_a_small_inflow_on_deep_water():
             assert abs(st["mass_error_m3"]) < 1e-3 * fell, (s, st["mass_error_m3"], fell)
         finally:
             c.close()
-
 
 @test
 def boann_precision_restart_in_double():
@@ -225,7 +226,6 @@ def boann_precision_restart_in_double():
     finally:
         shutil.rmtree(d, True)
 
-
 @test
 def boann_precision_wrong_words_stop_the_run():
     d = tempfile.mkdtemp(prefix="boann_prec_")
@@ -240,7 +240,6 @@ def boann_precision_wrong_words_stop_the_run():
                     precision="double")
     finally:
         shutil.rmtree(d, True)
-
 
 @test
 def boann_precision_word_leaves_the_grid_tools_alone():
@@ -257,7 +256,6 @@ def boann_precision_word_leaves_the_grid_tools_alone():
             r = fill.fill_dem(z, backend="cpu")
             out.append(np.asarray(r[0] if isinstance(r, tuple) else r))
     assert np.array_equal(out[0], out[1])
-
 
 if __name__ == "__main__":
     from nd_breach_runner.tests.registry import TESTS

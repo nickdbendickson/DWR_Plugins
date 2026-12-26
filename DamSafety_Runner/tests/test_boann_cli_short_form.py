@@ -10,8 +10,13 @@ import tempfile
 
 from nd_breach_runner.core.metalflood import cases, cli
 from nd_breach_runner.tests.registry import Skip, test
-from nd_breach_runner.tests.test_boann_first_step import need_cpu_build
 
+def need_cpu_build():
+    from nd_breach_runner.core.metalflood import backends as be
+    if be.prebuilt_available():
+        return
+    if not be.find_compiler():
+        raise Skip("no C++ compiler for the CPU build")
 
 def _main(*words):
     """(exit code, stdout, stderr) of cli.main; argparse leaves by SystemExit."""
@@ -23,7 +28,6 @@ def _main(*words):
             rc = e.code
     return rc, out.getvalue(), err.getvalue()
 
-
 @contextlib.contextmanager
 def _deck():
     d = tempfile.mkdtemp(prefix="boann_short_")
@@ -32,14 +36,12 @@ def _deck():
     finally:
         shutil.rmtree(d, True)
 
-
 def _solver(results):
     """The solver run.json names; the results are then removed, for the next run."""
     with open(os.path.join(results, "run_run.json"), encoding="utf-8") as f:
         key = json.load(f)["solver"]
     shutil.rmtree(results)
     return key
-
 
 @test
 def short_form_honours_the_solver():
@@ -53,7 +55,6 @@ def short_form_honours_the_solver():
         rc, _out, err = _main("--solver", "fv", "-b", "cpu", par)
         assert rc == 0 and _solver(res) == "fv", err
 
-
 @test
 def short_form_refuses_an_unknown_solver_as_run_does():
     with _deck() as (par, res):
@@ -64,7 +65,6 @@ def short_form_refuses_an_unknown_solver_as_run_does():
             assert err.startswith("error: ") and err[7:] == err_run[7:], (err, err_run)
             assert ("unknown solver 'nonsense'" if word == "nonsense" else "retired") in err, err
         assert not os.path.exists(res)
-
 
 @test
 def short_form_refuses_what_it_does_not_take():
@@ -84,7 +84,6 @@ def short_form_refuses_what_it_does_not_take():
                 assert (rc, out) == (2, ""), (line, rc, out)
                 assert named in err and "boann run DECK.par" in err, (line, err)
         assert not os.path.exists(res)
-
 
 @test
 def short_form_keeps_what_it_took():
@@ -112,7 +111,6 @@ def short_form_keeps_what_it_took():
         rc, out, err = _main(os.path.join(os.path.dirname(par), "missing.par"))
         assert (rc, out) == (1, "") and err.startswith("error: no such .par file"), (rc, out, err)
         assert not os.path.exists(res)
-
 
 if __name__ == "__main__":
     from nd_breach_runner.tests.registry import TESTS

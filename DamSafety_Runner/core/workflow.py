@@ -193,7 +193,7 @@ class RunSettings:
     # 3.88.0, so every earlier checkpoint still resumes.
     user_cfl = None
     user_theta = None
-    # 3.188.0: "single" or "double" for a Boann engine (the run tool's BOANN_PRECISION, the CLI's
+    # 3.189.0: "single" or "double" for a Boann engine (the run tool's BOANN_PRECISION, the CLI's
     # model.boann_precision); None = DAMSAFETY_MF_PRECISION, else each solver's own
     boann_precision = None
 
@@ -677,7 +677,7 @@ class RunSettings:
             elif k in _WALL_KEYS and not v:
                 continue                 # audit P2: automatic - the report stays as before
             elif k == "boann_precision" and v in ("auto", None, ""):
-                continue                 # 3.188.0: each solver's own - the report stays as before
+                continue                 # 3.189.0: each solver's own - the report stays as before
             elif k == "steep_fv1" and not v:
                 continue                 # 3.112.0: off - the report stays as before
             elif k == "final_run" and not v:
@@ -848,7 +848,7 @@ def key_settings(st):
     # a different flood); left at the engine's default it stays out, so earlier checkpoints resume
     if getattr(st, "user_subgrid_r", None) is None:
         d.pop("user_subgrid_r", None)
-    # 3.188.0: the precision of a Boann run is in engine_key (with the environment's word), and
+    # 3.189.0: the precision of a Boann run is in engine_key (with the environment's word), and
     # means nothing to any other engine
     d.pop("boann_precision", None)
     # 3.79.0: likewise the sub-grid local-inertial flux weighting, off unless asked for

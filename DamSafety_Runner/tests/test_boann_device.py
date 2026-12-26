@@ -136,7 +136,7 @@ def _asked_choice(solver, word, prec):
 
 @test
 def boann_plan_is_boanns_choice_in_single_and_double_too():
-    """3.188.0: for every solver, computer, device word and precision the Runner names the device
+    """3.189.0: for every solver, computer, device word and precision the Runner names the device
     and the numbers Boann then uses; double never lands on a GPU that has none."""
     for name, kw, fp64 in (("Windows with an Arc", dict(platform="win32", arc=True), True),
                            ("an Arc without double", dict(platform="win32", arc=True), False),

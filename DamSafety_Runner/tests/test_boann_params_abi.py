@@ -17,17 +17,14 @@ from nd_breach_runner.core.metalflood import nit_backend as nb
 from nd_breach_runner.core.metalflood import subfv_backend as sb
 from nd_breach_runner.tests.registry import Skip, test
 
-
 def _quiet(*_a, **_k):
     pass
-
 
 def _need_compiler():
     if os.name == "nt":
         raise Skip("the engine's CPU build is not made on Windows (a release ships it prebuilt)")
     if not be.find_compiler():
         raise Skip("no C++ compiler for the engine's CPU build")
-
 
 @test
 def boann_params_abi_matches_the_kernels_for_every_spec():
@@ -49,3 +46,13 @@ def boann_params_abi_matches_the_kernels_for_every_spec():
                 spec.name, got, want))
         checked += 1
     assert checked == len(specs), "not every spec was checked"
+
+if __name__ == "__main__":
+    from nd_breach_runner.tests.registry import TESTS
+    for fn in list(TESTS):
+        if fn.__module__ == "__main__":
+            try:
+                fn()
+                print("ok  ", fn.__name__, flush=True)
+            except Skip as e:
+                print("skip", fn.__name__, e, flush=True)

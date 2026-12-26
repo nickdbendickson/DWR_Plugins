@@ -1,4 +1,4 @@
-"""Boann 10.2.0: the standalone products (DamSafety_Core/boann/hydro/outputs.py) that `boann run`
+"""Boann 10.2.0: the standalone products (boann/hydro/outputs.py) that `boann run`
 writes beside the engine's own result grids. None of them changes a result number.
 
 - boann_geotiff_reads_back: the tiled, deflate GeoTIFF holds the grid value for value (NaN as the
@@ -35,7 +35,6 @@ from nd_breach_runner.core.metalflood import outputs as o
 from nd_breach_runner.core.metalflood.cases import valley_deck
 from nd_breach_runner.tests.registry import Skip, test
 
-
 def _read_tiff(path):
     """(grid float32, {tag: values}) of a little-endian tiled float32 TIFF / BigTIFF."""
     b = open(path, "rb").read()
@@ -71,7 +70,6 @@ def _read_tiff(path):
         a[r * th:(r + 1) * th, c * tw:(c + 1) * tw] = tile
     return a[:ny, :nx], tags
 
-
 def _geokey(tags, key):
     k = tags[34735]
     for i in range(4, len(k), 4):
@@ -79,10 +77,8 @@ def _geokey(tags, key):
             return k[i + 3]
     return None
 
-
 def _has(tool):
     return shutil.which(tool) is not None
-
 
 @test
 def boann_geotiff_reads_back():
@@ -111,7 +107,6 @@ def boann_geotiff_reads_back():
             assert "Origin = (500000.000000000000000,5200600.000000000000000)" in out, out
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-
 
 @test
 def boann_netcdf_frames_read_back():
@@ -155,7 +150,6 @@ def boann_netcdf_frames_read_back():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-
 @test
 def boann_builtin_wkt_names_its_epsg():
     for code in (4326, 4269, 32614, 32714, 26914, 26901, 26923):
@@ -173,7 +167,6 @@ def boann_builtin_wkt_names_its_epsg():
                 assert "EPSG:{}".format(code) in out, (code, out)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-
 
 @test
 def boann_polygonize_is_exact_and_simple():
@@ -202,7 +195,6 @@ def boann_polygonize_is_exact_and_simple():
     assert len(p) == 1 and len(p[0]) == 2 and abs(o._ring_area(p[0][1]) + 1.0) < 1e-12
     assert o.polygonize(np.zeros((3, 3), bool), 0.0, 0.0, 1.0) == []
 
-
 @test
 def boann_mass_csv_running_totals():
     tmp = tempfile.mkdtemp(prefix="boann_mass_")
@@ -221,7 +213,6 @@ def boann_mass_csv_running_totals():
         assert abs(pct - (-0.5)) < 1e-9 and abs(float(last[14]) + 0.5) < 1e-9
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-
 
 @test
 def boann_mass_csv_reads_the_rain_column_as_a_running_total():
@@ -246,7 +237,6 @@ def boann_mass_csv_reads_the_rain_column_as_a_running_total():
         assert abs(o.mass_csv(m, c) - 100.0 * -10.0 / 2000.0) < 1e-12
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-
 
 @test
 def boann_water_budget_does_not_count_the_rain_twice():
@@ -273,7 +263,6 @@ def boann_water_budget_does_not_count_the_rain_twice():
     st = dict(rain_only, clipped_m3=12.0)
     hit = [w for w in o.manifest_warnings(st, 0.0, None) if "was clipped" in w]
     assert hit and "0.15%" in hit[0], hit
-
 
 @test
 def boann_a_volume_error_is_held_against_the_rain_too():
@@ -302,7 +291,6 @@ def boann_a_volume_error_is_held_against_the_rain_too():
     assert named(-400.0, 420.0, 1296000.0, fell=720.0)       # what the losses left, lost in the pool
     assert not o.manifest_warnings({"initial_volume_m3": 5.0, "injected_m3": 0.0}, 0.0, "EPSG:26914")
 
-
 @test
 def boann_a_volume_error_is_held_against_the_inflow_too():
     """16.0.0: FV1, FV2, DG2 and fvq lost 96 to 100 % of 3 m3/s into a lake 70 m deep with no warning, for it is
@@ -328,7 +316,6 @@ def boann_a_volume_error_is_held_against_the_inflow_too():
     assert not named(-30.0, 820.0, 100000.0, rain_m3=720.0)
     both = named(-700.0, 820.0, 1296000.0, rain_m3=720.0)
     assert not both
-
 
 @test
 def boann_run_json_names_an_inflow_a_solver_lost():
@@ -361,7 +348,6 @@ def boann_run_json_names_an_inflow_a_solver_lost():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-
 def _thin_spill(backend):
     """A pond spills 0.003 m3/s over an open edge 60 cells wide: too little a cell for the GPU's sum of the
     outflow (steps of 1e-4 m3/s). No water is lost, so nothing may be said of the inflow or the levels."""
@@ -391,7 +377,6 @@ def _thin_spill(backend):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-
 @test
 def boann_a_thin_spill_on_a_gpu_is_no_lost_inflow_opencl():
     _need_cpu_build()
@@ -399,13 +384,11 @@ def boann_a_thin_spill_on_a_gpu_is_no_lost_inflow_opencl():
     _need_opencl()
     _thin_spill("opencl")
 
-
 @test
 def boann_a_thin_spill_on_a_gpu_is_no_lost_inflow_metal():
     from nd_breach_runner.tests.test_boann_acc9 import _need_metal
     _need_metal()
     _thin_spill("metal")
-
 
 @test
 def boann_run_json_names_no_storm_every_solver_keeps():
@@ -435,7 +418,6 @@ def boann_run_json_names_no_storm_every_solver_keeps():
             assert not said and off < 0.005, (solver, off, said)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-
 
 @test
 def boann_run_json_carries_the_runon_subgrid_count():
@@ -469,7 +451,6 @@ def boann_run_json_carries_the_runon_subgrid_count():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-
 @test
 def boann_mass_balance_never_infers_a_negative_starting_volume():
     """Boann 14.14.1. With no starting volume given, _mass_series infers one from the first row by
@@ -500,14 +481,12 @@ def boann_mass_balance_never_infers_a_negative_starting_volume():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-
 def _need_cpu_build():
     from nd_breach_runner.core.metalflood import backends as mfb
     if mfb.prebuilt_available():
         return
     if not mfb.find_compiler():
         raise Skip("no C++ compiler for the engine's CPU build")
-
 
 @test
 def boann_cli_writes_products_and_run_json():
@@ -576,3 +555,13 @@ def boann_cli_writes_products_and_run_json():
             raise AssertionError("an unknown output kind ran")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+if __name__ == "__main__":
+    from nd_breach_runner.tests.registry import TESTS
+    for fn in list(TESTS):
+        if fn.__module__ == "__main__":
+            try:
+                fn()
+                print("ok  ", fn.__name__, flush=True)
+            except Skip as e:
+                print("skip", fn.__name__, e, flush=True)

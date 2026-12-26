@@ -21,10 +21,9 @@ from nd_breach_runner.core.metalflood import engine_acc9 as e9
 from nd_breach_runner.core.metalflood import engine_fv as efv
 from nd_breach_runner.tests.test_boann_accq import _need_cpu_build
 from nd_breach_runner.tests.test_boann_qt_breach import _deck, _fine, _grid, _out, _ridge, _run
-from nd_breach_runner.tests.registry import test
+from nd_breach_runner.tests.registry import Skip, test
 
 KINDS = ("fv", "acc", "fvq", "accq")
-
 
 def _case(**k):
     z, h, cells, pool, spec, sim = _ridge()
@@ -32,14 +31,11 @@ def _case(**k):
     spec.update(k)
     return z, h, cells, pool, spec, sim
 
-
 def _go(kind, case):
     return _run(kind, case, _fine(case) if kind in ("fvq", "accq") else None)
 
-
 def _trig(kind, stats):
     return stats["breach"] if kind in ("fv", "fvq") else stats["breach_trigger"]
-
 
 @test
 def breach_trigger_rule_holds_and_resets():
@@ -62,7 +58,6 @@ def breach_trigger_rule_holds_and_resets():
     assert btr.surface([0.0, 0.5], [12.0, 11.0]) == 11.5
     assert btr.surface([0.0], [12.0]) == -float("inf")
 
-
 @test
 def breach_trigger_met_at_once_is_the_fixed_breach_bit_for_bit():
     """The crest cells are dry; the pool beside them stands at 11.5 m, so an 11 m trigger with no
@@ -77,7 +72,6 @@ def breach_trigger_met_at_once_is_the_fixed_breach_bit_for_bit():
         tr = _trig(kind, sb)
         if abs(tr["triggered_at_s"] - 1.1) > 1e-9 or abs(tr["peak_checked_level_m"] - 11.5) > 1e-3:
             raise AssertionError((kind, tr))
-
 
 @test
 def breach_trigger_never_met_leaves_the_bed():
@@ -98,7 +92,6 @@ def breach_trigger_never_met_leaves_the_bed():
             raise AssertionError("{}: run.json warnings do not flag the unfired trigger: {}"
                                  .format(kind, w))
 
-
 @test
 def breach_trigger_warning_only_when_configured_and_unfired():
     from nd_breach_runner.core.metalflood import outputs as o
@@ -116,7 +109,6 @@ def breach_trigger_warning_only_when_configured_and_unfired():
     nowet = warn({"breach": dict(base, triggered_at_s=None, peak_checked_level_m=None)})
     if len(nowet) != 1 or "no wet cell" not in nowet[0]:
         raise AssertionError(nowet)
-
 
 @test
 def breach_trigger_duration_starts_the_breach_late():
@@ -138,7 +130,6 @@ def breach_trigger_duration_starts_the_breach_late():
         if np.abs(_grid(early[".max"]) - _grid(b[".max"])).max() < 0.05:
             raise AssertionError("{}: the 9 s hold changed nothing".format(kind))
 
-
 @test
 def breach_trigger_on_fv2_and_dg2_is_the_fixed_breach():
     """FV2 and DG2 go through the same TerrainBreach: a trigger met at once is the plain file."""
@@ -156,7 +147,6 @@ def breach_trigger_on_fv2_and_dg2_is_the_fixed_breach():
                 shutil.rmtree(d, ignore_errors=True)
         if got[0][0] != got[1][0] or got[1][1] != 1.1:
             raise AssertionError("order {}: {}".format(order, got[1][1]))
-
 
 @test
 def breach_trigger_bad_values_are_refused_by_both_engine_families():
@@ -179,7 +169,6 @@ def breach_trigger_bad_values_are_refused_by_both_engine_families():
             finally:
                 shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def breach_trigger_first_met_at_sim_time_is_recorded_by_every_solver():
     """Checks at 3, 6, ..., 45 s and a 42 s hold: the rule is first met at the last check, the
@@ -191,7 +180,6 @@ def breach_trigger_first_met_at_sim_time_is_recorded_by_every_solver():
         tr = _trig(kind, sb)
         if tr["triggered_at_s"] is None or abs(tr["triggered_at_s"] - 45.0) > 1e-9:
             raise AssertionError((kind, tr))
-
 
 def _rain_deck(folder, case, rain, melt=None, dx=10.0):
     """The breach deck without its pool file (the FV family refuses one with rain), rain on."""
@@ -207,7 +195,6 @@ def _rain_deck(folder, case, rain, melt=None, dx=10.0):
     with open(os.path.join(folder, "run.melt"), "w", encoding="utf-8") as f:
         f.write("c\n2 hours\n{0} 0\n{0} 1\n".format(melt or 0.0))
     return par, p
-
 
 def _rain_run(kind, case, rain=5.0, melt=None):
     from nd_breach_runner.core.metalflood import engine_accq as eaq
@@ -230,9 +217,7 @@ def _rain_run(kind, case, rain=5.0, melt=None):
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
-
 RAIN_KINDS = KINDS + ("fv2", "dg2")
-
 
 @test
 def breach_trigger_is_not_met_by_rain_on_a_dry_crest():
@@ -249,7 +234,6 @@ def breach_trigger_is_not_met_by_rain_on_a_dry_crest():
         tr, _o = _rain_run(kind, _case(start_s=0.0, trigger_level_m=11.4))
         assert tr["triggered_at_s"] == 0.0, (kind, tr)
 
-
 @test
 def breach_trigger_is_met_by_overtopping_with_rain_on():
     """Pool 0.1 m over the crest: met at once with rain on, as without it."""
@@ -260,16 +244,13 @@ def breach_trigger_is_met_by_overtopping_with_rain_on():
         tr, _o = _rain_run(kind, (z, h, cells, pool, spec, sim))
         assert tr["triggered_at_s"] == 0.0, (kind, tr)
 
-
 def _level(z, h, cells, rain=0.0, dx=1.0):
     z, h = np.asarray(z, float), np.asarray(h, float)
     r, c = zip(*cells)
     w = btr.Watch(r, c, np.isfinite(z), dx, rain)
     return w.surface(h[w.rows, w.cols], z[w.rows, w.cols])
 
-
 NONE = -float("inf")
-
 
 @test
 def breach_trigger_with_rain_reads_standing_water_at_the_breach():
@@ -295,7 +276,6 @@ def breach_trigger_with_rain_reads_standing_water_at_the_breach():
     assert _level(edge, [[0.0, 2.0, 0.01]], [(0, 2)]) == 10.0
     assert _level(z, np.zeros(z.shape), crest) == NONE
 
-
 @test
 def breach_trigger_with_rain_reads_shallow_water_that_is_wide():
     def bank(river, crest, land, depth, over=0.01, film=0.01, dx=10.0, shore=8, ny=5, ends=0.0):
@@ -319,7 +299,6 @@ def breach_trigger_with_rain_reads_shallow_water_that_is_wide():
     # five cells at least, however large they are
     assert bank(11.85, 12.0, 8.0, 0.2, 0.02, dx=30.0, shore=4, ny=1) == NONE
     assert abs(bank(11.85, 12.0, 8.0, 0.2, 0.02, dx=30.0, shore=5, ny=1) - 12.05) < 1e-9
-
 
 @test
 def breach_trigger_with_rain_follows_a_wide_body_over_a_thin_sheet():
@@ -353,7 +332,6 @@ def breach_trigger_with_rain_follows_a_wide_body_over_a_thin_sheet():
     h = np.r_[np.full(12, 1.0), 0.01, 0.01, 0.02, 0.35, 0.02][None]
     assert level(z, h, 13) == NONE
 
-
 @test
 def breach_trigger_numbers_bodies_as_a_flood_fill_does():
     rng = np.random.default_rng(3)
@@ -382,7 +360,6 @@ def breach_trigger_numbers_bodies_as_a_flood_fill_does():
                 assert wide[p] == (len(body) >= 13)
                 assert standing[p] == (len(body) >= 13 or max(h[q] for q in body) >= 0.3)
         assert w.wide == 13 and not standing[~some].any()
-
 
 @test
 def breach_trigger_is_read_as_without_rain_until_rain_falls():
@@ -417,7 +394,6 @@ def breach_trigger_is_read_as_without_rain_until_rain_falls():
             tr, _o = _rain_run(kind, case, rain, melt)
             assert (tr["triggered_at_s"] is not None) == met, (kind, rain, melt, tr)
 
-
 @test
 def breach_trigger_with_rain_sees_a_low_bank_overtopped_whatever_the_crest_ends():
     """Ground 0.2 m under a 12 m crest whose listed ends climb to 12.6 m, the land side 4 m lower:
@@ -434,7 +410,6 @@ def breach_trigger_with_rain_sees_a_low_bank_overtopped_whatever_the_crest_ends(
             tr, _o = _rain_run(kind, (z, h, cells, pool, spec, sim), mm_h)
             assert tr["triggered_at_s"] == 0.0, (kind, mm_h, tr)
 
-
 @test
 def breach_trigger_below_the_riverside_ground_fires():
     """A trigger set under the bed of the pool, the land side lower still, is met at once: with
@@ -447,7 +422,6 @@ def breach_trigger_below_the_riverside_ground_fires():
         for mm_h in (0.0, 5.0):
             tr, _o = _rain_run(kind, (z, h, cells, pool, spec, sim), mm_h)
             assert tr["triggered_at_s"] == 0.0, (kind, mm_h, tr)
-
 
 def _pool_dam(folder, free, rain, sim, extra, start_s=3.0, update_s=10.0, dx=30.0, depth=20.0):
     """A deep pool `free` m under a dam crest at 20 m, with a plateau at 21 m that drains into it.
@@ -473,7 +447,6 @@ def _pool_dam(folder, free, rain, sim, extra, start_s=3.0, update_s=10.0, dx=30.
         f.write("rainfall run.rain\nsaveint 60\ninitial_tstep 10\n" + extra)
     return par, z
 
-
 def _dam_run(kind, free, rain, sim, extra="", **k):
     from nd_breach_runner.core.metalflood import engine_accq as eaq
     from nd_breach_runner.core.metalflood import qtmesh
@@ -486,7 +459,6 @@ def _dam_run(kind, free, rain, sim, extra="", **k):
         return st["breach_trigger"], (_grid(_out(d)[".max"]) + z)[10:20, 1:20].max()
     finally:
         shutil.rmtree(d, ignore_errors=True)
-
 
 @test
 def breach_trigger_is_not_met_by_a_deep_pool_the_time_step_sets_ringing():
@@ -502,7 +474,6 @@ def breach_trigger_is_not_met_by_a_deep_pool_the_time_step_sets_ringing():
             assert tr["triggered_at_s"] is None, (kind, start, tr)
             assert abs(tr["peak_checked_level_m"] - 19.4) < 0.1 and top < 19.5, (kind, tr, top)
 
-
 @test
 def breach_trigger_is_met_when_a_deep_pool_really_overtops():
     """The same dam with the pool 0.1 m under the crest and 50 mm/h: the runoff lifts it over, and the
@@ -514,7 +485,6 @@ def breach_trigger_is_met_when_a_deep_pool_really_overtops():
         tr, _top = _dam_run(kind, 0.1, 50.0, 5400.0)
         assert tr["triggered_at_s"] is not None, (kind, tr)
         assert abs(tr["triggered_at_s"] - want["triggered_at_s"]) <= 20.0, (kind, tr, want)
-
 
 @test
 def breach_trigger_is_met_however_often_it_is_checked():
@@ -558,7 +528,6 @@ def breach_trigger_is_met_however_often_it_is_checked():
     for (kind, every, extra), t in got.items():
         assert t is not None and abs(t - 2538.0) <= 10.0 + (every if every > 2.0 else 0.0), got
 
-
 def _reservoir_rain(backend):
     """12.5 mm/h on a closed reservoir 90 m deep: a trigger 0.02 m above it is met after 96 minutes."""
     from nd_breach_runner.core.metalflood import engine_accq as eaq
@@ -595,7 +564,6 @@ def _reservoir_rain(backend):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-
 @test
 def breach_trigger_is_met_by_rain_on_a_deep_reservoir_in_float32():
     """15.0.0: in float32 ACC and its quadtree lost all rain on more than 64 m of water. A reservoir 90 m
@@ -605,7 +573,6 @@ def breach_trigger_is_met_by_rain_on_a_deep_reservoir_in_float32():
     for backend in ("cpu", "cpu32"):
         _reservoir_rain(backend)
 
-
 @test
 def breach_trigger_is_met_by_rain_on_a_deep_reservoir_through_opencl():
     """the same on a GPU's build"""
@@ -614,14 +581,12 @@ def breach_trigger_is_met_by_rain_on_a_deep_reservoir_through_opencl():
     _need_opencl()
     _reservoir_rain("opencl")
 
-
 @test
 def breach_trigger_is_met_by_rain_on_a_deep_reservoir_on_metal():
     """the same on an Apple GPU"""
     from nd_breach_runner.tests.test_boann_acc9 import _need_metal
     _need_metal()
     _reservoir_rain("metal")
-
 
 @test
 def breach_trigger_duration_is_met_a_rounding_before_its_end():
@@ -633,3 +598,13 @@ def breach_trigger_duration_is_met_a_rounding_before_its_end():
     assert t - 116400.0 < 3600.0 - 1e-7 and tr.observe(t, 5.1) and tr.fired_at == t
     tr = btr.LevelTrigger(5.0, 3600.0)
     assert not tr.observe(116400.0, 5.1) and not tr.observe(119999.9, 5.1) and tr.observe(120000.0, 5.1)
+
+if __name__ == "__main__":
+    from nd_breach_runner.tests.registry import TESTS
+    for fn in list(TESTS):
+        if fn.__module__ == "__main__":
+            try:
+                fn()
+                print("ok  ", fn.__name__, flush=True)
+            except Skip as e:
+                print("skip", fn.__name__, e, flush=True)

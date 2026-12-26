@@ -861,7 +861,7 @@ def boann_solver(exe):
 
 # By default Boann's local-inertial solvers are float64 on the CPU build and float32 on a GPU, and
 # the finite-volume ones (FV1, FV2, DG2, sub-grid FV, quadtree FV1) are float32 everywhere;
-# boann_precision_word changes that (3.188.0, Boann 16.1.0).
+# boann_precision_word changes that (3.189.0, Boann 16.1.0).
 BOANN_F64_ON_CPU = ("acc", "accq", "nit")
 BOANN_RUN_FILE = "boann_run.json"           # the device a pass ran on, beside its lisflood.log
 BOANN_DEVICE_WORDS = ("auto", "cpu", "cpu32", "metal", "opencl")
@@ -881,7 +881,7 @@ def boann_word(exe=None):
 
 
 def boann_precision_word(asked=None, exe=None):
-    """3.188.0: "auto", "single" or "double" (one of BOANN_PRECISIONS) for the engine exe: the run's
+    """3.189.0: "auto", "single" or "double" (one of BOANN_PRECISIONS) for the engine exe: the run's
     own setting (RunSettings.boann_precision), else DAMSAFETY_MF_PRECISION, else "auto", which is
     what each solver always ran in. A word Boann does not know is a ModelError, and so is double
     with DAMSAFETY_MF_BACKEND=cpu32, the single-precision CPU build."""
@@ -1225,7 +1225,7 @@ class LisfloodSettings:
         # 3.153.0: Boann breaklines [(name, (m, 3) x y crest_m)] in the work CRS
         # (core/boann_breaklines.py), written to <name>.breakline for the engines that take them
         self.breaklines = list(breaklines or [])
-        # 3.188.0: "single" or "double" for a Boann engine; None = DAMSAFETY_MF_PRECISION, else
+        # 3.189.0: "single" or "double" for a Boann engine; None = DAMSAFETY_MF_PRECISION, else
         # each solver's own (boann_precision_word)
         self.boann_precision = boann_precision
         # v3.11.0: domain edges written as closed walls ("N", "S", "E", "W") instead of free

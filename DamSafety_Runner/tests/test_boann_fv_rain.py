@@ -5,7 +5,7 @@ away, or up, the same way at each step: a flat pool gained 0 to 181 % of the rai
 cell now keeps what rounding leaves over of its depth (mf_add, mf_add_rk; vmax's third grid) for its next
 step. ACC's own tests of the same are in test_boann_acc9.py.
 
-    python -m nd_breach_runner.tests.test_boann_fv_rain
+    python3 tests/run_tests.py fv_rain
 """
 import filecmp
 import os
@@ -14,16 +14,33 @@ import numpy as np
 
 from nd_breach_runner.core.metalflood import backends as be
 from nd_breach_runner.core.metalflood import engine_fv, engine_fvq, qtmesh
-from nd_breach_runner.tests.registry import Skip, test
-from nd_breach_runner.tests.test_boann_first_step import kernel_source, need_cpu_build, need_metal
 from nd_breach_runner.tests.test_boann_acc9 import Case, _need_opencl, _rain_pool
+from nd_breach_runner.tests.registry import Skip, test
+
+def need_cpu_build():
+    from nd_breach_runner.core.metalflood import backends as be
+    if be.prebuilt_available():
+        return
+    if not be.find_compiler():
+        raise Skip("no C++ compiler for the CPU build")
+
+def need_metal():
+    from nd_breach_runner.core.metalflood import backends as be
+    ok, why = be.metal_available()
+    if not ok:
+        raise Skip("no Metal GPU here ({})".format(why))
+
+def kernel_source(name):
+    """Text of a Metal kernel file shipped in DamSafety_Core/boann/hydro."""
+    from nd_breach_runner.core.metalflood import backends as be
+    with open(os.path.join(os.path.dirname(os.path.abspath(be.__file__)), name), encoding="utf-8") as f:
+        return f.read()
 
 SOLVERS = {"fv": lambda p, **k: engine_fv.run_par(p, order=1, **k),
            "fv2": lambda p, **k: engine_fv.run_par(p, order=2, **k),
            "dg2": lambda p, **k: engine_fv.run_par(p, order=3, **k),
            "fvq": lambda p, **k: engine_fvq.run_par(p, **k)}
 RAIN = "c\n2 seconds\n{0:g} 0\n{0:g} 1e6\n"
-
 
 def _holds(backend, what, names, z, depth, extra="", fell=None, levels=None, **kw):
     """Each solver's closed deck holds the water booked, to the spacing of float32 numbers at its depth
@@ -42,7 +59,6 @@ def _holds(backend, what, names, z, depth, extra="", fell=None, levels=None, **k
                 assert abs(gross - fell) < 0.01 * fell, (name, what, gross, fell)   # to a step
     finally:
         c.close()
-
 
 def _deep_rain(backend):
     z = np.zeros((6, 6))
@@ -74,14 +90,12 @@ def _deep_rain(backend):
     _holds(backend, "coarse cells", ("fvq",), z, 70.0, levels=lev, dx=30.0, start=z + 70.0, sim=1800.0,
            n=0.03, rain=RAIN.format(5.0), fell=2.5e-3 * z.size * 900.0)
 
-
 @test
 def boann_fv_rain_is_all_kept_at_any_depth():
     """16.0.0: light and heavy rain on 5 to 300 m of water, with losses, runoff, an inflow and coarse
     quadtree cells, is all on the grid."""
     need_cpu_build()
     _deep_rain("cpu")
-
 
 @test
 def boann_fv_rain_opencl_is_all_kept_at_any_depth():
@@ -90,13 +104,11 @@ def boann_fv_rain_opencl_is_all_kept_at_any_depth():
     _need_opencl()
     _deep_rain("opencl")
 
-
 @test
 def boann_fv_rain_metal_is_all_kept_at_any_depth():
     """the same on an Apple GPU"""
     need_metal()
     _deep_rain("metal")
-
 
 def _still_lake(backend):
     x, y = np.meshgrid(np.arange(24), np.arange(24))
@@ -113,14 +125,12 @@ def _still_lake(backend):
     finally:
         c.close()
 
-
 @test
 def boann_fv_rain_leaves_a_lake_at_rest():
     """Rain on a lake 8 to 64 m deep over uneven ground lifts it evenly and starts no current. In 15.0.0
     each depth range gained its own share of it."""
     need_cpu_build()
     _still_lake("cpu")
-
 
 @test
 def boann_fv_rain_opencl_leaves_a_lake_at_rest():
@@ -129,13 +139,11 @@ def boann_fv_rain_opencl_leaves_a_lake_at_rest():
     _need_opencl()
     _still_lake("opencl")
 
-
 @test
 def boann_fv_rain_metal_leaves_a_lake_at_rest():
     """the same on an Apple GPU"""
     need_metal()
     _still_lake("metal")
-
 
 @test
 def boann_fv_rain_of_zero_is_no_rain():
@@ -161,7 +169,6 @@ def boann_fv_rain_of_zero_is_no_rain():
     finally:
         a.close()
         b.close()
-
 
 def _thin_runoff(backend):
     y, x = np.mgrid[0:20, 0:20].astype(float)
@@ -191,14 +198,12 @@ def _thin_runoff(backend):
         c.close()
         e.close()
 
-
 @test
 def boann_fv_rain_books_thin_runoff_at_the_edges():
     """What runs off a small plot, a hundred thousandth of a m3/s a cell, is booked as it is. Up to 15.0.0 each
     cell's flow was rounded to 1e-4 m3/s and correct runs warned of volume errors of up to 18 %."""
     need_cpu_build()
     _thin_runoff("cpu")
-
 
 @test
 def boann_fv_rain_opencl_books_thin_runoff_at_the_edges():
@@ -207,13 +212,11 @@ def boann_fv_rain_opencl_books_thin_runoff_at_the_edges():
     _need_opencl()
     _thin_runoff("opencl")
 
-
 @test
 def boann_fv_rain_metal_books_thin_runoff_at_the_edges():
     """the same on an Apple GPU"""
     need_metal()
     _thin_runoff("metal")
-
 
 @test
 def boann_fv_rain_books_a_flood_over_the_edge():
@@ -233,7 +236,6 @@ def boann_fv_rain_books_a_flood_over_the_edge():
             assert abs(s["mass_error_m3"]) < 1e-5 * s["initial_volume_m3"], (name, s["mass_error_m3"])
     finally:
         c.close()
-
 
 @test
 def boann_fv_rain_leaves_nothing_over_in_an_emptied_cell():
@@ -270,7 +272,6 @@ def boann_fv_rain_leaves_nothing_over_in_an_emptied_cell():
         engine_fv.Engine.batch, engine_fvq.Engine.batch = was
         c.close()
 
-
 @test
 def boann_fv_rain_grids_are_there_only_when_it_rains():
     """Without rain the kernels' buffers are 15.0.0's; with it vmax grows by one grid a cell (FV1, fvq)
@@ -284,7 +285,6 @@ def boann_fv_rain_grids_are_there_only_when_it_rains():
         grown = {n: (c, k) for (n, _d, c), (_n, _e, k) in zip(dry, wet) if c != k}
         assert grown == {"vmax": (1200, 1200 + more * 600)}, (lay.__name__, grown)
 
-
 @test
 def boann_fv_rain_kernels_share_the_sum():
     """mf_add and the booking of the edges' flow are word for word the same in the four kernel files, and
@@ -296,7 +296,6 @@ def boann_fv_rain_kernels_share_the_sum():
     for name in ("mf_add", "mf_book", "mf_booked"):
         assert len({func(s, name) for s in files}) == 1, name
     assert func(files[2], "mf_add_rk") == func(files[3], "mf_add_rk")
-
 
 if __name__ == "__main__":
     from nd_breach_runner.tests.registry import TESTS

@@ -20,13 +20,37 @@ import tempfile
 
 import numpy as np
 
-from nd_breach_runner.core.metalflood import backends as mfb
-from nd_breach_runner.core.metalflood import engine_dg2, engine_fv, engine_fvq, engine_subfv
 from nd_breach_runner.core.metalflood import opencl_backend as ob
-from nd_breach_runner.core.metalflood.cases import read_asc, write_asc
+from nd_breach_runner.core.metalflood import engine_dg2, engine_fv, engine_fvq, engine_subfv
+from nd_breach_runner.core.metalflood.cases import write_asc
 from nd_breach_runner.tests.registry import Skip, test
 
-HERE = os.path.dirname(os.path.abspath(mfb.__file__))
+def need_cpu_build():
+    from nd_breach_runner.core.metalflood import backends as be
+    if be.prebuilt_available():
+        return
+    if not be.find_compiler():
+        raise Skip("no C++ compiler for the CPU build")
+
+def need_metal():
+    from nd_breach_runner.core.metalflood import backends as be
+    ok, why = be.metal_available()
+    if not ok:
+        raise Skip("no Metal GPU here ({})".format(why))
+
+def kernel_source(name):
+    """Text of a Metal kernel file shipped in DamSafety_Core/boann/hydro."""
+    from nd_breach_runner.core.metalflood import backends as be
+    with open(os.path.join(os.path.dirname(os.path.abspath(be.__file__)), name), encoding="utf-8") as f:
+        return f.read()
+
+def grid(folder, ext, root="run"):
+    """A result grid (rows top to bottom) as float64, NoData kept as -9999."""
+    import numpy as np
+    with open(os.path.join(folder, "results", root + "." + ext)) as f:
+        for _ in range(6):
+            f.readline()
+        return np.loadtxt(f, ndmin=2)
 
 NY, NX, DX = 31, 40, 10.0
 Q = 2000.0            # m3/s over the source line
@@ -35,28 +59,6 @@ SIM = 60.0
 SOLVERS = ("fv2", "dg2", "fv1", "fvq", "sub1", "sub2", "sub4", "sub8")   # subN: sub-grid FV, r = N
 # the most steps each may take for 120 s of the steady stream below (about a tenth over what it takes)
 STEPS_120S = {"fv1": 1100, "fvq": 1100, "sub1": 1300, "sub2": 660, "sub4": 340, "sub8": 240}
-
-
-def need_cpu_build():
-    if not mfb.prebuilt_available() and not mfb.find_compiler():
-        raise Skip("no C++ compiler for the engine's CPU build")
-
-
-def need_metal():
-    ok, why = mfb.metal_available()
-    if not ok:
-        raise Skip("no Metal GPU here ({})".format(why))
-
-
-def kernel_source(name):
-    """Text of a Metal kernel file of Boann."""
-    with open(os.path.join(HERE, name), encoding="utf-8") as f:
-        return f.read()
-
-
-def grid(folder, ext, root="run"):
-    return read_asc(os.path.join(folder, "results", root + "." + ext))
-
 
 def _deck(folder, tstep, pool=0.0, sim=SIM):
     """run.par: the slope, dry, or with `pool` m of still water over a level bed."""
@@ -84,7 +86,6 @@ def _deck(folder, tstep, pool=0.0, sim=SIM):
         f.write("\n".join(lines) + "\n")
     return par
 
-
 def _run(solver, par, backend):
     if solver == "dg2":
         return engine_dg2.run_par(par, backend=backend)
@@ -96,7 +97,6 @@ def _run(solver, par, backend):
         return engine_subfv.run_par(par, backend=backend)
     return engine_fv.run_par(par, backend=backend, order=2 if solver == "fv2" else 1)
 
-
 def _check(backend):
     root = tempfile.mkdtemp(prefix="boann_first_step_")
     try:
@@ -105,7 +105,7 @@ def _check(backend):
             for ts in (10.0, 0.02):
                 d = os.path.join(root, "{}_{:g}".format(solver, ts))
                 st[ts] = _run(solver, _deck(d, ts), backend)
-                peak[ts] = read_asc(os.path.join(d, "results", "run.max"))
+                peak[ts] = grid(d, "max")
             s = st[10.0]
             assert s["injected_m3"] > 0.99 * Q * SIM, (solver, s["injected_m3"])
             assert s["clipped_m3"] < 1e-5 * s["injected_m3"], (solver, s["clipped_m3"])
@@ -117,12 +117,10 @@ def _check(backend):
     finally:
         shutil.rmtree(root, True)
 
-
 @test
 def boann_first_step_of_an_inflow_on_dry_ground():
     need_cpu_build()
     _check("cpu")
-
 
 @test
 def boann_first_step_opencl():
@@ -131,12 +129,10 @@ def boann_first_step_opencl():
         raise Skip("no OpenCL device here ({})".format(why))
     _check("opencl")
 
-
 @test
 def boann_first_step_metal():
     need_metal()
     _check("metal")
-
 
 def _point_deck(folder, tstep, z, dx, cell, series, sim):
     """run.par: one point source on dry ground z, open at the east edge."""
@@ -157,7 +153,6 @@ def _point_deck(folder, tstep, z, dx, cell, series, sim):
                            "fpfric 0.035", "bcifile run.bci", "bdyfile run.bdy"]) + "\n")
     return par
 
-
 @test
 def boann_first_step_of_a_falling_inflow_makes_no_water():
     """1000 m3/s that falls to 20 in 10 s, into one cell of a dry 10 % slope: the first step took the
@@ -175,7 +170,6 @@ def boann_first_step_of_a_falling_inflow_makes_no_water():
                                                               s["injected_m3"])
     finally:
         shutil.rmtree(root, True)
-
 
 @test
 def boann_first_step_does_not_jump_a_peak_that_falls_at_once():
@@ -196,7 +190,6 @@ def boann_first_step_does_not_jump_a_peak_that_falls_at_once():
             assert abs(peak[10.0] - peak[0.02]) < 0.1 * peak[0.02], (solver, peak)
     finally:
         shutil.rmtree(root, True)
-
 
 def _check_edge(backend):
     """100 m3/s into the edge cell of a 30 % slope that falls out of a FREE edge. Water leaves that
@@ -240,12 +233,10 @@ def _check_edge(backend):
     finally:
         shutil.rmtree(root, True)
 
-
 @test
 def boann_first_step_at_a_steep_open_edge_makes_no_water():
     need_cpu_build()
     _check_edge("cpu")
-
 
 @test
 def boann_first_step_at_a_steep_open_edge_opencl():
@@ -254,12 +245,10 @@ def boann_first_step_at_a_steep_open_edge_opencl():
         raise Skip("no OpenCL device here ({})".format(why))
     _check_edge("opencl")
 
-
 @test
 def boann_first_step_at_a_steep_open_edge_metal():
     need_metal()
     _check_edge("metal")
-
 
 @test
 def boann_first_step_in_double():
@@ -275,7 +264,6 @@ def boann_first_step_in_double():
             del os.environ["DAMSAFETY_MF_PRECISION"]
         else:
             os.environ["DAMSAFETY_MF_PRECISION"] = old
-
 
 @test
 def boann_first_step_rule_does_not_hold_for_a_steady_stream():
@@ -293,7 +281,6 @@ def boann_first_step_rule_does_not_hold_for_a_steady_stream():
             assert n < most, (solver, n)
     finally:
         shutil.rmtree(root, True)
-
 
 @test
 def boann_first_step_leaves_an_established_source_alone():
@@ -313,7 +300,6 @@ def boann_first_step_leaves_an_established_source_alone():
     finally:
         shutil.rmtree(root, True)
 
-
 @test
 def boann_first_step_rule_is_one_copy():
     """mf_src_dt is the same text in the four kernels, and each calls it."""
@@ -325,7 +311,6 @@ def boann_first_step_rule_is_one_copy():
         n = 1 if name in ("kernels_fv2.metal", "kernels_dg2.metal") else 2   # 2: open-edge outflow
         assert s.count("mf_src_dt(dt, src[e]") == n, name
     assert len(set(body)) == 1
-
 
 if __name__ == "__main__":
     from nd_breach_runner.tests.registry import TESTS

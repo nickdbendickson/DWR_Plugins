@@ -1,4 +1,4 @@
-"""Boann 10.4.0: restart files (DamSafety_Core/boann/hydro/restart.py).
+"""Boann 10.4.0: restart files (boann/hydro/restart.py).
 
 - boann_restart_resumes_bit_for_bit: for ACC, FV1, FV2, DG2 and NIT on the CPU build, a run
   that writes restart files gives the same result files as one that does not, and a run resumed
@@ -21,14 +21,12 @@ from nd_breach_runner.core.metalflood import cli
 from nd_breach_runner.core.metalflood.cases import valley_deck
 from nd_breach_runner.tests.registry import Skip, test
 
-
 def _need_cpu_build():
     from nd_breach_runner.core.metalflood import backends as mfb
     if mfb.prebuilt_available():
         return
     if not mfb.find_compiler():
         raise Skip("no C++ compiler for the engine's CPU build")
-
 
 def _pair(tmp, solver):
     ex = ["sampleint 60", "saveint 1800", "pointfile pts.csv", "crs EPSG:26914"]
@@ -43,7 +41,6 @@ def _pair(tmp, solver):
             f.write("mid 500910 5200610\n")
     return a, b
 
-
 def _same_nc(pa, pb):
     """The same file but for the time it was made."""
     out = []
@@ -51,7 +48,6 @@ def _same_nc(pa, pb):
         with open(p, "rb") as f:
             out.append(re.sub(rb"[-0-9T:]{19}Z created", b"", f.read()))
     return out[0] == out[1]
-
 
 def _compare(ra, rb):
     diff = []
@@ -65,7 +61,6 @@ def _compare(ra, rb):
         elif not filecmp.cmp(pa, pb, shallow=False):
             diff.append(n)
     return diff
-
 
 @test
 def boann_restart_resumes_bit_for_bit():
@@ -98,7 +93,6 @@ def boann_restart_resumes_bit_for_bit():
             assert st.get("run_json")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-
 
 @test
 def boann_restart_inside_a_split_step_resumes_bit_for_bit():
@@ -150,7 +144,6 @@ def boann_restart_inside_a_split_step_resumes_bit_for_bit():
             restart.Checkpoints.save = save
             c.close()
 
-
 @test
 def boann_restart_keeps_the_rain_still_to_fall_in_float32():
     """15.0.0: in float32 each NIT cell keeps the part of its rain too small to add for its next step, and
@@ -199,7 +192,6 @@ def boann_restart_keeps_the_rain_still_to_fall_in_float32():
         restart.RESUME = None
         shutil.rmtree(tmp, ignore_errors=True)
 
-
 @test
 def boann_restart_refuses_a_different_case():
     _need_cpu_build()
@@ -219,7 +211,6 @@ def boann_restart_refuses_a_different_case():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-
 def _frames(path, ncell, nvar=4):
     """(times, frames) of a classic NetCDF file's record part: a time (>f8) and nvar grids (>f4)
     a record, read from the file's end with the count its header holds."""
@@ -230,7 +221,6 @@ def _frames(path, ncell, nvar=4):
     rec = np.frombuffer(blob[len(blob) - n * size:], np.uint8).reshape(n, size)
     return (rec[:, :8].copy().view(">f8").ravel(),
             rec[:, 8:].copy().view(">f4").reshape(n, nvar, ncell))
-
 
 def _peak_grids(path):
     """The peak depth grid of a file with no finished frames, by its offset in the header."""
@@ -243,7 +233,6 @@ def _peak_grids(path):
     e = e + 12 + 8 + 4                               # name, type and length, "crs" padded
     size, begin = int.from_bytes(blob[e + 4:e + 8], "big"), int.from_bytes(blob[e + 8:e + 16], "big")
     return np.frombuffer(blob[begin:begin + size], ">f4")
-
 
 @test
 def boann_restart_after_a_cancel_keeps_the_netcdf_frames():
@@ -315,7 +304,6 @@ def boann_restart_after_a_cancel_keeps_the_netcdf_frames():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-
 @test
 def boann_restart_frames_outlive_a_kill_and_a_cancel_at_the_rename():
     """The frames are on disk when the restart file that counts them is (the process is killed
@@ -331,8 +319,7 @@ def boann_restart_frames_outlive_a_kill_and_a_cancel_at_the_rename():
         ck, nc = os.path.join(rb, "run.restart.npz"), os.path.join(rb, "run_results.nc")
         ncell = outputs.read_grid(os.path.join(ra, "run.max"))[0].size
         want = _frames(os.path.join(ra, "run_results.nc"), ncell)
-        code = ("import os, shutil, sys\n"
-                "from nd_breach_runner.core.metalflood import cli, outputs, restart\n"
+        code = ("import os, shutil, sys\nfrom nd_breach_runner.core.metalflood import cli, outputs, restart\n"
                 "save = restart.Checkpoints.save\n"
                 # a buffer that holds every frame, so what is on disk was flushed
                 "outputs.open = lambda *a, **k: open(*a, buffering=1 << 26, **k)\n"
@@ -341,8 +328,8 @@ def boann_restart_frames_outlive_a_kill_and_a_cancel_at_the_rename():
                 "    shutil.copy(self.path, sys.argv[2])\n"
                 "restart.Checkpoints.save = kill\n"
                 "cli.run(sys.argv[1], solver='acc', backend='cpu', quiet=True, products='all')\n")
-        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        env = dict(os.environ, PYTHONPATH=repo)
+        top = os.path.dirname(os.path.dirname(os.path.abspath(cli.__file__)))
+        env = dict(os.environ, PYTHONPATH=os.path.dirname(top))
         first = os.path.join(tmp, "first.npz")
         r = subprocess.run([sys.executable, "-c", code, b, first], env=env, stdout=subprocess.DEVNULL)
         assert r.returncode == 9, r.returncode
@@ -399,7 +386,6 @@ def boann_restart_frames_outlive_a_kill_and_a_cancel_at_the_rename():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-
 @test
 def boann_restart_refused_leaves_every_result_as_it_was():
     """A resume that is refused (another solver, a damaged file, the NetCDF gone) leaves the
@@ -451,7 +437,6 @@ def boann_restart_refused_leaves_every_result_as_it_was():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-
 @test
 def boann_run_stopped_before_its_first_frame_leaves_the_last_netcdf():
     """A run stopped by a bad deck or a .mass file it cannot open leaves the earlier run's NetCDF
@@ -490,3 +475,13 @@ def boann_run_stopped_before_its_first_frame_leaves_the_last_netcdf():
                         f.write(keep)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+if __name__ == "__main__":
+    from nd_breach_runner.tests.registry import TESTS
+    for fn in list(TESTS):
+        if fn.__module__ == "__main__":
+            try:
+                fn()
+                print("ok  ", fn.__name__, flush=True)
+            except Skip as e:
+                print("skip", fn.__name__, e, flush=True)

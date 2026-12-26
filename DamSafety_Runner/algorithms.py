@@ -1274,7 +1274,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   "and still writes a full-resolution map. Empty = 4; 1 to 8. Ignored by the "
                   "other engines.", optional=True,
                   minimum=1, maximum=8, advanced=True)
-        # 3.188.0 (Boann 16.1.0): single or double precision, every Boann solver
+        # 3.189.0 (Boann 16.1.0): single or double precision, every Boann solver
         p = QgsProcessingParameterEnum(
             "BOANN_PRECISION", "Boann precision (the Boann engines only)",
             options=["Automatic (as before)", "Single (32-bit)", "Double (64-bit)"], defaultValue=0)
@@ -1513,7 +1513,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         if self.parameterDefinition("SUBGRID_R") is not None:
             _sr = self._opt(parameters, "SUBGRID_R", context)
             st.user_subgrid_r = int(_sr) if _sr is not None else None
-        if self.parameterDefinition("BOANN_PRECISION") is not None:         # 3.188.0
+        if self.parameterDefinition("BOANN_PRECISION") is not None:         # 3.189.0
             _bp = lfmod_wall.BOANN_PRECISIONS[self.parameterAsEnum(parameters, "BOANN_PRECISION", context)]
             if _bp != "auto":
                 st.boann_precision = _bp

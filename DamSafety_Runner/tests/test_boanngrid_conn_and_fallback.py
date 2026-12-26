@@ -12,11 +12,9 @@ from nd_breach_runner.core.metalterrain import flow as FL
 from nd_breach_runner.core.metalflood import backends as be
 from nd_breach_runner.tests.registry import Skip, test
 
-
 def _need_grid_build():
     if not (be.prebuilt_available(F.SPEC) or be.find_compiler()):
         raise Skip("no C++ compiler and no prebuilt fill library")
-
 
 def _diagonal_valley(n=40):
     """A plane falling along a diagonal valley, whose only way down is across the corners, dammed
@@ -26,7 +24,6 @@ def _diagonal_valley(n=40):
     k = 3 * n // 4
     z[(np.abs(yy + xx - 2 * k) <= 1) & (np.abs(yy - xx) <= 12)] += 6.0
     return z
-
 
 class _Patched:
     """Set attributes for the length of a with block, and put them back."""
@@ -43,16 +40,13 @@ class _Patched:
         for o, n, v in self.old:
             setattr(o, n, v)
 
-
 def _no_library(_log=None):
     raise be.BackendError("test: no library")
-
 
 def _without_library(metal=False):
     """fill_dem as on a machine whose C++ priority-flood cannot be built, Metal or not."""
     return _Patched((F, "_pf_library", _no_library),
                     (be, "metal_available", lambda: (metal, "test GPU" if metal else "test: none")))
-
 
 def _spied_reconnect(z, **kw):
     """reconnect_crossings' result, and the conn of each fill and flow call it made itself."""
@@ -76,7 +70,6 @@ def _spied_reconnect(z, **kw):
     with _Patched((F, "fill_dem", spy_fill), (FL, "flow_accum", spy_flow)):
         return B.reconnect_crossings(z, cell_m=10.0, backend="cpu", **kw), seen
 
-
 @test
 def reconnect_passes_conn_to_the_fill_and_the_flow():
     _need_grid_build()
@@ -84,7 +77,6 @@ def reconnect_passes_conn_to_the_fill_and_the_flow():
     for kw, conn in (({}, 4), ({"conn": 4}, 4), ({"conn": 8}, 8)):
         _res, seen = _spied_reconnect(z, **kw)
         assert seen == {"fill": [conn], "flow": [conn]}, (kw, seen)
-
 
 @test
 def reconnect_conn_drainage_area_is_that_networks():
@@ -105,7 +97,6 @@ def reconnect_conn_drainage_area_is_that_networks():
         peak[conn] = max(r["accum_cells"] for r in rec)
     assert peak[4] != peak[8], peak
 
-
 @test
 def reconnect_default_is_conn_4():
     _need_grid_build()
@@ -116,7 +107,6 @@ def reconnect_default_is_conn_4():
         a, ra = B.reconnect_crossings(z, **kw)
         b, rb = B.reconnect_crossings(z, conn=4, **kw)
         assert a.tobytes() == b.tobytes() and ra == rb
-
 
 @test
 def every_python_fallback_is_logged():
@@ -132,7 +122,6 @@ def every_python_fallback_is_logged():
     assert all("pure-Python" in m and "test: no library" in m for m in logs), logs
     assert not got, [str(w.message) for w in got]        # a logger: no warning as well
 
-
 @test
 def every_python_fallback_warns_without_a_logger():
     z = cases.pitted_plane(ny=12, nx=14)
@@ -145,7 +134,6 @@ def every_python_fallback_warns_without_a_logger():
     for w in got:
         assert issubclass(w.category, RuntimeWarning) and "pure-Python" in str(w.message)
         assert w.filename == __file__, w.filename        # points at the caller of fill_dem
-
 
 @test
 def every_metal_fallback_is_reported():
@@ -166,7 +154,6 @@ def every_metal_fallback_is_reported():
     assert len(logs) == 2 and all("Metal relaxation" in m for m in logs), logs
     assert len(got) == 2 and all("Metal relaxation" in str(w.message) for w in got), got
 
-
 @test
 def explicit_priority_flood_still_raises():
     logs = []
@@ -181,7 +168,6 @@ def explicit_priority_flood_still_raises():
             else:
                 raise AssertionError("priority-flood fell back instead of raising")
     assert not logs and not got, (logs, got)
-
 
 @test
 def condition_info_names_the_fill_backend():
@@ -200,7 +186,6 @@ def condition_info_names_the_fill_backend():
     assert dict(info_py, fill_backend="cpu") == info, (info_py, info)
     _o, _r, info_rx = C.condition(z, cell_m=10.0, backend="cpu", method="relax")
     assert info_rx["fill_backend"] == "cpu" and info_rx["fill_method"] == "relax", info_rx
-
 
 if __name__ == "__main__":
     from nd_breach_runner.tests.registry import TESTS
