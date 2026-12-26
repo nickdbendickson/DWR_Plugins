@@ -17,8 +17,16 @@ HOW
   3. head(sector) = pool - toe.  A sector holds water above the ground ("impounds") when its head
      is at least `min_head_m` and its rim is not below the pool.  Impounded arc >= `min_arc_deg`
      -> embankment pond.
+     A dam at the end of a long, narrow reservoir covers only a small arc seen from the middle of the
+     water.  So under that arc the ground is also read straight out from every shore cell, with the
+     same rim, toe and head and a face that falls at least twice `min_head_m`: an unbroken stretch of
+     `min_run_m` (at least 3 cells) -> embankment pond too, with LOW confidence and a note, because a
+     road or a natural bank beside lower ground looks the same.  A shorter stretch leaves the type but
+     counts in step 4, so "no breach flood" is never said over a face that holds water.  Over that
+     arc the shore is used only where its head is more than 1.5 times that of the sectors.
   4. The CREST (top of dam) is the lowest rim of the impounding sectors (the water would spill
-     there); the natural GROUND the breach cuts down to is the lowest toe of those sectors.
+     there); the natural GROUND the breach cuts down to is the lowest toe of those sectors.  (Of
+     the stretches of shore, when those made it an embankment pond.)
      For a water body that impounds nothing the crest is the lowest rim of all sectors and the
      ground is the lowest toe, so only water held by a spoil rim or a lip counts.
   5. Storage: above the pool from the DEM (as tool 3), below the pool from the shoreline-slope
@@ -30,14 +38,18 @@ Every threshold is a PondParams value the engineer chooses; the defaults are sta
 standards.  The result is a screening estimate of what the DEM shows, not a survey.
 """
 import math
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
 
 try:  # scipy ships with the QGIS bundles
     from scipy import ndimage as ndi
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
 except Exception:  # pragma: no cover
-    ndi = None
+    ndi = cKDTree = coo_matrix = connected_components = None
 
 from . import storage as st
 
@@ -59,6 +71,7 @@ class PondParams:
     crest_m: float = 25.0             # the rim is looked for within this distance of the edge
     min_head_m: float = 1.0 * FT      # water this far above the toe counts as held above grade
     min_arc_deg: float = 45.0         # impounded arc of the shore needed for an embankment pond
+    min_run_m: float = 6.0            # ... or this much unbroken shore held by a face (step 3)
     face_deg: float = 8.0             # ground falling steeper than this below the rim is the face
     max_depth_m: float = 12.0 * FT    # assumed greatest water depth (the DEM cannot see it)
     dugout_slope_deg: float = 14.0    # bank steeper than this (or a spoil rim) = excavated
@@ -197,6 +210,97 @@ def _rim_toe(row, near_k, bw, face_deg):
     return float(row[k0]), float(row[k1]), k0, k1, still_falling
 
 
+def _shore_runs(dem, water, other, cell, pool, prof, p):
+    """The unbroken stretches of shore that hold water above the ground, read point by point along
+    the shore, longest first.
+
+    A dam at the end of a long, narrow reservoir fills only a small part of one compass sector seen
+    from the middle of the water, so that sector's band medians are those of the valley sides. From
+    its own shore the dam is as plain as on a round pond: for each shore cell the ground is read
+    straight out from the shore in the bands of _profile (as far as the next water), smoothed over
+    the 3 nearest shore cells of the same bank, and given the same rim / toe / head test as a sector. The face must
+    also fall twice the head: a single step on a natural hillside does not."""
+    bw, nb = prof["bw"], prof["nb"]
+    if not (dem[prof["rr"], prof["cc"]] <= pool - p.min_head_m).any():
+        return []                                              # no ground in reach is below the water
+    er, ec = np.nonzero(water & ~ndi.binary_erosion(water))
+    gr, gc = np.gradient(ndi.gaussian_filter(water.astype(float), 2.0))
+    vr, vc = -gr[er, ec], -gc[er, ec]
+    norm = np.hypot(vr, vc)
+    ok = norm > 1e-3                                           # a one-cell channel has no way out
+    if not ok.any():
+        return []
+    er, ec, vr, vc = er[ok], ec[ok], vr[ok] / norm[ok], vc[ok] / norm[ok]
+    out = 0.5 + (np.arange(nb) + 0.5) * bw / cell              # cells from the shore cell
+    fr, fc = er[:, None] + vr[:, None] * out, ec[:, None] + vc[:, None] * out
+    R, C = np.rint(fr).astype(int), np.rint(fc).astype(int)
+    inside = (R >= 0) & (R < dem.shape[0]) & (C >= 0) & (C < dem.shape[1])
+    R, C = np.clip(R, 0, dem.shape[0] - 1), np.clip(C, 0, dem.shape[1] - 1)
+    wet = water[R, C] if other is None else water[R, C] | other[R, C]
+    past = np.maximum.accumulate(wet & np.maximum.accumulate(~wet, axis=1), axis=1)
+    Z = ndi.map_coordinates(dem, [fr, fc], order=1, mode="nearest")
+    Z = np.where(inside & ~wet & ~past, Z, np.nan)
+    if er.size >= 3:
+        at = np.column_stack([er, ec])
+        q = cKDTree(at).query(at, k=min(9, er.size))[1]
+        same = vr[q] * vr[:, None] + vc[q] * vc[:, None] > 0.0  # not the bank across a pond a few cells wide
+        Z = np.where((same & (np.cumsum(same, axis=1) <= 3))[:, :, None], Z[q], np.nan)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)    # a band without ground stays NaN
+            Z = np.nanmedian(Z, axis=1)
+    near_k = max(1, int(math.ceil(p.crest_m / bw)))
+    hits = {}
+    for i in np.nonzero((Z <= pool - p.min_head_m).any(axis=1) & (Z[:, :near_k] >= pool - 0.1).any(axis=1))[0]:
+        rt = _rim_toe(Z[i], near_k, bw, p.face_deg)
+        if (rt is not None and pool - rt[1] >= p.min_head_m and rt[0] >= pool - 0.1
+                and rt[0] - rt[1] >= 2.0 * p.min_head_m):
+            hits[int(i)] = rt
+    if not hits:
+        return []
+    keys = np.array(sorted(hits))
+    # one stretch: hits up to 3 cells apart that look the same way (within 90 degrees) and have low ground between
+    # their feet as well, so the two banks of a pond a few cells wide are not one, nor joined round its end.
+    # Nodata on dry ground is left out, as in the shore profile; water, other water, off the grid, and high
+    # ground still end the stretch. Bounds, the water mask, nodata and elevation are all read on the same
+    # nearest cell, so neighbouring water or a hole does not change a dry cell's height.
+    pairs = cKDTree(np.column_stack([er[keys], ec[keys]])).query_pairs(3.0, p=np.inf, output_type="ndarray")
+    a, b = keys[pairs[:, 0]], keys[pairs[:, 1]]
+    link = vr[a] * vr[b] + vc[a] * vc[b] > 0.0
+    foot = np.zeros(er.size)
+    foot[keys] = [out[hits[i][3]] for i in keys]
+    wet_all = water if other is None else water | other
+    for t in np.arange(1, 10) / 10.0:
+        mr, mc = vr[a] * (1 - t) + vr[b] * t, vc[a] * (1 - t) + vc[b] * t
+        far = (foot[a] * (1 - t) + foot[b] * t) / np.maximum(np.hypot(mr, mc), 1e-6)
+        zr, zc = er[a] * (1 - t) + er[b] * t + mr * far, ec[a] * (1 - t) + ec[b] * t + mc * far
+        rr, cc = np.rint(zr).astype(int), np.rint(zc).astype(int)
+        inside = (rr >= 0) & (rr < dem.shape[0]) & (cc >= 0) & (cc < dem.shape[1])
+        rr, cc = np.clip(rr, 0, dem.shape[0] - 1), np.clip(cc, 0, dem.shape[1] - 1)
+        z = dem[rr, cc]
+        link &= inside & ~wet_all[rr, cc] & (~np.isfinite(z) | (z <= pool - p.min_head_m))
+    pairs = pairs[link]
+    n, lab = connected_components(coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
+                                             shape=(keys.size, keys.size)), directed=False)
+    runs = []
+    for k in range(n):
+        ii = keys[lab == k]
+        toe = min(hits[i][1] for i in ii)
+        low = np.array([i for i in ii if hits[i][1] <= toe + 0.1])
+        # breached in the middle of the lowest ground
+        i = int(low[np.argmin(np.hypot(er[low] - er[low].mean(), ec[low] - ec[low].mean()))])
+        b = np.arange(max(hits[i][2] - 1, 0), min(hits[i][2] + 2, nb))
+        z = np.where(np.isfinite(dem[R[i, b], C[i, b]]), dem[R[i, b], C[i, b]], -np.inf)
+        j = int(b[int(np.argmax(z))])
+        # the top of each way out (a narrow crest is often between two bands): the lowest one spills
+        rim = min(float(np.nanmax(Z[q, :hits[q][2] + 1])) for q in ii)
+        runs.append({"rim": rim, "toe": toe, "head": pool - toe, "imp": True,
+                     "k_rim": hits[i][2], "falling": any(hits[i][4] for i in ii),
+                     "len_m": float((math.hypot(np.ptp(er[ii]), np.ptp(ec[ii])) + 1.0) * cell),
+                     "breach": (int(R[i, j]), int(C[i, j])),
+                     "az": (math.degrees(math.atan2(vc[i], -vr[i])) + 360.0) % 360.0})
+    return sorted(runs, key=lambda d: -d["len_m"])
+
+
 def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False, dwr_dugout="",
                  pool_override=None):
     """Analyse one water body. `dem` (m, NaN = no data) and `water` (bool) share a grid whose cell
@@ -266,20 +370,51 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
         shore = 8.0
         notes.append("shore slope defaulted to 8 deg")
 
+    # a dam at the end of a long, narrow reservoir: a small arc from the middle, plain from its shore
+    held = _shore_runs(dem, water, other, cell, pool, prof, p)
+    held_ft = sum(d["len_m"] for d in held) / FT
+    runs = [d for d in held if d["len_m"] >= max(p.min_run_m, 3.0 * cell)]
+    if arc >= p.min_arc_deg:
+        # the sectors decide, unless the valley sides hid most of the dam's height from them too
+        deep = max([d["head"] for d in runs], default=0.0) > 1.5 * max([d["head"] for d in imp], default=0.0)
+        held = runs = runs if deep else []
+
     if dwr_dugout:
-        ptype, sel = T_DUGOUT, valid
+        ptype, sel = T_DUGOUT, valid + held
         notes.append("dugout because DWR lists it (DWR dugout {})".format(dwr_dugout))
         if arc >= p.min_arc_deg:
             notes.append("the LiDAR shows {:.0f} deg of the shore holding water above the ground (an "
                          "embankment pond shape): kept a dugout as DWR lists it, released only above "
                          "the lowest natural ground - check an aerial image".format(arc))
+        elif held:
+            notes.append("the LiDAR shows {:.0f} ft of the shore holding water above the ground (a dam at the "
+                         "end of a long, narrow reservoir?): kept a dugout as DWR lists it, released down to "
+                         "the ground below that shore - check an aerial image".format(held_ft))
+            conf_low = True
     elif arc >= p.min_arc_deg:
-        ptype, sel = T_EMBANKMENT, imp
+        ptype, sel = T_EMBANKMENT, runs or imp
+        if runs:
+            notes.append("a long, narrow reservoir: seen from the middle of the water the pool is {:.1f} ft above "
+                         "the toe, straight out from the shore {:.1f} ft, which is used - check the dam on an "
+                         "aerial image".format(max([d["head"] for d in imp], default=0.0) / FT,
+                                               max(d["head"] for d in runs) / FT))
+            conf_low = True
+    elif runs:
+        ptype, sel = T_EMBANKMENT, runs
+        notes.append("{:.0f} ft of the shore holds water above the ground, but only {:.0f} deg seen from the "
+                     "middle of the water: a dam at the end of a long, narrow reservoir, or a road or natural "
+                     "bank beside lower ground - check an aerial image".format(
+                         sum(d["len_m"] for d in runs) / FT, arc))
+        conf_low = True
     else:
         if imp:
             notes.append("{:.0f} deg of the shore holds water above the ground, under the {:.0f} deg "
                          "needed for an embankment pond".format(arc, p.min_arc_deg))
-        sel = valid
+        sel = valid + held
+        if held:
+            notes.append("{:.0f} ft of the shore holds water above the ground, in stretches too short for an "
+                         "embankment pond - check an aerial image".format(held_ft))
+            conf_low = True
         berm = sum(1 for d in valid if d["rim"] - d["toe"] >= p.min_head_m)
         why = []
         if excavated_hint:
@@ -354,7 +489,8 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
     # ---- breach point, direction, crest length
     breach_rc, az, crest_len = None, None, None
     if not no_flood:
-        m = (prof["sect"] == lead["s"]) & (np.abs(prof["band"] - lead["k_rim"]) <= 1)
+        breach_rc, az = lead.get("breach"), lead.get("az")         # a stretch of shore has its own
+        m = (prof["sect"] == lead.get("s", -1)) & (np.abs(prof["band"] - lead["k_rim"]) <= 1)
         if m.any():
             rr, cc = prof["rr"][m], prof["cc"][m]
             z = dem[rr, cc]
@@ -370,8 +506,10 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
         edge = water & ~ndi.binary_erosion(water)
         er, ec = np.nonzero(edge)
         es = sector_of(er, ec, *centre)
-        use = {d["s"] for d in sel if d["imp"]} if ptype == T_EMBANKMENT else {d["s"] for d in valid}
+        use = {d["s"] for d in imp} if ptype == T_EMBANKMENT else {d["s"] for d in valid}
         crest_len = float(sum(1 for s in es if s in use) * cell)
+        if ptype == T_EMBANKMENT and runs:
+            crest_len = float(sum(d["len_m"] for d in runs))
         if ptype == T_EMBANKMENT and crest_len <= 0:
             crest_len = None
 

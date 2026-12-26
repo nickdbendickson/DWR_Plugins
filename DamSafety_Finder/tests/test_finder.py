@@ -306,6 +306,82 @@ class Runs(unittest.TestCase):
         self.assertEqual(len(res["rows"]), 1, res)
         self.assertIn("measured LiDAR water surface", res["rows"][0]["pool_method"])
 
+    def test_the_water_of_a_lower_pond_is_not_the_foot_of_a_dam(self):
+        # run_ponds did not tell the engine where the other water is, so the lower pond beside this one read as
+        # ground far below it: an embankment pond where Screening tool 16 finds none
+        c = tc.CELL
+        dem = np.full((120, 120), 100.5)
+        dem[50:70, 40:60], dem[40:80, 65:100] = 100.0, 96.0
+        path = os.path.join(self.tmp, "beside.tif")
+        write_dem(path, dem)
+        top = Y0 + 120 * c
+
+        def box(r0, r1, c0, c1):
+            x0, x1, y0, y1 = X0 + c0 * c, X0 + c1 * c, top - r1 * c, top - r0 * c
+            return "POLYGON (({a} {c}, {b} {c}, {b} {d}, {a} {d}, {a} {c}))".format(a=x0, b=x1, c=y0, d=y1)
+        wb = write_layer(self.vec, "beside", [(box(50, 70, 40, 60), {"wb": "upper"}),
+                                              (box(40, 80, 65, 100), {"wb": "lower"})], fields=("wb",))
+        area = 20 * 20 * c * c / 4046.8564224
+        for max_ac in (0, 1.5 * area):                       # the lower one counts also when it is too big to list
+            res = self.f.run_ponds(wb, path, self.out, cell=c, max_ac=max_ac, id_field="wb", keep_depressions=True,
+                                   dug_rect=2.0, log=lambda *_: None)
+            kinds = {r["wb_id"]: r["kind"] for r in res["rows"]}
+            self.assertEqual(kinds["upper"], "natural depression", kinds)
+
+    def test_water_far_past_the_extent_still_counts_beside_a_pond_that_reaches_there(self):
+        # the pond only touches the extent; the lower pond at its other end was not read at all
+        c = tc.CELL
+        dem = np.full((120, 400), 100.5)
+        dem[50:70, 40:300], dem[40:80, 305:340] = 100.0, 96.0
+        path = os.path.join(self.tmp, "past.tif")
+        write_dem(path, dem)
+        top = Y0 + 120 * c
+
+        def box(r0, r1, c0, c1):
+            x0, x1, y0, y1 = X0 + c0 * c, X0 + c1 * c, top - r1 * c, top - r0 * c
+            return "POLYGON (({a} {c}, {b} {c}, {b} {d}, {a} {d}, {a} {c}))".format(a=x0, b=x1, c=y0, d=y1)
+        wb = write_layer(self.vec, "past", [(box(50, 70, 40, 300), {"wb": "upper"}),
+                                            (box(40, 80, 305, 340), {"wb": "lower"})], fields=("wb",))
+        res = self.f.run_ponds(wb, path, self.out, cell=c, max_ac=0, id_field="wb", keep_depressions=True, dug_rect=2.0,
+                               bbox=(X0, Y0, X0 + 45 * c, top), log=lambda *_: None)
+        self.assertEqual([(r["wb_id"], r["kind"]) for r in res["rows"]], [("upper", "natural depression")])
+
+    def test_a_dam_at_the_end_of_a_long_narrow_pool_is_a_pond(self):
+        # Finder 0.8: the impounded arc was a compass angle from the middle of the water, so the dam of
+        # a pool about 10 times longer than wide was a 'natural depression' and was skipped without a word
+        n, c = 500, tc.CELL                                          # 1500 m of valley falling south
+        y, x = (np.arange(n)[:, None] + 0.5) * c, (np.arange(200)[None, :] + 0.5) * c
+        bed = 100.0 + (1200.0 - y) * 0.005
+        dem = bed + 0.15 * np.maximum(np.abs(x - 200.0) - 5.0, 0.0)
+        dem = np.maximum(dem, 105.0 - np.maximum(np.abs(y - 1200.0) - 2.0, 0.0) / 2.5)     # 5 m dam
+        wet = (y < 1200.0) & (dem < 104.0)
+        dem = np.where(wet, 104.0, dem)
+        # and a pothole on a hillside (3 % to the west) beside the valley: no dam, lower ground beside it
+        hx, hy = np.meshgrid((np.arange(150) + 0.5) * c, (np.arange(n) + 0.5) * c)
+        d = np.hypot(hx - 225.0, hy - 700.0) - 50.0
+        hill = np.minimum(200.0 + 0.03 * (hx - 225.0), 199.0 + np.maximum(d, 0.0) * 0.05)
+        hill = np.where(d < 0, 199.0, hill)
+        path = os.path.join(self.tmp, "narrow.tif")
+        write_dem(path, np.hstack([dem, hill]))
+        top = Y0 + n * c
+        r = np.nonzero(wet.any(axis=1))[0]
+        side = [(X0 + np.nonzero(wet[i])[0][0] * c, X0 + (np.nonzero(wet[i])[0][-1] + 1) * c, top - (i + 0.5) * c) for i in r]
+        ring = [(a, q) for a, _b, q in side] + [(b, q) for _a, b, q in side[::-1]]
+        hole = [(X0 + 200 * c + 225.0 + 50.0 * math.cos(t), top - 700.0 + 50.0 * math.sin(t))
+                for t in np.linspace(0.0, 2.0 * math.pi, 48, endpoint=False)]
+        geoms = [("POLYGON ((" + ", ".join("{} {}".format(*q) for q in g + g[:1]) + "))", {"wb": w})
+                 for g, w in ((ring, "coulee"), (hole, "pothole"))]
+        wb = write_layer(self.vec, "narrow", geoms, fields=("wb",))
+        said = []
+        res = self.f.run_ponds(wb, path, self.out, cell=3.0, max_ac=0, id_field="wb", log=said.append)
+        self.assertEqual([(q["wb_id"], q["kind"], q["no_flood"], q["confidence"]) for q in res["rows"]],
+                         [("coulee", "embankment pond", "no", "low")], res["rows"])
+        self.assertAlmostEqual(res["rows"][0]["height_ft"], 5.0 / 0.3048, delta=2.0)
+        self.assertEqual(res["screening"], 1)
+        left = [m for m in said if "not listed" in m]
+        self.assertEqual(len(left), 1, said)
+        self.assertTrue("1 natural depression(s)" in left[0] and "pothole" in left[0], left)
+
     def test_crossings_with_fills(self):
         self.emb()
         res = self.f.run_crossings(self.roads, self.streams, self.out, known=[self.culverts],
