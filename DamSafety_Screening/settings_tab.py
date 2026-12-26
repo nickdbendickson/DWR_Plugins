@@ -437,21 +437,25 @@ class SettingsTabMixin(object):
             return False
         ok = self.grid.load(p, quiet=quiet)
         if ok:
-            win = wf.window_settings_from(self.grid.settings)
-            if win:
-                was = self._loading
-                self._loading = True
-                try:
-                    s = self.settings()
-                    s.update(win)
-                    self._apply(s)
-                    self._fill_layers()
-                finally:
-                    self._loading = was
+            self._apply_window_choices()
             self._log("Settings file: {} ({} value(s) differ from the starting values)".format(
                 p, len(self.grid.settings.changed(self.grid.catalog))))
         self._fill_presets()
         return ok
+
+    def _apply_window_choices(self):
+        """Put the window choices stored in the loaded settings file into the window."""
+        win = wf.window_settings_from(self.grid.settings)
+        if win:
+            was = self._loading
+            self._loading = True
+            try:
+                s = self.settings()
+                s.update(win)
+                self._apply(s)
+                self._fill_layers()
+            finally:
+                self._loading = was
 
     def _grid_changed(self, settings):
         """An edit in the grid: the file is saved at once when there is one (the tools read it)."""
@@ -463,8 +467,11 @@ class SettingsTabMixin(object):
         if path and path != self.settings_file_edit.text().strip():
             self.settings_file_edit.setText(path)
             DS.set_current_path(path)
+            self._apply_window_choices()          # 0.84.0: else the next autosave puts this window's into the file
             self._save_state()
         self._fill_presets()
+        if hasattr(self, "settings_btn"):
+            self._update_settings_badge()
 
     def _autosave_settings(self):
         if self._loading or self.grid is None:
