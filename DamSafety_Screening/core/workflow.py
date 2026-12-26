@@ -776,7 +776,8 @@ def statuses(work, settings, include=None):
             continue
         if done:
             older = _older_than_inputs(work, key)
-            moved = results_moved(work, key) or (_quick_screen_outdated(work, settings, include) if key == "7" else "")
+            moved = results_moved(work, key) or (
+                (_quick_screen_outdated(work, settings, include) or _floods_unproven(work)) if key == "7" else "")
             failed = failed_floods(work, retry_only=True) if key == "7" else []
             if failed:
                 state = "stale"
@@ -874,6 +875,30 @@ def results_moved(work, step):
         cols = _gpkg_columns(path(work, step, DONE_MARK[step]))
         old, by = bool(cols) and field not in cols, "a Screening release"
     return "made by {}, before {} of {}: run it again".format(by, what, since) if old else ""
+
+
+def _floods_unproven(work):
+    """Why step 7's layer is out of date although its inputs are not: before 0.84.0 a stored flood was read back
+    whatever it was made from, so a dam it gives as 'cached' may have the flood of an earlier breach. '' when it was
+    made since, or ran every dam itself."""
+    n = len((sim_status_counts(work) or {}).get("cached") or ())
+    if not n:
+        return ""
+    made = _version_tuple(str((manifest_of(work, "7") or {}).get("tool") or "").rsplit(" ", 1)[-1])
+    if made is not None:
+        old = made < (0, 84, 0)
+    else:                                                    # no manifest: a flood stored since has "inputs"
+        sims, old = path(work, "7", "OUTDIR"), True
+        for name in (os.listdir(sims) if os.path.isdir(sims) else ()):
+            if name.endswith("_sim.json"):
+                try:
+                    with open(os.path.join(sims, name), encoding="utf-8") as fh:
+                        old = "inputs" not in json.load(fh)
+                except (OSError, ValueError):
+                    pass
+                break
+    return ("{} dam(s) have a flood stored by an earlier run, reused before Screening 0.84.0 without a check that it "
+            "belongs to the present breach, terrain and settings: run it again".format(n)) if old else ""
 
 
 def _flat_requirements(key):
