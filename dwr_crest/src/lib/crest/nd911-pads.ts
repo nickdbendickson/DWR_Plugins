@@ -1,3 +1,4 @@
+import { nd911Location } from "./nd911.ts";
 import { demRequest, fetchDem, corridorHalfM, outlineInputs, type DemGrid, type DemRequest } from "./outline.ts";
 import type { Analysis, DamRecord, ReceptorSeed } from "./types.ts";
 
@@ -146,13 +147,12 @@ export function computePads(points: PadPoint[], g: DemGrid | null, f: Frame, fai
   });
 }
 
-/** The 911 seeds that still need a pad, with their points' lon/lat from the saved lookup. */
+/** The 911 seeds that still need a pad, with their lon/lat (their own, or from the saved lookup). */
 export function padPoints(dam: DamRecord): PadPoint[] {
-  const pts = new Map((dam.nd911?.points ?? []).map((p) => [p.nguid, p]));
   return dam.receptors
     .filter((r) => r.source === "nd911" && r.padSource == null)
     .flatMap((r) => {
-      const p = pts.get(r.sourceRef ?? "");
+      const p = nd911Location(dam, r);
       return p ? [{ id: r.id, lon: p.lon, lat: p.lat, distanceKm: r.distanceKm ?? 0 }] : [];
     });
 }

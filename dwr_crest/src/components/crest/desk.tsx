@@ -26,6 +26,7 @@ import {
   exportNd911Csv,
   fetchNd911,
   nd911AutoPatch,
+  nd911LookupPatch,
   wantsNd911Lookup,
   ND911_ATTRIBUTION,
   ND911_DROPPED_FIELDS,
@@ -1192,7 +1193,7 @@ function Nd911Panel({
     setBusy(true);
     const id = dam.id;
     fetchNd911(lookup)
-      .then((c) => { if (useDesk.getState().activeId === id) update({ nd911: c }); })
+      .then((c) => { const d = activeDam(useDesk.getState()); if (d.id === id) update(nd911LookupPatch(d, c)); })
       .catch((e) => setError((e as Error).message))
       .finally(() => setBusy(false));
   }, [dam, nd911, lookup, update]);
@@ -1230,7 +1231,8 @@ function Nd911Panel({
     const id = dam.id;
     try {
       const c = await fetchNd911(lookup);
-      if (useDesk.getState().activeId === id) update({ nd911: c });
+      const d = activeDam(useDesk.getState());
+      if (d.id === id) update(nd911LookupPatch(d, c));
     } catch (e) {
       setError((e as Error).message);
     } finally {

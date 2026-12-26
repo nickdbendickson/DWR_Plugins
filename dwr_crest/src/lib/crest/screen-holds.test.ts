@@ -25,6 +25,8 @@ const home = (over: Partial<ReceptorSeed> = {}): ReceptorSeed => ({
   source: "nd911",
   sourceRef: "a",
   padSource: "dem",
+  lon: -97.3,
+  lat: 46.95,
   ...over,
 });
 const HOLDS: [string, DamRecord, RegExp][] = [
@@ -94,11 +96,11 @@ describe("an imported run of record keeps every hold", () => {
     });
   it("with no hold the run's own class stands", () => {
     assert.equal(onRecord(clear()).screen.label, "Low");
-    const wet = { ...clear(), receptors: [home({ lon: -97.3, lat: 46.95 })] };
+    const wet = { ...clear(), receptors: [home()] };
     assert.equal(onRecord(wet, 9).screen.level, "High");
   });
   it("a High the run gives is held but not hidden", () => {
-    const d = { ...clear(), demCrestFt: base().crestFt + 20, receptors: [home({ lon: -97.3, lat: 46.95 })] };
+    const d = { ...clear(), demCrestFt: base().crestFt + 20, receptors: [home()] };
     const s = onRecord(d, 9).screen;
     assert.equal(s.level, "Review");
     assert.equal(s.label, "Review (crest does not match the DEM; High on the imported run)");

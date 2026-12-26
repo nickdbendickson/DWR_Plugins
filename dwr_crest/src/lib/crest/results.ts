@@ -4,8 +4,9 @@
  * Screen, PLSS list and Report use when a model run is the source of record.
  */
 import { rankReceptor, WET_FT } from "./acer.ts";
-import { downstreamDirection, fromLocal, type XY } from "./aoi.ts";
+import { downstreamDirection, fromLocal, toLocal, type XY } from "./aoi.ts";
 import { damLocation, screenReceptors } from "./engine.ts";
+import { nd911Location } from "./nd911.ts";
 import { applyHolds, reviewHolds } from "./screen-holds.ts";
 import { bandFor, DEPTH_BANDS, type FloodStrip, type StripCommon, type StripFeature } from "./floodstrip.ts";
 import type { Analysis, DamRecord, ReceptorKind, ReceptorSample, ResultSource, ResultsOfRecord, RunStats } from "./types.ts";
@@ -67,7 +68,7 @@ function halfAt(stations: Analysis["flood"]["stations"], xKm: number) {
 }
 
 /**
- * Ground position of each record receptor: its own lon/lat when mapped, else the desk valley's place for it
+ * Ground position of each record receptor: its own lon/lat when mapped (a 911 home's address point), else the desk valley's place for it
  * (distance along the downstream direction from the breach, `lateral` across the desk half-width; -1 = left bank
  * looking downstream). Receptors with no breach location or direction are left out.
  */
@@ -77,8 +78,9 @@ export function receptorPoints(dam: DamRecord, result: Analysis): ResultPoint[] 
   const out: ResultPoint[] = [];
   dam.receptors.forEach((seed, i) => {
     const r = result.flood.receptors[i];
-    if (seed.lon != null && seed.lat != null && Number.isFinite(seed.lon) && Number.isFinite(seed.lat)) {
-      out.push({ id: seed.id, name: seed.name, kind: seed.kind, lon: seed.lon, lat: seed.lat, source: "receptor", placed: "mapped" });
+    const at = nd911Location(dam, seed) ?? seed;
+    if (at.lon != null && at.lat != null && Number.isFinite(at.lon) && Number.isFinite(at.lat)) {
+      out.push({ id: seed.id, name: seed.name, kind: seed.kind, lon: at.lon, lat: at.lat, source: "receptor", placed: "mapped" });
       return;
     }
     if (!loc || !u || !r) return;
@@ -178,6 +180,24 @@ export function disagreement(ranks: Partial<Record<ResultSource | "desk", Source
   return out;
 }
 
+/** A saved sample read farther than this (m) from a 911 home is not that home's depth. */
+const HOME_SAMPLE_M = 10;
+
+/**
+ * The run's saved sample for one receptor. A 911 home added before the seeds kept their location (2026-12-25) was
+ * sampled where the desk's straight valley put it, which can be hundreds of metres from the house: such a sample is
+ * not used, and neither is one for a home whose location is on neither the seed nor the saved lookup.
+ */
+function sampleOf(dam: DamRecord, i: number, s: ReceptorSample | undefined): { s: ReceptorSample | undefined; lost: boolean } {
+  const seed = dam.receptors[i];
+  if (seed?.source !== "nd911") return { s, lost: false };
+  const at = nd911Location(dam, seed);
+  if (!at) return { s: undefined, lost: true };
+  if (!s) return { s, lost: false };
+  const [x, y] = toLocal(s.lon, s.lat, at);
+  return { s: Math.hypot(x, y) <= HOME_SAMPLE_M ? s : undefined, lost: false };
+}
+
 const DESK_LINES = [
   /^Velocities are desk estimates/,
   /^This is a desk screen on a schematic valley/,
@@ -193,8 +213,10 @@ export function analysisOfRecord(dam: DamRecord, result: Analysis): { result: An
   const ref = dam.resultsOfRecord ?? null;
   if (!ref) return { result, ref: null, label: SOURCE_LABEL.desk };
   const byId = new Map(ref.samples.map((s) => [s.id, s]));
+  const homes = new Set(dam.receptors.filter((r) => r.source === "nd911").map((r) => r.id));
   const receptors: Ranked[] = result.flood.receptors.map((r, i) => {
-    const k = rankSample(dam, i, byId.get(r.id), ref.label);
+    const { s, lost } = sampleOf(dam, i, byId.get(r.id));
+    const k = rankSample(dam, i, s, ref.label);
     return {
       ...r,
       depthFt: k.depthFt,
@@ -206,7 +228,7 @@ export function analysisOfRecord(dam: DamRecord, result: Analysis): { result: An
       wouldBe: null,
       zone: k.zone,
       ndClass: k.ndClass,
-      rankReason: k.reason,
+      rankReason: lost ? "unresolved: this home's location is not saved with the record, look the 911 points up again on the Flood step; not screened" : k.reason,
       needsJudgment: k.judgment,
     };
   });
@@ -216,7 +238,7 @@ export function analysisOfRecord(dam: DamRecord, result: Analysis): { result: An
   screen.reasons.push(
     `Source of record: ${ref.label}, imported ${ref.importedAt.slice(0, 10)} (${ref.files.length} file${ref.files.length === 1 ? "" : "s"}). Receptor depths are the raster's maximum depth at each receptor (no pad subtracted)${st.maxVelocityFps == null ? "; no velocity raster, so TM 11 zones use depth alone" : ""}.`,
   );
-  if (receptors.some((r, i) => dam.receptors[i] && dam.receptors[i].lon == null))
+  if (receptorPoints(dam, result).some((p) => p.placed === "desk valley" && !homes.has(p.id)))
     screen.reasons.push("Receptors without a mapped location are sampled where the desk's straight valley puts them, so a miss can be placement, not the model.");
   screen.reasons.push("This screen uses an imported model run. It is still not an ND Dam Safety classification of record.");
   applyHolds(screen, reviewHolds(dam, result), "on the imported run");

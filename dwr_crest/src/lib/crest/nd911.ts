@@ -412,7 +412,29 @@ export function nd911Seed(row: Nd911Row, result: Pick<Analysis, "flood">): Recep
     padFt: 0,
     source: "nd911",
     sourceRef: row.nguid,
+    lon: row.lon,
+    lat: row.lat,
   };
+}
+
+/**
+ * Where a 911 home really is: the seed's own lon/lat, or, on a record saved before the seeds kept it (2026-12-25), the
+ * point of the saved lookup it was made from. Null when neither has it, and for a seed that is not from a 911 point.
+ */
+export function nd911Location(dam: Pick<DamRecord, "nd911">, seed: ReceptorSeed): { lon: number; lat: number } | null {
+  if (seed.source !== "nd911") return null;
+  if (Number.isFinite(seed.lon) && Number.isFinite(seed.lat)) return { lon: seed.lon!, lat: seed.lat! };
+  const p = dam.nd911?.points.find((q) => seedId(q.nguid, q.lon, q.lat) === seed.id);
+  return p ? { lon: p.lon, lat: p.lat } : null;
+}
+
+/** A finished lookup saved on the record. The homes already added take their location from the old one first. */
+export function nd911LookupPatch(dam: DamRecord, cache: Nd911Cache): Partial<DamRecord> {
+  const receptors = dam.receptors.map((r) => {
+    const at = Number.isFinite(r.lon) && Number.isFinite(r.lat) ? null : (nd911Location(dam, r) ?? nd911Location({ nd911: cache }, r));
+    return at ? { ...r, ...at } : r;
+  });
+  return { nd911: cache, ...(receptors.some((r, i) => r !== dam.receptors[i]) ? { receptors } : {}) };
 }
 
 /** Receptors with the chosen rows added (rows already added are left as they are). */
