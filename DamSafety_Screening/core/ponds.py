@@ -259,17 +259,25 @@ def _shore_runs(dem, water, other, cell, pool, prof, p):
         return []
     keys = np.array(sorted(hits))
     # one stretch: hits up to 3 cells apart that look the same way (within 90 degrees) and have low ground between
-    # their feet as well, so the two banks of a pond a few cells wide are not one, nor joined round its end
+    # their feet as well, so the two banks of a pond a few cells wide are not one, nor joined round its end.
+    # Nodata on dry ground is left out, as in the shore profile; water, other water, off the grid, and high
+    # ground still end the stretch.
     pairs = cKDTree(np.column_stack([er[keys], ec[keys]])).query_pairs(3.0, p=np.inf, output_type="ndarray")
     a, b = keys[pairs[:, 0]], keys[pairs[:, 1]]
     link = vr[a] * vr[b] + vc[a] * vc[b] > 0.0
     foot = np.zeros(er.size)
     foot[keys] = [out[hits[i][3]] for i in keys]
+    wet_all = water if other is None else water | other
     for t in np.arange(1, 10) / 10.0:
         mr, mc = vr[a] * (1 - t) + vr[b] * t, vc[a] * (1 - t) + vc[b] * t
         far = (foot[a] * (1 - t) + foot[b] * t) / np.maximum(np.hypot(mr, mc), 1e-6)
         zr, zc = er[a] * (1 - t) + er[b] * t + mr * far, ec[a] * (1 - t) + ec[b] * t + mc * far
-        link &= ndi.map_coordinates(dem, [zr, zc], order=1, mode="nearest") <= pool - p.min_head_m
+        rr, cc = np.rint(zr).astype(int), np.rint(zc).astype(int)
+        inside = (rr >= 0) & (rr < dem.shape[0]) & (cc >= 0) & (cc < dem.shape[1])
+        z = ndi.map_coordinates(dem, [zr, zc], order=1, mode="nearest")
+        # a sample that touches water or other water is not dry ground, as in the shore profile
+        wet = ndi.map_coordinates(wet_all.astype(float), [zr, zc], order=1, mode="nearest") > 0.0
+        link &= inside & ~wet & (~np.isfinite(z) | (z <= pool - p.min_head_m))
     pairs = pairs[link]
     n, lab = connected_components(coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
                                              shape=(keys.size, keys.size)), directed=False)
