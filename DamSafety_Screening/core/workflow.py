@@ -719,9 +719,46 @@ def _from_package(slot, work, settings):
 
 
 # --------------------------------------------------------------- statuses --
-def statuses(work, settings):
+def _older_than_inputs(work, key):
+    """Why a done step is older than what it was made from; '' when it is not."""
+    changed = changed_inputs(work, key)
+    if changed is not None:                                      # 0.11: by content (manifest)
+        return "input(s) changed since this step ran: {}".format(", ".join(changed)) if changed else ""
+    mt = _mtime(work, key)                                       # no manifest: by dates
+    newer = [r for r in _flat_requirements(key) if is_done(work, r)
+             and mt is not None and (_mtime(work, r) or 0) > mt + 1]
+    return "step {} was run again after this one".format(", ".join(newer)) if newer else ""
+
+
+def _wants_quick_screen(settings, include=None):
+    """Is the quick screen (6) part of the run? `include`: the run's optional steps; None = the window's choice."""
+    return "6" in (((settings or {}).get("chain", DEFAULT_SETTINGS["chain"]) or ()) if include is None else include)
+
+
+def quick_screen(work, settings, include=None):
+    """0.84.0: step 6's layer when steps 7 and 12 may leave out the dams it cleared: step 6 is part of the run, and
+    its layer is not older than what it was made from. None otherwise: every dam is simulated."""
+    if not _wants_quick_screen(settings, include) or not out(work, "6"):
+        return None
+    # 0.52.0: nor one made before the rating guard and the corridor
+    return None if results_moved(work, "6") or _older_than_inputs(work, "6") else out(work, "6")
+
+
+def _quick_screen_outdated(work, settings, include=None):
+    """Why step 7's floods rest on a quick screen this run would not use; '' when they do not."""
+    left_out = (sim_status_counts(work) or {}).get("triage")
+    if left_out and not _wants_quick_screen(settings, include):
+        return "the quick screen (6) left out {} dam(s) and is not part of this run".format(len(left_out))
+    used = (((manifest_of(work, "7") or {}).get("inputs") or {}).get("DAMS") or {}).get("path") or ""
+    if os.path.basename(used) == LAYOUT["6"]["OUT"] and not quick_screen(work, settings, ("6",)):
+        return "it read the quick screen (6), which is out of date"
+    return ""
+
+
+def statuses(work, settings, include=None):
     """[(step, title, state, note)] for the window. state: 'done', 'stale' (an earlier step was
-    run again after this one), 'ready', 'waiting', 'optional'. note: what is missing or why."""
+    run again after this one), 'ready', 'waiting', 'optional'. note: what is missing or why.
+    `include`: the optional steps of a run in order (None: the ones ticked in the window)."""
     rows = []
     for key in KEYS:
         done = is_done(work, key)
@@ -738,8 +775,9 @@ def statuses(work, settings):
             rows.append((key, TITLE[key], "done", "made by step 16 (ponds and dugouts)"))
             continue
         if done:
-            changed = changed_inputs(work, key)
-            moved = results_moved(work, key)
+            older = _older_than_inputs(work, key)
+            moved = results_moved(work, key) or (
+                (_quick_screen_outdated(work, settings, include) or _floods_unproven(work)) if key == "7" else "")
             failed = failed_floods(work, retry_only=True) if key == "7" else []
             if failed:
                 state = "stale"
@@ -749,22 +787,11 @@ def statuses(work, settings):
             elif moved:
                 state = "stale"
                 notes.insert(0, moved)
-            elif changed is not None:                            # 0.11: by content (manifest)
-                if changed:
-                    state = "stale"
-                    notes.insert(0, "input(s) changed since this step ran: {}".format(
-                        ", ".join(changed)))
-                else:
-                    state = "done"
-            else:                                                # no manifest: by dates
-                mt = _mtime(work, key)
-                newer = [r for r in _flat_requirements(key) if is_done(work, r)
-                         and mt is not None and (_mtime(work, r) or 0) > mt + 1]
-                if newer:
-                    state = "stale"
-                    notes.insert(0, "step {} was run again after this one".format(", ".join(newer)))
-                else:
-                    state = "done"
+            elif older:
+                state = "stale"
+                notes.insert(0, older)
+            else:
+                state = "done"
         elif missing:
             state = "waiting"
             notes.insert(0, "needs step {}".format(" and ".join(missing)))
@@ -806,9 +833,11 @@ def changed_inputs(work, step):
 # was Medium, not High): steps 6 and 8 made before it show out of date. Step 6's rule moves to 0.58.0 (it covers
 # the 0.52.0 one): its corridor now counts a local road matched to over 2,000 as High-capable, so an older clear
 # could be wrong and tool 7 must not keep skipping it.
+# 0.84.0: step 8's check of downstream dams knew only the dams of step 7's layer (one, in a one-dam run).
 RESULTS_MOVED = {"6": ("0.58.0", "tri_aadt", "the rating guard and the downstream corridor check (0.52.0) and "
                                              "the traffic counts for roads without AADT"),
-                 "8": ("0.58.0", "hz_aadt", "the traffic counts for roads without AADT")}
+                 "8": ("0.84.0", "hz_dams", "the check of downstream dams against the whole inventory (ND 5.3) and "
+                                            "the traffic counts for roads without AADT (0.58.0)")}
 
 
 def _version_tuple(text):
@@ -848,6 +877,30 @@ def results_moved(work, step):
         cols = _gpkg_columns(path(work, step, DONE_MARK[step]))
         old, by = bool(cols) and field not in cols, "a Screening release"
     return "made by {}, before {} of {}: run it again".format(by, what, since) if old else ""
+
+
+def _floods_unproven(work):
+    """Why step 7's layer is out of date although its inputs are not: before 0.84.0 a stored flood was read back
+    whatever it was made from, so a dam it gives as 'cached' may have the flood of an earlier breach. '' when it was
+    made since, or ran every dam itself."""
+    n = len((sim_status_counts(work) or {}).get("cached") or ())
+    if not n:
+        return ""
+    made = _version_tuple(str((manifest_of(work, "7") or {}).get("tool") or "").rsplit(" ", 1)[-1])
+    if made is not None:
+        old = made < (0, 84, 0)
+    else:                                                    # no manifest: every flood stored since has "inputs"
+        sims, proven = path(work, "7", "OUTDIR"), []
+        for name in (os.listdir(sims) if os.path.isdir(sims) else ()):
+            if name.endswith("_sim.json"):
+                try:
+                    with open(os.path.join(sims, name), encoding="utf-8") as fh:
+                        proven.append("inputs" in json.load(fh))
+                except (OSError, ValueError):
+                    proven.append(False)
+        old = not proven or not all(proven)
+    return ("{} dam(s) have a flood stored by an earlier run, reused before Screening 0.84.0 without a check that it "
+            "belongs to the present breach, terrain and settings: run it again".format(n)) if old else ""
 
 
 def _flat_requirements(key):
@@ -932,9 +985,10 @@ def _saved_field_map(work, S):
     return saved
 
 
-def defaults(step, work, settings):
+def defaults(step, work, settings, include=None):
     """The parameters to fill in for tool `step` (only values that are known; a parameter
-    left out keeps its own default)."""
+    left out keeps its own default). `include`: the optional steps of a run in order (None: the
+    ones ticked in the window)."""
     S = default_settings()
     S.update(settings or {})
     p = {}
@@ -958,9 +1012,8 @@ def defaults(step, work, settings):
         return out(work, st, param)
 
     def triage():
-        # 0.52.0: never a triage made before the rating guard and the corridor (tool 7 would skip its clears);
-        # tool 5's dams instead (every dam simulated) until step 6 is run again
-        return None if results_moved(work, "6") else o("6")
+        # tool 7 skips the dams it cleared; when it may not be used, tool 5's dams (every dam simulated)
+        return quick_screen(work, S, include)
 
     def dugouts():
         """0.17.54: the DWR dugouts (points and polygons) of the suite folder for tools 1 and 16,
@@ -995,6 +1048,16 @@ def defaults(step, work, settings):
             table = PKG_LAYER[slot]
             for key, fld in names.items():
                 put(key, PKG_FIELDS[table].get(fld))
+
+    def all_dams(key):
+        """The DWR dams and their class / id fields as step 1 reads them (a field map, else the aliases)."""
+        dwr_uri = src("dwr")
+        put(key, dwr_uri)
+        if dwr_uri:
+            from .inventory import DWR_ALIASES, match_fields
+            saved, found = _saved_field_map(work, S), match_fields(_layer_fields(dwr_uri), DWR_ALIASES)
+            put(key + "_CLS", saved.get("DWR_HZ") or found.get("HZ"))
+            put(key + "_ID", saved.get("DWR_ID") or found.get("ID"))
 
     for param, rel in LAYOUT[step].items():               # the outputs
         if param != "DAMS_FOLDER" and step not in FIXED_OUTPUTS:
@@ -1070,13 +1133,7 @@ def defaults(step, work, settings):
         # 0.52.0 downstream corridor: waterbody shores, the DWR dams for the cascade rule, and the
         # local DEM (when there is one) to prove a closed basin where the streams end
         put("WATERBODIES", src("waterbodies"))
-        dwr_uri = src("dwr")
-        put("CORR_DAMS", dwr_uri)
-        if dwr_uri:                     # its class / id fields as step 1 reads them (a field map, else the aliases)
-            from .inventory import DWR_ALIASES, match_fields
-            saved, found = _saved_field_map(work, S), match_fields(_layer_fields(dwr_uri), DWR_ALIASES)
-            put("CORR_DAMS_CLS", saved.get("DWR_HZ") or found.get("HZ"))
-            put("CORR_DAMS_ID", saved.get("DWR_ID") or found.get("ID"))
+        all_dams("CORR_DAMS")
         put("CORR_TERRAIN", 2 if S.get("local_dem") else 0)
         put("CORR_LOCAL", S.get("local_dem"))
         fields("rail", {"RAIL_PAX": "passenger", "RAIL_TRAINS": "trains_day"})   # as step 8
@@ -1161,6 +1218,8 @@ def defaults(step, work, settings):
                 put(key, (S.get(name) or "").strip())
     elif step == "8":
         put("SIM", o("7"))
+        all_dams("ALL_DAMS")                    # 0.84.0: the 5.3 check of downstream dams, in a one-dam run too
+        put("ALL_DAMS_NID", src("nid"))
         put("BLD", src("structures"))
         fields("structures", {"OCC": "occ_cls", "PRIM": "prim_occ"})
         put("ROADS", src("roads"))
@@ -1192,6 +1251,8 @@ def defaults(step, work, settings):
         put("DAMLINES", damlines())
         put("PROTECT", src("finder_dams"))
         put("NLCD", src("nlcd"))
+        all_dams("ALL_DAMS")                  # 0.84.0: as step 8
+        put("ALL_DAMS_NID", src("nid"))
         put("BLD", src("structures"))
         put("ROADS", src("roads"))
         put("RAIL", src("rail"))
@@ -1595,7 +1656,7 @@ def chain_next(work, settings, include=(), ran=()):
     optional ones in `include`) that is not done - or is out of date - in workflow order, 7b
     never, a step at most once per chain (`ran`). (None, "") when nothing is left; (None,
     text) when the next step cannot start."""
-    rows = {k: state for k, _t, state, _n in statuses(work, settings)}
+    rows = {k: state for k, _t, state, _n in statuses(work, settings, include)}
     both = "18" in include
     for key in KEYS:
         if key in CHAIN_SKIP or key in ran:
@@ -1614,7 +1675,7 @@ def chain_next(work, settings, include=(), ran=()):
 def chain_plan(work, settings, include=()):
     """The steps a run in order is expected to run: those not done or out of date, and every step
     that follows one of them (it is out of date once the earlier one has run again)."""
-    rows = {k: state for k, _t, state, _n in statuses(work, settings)}
+    rows = {k: state for k, _t, state, _n in statuses(work, settings, include)}
     plan = []
     both = "18" in include                               # 0.13: dams AND ponds in one folder
     for key in KEYS:
@@ -1672,6 +1733,8 @@ def chain_summary(step, work, settings):
                 "footprints = " + shown if bld else "NO footprint layer - nothing will be done"))
     if step == "8" and p.get("INCREMENTAL"):
         lines.append("step 8: impacts counted from the incremental depth (needs step 7's baseline)")
+    if step == "8" and not (p.get("ALL_DAMS") or p.get("ALL_DAMS_NID")):
+        lines.append("step 8: no dam inventory - downstream dams outside this run are not checked (ND 5.3)")
     for slot, label, _pkg in LAYER_SLOTS:
         param = {"structures": "BLD", "roads": "ROADS", "rail": "RAIL", "lifelines": "LIFELINES"}.get(slot)
         if step in ("6", "8") and param:
@@ -1871,7 +1934,7 @@ class Chain(object):
                                         "layer.".format(", ".join(self.ran) or "none", flood))
             return self._end(True, "Nothing left to run; ran step(s) {}.".format(
                 ", ".join(self.ran) or "none (all were done)"))
-        aid, params = algorithm_id(step), defaults(step, self.work, S)
+        aid, params = algorithm_id(step), defaults(step, self.work, S, self.include)
         lacks = chain_problems(step, self.work, S)
         if self.problems:
             lacks += list(self.problems(step, aid, params) or [])

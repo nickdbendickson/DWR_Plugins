@@ -311,6 +311,13 @@ jobs:
         run: |
           cd "$GITHUB_WORKSPACE"
           python DamSafety_Runner/tests/realqt_chain.py
+      - name: Settings grid - Load... writes no file (Core 1.30.3, real QGIS)
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          python DamSafety_Core/tests/test_settings_grid_load.py
       - name: Suite dam data and Setup (real QGIS, pytest)
         if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'a' }}
         env:
@@ -429,6 +436,11 @@ jobs:
       - name: Runner batch chain (real QGIS, stages mocked)
         if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
         run: python3 DamSafety_Runner/tests/realqt_chain.py
+      - name: Settings grid - Load... writes no file (Core 1.30.3, real QGIS)
+        if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'b' }}
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python3 DamSafety_Core/tests/test_settings_grid_load.py
       - name: Suite dam data and Setup (real QGIS, pytest)
         if: ${{ !cancelled() && steps.provision.outcome == 'success' && matrix.group == 'a' }}
         run: |
