@@ -64,6 +64,10 @@ try:
     def start(step, aid, params, on_done):
         if step == "7":
             sim_layer(w2, statuses["v"])
+            sims = wf.path(w2, "7", "OUTDIR")       # 0.84.0: the record of what a flood was made from, as step 7 writes it
+            os.makedirs(sims, exist_ok=True)
+            with open(os.path.join(sims, "DWR-1_td_sim.json"), "w") as fh:
+                fh.write('{"inputs": {"terrain": "x"}}')
         else:
             for k, rel in wf.LAYOUT[step].items():
                 if k != wf.DONE_MARK.get(step):
