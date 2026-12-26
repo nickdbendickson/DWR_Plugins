@@ -36,6 +36,33 @@ a version bump in `metadata.txt` plus `docs/CHANGELOG.md`; a plugin version bump
 `damsuite/versions.py`. `python3 tools/ci_checks.py` runs the same checks as CI's `fast-checks`.
 Tests: `DamSafety_Core/tests/`.
 
+## Boann's license
+
+Boann (`boann/`) is proprietary software and is not under the GPL that covers the rest of this
+plugin. Its terms are in [BOANN_LICENSE.txt](BOANN_LICENSE.txt): all rights reserved, and no use,
+copying, modification or distribution without the copyright holder's written permission. The
+repository's `LICENSE` says the same. `tools/ci_checks.py` ("one Boann copy") fails when either
+notice is missing.
+
+## Updating Boann
+
+`boann/` is a copy of the `boann` package of one commit of the boann repository
+([nickdbendickson/boann](https://github.com/nickdbendickson/boann)), unedited. Boann is changed
+there, with its own tests and version, and copied here. To move to another commit, with a clone
+of boann next to this repo:
+
+    git -C ../boann fetch
+    python3 tools/boann_files.py --vendor ../boann --commit <sha>
+    python3 tools/ci_checks.py
+
+`--vendor` takes the files from the commit itself (`git archive`), checks each against that
+commit's `FILES.json`, replaces `boann/` (build output under `prebuilt/` is left alone) and writes
+`BOANN.lock` at the repository root: the commit, Boann's version and the sha256 of `FILES.json`.
+Then bring the matching `DamSafety_Runner/tests/test_boann_*.py` up to date with boann's `tests/`,
+bump Core's version and changelog, and bump the Runner and Screening when a result or a message of
+theirs changes. CI (`tools/ci_checks.py`, "one Boann copy") fails when the copy is not the one
+`BOANN.lock` names, so a change made here instead of in boann does not pass.
+
 ## Updating damsuite-core
 
 `damsuite_core/` is a copy of the `damsuite_core` package of one damsuite-core commit, unedited
