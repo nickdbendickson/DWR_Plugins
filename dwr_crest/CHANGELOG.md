@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-12-25 (Low with nothing said, and dams mixed up)
+
+The shared engine files are unchanged and no flood, breach or desk depth moves. Some screens move from Low to Review,
+and a dam whose later flood reaches more 911 homes is screened on them too.
+
+- **An imported run of record keeps the desk's Review holds.** `analysisOfRecord` ranked the receptors on the run from
+  Low up and lost every hold `analyze()` applies (911 points not looked up, elevations missing, crest off the DEM,
+  crest not tied, direction unknown, 911 pads). `src/lib/crest/screen-holds.ts` works them out from the record; its
+  test runs it beside `analyze()`, so a hold added to the engine without its twin shows up. A class the run reached is
+  in the label ("Review (crest does not match the DEM; High on the imported run)"). The triage reads the same holds:
+  a held screen is uncertain, never clearly trivial. Test: `screen-holds.test.ts`.
+- **911 homes are sampled where they are.** Homes made from 911 address points keep `lon` / `lat`; one saved without
+  takes them from the lookup saved with the dam. A saved sample more than 10 m from its home is not used and the home
+  reads unresolved ("re-import the run"). Test: `nd911-receptors.test.ts`.
+- **Homes a later flood reaches are added, or counted.** The Flood step adds them and looks the points up again when
+  the flood outgrows the saved box. `nd911Removed` on the record keeps what you took out. Until they are added the
+  label says "Review (3 homes not screened)" on the Screen, Report, `dam.json` and triage; a High stays High with the
+  count. A record saved before this has no such list, so it asks: add them, or leave them out. With a run of record,
+  its own flood is what counts, checked once its rasters are loaded (`nd911RunKey`). Test: `nd911-gap.test.ts`.
+- **A dam added by hand is handed off under its own id.** The "NEW" in the NID box was the folder name, `DAM_ID` and
+  `only_ids` for every such dam. `handoff_id()` (`crest-desktop/crest/handoff.py`) and `dam.json` use the record's id
+  until an NID ID is entered. A `dams/NEW` folder from before is not used or changed, and the log names the dam in it.
+  Tests: `tests/test_handoff.py`, `desk-file.test.ts`.
+- **"Apply to this record" with another dam** clears the first dam's imported run (also one still loaded), LISFLOOD-FP
+  point and cell size, starting pool, Manning's n and crest check, and says so first. Test: `nd-dams.test.ts`.
+- **Restore samples adds, never removes.** Test: `store.test.ts`.
+
 ## 2026-11-23 (local DEM named in labels)
 
 - **A local DEM chosen in the desk is named on the Flood panel, legend, map credit and inspector (was always "3DEP").**
