@@ -6,6 +6,7 @@
 import { rankReceptor, WET_FT } from "./acer.ts";
 import { downstreamDirection, fromLocal, type XY } from "./aoi.ts";
 import { damLocation, screenReceptors } from "./engine.ts";
+import { applyHolds, reviewHolds } from "./screen-holds.ts";
 import { bandFor, DEPTH_BANDS, type FloodStrip, type StripCommon, type StripFeature } from "./floodstrip.ts";
 import type { Analysis, DamRecord, ReceptorKind, ReceptorSample, ResultSource, ResultsOfRecord, RunStats } from "./types.ts";
 
@@ -184,7 +185,9 @@ const DESK_LINES = [
 
 /**
  * The analysis as the source of record sees it: the desk analysis unchanged, or the receptors ranked on the
- * imported raster's values and the screen rerun on them. Breach and hydrograph stay the desk's.
+ * imported raster's values and the screen rerun on them. Breach and hydrograph stay the desk's, and so do the desk's
+ * Review holds (screen-holds.ts): a run says how deep the water is at the receptors listed, not that the list, the
+ * crest or the elevations are right.
  */
 export function analysisOfRecord(dam: DamRecord, result: Analysis): { result: Analysis; ref: ResultsOfRecord | null; label: string } {
   const ref = dam.resultsOfRecord ?? null;
@@ -216,6 +219,7 @@ export function analysisOfRecord(dam: DamRecord, result: Analysis): { result: An
   if (receptors.some((r, i) => dam.receptors[i] && dam.receptors[i].lon == null))
     screen.reasons.push("Receptors without a mapped location are sampled where the desk's straight valley puts them, so a miss can be placement, not the model.");
   screen.reasons.push("This screen uses an imported model run. It is still not an ND Dam Safety classification of record.");
+  applyHolds(screen, reviewHolds(dam, result), "on the imported run");
   if (dam.classOfRecord) {
     screen.classOfRecord = dam.classOfRecord;
     screen.reasons.unshift(`Class of record: ${dam.classOfRecord}. This screen (${screen.label}) is not the class of record.`);
