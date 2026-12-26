@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
+import { restoreSamples } from "./desk-file.ts";
 import { deleteOutline, loadOutlines, outlineSync, withoutOutline } from "./outline-store.ts";
 import { blankDam, SAMPLE_DAMS } from "./samples.ts";
 import { applyDefaults } from "./settings.ts";
@@ -18,7 +19,8 @@ type DeskState = {
   addDam: (dam: DamRecord) => void;
   /** Set the desk to these dams (a desk file opened and merged, desk-file.ts) and select one. */
   setDams: (dams: DamRecord[], activeId: string) => void;
-  restore: () => void;
+  /** Add back the sample dams that are missing (desk-file.ts restoreSamples); returns the note to show. */
+  restore: () => string;
 };
 
 /**
@@ -160,7 +162,11 @@ export const useDesk = create<DeskState>()(
         if (!dams.length) return;
         set({ dams, activeId: dams.some((d) => d.id === activeId) ? activeId : dams[0].id, step: "setup" });
       },
-      restore: () => set({ dams: SAMPLE_DAMS, activeId: SAMPLE_DAMS[0].id, step: "setup" }),
+      restore: () => {
+        const r = restoreSamples(get().dams);
+        if (r.firstId) set({ dams: r.dams, activeId: r.firstId, step: "setup" });
+        return r.note;
+      },
     }),
     // v2 (2026-10-29): the ND00199 sample changed (912 ft / H 28 -> 1072.24 NAVD88 / H 27.50; round 2 moved it to 1071.09, migrated below) and the
     // screen levels changed. A new key makes returning browsers start from the current samples
