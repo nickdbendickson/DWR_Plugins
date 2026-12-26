@@ -561,7 +561,9 @@ _EVAL_CACHE = {}
 # needs this one. 3: wet road / rail stretch velocities are filled from the stretch / line
 # peak (vel_fill, vel_unknown, Max_Vel_fps None), nodata_dry_review marks only the
 # stretches a hole touches, isolated holes get their own Line_Crown_Check row (#790, #791).
-EVAL_KEY_VERSION = 3
+# 4: a restored 911 point is matched to its structure with the distance
+# (structures.dup_cands).
+EVAL_KEY_VERSION = 4
 _EVAL_KEYS = ("extent_buffer_ft", "keep_dry", "download_nsi", "download_address",
               "download_usa_structures", "download_rail", "download_crossings",
               "download_roads", "download_crossings_structures", "download_dams",
@@ -1968,6 +1970,7 @@ def _classify_and_write(run, cfg, state):
                 if k not in ("access_unknown", "access_cut", "access_raw_note"):
                     rec[k] = None
             apply_type(rec, one_d, cfg["near_ft"], cfg["borderline_higher"])
+        ST.settle_dwellings(structs)
         if res.get("access_edges") is not None:
             res["access"] = access_stats(structs, *res["access_edges"])
         else:
@@ -1977,15 +1980,16 @@ def _classify_and_write(run, cfg, state):
         if sc.role == ROLE_BREACH:
             for rec in structs:
                 economic_estimate(rec, curves)
-                if cfg["lol"]:
-                    life_loss_estimate(rec, cfg["warning_issued_hr"], cfg["understanding"],
-                                       cfg["severity_method"], cfg["population"],
-                                       cfg["high_severity"])
             res["fac_charged"] = FAC.mark_incremental(res["facility_records"],
                                                       res.get("fac_eval") or {}, None,
                                                       float(cfg["incremental_ft"]))
             if sc.baseline and sc.baseline in base_snaps:
                 _incremental(run, sc, res, structs, base_snaps[sc.baseline], layers, acrs)
+            # (after the increment, which can move a dwelling to its other record)
+            for rec in structs if cfg["lol"] else ():
+                life_loss_estimate(rec, cfg["warning_issued_hr"], cfg["understanding"],
+                                   cfg["severity_method"], cfg["population"],
+                                   cfg["high_severity"])
         res["snap"] = _snap(structs)
         if sc.role != ROLE_BREACH:
             base_snaps[sc.name] = (res["snap"], sc, res["method"])
@@ -2100,15 +2104,16 @@ def _classify_and_write(run, cfg, state):
         res.pop("nd_total", None)
         res.pop("tm11_total", None)
         if res.get("incremental"):
-            nd_t = classify_nd(structs, res["roads"], res["rails"],
+            s_total = ST.settle_dwellings(structs, copies=True, total=True)
+            nd_t = classify_nd(s_total, res["roads"], res["rails"],
                                judgment_as_probable=nd_judge,
                                one_d=one_d, roads_evaluated=inputs["roads_on"],
                                rail_evaluated=inputs["rail_on"],
                                structs_evaluated=inputs.get("structs_on", True),
                                structs_failed=int(res.get("structs_failed") or 0))
-            extra_criteria(nd_t, structs, res, cfg, total=True)
+            extra_criteria(nd_t, s_total, res, cfg, total=True)
             res["nd_total"] = nd_t
-            res["tm11_total"] = classify_tm11(structs, res["roads"], judgment_as_probable=judge,
+            res["tm11_total"] = classify_tm11(s_total, res["roads"], judgment_as_probable=judge,
                                               **tm_flags)
     clip_line = clips.summary()                 # 2.18.54 review 3: NAIP 2025 clips
     if clip_line:
@@ -3378,6 +3383,12 @@ def _incremental(run, sc, res, structs, base, layers, acrs):
                 "flooding of dry places".format(
                     sc.name, base_sc.name if not base_vel else sc.name, thr))
     n_s = mark_structures_incremental(structs, base_snap, thr, same_method=same, one_d=one_d)
+    if ST.settle_dwellings(structs):              # 2.29.0: on what the breach adds
+        if res.get("access_edges") is not None:
+            from .access import access_stats
+            res["access"] = access_stats(structs, *res["access_edges"])
+        n_s = mark_structures_incremental(structs, base_snap, thr, same_method=same,
+                                          one_d=one_d)
     bdepth = RasterSampler(layers[base_sc.name]["depth"])
     bvel = RasterSampler(layers[base_sc.name]["vel"]) \
         if layers[base_sc.name].get("vel") is not None else None

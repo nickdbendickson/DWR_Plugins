@@ -241,6 +241,9 @@ def totals(structs):
     # ST.1: dwelling_extra footprints are the same household (classification already skips)
     wet = [s for s in structs if s.get("max_depth") and s["max_depth"] > 0
            and not s.get("dwelling_extra")]
+    # 2.29.0: a structure whose dwelling is counted at its 911 point keeps its own damage
+    bldg = [s for s in structs if s.get("max_depth") and s["max_depth"] > 0
+            and (not s.get("dwelling_extra") or s.get("counted_at") is not None)]
     camps = [s for s in wet if s.get("camp") is not None]
     t = {"par": sum(s.get("par") or 0 for s in wet),
          "lol": sum(s.get("lol") or 0 for s in wet),
@@ -257,11 +260,11 @@ def totals(structs):
          "lol_camps_night": sum(s.get("lol_night") or 0 for s in camps),
          "lol_camps_day": sum(s.get("lol_day") or 0 for s in camps),
          "value_exposed": sum((s.get("val_struct") or 0) + (s.get("val_cont") or 0)
-                              for s in wet),
-         "damage": sum(s.get("damage_usd") or 0 for s in wet),
-         "damage_structures": sum(1 for s in wet if s.get("damage_usd") is not None),
-         "damage_nonres": sum(s.get("damage_nonres_usd") or 0 for s in wet),
-         "damage_nonres_structures": sum(1 for s in wet
+                              for s in bldg),
+         "damage": sum(s.get("damage_usd") or 0 for s in bldg),
+         "damage_structures": sum(1 for s in bldg if s.get("damage_usd") is not None),
+         "damage_nonres": sum(s.get("damage_nonres_usd") or 0 for s in bldg),
+         "damage_nonres_structures": sum(1 for s in bldg
                                          if s.get("damage_nonres_usd") is not None),
-         "wet_with_values": sum(1 for s in wet if s.get("val_struct"))}
+         "wet_with_values": sum(1 for s in bldg if s.get("val_struct"))}
     return t
