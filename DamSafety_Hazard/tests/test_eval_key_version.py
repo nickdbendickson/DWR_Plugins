@@ -104,6 +104,45 @@ def test_the_parts_literal_is_not_hard_coded():
     assert '"version": 2' not in src and '"version": 3' not in src
 
 
+def _outlines(path, xs):
+    """A FEMA_Structures.gpkg with a 10 m square building at each x."""
+    from osgeo import ogr, osr
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(5070)
+    if os.path.exists(path):
+        os.remove(path)
+    ds = ogr.GetDriverByName("GPKG").CreateDataSource(path)
+    lyr = ds.CreateLayer("FEMA_Structures", srs, ogr.wkbPolygon)
+    for x in xs:
+        f = ogr.Feature(lyr.GetLayerDefn())
+        f.SetGeometry(ogr.CreateGeometryFromWkt(
+            "POLYGON(({0} 0,{1} 0,{1} 10,{0} 10,{0} 0))".format(x, x + 10)))
+        lyr.CreateFeature(f)
+    lyr = ds = None
+
+
+def test_the_outline_file_auto_resolves_to_is_part_of_the_key():
+    """2.29.0: with osm_layer "auto" (Processing, batch) the FEMA_Structures file the run finds
+    was not signed: a building the engineer drew into it was left out of a re-run."""
+    out = tempfile.mkdtemp()
+    path = os.path.join(out, "FEMA_Structures.gpkg")
+    saved = _clean_env()
+    try:
+        cfg = _cfg(out)
+        assert cfg["osm_layer"] == "auto"
+        keys = [PL.evaluation_key(cfg)]                       # no outline file
+        assert PL.evaluation_key(cfg) == keys[0]
+        for xs in ((0.0,), (0.0, 50.0), (0.0, 60.0)):         # added, drawn, moved
+            _outlines(path, xs)
+            keys.append(PL.evaluation_key(cfg))
+            assert PL.evaluation_key(cfg) == keys[-1]         # deterministic
+        assert len(set(keys)) == 4, keys
+        os.remove(path)
+        assert PL.evaluation_key(cfg) == keys[0]              # its absence
+    finally:
+        _restore_env(saved)
+
+
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:

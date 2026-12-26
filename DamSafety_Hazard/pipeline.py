@@ -561,8 +561,8 @@ _EVAL_CACHE = {}
 # needs this one. 3: wet road / rail stretch velocities are filled from the stretch / line
 # peak (vel_fill, vel_unknown, Max_Vel_fps None), nodata_dry_review marks only the
 # stretches a hole touches, isolated holes get their own Line_Crown_Check row (#790, #791).
-# 4: a restored 911 point is matched to its structure with the distance
-# (structures.dup_cands).
+# 4: the outline file osm_layer="auto" finds is signed, and a restored 911 point is matched
+# to its structure with the distance (structures.dup_cands).
 EVAL_KEY_VERSION = 4
 _EVAL_KEYS = ("extent_buffer_ft", "keep_dry", "download_nsi", "download_address",
               "download_usa_structures", "download_rail", "download_crossings",
@@ -807,6 +807,17 @@ def _auto_point_sigs():
             for lyr in found.get(fam, [])]
 
 
+def _auto_outline_sig(cfg):
+    """2.29.0: osm_layer="auto": the signature of the building-outline file (or project layer)
+    the run would use (get_osm_candidates), None when there is none - so adding, editing or
+    removing it is a new evaluation."""
+    try:
+        return _layer_sig(get_osm_candidates(cfg["output_folder"] or "",
+                                             cfg.get("dam_folder") or ""))
+    except Exception as e:                                       # noqa
+        return ["undiscoverable", repr(e)]
+
+
 def evaluation_key(cfg):
     """Hash of everything that shapes the evaluation stage (rasters, input
     layers, download choices, the settings the sampling and the road / rail
@@ -827,6 +838,8 @@ def evaluation_key(cfg):
             v = ["auto", _auto_point_sigs()]
         elif k == "osm_layer" and v not in (None, "auto"):
             v = _layer_sig(v)
+        elif k == "osm_layer" and v == "auto":
+            v = ["auto", _auto_outline_sig(cfg)]
         elif k == "local_data":
             v = _local_data_sig(v)
         parts[k] = v
