@@ -203,7 +203,7 @@ def test_wiring():
         for step in ("6", "8", "9"):
             assert wf.defaults(step, work, {"suite_folder": suite}).get("AADT_LAYERS") == want, step
             assert "AADT_LAYERS" not in wf.defaults(step, work, {"suite_folder": lone}), step
-        assert wf.RESULTS_MOVED["8"][:2] == ("0.58.0", "hz_aadt")
+        assert wf.RESULTS_MOVED["8"][:2] == ("0.84.0", "hz_dams")           # was 0.58.0, hz_aadt: covered by it
         assert wf.RESULTS_MOVED["6"][:2] == ("0.58.0", "tri_aadt")          # a 0.52 - 0.57 triage is out of date
         # the review flag reaches the Review tab's queue and the report's review reasons
         from nd_dam_screening.core import report as rp, review as rv
@@ -248,7 +248,10 @@ def _tool8(work, roads, roads_more="", sim_rows=None, **kw):
     sim = make_layer(simf, sim_rows or [(pt(0, 0), {"dam_id": "DWR-1", "sim_status": "ok", "depth_tif": dtif,
                                                     "vel_tif": vtif})], "point", "sim")
     ctx, fb = QgsProcessingContext(), QgsProcessingFeedback()
-    p = {"SIM": ctx.add(sim), "ROADS": roads, "ROADS_MORE": roads_more, "CRIT": 2}
+    # 0.84.0: the dam inventory (this dam alone), so that nothing but the roads is open here
+    own = make_layer([("structure_id", S_), ("hazard_class", S_)],
+                     [(pt(0, 0), {"structure_id": "1", "hazard_class": "Low"})], "point", "dwr")
+    p = {"SIM": ctx.add(sim), "ALL_DAMS": ctx.add(own), "ROADS": roads, "ROADS_MORE": roads_more, "CRIT": 2}
     p.update(kw)
     res = HazardClassification().run_mock(p, ctx, fb)
     out, imp = ctx.layers[res["OUT"]], ctx.layers[res["IMP"]]

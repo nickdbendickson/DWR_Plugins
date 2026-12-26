@@ -33,6 +33,7 @@ from qgis.core import (  # noqa: E402
 from DamSafety_Hazard import structures as ST  # noqa: E402
 from DamSafety_Hazard import classification as CL  # noqa: E402
 from DamSafety_Hazard import boundary as BND  # noqa: E402
+from DamSafety_Hazard import scenarios as SC  # noqa: E402
 from DamSafety_Hazard.compat import FT_STRING, FT_INT, WKB_POLYGON, WKB_POINT  # noqa: E402
 from DamSafety_Hazard.helpers import create_memory_layer, RasterSampler  # noqa: E402
 
@@ -150,6 +151,160 @@ def test_restored_point_of_a_counted_site_is_not_counted_again():
     # reinterpret() keeps the duplicate
     ST.reinterpret(structs)
     assert _by_nguid(structs, "E").get("dwelling_extra")
+
+
+def _flood(rec, depth, zone=None, zone_mobile=None):
+    """The record as evaluate_structures leaves it: sampled at its own place."""
+    none = {"has_vel": False, "loc": None, "margin_high": None, "margin_judg": None}
+    rec["max_depth"] = depth
+    rec["_types"] = None if depth is None else {
+        ST.TYPE_HOUSE: dict(none, zone=zone),
+        ST.TYPE_MOBILE: dict(none, zone=zone if zone_mobile is None else zone_mobile)}
+    ST.apply_type(rec)
+
+
+def _site(points, occtype="RES1-1SNB", units=1):
+    """One NSI residential structure at X0 and 911 points at (feet east, number, guid)."""
+    nsi = _layer(WKB_POINT, "NSI_points", NSI, [((X0, Y0), (5 + i, occtype, "W"))
+                                                for i in range(units)])
+    pts = _layer(WKB_POINT, "NDGISHUB_address_points", NENA, [
+        ((X0 + ft * FT, Y0), (guid, number, "ELM", "ST", "", "Unknown", "Unknown", ""))
+        for ft, number, guid in points])
+    fema = _layer(WKB_POLYGON, "FEMA_Structures", FEMA, [_house(X0 + 9000, Y0, "1 FAR RD")])
+    structs = ST.build_inventory(fema, [("NSI", nsi), ("NDGISHUB", pts)], CRS, CTX)
+    for r in structs:
+        _flood(r, None)
+    host = [r for r in structs if any(s.get("nsi") for s in r["sources"])]
+    assert len(host) == 1, host
+    return structs, host[0]
+
+
+def test_flooded_911_point_of_a_drier_house_is_the_one_counted():
+    # the house (NSI point) is dry, its 911 address 120 ft away floods 8 ft deep in the high
+    # danger zone: one dwelling, and it is lost
+    structs, host = _site([(120, 77, "F")])
+    f = _by_nguid(structs, "F")
+    assert f["dup_of"][0] == host["id"], f.get("dup_cands")
+    base = SC.snapshot(structs)
+    _flood(f, 8.0, ST.CLASS_HIGH)
+    SC.restore(structs, SC.snapshot(structs))          # as the pipeline does per scenario
+    nd, tm = CL.classify_nd(structs, [], []), CL.classify_tm11(structs, [])
+    assert (nd["cls"], nd["counts"]["habitable_probable"], tm["lij"]) == ("High", 1, 3), \
+        (nd["cls"], nd["counts"], tm["lij"])
+    n_host, n_f = ("; ".join(ST.structure_notes(r)) for r in (host, f))
+    assert "same site as structure {}".format(host["id"]) in n_f and "not counted" not in n_f \
+        and "counted here, once" in n_f, n_f
+    assert "structure {} (its 911 address point, flooded worse)".format(f["id"]) in n_host
+    assert host["persons"] == 0 and f["persons"] == 3 and "per dwelling" in f["persons_basis"]
+    # the item that names the 911 points the class rests on: without the point, the dry house
+    CL.extra_criteria(nd, structs, {}, {})
+    msg = CL.lone_point_judgment(nd, tm, structs, [], [])
+    assert "ND High (without them Low)" in msg and "TM 11 Significant" in msg, msg
+    # the next scenario floods neither: the house counts again, nothing is left behind
+    SC.restore(structs, base)
+    assert f["dwelling_extra"] and not host.get("dwelling_extra") and host["persons"] == 3
+    assert not host.get("dwelling_note") and "not counted again" in f["site_note"]
+    # the house flooded as badly, or worse: it stays the one counted
+    for depth, zone in ((8.0, ST.CLASS_HIGH), (3.0, ST.CLASS_HIGH), (3.0, ST.CLASS_JUDGMENT)):
+        _flood(host, 8.0, ST.CLASS_HIGH)
+        _flood(f, depth, zone)
+        ST.settle_dwellings(structs)
+        assert f["dwelling_extra"] and not host.get("dwelling_extra"), (depth, zone)
+        assert CL.classify_tm11(structs, [])["lij"] == 3
+    # less severely flooded house (judgment zone): lives in jeopardy at the worse place
+    _flood(host, 3.0, ST.CLASS_JUDGMENT)
+    _flood(f, 8.0, ST.CLASS_HIGH)
+    ST.settle_dwellings(structs)
+    tm = CL.classify_tm11(structs, [])
+    assert (tm["lij_structures_high"], tm["lij_structures_judgment"]) == (3, 0), tm
+    # new settings re-read the records, whichever was counted
+    ST.reinterpret(structs, persons_per_dwelling=4)
+    assert host["persons"] == 4 and not host.get("dwelling_extra") and f["persons"] == 0
+    ST.settle_dwellings(structs)
+    assert CL.classify_tm11(structs, [])["lij"] == 4
+
+
+def test_flooded_911_point_and_the_increment_of_the_breach():
+    # the point floods High with and without the breach, the house only with it: the breach is
+    # charged with the house; everything counted once, the dwelling is at its worse place
+    structs, host = _site([(120, 77, "F")])
+    f = _by_nguid(structs, "F")
+    _flood(f, 8.0, ST.CLASS_HIGH)
+    base = SC.snapshot(structs)
+    _flood(host, 3.0, ST.CLASS_JUDGMENT)
+    ST.settle_dwellings(structs)
+    assert host.get("dwelling_extra")
+    SC.mark_structures_incremental(structs, base)
+    ST.settle_dwellings(structs)
+    assert f["incremental"] is False and host["incremental"] is True
+    view = SC.incremental_view(structs, [], [])[0]
+    assert CL.classify_tm11(view, [])["lij_structures_judgment"] == 3
+    total = CL.classify_tm11(ST.settle_dwellings(structs, copies=True, total=True), [])
+    assert (total["lij_structures_high"], total["lij_structures_judgment"]) == (3, 0), total
+    assert not host.get("dwelling_extra") and host["persons"] == 3     # the records: as before
+
+
+def test_flooded_911_point_in_the_sensitivity_table():
+    # the scaled floods decide again: 1.5 x the depth puts the point in the high danger zone
+    from DamSafety_Hazard import sensitivity as SE
+    structs, host = _site([(120, 77, "F")])
+    f = _by_nguid(structs, "F")
+    for r, d in ((host, 3.6), (f, 3.5)):
+        r["_dv"] = (np.array([d]), None)
+        _flood(r, d, ST.CLASS_JUDGMENT)
+    host["_dv"] = None                             # (its cells were not kept: stays as it is)
+    ST.settle_dwellings(structs)
+    assert f["dwelling_extra"]
+    opts = {"one_d": False, "near_ft": 0.0, "borderline_higher": False, "incremental": False,
+            "chunk_cells": 1000, "max_changes": 10}
+    scaled = SE._scale_structures(structs, 3.0, 1.0, opts)[0]
+    tm = CL.classify_tm11(scaled, [])
+    assert (tm["lij_structures_high"], tm["lij_structures_judgment"]) == (3, 0), tm
+    assert f["dwelling_extra"] and f["persons"] == 0 and host["persons"] == 3   # only read
+
+
+def test_flooded_911_point_counts_when_the_rule_leaves_its_house_out():
+    # habitable_rule "reviewed" counts 911 points and reviewed structures only: the NSI house
+    # does not count, so its 911 address must
+    from DamSafety_Hazard import dvchart as DVC
+    structs, host = _site([(120, 77, "F")])
+    for r in (host, _by_nguid(structs, "F")):
+        _flood(r, 8.0, ST.CLASS_HIGH)
+    ST.settle_dwellings(structs)
+    ruled = DVC.structs_for_rule(structs, DVC.RULE_REVIEWED)
+    assert CL.classify_tm11(ruled, [])["lij"] == 3
+    assert CL.classify_nd(ruled, [], [])["cls"] == "High"
+    t = DVC.tally(structs)
+    assert t["wet_structures"] == 1 and t[DVC.YES] == 1 and t["differs"] == 0, t
+
+
+def test_a_house_stands_for_one_911_address_only():
+    # two addresses within 150 ft of one NSI house: the nearer is that house, the other is a
+    # home of its own - it used to vanish
+    structs, host = _site([(130, 79, "FAR"), (60, 77, "NEAR")])
+    near, far = _by_nguid(structs, "NEAR"), _by_nguid(structs, "FAR")
+    assert near["dwelling_extra"] and not far.get("dwelling_extra") and far["persons"] == 3, \
+        (near.get("dup_of"), far.get("dup_of"))
+    for r in (near, far):
+        _flood(r, 8.0, ST.CLASS_HIGH)
+    ST.settle_dwellings(structs)
+    assert CL.classify_tm11(structs, [])["lij"] == 6
+    # the same address twice is one home, and a two-unit building has room for two addresses
+    for points, units in (([(60, 77, "NEAR"), (130, 77, "FAR")], 1),
+                          ([(60, 77, "NEAR"), (130, 79, "FAR")], 2)):
+        structs, host = _site(points, "RES3A" if units > 1 else "RES1-1SNB", units)
+        assert _by_nguid(structs, "NEAR")["dwelling_extra"], units
+        assert _by_nguid(structs, "FAR")["dwelling_extra"], units
+
+
+def test_911_point_of_a_mobile_home_is_judged_as_one():
+    structs, host = _site([(120, 77, "F")], occtype="RES2")
+    f = _by_nguid(structs, "F")
+    assert host["acer_type"] == ST.TYPE_MOBILE and f["dup_of"][0] == host["id"]
+    _flood(f, 2.0, ST.CLASS_LOW, zone_mobile=ST.CLASS_HIGH)
+    ST.settle_dwellings(structs)
+    assert f["acer_type"] == ST.TYPE_MOBILE and "as structure" in f["type_basis"], f["acer_type"]
+    assert CL.classify_nd(structs, [], [])["cls"] == "High"
 
 
 def test_class_resting_on_lone_points_is_a_judgment_item():

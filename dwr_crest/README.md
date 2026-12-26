@@ -87,6 +87,8 @@ list:
 - **Open desk file or dam.json** reads that file back. *Add to this desk* never changes a dam already on the desk: a
   dam that is already there and identical is left alone, and one with the same id but different content is added
   beside it as "(from file)". *Replace this desk* makes the desk exactly the file's dams.
+- **Restore samples** adds back the sample dams that are missing. It never removes or changes a dam on the desk; the
+  original of a sample you have edited is added beside it.
 - A **dam.json** from the Report step opens too. One written since 2026-11-13 carries the whole record
   (`crest_record`, without the terrain layer) and comes back as it was. An older one, or the desktop's dam-folder
   `dam.json`, holds the engineering inputs only: it opens as a new record with those inputs and a note that receptors,
@@ -231,6 +233,12 @@ DWR"), "edited (NID: x)" with a revert, or "not in NID: enter a value". **Unlink
   not change the screen.
 - **Surface area** is never filled. The NID normal-pool area is shown as a reference and the DWR maximum-pool area has
   a **Use** button.
+- **Structures** on a dam filled from the NID are the ND 911 address points inside its flood, looked up and added on the
+  Flood step. When a later flood (a terrain layer, a changed input, an imported run) reaches more of them, the Flood
+  step adds those too; a home you remove stays out. Until then the Screen, the Report and the triage say how many homes
+  are not screened, and the class reads Review (a High stays High, with the count beside it). A record saved before
+  2026-12-25 does not know which homes were removed, so Crest asks you to add them or leave them out. With an imported
+  run as the source of record the homes are tested against the run's own flood, once its rasters are loaded.
 - **NID hazard** is shown in grey as reported to the NID (FEMA class). It is not used by the screen and is not the class
   of record.
 
@@ -381,7 +389,7 @@ Needs **Python 3.10 or newer** to open the desk (3.14 is fine). Building `Crest.
    ```
 3. Optional app: `sh build_mac.sh` gives `dist/Crest.app`. It is unsigned, so the first time right-click it and choose Open.
 
-The Report step can hand the open dam to the QGIS plugins already installed on this computer. **Get layers** either uses the ND offline pack both plugin sets already share (see **How Crest finds the suite data folder** below) or downloads a 3DEP DEM and NHD streams and waterbodies for the drawn area. **Write the dam folder** writes `<work>/dams/<id>/` (`dam.json`, the drawn line, breach point, reservoir point, downstream area, both hydrographs, the LISFLOOD `.par` / `.bci` / `.bdy`, and the flood strip) and does not start a model. **Write folder and run screening** does that write, runs `nddam:preflight` (tool 17), and starts `nddam:runchain` only when that preflight says READY. A FAIL stops there; a new `CrestDams` folder is expected to fail until it has the screening DEM and layers. **Run the flood model** is separate. Pick LISFLOOD-FP, LISFLOOD then ANUGA, LISFLOOD then HEC-RAS 2D, or the built-in screening engine. It needs a DEM (`dem.tif` in the work folder, the DEM field, the pack DEM, or `CREST_DEM`) and runs one dam: `ndbreach:rundam`, or `ndbreach_cli.py run` when both Point X and Point Y are filled in the DEM's coordinates. It does not start `ndbreach:batch`. The drawn line is longitude and latitude GeoJSON; it is sent as `DAM_LINES` and the Runner reprojects it to the DEM so the toe-band inflow can be placed. `line_xy` (the embankment insert in DEM coordinates) is still not set from that file. The flood strip is straight down the valley at the breach (the dam segment nearest the breach, not the end-to-end chord, and not later bends in the stream). The log is on the Report step.
+The Report step can hand the open dam to the QGIS plugins already installed on this computer. **Get layers** either uses the ND offline pack both plugin sets already share (see **How Crest finds the suite data folder** below) or downloads a 3DEP DEM and NHD streams and waterbodies for the drawn area. **Write the dam folder** writes `<work>/dams/<id>/` (the NID ID, or the record's own `desk-…` id while the NID box still says NEW; `dam.json`, the drawn line, breach point, reservoir point, downstream area, both hydrographs, the LISFLOOD `.par` / `.bci` / `.bdy`, and the flood strip) and does not start a model. **Write folder and run screening** does that write, runs `nddam:preflight` (tool 17), and starts `nddam:runchain` only when that preflight says READY. A FAIL stops there; a new `CrestDams` folder is expected to fail until it has the screening DEM and layers. **Run the flood model** is separate. Pick LISFLOOD-FP, LISFLOOD then ANUGA, LISFLOOD then HEC-RAS 2D, or the built-in screening engine. It needs a DEM (`dem.tif` in the work folder, the DEM field, the pack DEM, or `CREST_DEM`) and runs one dam: `ndbreach:rundam`, or `ndbreach_cli.py run` when both Point X and Point Y are filled in the DEM's coordinates. It does not start `ndbreach:batch`. The drawn line is longitude and latitude GeoJSON; it is sent as `DAM_LINES` and the Runner reprojects it to the DEM so the toe-band inflow can be placed. `line_xy` (the embankment insert in DEM coordinates) is still not set from that file. The flood strip is straight down the valley at the breach (the dam segment nearest the breach, not the end-to-end chord, and not later bends in the stream). The log is on the Report step.
 
 ### Linux
 Use a virtual environment: recent Ubuntu, Debian and Fedora refuse a plain `pip install` into the system Python

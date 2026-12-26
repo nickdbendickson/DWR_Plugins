@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { activeDam, applyPatch, migrateDesk } from "./store.ts";
 import { analyze } from "./engine.ts";
 import type { DamRecord } from "./types.ts";
-import { SAMPLE_DAMS } from "./samples.ts";
+import { blankDam, SAMPLE_DAMS } from "./samples.ts";
 
 describe("migrateDesk", () => {
   // A corrupted localStorage value must fall back to the samples, not be cast blindly to DeskState and crash
@@ -101,7 +101,7 @@ describe("desk storage: a big inundation layer never overflows localStorage (202
       assert.ok(activeDam(useDesk.getState()).outline, "the layer stays on the dam in this tab");
     } finally {
       g.localStorage = had;
-      useDesk.getState().restore();
+      useDesk.setState({ dams: SAMPLE_DAMS, activeId: SAMPLE_DAMS[0].id, step: "setup" });
     }
   });
 
@@ -118,7 +118,7 @@ describe("desk storage: a big inundation layer never overflows localStorage (202
     } finally {
       console.warn = warn;
       g.localStorage = had;
-      useDesk.getState().restore();
+      useDesk.setState({ dams: SAMPLE_DAMS, activeId: SAMPLE_DAMS[0].id, step: "setup" });
     }
   });
 
@@ -142,7 +142,7 @@ describe("desk storage: a big inundation layer never overflows localStorage (202
       console.warn = warn;
       g.localStorage = had;
       useSaveStatus.setState({ blocked: false, detail: "" });
-      useDesk.getState().restore();
+      useDesk.setState({ dams: SAMPLE_DAMS, activeId: SAMPLE_DAMS[0].id, step: "setup" });
     }
   });
 });
@@ -169,7 +169,7 @@ describe("desk storage: a stale tab never clobbers a newer tab's save (audit H17
     } finally {
       g.localStorage = had;
       resetDeskSync();
-      useDesk.getState().restore();
+      useDesk.setState({ dams: SAMPLE_DAMS, activeId: SAMPLE_DAMS[0].id, step: "setup" });
     }
   });
 
@@ -192,7 +192,7 @@ describe("desk storage: a stale tab never clobbers a newer tab's save (audit H17
     } finally {
       g.localStorage = had;
       resetDeskSync();
-      useDesk.getState().restore();
+      useDesk.setState({ dams: SAMPLE_DAMS, activeId: SAMPLE_DAMS[0].id, step: "setup" });
     }
   });
 
@@ -204,6 +204,60 @@ describe("desk storage: a stale tab never clobbers a newer tab's save (audit H17
       assert.equal(useSaveStatus.getState().stale, false);
     } finally {
       resetDeskSync();
+    }
+  });
+});
+
+describe("Restore samples never costs the user a dam", () => {
+  // The desk is this browser's only copy, and dropping a dam from it also deletes its terrain layer from IndexedDB.
+  const site = { ...blankDam(), name: "Site visit dam", heightFt: 31 } as DamRecord;
+  const start = async (dams: DamRecord[]) => {
+    const { useDesk } = await import("./store.ts");
+    useDesk.setState({ dams, activeId: dams[0].id });
+    return useDesk;
+  };
+  const reset = (d: Awaited<ReturnType<typeof start>>) => d.setState({ dams: SAMPLE_DAMS, activeId: SAMPLE_DAMS[0].id });
+
+  it("keeps the user's own dams and brings back the samples that are missing", async () => {
+    const desk = await start([site, SAMPLE_DAMS[1]]);
+    try {
+      const note = desk.getState().restore();
+      const dams = desk.getState().dams;
+      assert.equal(dams[0], site, "the user's dam is still there, untouched");
+      assert.deepEqual(dams.map((d) => d.id).sort(), [site.id, ...SAMPLE_DAMS.map((d) => d.id)].sort());
+      assert.match(note, /^2 samples added\. .*nothing on the desk was removed or changed/i);
+    } finally {
+      reset(desk);
+    }
+  });
+
+  it("an edited sample stays as edited and the original comes back beside it, once", async () => {
+    const edited = { ...SAMPLE_DAMS[0], crestFt: 1000 };
+    const desk = await start([edited, SAMPLE_DAMS[1], SAMPLE_DAMS[2]]);
+    try {
+      desk.getState().restore();
+      const dams = desk.getState().dams;
+      assert.equal(dams[0], edited);
+      assert.equal(dams.length, 4);
+      assert.equal(dams[3].name, `${SAMPLE_DAMS[0].name} (original sample)`);
+      assert.equal(dams[3].crestFt, SAMPLE_DAMS[0].crestFt);
+      assert.equal(new Set(dams.map((d) => d.id)).size, 4);
+      const again = desk.getState().restore();
+      assert.equal(desk.getState().dams.length, 4, "a second click does not pile up copies");
+      assert.match(again, /already on the desk/);
+    } finally {
+      reset(desk);
+    }
+  });
+
+  it("a sample that only gained a lookup or a terrain layer is not an edited one", async () => {
+    const built = { ...SAMPLE_DAMS[0], outline: { fingerprint: "f" }, nd911: { points: [] } } as unknown as DamRecord;
+    const desk = await start([built, SAMPLE_DAMS[1], SAMPLE_DAMS[2]]);
+    try {
+      desk.getState().restore();
+      assert.deepEqual(desk.getState().dams, [built, SAMPLE_DAMS[1], SAMPLE_DAMS[2]]);
+    } finally {
+      reset(desk);
     }
   });
 });

@@ -73,7 +73,7 @@ from .constants import (
 from .helpers import classify_values, curve_pair, prepare_output_path
 from .hazard import zone_margins
 from .structures import (
-    apply_type, structure_outcome, TYPE_HOUSE, TYPE_MOBILE, OUT_DRY,
+    apply_type, settle_dwellings, structure_outcome, TYPE_HOUSE, TYPE_MOBILE, OUT_DRY,
 )
 
 # SCREENING VALUES CHOSEN BY THE ENGINEER - not requirements of REG_05.2026 or TM 11
@@ -103,7 +103,9 @@ _SLIM_KEYS = ("id", "habitable", "acer_type", "persons", "lifeline", "camp", "cu
               "max_depth", "max_vel", "zone", "zone_mm", "zone_found", "zone_mobile",
               "outcome", "near", "near_raised", "zone_note", "margin_high", "margin_judg",
               "base_depth", "base_zone",
-              "dwelling_extra")                 # SX.1: classification filters on this flag
+              "dwelling_extra",                 # SX.1: classification filters on this flag
+              # 2.30.0: what structures.settle_dwellings reads and changes
+              "dup_of", "_dw_own", "persons_basis", "site_note", "counted_at")
 _RELEVANT = ("Yes", "Unverified")       # "No" (not habitable) cannot change any class
 
 
@@ -291,7 +293,7 @@ def _scale_structures(structs, fd, fv, opts, changes=None, label=""):
                     "base_depth": rec.get("max_depth"), "new_depth": view["max_depth"],
                     "base_vel": rec.get("max_vel"), "new_vel": view["max_vel"],
                     "change": ", ".join(bits)})
-    return out, flips
+    return settle_dwellings(out, copies=True), flips      # with the scaled outcomes
 
 
 def _struct_name(rec):
@@ -887,6 +889,8 @@ def _ppd_persons(items, ppd, base_ppd, min_area):
         if w.get("pop_night") is not None and w.get("pop_day") is not None:
             continue
         try:
+            if rec.get("_dw_own"):                # its persons are another structure's
+                raise ValueError("counted for another structure")
             c = dict(rec)
             reinterpret([c], min_area, ppd)
             out[i] = (c.get("persons"), c.get("persons_basis"))

@@ -67,6 +67,11 @@ export function dropRun(dam: DamRecord, source: ResultSource) {
   void results.drop(key).catch(() => {});
 }
 
+/** Every run loaded under this record, for when it is filled with another dam: left loaded, one would be adopted again. */
+export function dropRunsOf(dam: DamRecord) {
+  for (const run of Object.values(useResults.getState().runs)) if (run.damId === dam.id) dropRun(dam, run.source);
+}
+
 /** Raster checks plus the record checks (dam match, coverage, edge). */
 export function allChecks(dam: DamRecord, result: Analysis, run: RunState | undefined): Check[] {
   const s = run?.summary;

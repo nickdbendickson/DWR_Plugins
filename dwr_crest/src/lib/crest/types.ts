@@ -148,8 +148,19 @@ export type DamRecord = {
    * generic demo seeds).
    */
   receptorSource?: "nd911";
-  /** Set once the 911 points inside the strip were added automatically, so removals stick. */
+  /** Set once the 911 points inside the strip were added automatically the first time. */
   nd911AutoAdded?: boolean;
+  /**
+   * The 911 homes the user took out or left out (receptor seed ids): never added again by Crest. Present (even empty)
+   * and not nd911RemovedPartial means every home inside the flood is either on the record or in this list, so homes a
+   * later flood reaches can be added. Absent on a record saved before 2026-12-25, where a missing home may have been
+   * removed on purpose: those are counted against the screen instead (nd911.ts nd911Gap).
+   */
+  nd911Removed?: string[];
+  /** On such an older record: nd911Removed holds what was left out since, and other homes are still in doubt. */
+  nd911RemovedPartial?: boolean;
+  /** The imported run (nd911.ts nd911RunKey) whose own flood the 911 homes were last checked against, all accounted for. */
+  nd911RunKey?: string;
   /** Set when the record was filled from the NID (ND dam picker). Optional, so crest-desk-v2 state still loads. */
   nidId?: string;
   /** The NID's hazard class (FEMA) as reported to the NID. Shown on Record and Screen; never used by the screen and
@@ -209,7 +220,19 @@ export type NidRef = {
 
 export type SeriesPoint = { tHr: number; qCfs: number };
 
+/** 911 homes the flood reaches that the screen does not have (nd911.ts nd911Gap). */
+export type HomesGap = {
+  /** How many, or null when that cannot be told (`why` says so). */
+  homes: number | null;
+  /** The flood they were tested against ("flood strip", "routed flood", a run's name). */
+  against: string;
+  /** With `homes` null: a full sentence on what is not known and what to do. */
+  why?: string;
+};
+
 export type Analysis = {
+  /** Set by the desk on a picked ND dam when homes inside its flood are not on the record. The engine never sets it. */
+  homesGap?: HomesGap;
   datum: {
     rule: string;
     offsetFt: number | null;

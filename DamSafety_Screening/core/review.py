@@ -10,6 +10,8 @@ Decisions are appended to <work>/review_decisions.csv (dam_id, action, value, re
 and written into the layers: rev_decision / rev_by / rev_date fields on the dam layer (and the
 pond layer); a moved breach point moves the point's geometry and marks dir_conf = reviewed. Tools
 5, 6, 7, 8 and 12 skip a dam whose rev_decision is "exclude" ("excluded by review").
+0.84.0: a step that runs again writes its layer new; `reapply` puts the logged decisions back into it (every
+tool's run calls it, provider.py) and names the ones it could not.
 
 Pure Python. Layers are read with `read_rows(ref, fields)` (the window reads QGIS layers, the
 tests files) and written with an Apply object: `SqliteApply` edits GeoPackage files directly
@@ -30,6 +32,8 @@ ACTION_TEXT = {"accept": "accepted as screened", "exclude": "excluded from the s
 FIELDS = ("dam_id", "action", "value", "reviewer", "when", "note")
 REV_FIELDS = (("rev_decision", "TEXT"), ("rev_by", "TEXT"), ("rev_date", "TEXT"), ("rev_note", "TEXT"))
 POND_TYPES = ("embankment pond", "dugout", "natural depression")
+LIST_STEPS = ("3", "1", "16", "18", "19")       # the steps whose OUT is the list of dams
+RESULT_STEPS = ("5", "6", "8")                  # and those that carry it on
 MAX_MOVE_M = 5000.0     # 0.17.0: a moved breach point farther than this from the old one is refused
 
 
@@ -133,6 +137,24 @@ def latest_decisions(work):
     return out
 
 
+def standing(work):
+    """0.84.0: {dam_id: {"stamp": rev_* values, "last": row, "type": set_type row or None, "move": move_breach row
+    or None}} - what the log says about each dam now. An accept keeps an earlier moved point and pond type; a note
+    keeps the decision it was added to."""
+    out = {}
+    for row in read_log(work):
+        d = out.setdefault(row["dam_id"], {"stamp": {}, "last": None, "type": None, "move": None})
+        if row["action"] == "note" and d["last"] is not None and d["last"]["action"] != "note":
+            d["stamp"]["rev_note"] = row["note"]
+            continue
+        d["stamp"] = {"rev_decision": row["action"], "rev_by": row["reviewer"], "rev_date": row["when"],
+                      "rev_note": row["note"]}
+        d["last"] = row
+        if row["action"] in ("set_type", "move_breach"):
+            d["type" if row["action"] == "set_type" else "move"] = row
+    return out
+
+
 def record(work, dam_id, action, value="", reviewer="", note=""):
     """Append a decision to the log. Returns the row."""
     if action not in ACTIONS:
@@ -198,6 +220,14 @@ class SqliteApply(object):
         finally:
             con.close()
 
+    def dam_ids(self, path):
+        """The dam IDs of the layer."""
+        con = gpkg_write.connect(path)
+        try:
+            return {str(r[0]) for r in con.execute('SELECT "dam_id" FROM "{}"'.format(self._table(con)))}
+        finally:
+            con.close()
+
     def point_of(self, path, dam_id):
         """0.17.0: (x, y) of the dam's point in the layer's own CRS, or None."""
         con = gpkg_write.connect(path)
@@ -229,20 +259,22 @@ class SqliteApply(object):
 
 
 def _breach_layers(work):
-    return (wf.out(work, "4", "OUTP"), wf.out(work, "16", "OUTP"), wf.out(work, "18", "OUTP"))
+    return (wf.out(work, "4", "OUTP"), wf.out(work, "16", "OUTP"), wf.out(work, "18", "OUTP"),
+            wf.out(work, "19", "OUTP"))
 
 
-def move_xy(work, dam_id, value, applier=None):
+def move_xy(work, dam_id, value, applier=None, layers=None):
     """(x, y) of a move_breach value 'x, y' in EPSG:5070 metres. 0.17.0: refused (ValueError)
     when it is more than MAX_MOVE_M from the dam's current breach point - a point typed in
-    another CRS (degrees, State Plane feet) or a wrong dam. No current point: not checked."""
+    another CRS (degrees, State Plane feet) or a wrong dam. No current point: not checked.
+    `layers`: the breach-point files to look in (default: the work folder's)."""
     try:
         x, y = (float(v) for v in str(value).replace(";", ",").split(",")[:2])
     except (TypeError, ValueError):
         raise ValueError("move_breach needs 'x, y' in EPSG:5070 metres, got {!r}".format(value))
     applier = applier or SqliteApply()
     point_of = getattr(applier, "point_of", None)
-    for p in _breach_layers(work):
+    for p in layers or _breach_layers(work):
         if not p or point_of is None:
             continue
         try:
@@ -270,8 +302,9 @@ def apply(work, row, applier=None, xy=None):
     stamp = {"rev_decision": row["action"], "rev_by": row["reviewer"], "rev_date": row["when"],
              "rev_note": row.get("note", "")}
     done = []
-    dam_layers = [wf.out(work, "3"), wf.out(work, "1"), wf.out(work, "16"), wf.out(work, "18"), wf.out(work, "5"),
-                  wf.out(work, "6"), wf.out(work, "8")]
+    dam_layers = [wf.out(work, s) for s in LIST_STEPS + RESULT_STEPS]
+    if row["action"] == "note":                 # 0.84.0: a note does not replace the decision it is added to
+        stamp = dict((standing(work).get(did) or {}).get("stamp") or stamp, rev_note=row.get("note", ""))
     if row["action"] in ("accept", "exclude", "note"):
         for p in dam_layers:
             if p:
@@ -315,6 +348,82 @@ def decide(work, dam_id, action, value="", reviewer="", note="", applier=None):
         xy = move_xy(work, str(dam_id).strip(), value, applier)  # 0.17.0: a refused move is not logged
     row = record(work, dam_id, action, value, reviewer, note)
     return row, apply(work, row, applier, xy=xy)
+
+
+def _said(row):
+    return "{} ({}, {})".format(ACTION_TEXT.get(row["action"], row["action"]), row["reviewer"], row["when"][:10])
+
+
+def reapply(paths, applier=None):
+    """0.84.0: put the logged decisions back into the layers a tool has just written. `paths`: its output files; only
+    the standard layers of a work folder with a review log are touched. Returns (number of dams written, [what could
+    not be put back])."""
+    by_work = {}
+    for p in paths:
+        w = os.path.dirname(os.path.abspath(p))
+        if os.path.isfile(log_path(w)):
+            by_work.setdefault(w, set()).add(os.path.normcase(os.path.abspath(p)))
+    kept, problems = set(), []
+    for work, wrote in by_work.items():
+        def mine(layers):
+            return [p for p in layers if p and os.path.normcase(os.path.abspath(p)) in wrote]
+
+        dam_lists = [wf.out(work, s) for s in LIST_STEPS]
+        dam_files = mine(dam_lists + [wf.out(work, s) for s in RESULT_STEPS])
+        breach_files = mine(_breach_layers(work))
+        if not dam_files and not breach_files:
+            continue
+        decided = standing(work)
+        if not decided:
+            problems.append("{} cannot be read: no review decision was put back".format(LOG))
+            continue
+        a = applier or SqliteApply()
+        ids = {}
+        for p in set(q for q in dam_lists + dam_files + list(_breach_layers(work)) if q):
+            try:
+                ids[p] = a.dam_ids(p)
+            except Exception as e:                               # noqa
+                if p in dam_files or p in breach_files:
+                    problems.append("{}: the review decisions were not put back ({})".format(os.path.basename(p), e))
+        types = [wf.out(work, "16"), wf.out(work, "18")]
+        for did, d in sorted(decided.items()):
+            for p in dam_files:
+                if did in ids.get(p, ()):
+                    vals = dict(d["stamp"])
+                    if d["type"] and p in types:
+                        vals["pond_type"] = d["type"]["value"]
+                    try:
+                        a.set_attributes(p, did, vals)
+                        kept.add(did)
+                    except Exception as e:                       # noqa
+                        problems.append("{}: {} not written to {} ({})".format(
+                            did, _said(d["last"]), os.path.basename(p), e))
+            for p in breach_files if d["move"] else ():
+                if did not in ids.get(p, ()):
+                    continue
+                try:
+                    try:
+                        x, y = move_xy(work, did, d["move"]["value"], a, layers=(p,))
+                    except ValueError as e:
+                        # the automatic point stays, and the dam goes back on the Review tab
+                        a.set_attributes(p, did, {"dir_conf": "low", "dir_method": "the reviewer's point was not applied"})
+                        problems.append("{}: {} not applied, the automatic point is used: {}".format(
+                            did, _said(d["move"]), e))
+                        continue
+                    a.move_point(p, did, x, y)
+                    a.set_attributes(p, did, {"dir_conf": "reviewed", "dir_method": "reviewer"})
+                    kept.add(did)
+                except Exception as e:                           # noqa
+                    problems.append("{}: {} not written to {} ({})".format(
+                        did, _said(d["move"]), os.path.basename(p), e))
+            # a decision for a dam that is in none of the layers any more
+            if any(p in dam_files for p in dam_lists) and not any(did in ids.get(p, ()) for p in dam_lists):
+                problems.append("{}: {} not applied: the dam is not in the dam layers any more".format(
+                    did, _said(d["last"])))
+            elif d["move"] and breach_files and not any(did in ids.get(p, ()) for p in _breach_layers(work)):
+                problems.append("{}: {} not applied: the dam is not in the breach-point layers any more".format(
+                    did, _said(d["move"])))
+    return len(kept), problems
 
 
 def excluded_ids(work):

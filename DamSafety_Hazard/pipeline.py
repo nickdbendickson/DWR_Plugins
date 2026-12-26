@@ -561,7 +561,9 @@ _EVAL_CACHE = {}
 # needs this one. 3: wet road / rail stretch velocities are filled from the stretch / line
 # peak (vel_fill, vel_unknown, Max_Vel_fps None), nodata_dry_review marks only the
 # stretches a hole touches, isolated holes get their own Line_Crown_Check row (#790, #791).
-EVAL_KEY_VERSION = 3
+# 4: the outline file osm_layer="auto" finds is signed, and a restored 911 point is matched
+# to its structure with the distance (structures.dup_cands).
+EVAL_KEY_VERSION = 4
 _EVAL_KEYS = ("extent_buffer_ft", "keep_dry", "download_nsi", "download_address",
               "download_usa_structures", "download_rail", "download_crossings",
               "download_roads", "download_crossings_structures", "download_dams",
@@ -805,6 +807,52 @@ def _auto_point_sigs():
             for lyr in found.get(fam, [])]
 
 
+def _auto_outline_sig(cfg):
+    """2.30.0: osm_layer="auto": the signature of the building-outline file (or project layer)
+    the run would use (get_osm_candidates), None when there is none - so adding, editing or
+    removing it is a new evaluation.
+
+    The buildings of a file are signed, not its bytes: get_osm_candidates opens the file, and
+    opening a GeoPackage can switch its journal mode, which rewrites its header (and adds a -wal
+    file while it is open). The same buildings could then give another key on the next call."""
+    try:
+        lyr = get_osm_candidates(cfg["output_folder"] or "", cfg.get("dam_folder") or "")
+        if lyr is None:
+            return None
+        path = lyr.source().split("|")[0]
+        if lyr.providerType() != "ogr" or not os.path.isfile(path):
+            return _layer_sig(lyr)
+        return [lyr.name(), lyr.source()] + _features_sig(path, lyr.source())
+    except Exception as e:                                       # noqa
+        return ["undiscoverable", repr(e)]
+
+
+def _features_sig(path, source):
+    """[layer, count, SHA-256] of the fields, attributes and shapes in a vector file. Read with OGR:
+    QGIS keeps a file it has read features from open for a while, which on Windows locks it."""
+    import hashlib
+    from osgeo import gdal
+    name = next((p[len("layername="):] for p in source.split("|")[1:]
+                 if p.lower().startswith("layername=")), None)
+    ds = gdal.OpenEx(path, gdal.OF_VECTOR | gdal.OF_READONLY)
+    if ds is None:
+        raise OSError("cannot read {}".format(path))
+    lay = ds.GetLayerByName(name) if name else ds.GetLayer(0)
+    defn, srs = lay.GetLayerDefn(), lay.GetSpatialRef()
+    names = [defn.GetFieldDefn(i).GetName() for i in range(defn.GetFieldCount())]
+    h = hashlib.sha256(repr((names, srs.ExportToWkt() if srs is not None else "")).encode("utf-8"))
+    n = 0
+    for f in lay:
+        g = f.GetGeometryRef()
+        h.update(repr([f.GetFID()] + [f.GetField(i) for i in range(len(names))]).encode(
+            "utf-8", "replace"))
+        h.update(bytes(g.ExportToIsoWkb()) if g is not None else b"")
+        n += 1
+    out = [lay.GetName(), n, h.hexdigest()]
+    f = g = lay = defn = srs = ds = None                         # closes the file
+    return out
+
+
 def evaluation_key(cfg):
     """Hash of everything that shapes the evaluation stage (rasters, input
     layers, download choices, the settings the sampling and the road / rail
@@ -825,6 +873,8 @@ def evaluation_key(cfg):
             v = ["auto", _auto_point_sigs()]
         elif k == "osm_layer" and v not in (None, "auto"):
             v = _layer_sig(v)
+        elif k == "osm_layer" and v == "auto":
+            v = ["auto", _auto_outline_sig(cfg)]
         elif k == "local_data":
             v = _local_data_sig(v)
         parts[k] = v
@@ -1968,6 +2018,7 @@ def _classify_and_write(run, cfg, state):
                 if k not in ("access_unknown", "access_cut", "access_raw_note"):
                     rec[k] = None
             apply_type(rec, one_d, cfg["near_ft"], cfg["borderline_higher"])
+        ST.settle_dwellings(structs)
         if res.get("access_edges") is not None:
             res["access"] = access_stats(structs, *res["access_edges"])
         else:
@@ -1977,15 +2028,16 @@ def _classify_and_write(run, cfg, state):
         if sc.role == ROLE_BREACH:
             for rec in structs:
                 economic_estimate(rec, curves)
-                if cfg["lol"]:
-                    life_loss_estimate(rec, cfg["warning_issued_hr"], cfg["understanding"],
-                                       cfg["severity_method"], cfg["population"],
-                                       cfg["high_severity"])
             res["fac_charged"] = FAC.mark_incremental(res["facility_records"],
                                                       res.get("fac_eval") or {}, None,
                                                       float(cfg["incremental_ft"]))
             if sc.baseline and sc.baseline in base_snaps:
                 _incremental(run, sc, res, structs, base_snaps[sc.baseline], layers, acrs)
+            # (after the increment, which can move a dwelling to its other record)
+            for rec in structs if cfg["lol"] else ():
+                life_loss_estimate(rec, cfg["warning_issued_hr"], cfg["understanding"],
+                                   cfg["severity_method"], cfg["population"],
+                                   cfg["high_severity"])
         res["snap"] = _snap(structs)
         if sc.role != ROLE_BREACH:
             base_snaps[sc.name] = (res["snap"], sc, res["method"])
@@ -2100,15 +2152,16 @@ def _classify_and_write(run, cfg, state):
         res.pop("nd_total", None)
         res.pop("tm11_total", None)
         if res.get("incremental"):
-            nd_t = classify_nd(structs, res["roads"], res["rails"],
+            s_total = ST.settle_dwellings(structs, copies=True, total=True)
+            nd_t = classify_nd(s_total, res["roads"], res["rails"],
                                judgment_as_probable=nd_judge,
                                one_d=one_d, roads_evaluated=inputs["roads_on"],
                                rail_evaluated=inputs["rail_on"],
                                structs_evaluated=inputs.get("structs_on", True),
                                structs_failed=int(res.get("structs_failed") or 0))
-            extra_criteria(nd_t, structs, res, cfg, total=True)
+            extra_criteria(nd_t, s_total, res, cfg, total=True)
             res["nd_total"] = nd_t
-            res["tm11_total"] = classify_tm11(structs, res["roads"], judgment_as_probable=judge,
+            res["tm11_total"] = classify_tm11(s_total, res["roads"], judgment_as_probable=judge,
                                               **tm_flags)
     clip_line = clips.summary()                 # 2.18.54 review 3: NAIP 2025 clips
     if clip_line:
@@ -3378,6 +3431,12 @@ def _incremental(run, sc, res, structs, base, layers, acrs):
                 "flooding of dry places".format(
                     sc.name, base_sc.name if not base_vel else sc.name, thr))
     n_s = mark_structures_incremental(structs, base_snap, thr, same_method=same, one_d=one_d)
+    if ST.settle_dwellings(structs):              # 2.30.0: on what the breach adds
+        if res.get("access_edges") is not None:
+            from .access import access_stats
+            res["access"] = access_stats(structs, *res["access_edges"])
+        n_s = mark_structures_incremental(structs, base_snap, thr, same_method=same,
+                                          one_d=one_d)
     bdepth = RasterSampler(layers[base_sc.name]["depth"])
     bvel = RasterSampler(layers[base_sc.name]["vel"]) \
         if layers[base_sc.name].get("vel") is not None else None

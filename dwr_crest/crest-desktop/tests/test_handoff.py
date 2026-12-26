@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE.parent))
 import io  # noqa: E402
 
 import crest.__main__ as m  # noqa: E402
-from crest.handoff import HandoffError, write_dam_folder, write_named_files  # noqa: E402
+from crest.handoff import HandoffError, handoff_id, write_dam_folder, write_named_files  # noqa: E402
 from crest.layers import _nums, download_aoi, use_offline_pack  # noqa: E402
 from crest.qgis_run import (  # noqa: E402
     _collect_bounded,
@@ -289,6 +289,87 @@ class NumsTests(unittest.TestCase):
 
 # The fake qgis_process and ndbreach CLI these tests run are "#!/usr/bin/env python3" scripts, which Windows cannot
 # execute directly; the hand-off's own logic is the same on every platform and is covered on Linux and macOS.
+class NewDamTests(unittest.TestCase):
+    """A dam added by hand keeps the desk's placeholder NID "NEW"; each one still needs its own folder and DAM_ID."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    @staticmethod
+    def new_dam(desk_id, name, height, lon, lat, nid="NEW"):
+        return {"id": desk_id, "nid": nid, "name": name, "heightFt": height, "storageAcFt": 5000,
+                "lon": lon, "lat": lat, "method": "froehlich", "failureMode": "piping"}
+
+    def fields(self, folder):
+        return json.loads((Path(folder) / "dam.json").read_text(encoding="utf-8"))["fields"]
+
+    def test_two_new_dams_get_their_own_folders(self):
+        a, _ = write_dam_folder(self.root, self.new_dam("desk-aaaaaa", "Dam A", 12, -97.4, 46.9), ANALYSIS)
+        b, _ = write_dam_folder(self.root, self.new_dam("desk-bbbbbb", "Dam B", 45, -101.2, 47.8), ANALYSIS)
+        self.assertNotEqual(a, b)
+        self.assertEqual((a.name, b.name), ("desk-aaaaaa", "desk-bbbbbb"))
+        self.assertEqual((self.fields(a)["name"], self.fields(b)["name"]), ("Dam A", "Dam B"))
+        self.assertEqual(self.fields(b)["dam_id"], "desk-bbbbbb")
+        self.assertEqual((self.fields(b)["lon"], self.fields(b)["lat"]), (-101.2, 47.8))
+
+    def test_placeholder_forms_and_a_typed_id(self):
+        for nid in ("NEW", " new ", "", None):
+            self.assertEqual(handoff_id({"id": "desk-cccccc", "nid": nid}), "desk-cccccc", repr(nid))
+        self.assertEqual(handoff_id({"id": "desk-cccccc", "nid": "ND00199"}), "ND00199")
+        self.assertEqual(handoff_id({"id": "desk-cccccc", "nid": "NEWDALE"}), "NEWDALE")
+
+    def test_a_folder_already_written_as_new_is_left_alone_and_named(self):
+        old = self.root / "dams" / "NEW"
+        old.mkdir(parents=True)
+        before = '{"format": "nd_dam_suite/dam_record", "fields": {"name": "Dam A", "lon": -97.4, "lat": 46.9}}'
+        (old / "dam.json").write_text(before, encoding="utf-8")
+        folder, notes = write_dam_folder(self.root, self.new_dam("desk-bbbbbb", "Dam B", 45, -101.2, 47.8), ANALYSIS)
+        self.assertEqual(folder.name, "desk-bbbbbb")
+        self.assertEqual((old / "dam.json").read_text(encoding="utf-8"), before)
+        self.assertTrue(any("dams" in n and "NEW" in n and "Dam A" in n for n in notes), notes)
+
+    def test_a_dam_with_its_own_id_says_nothing_about_an_old_new_folder(self):
+        (self.root / "dams" / "NEW").mkdir(parents=True)
+        _, notes = write_dam_folder(self.root, DAM, ANALYSIS)
+        self.assertFalse(any("NEW" in n for n in notes), notes)
+
+    def test_model_run_sends_each_new_dams_own_id(self):
+        dem = self.root / "dem.tif"
+        dem.write_bytes(b"II*\0")
+        calls = []
+
+        def fake_run(cmd, timeout=None, cancel=None):
+            calls.append(cmd)
+            return 0, ""
+
+        with mock.patch("crest.qgis_run.find_qgis_process", return_value="qgis_process"), \
+                mock.patch("crest.qgis_run.find_ndbreach_cli", return_value=None), \
+                mock.patch("crest.qgis_run.enum_value", return_value="0"), \
+                mock.patch("crest.qgis_run.dem_path", return_value=str(dem)), \
+                mock.patch("crest.qgis_run._run", side_effect=fake_run):
+            for d in (self.new_dam("desk-aaaaaa", "Dam A", 12, -97.4, 46.9),
+                      self.new_dam("desk-bbbbbb", "Dam B", 45, -101.2, 47.8)):
+                run_model(d, ANALYSIS, str(self.root), lambda *_: None)
+        ids = [a for cmd in calls for a in cmd if str(a).startswith("--DAM_ID=")]
+        self.assertEqual(ids, ["--DAM_ID=desk-aaaaaa", "--DAM_ID=desk-bbbbbb"])
+
+    def test_screening_filters_on_each_new_dams_own_id(self):
+        only = []
+
+        def fake_settings(root, log, only_ids=None, dem=None):
+            only.append(only_ids)
+            return []
+
+        with mock.patch("crest.qgis_run.find_qgis_process", return_value="qgis_process"), \
+                mock.patch("crest.qgis_run.dem_path", return_value=None), \
+                mock.patch("crest.qgis_run._settings_arg", side_effect=fake_settings), \
+                mock.patch("crest.qgis_run._run", return_value=(0, "READY: false")):
+            run_screening(self.new_dam("desk-bbbbbb", "Dam B", 45, -101.2, 47.8), ANALYSIS, str(self.root), lambda *_: None)
+        self.assertEqual(only, ["desk-bbbbbb"])
+
+
 @unittest.skipIf(os.name == "nt", "the fake qgis_process is a shebang script (POSIX only)")
 class GateTests(unittest.TestCase):
     def setUp(self):
