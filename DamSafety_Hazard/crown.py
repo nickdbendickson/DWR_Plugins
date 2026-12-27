@@ -177,14 +177,40 @@ def _unit_m(crs_wkt):
 def metres_per_unit(crs_wkt, lat=None):
     """Metres per CRS unit. Projected: the linear unit. Geographic: metres per degree of
     longitude at `lat` (default 45 deg), so a 200 ft bridge radius is not 61 degrees."""
-    u = _unit_m(crs_wkt)
-    if u is not None:
-        return u
+    mx, _my = ground_scales(crs_wkt, lat)
+    return mx
+
+
+def _is_web_mercator(sr, crs_wkt):
+    try:
+        auth = (sr.GetAuthorityName() or "") + ":" + (sr.GetAuthorityCode() or "")
+        if auth.upper() in ("EPSG:3857", "EPSG:900913", "EPSG:102100", "EPSG:102113",
+                            "EPSG:3785"):
+            return True
+    except Exception:
+        pass
+    t = str(crs_wkt or "").lower()
+    return "pseudo-mercator" in t or "pseudo mercator" in t or "web mercator" in t \
+        or "3857" in t
+
+
+def ground_scales(crs_wkt, lat=None):
+    """(mx, my) ground metres per CRS unit in x and y.
+
+    Geographic: x shrinks with cos(latitude), y is ~111320 m/deg. Web Mercator map
+    metres are stretched by 1/cos(latitude). Other projected CRS: the linear unit."""
     try:
         lat = 45.0 if lat is None else float(lat)
     except (TypeError, ValueError):
         lat = 45.0
-    return DEG_M * max(0.2, abs(math.cos(math.radians(lat))))
+    c = max(0.2, abs(math.cos(math.radians(lat))))
+    sr = _srs(crs_wkt)
+    if sr.IsGeographic():
+        return DEG_M * c, DEG_M
+    u = float(sr.GetLinearUnits() or 1.0)
+    if _is_web_mercator(sr, crs_wkt):
+        return u * c, u * c
+    return u, u
 
 
 def relocate_in_folder(path, folder):
@@ -300,10 +326,18 @@ def bridge_radius(unit_m, span_ft=None, match_ft=BRIDGE_MATCH_FT, pad_ft=BRIDGE_
     return (half_ft * FT) / u
 
 
-def _min_dist(xs, ys, bx, by):
-    """Distance from point (bx, by) to the polyline (xs, ys), CRS units."""
-    xs = np.asarray(xs, dtype=float)
-    ys = np.asarray(ys, dtype=float)
+def _scales(unit_m, scales):
+    if scales is not None:
+        return float(scales[0]), float(scales[1])
+    u = float(unit_m or 1.0)
+    return u, u
+
+
+def _min_dist_m(xs, ys, bx, by, mx, my):
+    """Ground-metre distance from point (bx, by) to the polyline (xs, ys)."""
+    xs = np.asarray(xs, dtype=float) * mx
+    ys = np.asarray(ys, dtype=float) * my
+    bx, by = float(bx) * mx, float(by) * my
     if not len(xs):
         return float("inf")
     if len(xs) == 1:
@@ -318,22 +352,23 @@ def _min_dist(xs, ys, bx, by):
     return best
 
 
-def _line_snaps_to_bridge(b, unit_m, line_xy, xs, ys):
+def _line_snaps_to_bridge(b, unit_m, line_xy, xs, ys, scales=None):
     """True when this line (or, with no line, the wet samples) passes within
     BRIDGE_SNAP_FT of the mapped bridge point. A parallel line farther away is not
     on the bridge."""
-    snap = (BRIDGE_SNAP_FT * FT) / float(unit_m or 1.0)
+    mx, my = _scales(unit_m, scales)
+    snap_m = BRIDGE_SNAP_FT * FT
     try:
         bx, by = float(b["x"]), float(b["y"])
     except (KeyError, TypeError, ValueError):
         return False
     if line_xy is not None:
         line_xy = np.asarray(line_xy, dtype=float).reshape(-1, 2)
-        return _min_dist(line_xy[:, 0], line_xy[:, 1], bx, by) <= snap + 1e-12
-    return _min_dist(xs, ys, bx, by) <= snap + 1e-12
+        return _min_dist_m(line_xy[:, 0], line_xy[:, 1], bx, by, mx, my) <= snap_m + 1e-9
+    return _min_dist_m(xs, ys, bx, by, mx, my) <= snap_m + 1e-9
 
 
-def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0, line_xy=None):
+def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0, line_xy=None, scales=None):
     """True when any sample (xs, ys) lies on a mapped bridge that carries `carries`
     ('rail' or 'road'). The line must pass within BRIDGE_SNAP_FT of the mapped point
     so a parallel road or rail is not taken for the bridge. `bridges`: dicts with x, y,
@@ -347,21 +382,23 @@ def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0, line_xy=None):
         kind = str(b.get("carries") or "any").lower()
         if kind not in (want, "any", ""):
             continue
-        if not _line_snaps_to_bridge(b, unit_m, line_xy, xs, ys):
+        if not _line_snaps_to_bridge(b, unit_m, line_xy, xs, ys, scales):
             continue
         try:
             bx, by = float(b["x"]), float(b["y"])
         except (KeyError, TypeError, ValueError):
             continue
-        r = b.get("radius")
-        if r is None:
-            r = bridge_radius(unit_m, b.get("span_ft"))
-        if np.any((xs - bx) ** 2 + (ys - by) ** 2 <= float(r) ** 2 + 1e-12):
+        mx, my = _scales(unit_m, scales)
+        r_m = b.get("radius_m")
+        if r_m is None:
+            r_m = bridge_radius(1.0, b.get("span_ft"))
+        d = np.hypot((xs - bx) * mx, (ys - by) * my)
+        if np.any(d <= float(r_m) + 1e-9):
             return True
     return False
 
 
-def cuts_for_bridges(bridges, carries, unit_m=1.0, line_xy=None):
+def cuts_for_bridges(bridges, carries, unit_m=1.0, line_xy=None, scales=None):
     """Cut corridors of the mapped bridges that carry `carries`. With `line_xy`, only
     bridges this line snaps to."""
     out = []
@@ -371,15 +408,17 @@ def cuts_for_bridges(bridges, carries, unit_m=1.0, line_xy=None):
         kind = str(b.get("carries") or "any").lower()
         if kind not in (want, "any", ""):
             continue
-        if line_xy is not None and not _line_snaps_to_bridge(b, unit_m, line_xy, dummy, dummy):
+        if line_xy is not None and not _line_snaps_to_bridge(
+                b, unit_m, line_xy, dummy, dummy, scales):
             continue
         try:
             bx, by = float(b["x"]), float(b["y"])
         except (KeyError, TypeError, ValueError):
             continue
-        r = b.get("radius")
-        if r is None:
-            r = bridge_radius(unit_m, b.get("span_ft"))
+        mx, my = _scales(unit_m, scales)
+        r_m = bridge_radius(1.0, b.get("span_ft"))
+        # CRS radius that covers r_m on the ground on both axes
+        r = r_m / max(min(mx, my), 1e-12)
         out.append(point_cut(bx, by, r, b.get("id") or b.get("name") or "bridge"))
     return out
 

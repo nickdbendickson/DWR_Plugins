@@ -238,12 +238,23 @@ def main():
         check("a parallel line 30 m away does not inherit the bridge",
               not CR.stretch_on_bridge([100.0], [30.5], osm_rail_bridge(), "rail", 1.0,
                                        line_xy=[[20.0, 30.5], [180.0, 30.5]]))
-        geo_u = CR.metres_per_unit(
-            'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],'
-            'PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]', 47.0)
+        geo_wkt = ('GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],'
+                   'PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]')
+        geo_u = CR.metres_per_unit(geo_wkt, 47.0)
         geo_r = CR.bridge_radius(geo_u)
         check("geographic 200 ft radius is a fraction of a degree, not 61 degrees",
               geo_u > 1000.0 and 0.0001 < geo_r < 0.01, (geo_u, geo_r))
+        scales = CR.ground_scales(geo_wkt, 47.0)
+        # 70 ft north of the bridge is more than the 50 ft snap
+        dlat = (70.0 * FT) / scales[1]
+        check("geographic: 70 ft north does not snap",
+              not CR.stretch_on_bridge([0.0], [dlat],
+                                       [{"x": 0.0, "y": 0.0, "carries": "rail"}],
+                                       "rail", geo_u, line_xy=[[-0.01, dlat], [0.01, dlat]],
+                                       scales=scales))
+        merc = CR.ground_scales("EPSG:3857", 47.0)
+        check("Web Mercator ground scale shrinks with latitude",
+              0.6 < merc[0] < 0.75, merc)
         recs = CR.bridges_from_records([
             {"category": "Railroad bridge", "carries": "rail", "x": 1.0, "y": 2.0,
              "struct_no": "way/254643464"},

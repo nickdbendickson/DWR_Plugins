@@ -564,10 +564,13 @@ def _stretches(pending, samplers, to_v, to_r, dist, checked=None, label="line",
         carries = "rail" if str(label).startswith("rail") else "road"
         bridges = samplers.get("bridges") or []
         unit_m = float(getattr(src, "unit_m", None) or samplers.get("unit_m") or 1.0)
+        scales = samplers.get("ground_scales")
         feat_bridge = bool(feat_bridge_of.get(feat.id()))
         on_bridge = feat_bridge or CR.stretch_on_bridge(
-            pts[i0:i1 + 1, 0], pts[i0:i1 + 1, 1], bridges, carries, unit_m, line_xy=pts)
-        extra = CR.cuts_for_bridges(bridges, carries, unit_m, line_xy=pts) if bridges else []
+            pts[i0:i1 + 1, 0], pts[i0:i1 + 1, 1], bridges, carries, unit_m, line_xy=pts,
+            scales=scales)
+        extra = CR.cuts_for_bridges(bridges, carries, unit_m, line_xy=pts,
+                                    scales=scales) if bridges else []
         decision, c = CR.line_check(st, arrival_ok, src, pts, i0, i1, depth_ft,
                                     on_bridge=on_bridge, extra_cuts=extra,
                                     rail=(carries == "rail"))

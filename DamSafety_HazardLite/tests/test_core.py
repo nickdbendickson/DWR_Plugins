@@ -221,6 +221,13 @@ def rule_parity_checks():
           core._rail_opening_mask(s, steep).any())
     check("Lite rail opening: a gentle 1.6 m sag is not an opening",
           not core._rail_opening_mask(s, gentle).any())
+    s_ft = s / 0.3048
+    check("Lite rail opening: a steep notch on a foot profile is still an opening",
+          core._rail_opening_mask(s, steep).any() and
+          core._rail_opening_mask(np.arange(0.0, 81.0, 1.0), steep).any())
+    # feet along-line must be converted before the grade test; raw feet understate grade
+    check("Lite rail opening: foot spacing converted to metres still finds the notch",
+          core._rail_opening_mask(s_ft * 0.3048, steep).any())
     bridges = [{"x": 0.0, "y": 0.0, "carries": "rail", "radius": 61.0}]
     check("Lite: the bridge line snaps to the mapped point",
           core.stretch_on_bridge([0.0], [0.0], bridges, "rail", 1.0,
