@@ -45,9 +45,11 @@ jobs:
           - os: macos-latest      # Apple Silicon (arm64). Not a numbered label: GitHub stopped
             name: macOS           # offering macos-14 (13 Nov 2026: "not supported", job cancelled)
     runs-on: ${{ matrix.os }}
-    # 120: v2026.12.14.1's Windows leg hit 90 on a slow runner (every step ~1.7x its 54-min
-    # run the hour before: Runner fast suite 51 vs 30 min) and the release stopped.
-    timeout-minutes: 120
+    # 180: the Windows leg takes about 87 minutes by 26 Dec 2026 (Runner fast suite 60), and a
+    # slow runner takes 1.4 to 1.7 times that. At 120 the run on main of 27 Dec 2026 was cut
+    # in the Finder step with every earlier step green (Runner fast suite 86 minutes), as
+    # v2026.12.14.1's was at 90 (Runner fast suite 51 vs 30 min), and that release stopped.
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash -el {0}       # Git Bash on Windows; micromamba's environment is active in it
