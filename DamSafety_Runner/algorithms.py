@@ -2569,8 +2569,17 @@ class RunDamAlgorithm(_Base):
                                      feedback.pushInfo)
         if snapped is not None:
             dam_xy = QgsPointXY(snapped[0], snapped[1])
-            feedback.pushInfo("Dam line will be raised to the inventory crest ({} vertices).".format(
-                len(dam.crest_line_xy)))
+            # 3.191.0: only say "raised" when RAISE_CREST is on (Nick crest fix: the line is
+            # still used for mid-crest / toe inflow with raise off; the old wording made a
+            # raise-off run look like it would burn the dam line to the inventory crest).
+            nvert = len(getattr(dam, "crest_line_xy", ()) or ())
+            if getattr(st, "raise_crest", False):
+                feedback.pushInfo(
+                    "Dam line will be raised to the inventory crest ({} vertices).".format(nvert))
+            else:
+                feedback.pushInfo(
+                    "Dam line used for mid-crest and toe inflow ({} vertices); "
+                    "crest raise is off (RAISE_CREST).".format(nvert))
         info = self.__dict__.setdefault("_rec_info", {})
         info["point"] = self.point_info(pt, dem.crs(), work, (dam_xy.x(), dam_xy.y()), context)
         for n in info.get("read") or []:

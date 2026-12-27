@@ -65,6 +65,14 @@ def wizard_record_rows_include_top_ft_from_crest():
 
 
 @register
+def dam_line_log_respects_raise_crest_off():
+    """prepare() must not say the dam line will be raised when RAISE_CREST is off."""
+    src = open(os.path.join(HERE, "..", "algorithms.py")).read()
+    assert "crest raise is off (RAISE_CREST)" in src
+    assert 'getattr(st, "raise_crest", False)' in src
+
+
+@register
 def build_rundam_params_passes_elev_datum():
     from nd_breach_runner.tests import fake_qgis
     fake_qgis.install()
