@@ -73,6 +73,25 @@ def dam_line_log_respects_raise_crest_off():
 
 
 @register
+def pack_inventory_files_lists_nbi_when_pack_present():
+    """Blank CULVERT_INVENTORY still sizes from the offline pack's NBI_bridges."""
+    from nd_breach_runner.core import culvert_guess as cg
+    assert "NBI_bridges" in cg.PACK_INVENTORIES
+    assert callable(cg.pack_inventory_files)
+    src = open(os.path.join(HERE, "..", "algorithms.py")).read()
+    assert "pack_inventory_files" in src
+    pack = os.path.expanduser("~/ND_Suite_Data/ND_Dam_Suite_Pack")
+    if not os.path.isdir(pack):
+        return
+    os.environ["ND_DAM_HAZARD_OFFLINE_PACK"] = pack
+    try:
+        paths = cg.pack_inventory_files()
+    finally:
+        os.environ.pop("ND_DAM_HAZARD_OFFLINE_PACK", None)
+    assert any(os.path.basename(p) == "NBI_bridges.gpkg" for p in paths), paths
+
+
+@register
 def build_rundam_params_passes_elev_datum():
     from nd_breach_runner.tests import fake_qgis
     fake_qgis.install()

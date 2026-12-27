@@ -1943,11 +1943,21 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             q = ct.transformBoundingBox(r)
             return (q.xMinimum(), q.yMinimum(), q.xMaximum(), q.yMaximum())
 
-        for path in str(parameters.get("CULVERT_INVENTORY") or "").split(";;"):
+        named = [p.strip().split("|", 1)[0] for p in
+                 str(parameters.get("CULVERT_INVENTORY") or "").split(";;") if p.strip()]
+        # 3.191.0: when the engineer leaves CULVERT_INVENTORY blank, size guesses from the
+        # offline pack's NBI / NDDOT inventories (Absaraka: real spans, not 1.2 x 0.9 guesses).
+        from .core.culvert_guess import (read_inventory_gpkg, pack_crossing_files,
+                                         pack_inventory_files)
+        inv_paths = list(named)
+        pack_inv = []
+        if not inv_paths:
+            pack_inv = [p for p in pack_inventory_files() if p not in inv_paths]
+            inv_paths.extend(pack_inv)
+        for path in inv_paths:
             path = path.strip().split("|", 1)[0]
             if not path:
                 continue
-            from .core.culvert_guess import read_inventory_gpkg
             try:
                 recs = read_inventory_gpkg(path, _mk, _bb)
             except Exception as e:                               # noqa
@@ -1956,21 +1966,19 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             recs = [r for r in recs if math.hypot(r["x"] - center_xy[0],
                                                   r["y"] - center_xy[1]) <= radius]
             inventory.extend(recs)
-            notes.append("Culvert inventory {}: {} record(s) within the search ({} culverts{})".format(
-                os.path.basename(path), len(recs), sum(r["kind"] == "culvert" for r in recs),
+            tag = " (offline pack)" if path in pack_inv else ""
+            notes.append("Culvert inventory {}{}: {} record(s) within the search ({} culverts{})".format(
+                os.path.basename(path), tag, len(recs),
+                sum(r["kind"] == "culvert" for r in recs),
                 ", {} crossing points".format(sum(r["kind"] == "crossing" for r in recs))
                 if any(r["kind"] == "crossing" for r in recs) else ""))
         # 3.138.0: the offline pack's SARP / USGS crossing points (culvert_guess.crossing_record)
         use_pack = bool(self.parameterDefinition("CULVERT_PACK_CROSSINGS") is None or
                         self.parameterAsBool(parameters, "CULVERT_PACK_CROSSINGS", context))
-        named = [p.strip().split("|", 1)[0] for p in
-                 str(parameters.get("CULVERT_INVENTORY") or "").split(";;") if p.strip()]
         pack_x = []
         if use_pack:
-            from .core.culvert_guess import pack_crossing_files
-            pack_x = [p for p in pack_crossing_files() if p not in named]
+            pack_x = [p for p in pack_crossing_files() if p not in inv_paths]
         for path in pack_x:
-            from .core.culvert_guess import read_inventory_gpkg
             try:
                 recs = read_inventory_gpkg(path, _mk, _bb)
             except Exception as e:                               # noqa
@@ -1981,7 +1989,8 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             inventory.extend(recs)
             notes.append("Crossing points {} (offline pack): {} within the search".format(
                 os.path.basename(path), len(recs)))
-        self._record("Culvert inventory", parameters.get("CULVERT_INVENTORY") or "")
+        self._record("Culvert inventory",
+                     parameters.get("CULVERT_INVENTORY") or ";;".join(pack_inv) or "")
         self._record("Culvert crossing points (pack)", ";;".join(pack_x))
         # structures
         src = self.parameterAsSource(parameters, "STRUCTURES", context)
