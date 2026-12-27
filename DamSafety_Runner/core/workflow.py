@@ -55,6 +55,7 @@ from . import structures as structmod
 from . import storm_grid as stormmod         # 3.147.0
 from . import boann_breaklines as blmod      # 3.153.0
 from . import terrain
+from . import crest_snap                         # 3.192.0
 from . import grid_default as griddef
 from . import crestburn
 from . import lisflood as lfmod
@@ -560,11 +561,18 @@ class RunSettings:
         # NDBREACH_DAM_POINT_CHECK wins over this (_dam_point_mode). Never in the run key.
         self.dam_point_check = dpc.DEFAULT_MODE
         # 3.169.0 (ND00199, 2026-12-13): where the breach goes on a dam line. "midcrest" (the
-        # default, unchanged: the line's length midpoint, the highest ground across it), "toe"
-        # (the crest opposite the breach inflow at the downstream toe: the maximum section) or
-        # "highest" (the highest crest on the line). A breach position (breach_xy) wins over all
-        # three. Left out of the report's settings and the run key at the default.
-        self.breach_site = "midcrest"
+        # line's length midpoint, the highest ground across it), "toe" (the crest opposite the
+        # breach inflow at the downstream toe: the maximum section) or "highest" (the highest
+        # crest on the line). A breach position (breach_xy) wins over all of them.
+        # 3.192.0 (Nick, Absaraka 2026-12-27): the default is "main", the mid-crest of the main
+        # embankment - the maximum section's crest, as "toe" finds it - because the length
+        # midpoint of a DWR line that runs on along a wing dike lands on the dike (ND00199: 76 m
+        # up the 4-8 ft north dike). Without a dam line "main" is "midcrest". "midcrest" is left
+        # out of the report's settings and the run key, so a run that asks for it keys as before.
+        self.breach_site = "main"
+        # 3.192.0: the dam line (DWR / DAM_LINES) moved onto the crest ridge within this many
+        # metres of it before it is used (core/crest_snap.py); 0 = the line as drawn
+        self.dam_line_ridge_snap_m = crest_snap.SEARCH_M
         # the other inventory dams near this one [(id, (x, y)[, height ft])] and the other dams' crest lines
         # (work CRS), so the check never moves a dam onto its neighbour. Not in as_dict
         self.dam_point_others = None
@@ -2005,6 +2013,39 @@ def place_midcrest(dam, st, dam_xy, read, cell_m=1.0):
     return (float(rec["_xy"][0]), float(rec["_xy"][1])), rec
 
 
+def snap_dam_line(dam, st, read, cell_m, report, warnings, log):
+    """3.192.0: dam.crest_line_xy moved onto the crest ridge of the DEM (core/crest_snap.py)
+    within st.dam_line_ridge_snap_m; the line as drawn is kept as dam._crest_line_drawn and the
+    move goes in report["dam_line"]["ridge_snap"]. Never stops a run: without DEM data or a
+    ridge the line stays as drawn (a warning)."""
+    snap_m = float(getattr(st, "dam_line_ridge_snap_m", 0.0) or 0.0)
+    line = getattr(dam, "crest_line_xy", None)
+    if snap_m <= 0 or not line or len(line) < 2 or getattr(dam, "_crest_line_drawn", None):
+        return None
+    pts = [(float(x), float(y)) for x, y in line]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    pad = snap_m + 3.0 * float(cell_m) + 2.0
+    try:
+        g = read((min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad), float(cell_m))
+        z = np.where(g.valid(), g.data, np.nan)
+        zfn = mcmod.bilinear(z, (g.x0, g.dx, 0.0, g.y0, 0.0, -g.dx))
+        new, rec = crest_snap.snap_to_ridge(pts, zfn, search_m=snap_m)
+    except Exception as e:                                   # noqa - never stop a run for this
+        new, rec = None, {"error": "{}: {}".format(type(e).__name__, e), "search_m": snap_m}
+    rec["cell_m"] = float(cell_m)
+    report.setdefault("dam_line", {})["ridge_snap"] = rec
+    if new is None:
+        msg = ("Dam line: not snapped to the crest ridge ({}); the line is used as drawn."
+               .format(rec.get("error") or "no ridge within {:.0f} m".format(snap_m)))
+        warnings.append(msg)
+        log(msg)
+        return None
+    dam._crest_line_drawn = pts
+    dam.crest_line_xy = new
+    log(crest_snap.summary_line(rec))
+    return rec
+
+
 def _toe_breach_site(dam, st, dam_xy, inflow_xy, raw_terrain, cs, report, warnings, log):
     """(dam_xy, record): breach_site "toe" - the dam point moved to the crest opposite the breach
     inflow (damsuite.midcrest.toe_site). The point stays where it was (record None, a warning)
@@ -3412,6 +3453,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 log(msg)
             elif dli.get("used"):
                 log("Dam line: " + dwr_lines.describe(dli))
+                snap_dam_line(dam, st, raw_terrain.read, min(cs, 1.0), report, warnings, log)
         # 3.20.11: the dam point checked on the DEM first (a clear misplacement gives the dam
         # line the rest of this block and the run follow, as a DAM_LINES line)
         dam_xy = _dam_point_check(dam, st, dam_xy, inflow_xy, raw_terrain, cs, report,
@@ -3737,7 +3779,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             report["inflow_point"] = {"xy": list(inflow_xy), "how": "given"}
     log("Breach inflow at {:.1f}, {:.1f} ({})".format(inflow_xy[0], inflow_xy[1],
                                                       report["inflow_point"]["how"]))
-    if (getattr(st, "breach_site", "midcrest") == "toe" and st.breach_xy is None
+    if (getattr(st, "breach_site", "midcrest") in ("toe", "main") and st.breach_xy is None
             and mc_rec is not None and mc_rec.get("moved") and plan is None):
         # 3.169.0: the breach on the crest opposite the toe inflow (the maximum section). The
         # toe band looks below the whole dam line, so the inflow point does not move with it.

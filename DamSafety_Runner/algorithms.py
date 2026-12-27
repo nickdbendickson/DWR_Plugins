@@ -2469,10 +2469,22 @@ class RunDamAlgorithm(_Base):
         stated, dnote = vdrun.stated_from_record(rec)        # 3.12.0
         if dnote:
             notes.append(dnote)
+        top_source = "record" if "TOP_FT" in used else "parameter"
+        if vals.get("TOP_FT") is None:
+            inv = self._inventory_top(parameters, context, dam_id, vals.get("NID_ID"), rec)
+            if inv is not None:
+                vals["TOP_FT"] = inv["crest_ft"]
+                top_source = "inventory"
+                if not stated and inv.get("vertical_datum"):
+                    stated = inv["vertical_datum"]
+                notes.append(
+                    "Top of dam from the DWR inventory (structure {}, {}): {:.2f} ft {}; "
+                    "converted to NAVD88 below when not NAVD88.".format(
+                        inv["structure_id"], inv["field"], inv["crest_ft"],
+                        inv.get("vertical_datum") or "(datum not stated)"))
         self._dam_rec = rec
         self._rec_info = {"read": notes, "nid_id": vals.get("NID_ID"),
-                          "top_source": "record" if "TOP_FT" in used else "parameter",
-                          "elev_datum_stated": stated}
+                          "top_source": top_source, "elev_datum_stated": stated}
         for key, label in (("HEIGHT_FT", "Dam height"), ("STORAGE_ACFT", "Storage at the top "
                                                                          "of dam")):
             if vals.get(key) is None:
@@ -2488,6 +2500,29 @@ class RunDamAlgorithm(_Base):
             valley_width_ft=o("VALLEY_WIDTH"), crest_length_ft=crest_len,
             name=vals.get("DAM_NAME") or "")
 
+
+    def _inventory_top(self, parameters, context, dam_id, nid_id=None, rec=None):
+        """3.192.0: the DWR inventory crest of the dam (dwr_lines.inventory_crest: a crest
+        field, else max_pool_elev, with its vertical_datum) for a blank top of dam - the value
+        the wizard fills - so the Runner tool no longer takes the highest DEM point near the
+        dam point. None without a DWR dams file or a record for the dam. Never raises."""
+        try:
+            sid = (self._str(parameters, "STRUCTURE_ID", context)
+                   if self.parameterDefinition("STRUCTURE_ID") is not None else "")
+            attrs = {}
+            if sid:
+                attrs["structure_id"] = sid
+            if nid_id:
+                attrs["nid_id"] = nid_id
+            path = dwr_lines.dams_source() if not dwr_lines.env_off() else ""
+
+            def nid(v):
+                found = dwr_lines.nid_lookup_for(path)
+                return found(v) if found else ""
+            ids = dwr_lines.structure_ids(dam_id, attrs, rec, nid_lookup=nid)
+            return dwr_lines.inventory_crest(ids, path) if path else None
+        except Exception:                                     # noqa: BLE001 - never fail a run
+            return None
 
     def flag_gate(self, parameters, context, dam_id, nid_id=None, rec=None):
         """3.10.23: a flagged structure (damsuite/structure_flags.py: e.g. DWR-3161, a road fill
