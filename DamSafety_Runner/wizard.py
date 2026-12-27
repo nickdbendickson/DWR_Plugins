@@ -381,11 +381,12 @@ def _classes():
     COUNTY_FIELDS = ("county", "county_name", "cnty_name")
     SOURCE_ROWS = (("HEIGHT_FT", "height", "Height"), ("STORAGE_ACFT", "storage", "Storage"))
     # 3.20.8: what a DWR record of the suite fills (PierreD, 2026-11-16: the crest width, slopes
-    # and crest length stayed blank although the record has them). The DWR elevations are left
-    # out on purpose: NGVD 29 or a local datum (a 100 ft streambed), so the top of dam and
-    # the breach bottom come from the DEM.
+    # and crest length stayed blank although the record has them). 3.191.0: the DWR crest /
+    # max-pool elevation is filled as TOP_FT and converted NGVD29 -> NAVD88 with VERTCON
+    # (Nick 2026-12-27: DWR elevations not stated as NAVD88 are NGVD29; do not leave the top
+    # blank for a DEM estimate). A local 0-500 ft value is still detected and DEM-tied.
     RECORD_ROWS = (("DAM_ID", "id"), ("DAM_NAME", "name"), ("HEIGHT_FT", "height"),
-                   ("STORAGE_ACFT", "storage"), ("AREA_AC", "area"),
+                   ("STORAGE_ACFT", "storage"), ("AREA_AC", "area"), ("TOP_FT", "crest"),
                    ("CREST_WIDTH", "crest_width"), ("US_SLOPE", "us_slope"),
                    ("DS_SLOPE", "ds_slope"), ("CREST_LENGTH", "crest_length"))
 
@@ -410,6 +411,7 @@ def _classes():
             self.layer_crs = ""
             self._suite_layer = None
             self.rows = []                   # suite_dams.dams() rows of the suite source
+            self._suite_vertical_datum = ""   # 3.191.0: inventory vertical_datum for ELEV_DATUM
             self.fetch = None                # (url, done(text, error)); tests replace it
             self.run_task = None             # (work, done, progress); tests replace it
             self._nid_busy = self._est_busy = False
@@ -722,9 +724,12 @@ def _classes():
                     raw = (r.get("point") or "").split("[")[0].strip()
                     self.point_edit.setText(raw.replace(",", ", ") if raw else "")
                     self._county_value = r.get("county") or ""
+                    # 3.191.0: inventory vertical_datum (e.g. "NGVD 29") drives ELEV_DATUM
+                    self._suite_vertical_datum = str(r.get("vertical_datum") or "").strip()
                 else:                            # no dam matches: nothing left from the last
                     for edit in list(self.value_edit.values()) + [self.point_edit]:
                         edit.setText("")
+                    self._suite_vertical_datum = ""
                 self.refresh()
                 return
             lyr = self.source()
@@ -1038,6 +1043,10 @@ def _classes():
             found = getattr(self.wizard(), "found", None) or {}
             a["dam_lines"] = (found.get("dam_lines") or "") if r else ""
             a["structure_id"] = str(r.get("structure_id") or r.get("id") or "") if r else ""
+            # 3.191.0: DWR vertical_datum (e.g. "NGVD 29") -> ELEV_DATUM for VERTCON
+            a["elev_datum"] = wl.elev_datum_from_inventory(
+                getattr(self, "_suite_vertical_datum", "") or
+                (r.get("vertical_datum") if r else "") or "")
             return self.check("dam")
 
     # -- 2. the terrain -----------------------------------------------------------------

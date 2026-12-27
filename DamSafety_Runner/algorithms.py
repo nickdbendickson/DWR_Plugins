@@ -865,15 +865,20 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   "within (m; also drops a guess this close to a STRUCTURES line; starting value "
                   "75 is the engineer's, a screening value you choose)", 75.0, minimum=1.0,
                   advanced=True)
-        self._bool("CULVERT_BURN_MATCHED", "Culvert guesses: cut matched ones into the DEM",
-                   False, advanced=True,
-                   help="Cut the inventory-matched culvert guesses into the DEM at the inventory "
-                   "size. Saved as a default in the Settings window (Dam tab).")
-        self._bool("CULVERT_BURN_GUESSES", "Culvert guesses: cut unmatched ones into the DEM", True,
+        self._bool("CULVERT_BURN_MATCHED", "Culvert inventory: cut matched NBI / NDDOT into the DEM",
+                   True, advanced=True,
+                   help="Cut inventory-matched culverts into the DEM at the inventory size "
+                   "(NBI / NDDOT). On by default since 3.191.0. Saved as a default in the "
+                   "Settings window (Dam tab).")
+        self._bool("CULVERT_BURN_GUESSES", "Culvert guesses: cut unmatched ones into the DEM", False,
                    advanced=True,
-                   help="Cut the unmatched culvert guesses into the DEM as guessed, unverified "
-                   "1.2 x 0.9 m boxes (off = list them only). Saved as a default in the "
-                   "Settings window (Dam tab), so it is kept when the dialog is reopened.")
+                   help="Cut unmatched culvert guesses into the DEM as guessed, unverified "
+                   "1.2 x 0.9 m boxes (off = list them only). Off by default since 3.191.0. "
+                   "Saved as a default in the Settings window (Dam tab).")
+        self._bool("RAISE_CREST", "Raise dam crest cells to the top of dam in the model grid",
+                   False, advanced=True,
+                   help="Raise model cells along the dam line to the top of dam. Off by default "
+                   "since 3.191.0 (crest fix: zero cells raised when crest burn is off).")
         # v3.4.0: building footprints as obstructions (polygons in the structures layer)
         self.addParameter(set_advanced(QgsProcessingParameterEnum(
             "BUILDINGS", "Buildings: how polygon footprints in the structures layer enter the "
@@ -1914,7 +1919,8 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                    if self.parameterDefinition("CULVERT_MATCH_M") is not None else 75.0) or 75.0
         burn_matched = bool(self.parameterDefinition("CULVERT_BURN_MATCHED") is not None and
                             self.parameterAsBool(parameters, "CULVERT_BURN_MATCHED", context))
-        burn_guesses = bool(self.parameterDefinition("CULVERT_BURN_GUESSES") is None or
+        # 3.191.0: default off; when the parameter is absent keep RunSettings default (False)
+        burn_guesses = bool(self.parameterDefinition("CULVERT_BURN_GUESSES") is not None and
                             self.parameterAsBool(parameters, "CULVERT_BURN_GUESSES", context))
         inventory = []
 
@@ -2084,6 +2090,9 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         st.culvert_match_m = match_m
         st.culvert_burn_matched = burn_matched
         st.culvert_burn_guesses = burn_guesses
+        # 3.191.0: RAISE_CREST (default off)
+        if self.parameterDefinition("RAISE_CREST") is not None:
+            st.raise_crest = self.parameterAsBool(parameters, "RAISE_CREST", context)
         for key, attr in (("CULVERT_XING_TAG", "culvert_xing_tag"),       # 3.138.0
                           ("CULVERT_XING_ADD", "culvert_xing_add"),
                           ("CULVERT_XING_MINOR_TAG", "culvert_xing_minor_tag"),

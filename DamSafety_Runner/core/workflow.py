@@ -366,10 +366,15 @@ class RunSettings:
         self.culvert_xing_minor_add = False
         self.culvert_xing_model = True
         self.culvert_cut = True
-        self.culvert_burn_matched = False
-        # 3.14.0: unmatched guesses are cut into the DEM as guessed / unverified culverts
-        # (culvert_guess.guess_structures); False = listed only, as before 3.14.0
-        self.culvert_burn_guesses = True
+        # 3.191.0: inventory-sized (NBI / NDDOT) culverts are cut by default; guessed
+        # 1.2 x 0.9 m boxes are listed only (Nick 2026-12-27: real inventory, not guesses)
+        self.culvert_burn_matched = True
+        # 3.14.0: unmatched guesses cut into the DEM as guessed / unverified culverts
+        # (culvert_guess.guess_structures); False = listed only. Off by default since 3.191.0.
+        self.culvert_burn_guesses = False
+        # 3.191.0: raise the dam crest cells to the top of dam in the model grid. Off by
+        # default (Nick 2026-12-27 crestfix: zero crest cells raised when crest burn is off).
+        self.raise_crest = False
         # 3.133.0: Boann's ACC engine models culverts as culvert links (HDS-5 inlet / outlet
         # control, Boann 10.6.0) instead of open cuts; NDBREACH_BOANN_CULVERT_LINKS=0 cuts them
         # as before. Bridges and notches are cut either way; other engines are unaffected.
@@ -2459,7 +2464,7 @@ def _stage_notch_pass(dem, dam, st, dam_xy, inflow_xy, tb_geom, start_fn, warnin
     from . import terrain_breach as tbmod
     lines = _breach_crest_lines(dam, st, max(12.0, dem.dx) / 2.0)
     top_m = (dam.top_of_dam_ft * FT) if getattr(dam, "top_of_dam_ft", None) else None
-    if top_m and getattr(st, "raise_crest", True):
+    if top_m and getattr(st, "raise_crest", False):
         nraise = 0
         for ln in lines:
             nraise += lfmod.raise_crest(
@@ -2482,7 +2487,7 @@ def _raise_crest_after_start(dem, dam, st, tb_on, dam_xy, inflow_xy, warnings=No
     baseline gets here): on the same line(s) as the notch, a batch crest line when the dam has
     none, so the baseline dam is the breach pass's dam before the cut."""
     top_m = (dam.top_of_dam_ft * FT) if getattr(dam, "top_of_dam_ft", None) else None
-    if not (top_m and getattr(st, "raise_crest", True)):
+    if not (top_m and getattr(st, "raise_crest", False)):
         return
     half = max(12.0, dem.dx) / 2.0
     lines = _crest_raise_lines(dam, half) if not tb_on else _breach_crest_lines(dam, st, half)
@@ -3942,7 +3947,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             log(warnings[-1])
         if len(candidates) > n_match:
             n_guess = len(candidates) - n_match
-            if bool(getattr(st, "culvert_burn_guesses", True)):
+            if bool(getattr(st, "culvert_burn_guesses", False)):
                 unmatched = [c for c in candidates if c.get("match_m") is None]
                 if not bool(getattr(st, "culvert_xing_model", True)):
                     # 3.138.0: crossings placed by a SARP / USGS point are listed, not modelled

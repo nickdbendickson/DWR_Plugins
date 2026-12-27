@@ -494,7 +494,9 @@ def culvert_guess_cut_report_section_and_off_switch():
     import copy
     from nd_breach_runner.core import workflow as W
     st = W.RunSettings()
-    assert st.culvert_burn_guesses is True and st.culvert_burn_matched is False
+    # 3.191.0: inventory matched on by default; guessed 1.2 x 0.9 boxes listed only
+    assert st.culvert_burn_guesses is False and st.culvert_burn_matched is True
+    assert st.raise_crest is False
     r = copy.deepcopy(_MIN_REPORT)
     # the guessed-culvert SECTION is absent with no guesses (the "Assumptions used in this run"
     # list always carries a "Guessed culverts cut into the DEM: 0" count line, v3.22.0)
@@ -507,6 +509,7 @@ def culvert_guess_cut_report_section_and_off_switch():
     assert "| guess: road 1 crosses channel 1 | 3.9 | 3.0 | 1 | box | 300.0 / 299.5 |" in md, md
     # the off switch: the workflow block only cuts when culvert_burn_guesses is set
     src = open(os.path.join(HERE, "..", "core", "workflow.py")).read()
-    assert 'getattr(st, "culvert_burn_guesses", True)' in src
+    assert 'getattr(st, "culvert_burn_guesses", False)' in src
     alg = open(os.path.join(HERE, "..", "algorithms.py")).read()
     assert '"CULVERT_BURN_GUESSES"' in alg and "st.culvert_burn_guesses = burn_guesses" in alg
+    assert '"RAISE_CREST"' in alg and "st.raise_crest" in alg

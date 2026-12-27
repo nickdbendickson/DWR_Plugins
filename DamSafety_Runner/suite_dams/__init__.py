@@ -230,6 +230,12 @@ def dams(uri, name="", county="", limit=DAM_LIMIT, lines_uri=None, hidden=None):
                     "storage": amount("max_pool_vol", "max_pool_v"),
                     "normal_vol": amount("normal_vol"),
                     "area": amount("max_pool_area", "normal_area", "surface_area", "max_pool_a"),
+                    # 3.191.0: crest / top of dam from the inventory (VERTCON when NGVD29).
+                    # Dedicated crest fields first; else DWR max_pool_elev (the inventory's
+                    # crest level when no separate crest is stored).
+                    "crest": amount("crest_elev", "top_of_dam", "crest", "elev_crest",
+                                    "max_pool_elev", "max_pool_e"),
+                    "vertical_datum": str(pick("vertical_datum", "vert_datum", "datum") or ""),
                     # 3.20.8: the embankment's own numbers (no datum); a text such as "2.5;3"
                     # (two slopes) or "varies" is left blank
                     "crest_width": amount("top_width"),
@@ -292,7 +298,11 @@ def dams(uri, name="", county="", limit=DAM_LIMIT, lines_uri=None, hidden=None):
                          "storage": _positive(pick("max_pool_vol", "max_storage")),
                          "normal_vol": _positive(pick("normal_vol", "normal_pool_vol")),
                          "area": _positive(pick("max_pool_area", "normal_area", "surface_area")),
-                         "crest": pick("crest_elev", "top_of_dam", "crest", "elev_crest"),
+                         # 3.191.0: dedicated crest fields first; else DWR max_pool_elev
+                         "crest": _positive(pick("crest_elev", "top_of_dam", "crest",
+                                                 "elev_crest", "max_pool_elev", "max_pool_e")),
+                         "vertical_datum": str(pick("vertical_datum", "vert_datum", "datum")
+                                              or ""),
                          "crest_width": _positive(pick("top_width", "crest_width")),
                          "us_slope": _positive(pick("upstream_slope", "us_slope")),
                          "ds_slope": _positive(pick("downstream_slope", "ds_slope")),
