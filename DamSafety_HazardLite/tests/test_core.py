@@ -391,7 +391,7 @@ def main():
         bx = X0 + 500.0
         for tag, st, want in (("cut", [{"kind": "bridge", "width_m": 10.0,
                                          "line": [[bx, ycl - 40], [bx, ycl + 40]]}], False),
-                              ("nocut", [], True)):
+                              ("nocut", [], False)):
             os.makedirs(os.path.join(tmp, "p" + tag))
             r5 = core.run(depth, vel, os.path.join(tmp, "o" + tag),
                           write_pack(os.path.join(tmp, "p" + tag)), log=lambda m: None, wse=wse,

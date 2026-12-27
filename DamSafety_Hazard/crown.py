@@ -59,6 +59,18 @@ DECISION_NO_ARRIVAL = "skipped: no arrival time"   # no longer returned (2.22.2)
 NOTE_ARRIVAL_UNKNOWN = ("arrival unknown: the arrival raster has no value on this wet stretch; "
                         "counted on depth / velocity with no warning time (conservative)")
 DECISION_BELOW_CROWN = "skipped: WSE not above the centreline crown"
+# 2.31.0 (DWR-2801): channel water under a rail / road bridge is not inundation of the
+# track or deck. Reported so the engineer can see the wet sample.
+DECISION_UNDER_BRIDGE = "under bridge, dry deck"
+NOTE_UNDER_BRIDGE = ("under bridge, dry deck: channel water under the bridge; the water "
+                     "surface does not reach the deck or approach crown")
+NOTE_UNDER_BRIDGE_NO_CROWN = ("under bridge, dry deck: mapped bridge and no WSE / 1 m DEM "
+                              "to compare the deck - not counted as inundation; verify the "
+                              "deck is dry")
+# OSM / NBI / NARN bridge match: samples this close to a mapped bridge point (or half the
+# structure length, whichever is larger) lie on the bridge.
+BRIDGE_MATCH_FT = 200.0
+BRIDGE_MATCH_PAD_FT = 30.0
 # #791 follow-up: a run of nodata_dry_review samples with no wet run beside it on the line is
 # not a wet stretch (depth NoData scored dry) but it is shown in Line_Crown_Check, since the
 # hole - the channel cut under a bridge / culvert, typically - is where the line may actually
@@ -240,11 +252,172 @@ def _along(line):
         if len(line) > 1 else np.zeros(1)
 
 
-def check_stretch(src, pts, i0, i1, depth_ft=None, extend_m=EXTEND_M):
+def _mask_runs(mask):
+    """(start, end) inclusive index pairs of True runs in `mask`."""
+    runs, start = [], None
+    for i, w in enumerate(mask):
+        if w and start is None:
+            start = i
+        elif not w and start is not None:
+            runs.append((start, i - 1))
+            start = None
+    if start is not None:
+        runs.append((start, len(mask) - 1))
+    return runs
+
+
+def point_cut(x, y, half, name=""):
+    """A cut corridor around one point (a mapped bridge with no channel line)."""
+    return (np.array([[float(x), float(y)]], dtype=float), float(half), str(name or "bridge"))
+
+
+def bridge_radius(unit_m, span_ft=None, match_ft=BRIDGE_MATCH_FT, pad_ft=BRIDGE_MATCH_PAD_FT):
+    """Match / cut radius in CRS units: at least `match_ft`, or half the structure length
+    plus `pad_ft` when the length is known."""
+    u = float(unit_m or 1.0)
+    half_ft = float(match_ft)
+    try:
+        span = float(span_ft)
+        if math.isfinite(span) and span > 0:
+            half_ft = max(half_ft, 0.5 * span + float(pad_ft))
+    except (TypeError, ValueError):
+        pass
+    return (half_ft * FT) / u
+
+
+def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0):
+    """True when any sample (xs, ys) lies on a mapped bridge that carries `carries`
+    ('rail' or 'road'). `bridges`: dicts with x, y, carries ('rail' / 'road' / 'any'),
+    optional span_ft / radius (CRS units)."""
+    xs = np.asarray(xs, dtype=float)
+    ys = np.asarray(ys, dtype=float)
+    if not len(xs) or not bridges:
+        return False
+    want = str(carries or "").lower()
+    for b in bridges:
+        kind = str(b.get("carries") or "any").lower()
+        if kind not in (want, "any", ""):
+            continue
+        try:
+            bx, by = float(b["x"]), float(b["y"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        r = b.get("radius")
+        if r is None:
+            r = bridge_radius(unit_m, b.get("span_ft"))
+        if np.any((xs - bx) ** 2 + (ys - by) ** 2 <= float(r) ** 2 + 1e-12):
+            return True
+    return False
+
+
+def cuts_for_bridges(bridges, carries, unit_m=1.0):
+    """Cut corridors of the mapped bridges that carry `carries`."""
+    out = []
+    want = str(carries or "").lower()
+    for b in bridges or []:
+        kind = str(b.get("carries") or "any").lower()
+        if kind not in (want, "any", ""):
+            continue
+        try:
+            bx, by = float(b["x"]), float(b["y"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        r = b.get("radius")
+        if r is None:
+            r = bridge_radius(unit_m, b.get("span_ft"))
+        out.append(point_cut(bx, by, r, b.get("id") or b.get("name") or "bridge"))
+    return out
+
+
+def rail_opening_cuts(src, seg):
+    """Cut corridors of bare-earth openings on a rail centreline (deck stripped from the
+    1 m DEM). A rail opening with high approaches is a bridge even when OSM / NBI /
+    structures.json do not name it; a road sag over a coulee is left to the mapped-bridge
+    test, because that sag is the road."""
+    if src is None:
+        return []
+    seg = np.asarray(seg, dtype=float).reshape(-1, 2)
+    if len(seg) < 3:
+        return []
+    u = float(src.unit_m or 1.0)
+    pts = RP.densify(seg, RP.STEP_M / u)
+    if len(pts) < 3:
+        return []
+    try:
+        z = np.asarray(src.dem(pts), dtype=float)
+    except Exception:                                           # noqa - no opening mask
+        return []
+    s = _along(pts) * u
+    px = float(getattr(src.dem, "pixel_m", None) or 1.0)
+    mask, _runs = RP.openings(s, z, baseline_m=max(RP.OPENING_BASELINE_M, 2.0 * px))
+    cuts = []
+    pad = RP.OPENING_PAD_M / u
+    for i, j in _mask_runs(mask):
+        piece = pts[i:j + 1]
+        if len(piece) == 1:
+            piece = np.vstack([piece, piece])
+        cuts.append((piece, pad, "rail opening"))
+    return cuts
+
+
+def bridges_from_records(records, unit_m=1.0):
+    """Mapped bridges from Hazard facility crossing records (analysis CRS). Culverts and
+    fords are left out: the DEM is the road over a culvert, and a ford is meant to be wet."""
+    out = []
+    u = float(unit_m or 1.0)
+    for r in records or []:
+        if not isinstance(r, dict):
+            continue
+        cat = str(r.get("category") or "").lower()
+        if "culvert" in cat or "ford" in cat or "low-water" in cat or "low water" in cat:
+            continue
+        carries = str(r.get("carries") or "").lower()
+        if not carries:
+            if "rail" in cat:
+                carries = "rail"
+            elif "bridge" in cat:
+                carries = "road"
+            else:
+                continue
+        if "bridge" not in cat and carries not in ("rail", "road"):
+            continue
+        x = r.get("x")
+        y = r.get("y")
+        g = r.get("geom")
+        if (x is None or y is None) and g is not None:
+            try:
+                pt = g.asPoint()
+                x, y = pt.x(), pt.y()
+            except Exception:
+                try:
+                    c = g.centroid().asPoint()
+                    x, y = c.x(), c.y()
+                except Exception:
+                    continue
+        try:
+            x, y = float(x), float(y)
+        except (TypeError, ValueError):
+            continue
+        if not (math.isfinite(x) and math.isfinite(y)):
+            continue
+        span = r.get("span_ft") or r.get("struct_len_ft")
+        out.append({"x": x, "y": y, "carries": carries, "span_ft": span,
+                    "radius": bridge_radius(u, span),
+                    "id": r.get("struct_no") or r.get("name") or "",
+                    "name": r.get("name") or ""})
+    return out
+
+
+def check_stretch(src, pts, i0, i1, depth_ft=None, extend_m=EXTEND_M, extra_cuts=(),
+                  rail=False, on_bridge=False):
     """Centreline crown check of the wet run pts[i0..i1] of the densified line part `pts`
     (analysis CRS). Returns a dict: basis, overtop_ft (>= 0), freeboard_ft (crown - WSE at the
     least-freeboard point; negative when overtopped), crown_ft / wse_ft there, x, y, n_cut,
-    n_opening_unmatched, how; basis BASIS_GRID with a note when nothing could be read."""
+    n_opening_unmatched, how; basis BASIS_GRID with a note when nothing could be read.
+
+    2.31.0: `extra_cuts` are mapped OSM / NBI / NARN bridges; on a railroad, bare-earth
+    openings are read on the approach crown as well. On a mapped bridge the depth raster
+    is not used (it is the channel under the deck)."""
     pts = np.asarray(pts, dtype=float).reshape(-1, 2)
     s = _along(pts)
     u = src.unit_m
@@ -263,9 +436,12 @@ def check_stretch(src, pts, i0, i1, depth_ft=None, extend_m=EXTEND_M):
         al = al + base
         return (al >= lo - 1e-9) & (al <= hi + 1e-9)
 
+    cuts = list(src.cuts or []) + list(extra_cuts or [])
+    opening_cuts = rail_opening_cuts(src, seg) if rail else []
+    cuts.extend(opening_cuts)
     try:
-        res = RP.road_crown_depth([seg], src.wse_ft, src.dem, wet=wet, cuts=src.cuts,
-                                  depth_ft=depth_ft, unit_m=u)
+        res = RP.road_crown_depth([seg], src.wse_ft, src.dem, wet=wet, cuts=cuts,
+                                  depth_ft=None if on_bridge else depth_ft, unit_m=u)
     except Exception as ex:                                     # noqa - reported
         return {"basis": BASIS_GRID, "note": "crown check failed ({})".format(ex)}
     if res is None or res.get("freeboard_ft") is None:
@@ -277,8 +453,10 @@ def check_stretch(src, pts, i0, i1, depth_ft=None, extend_m=EXTEND_M):
            "crown_ft": None, "wse_ft": None}
     rp = res.get("raster_points_ft")
     # the depth raster governs only where it gives water over the line that the crown does not
-    out["basis"] = BASIS_RASTER if (rp is not None and rp > 0.0
-                                    and rp > -res["freeboard_ft"]) else BASIS_CROWN
+    # On a bridge / railroad the raster is the channel under the deck: keep the crown.
+    use_raster = (not on_bridge and rp is not None and rp > 0.0
+                  and rp > -res["freeboard_ft"])
+    out["basis"] = BASIS_RASTER if use_raster else BASIS_CROWN
     # crown / WSE at the least-freeboard centreline point (the crown is the road surface
     # there: the DEM, or the deck stand-in inside a bridge / notch cut)
     bx, by = res.get("best_x", res["x"]), res.get("best_y", res["y"])
@@ -287,21 +465,42 @@ def check_stretch(src, pts, i0, i1, depth_ft=None, extend_m=EXTEND_M):
         out["wse_ft"] = w
         out["crown_ft"] = w + float(res["freeboard_ft"])
         out["x"], out["y"] = (res["x"], res["y"]) if out["basis"] == BASIS_RASTER else (bx, by)
+    # A structures.json cut on an intact embankment is still a crown check (toe cells),
+    # not a dry deck. Dry deck: mapped bridge, or a rail opening whose DEM is the channel.
+    out["rail_opening"] = bool(opening_cuts)
+    out["under_bridge"] = bool(on_bridge or opening_cuts) and not out["overtop_ft"] > 0.0
     return out
 
 
-def line_check(st, arrival_ok, src=None, pts=None, i0=0, i1=0, depth_ft=None):
+def line_check(st, arrival_ok, src=None, pts=None, i0=0, i1=0, depth_ft=None,
+               on_bridge=False, extra_cuts=(), rail=False):
     """(decision, crown dict or None) of one wet stretch (a linear._stretches dict, before it
     is counted): below ARRIVAL_FT -> skipped; else, with a CrownSource, counted only when the
     centreline overtopping is above 0. A stretch with no arrival time (when there is an arrival
-    raster) is decided the same way (2.22.2); see arrival_unknown()."""
+    raster) is decided the same way (2.22.2); see arrival_unknown().
+
+    2.31.0: a sample on a bridge (mapped OSM / NBI / NARN, or a rail crown / deck check) is
+    counted only when the water surface reaches the deck or approach crown; otherwise the
+    decision is DECISION_UNDER_BRIDGE."""
     if not (st.get("max_depth") or 0.0) >= ARRIVAL_FT:
         return DECISION_SHALLOW, None
     if src is None or pts is None:
+        if on_bridge:
+            return DECISION_UNDER_BRIDGE, {"basis": BASIS_GRID, "note": NOTE_UNDER_BRIDGE_NO_CROWN,
+                                           "under_bridge": True}
         return DECISION_COUNTED, None
-    c = check_stretch(src, pts, i0, i1, depth_ft)
+    c = check_stretch(src, pts, i0, i1, depth_ft, extra_cuts=extra_cuts, rail=rail,
+                      on_bridge=on_bridge)
+    dry_deck = bool(on_bridge or c.get("under_bridge") or c.get("rail_opening"))
     if c.get("basis") in (BASIS_CROWN, BASIS_RASTER) and not c.get("overtop_ft", 0.0) > 0.0:
+        if dry_deck:
+            c["note"] = NOTE_UNDER_BRIDGE + (("; " + c["note"]) if c.get("note") else "")
+            return DECISION_UNDER_BRIDGE, c
         return DECISION_BELOW_CROWN, c
+    if on_bridge and c.get("basis") == BASIS_GRID:
+        c["note"] = NOTE_UNDER_BRIDGE_NO_CROWN
+        c["under_bridge"] = True
+        return DECISION_UNDER_BRIDGE, c
     return DECISION_COUNTED, c
 
 

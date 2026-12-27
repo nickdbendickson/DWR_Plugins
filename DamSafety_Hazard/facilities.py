@@ -226,7 +226,9 @@ def read_crossings(layer, source_label, analysis_crs, transform_ctx, clip=None):
         ("scour", ("scour_critical_113",)), ("name", ("name",)),
         ("category", ("category",)), ("waterway", ("waterway",)),
         ("railway", ("railway",)), ("osm_id", ("osm_id",)), ("operator", ("operator",)),
-        ("osm_nodes", ("osm_nodes",)), ("changeset", ("osm_changeset", "changeset")))}
+        ("osm_nodes", ("osm_nodes",)), ("changeset", ("osm_changeset", "changeset")),
+        ("on", ("service_on_042a", "service_on")),
+        ("len", ("structure_len_mt_049", "structure_length_mt_049")))}
     xf = QgsCoordinateTransform(layer.crs(), analysis_crs, transform_ctx)
     a_to_clip = clip.transform_from(analysis_crs) if clip is not None else None
     out = []
@@ -252,20 +254,26 @@ def read_crossings(layer, source_label, analysis_crs, transform_ctx, clip=None):
             owner = _attr(a, idx["owner"])
             adt = _num(a, idx["adt"])
             yr = _num(a, idx["adt_year"])
+            on = _attr(a, idx["on"]).strip()
+            ln = _num(a, idx["len"])
             rec = {"name": carried or "(bridge)", "category": cat,
                    "struct_no": _attr(a, idx["no"]).strip(), "carried": carried,
                    "crosses": crosses, "adt": adt, "adt_year": int(yr) if yr else None,
                    "owner": _NBI_OWNERS.get(owner.zfill(2), owner) if owner else "",
                    "built": int(_num(a, idx["built"]) or 0) or None,
-                   "scour": _attr(a, idx["scour"])}
+                   "scour": _attr(a, idx["scour"]),
+                   "carries": "rail" if on.lstrip("0") == "2" else "road",
+                   "struct_len_ft": round(ln * 3.280839895, 2) if ln and ln > 0 else None}
         else:
             cat = _attr(a, idx["category"]) or "Crossing"
+            rail = _attr(a, idx["railway"])
             rec = {"name": _attr(a, idx["name"]) or "(unnamed)", "category": cat,
-                   "struct_no": _attr(a, idx["osm_id"]), "carried": _attr(a, idx["railway"]),
+                   "struct_no": _attr(a, idx["osm_id"]), "carried": rail,
                    "crosses": _attr(a, idx["waterway"]), "adt": None, "adt_year": None,
                    "owner": _attr(a, idx["operator"]), "built": None, "scour": "",
                    "osm_nodes": _attr(a, idx["osm_nodes"]),          # 2.18.67: dedupe
-                   "osm_changeset": _attr(a, idx["changeset"])}
+                   "osm_changeset": _attr(a, idx["changeset"]),
+                   "carries": "rail" if (rail or "rail" in cat.lower()) else "road"}
         rec.update({"kind": KIND_CROSSING, "source": source_label,
                     "geom": QgsGeometry.fromPointXY(QgsPointXY(pt))})
         out.append(rec)

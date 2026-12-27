@@ -16,6 +16,8 @@ Inputs
                     approaches); found next to the depth raster in a Runner result (WSE (Max).tif,
                     _breach_model/run_report.json, structures.json) or given; without them the
                     depth raster, noted. No arrival raster here: only the 0.1 ft rule.
+                    0.5.0: a sample on a bridge counts only when the water reaches the deck
+                    or approach crown; channel water is 'under bridge, dry deck'.
 
 Rules (REG_05.2026 Section 5.2, as used by the ND Dam Hazard plugin)
   High    habitable structure in the high danger zone of Fig. 5.1 (houses) / 5.2 (mobile
@@ -406,6 +408,8 @@ CUT_BUFFER_M = 5.0
 CUT_KINDS = ("bridge", "notch")   # culverts are buried: the DEM is the road over them
 BASIS_CROWN = "WSE - 1 m centreline crown"
 BASIS_GRID = "depth raster (no crown check)"
+DECISION_UNDER_BRIDGE = "under bridge, dry deck"
+BRIDGE_MATCH_FT = 200.0
 
 
 class _Points:
@@ -540,7 +544,141 @@ def _seg_dist(xs, ys, line):
     return best
 
 
-def crown_check(src, pts, cum, s0, s1):
+def _bridge_radius(unit_m, span_ft=None):
+    half_ft = BRIDGE_MATCH_FT
+    try:
+        span = float(span_ft)
+        if span == span and span > 0:
+            half_ft = max(half_ft, 0.5 * span + 30.0)
+    except (TypeError, ValueError):
+        pass
+    return (half_ft * 0.3048) / float(unit_m or 1.0)
+
+
+def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0):
+    xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+    want = str(carries or "").lower()
+    for b in bridges or []:
+        kind = str(b.get("carries") or "any").lower()
+        if kind not in (want, "any", ""):
+            continue
+        r = b.get("radius") or _bridge_radius(unit_m, b.get("span_ft"))
+        if np.any((xs - float(b["x"])) ** 2 + (ys - float(b["y"])) ** 2 <= float(r) ** 2):
+            return True
+    return False
+
+
+def cuts_for_bridges(bridges, carries, unit_m=1.0):
+    out = []
+    want = str(carries or "").lower()
+    for b in bridges or []:
+        kind = str(b.get("carries") or "any").lower()
+        if kind not in (want, "any", ""):
+            continue
+        r = b.get("radius") or _bridge_radius(unit_m, b.get("span_ft"))
+        out.append((np.array([[float(b["x"]), float(b["y"])]]), float(r)))
+    return out
+
+
+def _rail_opening_mask(s, z_ft):
+    """Bare-earth openings on a rail profile (z in ft): at least 1.5 m below the ground
+    within 40 m on both sides. Read on the approaches, as a mapped bridge cut."""
+    z = np.asarray(z_ft, float) * 0.3048
+    s = np.asarray(s, float)
+    n = len(z)
+    mask = np.zeros(n, bool)
+    if n < 3:
+        return mask
+    for i in range(n):
+        if not np.isfinite(z[i]):
+            continue
+        left = (s >= s[i] - 40.0) & (s < s[i] - 1.0) & np.isfinite(z)
+        right = (s <= s[i] + 40.0) & (s > s[i] + 1.0) & np.isfinite(z)
+        if not left.any() or not right.any():
+            continue
+        if z[i] <= min(np.max(z[left]), np.max(z[right])) - 1.5:
+            mask[i] = True
+    return mask
+
+
+def load_mapped_bridges(grid, layers):
+    """OSM railroad / road bridges and NBI bridges from the pack (optional layers)."""
+    out = []
+    unit_m = float(grid.srs.GetLinearUnits() or 1.0) if grid.srs.IsProjected() else 1.0
+    roads = layers.get("roads") or ""
+    rail = layers.get("rail") or ""
+    pack_guess = []
+    for p in (layers.get("nbi"), layers.get("osm_crossings"), layers.get("osm")):
+        if p:
+            pack_guess.append(p)
+    for base in (os.path.dirname(roads), os.path.dirname(os.path.dirname(roads or rail or "")),
+                 os.path.dirname(rail)):
+        if not base:
+            continue
+        pack_guess.extend([
+            os.path.join(base, "NBI_bridges.gpkg"),
+            os.path.join(base, "OSM_crossings.gpkg"),
+            os.path.join(base, "roads", "NBI_bridges.gpkg"),
+            os.path.join(base, "roads", "OSM_crossings.gpkg"),
+        ])
+    seen = set()
+    for path in pack_guess:
+        path = (path or "").partition("|")[0]
+        if not path or path in seen or not os.path.isfile(path):
+            continue
+        seen.add(path)
+        ds = ogr.Open(path)
+        if ds is None:
+            continue
+        lyr = ds.GetLayer(0)
+        if lyr is None:
+            continue
+        defn = lyr.GetLayerDefn()
+        names = [defn.GetFieldDefn(i).GetName().lower() for i in range(defn.GetFieldCount())]
+        nbi = "structure_number_008" in names
+        src = osr.SpatialReference(wkt=lyr.GetSpatialRef().ExportToWkt()) if lyr.GetSpatialRef() else None
+        if src is not None:
+            src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        tf = None
+        if src is not None and not src.IsSame(grid.srs):
+            tf = osr.CoordinateTransformation(src, grid.srs)
+        for feat in lyr:
+            g = feat.GetGeometryRef()
+            if g is None:
+                continue
+            try:
+                x, y = g.Centroid().GetX(), g.Centroid().GetY()
+            except Exception:
+                continue
+            if tf is not None:
+                x, y, _z = tf.TransformPoint(x, y)
+            if nbi:
+                typ = str(feat.GetField("structure_type_043b") or feat.GetField("STRUCTURE_TYPE_043B") or "").lstrip("0")
+                if typ == "19":
+                    continue
+                on = str(feat.GetField("service_on_042a") or feat.GetField("SERVICE_ON_042A") or "").lstrip("0")
+                carries = "rail" if on == "2" else "road"
+                span = feat.GetField("structure_len_mt_049") or feat.GetField("STRUCTURE_LEN_MT_049")
+                try:
+                    span_ft = float(span) * 3.280839895 if span else None
+                except (TypeError, ValueError):
+                    span_ft = None
+            else:
+                cat = str(feat.GetField("category") or feat.GetField("CATEGORY") or "").lower()
+                if "culvert" in cat or "ford" in cat:
+                    continue
+                if "bridge" not in cat:
+                    continue
+                rail_tag = str(feat.GetField("railway") or feat.GetField("RAILWAY") or "")
+                carries = "rail" if (rail_tag or "rail" in cat) else "road"
+                span_ft = None
+            out.append({"x": float(x), "y": float(y), "carries": carries, "span_ft": span_ft,
+                        "radius": _bridge_radius(unit_m, span_ft)})
+        ds = None
+    return out
+
+
+def crown_check(src, pts, cum, s0, s1, extra_cuts=(), rail=False):
     """Centreline check of the wet stretch s0..s1 (along-line distance) of the line `pts`:
     {basis, overtop_ft, crown_ft, wse_ft, freeboard_ft, n_cut} at the least-freeboard point,
     or None when no wet point has both a crown and a WSE."""
@@ -552,8 +690,13 @@ def crown_check(src, pts, cum, s0, s1):
     xs, ys = np.interp(s, cum, pts[:, 0]), np.interp(s, cum, pts[:, 1])
     z = src["dem"](xs, ys)
     cut = np.zeros(len(s), bool)
-    for line, half in src["cuts"]:
+    for line, half in list(src["cuts"]) + list(extra_cuts or []):
         cut |= _seg_dist(xs, ys, line) <= half
+    rail_opening = False
+    if rail:
+        om = _rail_opening_mask(s, z)
+        rail_opening = bool(om.any())
+        cut |= om
     if cut.any():
         # a bridge / notch opening: read the crown on the approaches (a straight deck)
         good = ~cut & np.isfinite(z)
@@ -567,7 +710,8 @@ def crown_check(src, pts, cum, s0, s1):
     k = int(np.flatnonzero(ok)[np.argmin(fb[ok])])
     return {"basis": BASIS_CROWN, "overtop_ft": round(max(0.0, -float(fb[k])), 2),
             "crown_ft": round(float(z[wet][k]), 2), "wse_ft": round(float(w[k]), 2),
-            "freeboard_ft": round(float(fb[k]), 2), "n_cut": int((cut & wet).sum())}
+            "freeboard_ft": round(float(fb[k]), 2), "n_cut": int((cut & wet).sum()),
+            "rail_opening": rail_opening}
 
 
 # ------------------------------------------------------------- lines -------
@@ -577,11 +721,13 @@ def _parts(g):
     return [g]
 
 
-def wet_stretches(grid, g, crown=None, crown_note="", checked=None):
+def wet_stretches(grid, g, crown=None, crown_note="", checked=None, bridges=None,
+                  carries="road"):
     """Contiguous runs of a line with depth >= WET_FT: length, hmax, vmax and the hmax spot.
     0.1.1: with a crown source (open_crown), a run counts only where the WSE is above the
     centreline crown (hmax_ft = that overtopping; grid_hmax_ft the raster's); every wet run
-    goes to `checked` with its decision."""
+    goes to `checked` with its decision. 0.5.0: a stretch on a bridge counts only when the
+    water reaches the deck or approach crown."""
     step = grid.cell / 2.0
     res = []
     for part in _parts(g):
@@ -623,12 +769,24 @@ def wet_stretches(grid, g, crown=None, crown_note="", checked=None):
                        "freeboard_ft": None, "decision": "counted",
                        "check_note": (note + ("; " + crown_note if crown_note else "")) if note
                        else crown_note})
-            if crown is not None:
+            unit_m = float(grid.srs.GetLinearUnits() or 1.0) if grid.srs.IsProjected() else 1.0
+            on_bridge = stretch_on_bridge(xs[a:b], ys[a:b], bridges, carries, unit_m)
+            extra = cuts_for_bridges(bridges, carries, unit_m)
+            if crown is None and on_bridge:
+                st["decision"] = DECISION_UNDER_BRIDGE
+                st["check_note"] = ("under bridge, dry deck: mapped bridge and no WSE / 1 m DEM "
+                                    "to compare the deck - not counted as inundation; verify")
+            elif crown is not None:
                 lo = 0.5 * (s[a] + s[a - 1]) if a > 0 else s[a]
                 hi = 0.5 * (s[b - 1] + s[b]) if b < len(s) else s[b - 1]
-                c = crown_check(crown, pts, cum, lo, hi)
+                c = crown_check(crown, pts, cum, lo, hi, extra_cuts=extra,
+                                rail=(carries == "rail"))
                 if c is None:
-                    st["check_note"] = "no wet centreline point with both a 1 m crown and a WSE"
+                    if on_bridge:
+                        st["decision"] = DECISION_UNDER_BRIDGE
+                        st["check_note"] = "under bridge, dry deck: no crown / WSE on the centreline"
+                    else:
+                        st["check_note"] = "no wet centreline point with both a 1 m crown and a WSE"
                 else:
                     st.update({"depth_basis": c["basis"], "crown_ft": c["crown_ft"],
                                "wse_ft": c["wse_ft"], "freeboard_ft": c["freeboard_ft"],
@@ -637,7 +795,11 @@ def wet_stretches(grid, g, crown=None, crown_note="", checked=None):
                     if c["overtop_ft"] > 0:
                         st["hmax_ft"] = c["overtop_ft"]
                     else:
-                        st["decision"] = "skipped: WSE not above the centreline crown"
+                        st["decision"] = (DECISION_UNDER_BRIDGE
+                                          if (on_bridge or c.get("rail_opening"))
+                                          else "skipped: WSE not above the centreline crown")
+                        if st["decision"] == DECISION_UNDER_BRIDGE:
+                            st["check_note"] = "under bridge, dry deck"
             if checked is not None:
                 checked.append(st)
             if st["decision"] == "counted":
@@ -740,7 +902,8 @@ def rail_rule(passenger, trains):
     return "Medium", "trains/day unknown - High if >= 10 or passenger (verify)", True
 
 
-def roads(grid, bounds, roads_path, counts_path, crown=None, crown_note="", checked=None):
+def roads(grid, bounds, roads_path, counts_path, crown=None, crown_note="", checked=None,
+          bridges=None):
     pad = AADT_SEARCH_FT
     lines = read_layer(roads_path, grid, bounds, ["FULL_NAME", "RoadClass"], pad_ft=pad)
     stations = []
@@ -760,7 +923,7 @@ def roads(grid, bounds, roads_path, counts_path, crown=None, crown_note="", chec
         name, rc = _txt(a["FULL_NAME"]).upper(), _txt(a["RoadClass"])
         if rc in ("Walkway", "Trail", "Parking Lot", "Alley"):
             continue
-        for st in wet_stretches(grid, g, crown, crown_note, checked):
+        for st in wet_stretches(grid, g, crown, crown_note, checked, bridges, "road"):
             same = [s for s in stations if name and s["road"] == name]
             stn, sd = _near(same, st["x"], st["y"], AADT_SEARCH_FT / grid.unit_ft)
             aadt = _counted(stn["aadt"]) if stn else None
@@ -773,7 +936,8 @@ def roads(grid, bounds, roads_path, counts_path, crown=None, crown_note="", chec
     return out
 
 
-def railroads(grid, bounds, rail_path, crossings_path, crown=None, crown_note="", checked=None):
+def railroads(grid, bounds, rail_path, crossings_path, crown=None, crown_note="", checked=None,
+              bridges=None):
     lines = read_layer(rail_path, grid, bounds, ["RROWNER1", "SUBDIV", "PASSNGR", "NET"])
     xings = []
     for g, a in read_layer(crossings_path, grid, bounds,
@@ -789,7 +953,7 @@ def railroads(grid, bounds, rail_path, crossings_path, crown=None, crown_note=""
         if _txt(a["NET"]).upper() in ("A", "R", "T"):
             continue                                    # abandoned / removed / trail
         owner = _txt(a["RROWNER1"]).upper()
-        for st in wet_stretches(grid, g, crown, crown_note, checked):
+        for st in wet_stretches(grid, g, crown, crown_note, checked, bridges, "rail"):
             near = [c for c in xings if c["rr"] == owner and c["trains"] > 0 and
                     math.hypot(c["x"] - st["x"], c["y"] - st["y"]) * grid.unit_ft <= RAIL_SEARCH_FT]
             trains = max((c["trains"] for c in near), default=None)
@@ -912,9 +1076,11 @@ def run(depth, velocity, out_dir, layers, metres=False, judgment_high=False, exc
     if crown is None:
         cnote = "depth raster, no crown check: " + cnote
     checked_r, checked_l = [], []
-    r = roads(grid, bounds, layers["roads"], layers["counts"], crown, cnote, checked_r)
+    bridges = load_mapped_bridges(grid, layers)
+    r = roads(grid, bounds, layers["roads"], layers["counts"], crown, cnote, checked_r, bridges)
     log("Road stretches overtopped: {} (of {} wet)".format(len(r), len(checked_r)))
-    l = railroads(grid, bounds, layers["rail"], layers["crossings"], crown, cnote, checked_l)
+    l = railroads(grid, bounds, layers["rail"], layers["crossings"], crown, cnote, checked_l,
+                  bridges)
     log("Rail stretches inundated: {} (of {} wet)".format(len(l), len(checked_l)))
     cls, reasons, verify = classify(s, r, l, judgment_high)
     if excluded_ag:

@@ -3371,6 +3371,14 @@ def _run_scenario(run, sc, lyrs, structs, acrs, clip, inputs, cross_idx, tick, o
             if ext is not None and (inputs["roads"] is not None or inputs["rail"] is not None
                                     or wet_x):
                 _open_crown(run, sc, lyrs, samplers, acrs)
+            # 2.31.0: OSM / NBI bridges so a rail or road sample on a bridge is not scored
+            # as inundation of the deck when the water is only in the channel under it
+            from . import crown as CR
+            src = samplers.get("crown")
+            unit_m = float(getattr(src, "unit_m", None) or CR._unit_m(acrs.toWkt()) or 1.0)
+            samplers["bridges"] = CR.bridges_from_records(
+                [r for r in (inputs.get("facilities") or [])
+                 if r.get("kind") == FAC.KIND_CROSSING], unit_m)
             if wet_x:
                 n_ch = FAC.channel_depths(wet_x, res["fac_eval"], samplers.get("crown"),
                                           samplers.get("crown_note") or "")
