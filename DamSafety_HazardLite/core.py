@@ -578,7 +578,10 @@ def _ground_scales(grid):
     except Exception:
         pass
     wkt = (srs.ExportToWkt() if srs is not None else "").lower()
-    if auth.upper() in ("EPSG:3857", "EPSG:900913", "EPSG:102100") or "mercator" in wkt:
+    # Transverse_Mercator (UTM) is not Web Mercator: only Pseudo/Web Mercator is scaled.
+    if auth.upper() in ("EPSG:3857", "EPSG:900913", "EPSG:102100", "EPSG:102113",
+                        "EPSG:3785") or "pseudo-mercator" in wkt or "pseudo mercator" in wkt \
+            or "web mercator" in wkt:
         return u * c, u * c
     return u, u
 
@@ -893,10 +896,10 @@ def wet_stretches(grid, g, crown=None, crown_note="", checked=None, bridges=None
             extra = cuts_for_bridges(bridges, carries, unit_m, line_xy=pts, scales=scales)
             rail_opening = False
             if crown is not None and carries == "rail":
-                # only this wet stretch, not every opening on the line part
-                zs = crown["dem"](xs[a:b], ys[a:b])
-                rail_opening = bool(_rail_opening_mask(
-                    _along_ground_m(xs[a:b], ys[a:b], scales[0], scales[1]), zs).any())
+                # openings need the dry approaches; keep only openings that touch this wet stretch
+                zs = crown["dem"](xs, ys)
+                om = _rail_opening_mask(_along_ground_m(xs, ys, scales[0], scales[1]), zs)
+                rail_opening = bool(om[a:b].any()) if len(om) >= b else bool(om.any())
             if crown is None and on_bridge:
                 st["decision"] = DECISION_UNDER_BRIDGE
                 st["check_note"] = ("under bridge, dry deck: mapped bridge and no WSE / 1 m DEM "

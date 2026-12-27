@@ -235,6 +235,22 @@ def rule_parity_checks():
     check("Lite: a parallel line 30 m away does not inherit the bridge",
           not core.stretch_on_bridge([0.0], [30.5], bridges, "rail", 1.0,
                                      line_xy=np.array([[-80.0, 30.5], [80.0, 30.5]])))
+    class _G(object):
+        pass
+    utm = _G()
+    utm.srs = srs(32614)
+    utm.bounds = lambda: (600000.0, 5200000.0, 601000.0, 5201000.0)
+    umx, umy = core._ground_scales(utm)
+    check("Lite: UTM / transverse Mercator is not scaled as Web Mercator",
+          abs(umx - 1.0) < 0.01 and abs(umy - 1.0) < 0.01, (umx, umy))
+    s_full = np.arange(0.0, 121.0, 1.0)
+    z_full = np.full_like(s_full, 302.0 / 0.3048)
+    z_full[55:66] = 299.0 / 0.3048
+    om = core._rail_opening_mask(s_full, z_full)
+    wet = slice(55, 66)
+    check("Lite: a wet channel with dry approaches is an opening on the full line",
+          om[wet].any() and not core._rail_opening_mask(s_full[wet], z_full[wet]).any(),
+          (int(om.sum()), int(core._rail_opening_mask(s_full[wet], z_full[wet]).sum())))
     # the same functions as the Runner's, where the Runner is in this checkout
     try:
         from nd_breach_runner.core import nd_hazard as nh
