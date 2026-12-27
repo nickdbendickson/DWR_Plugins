@@ -681,6 +681,18 @@ def pack_crossing_files(environ=None):
     return _pack_named_files(PACK_CROSSINGS, PACK_CROSSING_ALIASES, environ)
 
 
+PACK_BREAKLINES = ("ND_roads_NG911", "ND_county_roads", "NARN_rail_lines")
+
+
+def pack_breakline_files(environ=None):
+    """Road and rail GeoPackages of the offline pack for Boann breaklines (3.191.0).
+
+    Used when the Processing tool is given no breakline / road / rail layer, so a Boann run
+    still gets the pack centrelines (Absaraka: breaklines on, no hand-picked layer).
+    """
+    return _pack_named_files(PACK_BREAKLINES, {}, environ)
+
+
 def pack_inventory_files(environ=None):
     """NBI / NDDOT sizing GeoPackages of the offline pack (3.191.0).
 

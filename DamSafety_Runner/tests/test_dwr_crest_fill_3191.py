@@ -86,9 +86,12 @@ def pack_inventory_files_lists_nbi_when_pack_present():
     os.environ["ND_DAM_HAZARD_OFFLINE_PACK"] = pack
     try:
         paths = cg.pack_inventory_files()
+        bl = cg.pack_breakline_files()
     finally:
         os.environ.pop("ND_DAM_HAZARD_OFFLINE_PACK", None)
     assert any(os.path.basename(p) == "NBI_bridges.gpkg" for p in paths), paths
+    names = [os.path.basename(p) for p in bl]
+    assert any(n.startswith("ND_roads_NG911") or n.startswith("NARN_rail") for n in names), names
 
 
 @register
@@ -105,6 +108,9 @@ def build_rundam_params_passes_elev_datum():
     assert p.get("TOP_FT") == 1071.09
     assert "ELEV_DATUM" in p
     assert alg.ELEV_DATUMS[p["ELEV_DATUM"]][0] == "NGVD29"
+    a["elev_datum"] = "auto"
+    p2 = wl.build_rundam_params(a)
+    assert "ELEV_DATUM" not in p2
 
 
 @register

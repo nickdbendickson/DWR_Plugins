@@ -516,9 +516,10 @@ def build_rundam_params(a):
             p["STRUCTURE_ID"] = str(a["structure_id"])
     if a.get("final_run"):                     # 3.168.0: the Models page's Final run tick
         p["FINAL_RUN"] = True
-    # 3.191.0: inventory vertical_datum -> ELEV_DATUM (NGVD29 / NAVD88 / local / auto)
+    # 3.191.0: inventory vertical_datum -> ELEV_DATUM. Omit "auto" so a saved datum
+    # default is not replaced (the Runner window does the same).
     ed = a.get("elev_datum")
-    if ed in ("NGVD29", "NAVD88", "local", "auto"):
+    if ed in ("NGVD29", "NAVD88", "local"):
         from . import algorithms as _alg
         ids = [d[0] for d in _alg.ELEV_DATUMS]
         if ed in ids:

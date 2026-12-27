@@ -741,6 +741,7 @@ def _classes():
             if not feat.isValid():
                 self.refresh()
                 return
+            self._suite_vertical_datum = ""   # left the suite DWR source
             attrs = dict(zip([f.name() for f in lyr.fields()], feat.attributes()))
             mapping = dict((k, c.currentData()) for k, c in self.field_combo.items()
                            if c.currentData())
@@ -1043,10 +1044,20 @@ def _classes():
             found = getattr(self.wizard(), "found", None) or {}
             a["dam_lines"] = (found.get("dam_lines") or "") if r else ""
             a["structure_id"] = str(r.get("structure_id") or r.get("id") or "") if r else ""
-            # 3.191.0: DWR vertical_datum (e.g. "NGVD 29") -> ELEV_DATUM for VERTCON
-            a["elev_datum"] = wl.elev_datum_from_inventory(
-                getattr(self, "_suite_vertical_datum", "") or
-                (r.get("vertical_datum") if r else "") or "")
+            # 3.191.0: DWR vertical_datum only when TOP_FT is that inventory crest
+            a.pop("elev_datum", None)
+            if self.suite() and r and dam.get("TOP_FT") not in (None, ""):
+                crest = r.get("crest")
+                try:
+                    same = crest is not None and abs(float(dam["TOP_FT"]) - float(crest)) < 0.02
+                except (TypeError, ValueError):
+                    same = False
+                if same:
+                    a["elev_datum"] = wl.elev_datum_from_inventory(
+                        (r.get("vertical_datum") or
+                         getattr(self, "_suite_vertical_datum", "") or ""))
+            else:
+                self._suite_vertical_datum = ""
             return self.check("dam")
 
     # -- 2. the terrain -----------------------------------------------------------------

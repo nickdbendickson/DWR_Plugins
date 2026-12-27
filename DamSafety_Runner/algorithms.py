@@ -1635,6 +1635,9 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             st.elev_datum = ELEV_DATUMS[min(len(ELEV_DATUMS) - 1, max(0, self.parameterAsEnum(
                 parameters, "ELEV_DATUM", context)))][0]
         self._cfl_workbook_warning(st, feedback)
+        # 3.191.0: RAISE_CREST before prepare() logs the dam line (default off)
+        if self.parameterDefinition("RAISE_CREST") is not None:
+            st.raise_crest = self.parameterAsBool(parameters, "RAISE_CREST", context)
         self._inputs = {}
         st.input_files = self._inputs        # filled as the inputs are read; see _record
         return st
@@ -1900,6 +1903,40 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         st.receptors = rec if len(rec) else None
         st.road_lines = road_lines
         st.rail_lines = rail_lines
+        # 3.191.0: Boann breaklines. The Processing tool had no breakline layer, so a GUI
+        # run left st.boann_breaklines empty. Fill from the chosen road/rail layers, else
+        # from the offline pack (NG911, county roads, NARN rail).
+        if not getattr(st, "boann_breaklines", None):
+            st.boann_breaklines = []
+        if not st.boann_breaklines:
+            named = []
+            for i, ln in enumerate(list(road_lines) + list(rail_lines), 1):
+                named.append(("line {}".format(i), ln))
+            if not named:
+                from qgis.core import QgsVectorLayer
+                from .core.culvert_guess import pack_breakline_files
+                n = 0
+                for path in pack_breakline_files():
+                    lyr = QgsVectorLayer(path, os.path.splitext(os.path.basename(path))[0], "ogr")
+                    try:
+                        ok = bool(lyr.isValid())
+                    except Exception:
+                        ok = False
+                    if not ok:
+                        notes.append("Pack breaklines {} not opened".format(os.path.basename(path)))
+                        continue
+                    a, b = tf(lyr)
+                    ln = qio.lines(lyr, a, b, center_xy, radius)
+                    for x in ln:
+                        n += 1
+                        named.append((os.path.splitext(os.path.basename(path))[0] +
+                                      " {}".format(n), x[0]))
+                    notes.append("Pack breaklines {}: {} line(s) within the search".format(
+                        os.path.basename(path), len(ln)))
+            st.boann_breaklines = named
+            if named:
+                notes.append("Boann breaklines: {} line(s)".format(len(named)))
+                self._record("Boann breaklines (pack or roads/rail)", str(len(named)))
         self._receptor_gate = None
         psrc = self.parameterAsSource(parameters, "RECEPTOR_POINTS", context)
         if psrc is not None and _source_has_features(psrc):

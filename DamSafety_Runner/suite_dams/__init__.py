@@ -299,8 +299,10 @@ def dams(uri, name="", county="", limit=DAM_LIMIT, lines_uri=None, hidden=None):
                          "normal_vol": _positive(pick("normal_vol", "normal_pool_vol")),
                          "area": _positive(pick("max_pool_area", "normal_area", "surface_area")),
                          # 3.191.0: dedicated crest fields first; else DWR max_pool_elev
-                         "crest": _positive(pick("crest_elev", "top_of_dam", "crest",
-                                                 "elev_crest", "max_pool_elev", "max_pool_e")),
+                         "crest": next((v for v in (
+                             _positive(pick(k)) for k in (
+                                 "crest_elev", "top_of_dam", "crest", "elev_crest",
+                                 "max_pool_elev", "max_pool_e")) if v is not None), None),
                          "vertical_datum": str(pick("vertical_datum", "vert_datum", "datum")
                                               or ""),
                          "crest_width": _positive(pick("top_width", "crest_width")),
