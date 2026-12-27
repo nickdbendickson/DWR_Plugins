@@ -19,6 +19,7 @@ about 80,600 lines in DamSafety_Hazard. Only GDAL / OGR and numpy, so `core.run(
 | Traffic | `NDDOT_traffic_counts` | the nearest station that sits on the same named road, within 1 mile |
 | Railroads | `NARN_rail_lines` | abandoned / removed / trail lines skipped |
 | Crown (0.1.1) | `WSE (Max).tif`, 1 m DEM | a wet road / rail stretch counts only where the max WSE is above the centreline crown of the 1 m DEM (bridge / notch cuts masked); no WSE or DEM: the depth raster, noted |
+| Bridges (0.5.0, optional) | `NBI_bridges`, `OSM_crossings` | a wet stretch on a bridge counts only where the max WSE is above the deck or approach crown; see *Bridges* below |
 | Trains/day | `FRA_grade_crossings` | highest day + night + switching count of the same railroad within 3 miles |
 
 ## Rules (REG_05.2026 Section 5.2, as the ND Dam Hazard plugin codes them)
@@ -53,6 +54,20 @@ is read on the peak depth alone, `gov_vel_fps` and `vmax_fps` are blank, `veloci
 velocity is never used.
 The chart table is a verbatim copy of `damsuite/tm11_curves.py` (signed off by the dam safety engineer, 2026-10-12).
 
+## Bridges (0.5.0)
+
+Water flowing under a bridge does not flood the road or railroad above it. Lite finds bridges in
+`NBI_bridges.gpkg` and `OSM_crossings.gpkg`, beside the road or rail layer, in a `roads` folder there,
+or in the `roads` folder one level up. A line matches a mapped bridge of the same kind (road or rail)
+only when it passes within 50 ft of the bridge point. On a railroad, Lite also finds unmapped openings
+in the 1 m DEM: at least 1.5 m below the ground within 40 m on both sides, with a steep side. An
+unmapped dip in a road is still read as the road. Culverts and fords are not treated as bridges.
+
+The deck is estimated from the approaches. If the water does not rise above it, `line_crown_check.csv`
+reports `under bridge, dry deck` and the stretch is not counted. With no WSE or 1 m DEM, a mapped
+bridge gets the same decision and a note to verify it; check those rows. Unlike full Hazard, Lite does
+not read bridge tags from the road or rail layer itself.
+
 ## Outputs (output folder)
 
 - `hazard_summary.md`: the class, the reasons with section numbers, the items to verify, and tables.
@@ -62,7 +77,7 @@ The chart table is a verbatim copy of `damsuite/tm11_curves.py` (signed off by t
 ## Left out on purpose (compared with DamSafety_Hazard)
 
 NSI and the habitability rules, lives in jeopardy (TM 11 Table 1), the sole-access road network,
-lifeline facilities, bridges and culverts, dams in series, future development, EAP products, map book,
+lifeline facilities, the bridges and culverts inventory (Lite still checks dry bridge decks, above), dams in series, future development, EAP products, map book,
 PDF report, the spreadsheet plots, downloads, history, review tabs. The summary lists the 5.2 / 5.3 items
 it does not screen so the engineer reviews them.
 

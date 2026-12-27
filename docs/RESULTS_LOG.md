@@ -783,6 +783,12 @@ Appended note by Docs & QA, 2026-12-27 (CST), at Nick's request (Dec 18, 2026). 
 
 The corrected report still shows all 6 Casselton 911 addresses dry, so restoring the fix did not wet them; the "likely kept dry" link above is not borne out by the rerun for those addresses. The north lobe is still about half of HEC's. `/workspace/absaraka_crest107109_compare_20261227/README.md` and `/workspace/Absaraka_DWR-2801_inputs_20261227/upload/README.md` identify this corrected run as the 168 h run of record.
 
-**Top of dam:** on Dec 27, 2026, Nick set the Absaraka DWR-2801 top of dam to 1071.09 ft NAVD88. This replaces the 1072.18 ft used in the 168 h run of record. A separate docs PR records that decision.
 
 **Prevention:** before launching a run built from a copied deck, fill in the [deck provenance checklist](DECK_PROVENANCE_CHECKLIST.md): diff every copied input against its source deck, record input hashes and origin, confirm each named fix is present before launch, and record the solver, version and key `run.par` settings.
+
+## 2026-12-27 decision: Absaraka DWR-2801 (ND00199) top of dam is 1071.09 ft NAVD88
+
+- **Decision:** on December 27, 2026 (CST), Nick set the top of dam for Absaraka DWR-2801 (ND00199) to **1071.09 ft NAVD88**, with no crest raise or burn. This is the DWR value, 1070.0 ft NGVD 29, plus one VERTCON shift of 1.089 ft.
+- **Replaces:** **1072.18 ft**, which applied the datum shift twice.
+- **168 h run of record:** the 168 h run of record used the old top of dam, **1072.18 ft**. Its recorded results are kept as run and were not recomputed with 1071.09 ft. Use 1071.09 ft NAVD88 for new runs, and say which top of dam was used when comparing old and new results.
+- Earlier entries in this log are unchanged. See also the note added to [absaraka_run4_20261214.md](results/absaraka_run4_20261214.md). Runner 3.191.0 (#822) fills the DWR crest and converts it once.
