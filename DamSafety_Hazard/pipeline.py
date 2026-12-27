@@ -3375,7 +3375,10 @@ def _run_scenario(run, sc, lyrs, structs, acrs, clip, inputs, cross_idx, tick, o
             # as inundation of the deck when the water is only in the channel under it
             from . import crown as CR
             src = samplers.get("crown")
-            unit_m = float(getattr(src, "unit_m", None) or CR._unit_m(acrs.toWkt()) or 1.0)
+            unit_m = float(getattr(src, "unit_m", None)
+                           or CR.metres_per_unit(acrs.toWkt(), getattr(clip, "lat", None))
+                           or 1.0)
+            samplers["unit_m"] = unit_m
             samplers["bridges"] = CR.bridges_from_records(
                 [r for r in (inputs.get("facilities") or [])
                  if r.get("kind") == FAC.KIND_CROSSING], unit_m)

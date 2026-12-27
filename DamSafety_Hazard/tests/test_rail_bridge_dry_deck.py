@@ -229,9 +229,21 @@ def main():
 
         # matching helpers
         check("stretch_on_bridge hits the OSM point",
-              CR.stretch_on_bridge([100.0], [0.0], osm_rail_bridge(), "rail", 1.0))
+              CR.stretch_on_bridge([100.0], [0.0], osm_rail_bridge(), "rail", 1.0,
+                                   line_xy=[[20.0, 0.0], [180.0, 0.0]]))
         check("a road bridge does not match a rail stretch",
-              not CR.stretch_on_bridge([100.0], [0.0], nbi_road_bridge(), "rail", 1.0))
+              not CR.stretch_on_bridge([100.0], [0.0], nbi_road_bridge(), "rail", 1.0,
+                                       line_xy=[[20.0, 0.0], [180.0, 0.0]]))
+        # a parallel rail 100 ft (~30.5 m) from the OSM point is not on that bridge
+        check("a parallel line 30 m away does not inherit the bridge",
+              not CR.stretch_on_bridge([100.0], [30.5], osm_rail_bridge(), "rail", 1.0,
+                                       line_xy=[[20.0, 30.5], [180.0, 30.5]]))
+        geo_u = CR.metres_per_unit(
+            'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],'
+            'PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]', 47.0)
+        geo_r = CR.bridge_radius(geo_u)
+        check("geographic 200 ft radius is a fraction of a degree, not 61 degrees",
+              geo_u > 1000.0 and 0.0001 < geo_r < 0.01, (geo_u, geo_r))
         recs = CR.bridges_from_records([
             {"category": "Railroad bridge", "carries": "rail", "x": 1.0, "y": 2.0,
              "struct_no": "way/254643464"},

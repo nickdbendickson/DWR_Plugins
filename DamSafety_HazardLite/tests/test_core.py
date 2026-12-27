@@ -213,6 +213,21 @@ def rule_parity_checks():
             ("", 10, "High"), ("", 9, "Medium"), ("", None, "Medium"), ("", 0, "Medium")]
     bad = [(p, t, core.rail_rule(p, t)[0], c) for p, t, c in rail if core.rail_rule(p, t)[0] != c]
     check("rail rule = REG_05.2026 5.2.1.3 (Hazard nd_rail_class)", not bad, bad)
+    s = np.arange(0.0, 81.0, 1.0)
+    steep = np.full_like(s, 302.0 / 0.3048)
+    steep[35:46] = 299.0 / 0.3048
+    gentle = 302.0 / 0.3048 - 1.6 / 0.3048 * np.clip(1.0 - np.abs(s - 40.0) / 40.0, 0.0, 1.0)
+    check("Lite rail opening: a steep deck notch is an opening",
+          core._rail_opening_mask(s, steep).any())
+    check("Lite rail opening: a gentle 1.6 m sag is not an opening",
+          not core._rail_opening_mask(s, gentle).any())
+    bridges = [{"x": 0.0, "y": 0.0, "carries": "rail", "radius": 61.0}]
+    check("Lite: the bridge line snaps to the mapped point",
+          core.stretch_on_bridge([0.0], [0.0], bridges, "rail", 1.0,
+                                 line_xy=np.array([[-80.0, 0.0], [80.0, 0.0]])))
+    check("Lite: a parallel line 30 m away does not inherit the bridge",
+          not core.stretch_on_bridge([0.0], [30.5], bridges, "rail", 1.0,
+                                     line_xy=np.array([[-80.0, 30.5], [80.0, 30.5]])))
     # the same functions as the Runner's, where the Runner is in this checkout
     try:
         from nd_breach_runner.core import nd_hazard as nh

@@ -410,6 +410,9 @@ BASIS_CROWN = "WSE - 1 m centreline crown"
 BASIS_GRID = "depth raster (no crown check)"
 DECISION_UNDER_BRIDGE = "under bridge, dry deck"
 BRIDGE_MATCH_FT = 200.0
+BRIDGE_SNAP_FT = 50.0
+OPENING_GRADE = 0.2
+DEG_M = 111320.0
 
 
 class _Points:
@@ -544,6 +547,19 @@ def _seg_dist(xs, ys, line):
     return best
 
 
+def _metres_per_unit(grid):
+    """Metres per grid CRS unit. Geographic grids use metres per degree of longitude."""
+    if grid.srs is not None and grid.srs.IsProjected():
+        return float(grid.srs.GetLinearUnits() or 1.0)
+    lat = 45.0
+    try:
+        b = grid.bounds()
+        lat = 0.5 * (b[1] + b[3])
+    except Exception:
+        pass
+    return DEG_M * max(0.2, abs(math.cos(math.radians(lat))))
+
+
 def _bridge_radius(unit_m, span_ft=None):
     half_ft = BRIDGE_MATCH_FT
     try:
@@ -555,12 +571,40 @@ def _bridge_radius(unit_m, span_ft=None):
     return (half_ft * 0.3048) / float(unit_m or 1.0)
 
 
-def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0):
+def _line_snaps(b, unit_m, line_xy, xs, ys):
+    snap = (BRIDGE_SNAP_FT * 0.3048) / float(unit_m or 1.0)
+    bx, by = float(b["x"]), float(b["y"])
+    def _d(px, py):
+        px, py = np.asarray(px, float), np.asarray(py, float)
+        if not len(px):
+            return float("inf")
+        if len(px) == 1:
+            return float(np.hypot(px[0] - bx, py[0] - by))
+        best = float("inf")
+        for i in range(len(px) - 1):
+            x0, y0, x1, y1 = px[i], py[i], px[i + 1], py[i + 1]
+            dx, dy = x1 - x0, y1 - y0
+            L2 = dx * dx + dy * dy
+            t = 0.0 if L2 <= 0 else max(0.0, min(1.0, ((bx - x0) * dx + (by - y0) * dy) / L2))
+            best = min(best, float(np.hypot(x0 + t * dx - bx, y0 + t * dy - by)))
+        return best
+    if line_xy is not None and len(line_xy):
+        d = _d(line_xy[:, 0], line_xy[:, 1])
+    elif len(xs):
+        d = _d(xs, ys)
+    else:
+        return False
+    return bool(d <= snap + 1e-12)
+
+
+def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0, line_xy=None):
     xs, ys = np.asarray(xs, float), np.asarray(ys, float)
     want = str(carries or "").lower()
     for b in bridges or []:
         kind = str(b.get("carries") or "any").lower()
         if kind not in (want, "any", ""):
+            continue
+        if not _line_snaps(b, unit_m, line_xy, xs, ys):
             continue
         r = b.get("radius") or _bridge_radius(unit_m, b.get("span_ft"))
         if np.any((xs - float(b["x"])) ** 2 + (ys - float(b["y"])) ** 2 <= float(r) ** 2):
@@ -568,12 +612,15 @@ def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0):
     return False
 
 
-def cuts_for_bridges(bridges, carries, unit_m=1.0):
+def cuts_for_bridges(bridges, carries, unit_m=1.0, line_xy=None):
     out = []
     want = str(carries or "").lower()
+    dummy = np.zeros(0)
     for b in bridges or []:
         kind = str(b.get("carries") or "any").lower()
         if kind not in (want, "any", ""):
+            continue
+        if line_xy is not None and not _line_snaps(b, unit_m, line_xy, dummy, dummy):
             continue
         r = b.get("radius") or _bridge_radius(unit_m, b.get("span_ft"))
         out.append((np.array([[float(b["x"]), float(b["y"])]]), float(r)))
@@ -582,13 +629,15 @@ def cuts_for_bridges(bridges, carries, unit_m=1.0):
 
 def _rail_opening_mask(s, z_ft):
     """Bare-earth openings on a rail profile (z in ft): at least 1.5 m below the ground
-    within 40 m on both sides. Read on the approaches, as a mapped bridge cut."""
+    within 40 m on both sides, with a side steeper than OPENING_GRADE (a gentle sag is
+    not a bridge). Read on the approaches, as a mapped bridge cut."""
     z = np.asarray(z_ft, float) * 0.3048
     s = np.asarray(s, float)
     n = len(z)
     mask = np.zeros(n, bool)
     if n < 3:
         return mask
+    cand = np.zeros(n, bool)
     for i in range(n):
         if not np.isfinite(z[i]):
             continue
@@ -597,14 +646,33 @@ def _rail_opening_mask(s, z_ft):
         if not left.any() or not right.any():
             continue
         if z[i] <= min(np.max(z[left]), np.max(z[right])) - 1.5:
-            mask[i] = True
+            cand[i] = True
+    i = 0
+    while i < n:
+        if not cand[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and cand[j + 1]:
+            j += 1
+        a, b = max(0, i - 5), min(n - 1, j + 5)
+        steep = False
+        for k in range(a, b):
+            ds = s[k + 1] - s[k]
+            if ds > 0 and np.isfinite(z[k]) and np.isfinite(z[k + 1]):
+                if abs(z[k + 1] - z[k]) / ds > OPENING_GRADE:
+                    steep = True
+                    break
+        if steep:
+            mask[max(0, i - 5):min(n, j + 6)] = True
+        i = j + 1
     return mask
 
 
 def load_mapped_bridges(grid, layers):
     """OSM railroad / road bridges and NBI bridges from the pack (optional layers)."""
     out = []
-    unit_m = float(grid.srs.GetLinearUnits() or 1.0) if grid.srs.IsProjected() else 1.0
+    unit_m = _metres_per_unit(grid)
     roads = layers.get("roads") or ""
     rail = layers.get("rail") or ""
     pack_guess = []
@@ -769,9 +837,13 @@ def wet_stretches(grid, g, crown=None, crown_note="", checked=None, bridges=None
                        "freeboard_ft": None, "decision": "counted",
                        "check_note": (note + ("; " + crown_note if crown_note else "")) if note
                        else crown_note})
-            unit_m = float(grid.srs.GetLinearUnits() or 1.0) if grid.srs.IsProjected() else 1.0
-            on_bridge = stretch_on_bridge(xs[a:b], ys[a:b], bridges, carries, unit_m)
-            extra = cuts_for_bridges(bridges, carries, unit_m)
+            unit_m = _metres_per_unit(grid)
+            on_bridge = stretch_on_bridge(xs[a:b], ys[a:b], bridges, carries, unit_m, line_xy=pts)
+            extra = cuts_for_bridges(bridges, carries, unit_m, line_xy=pts)
+            rail_opening = False
+            if crown is not None and carries == "rail":
+                zs = crown["dem"](xs, ys)
+                rail_opening = bool(_rail_opening_mask(s, zs).any())
             if crown is None and on_bridge:
                 st["decision"] = DECISION_UNDER_BRIDGE
                 st["check_note"] = ("under bridge, dry deck: mapped bridge and no WSE / 1 m DEM "
@@ -782,7 +854,7 @@ def wet_stretches(grid, g, crown=None, crown_note="", checked=None, bridges=None
                 c = crown_check(crown, pts, cum, lo, hi, extra_cuts=extra,
                                 rail=(carries == "rail"))
                 if c is None:
-                    if on_bridge:
+                    if on_bridge or rail_opening:
                         st["decision"] = DECISION_UNDER_BRIDGE
                         st["check_note"] = "under bridge, dry deck: no crown / WSE on the centreline"
                     else:

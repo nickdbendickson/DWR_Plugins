@@ -71,6 +71,8 @@ NOTE_UNDER_BRIDGE_NO_CROWN = ("under bridge, dry deck: mapped bridge and no WSE 
 # structure length, whichever is larger) lie on the bridge.
 BRIDGE_MATCH_FT = 200.0
 BRIDGE_MATCH_PAD_FT = 30.0
+BRIDGE_SNAP_FT = 50.0        # the line itself must pass this close to the mapped point
+DEG_M = 111320.0             # metres per degree of latitude
 # #791 follow-up: a run of nodata_dry_review samples with no wet run beside it on the line is
 # not a wet stretch (depth NoData scored dry) but it is shown in Line_Crown_Check, since the
 # hole - the channel cut under a bridge / culvert, typically - is where the line may actually
@@ -170,6 +172,19 @@ def _unit_m(crs_wkt):
     if not sr.IsProjected():
         return None
     return float(sr.GetLinearUnits() or 1.0)
+
+
+def metres_per_unit(crs_wkt, lat=None):
+    """Metres per CRS unit. Projected: the linear unit. Geographic: metres per degree of
+    longitude at `lat` (default 45 deg), so a 200 ft bridge radius is not 61 degrees."""
+    u = _unit_m(crs_wkt)
+    if u is not None:
+        return u
+    try:
+        lat = 45.0 if lat is None else float(lat)
+    except (TypeError, ValueError):
+        lat = 45.0
+    return DEG_M * max(0.2, abs(math.cos(math.radians(lat))))
 
 
 def relocate_in_folder(path, folder):
@@ -285,10 +300,44 @@ def bridge_radius(unit_m, span_ft=None, match_ft=BRIDGE_MATCH_FT, pad_ft=BRIDGE_
     return (half_ft * FT) / u
 
 
-def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0):
+def _min_dist(xs, ys, bx, by):
+    """Distance from point (bx, by) to the polyline (xs, ys), CRS units."""
+    xs = np.asarray(xs, dtype=float)
+    ys = np.asarray(ys, dtype=float)
+    if not len(xs):
+        return float("inf")
+    if len(xs) == 1:
+        return float(np.hypot(xs[0] - bx, ys[0] - by))
+    best = float("inf")
+    for i in range(len(xs) - 1):
+        x0, y0, x1, y1 = xs[i], ys[i], xs[i + 1], ys[i + 1]
+        dx, dy = x1 - x0, y1 - y0
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 <= 0 else max(0.0, min(1.0, ((bx - x0) * dx + (by - y0) * dy) / L2))
+        best = min(best, float(np.hypot(x0 + t * dx - bx, y0 + t * dy - by)))
+    return best
+
+
+def _line_snaps_to_bridge(b, unit_m, line_xy, xs, ys):
+    """True when this line (or, with no line, the wet samples) passes within
+    BRIDGE_SNAP_FT of the mapped bridge point. A parallel line farther away is not
+    on the bridge."""
+    snap = (BRIDGE_SNAP_FT * FT) / float(unit_m or 1.0)
+    try:
+        bx, by = float(b["x"]), float(b["y"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if line_xy is not None:
+        line_xy = np.asarray(line_xy, dtype=float).reshape(-1, 2)
+        return _min_dist(line_xy[:, 0], line_xy[:, 1], bx, by) <= snap + 1e-12
+    return _min_dist(xs, ys, bx, by) <= snap + 1e-12
+
+
+def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0, line_xy=None):
     """True when any sample (xs, ys) lies on a mapped bridge that carries `carries`
-    ('rail' or 'road'). `bridges`: dicts with x, y, carries ('rail' / 'road' / 'any'),
-    optional span_ft / radius (CRS units)."""
+    ('rail' or 'road'). The line must pass within BRIDGE_SNAP_FT of the mapped point
+    so a parallel road or rail is not taken for the bridge. `bridges`: dicts with x, y,
+    carries ('rail' / 'road' / 'any'), optional span_ft / radius (CRS units)."""
     xs = np.asarray(xs, dtype=float)
     ys = np.asarray(ys, dtype=float)
     if not len(xs) or not bridges:
@@ -297,6 +346,8 @@ def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0):
     for b in bridges:
         kind = str(b.get("carries") or "any").lower()
         if kind not in (want, "any", ""):
+            continue
+        if not _line_snaps_to_bridge(b, unit_m, line_xy, xs, ys):
             continue
         try:
             bx, by = float(b["x"]), float(b["y"])
@@ -310,13 +361,17 @@ def stretch_on_bridge(xs, ys, bridges, carries, unit_m=1.0):
     return False
 
 
-def cuts_for_bridges(bridges, carries, unit_m=1.0):
-    """Cut corridors of the mapped bridges that carry `carries`."""
+def cuts_for_bridges(bridges, carries, unit_m=1.0, line_xy=None):
+    """Cut corridors of the mapped bridges that carry `carries`. With `line_xy`, only
+    bridges this line snaps to."""
     out = []
     want = str(carries or "").lower()
+    dummy = np.zeros(0)
     for b in bridges or []:
         kind = str(b.get("carries") or "any").lower()
         if kind not in (want, "any", ""):
+            continue
+        if line_xy is not None and not _line_snaps_to_bridge(b, unit_m, line_xy, dummy, dummy):
             continue
         try:
             bx, by = float(b["x"]), float(b["y"])
@@ -439,9 +494,11 @@ def check_stretch(src, pts, i0, i1, depth_ft=None, extend_m=EXTEND_M, extra_cuts
     cuts = list(src.cuts or []) + list(extra_cuts or [])
     opening_cuts = rail_opening_cuts(src, seg) if rail else []
     cuts.extend(opening_cuts)
+    # Channel water under a deck must not be taken from the depth raster.
+    deck_like = bool(on_bridge or opening_cuts)
     try:
         res = RP.road_crown_depth([seg], src.wse_ft, src.dem, wet=wet, cuts=cuts,
-                                  depth_ft=None if on_bridge else depth_ft, unit_m=u)
+                                  depth_ft=None if deck_like else depth_ft, unit_m=u)
     except Exception as ex:                                     # noqa - reported
         return {"basis": BASIS_GRID, "note": "crown check failed ({})".format(ex)}
     if res is None or res.get("freeboard_ft") is None:
@@ -454,7 +511,7 @@ def check_stretch(src, pts, i0, i1, depth_ft=None, extend_m=EXTEND_M, extra_cuts
     rp = res.get("raster_points_ft")
     # the depth raster governs only where it gives water over the line that the crown does not
     # On a bridge / railroad the raster is the channel under the deck: keep the crown.
-    use_raster = (not on_bridge and rp is not None and rp > 0.0
+    use_raster = (not deck_like and rp is not None and rp > 0.0
                   and rp > -res["freeboard_ft"])
     out["basis"] = BASIS_RASTER if use_raster else BASIS_CROWN
     # crown / WSE at the least-freeboard centreline point (the crown is the road surface
@@ -497,7 +554,7 @@ def line_check(st, arrival_ok, src=None, pts=None, i0=0, i1=0, depth_ft=None,
             c["note"] = NOTE_UNDER_BRIDGE + (("; " + c["note"]) if c.get("note") else "")
             return DECISION_UNDER_BRIDGE, c
         return DECISION_BELOW_CROWN, c
-    if on_bridge and c.get("basis") == BASIS_GRID:
+    if (on_bridge or c.get("rail_opening")) and c.get("basis") == BASIS_GRID:
         c["note"] = NOTE_UNDER_BRIDGE_NO_CROWN
         c["under_bridge"] = True
         return DECISION_UNDER_BRIDGE, c
