@@ -516,7 +516,35 @@ def build_rundam_params(a):
             p["STRUCTURE_ID"] = str(a["structure_id"])
     if a.get("final_run"):                     # 3.168.0: the Models page's Final run tick
         p["FINAL_RUN"] = True
+    # 3.191.0: inventory vertical_datum -> ELEV_DATUM. Omit "auto" so a saved datum
+    # default is not replaced (the Runner window does the same).
+    ed = a.get("elev_datum")
+    if ed in ("NGVD29", "NAVD88", "local"):
+        from . import algorithms as _alg
+        ids = [d[0] for d in _alg.ELEV_DATUMS]
+        if ed in ids:
+            p["ELEV_DATUM"] = ids.index(ed)
     return p
+
+
+def elev_datum_from_inventory(text):
+    """Map a DWR / inventory vertical_datum string to an ELEV_DATUMS key (3.191.0).
+
+    'NGVD 29', 'NGVD29', '1929' -> NGVD29 (VERTCON). 'NAVD88', 'DEM', 'LiDAR' -> NAVD88.
+    'local' / 'assumed' -> local. Blank / unknown -> auto (assumes NGVD29 when not stated).
+    """
+    try:
+        from .damsuite import vdatum as VD
+        kind = VD.classify(text)
+    except Exception:
+        kind = ""
+    if kind == "NGVD29":
+        return "NGVD29"
+    if kind == "NAVD88":
+        return "NAVD88"
+    if kind == "local":
+        return "local"
+    return "auto"
 
 
 # ------------------------------------------------------------------------------- checking pages
