@@ -80,6 +80,8 @@ def pack_inventory_files_lists_nbi_when_pack_present():
     assert callable(cg.pack_inventory_files)
     src = open(os.path.join(HERE, "..", "algorithms.py")).read()
     assert "pack_inventory_files" in src
+    assert "Pack breaklines not loaded: QGIS vector layers are not available" in src
+    assert "Receptor roads stay consequence inputs" in src
     pack = os.path.expanduser("~/ND_Suite_Data/ND_Dam_Suite_Pack")
     if not os.path.isdir(pack):
         return

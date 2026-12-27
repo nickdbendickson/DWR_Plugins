@@ -1903,40 +1903,51 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         st.receptors = rec if len(rec) else None
         st.road_lines = road_lines
         st.rail_lines = rail_lines
-        # 3.191.0: Boann breaklines. The Processing tool had no breakline layer, so a GUI
-        # run left st.boann_breaklines empty. Fill from the chosen road/rail layers, else
-        # from the offline pack (NG911, county roads, NARN rail).
+        # 3.191.0: Boann breaklines. Receptor roads stay consequence inputs. When no
+        # breakline layer was given, load the offline pack's NG911 / county roads / NARN
+        # rail (Absaraka: breaklines on without a hand-picked layer). A missing QGIS
+        # layer class (the stub suite) leaves breaklines empty and does not fail the run.
         if not getattr(st, "boann_breaklines", None):
             st.boann_breaklines = []
         if not st.boann_breaklines:
-            named = []
-            for i, ln in enumerate(list(road_lines) + list(rail_lines), 1):
-                named.append(("line {}".format(i), ln))
-            if not named:
-                from qgis.core import QgsVectorLayer
+            try:
                 from .core.culvert_guess import pack_breakline_files
-                n = 0
-                for path in pack_breakline_files():
-                    lyr = QgsVectorLayer(path, os.path.splitext(os.path.basename(path))[0], "ogr")
-                    try:
-                        ok = bool(lyr.isValid())
-                    except Exception:
-                        ok = False
-                    if not ok:
-                        notes.append("Pack breaklines {} not opened".format(os.path.basename(path)))
-                        continue
-                    a, b = tf(lyr)
-                    ln = qio.lines(lyr, a, b, center_xy, radius)
-                    for x in ln:
-                        n += 1
-                        named.append((os.path.splitext(os.path.basename(path))[0] +
-                                      " {}".format(n), x[0]))
-                    notes.append("Pack breaklines {}: {} line(s) within the search".format(
-                        os.path.basename(path), len(ln)))
-            st.boann_breaklines = named
-            if named:
-                notes.append("Boann breaklines: {} line(s)".format(len(named)))
-                self._record("Boann breaklines (pack or roads/rail)", str(len(named)))
+                paths = pack_breakline_files()
+            except Exception:
+                paths = []
+            if paths:
+                try:
+                    from qgis.core import QgsVectorLayer
+                except Exception:
+                    QgsVectorLayer = None
+                    notes.append("Pack breaklines not loaded: QGIS vector layers are not available")
+                if QgsVectorLayer is not None:
+                    named = []
+                    n = 0
+                    for path in paths:
+                        try:
+                            lyr = QgsVectorLayer(
+                                path, os.path.splitext(os.path.basename(path))[0], "ogr")
+                            ok = bool(lyr.isValid())
+                        except Exception:
+                            ok = False
+                            lyr = None
+                        if not ok:
+                            notes.append("Pack breaklines {} not opened".format(
+                                os.path.basename(path)))
+                            continue
+                        a, b = tf(lyr)
+                        ln = qio.lines(lyr, a, b, center_xy, radius)
+                        for x in ln:
+                            n += 1
+                            named.append((os.path.splitext(os.path.basename(path))[0] +
+                                          " {}".format(n), x[0]))
+                        notes.append("Pack breaklines {}: {} line(s) within the search".format(
+                            os.path.basename(path), len(ln)))
+                    st.boann_breaklines = named
+                    if named:
+                        notes.append("Boann breaklines: {} line(s)".format(len(named)))
+                        self._record("Boann breaklines (pack)", str(len(named)))
         self._receptor_gate = None
         psrc = self.parameterAsSource(parameters, "RECEPTOR_POINTS", context)
         if psrc is not None and _source_has_features(psrc):
