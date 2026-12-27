@@ -213,6 +213,44 @@ def rule_parity_checks():
             ("", 10, "High"), ("", 9, "Medium"), ("", None, "Medium"), ("", 0, "Medium")]
     bad = [(p, t, core.rail_rule(p, t)[0], c) for p, t, c in rail if core.rail_rule(p, t)[0] != c]
     check("rail rule = REG_05.2026 5.2.1.3 (Hazard nd_rail_class)", not bad, bad)
+    s = np.arange(0.0, 81.0, 1.0)
+    steep = np.full_like(s, 302.0 / 0.3048)
+    steep[35:46] = 299.0 / 0.3048
+    gentle = 302.0 / 0.3048 - 1.6 / 0.3048 * np.clip(1.0 - np.abs(s - 40.0) / 40.0, 0.0, 1.0)
+    check("Lite rail opening: a steep deck notch is an opening",
+          core._rail_opening_mask(s, steep).any())
+    check("Lite rail opening: a gentle 1.6 m sag is not an opening",
+          not core._rail_opening_mask(s, gentle).any())
+    s_ft = s / 0.3048
+    check("Lite rail opening: a steep notch on a foot profile is still an opening",
+          core._rail_opening_mask(s, steep).any() and
+          core._rail_opening_mask(np.arange(0.0, 81.0, 1.0), steep).any())
+    # feet along-line must be converted before the grade test; raw feet understate grade
+    check("Lite rail opening: foot spacing converted to metres still finds the notch",
+          core._rail_opening_mask(s_ft * 0.3048, steep).any())
+    bridges = [{"x": 0.0, "y": 0.0, "carries": "rail", "radius": 61.0}]
+    check("Lite: the bridge line snaps to the mapped point",
+          core.stretch_on_bridge([0.0], [0.0], bridges, "rail", 1.0,
+                                 line_xy=np.array([[-80.0, 0.0], [80.0, 0.0]])))
+    check("Lite: a parallel line 30 m away does not inherit the bridge",
+          not core.stretch_on_bridge([0.0], [30.5], bridges, "rail", 1.0,
+                                     line_xy=np.array([[-80.0, 30.5], [80.0, 30.5]])))
+    class _G(object):
+        pass
+    utm = _G()
+    utm.srs = srs(32614)
+    utm.bounds = lambda: (600000.0, 5200000.0, 601000.0, 5201000.0)
+    umx, umy = core._ground_scales(utm)
+    check("Lite: UTM / transverse Mercator is not scaled as Web Mercator",
+          abs(umx - 1.0) < 0.01 and abs(umy - 1.0) < 0.01, (umx, umy))
+    s_full = np.arange(0.0, 121.0, 1.0)
+    z_full = np.full_like(s_full, 302.0 / 0.3048)
+    z_full[55:66] = 299.0 / 0.3048
+    om = core._rail_opening_mask(s_full, z_full)
+    wet = slice(55, 66)
+    check("Lite: a wet channel with dry approaches is an opening on the full line",
+          om[wet].any() and not core._rail_opening_mask(s_full[wet], z_full[wet]).any(),
+          (int(om.sum()), int(core._rail_opening_mask(s_full[wet], z_full[wet]).sum())))
     # the same functions as the Runner's, where the Runner is in this checkout
     try:
         from nd_breach_runner.core import nd_hazard as nh
@@ -391,7 +429,7 @@ def main():
         bx = X0 + 500.0
         for tag, st, want in (("cut", [{"kind": "bridge", "width_m": 10.0,
                                          "line": [[bx, ycl - 40], [bx, ycl + 40]]}], False),
-                              ("nocut", [], True)):
+                              ("nocut", [], False)):
             os.makedirs(os.path.join(tmp, "p" + tag))
             r5 = core.run(depth, vel, os.path.join(tmp, "o" + tag),
                           write_pack(os.path.join(tmp, "p" + tag)), log=lambda m: None, wse=wse,

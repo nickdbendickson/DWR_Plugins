@@ -12,6 +12,9 @@ the deck.
 reaches crown.ARRIVAL_FT (0.1 ft), it has an arrival time (when an arrival
 raster is given) and - when the run's WSE (Max) and 1 m DEM are there - the
 WSE is above the CENTRELINE CROWN (crown.py; the depth is then WSE - crown).
+2.31.0: a sample on a bridge counts only when the water reaches the deck
+or approach crown; channel water under the bridge is reported as
+'under bridge, dry deck'.
 """
 
 import math
@@ -129,7 +132,7 @@ class AttrReader(object):
                         if "surf" in n or "pave" in n or n in ("tracktype",)]
         self.bridge = [i for n, i in self.low.items()
                        if n in ("bridge", "structure_type", "struct_type", "structure",
-                                "is_bridge", "bridge_id")]
+                                "is_bridge", "bridge_id", "brunnel", "bridge_ind")]
         self.get = lambda attrs, n: attrs[self.low[n]] if n in self.low else None
 
     def aadt_candidates(self, attrs, label):
@@ -439,12 +442,16 @@ def _check_record(decision, c, fallback_note):
     return rec
 
 
-def _stretches(pending, samplers, to_v, to_r, dist, checked=None):
+def _stretches(pending, samplers, to_v, to_r, dist, checked=None, label="line",
+               feat_bridge_of=None):
     """(feature, stretch) of every overtopped stretch of the densified lines
     [(feature, points)], in their order: one depth read for all points and
     one velocity / arrival read for all wet stretches. 2.18.65: each wet
     stretch is decided by crown.line_check (stretch["line_check"]); the ones
-    not counted are only appended to `checked` (with the counted ones)."""
+    not counted are only appended to `checked` (with the counted ones).
+    2.31.0: a stretch on a bridge is counted only when the water reaches the
+    deck or approach crown."""
+    feat_bridge_of = feat_bridge_of or {}
     if not pending:
         return
     src = samplers.get("crown")
@@ -554,7 +561,19 @@ def _stretches(pending, samplers, to_v, to_r, dist, checked=None):
                 sampler_cell_size_m(samplers["depth"])).get("cell_m"))
             if note:
                 st["nodata_note"] = note
-        decision, c = CR.line_check(st, arrival_ok, src, pts, i0, i1, depth_ft)
+        carries = "rail" if str(label).startswith("rail") else "road"
+        bridges = samplers.get("bridges") or []
+        unit_m = float(getattr(src, "unit_m", None) or samplers.get("unit_m") or 1.0)
+        scales = samplers.get("ground_scales")
+        feat_bridge = bool(feat_bridge_of.get(feat.id()))
+        on_bridge = feat_bridge or CR.stretch_on_bridge(
+            pts[i0:i1 + 1, 0], pts[i0:i1 + 1, 1], bridges, carries, unit_m, line_xy=pts,
+            scales=scales)
+        extra = CR.cuts_for_bridges(bridges, carries, unit_m, line_xy=pts,
+                                    scales=scales) if bridges else []
+        decision, c = CR.line_check(st, arrival_ok, src, pts, i0, i1, depth_ft,
+                                    on_bridge=on_bridge, extra_cuts=extra,
+                                    rail=(carries == "rail"))
         st["line_check"] = _check_record(decision, c, fallback)
         if CR.arrival_unknown(st, arrival_ok):
             st["line_check"]["arrival_unknown"] = True
@@ -599,6 +618,8 @@ def inundated_stretches(layer, samplers, analysis_crs, transform_ctx, filter_rec
     # QGIS-provider reader keeps one read per line (its big windows are slow).
     batch = getattr(samplers["depth"], "backend", None) == "gdal"
     pending, npts, nfeat = [], 0, 0
+    reader = AttrReader(layer)
+    feat_bridge_of = {}
     for n, feat in enumerate(layer.getFeatures(request)):
         if progress_cb and n % PROGRESS_INTERVAL == 0:
             progress_cb(min(99.0, 100.0 * n / total), "Sampling {}s: {} of {}".format(
@@ -611,16 +632,19 @@ def inundated_stretches(layer, samplers, analysis_crs, transform_ctx, filter_rec
         except Exception as e:
             problems.log("feature {}: {}".format(feat.id(), e))
             continue
+        feat_bridge_of[feat.id()] = reader.is_bridge(feat.attributes())
         for coords in parts:
             pts = densify(coords, step)
             pending.append((feat, pts))
             npts += len(pts)
         nfeat += 1
         if not batch or npts >= BATCH_POINTS or nfeat >= BATCH_FEATURES:
-            for item in _stretches(pending, samplers, to_v, to_r, dist, checked):
+            for item in _stretches(pending, samplers, to_v, to_r, dist, checked, label,
+                                   feat_bridge_of):
                 yield item
             pending, npts, nfeat = [], 0, 0
-    for item in _stretches(pending, samplers, to_v, to_r, dist, checked):
+    for item in _stretches(pending, samplers, to_v, to_r, dist, checked, label,
+                           feat_bridge_of):
         yield item
     problems.summary()
 
@@ -1128,6 +1152,8 @@ def check_note(r):
 
 def _check_note(lc):
     basis = lc.get("basis") or CR.BASIS_GRID
+    if lc.get("decision") == CR.DECISION_UNDER_BRIDGE:
+        return lc.get("note") or CR.NOTE_UNDER_BRIDGE
     if basis == CR.BASIS_CROWN:
         n = "overtopped: WSE above the 1 m centreline crown"
         if lc.get("n_cut"):

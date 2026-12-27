@@ -1,4 +1,4 @@
-ND Dam Hazard Classification Helper - Version 2.30.0
+ND Dam Hazard Classification Helper - Version 2.31.0
 =====================================================
 
 WHAT IT DOES
@@ -960,6 +960,10 @@ NEW IN 1.3.0 - HAZARD CLASSIFICATION TAB
   depth basis, crown, WSE and freeboard; outputs/QA/Line_Crown_Check lists
   every wet stretch and why it was counted or not. No WSE or no 1 m DEM:
   the depth raster as before, with a note.
+- 2.31.0: a sample on a bridge (OSM bridge=yes, NBI or NARN, or a rail
+  crown / deck check) counts only when the water reaches the deck or
+  approach crown. Channel water under the bridge is reported as
+  'under bridge, dry deck' and is not rail or road inundation.
 - 2.18.66: build_nd_pack --dwr-folder PATH adds the ND DWR GeoPackages
   of that folder to the offline pack (DWR_dams, DWR_dam_lines,
   DWR_unknown_structures, DWR_dugouts, DWR_dugout_polygons; group dwr),
