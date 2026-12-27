@@ -186,8 +186,9 @@ def main():
         res, chk, _n = run_rail(make_run(os.path.join(tmp, "nocut"), 301.0, notch=True,
                                          structs=False))
         lc = chk[0]["line_check"] if chk else {}
-        # an unmapped opening is read as it is (#198): the notch is wetter than the crown
-        check("no cut record: the notch counts (read as it is)", len(res) == 1, lc)
+        # 2.31.0: a rail opening with dry approaches is a bridge even with no cut record
+        check("no cut record: rail notch is under bridge, dry deck",
+              res == [] and lc.get("decision") == CR.DECISION_UNDER_BRIDGE, lc)
 
         # 4. no arrival time (2.22.2): counted conservatively, flagged; shallower than 0.1 ft
         res, chk, _n = run_rail(make_run(os.path.join(tmp, "noarr"), 303.0, arrival=False))
