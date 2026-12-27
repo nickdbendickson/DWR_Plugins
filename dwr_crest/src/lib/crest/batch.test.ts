@@ -214,7 +214,9 @@ describe("one structure through the desk path", () => {
     assert.ok(row.layer === "outline" || row.layer === "routed");
     assert.equal(row.structuresInside, 0);
     assert.ok(row.triage);
-    assert.equal(row.screen, "Low");
+    // No 911 point inside, and roads are not looked up: an empty list is held at Review, not called Low.
+    assert.equal(row.screen, "Review");
+    assert.equal(row.screenLabel, "Review (no structures or roads listed)");
   });
 
   it("never calls a dam trivial when the 911 lookup failed: structures unknown (null), at least uncertain, and the note says so", async () => {

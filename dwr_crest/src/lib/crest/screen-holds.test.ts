@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { analyze } from "./engine.ts";
+import { analyze, EMPTY_LIST_LABEL } from "./engine.ts";
 import type { OutlineState } from "./outline.ts";
 import { analysisOfRecord } from "./results.ts";
 import { SAMPLE_DAMS } from "./samples.ts";
@@ -12,7 +12,7 @@ import { triageDam } from "./triage.ts";
 import type { DamRecord, ReceptorSeed, ResultsOfRecord } from "./types.ts";
 
 const base = (): DamRecord => structuredClone(SAMPLE_DAMS.find((d) => d.id === "nd00199")!);
-/** A picked ND dam whose 911 points were looked up and none is inside the flood: nothing holds it. */
+/** A picked ND dam whose 911 points were looked up and none is inside the flood: only its empty list holds it. */
 const clear = (): DamRecord => ({ ...base(), classOfRecord: undefined, receptors: [], receptorSource: "nd911", nd911AutoAdded: true });
 const home = (over: Partial<ReceptorSeed> = {}): ReceptorSeed => ({
   id: "nd911-a",
@@ -80,9 +80,14 @@ describe("reviewHolds follows analyze()", () => {
       assert.ok(a.screen.reasons.some((r) => r.startsWith(first)), `${first} not in ${JSON.stringify(a.screen.reasons)}`);
     });
   it("no hold: neither says Review", () => {
-    const d = clear();
+    const d = { ...clear(), receptors: [home({ padFt: 200 })] };
     assert.equal(analyze(d).screen.level, "Low");
     assert.deepEqual(reviewHolds(d, analyze(d)), []);
+  });
+  it("an empty list is held by the engine itself, on the desk and on the run", () => {
+    assert.equal(analyze(clear()).screen.label, EMPTY_LIST_LABEL);
+    assert.equal(onRecord(clear()).screen.label, EMPTY_LIST_LABEL);
+    assert.deepEqual(reviewHolds(clear(), analyze(clear())), []);
   });
 });
 
@@ -95,7 +100,7 @@ describe("an imported run of record keeps every hold", () => {
       assert.ok(s.reasons.some((r) => r === reviewHolds(d, analyze(d))[0].reason), JSON.stringify(s.reasons));
     });
   it("with no hold the run's own class stands", () => {
-    assert.equal(onRecord(clear()).screen.label, "Low");
+    assert.equal(onRecord({ ...clear(), receptors: [home({ padFt: 200 })] }).screen.label, "Low");
     const wet = { ...clear(), receptors: [home()] };
     assert.equal(onRecord(wet, 9).screen.level, "High");
   });
