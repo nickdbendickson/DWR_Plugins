@@ -853,6 +853,82 @@ def apply_crossings(rows, points, lines, match_m=MATCH_M, snap_m=None,
     return rows, notes
 
 
+INVENTORY_SNAP_M = 30.0        # an inventory culvert this close to a road / rail line sits on it
+
+
+def _line_boxes(lines):
+    import numpy as np
+    out = []
+    for ln in lines or []:
+        a = np.asarray(ln, dtype=float)
+        if a.ndim != 2 or len(a) < 2:
+            out.append(None)
+            continue
+        out.append((a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max()))
+    return out
+
+
+def inventory_crossings(rows, inventory, lines, bounds=None, match_m=MATCH_M,
+                        snap_m=INVENTORY_SNAP_M, length_m=_X.GUESS_LENGTH_M):
+    """3.193.0: every inventory culvert inside `bounds` that sits on a road or rail line is a
+    crossing, not only those near the traced flow path. Before, an NBI / NDDOT culvert was used
+    only to size a guess placed where the single steepest-descent trace (or a CHANNEL_LINES
+    line) met a road, so a real culvert under a road the flood reached off that trace was left
+    out and, with the road held as a breakline, the road sealed the crossing (Absaraka DWR-2801:
+    NBI 9123230 and 9122221 under the county highways south-west of the north lobe).
+
+    rows: the candidates so far; inventory: inventory_record dicts (work CRS); lines: road /
+    rail polylines (the Boann breaklines and the receptor roads); bounds: (xmin, ymin, xmax,
+    ymax) of the model domain, None = no limit. A culvert record with a span, not within
+    match_m of a candidate already there (match_inventory sizes that one), and within snap_m of
+    a line becomes a candidate at the nearest point of that line, its barrel across the line.
+    match_inventory then sizes it from the record (distance = the snap distance). Bridges are
+    not added: the bare-earth LiDAR already has the opening under a deck. Returns (rows, notes).
+    """
+    rows = [dict(g) for g in rows or []]
+    notes = []
+    match_m, snap_m = float(match_m), float(snap_m)
+    boxes = _line_boxes(lines)
+    have = [c for c in ((g.get("xy") or _mid(g.get("line") or [])) for g in rows)
+            if c is not None]
+    n_new = n_off_line = 0
+    for r in inventory or []:
+        if r.get("kind") != "culvert" or not r.get("span_ft"):
+            continue
+        x, y = float(r["x"]), float(r["y"])
+        if bounds is not None and not (bounds[0] <= x <= bounds[2] and
+                                       bounds[1] <= y <= bounds[3]):
+            continue
+        if any(math.hypot(x - c[0], y - c[1]) <= match_m for c in have):
+            continue
+        near = [ln for ln, b in zip(lines or [], boxes) if b is not None and
+                b[0] - snap_m <= x <= b[2] + snap_m and b[1] - snap_m <= y <= b[3] + snap_m]
+        s = _snap(x, y, near)
+        if s is None or s[0] > snap_m:
+            n_off_line += 1
+            continue
+        d, (px, py), u = s
+        u = u or (1.0, 0.0)
+        n = (-u[1], u[0])
+        h = 0.5 * float(length_m)
+        g = {"name": "guess: {} on a road / rail line".format(_label(r)), "kind": "culvert",
+             "shape": "box", "barrels": 1, "width_m": _X.GUESS_SPAN_M,
+             "height_m": _X.GUESS_RISE_M, "source": "guess", "surveyed": False,
+             "line": [(px - n[0] * h, py - n[1] * h), (px + n[0] * h, py + n[1] * h)],
+             "note": "placed by {} {:.0f} m from a road / rail line (off the traced flow "
+                     "path)".format(_label(r), d),
+             "xy": (px, py), "chan_dir": n, "from_inventory": True}
+        rows.append(g)
+        have.append((px, py))
+        n_new += 1
+    if n_new or n_off_line:
+        notes.append("Inventory culverts off the traced flow path: {} placed on a road / rail "
+                     "line within {:.0f} m{}".format(
+                         n_new, snap_m, "; {} more not within {:.0f} m of one".format(
+                             n_off_line, snap_m) if n_off_line else ""))
+    return rows, notes
+
+
 def drop_not_culverts(rows):
     """(kept, dropped, notes): a row whose SARP / USGS crossing type is bridge, ford or no
     crossing is not a culvert and is not cut, unless an inventory culvert sized it
