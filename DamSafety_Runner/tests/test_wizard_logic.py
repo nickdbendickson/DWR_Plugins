@@ -323,6 +323,39 @@ def wizard_estimate_cache_reuses_plan_and_rate():
 
 
 @test
+def wizard_estimate_cache_times_another_engine_again():
+    """The speed of the first engine was kept when the engine changed."""
+    speed = {"/x/lisflood": 5.0e7, "/x/other": 5.0e6}
+    timed = []
+
+    def make_plan(params):
+        exe = "/x/lisflood" if params["FLOOD_ENGINE"] == 0 else "/x/other"
+        return dict(PLAN, cell_m=params["CELL"]), {"exe": exe, "threads": 0}
+
+    def rate(ctx):
+        timed.append(ctx["exe"])
+        if speed[ctx["exe"]] is None:
+            raise OSError("did not run")
+        return speed[ctx["exe"]]
+    c = wl.EstimateCache(make_plan, rate)
+    a, b = valid_answers(engine=0), valid_answers(engine=1)
+    first = c.compute(a)
+    assert first == wl.estimate_lines(c.plan, 5.0e7, "lisflood")
+    second = c.compute(b)
+    assert timed == ["/x/lisflood", "/x/other"], timed
+    assert second == wl.estimate_lines(c.plan, 5.0e6, "lisflood") and second != first
+    assert c.lines(a) is None and c.lines(b) == second
+    # an engine that cannot be timed leaves no estimate, not the last engine's
+    speed["/x/lisflood"] = None
+    try:
+        c.compute(a)
+        raise AssertionError("expected EstimateError")
+    except wl.EstimateError as e:
+        assert "did not run" in str(e)
+    assert c.lines(a) is None
+
+
+@test
 def wizard_estimate_cache_reports_failures_and_no_breach():
     def boom(params):
         raise RuntimeError("Set the LISFLOOD-FP executable in Processing > Options")

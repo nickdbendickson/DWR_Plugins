@@ -227,6 +227,71 @@ def a_lisflood_file_that_is_no_program_is_named_in_plain_words():
 
 
 @test
+def the_saved_rate_does_not_depend_on_the_test_flood_cell_size():
+    """The self-test times a 20 m flood, and its rate was saved as if it were at 10 m."""
+    from unittest import mock
+    from nd_breach_runner.core import lisflood as lf
+    d = _tmp()
+    try:
+        exe = _fake_child(d, "exit 0\n")
+        clock = [0.0]
+
+        def run(workdir, par, st, *a, **k):
+            clock[0] += {10.0: 2.0, 20.0: 0.5}[lf._par_grid_size(par)[1]]   # half the steps, half the time
+        with mock.patch.object(lf, "run", run), mock.patch.dict(lf.RATES, clear=True), \
+                mock.patch("time.time", lambda: clock[0]):
+            at10 = lf.calibrate(exe, os.path.join(d, "a"))
+            assert abs(lf.known_rate(exe) - at10) < 1e-6 * at10
+            at20 = lf.calibrate(exe, os.path.join(d, "b"), cell_m=20.0, sim_s=900.0)
+            assert abs(at20 - 2.0 * at10) < 1e-6 * at10                     # as measured, at 20 m
+            assert abs(lf.known_rate(exe) - at10) < 1e-6 * at10             # as saved, at 10 m
+    finally:
+        shutil.rmtree(d)
+
+
+@test
+def a_run_that_ends_is_seen_at_once():
+    """A finished run was seen at the next full second, so a test flood of 1.3 s counted as 2 s."""
+    from nd_breach_runner.core import lisflood as lf
+    d = _tmp()
+    try:
+        exe = _fake_child(d, "exit 0\n")
+        wd, par, st, _dem = _inputs(d, exe)
+        waits, polls, real = [], [], lf.subprocess.Popen
+
+        class Child(object):
+            """Runs until it is waited for, and ends inside the second wait."""
+            returncode = None
+
+            def poll(self):
+                polls.append(1)
+                assert len(polls) < 4, "the run is not waited for"
+                return self.returncode
+
+            def wait(self, timeout=None):
+                waits.append(timeout)
+                if len(waits) < 2:
+                    raise lf.subprocess.TimeoutExpired("lisflood", timeout)
+                self.returncode = 3
+                return 3
+
+            def kill(self):
+                raise AssertionError("killed")
+        lf.subprocess.Popen = lambda *a, **k: Child()
+        t0 = time.time()
+        try:
+            lf.run(wd, par, st)
+            raise AssertionError("expected ModelError")
+        except lf.ModelError as e:
+            assert "stopped with code 3" in str(e), e
+        finally:
+            lf.subprocess.Popen = real
+        assert waits == [1.0, 1.0] and time.time() - t0 < 0.9, (waits, time.time() - t0)
+    finally:
+        shutil.rmtree(d)
+
+
+@test
 def automatic_wall_limit_uses_the_par_grid_and_the_known_rate():
     from nd_breach_runner.core import lisflood as lf
     d = _tmp()
