@@ -13,7 +13,7 @@ from nd_breach_runner.core.metalflood import cli
 from nd_breach_runner.core.metalflood.cases import valley_deck
 from nd_breach_runner.tests.registry import Skip, test
 
-SOLVERS = ("fv", "fv2", "dg2", "acc", "subfv", "nit")
+SOLVERS = ("fv", "fv2", "fv2h", "dg2", "acc", "subfv", "nit")
 
 
 def need_metal():
