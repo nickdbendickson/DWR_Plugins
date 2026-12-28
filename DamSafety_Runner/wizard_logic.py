@@ -734,7 +734,9 @@ class EstimateCache(object):
     `make_plan(params)` -> (plan, context) does the expensive setup (workflow.preview through
     the tool's own parameter handling) and `measure_rate(context)` times a test flood; both are
     given by the caller so this class runs without QGIS. The plan is kept while the answers
-    that shape it stay the same, and a change of the cell size or the tier only rescales it."""
+    that shape it stay the same, and a change of the cell size or the tier only rescales it. The
+    measured rate belongs to the context it was timed in (engine and threads): another engine is
+    timed again."""
     IGNORED = ("CELL", "TIER", "MANNING", "MANNING_RASTER", "NLCD_RASTER", "DAMS_FOLDER")
 
     def __init__(self, make_plan, measure_rate):
@@ -766,6 +768,8 @@ class EstimateCache(object):
                 raise
             except Exception as e:
                 raise EstimateError(str(e) or type(e).__name__)
+            if context != self.context:         # another engine: the speed is not this one's
+                self.rate = None
             self.key, self.plan, self.context = key, plan, context
         if self.plan.get("breach_occurs", True) and self.rate is None:
             try:
