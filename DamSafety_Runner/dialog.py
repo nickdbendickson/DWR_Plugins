@@ -332,7 +332,8 @@ class NDBreachRunnerDialog(QDialog):
                                    "average flattens still holds water back on flat ground. "
                                    "The 1 m ground is the statewide VRT set in Processing "
                                    "options, the run's DEM when 2 m or finer, the suite data "
-                                   "folder's DEM, or USGS 3DEP 1 m downloaded once.")
+                                   "folder's DEM, or USGS 3DEP 1 m downloaded once (also for "
+                                   "the road cells the folder's DEM does not cover).")
         self.grid_refine = QCheckBox("Finer grid automatically when the flood over-spreads")
         self.grid_refine.setToolTip("When a run coarser than 10 m floods a wide, shallow area, "
                                     "run it again on the same domain at 10 m and keep that as "

@@ -997,7 +997,8 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         self._file("CREST_BURN_DEM", "Crest burn: 1 m DEM or VRT (optional)", advanced=True)
         _set_help(self.parameterDefinition("CREST_BURN_DEM"), (
                 "Empty = the provider setting, else the run's DEM when 2 m or finer, else the "
-                "suite data folder's DEM, else USGS 3DEP 1 m downloaded into the terrain cache."))
+                "suite data folder's DEM (USGS 3DEP 1 m for the road cells it does not cover), else "
+                "USGS 3DEP 1 m downloaded into the terrain cache."))
         self._bool("GRID_REFINE", "Finer grid automatically on over-spread (on by default)",
                    True, advanced=True, help=(
                        "When a run coarser than 10 m floods a wide, shallow area (at least "
