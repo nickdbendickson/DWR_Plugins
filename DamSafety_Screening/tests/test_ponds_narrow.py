@@ -187,6 +187,18 @@ if CHECK:
     assert r.pond_type == E and not r.no_flood, r.notes
     runs = pd._shore_runs(d, water, None, 2.0, r.pool_m, pd._profile(d, water, None, 2.0, centre, p), p)
     assert len(runs) == 1 and runs[0]["len_m"] >= max(p.min_run_m, 6.0), [x["len_m"] for x in runs]
+    # a hole in the terrain over the pond's own water at the dam hides neither the dam nor its volume
+    for h, side in ((2.5, 0.35), (4.0, 0.15)):
+        z, pond, _o = sh.valley_dam(h=h, aspect=5, side=side, az=0.0)
+        whole = pd.analyze_pond(z, pond, 2.0)
+        for n in (6, 13, 25):
+            d = z.copy()
+            d[pond & (np.arange(z.shape[0])[:, None] < np.nonzero(pond)[0].min() + n)] = np.nan
+            r = pd.analyze_pond(d, pond, 2.0)
+            assert r.pond_type == E and not r.no_flood, (h, n, r.pond_type, r.no_flood_reason)
+            assert abs(r.above_grade_m3 / whole.above_grade_m3 - 1.0) < 0.01, (h, n, r.above_grade_m3)
+            assert any("has no terrain height" in x for x in r.notes), r.notes
+        assert not any("has no terrain height" in x for x in whole.notes), whole.notes
     # other water on that same foot is not low ground: the stretch ends there
     other = np.zeros(dem.shape, bool)
     other[47:50, 40:53] = True                                      # other water across the dam foot
