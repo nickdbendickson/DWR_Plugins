@@ -6806,6 +6806,8 @@ def _inflow_water_check(terrain_src, toe_line, direction, how, xy, why, h_m, top
         try:
             reason = _flip_blocked(pool_grid, pmask, side_how, toe_line, dam_xy, xy2, lvl,
                                    cancel=cancel)
+        except lfmod.Cancelled:
+            raise
         except Exception as e:                   # noqa: BLE001 - then do not move it
             reason = "its toe's pool not checked: {}: {}".format(type(e).__name__, e)
     if reason is None:

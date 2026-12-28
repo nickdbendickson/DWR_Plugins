@@ -120,3 +120,14 @@ def flip_blocked_honours_cancel():
     except Cancelled:
         return
     raise AssertionError("_flip_blocked ignored cancel")
+
+
+@register
+def inflow_water_check_does_not_swallow_cancel():
+    """_inflow_water_check's broad except around _flip_blocked must re-raise Cancelled."""
+    import inspect
+    src = inspect.getsource(workflow._inflow_water_check)
+    i = src.index("_flip_blocked(")
+    tail = src[i:i + 400]
+    assert "except lfmod.Cancelled" in tail and tail.index("except lfmod.Cancelled") < \
+        tail.index("except Exception"), tail
