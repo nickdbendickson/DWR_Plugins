@@ -535,23 +535,43 @@ def build_rundam_params(a):
     return p
 
 
-def auto_z_problem(path):
-    """Why 'Detect from the raster' cannot run on `path`, or "" when it can (or cannot be checked).
+def inspect_dem_z(path, choice="auto"):
+    """(status, message) of the Terrain-page DEM unit check.
 
-    3.197.0: the Terrain page used to accept a unitless VRT and the run then stopped. When the
-    file can be opened, resolve_dem_z is the same check the run uses. A missing file, a layer
-    id, or a Python without GDAL leaves the check to the run."""
+    status is one of:
+      ok            the run's resolve_dem_z accepted this choice
+      missing_unit  Detect from the raster found no unit; choose Meters or Feet
+      file_problem  no unit choice reads this raster (scale, offset, vertical shift, ...)
+      unchecked     the file was not opened (missing path, layer id, no GDAL)
+
+    3.197.0: a unitless VRT used to pass Terrain and fail at Run. resolve_dem_z is the same
+    check the run uses. An empty message is not proof the raster records a unit."""
     text = str(path or "").split("|", 1)[0]
     if not text or not os.path.isfile(text):
-        return ""
+        return "unchecked", ""
+    choice = choice or "auto"
     try:
-        gdal_io.resolve_dem_z(text, gdal_io.Z_AUTO)
+        gdal_io.resolve_dem_z(text, choice)
     except ValueError as e:
-        return ("This DEM records no elevation unit that 'Detect from the raster' can use. "
-                "Choose Meters or Feet on this page. {}".format(e))
+        msg = str(e)
+        if "No unit choice reads this file right" in msg:
+            return "file_problem", msg
+        if choice == "auto" or choice in (None, ""):
+            return "missing_unit", (
+                "This DEM records no elevation unit that 'Detect from the raster' can use. "
+                "Choose Meters or Feet on this page. {}".format(msg))
+        return "file_problem", msg
     except Exception:                                            # noqa - GDAL missing / unreadable
-        return ""
-    return ""
+        return "unchecked", ""
+    return "ok", ""
+
+
+def auto_z_problem(path, choice="auto"):
+    """The Terrain-page error for this DEM and unit choice, or "" when there is none to show.
+
+    Kept for callers that only need the message. Status comes from inspect_dem_z."""
+    status, message = inspect_dem_z(path, choice)
+    return message if status in ("missing_unit", "file_problem") else ""
 
 
 def elev_datum_from_inventory(text):
@@ -633,15 +653,15 @@ def validate_page(page, a, exists=os.path.isfile, isdir=os.path.isdir, models=No
         if a.get("manning_id") and a.get("nlcd_id"):
             warnings.append("Both a Manning's n raster and an NLCD raster are set: the n "
                             "raster is used and the NLCD raster ignored.")
-        if a.get("z_units") == "auto":
-            # 3.197.0: a unitless raster (DWR-2801_1m_lidar.vrt) used to pass this page and
-            # fail only at Run. Check the file here and stop until Meters or Feet is chosen.
-            problem = auto_z_problem(a.get("dem_path") or a.get("dem_id") or "")
-            if problem:
-                errors.append(problem)
-            else:
-                warnings.append("Elevation units 'detect': only units recorded in the raster are "
-                                "trusted; check the units note in the run report.")
+        # 3.197.0: check the raster here, including an explicit Meters / Feet choice, so a
+        # file no unit can read is not waved through after the user leaves Detect.
+        status, problem = inspect_dem_z(a.get("dem_path") or a.get("dem_id") or "",
+                                        a.get("z_units") or "auto")
+        if problem:
+            errors.append(problem)
+        elif a.get("z_units") == "auto":
+            warnings.append("Elevation units 'detect': only units recorded in the raster are "
+                            "trusted; check the units note in the run report.")
     elif page == "scenario":
         if a.get("scenario") not in workflow.FLOOD_SCENARIOS and \
                 (a.get("start_pool") or brmod.START_TOP) != brmod.START_TOP:

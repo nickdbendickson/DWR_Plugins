@@ -50,6 +50,7 @@ def wizard_terrain_refuses_detect_on_a_unitless_raster():
         assert e, "Terrain page let Detect from the raster through"
         assert "Meters or Feet" in e
         tagged = _unitless_tif(d, "metres.tif", unit="m")
+        assert wl.inspect_dem_z(tagged) == ("ok", "")
         assert wl.auto_z_problem(tagged) == ""
         e2, _w = _msgs("terrain", valid_answers(dams_folder=d, dem_id=tagged, dem_path=tagged,
                                                 z_units="auto"))
@@ -57,11 +58,25 @@ def wizard_terrain_refuses_detect_on_a_unitless_raster():
         e3, _w = _msgs("terrain", valid_answers(dams_folder=d, dem_id=path, dem_path=path,
                                                 z_units="meters"))
         assert e3 == ""
+        scaled = _unitless_tif(d, "scaled.tif", unit="m")
+        from osgeo import gdal
+        ds = gdal.Open(scaled, gdal.GA_Update)
+        ds.GetRasterBand(1).SetScale(0.3048)
+        ds = None
+        status, problem = wl.inspect_dem_z(scaled, "auto")
+        assert status == "file_problem", (status, problem)
+        assert "Meters or Feet" not in problem
+        assert "No unit choice reads this file right" in problem
+        e4, _w = _msgs("terrain", valid_answers(dams_folder=d, dem_id=scaled, dem_path=scaled,
+                                                z_units="meters"))
+        assert e4 and "No unit choice reads this file right" in e4
 
 
 @test
 def wizard_auto_z_skips_a_layer_id_it_cannot_open():
     """Stub tests pass dem_id 'dem_1'; the run still checks the real file."""
+    assert wl.inspect_dem_z("dem_1") == ("unchecked", "")
+    assert wl.inspect_dem_z("") == ("unchecked", "")
     assert wl.auto_z_problem("dem_1") == ""
     assert wl.auto_z_problem("") == ""
 

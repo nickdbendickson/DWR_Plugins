@@ -1189,18 +1189,19 @@ def _classes():
             """3.197.0: say on this page when Detect from the raster cannot read a unit."""
             z = self.z.currentData() or "auto"
             path = _dem_source_path(self.dem.currentData() or "")
-            if z != "auto":
-                self.z_note.setText("")
-                return
-            problem = wl.auto_z_problem(path)
+            status, problem = wl.inspect_dem_z(path, z)
             if problem:
                 mark, colour = ROW_MARKS["bad"]
                 self.z_note.setText("{} {}".format(mark, problem))
                 self.z_note.setStyleSheet("color: {};".format(colour))
-            elif path:
+            elif status == "ok" and z == "auto":
                 mark, colour = ROW_MARKS["ok"]
                 self.z_note.setText("{} The raster records an elevation unit.".format(mark))
                 self.z_note.setStyleSheet("color: {};".format(colour))
+            elif status == "unchecked" and path and z == "auto":
+                mark, colour = ROW_MARKS["empty"]
+                self.z_note.setText("{} Elevation units could not be checked on this page.".format(mark))
+                self.z_note.setStyleSheet("color: {};".format(TOKENS["muted"]))
             else:
                 self.z_note.setText("")
 
