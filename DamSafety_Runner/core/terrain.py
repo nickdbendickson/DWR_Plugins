@@ -9,9 +9,23 @@ import numpy as np
 _NB = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
 
 
-def priority_flood(dem):
+# How often a long priority-flood / trace polls cancel (Absaraka 10×9 mi planning DEM
+# is ~2.4 M cells; without this, QGIS Cancel sits on "tracing the flow path").
+_CANCEL_EVERY = 8192
+
+
+def _raise_if_cancelled(cancel):
+    """Raise lisflood.Cancelled when cancel() is true (lazy import; no cycle at load)."""
+    if cancel is not None and cancel():
+        from .lisflood import Cancelled
+        raise Cancelled("cancelled")
+
+
+def priority_flood(dem, cancel=None):
     """Fill depressions so every cell drains to the grid edge (Barnes et al.
-    2014, with a tiny increment so flats drain). NaN cells act as outlets."""
+    2014, with a tiny increment so flats drain). NaN cells act as outlets.
+
+    cancel: optional callable -> True to stop mid-fill (QGIS Cancel / CLI Ctrl-C)."""
     a = np.asarray(dem, dtype=float)
     ny, nx = a.shape
     filled = a.copy()
@@ -30,7 +44,11 @@ def priority_flood(dem):
         heapq.heappush(heap, (filled[r, c], r, c))
         closed[r, c] = True
     eps = 1e-5
+    steps = 0
     while heap:
+        if cancel is not None and (steps % _CANCEL_EVERY) == 0:
+            _raise_if_cancelled(cancel)
+        steps += 1
         z, r, c = heapq.heappop(heap)
         for dr, dc in _NB:
             rr, cc = r + dr, c + dc
@@ -42,10 +60,14 @@ def priority_flood(dem):
     return filled
 
 
-def trace_downstream(grid, start_xy, max_length_m):
+def trace_downstream(grid, start_xy, max_length_m, cancel=None):
     """Steepest-descent path on the depression-filled DEM from start_xy until
-    max_length_m or the grid edge. Returns a list of (x, y)."""
-    filled = priority_flood(grid.masked())
+    max_length_m or the grid edge. Returns a list of (x, y).
+
+    cancel: optional callable -> True to stop during the depression fill or the walk
+    (workflow progress step "tracing the flow path")."""
+    filled = priority_flood(grid.masked(), cancel=cancel)
+    _raise_if_cancelled(cancel)
     r, c = grid.rc(*start_xy)
     if not grid.inside(r, c):
         raise ValueError("the start point is outside the planning DEM")
@@ -53,7 +75,11 @@ def trace_downstream(grid, start_xy, max_length_m):
     length = 0.0
     visited = {(r, c)}
     ny, nx = filled.shape
+    steps = 0
     while length < max_length_m:
+        if cancel is not None and (steps % _CANCEL_EVERY) == 0:
+            _raise_if_cancelled(cancel)
+        steps += 1
         best, best_slope = None, 0.0
         for dr, dc in _NB:
             rr, cc = r + dr, c + dc
