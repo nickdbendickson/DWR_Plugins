@@ -3827,9 +3827,13 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         plen = plan.get("trace_length_m", 0.0)
     else:
         half = L + W + 2 * st.planning_cell_m
+        if cancel():
+            raise lfmod.Cancelled("cancelled")
         pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
                                inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
-        path, plen = terrain.trace_downstream(pl, inflow_xy, L)
+        if cancel():
+            raise lfmod.Cancelled("cancelled")
+        path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
         direction = terrain.flow_direction(path)
         bounds = terrain.path_bounds(path + [dam_xy], W, snap=cs)
         if _first and _first.get("length_from") == "estimate":
