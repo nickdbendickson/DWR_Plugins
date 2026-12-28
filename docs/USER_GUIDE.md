@@ -1284,11 +1284,14 @@ Results move only for an export whose `domain_extent` only touched the area (it 
 
 **Where the breach goes on the dam line (`model.breach_site`).**
 
-- `midcrest` (default, unchanged): the dam line's length midpoint, moved to the highest ground across the line.
+- `main` (default since Runner 3.192.0): the mid-crest of the main embankment, the maximum section's crest as `toe` finds it. Without a dam line it is `midcrest`.
+- `midcrest` (the default before 3.192.0): the dam line's length midpoint, moved to the highest ground across the line.
 - `toe`: the crest opposite the breach inflow at the downstream toe (the line station nearest the inflow, then the highest point across it), the tallest section. The inflow does not move.
 - `highest`: the highest crest on the line (the highest point across the line every 1 m, as a 5 m running median, so one DEM spike is not taken for the top).
 
-On the Absaraka line the length midpoint sits on the 4 to 8 ft north dike (1070.17 ft); `toe` gives the 27 ft main embankment (1070.83 ft) and `highest` the south abutment (1071.54 ft). `dam.breach_point` `[x, y]` starts the breach exactly there and nothing moves it; it wins over every site. The report's settings list `breach_site` only when it is not `midcrest`.
+On the Absaraka line the length midpoint sits on the 4 to 8 ft north dike (1070.17 ft); `main` and `toe` give the 27 ft main embankment (1070.83 ft) and `highest` the south abutment (1071.54 ft). `dam.breach_point` `[x, y]` starts the breach exactly there and nothing moves it; it wins over every site. The report's settings list `breach_site` only when it is not `midcrest`.
+
+**The dam line goes onto the crest ridge (Runner 3.192.0, `model.dam_line_ridge_snap_m`, default 10 m).** A DWR or DAM_LINES line is drawn near the crest, not on it (Absaraka: a median 4.5 m up the upstream face). Before the line is used, every 2 m along it the DEM is read across it within 10 m and the line moves to the highest ground; a station with no ridge within reach keeps its neighbours' move. The log and `run_report.json` (`dam_line.ridge_snap`) give the median and largest move. `0` uses the line as drawn.
 
 **The command line reads the dam line layer and the inflow point.** `ndbreach_cli.py run` now reads `layers.dam_lines` (the line matched by `dam.dam_id` becomes the dam line and the point moves to its centre; `batch.use_dwr_lines` false turns it off). `batch` used to ignore `dam.inflow_point`; a batch of one dam now passes it, and `dam.breach_point`, to the run. A table of several dams drops both, because one point cannot serve them all, and the run says so.
 

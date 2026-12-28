@@ -245,9 +245,12 @@ MODEL_KEYS = {
     "grid_check_cell_m": ("grid_check_cell_m", ("num", 0.0, None)),
     # 3.20.11: the dam point checked on the DEM (core/dam_point_check.py)
     "dam_point_check": ("dam_point_check", ("enum", ("off", "warn", "move"))),
-    # 3.169.0: where the breach goes on a dam line: midcrest (default), toe (opposite the toe
-    # inflow: the maximum section) or highest (the highest crest on the line)
-    "breach_site": ("breach_site", ("enum", ("midcrest", "toe", "highest"))),
+    # 3.169.0: where the breach goes on a dam line: midcrest (the length midpoint), toe (opposite
+    # the toe inflow: the maximum section) or highest (the highest crest on the line); 3.192.0:
+    # main (default), the main embankment's mid-crest (the maximum section, as toe)
+    "breach_site": ("breach_site", ("enum", ("main", "midcrest", "toe", "highest"))),
+    # 3.192.0: the dam line moved onto the crest ridge within this many metres (0 = as drawn)
+    "dam_line_ridge_snap_m": ("dam_line_ridge_snap_m", ("num", 0.0, None)),
     # 3.16.0: ACC (default), FV2, MWDG2 (any case); NDBREACH_LISFLOOD_SOLVER sets the default
     "lisflood_solver": ("lisflood_solver", ("str",)),
     "lisflood_limit_slopes": ("lisflood_limit_slopes", ("bool",)),
@@ -634,8 +637,7 @@ TEMPLATE = {
         "crest_burn": True, "crest_burn_dem": None, "grid_refine": True,
         "breakline_dem": None, "breakline_dem_z": "auto", "breakline_width_m": None,
         "grid_check_cell_m": workflow.GRID_CHECK_CELL_M, "dam_point_check": workflow.dpc.DEFAULT_MODE,
-        "breach_site": "midcrest",
-        "breach_site": "midcrest",
+        "breach_site": "main", "dam_line_ridge_snap_m": workflow.crest_snap.SEARCH_M,
         "max_wall_s": 0.0, "max_total_wall_s": 0.0, "lisflood_rate": None},
     "output": {
         "_help": "Each dam goes to <folder>/<Dam ID>/, as in the QGIS tools.",

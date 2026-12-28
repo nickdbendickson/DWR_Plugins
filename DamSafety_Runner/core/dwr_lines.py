@@ -634,6 +634,81 @@ def nid_lookup_for(path):
     return lambda nid: hit[1].get(str(nid or "").strip().upper(), "")
 
 
+# 3.192.0: the inventory crest of a dam, read the way the wizard's dam list reads it
+# (suite_dams.dams): a dedicated crest field first, else DWR max_pool_elev (the inventory keeps
+# the maximum pool at the top of dam when no crest is stored). DWR stores "not recorded" as 0.
+CREST_FIELDS = ("crest_elev", "top_of_dam", "crest", "elev_crest", "max_pool_elev", "max_pool_e")
+DATUM_FIELDS = ("vertical_datum", "vert_datum", "datum")
+_CRESTS = {}
+
+
+def _crest_table(file_):
+    """{sid_key: (crest ft, field, datum text)} of a DWR dams GeoPackage ({} when unreadable)."""
+    try:
+        stamp = os.path.getmtime(file_)
+    except OSError:
+        return {}
+    hit = _CRESTS.get(file_)
+    if hit is not None and hit[0] == stamp:
+        return hit[1]
+    table = {}
+    try:
+        con = _connect_ro(file_)
+        try:
+            t = _gpkg_table(con, "", False)
+            if t is not None:
+                cols = {r[1].lower(): r[1] for r in con.execute(
+                    'PRAGMA table_info("{}")'.format(t[0].replace('"', '""')))}
+                idc = next((cols[n] for n in SID_FIELDS if n in cols), None)
+                crest = [(n, cols[n]) for n in CREST_FIELDS if n in cols]
+                datum = next((cols[n] for n in DATUM_FIELDS if n in cols), None)
+                if idc and crest:
+                    sel = [idc] + [c for _n, c in crest] + ([datum] if datum else [])
+                    q = 'SELECT {} FROM "{}"'.format(
+                        ", ".join('"{}"'.format(c.replace('"', '""')) for c in sel),
+                        t[0].replace('"', '""'))
+                    for row in con.execute(q):
+                        k = sid_key(row[0])
+                        if not k or k in table:
+                            continue
+                        for i, (name, _c) in enumerate(crest):
+                            try:
+                                v = float(row[1 + i])
+                            except (TypeError, ValueError):
+                                continue
+                            if math.isfinite(v) and v > 0:
+                                table[k] = (v, name, str(row[-1] or "").strip() if datum else "")
+                                break
+        finally:
+            con.close()
+    except sqlite3.Error:
+        table = {}
+    _CRESTS[file_] = (stamp, table)
+    return table
+
+
+def inventory_crest(ids, path=None):
+    """The DWR inventory crest of the first of `ids` that has one: {"crest_ft", "field",
+    "vertical_datum", "structure_id", "how", "source"}, or None. `ids` is structure_ids()'s
+    [(id, how)] (plain ids work too). `path` is the DWR dams GeoPackage (default
+    dams_source()). Off with NDBREACH_DWR_LINES, as the lines are."""
+    if path is None:
+        if env_off():
+            return None
+        path = dams_source()
+    file_ = str(path or "").split("|")[0]
+    if not file_.lower().endswith(".gpkg") or not os.path.isfile(file_):
+        return None
+    table = _crest_table(file_)
+    for item in ids or ():
+        sid, how = (item[0], item[1]) if isinstance(item, (tuple, list)) else (item, "")
+        hit = table.get(sid_key(sid))
+        if hit is not None:
+            return {"crest_ft": hit[0], "field": hit[1], "vertical_datum": hit[2],
+                    "structure_id": sid_key(sid), "how": how, "source": file_}
+    return None
+
+
 def _lcc_inverse(x_ft, y_ft, zone):
     """(lon, lat) NAD83 degrees of a North Dakota State Plane point (international feet; Lambert
     conformal conic, 2SP, GRS80 - pure Python, as PROJ to 1e-6 m)."""

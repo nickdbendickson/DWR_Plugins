@@ -616,9 +616,10 @@ def v3169_breach_site_in_the_workflow():
     from nd_breach_runner.tests.synthetic import SyntheticTerrain
     terr = SyntheticTerrain(_abs_dem)
     dam = types.SimpleNamespace(crest_line_xy=list(ABS_LINE), _point_original=None)
-    # the default: the length midpoint, as before (breach_site "midcrest")
+    # 3.192.0: the default is "main"; place_midcrest puts it at the length midpoint first and
+    # the run moves it to the maximum section once the toe inflow is placed (as "toe")
     st = workflow.RunSettings()
-    assert st.breach_site == "midcrest"
+    assert st.breach_site == "main"
     xy0, rec0 = workflow.place_midcrest(dam, st, (400.0, 600.0), terr.read, 1.0)
     assert xy0[1] > 650.0 and rec0["moved"] and "site" not in rec0, (xy0, rec0)
     # highest: the highest crest on the line
@@ -652,8 +653,9 @@ def v3169_breach_site_in_the_workflow():
     w2 = []
     assert workflow._toe_breach_site(dam, st, xy0, ABS_TOE, Empty(), 10.0, {}, w2, logs.append) \
         == (xy0, None) and w2 and "toe" in w2[0], w2
-    # the setting is left out of the report's settings (and so the run key) at the default
-    assert "breach_site" not in workflow.RunSettings().as_dict()
+    # "midcrest" (the old default) is left out of the report's settings and the run key
+    assert "breach_site" not in workflow.RunSettings(breach_site="midcrest").as_dict()
+    assert workflow.RunSettings().as_dict()["breach_site"] == "main"
     assert workflow.RunSettings(breach_site="toe").as_dict()["breach_site"] == "toe"
 
 
@@ -672,7 +674,7 @@ def v3169_cli_breach_site_and_breach_point():
         assert c.build_settings(c.load_config(p), opts, need_models=False).breach_site == "highest"
         cfg["model"].pop("breach_site")
         tc.dump(p, cfg)
-        assert c.build_settings(c.load_config(p), opts, need_models=False).breach_site == "midcrest"
+        assert c.build_settings(c.load_config(p), opts, need_models=False).breach_site == "main"
         cfg["model"]["breach_site"] = "middle"
         tc.dump(p, cfg)
         try:
@@ -682,7 +684,7 @@ def v3169_cli_breach_site_and_breach_point():
         else:
             raise AssertionError("an unknown breach_site was accepted")
     t = json.loads(c.template_text())
-    assert t["model"]["breach_site"] == "midcrest" and t["dam"]["breach_point"] is None
+    assert t["model"]["breach_site"] == "main" and t["dam"]["breach_point"] is None
     # dam.breach_point reaches the run as st.breach_xy (the dam point is not moved to mid-crest)
     with tc.Tmp() as d:
         p, cfg = tc.base_config(d)
