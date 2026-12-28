@@ -458,6 +458,9 @@ def default_answers(dams_folder=""):
         "start_pool": _shared_start_pool(), "start_wse_ft": None,
         "aux_crest_ft": None, "aux_length_ft": None,
         "tier": workflow.TIER_LISFLOOD, "cell_m": workflow.DEFAULT_CELL_M,
+        # 3.197.0: the first domain and the clock, same starting values as the run tool
+        "length_mi": 4.0, "half_width_mi": 1.0, "duration_hr": 0.0,
+        "crest_burn": workflow.CREST_BURN_DEFAULT,
     }
 
 
@@ -504,6 +507,11 @@ def build_rundam_params(a):
     p["MANNING"] = float(a.get("manning_n", 0.05))
     p["TIER"] = TIER_IDS.index(a.get("tier", workflow.TIER_LISFLOOD))
     p["CELL"] = float(a.get("cell_m", 4.0))
+    # 3.197.0: first domain and clock, asked on the Models page (tool defaults 4 mi / 1 mi / auto)
+    p["LENGTH_MI"] = float(a.get("length_mi", 4.0))
+    p["HALF_WIDTH_MI"] = float(a.get("half_width_mi", 1.0))
+    p["DURATION_HR"] = float(a.get("duration_hr", 0.0) or 0.0)
+    p["CREST_BURN"] = bool(a.get("crest_burn", workflow.CREST_BURN_DEFAULT))
     # Boann, fast (algorithms.FLOOD_ENGINES index 1). The wizard does not ask yet; a window
     # that has an engine choice passes it as answers["engine"].
     p["FLOOD_ENGINE"] = int(a["engine"]) if a.get("engine") is not None else 1
@@ -525,6 +533,25 @@ def build_rundam_params(a):
         if ed in ids:
             p["ELEV_DATUM"] = ids.index(ed)
     return p
+
+
+def auto_z_problem(path):
+    """Why 'Detect from the raster' cannot run on `path`, or "" when it can (or cannot be checked).
+
+    3.197.0: the Terrain page used to accept a unitless VRT and the run then stopped. When the
+    file can be opened, resolve_dem_z is the same check the run uses. A missing file, a layer
+    id, or a Python without GDAL leaves the check to the run."""
+    text = str(path or "").split("|", 1)[0]
+    if not text or not os.path.isfile(text):
+        return ""
+    try:
+        gdal_io.resolve_dem_z(text, gdal_io.Z_AUTO)
+    except ValueError as e:
+        return ("This DEM records no elevation unit that 'Detect from the raster' can use. "
+                "Choose Meters or Feet on this page. {}".format(e))
+    except Exception:                                            # noqa - GDAL missing / unreadable
+        return ""
+    return ""
 
 
 def elev_datum_from_inventory(text):
@@ -607,8 +634,14 @@ def validate_page(page, a, exists=os.path.isfile, isdir=os.path.isdir, models=No
             warnings.append("Both a Manning's n raster and an NLCD raster are set: the n "
                             "raster is used and the NLCD raster ignored.")
         if a.get("z_units") == "auto":
-            warnings.append("Elevation units 'detect': only units recorded in the raster are "
-                            "trusted; check the units note in the run report.")
+            # 3.197.0: a unitless raster (DWR-2801_1m_lidar.vrt) used to pass this page and
+            # fail only at Run. Check the file here and stop until Meters or Feet is chosen.
+            problem = auto_z_problem(a.get("dem_path") or a.get("dem_id") or "")
+            if problem:
+                errors.append(problem)
+            else:
+                warnings.append("Elevation units 'detect': only units recorded in the raster are "
+                                "trusted; check the units note in the run report.")
     elif page == "scenario":
         if a.get("scenario") not in workflow.FLOOD_SCENARIOS and \
                 (a.get("start_pool") or brmod.START_TOP) != brmod.START_TOP:
@@ -666,6 +699,15 @@ def validate_page(page, a, exists=os.path.isfile, isdir=os.path.isdir, models=No
         if workflow.no_breach_tier_problem(a.get("scenario"), a.get("tier")):
             errors.append(workflow.no_breach_tier_problem(a.get("scenario"), a.get("tier")))
         cell = a.get("cell_m")
+        length = a.get("length_mi", 4.0)
+        half = a.get("half_width_mi", 1.0)
+        dur = a.get("duration_hr", 0.0)
+        if length is None or float(length) < 0.25:
+            errors.append("The first-domain length must be at least 0.25 mi.")
+        if half is None or float(half) < 0.1:
+            errors.append("The first-domain half-width must be at least 0.1 mi.")
+        if dur is not None and float(dur) < 0.0:
+            errors.append("The simulation duration cannot be negative (0 = automatic).")
         if cell is None or cell < 1.0:
             errors.append("The cell size must be at least 1 m.")
         elif cell_finer_than_dem(a.get("dem_cell_m"), cell) and not a.get("fine_cell_ok"):
@@ -844,7 +886,14 @@ def review_text(a, estimate=None, warnings=()):
     lines += ["", "Models",
               "  {}".format(TIER_LABELS.get(a.get("tier"), a.get("tier"))),
               "  Flood engine: {}".format(engine_text(a)),
-              "  Cell size: {:g} m".format(a.get("cell_m", 4.0))]
+              "  Cell size: {:g} m".format(a.get("cell_m", 4.0)),
+              "  First domain: {:g} mi downstream, {:g} mi half-width".format(
+                  float(a.get("length_mi", 4.0)), float(a.get("half_width_mi", 1.0))),
+              "  Duration: {}".format(
+                  "automatic" if not a.get("duration_hr") else
+                  "{:g} h".format(float(a.get("duration_hr")))),
+              "  Crest burn: {}".format(
+                  "on" if a.get("crest_burn", workflow.CREST_BURN_DEFAULT) else "off")]
     if estimate:
         lines += ["", "Run time"] + ["  " + ln for ln in estimate]
     if a.get("record_notes"):

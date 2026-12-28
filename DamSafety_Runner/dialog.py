@@ -998,7 +998,12 @@ class NDBreachRunnerDialog(QDialog):
         self._show_engine()
         if hasattr(self, "final_run"):
             self.final_run.setChecked(bool(s.get("final_run", False)))
-        self.crest_burn.setChecked(bool(s.get("crest_burn", True)))
+        try:
+            from .core import workflow as _wf
+            _crest_default = _wf.CREST_BURN_DEFAULT
+        except Exception:                                    # noqa - Core / Runner older
+            _crest_default = True
+        self.crest_burn.setChecked(bool(s.get("crest_burn", _crest_default)))
         self.grid_refine.setChecked(bool(s.get("grid_refine", True)))
         dpc = pl.dam_point_check_choice(s.get("dam_point_check"))
         self.dpc_combo.setCurrentIndex(pl.DAM_POINT_CHECK_CHOICES.index(dpc))
