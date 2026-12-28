@@ -20,7 +20,7 @@ from nd_breach_runner.tests import test_boann_breakline_thin_fill as tf
 from nd_breach_runner.tests import test_boann_structure as tst
 
 GPU = "metal"
-SOLVERS = {"acc": "acc", "nit": "nit", "fv": "fv", "fv2": "fv2", "dg2": "dg2", "subfv": "subfv"}
+SOLVERS = {"acc": "acc", "nit": "nit", "fv": "fv", "fv2": "fv2", "fv2h": "fv2h", "dg2": "dg2", "subfv": "subfv"}
 
 
 def need_metal():
@@ -84,7 +84,7 @@ def _pump(solvers):
 
 @test
 def boann_metal_pump_matches_cpu_build():
-    _pump(("acc", "nit", "fv", "fv2", "dg2", "subfv"))
+    _pump(("acc", "nit", "fv", "fv2", "fv2h", "dg2", "subfv"))
 
 
 @test
@@ -96,7 +96,7 @@ def boann_metal_breakline_holds_a_breach_behind_a_thin_fill():
     d = tempfile.mkdtemp(prefix="boann_metal_thin_")
     failed = []
     try:
-        for solver in ("acc", "fv", "fv2", "dg2", "subfv"):
+        for solver in ("acc", "fv", "fv2", "fv2h", "dg2", "subfv"):
             vol = {}
             for on in (False, True):
                 par = tf._deck(os.path.join(d, "{}_{}".format(solver, on)), on,
@@ -126,7 +126,7 @@ def boann_metal_restart_resumes_like_the_straight_run():
     tmp = tempfile.mkdtemp(prefix="boann_metal_restart_")
     failed = []
     try:
-        for solver in ("acc", "fv", "fv2", "dg2", "nit"):
+        for solver in ("acc", "fv", "fv2", "fv2h", "dg2", "nit"):
             ex = ["saveint 1800", "subgrid 2"] if solver == "nit" else ["saveint 1800"]
             a = valley_deck(os.path.join(tmp, solver, "A"), sim_s=3600.0, extra=ex)
             b = valley_deck(os.path.join(tmp, solver, "B"), sim_s=3600.0,
@@ -158,7 +158,7 @@ def metal_window_follows_a_narrow_flood():
     need_metal()
     d = tempfile.mkdtemp(prefix="boann_metal_slot_")
     try:
-        for solver in ("fv", "fv2", "dg2"):
+        for solver in ("fv", "fv2", "fv2h", "dg2"):
             par = slot_channel_deck(os.path.join(d, solver))
             s = cli.run(par, solver=SOLVERS[solver], backend=GPU, quiet=True)
             h = read_asc(os.path.join(d, solver, "results", "run.max"))

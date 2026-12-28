@@ -21,7 +21,7 @@ from nd_breach_runner.core.metalflood.cases import valley_deck
 from nd_breach_runner.core.metalflood.deckio import EngineError, read_par
 from nd_breach_runner.tests.registry import Skip, test
 
-SOLVERS = ("acc", "accq", "fv", "fv2", "dg2", "fvq", "subfv", "nit")
+SOLVERS = ("acc", "accq", "fv", "fv2", "fv2h", "dg2", "fvq", "subfv", "nit")
 
 
 def _need_cpu_build():
