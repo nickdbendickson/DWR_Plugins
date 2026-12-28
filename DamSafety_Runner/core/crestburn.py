@@ -598,6 +598,8 @@ class CrestBurnTerrain:
         elif off:
             had = plain
         else:
+            # today's ground stays pinned, as every version loaded it: that run had a 1 m source,
+            # so raised roads are likelier than none. The report says that it is not known.
             self.unknown = "the ground its engine read is no longer in the model folder"
             return
         least = plain if bare is None else np.fmax(plain, bare.flat[road])
