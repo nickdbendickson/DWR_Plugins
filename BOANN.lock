@@ -1,6 +1,6 @@
 {
- "boann_version": "16.1.4",
- "commit": "b75c6c723a80da7406c320b0bea9d19db8da75ef",
- "files_sha256": "a970342b76d562439d7863e8d773ddd4b455593864812bf43fd446560a0ca8dc",
+ "boann_version": "16.1.6",
+ "commit": "77a8f4be3d485ae9a20e48db0c2d3a9b40aa87c3",
+ "files_sha256": "57699d86dab27a9f741d859d948cb7a82844c7e406b4d7ee76f1cfd8e0b484c3",
  "repo": "nickdbendickson/boann"
 }
