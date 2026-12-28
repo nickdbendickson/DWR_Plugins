@@ -130,7 +130,9 @@ The DamSafety Runner finds culverts itself: every place a road crosses a channel
 a crossing within 75 m of an inventory culvert takes the inventory size (NDDOT Center Line
 Pipes with `--get-clp`; others with `--culvert-inventory`). Matched culverts are cut into the
 DEM at their inventory size; unmatched ones as **guessed, unverified** 1.2 x 0.9 m boxes, each
-named `guess:` in the report. Screening, Hazard and HEC-RAS are skipped. ANUGA needs the
+named `guess:` in the report. This script turns both culvert settings on itself. From Runner
+3.191.0 the Runner's own default lists unmatched guesses without cutting them.
+Screening, Hazard and HEC-RAS are skipped. ANUGA needs the
 `ndanuga` env and takes hours per dam; `--parallel N` runs N groups, each in its own `partN`
 folder. Results: `~/DamSafety/Dams44_ANUGA/<dam>/`.
 
