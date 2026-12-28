@@ -322,7 +322,7 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
     water = np.asarray(water, bool) & np.isfinite(dem)
     if water.sum() < 4:
         raise ValueError("the water body covers fewer than 4 valid terrain cells at {:g} m".format(cell))
-    other = None if other is None else (np.asarray(other, bool) & ~water)
+    other = None if other is None else (np.asarray(other, bool) & ~(water | void))
     notes = []
 
     if pool_override is not None and np.isfinite(pool_override):
@@ -337,6 +337,16 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
         if conf_low:
             notes.append("pool read from the shoreline (the DEM water surface is not flat, spread "
                          "{:.2f} m): +-0.3 m or more".format(spread))
+    # a hole in the terrain inside the pond's own water is water at the pool level: cut out, it moved the shore away
+    # from the dam and took its volume out. Where the terrain itself ends (a hole open to the window's edge), it stays out
+    lab, _n = ndi.label(~np.isfinite(dem), np.ones((3, 3)))
+    rim = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    fill = void & ~np.isin(lab, rim[rim > 0])
+    dem[fill] = pool
+    water, void = water | fill, void & ~fill
+    if fill.any():
+        notes.append("{:.0f} % of the water has no terrain height; taken as water at the pool level".format(
+            max(1.0, 100.0 * fill.sum() / water.sum())))
     area = float(water.sum() * cell * cell)
 
     rws, cls = np.nonzero(water)

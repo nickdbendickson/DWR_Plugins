@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Screening 0.86.0 / Finder 0.9.0: a hole in the terrain over a pond's water does not hide its dam (classes, heights and volumes of such ponds move; run tool 16 again on them).** `core/ponds.py`, the same file in both plugins. Older than 0.85.0.
+  - The bug: the pond's cells without a terrain height were cut out of its water. With a hole at the dam the shore was read at the edge of the hole, tens of metres from the dam, and the volume under the hole was lost. The dam became a natural depression, sometimes with "no breach flood", and nothing named the hole.
+  - The rule now: a hole in the pond's own water is water at the pool level. A hole that reaches the edge of the terrain is still left out, because the terrain ends there. The notes say how much of the water had no height. A pond whose water has a height everywhere does not move.
+  - On 80 synthetic dams 2 to 6 m high with a 26 m hole over the water at the dam, 0 were found before and all 80 now.
+  - Where it matters: a local ground-only LiDAR DEM, which often has no value over water. Filled terrain such as 3DEP normally has no such holes.
+  - Still a limit: a hole over the dam's own face and foot can hide the dam, and nothing says so.
+  - Test: `test_ponds_narrow.py`.
 - **Screening 0.85.2 / Finder 0.8.1: mapped water at the foot of a dam does not hide the dam (pond classes move; run tool 16 again).** `core/ponds.py`, the same file in both plugins. Repairs the shore rule of Screening 0.85.0 / Finder 0.8.0.
   - The bug: other mapped water between the feet of a dam ended its stretch of shore, whatever its height. A creek, marsh or pool that starts at the toe cut a small dam into stretches too short to count. The pond became a natural depression (tool 16 leaves it out of the dam layer) or a dugout, or stayed an embankment pond with a breach height or volume too small. None became "no breach flood" because of it.
   - The rule now: other water counts at its own height, so water well below the pool is low ground like any other. Other water less than 1 ft below the pool, or without a terrain height, still ends the stretch. The pond's own water always ends it, also where it has no terrain height; such cells used to join the two banks of a narrow pond.
