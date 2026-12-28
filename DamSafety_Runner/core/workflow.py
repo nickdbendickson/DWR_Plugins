@@ -35,6 +35,7 @@
 
 The GIS parts (reading the DEM, writing GeoTIFFs) come in through the
 `terrain` and `writer` objects so this module runs without QGIS."""
+import contextlib
 import copy
 import datetime
 import hashlib
@@ -55,7 +56,9 @@ from . import structures as structmod
 from . import storm_grid as stormmod         # 3.147.0
 from . import boann_breaklines as blmod      # 3.153.0
 from . import terrain
+from . import crest_snap                         # 3.192.0
 from . import grid_default as griddef
+from .grid import Grid
 from . import crestburn
 from . import lisflood as lfmod
 from . import sgc as sgcmod
@@ -316,8 +319,9 @@ class RunSettings:
         # crosses is raised to the highest 1 m elevation inside it, so the embankment crest the
         # cell average loses stays in the model. On by default; the lines are road_lines +
         # rail_lines (or crest_burn_lines when given); the 1 m source is crest_burn_dem, else
-        # the run's own DEM when it is 2 m or finer, else the suite data folder's DEM, else
-        # USGS 3DEP 1 m downloaded into the suite's terrain cache (crest_burn_download).
+        # the run's own DEM when it is 2 m or finer, else the suite data folder's DEM (USGS 3DEP
+        # 1 m for the road cells it does not cover), else USGS 3DEP 1 m downloaded into the
+        # suite's terrain cache (crest_burn_download).
         self.crest_burn = True
         self.crest_burn_dem = ""
         self.crest_burn_lines = []
@@ -366,10 +370,15 @@ class RunSettings:
         self.culvert_xing_minor_add = False
         self.culvert_xing_model = True
         self.culvert_cut = True
-        self.culvert_burn_matched = False
-        # 3.14.0: unmatched guesses are cut into the DEM as guessed / unverified culverts
-        # (culvert_guess.guess_structures); False = listed only, as before 3.14.0
-        self.culvert_burn_guesses = True
+        # 3.191.0: inventory-sized (NBI / NDDOT) culverts are cut by default; guessed
+        # 1.2 x 0.9 m boxes are listed only (Nick 2026-12-27: real inventory, not guesses)
+        self.culvert_burn_matched = True
+        # 3.14.0: unmatched guesses cut into the DEM as guessed / unverified culverts
+        # (culvert_guess.guess_structures); False = listed only. Off by default since 3.191.0.
+        self.culvert_burn_guesses = False
+        # 3.191.0: raise the dam crest cells to the top of dam in the model grid. Off by
+        # default (Nick 2026-12-27 crestfix: zero crest cells raised when crest burn is off).
+        self.raise_crest = False
         # 3.133.0: Boann's ACC engine models culverts as culvert links (HDS-5 inlet / outlet
         # control, Boann 10.6.0) instead of open cuts; NDBREACH_BOANN_CULVERT_LINKS=0 cuts them
         # as before. Bridges and notches are cut either way; other engines are unaffected.
@@ -555,11 +564,18 @@ class RunSettings:
         # NDBREACH_DAM_POINT_CHECK wins over this (_dam_point_mode). Never in the run key.
         self.dam_point_check = dpc.DEFAULT_MODE
         # 3.169.0 (ND00199, 2026-12-13): where the breach goes on a dam line. "midcrest" (the
-        # default, unchanged: the line's length midpoint, the highest ground across it), "toe"
-        # (the crest opposite the breach inflow at the downstream toe: the maximum section) or
-        # "highest" (the highest crest on the line). A breach position (breach_xy) wins over all
-        # three. Left out of the report's settings and the run key at the default.
-        self.breach_site = "midcrest"
+        # line's length midpoint, the highest ground across it), "toe" (the crest opposite the
+        # breach inflow at the downstream toe: the maximum section) or "highest" (the highest
+        # crest on the line). A breach position (breach_xy) wins over all of them.
+        # 3.192.0 (Nick, Absaraka 2026-12-27): the default is "main", the mid-crest of the main
+        # embankment - the maximum section's crest, as "toe" finds it - because the length
+        # midpoint of a DWR line that runs on along a wing dike lands on the dike (ND00199: 76 m
+        # up the 4-8 ft north dike). Without a dam line "main" is "midcrest". "midcrest" is left
+        # out of the report's settings and the run key, so a run that asks for it keys as before.
+        self.breach_site = "main"
+        # 3.192.0: the dam line (DWR / DAM_LINES) moved onto the crest ridge within this many
+        # metres of it before it is used (core/crest_snap.py); 0 = the line as drawn
+        self.dam_line_ridge_snap_m = crest_snap.SEARCH_M
         # the other inventory dams near this one [(id, (x, y)[, height ft])] and the other dams' crest lines
         # (work CRS), so the check never moves a dam onto its neighbour. Not in as_dict
         self.dam_point_others = None
@@ -2000,6 +2016,39 @@ def place_midcrest(dam, st, dam_xy, read, cell_m=1.0):
     return (float(rec["_xy"][0]), float(rec["_xy"][1])), rec
 
 
+def snap_dam_line(dam, st, read, cell_m, report, warnings, log):
+    """3.192.0: dam.crest_line_xy moved onto the crest ridge of the DEM (core/crest_snap.py)
+    within st.dam_line_ridge_snap_m; the line as drawn is kept as dam._crest_line_drawn and the
+    move goes in report["dam_line"]["ridge_snap"]. Never stops a run: without DEM data or a
+    ridge the line stays as drawn (a warning)."""
+    snap_m = float(getattr(st, "dam_line_ridge_snap_m", 0.0) or 0.0)
+    line = getattr(dam, "crest_line_xy", None)
+    if snap_m <= 0 or not line or len(line) < 2 or getattr(dam, "_crest_line_drawn", None):
+        return None
+    pts = [(float(x), float(y)) for x, y in line]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    pad = snap_m + 3.0 * float(cell_m) + 2.0
+    try:
+        g = read((min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad), float(cell_m))
+        z = np.where(g.valid(), g.data, np.nan)
+        zfn = mcmod.bilinear(z, (g.x0, g.dx, 0.0, g.y0, 0.0, -g.dx))
+        new, rec = crest_snap.snap_to_ridge(pts, zfn, search_m=snap_m)
+    except Exception as e:                                   # noqa - never stop a run for this
+        new, rec = None, {"error": "{}: {}".format(type(e).__name__, e), "search_m": snap_m}
+    rec["cell_m"] = float(cell_m)
+    report.setdefault("dam_line", {})["ridge_snap"] = rec
+    if new is None:
+        msg = ("Dam line: not snapped to the crest ridge ({}); the line is used as drawn."
+               .format(rec.get("error") or "no ridge within {:.0f} m".format(snap_m)))
+        warnings.append(msg)
+        log(msg)
+        return None
+    dam._crest_line_drawn = pts
+    dam.crest_line_xy = new
+    log(crest_snap.summary_line(rec))
+    return rec
+
+
 def _toe_breach_site(dam, st, dam_xy, inflow_xy, raw_terrain, cs, report, warnings, log):
     """(dam_xy, record): breach_site "toe" - the dam point moved to the crest opposite the breach
     inflow (damsuite.midcrest.toe_site). The point stays where it was (record None, a warning)
@@ -2459,7 +2508,7 @@ def _stage_notch_pass(dem, dam, st, dam_xy, inflow_xy, tb_geom, start_fn, warnin
     from . import terrain_breach as tbmod
     lines = _breach_crest_lines(dam, st, max(12.0, dem.dx) / 2.0)
     top_m = (dam.top_of_dam_ft * FT) if getattr(dam, "top_of_dam_ft", None) else None
-    if top_m and getattr(st, "raise_crest", True):
+    if top_m and getattr(st, "raise_crest", False):
         nraise = 0
         for ln in lines:
             nraise += lfmod.raise_crest(
@@ -2482,7 +2531,7 @@ def _raise_crest_after_start(dem, dam, st, tb_on, dam_xy, inflow_xy, warnings=No
     baseline gets here): on the same line(s) as the notch, a batch crest line when the dam has
     none, so the baseline dam is the breach pass's dam before the cut."""
     top_m = (dam.top_of_dam_ft * FT) if getattr(dam, "top_of_dam_ft", None) else None
-    if not (top_m and getattr(st, "raise_crest", True)):
+    if not (top_m and getattr(st, "raise_crest", False)):
         return
     half = max(12.0, dem.dx) / 2.0
     lines = _crest_raise_lines(dam, half) if not tb_on else _breach_crest_lines(dam, st, half)
@@ -2536,9 +2585,11 @@ def _bridge_points(st):
     return pts
 
 
-def _crest_burn_setup(st, terrain_src, writer, report, warnings, log, cancel):
-    """3.15.0: the CrestBurnTerrain wrapper for this run, or None (off, no lines, no 1 m
-    source). Records report["crest_burn"] either way when the burn is on."""
+def _crest_burn_setup(st, terrain_src, writer, report, log, cancel):
+    """3.15.0: the CrestBurnTerrain wrapper for this run, or None (off, or no lines). Records
+    report["crest_burn"] either way when the burn is on. 3.195.0: without a 1 m source the
+    wrapper is still made, with `fine` None (it leaves the DEM as it is): a flood loaded from a
+    checkpoint may have run on raised roads. _crest_burn_report writes what the flood ran on."""
     if not getattr(st, "crest_burn", False):
         return None
     lines = list(getattr(st, "crest_burn_lines", None) or []) or (
@@ -2561,15 +2612,149 @@ def _crest_burn_setup(st, terrain_src, writer, report, warnings, log, cancel):
         fine, note = None, "{}: {}".format(type(e).__name__, e)
     entry["source"] = note
     if fine is None:
-        entry["applied"] = False
-        entry["why"] = note
-        warnings.append("Crest burn is on but was not applied: {}. Road and rail embankments "
-                        "keep the cell-averaged DEM, which on flat ground lets the flood "
-                        "spread over them.".format(note))
+        log("Crest burn: not applied, {}".format(note))
+    else:
+        log("Crest burn: {} road / rail line(s); 1 m crests from {}".format(len(lines), note))
+    return crestburn.CrestBurnTerrain(terrain_src, lines, fine, log, why=note)
+
+
+CREST_BURN_OFF = "Crest burn is on but was not applied"
+
+
+def _flood_deck(model_dir):
+    """The model ground the finished breach flood's engine read, or None: not kept, or written
+    after the flood's results (by a later pass that was stopped)."""
+    wd = os.path.join(model_dir, "lisflood")
+    deck = os.path.join(wd, "run.dem.asc")
+    try:
+        if os.path.getmtime(deck) > os.path.getmtime(os.path.join(wd, "results", "run.max")):
+            return None
+        return Grid.read_asc(deck).data
+    except (OSError, ValueError, KeyError, IndexError):
         return None
-    entry["applied"] = True
-    log("Crest burn: {} road / rail line(s); 1 m crests from {}".format(len(lines), note))
-    return crestburn.CrestBurnTerrain(terrain_src, lines, fine, log)
+
+
+def _crest_burn_checkpoint(state, burner, cs, model_dir, unburned):
+    """3.195.0: a resumed run. The run key does not say where the 1 m ground came from or whether
+    it could be read, so the flood in the checkpoint may have run without the raised roads this
+    run would give it (the tiles could not be downloaded, there was no data folder). The flood is
+    kept, with its own ground: its water levels and any stage still to run (the no-breach flood,
+    ANUGA) stand on that ground, and _crest_burn_report tells what it has and what it lacks.
+    unburned(bounds): the engine's ground as it would be without the burn, before and after the
+    dam crest is raised."""
+    had = crestburn.unpack_ground(state.get("crest_burn"))
+    if had is not None:
+        burner.restore(had)
+    elif state.get("lisflood_done"):
+        # this saved warning says there was no 1 m source: at the flood, or only at a pass
+        # before it or a Resume after it, so the deck counts first
+        off = any(w.startswith(CREST_BURN_OFF) for w in state.get("warnings") or [])
+        bounds = tuple(state.get("final_bounds"))
+        with burner.paused():
+            edited, bare = unburned(bounds)
+        burner.recover(bounds, cs, _flood_deck(model_dir), edited, bare, off)
+
+
+def _anuga_bed(dem_for, burner, state, run):
+    """elevation_read of the ANUGA run in the folder `run`. 3.195.0: road cells its terrain has
+    no 1 m ground for are noted in the checkpoint before that run starts, because a resumed run,
+    and one that takes over from a session closed meanwhile, does not read the terrain again.
+    The bed is the last terrain read, in blocks; crest profiles, read before it, can overlap."""
+    roads = {}            # cell size -> {where a road cell is: why it has no 1 m ground, or ""}
+
+    def read(bounds, cell):
+        g = dem_for("anuga", bounds, cell)
+        ground = burner.ground(g) if burner is not None else None
+        seen = roads.setdefault(cell, {})
+        if ground is not None and "road" in ground:
+            row, col = np.divmod(ground["road"], g.data.shape[1])
+            why = np.where(np.isin(ground["road"], ground["gaps"]),
+                           ground["error"] or ground["source"], "")
+            seen.update(zip(zip(np.rint(g.x0 / cell + col), np.rint(g.y0 / cell - row)),
+                            why.tolist()))
+        lacks = [w for w in seen.values() if w]
+        note = [len(lacks), len(seen), lacks[0]] if lacks else ""
+        gaps = dict(state.data.get("anuga_road_gaps") or {})
+        if gaps.get(run, "") != note:
+            gaps[run] = note
+            state.save(anuga_road_gaps=gaps)
+        return g
+    return read
+
+
+def _crest_burn_report(report, summary, warnings, burner, anuga_gaps=None):
+    """3.195.0: report["crest_burn"], the summary line and the warning, from the ground the flood
+    ran on (burner.flood) and never from a later read. The warning goes first: the dashboard and
+    the hazard gate show only the first ones. anuga_gaps: {ANUGA run: [road cells its terrain has
+    no 1 m ground for, all its road cells, why], or ""} (_anuga_bed)."""
+    cbr = report.setdefault("crest_burn", {})
+    cbr["by_cell_m"] = {"{:g}".format(k): v for k, v in sorted(burner.stats.items())}
+    if burner.errors:
+        cbr["errors"] = list(burner.errors)
+    sources = [s for s in (burner.fine, getattr(burner.fine, "fallback", None))
+               if getattr(s, "fetched", None) is not None]
+    if sources:
+        cbr["tiles_downloaded"] = sum(s.fetched for s in sources)
+        cbr["tiles_cached"] = sum(getattr(s, "cached", 0) for s in sources)
+    ground = burner.flood
+    s = ground["stats"] if ground else {}
+    if not s.get("needed"):
+        cbr["applied"] = False
+        cbr["why"] = ("there is no road or rail cell to raise in the flood's domain" if ground else
+                      "the model cells are finer than {:g} m".format(crestburn.MIN_CELL_M))
+        return
+    spread = "keep the cell-averaged DEM, which on flat ground lets the flood spread over them."
+    if burner.unknown:
+        cbr["applied"] = None
+        cbr["why"] = "the flood was made before Runner 3.195.0, and " + burner.unknown
+        summary["crest_burn"] = "not known: " + cbr["why"]
+        warnings.insert(0, "Crest burn is on, but it is not known whether this flood has raised "
+                           "roads: {}. Run the dam again with Resume off to be sure.".format(
+                               cbr["why"]))
+        return
+    needed, missing, over = s["needed"], s["fine_missing"], s["skipped_over_max"]
+    cbr["source"] = ground["source"] or cbr.get("source", "")
+    cbr["cells_checked"] = needed
+    cbr["cells_without_1m_ground"] = missing
+    cbr["cells_over_max_raise"] = over
+    cbr["cells_from_3dep_fallback"] = s["from_fallback"]
+    why = ""
+    if missing == needed:
+        why = ground["error"] or (
+            "{} has no usable ground at the roads and railways (none, or more than {:g} m below the "
+            "model's ground: check its elevation unit)".format(
+                cbr["source"], crestburn.MAX_RAISE_M))
+    elif not s["raised"] and 2 * over > needed - missing:
+        why = ("{} stands more than {:g} m above the model's ground at {:,} of {:,} road and rail "
+               "cells, so its elevation unit is probably wrong".format(
+                   cbr["source"], crestburn.MAX_RAISE_M, over, needed - missing))
+    cbr["applied"] = not why
+    if why:
+        cbr["why"] = why
+        summary["crest_burn"] = "not applied: " + why
+        warnings.insert(0, "{}: {}. Road and rail embankments {} Run the dam again with Resume "
+                           "off once that is put right.".format(CREST_BURN_OFF, why, spread))
+        return
+    cbr["raised_cells"] = s["raised"]
+    cbr["mean_raise_ft"] = round(s["mean_raise_m"] / FT, 2)
+    summary["crest_burn"] = "{} road / rail cells raised {:.1f} ft on average ({})".format(
+        s["raised"], s["mean_raise_m"] / FT, cbr["source"])
+    anuga = max([g for g in (anuga_gaps or {}).values() if g], default=None)
+    if anuga:
+        cbr["anuga_terrain_without_1m_ground"] = "{} of {} cells: {}".format(*anuga)
+        anuga = "{:,} of the {:,} road and rail cells of the finer terrain ANUGA reads ({})".format(
+            *anuga)
+    if missing:
+        summary["crest_burn"] += "; no usable 1 m ground for {} of {}".format(missing, needed)
+        warnings.insert(0, "Crest burn: there was no usable 1 m ground for {:,} of the {:,} road "
+                           "and rail cells ({}). Embankments in those cells {} Run the dam again "
+                           "with Resume off once there is 1 m ground for them.{}".format(
+                               missing, needed, ground["error"] or cbr["source"], spread,
+                               " There was none either for {}.".format(anuga) if anuga else ""))
+    elif anuga:
+        warnings.insert(0, "Crest burn: the flood has its raised roads, but there was no usable "
+                           "1 m ground for {}. Embankments in those cells keep the averaged DEM "
+                           "there.".format(anuga))
 
 
 def _plan_copy(plan):
@@ -3134,7 +3319,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
 
     # 3.15.0: crest-burn terrain prep (crestburn.py), under the edits so a channel, notch or
     # structure the engineer cuts still cuts through a burned road
-    burner = _crest_burn_setup(st, terrain_src, writer, report, warnings, log, cancel)
+    burner = _crest_burn_setup(st, terrain_src, writer, report, log, cancel)
     if burner is not None:
         terrain_src = burner
 
@@ -3407,6 +3592,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 log(msg)
             elif dli.get("used"):
                 log("Dam line: " + dwr_lines.describe(dli))
+                snap_dam_line(dam, st, raw_terrain.read, min(cs, 1.0), report, warnings, log)
         # 3.20.11: the dam point checked on the DEM first (a clear misplacement gives the dam
         # line the rest of this block and the run follow, as a DAM_LINES line)
         dam_xy = _dam_point_check(dam, st, dam_xy, inflow_xy, raw_terrain, cs, report,
@@ -3732,7 +3918,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             report["inflow_point"] = {"xy": list(inflow_xy), "how": "given"}
     log("Breach inflow at {:.1f}, {:.1f} ({})".format(inflow_xy[0], inflow_xy[1],
                                                       report["inflow_point"]["how"]))
-    if (getattr(st, "breach_site", "midcrest") == "toe" and st.breach_xy is None
+    if (getattr(st, "breach_site", "midcrest") in ("toe", "main") and st.breach_xy is None
             and mc_rec is not None and mc_rec.get("moved") and plan is None):
         # 3.169.0: the breach on the crest opposite the toe inflow (the maximum section). The
         # toe band looks below the whole dam line, so the inflow point does not move with it.
@@ -3780,9 +3966,13 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         plen = plan.get("trace_length_m", 0.0)
     else:
         half = L + W + 2 * st.planning_cell_m
+        if cancel():
+            raise lfmod.Cancelled("cancelled")
         pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
                                inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
-        path, plen = terrain.trace_downstream(pl, inflow_xy, L)
+        if cancel():
+            raise lfmod.Cancelled("cancelled")
+        path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
         direction = terrain.flow_direction(path)
         bounds = terrain.path_bounds(path + [dam_xy], W, snap=cs)
         if _first and _first.get("length_from") == "estimate":
@@ -3841,6 +4031,13 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         # 3.15.0: from here on the model reads are burned; the traced main channel and the
         # bridges stay as the DEM has them (crestburn.guard_cells)
         burner.arm([path], _bridge_points(st))
+        if state.resumed:                # 3.195.0: before anything reads the flood's grid
+            def _unburned(bnds):
+                g = dem_for("lisflood", bnds, cs)
+                edited = g.data.copy()
+                _raise_crest_after_start(g, dam, st, tb_on, dam_xy, inflow_xy)
+                return edited, g.data
+            _crest_burn_checkpoint(state, burner, cs, model_dir, _unburned)
     _check_inflow_site(report, st, dam, dam_xy, inflow_xy, path, qa_ctx.get("downstream"),
                        plan is not None, warnings, log)
     np.savetxt(os.path.join(model_dir, "flow_trace.csv"), np.asarray(path), delimiter=",",
@@ -3942,7 +4139,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             log(warnings[-1])
         if len(candidates) > n_match:
             n_guess = len(candidates) - n_match
-            if bool(getattr(st, "culvert_burn_guesses", True)):
+            if bool(getattr(st, "culvert_burn_guesses", False)):
                 unmatched = [c for c in candidates if c.get("match_m") is None]
                 if not bool(getattr(st, "culvert_xing_model", True)):
                     # 3.138.0: crossings placed by a SARP / USGS point are listed, not modelled
@@ -4059,7 +4256,13 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         _cross_lines = (list(getattr(st, "road_lines", None) or [])
                         + list(getattr(st, "rail_lines", None) or [])
                         + [s.line for s in (st.structures or [])])
-        if _cross_lines and len(path) >= 2:
+        # 3.195.0: a finished flood keeps its own check (its warning is saved with it). A new one
+        # would read the first domain's grid with the 1 m ground of today, not of the flood.
+        _kept = state.get("crossing_check") if state.get("lisflood_done") else None
+        if _kept is not None:
+            if _kept:
+                report["crossing_check"] = _kept
+        elif _cross_lines and len(path) >= 2:
             # 3.157.0: check the DEM the flood engine gets. With Boann culvert links the
             # culverts are NOT cut (flood_dem); a crossing at a linked culvert is listed as
             # "linked" (capacity-limited), not as a wall. LISFLOOD-FP keeps the all-cut DEM.
@@ -4088,6 +4291,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                     _cc, _cc_dem,
                     [structmod.extended_trace(s.line, cs) for s, _nm in _fb_left],
                     _cross_lines, cs, open_lines=_open)
+            state.data["crossing_check"] = _cc or {}
             if _cc:
                 for _b in _cc["barriers"] + _cc.get("linked_barriers", []):
                     _i = _b.get("line_index", -1)
@@ -4261,8 +4465,24 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 warnings.append(line)
         return ch
 
-    def lisflood_run(tag, hyd, bnds, sim_s, prog, gauges=None, snap=None):
+    def flood_dem_held(tag, bnds):
+        """3.195.0: flood_dem; the crest burn keeps what it did to this grid for the rest of the
+        run. The breach flood's is what the report says, and the checkpoint keeps it from the
+        next save on."""
+        if burner is None:
+            return flood_dem(bnds, cs)
+        if not tag:
+            burner.flood = None
         dem, cv_links = flood_dem(bnds, cs)
+        ground = burner.hold(dem)
+        if not tag:
+            burner.flood = ground
+            if ground is not None and not burner.unknown:
+                state.data["crest_burn"] = crestburn.pack_ground(ground)
+        return dem, cv_links
+
+    def lisflood_run(tag, hyd, bnds, sim_s, prog, gauges=None, snap=None):
+        dem, cv_links = flood_dem_held(tag, bnds)
         man = manning_for(bnds, cs, dem)
         # A notch in the bed needs the crest up before the reservoir is staged. Off, the
         # crest is raised after the start depth, as before, so that order does not move.
@@ -4480,7 +4700,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
 
     def load_lisflood(tag, hyd, bnds, sim_s):
         """Results of a finished run (resume)."""
-        dem, cv_links = flood_dem(bnds, cs)
+        dem, cv_links = flood_dem_held(tag, bnds)
         man = manning_for(bnds, cs, dem)
         tb_spec = None
         if _notch_this_pass(tag, tb_on):
@@ -4591,7 +4811,9 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         start_it = len(iterations) + 1      # an entry without advancing `it`). Old checkpoints: fall back.
     saved_warn = state.get("warnings")
     if state.resumed and saved_warn:
-        warnings += [w for w in saved_warn if w not in warnings]
+        # what the crest burn did is written once, at the end (_crest_burn_report)
+        warnings += [w for w in saved_warn if w not in warnings
+                     and not w.startswith("Crest burn")]
     if state.resumed and iterations:
         bounds = tuple(state.get("next_bounds", bounds))
         sim_time = state.get("next_sim_time", sim_time)
@@ -4808,9 +5030,11 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             break
         # receptors decide which edges still matter (ND 5.1.1(f))
         if over and st.receptors is not None and len(st.receptors) and plan is None:
-            need, info = impmod.edge_decisions(
-                st.receptors, terrain_src, dem, depth_eff, over, tol_m,
-                st.impact_look_ahead_mi * MILE, st.planning_cell_m)
+            # 3.195.0: on the plain DEM, like the first flow trace (crestburn.py)
+            with burner.paused() if burner is not None else contextlib.nullcontext():
+                need, info = impmod.edge_decisions(
+                    st.receptors, terrain_src, dem, depth_eff, over, tol_m,
+                    st.impact_look_ahead_mi * MILE, st.planning_cell_m)
             rec["edge_decisions"] = info
             edge_info_all.append({"run": it, "edges": info})
             for e in over:
@@ -5171,8 +5395,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         ast.resume = bool(getattr(st, "anuga_resume", False))
         ast.resume_with_run = bool(st.resume)
         ast.dt_diag = int(getattr(st, "anuga_dt_diag", 0) or 0)   # 3.10.70; never the results
-        emb_kw.update(elevation_read=lambda b, c: dem_for("anuga", b, c),
-                      elevation_native_m=terrain_native_cell(terrain_src),
+        emb_kw.update(elevation_native_m=terrain_native_cell(terrain_src),
                       elevation_label=terrain_label(terrain_src))
         width_m = max(3 * cs, inlet_w)
         hy_a, hy_nb_a = _with_flow(hy, amb_cms, sim_time), _with_flow(hy_nb, amb_cms, sim_time)
@@ -5186,7 +5409,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 os.path.join(model_dir, "anuga"), dem_a, flooded_k, inflow_xy, direction, width_m,
                 hy_a, ast, aprog, cancel, log, structures=st.structures, initial_depth=init_grid,
                 refine_lines=st.refine_lines, reuse=reuse_k,
-                run_key=state.key if k == 0 else None, **emb_kw)
+                run_key=state.key if k == 0 else None,
+                elevation_read=_anuga_bed(dem_for, burner, state, "anuga"), **emb_kw)
         an_env, outer, fine, a_runs, a_warn = anuga_passes(
             run_pass, state, os.path.join(model_dir, "anuga"), ast, flooded,
             st.edge_tolerance_ft, log)
@@ -5228,7 +5452,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 os.path.join(model_dir, "anuga_base"), dem_a, fl_b, inflow_xy, direction,
                 width_m, hy_nb_a, ast, _span(progress, 82, 92), cancel, log,
                 structures=st.structures, initial_depth=init_grid, refine_lines=st.refine_lines,
-                reuse=reuse, run_key=state.key, **emb_kw)
+                reuse=reuse, run_key=state.key,
+                elevation_read=_anuga_bed(dem_for, burner, state, "anuga_base"), **emb_kw)
             lf_base_arrays = write_qa("_base", an_base_env, "anuga", init_grid)
             bm = (an_base_env.stats or {}).get("mesh") or {}
             report["anuga_mesh"]["baseline"] = bm
@@ -5314,10 +5539,12 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         else:
             progress(86, "near-dam refine (FV1 fine grid)")
             try:
-                fin, base_m, rinfo = refmod.run_refine(
-                    dam, dam_xy, st, raw_terrain, writer, model_dir, hy_pre, hy_nb_pre,
-                    inflow_xy, path, sim_time, dem, fin, lf_base_arrays, decision,
-                    _span(progress, 86, 92), log, cancel)
+                # 3.195.0: the fine run wraps this source in a crest burn of its own
+                with burner.paused() if burner is not None else contextlib.nullcontext():
+                    fin, base_m, rinfo = refmod.run_refine(
+                        dam, dam_xy, st, raw_terrain, writer, model_dir, hy_pre, hy_nb_pre,
+                        inflow_xy, path, sim_time, dem, fin, lf_base_arrays, decision,
+                        _span(progress, 86, 92), log, cancel)
                 if lf_base_arrays is not None and base_m is not None:
                     lf_base_arrays = base_m
                 report["refine_near_dam"] = rinfo
@@ -5585,23 +5812,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 "cell-size convergence check, before relying on the extent.".format(
                     cs, area_ac, median_depth_ft))
     if burner is not None:
-        cbr = report.setdefault("crest_burn", {})
-        cbr["by_cell_m"] = {"{:g}".format(k): v for k, v in sorted(burner.stats.items())}
-        last = burner.stats.get(round(cs, 3))
-        if last:
-            cbr["raised_cells"] = last["raised"]
-            cbr["mean_raise_ft"] = round(last["mean_raise_m"] / FT, 2)
-            summary["crest_burn"] = "{} road / rail cells raised {:.1f} ft on average ({})".format(
-                last["raised"], last["mean_raise_m"] / FT, cbr.get("source", ""))
-        if burner.errors:
-            cbr["errors"] = list(burner.errors)
-            warnings.append("Crest burn: the 1 m terrain could not be read for part of the "
-                            "model ({}); those roads keep the averaged DEM.".format(
-                                burner.errors[0]))
-        fetched = getattr(burner.fine, "fetched", None)
-        if fetched is not None:
-            cbr["tiles_downloaded"] = fetched
-            cbr["tiles_cached"] = getattr(burner.fine, "cached", 0)
+        _crest_burn_report(report, summary, warnings, burner, state.data.get("anuga_road_gaps"))
     if report.get("dam_point_check"):                      # 3.20.11: the batch column
         summary["dam_point_check"] = dpc.batch_text(report["dam_point_check"])
     if report.get("dam_line"):                             # 3.20.13: the batch column

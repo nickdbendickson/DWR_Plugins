@@ -524,6 +524,17 @@ PACK_CROSSINGS = ("ABI_small_barriers_surveyed", "ABI_road_crossings_unsurveyed"
                   "USGS_stream_crossings")
 PACK_CROSSING_ALIASES = {"ABI_small_barriers_surveyed": "SARP_surveyed_crossings",
                          "ABI_road_crossings_unsurveyed": "SARP_unsurveyed_crossings"}
+# 3.191.0: sizing inventories of the offline pack (NBI always; NDDOT CLP / bridge when present).
+# Used when CULVERT_INVENTORY is blank so matched crossings get real spans instead of
+# 1.2 x 0.9 m guesses (Absaraka crestfix, Nick 2026-12-27).
+PACK_INVENTORIES = ("NBI_bridges", "NDDOT_centerline_pipes", "NDDOT_bridge_inventory",
+                    "nddot_centerline_pipes", "nddot_bridge_inventory")
+PACK_INVENTORY_ALIASES = {
+    "NDDOT_centerline_pipes": "centerlinepipes",
+    "nddot_centerline_pipes": "centerlinepipes",
+    "NDDOT_bridge_inventory": "NDDOT_bridges",
+    "nddot_bridge_inventory": "NDDOT_bridges",
+}
 CROSSING_MERGE_M = 20.0        # crossing points this close (or the same id) are one crossing
 NOT_CULVERT = ("bridge", "ford", "none")
 CROSSING_FIELDS = ("crossingtype", "crossing_type")
@@ -611,15 +622,14 @@ def split_crossings(records):
     return inv, pts
 
 
-def pack_crossing_files(environ=None):
-    """The SARP / USGS crossing GeoPackages of the offline pack: the active pack (Data source)
-    first, then the pack ND_DAM_HAZARD_OFFLINE_PACK names; [] when there is none."""
+def _pack_roots(environ=None):
+    """Active suite pack folder(s) to search for crossing / inventory GeoPackages."""
     import os
     env = os.environ if environ is None else environ
     try:
         from ..damsuite import suitedata as SD
     except Exception:                                     # noqa: BLE001 - outside a plugin
-        return []
+        return [], None
     packs = []
     try:
         pk = SD.active_pack()
@@ -637,11 +647,19 @@ def pack_crossing_files(environ=None):
             except Exception:                             # noqa: BLE001
                 pass
             packs.append(loc)
+    return packs, SD
+
+
+def _pack_named_files(names, aliases, environ=None):
+    """Resolve layer names to GeoPackage paths in the active offline pack(s)."""
+    packs, SD = _pack_roots(environ)
+    if SD is None or not packs:
+        return []
     out = []
-    for name in PACK_CROSSINGS:
+    for name in names:
         for pk in packs:
             p = ""
-            for nm in (name, PACK_CROSSING_ALIASES.get(name)):
+            for nm in (name, (aliases or {}).get(name)):
                 if not nm:
                     continue
                 try:
@@ -655,6 +673,34 @@ def pack_crossing_files(environ=None):
                     out.append(p)
                 break
     return out
+
+
+def pack_crossing_files(environ=None):
+    """The SARP / USGS crossing GeoPackages of the offline pack: the active pack (Data source)
+    first, then the pack ND_DAM_HAZARD_OFFLINE_PACK names; [] when there is none."""
+    return _pack_named_files(PACK_CROSSINGS, PACK_CROSSING_ALIASES, environ)
+
+
+PACK_BREAKLINES = ("ND_roads_NG911", "ND_county_roads", "NARN_rail_lines")
+
+
+def pack_breakline_files(environ=None):
+    """Road and rail GeoPackages of the offline pack for Boann breaklines (3.191.0).
+
+    Used when the Processing tool is given no breakline / road / rail layer, so a Boann run
+    still gets the pack centrelines (Absaraka: breaklines on, no hand-picked layer).
+    """
+    return _pack_named_files(PACK_BREAKLINES, {}, environ)
+
+
+def pack_inventory_files(environ=None):
+    """NBI / NDDOT sizing GeoPackages of the offline pack (3.191.0).
+
+    Used when CULVERT_INVENTORY is blank so road-crossing guesses get real spans from the
+    pack instead of unmatched 1.2 x 0.9 m boxes. NDDOT CLP / bridge layers are included when
+    the pack has them; the shipped ND suite pack currently carries NBI_bridges.
+    """
+    return _pack_named_files(PACK_INVENTORIES, PACK_INVENTORY_ALIASES, environ)
 
 
 def _snap(x, y, lines):

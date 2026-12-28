@@ -2055,7 +2055,10 @@ def _run(workdir, par, st, progress=None, cancel=None, log=None, name="run"):
                              "computer (it is not a program this system can run: {})".format(
                                  exe, e))
         while proc.poll() is None:
-            time.sleep(1.0)
+            try:                        # a look each second, and at once when the run ends:
+                proc.wait(timeout=1.0)  # calibrate() times a flood of a second or two
+            except subprocess.TimeoutExpired:
+                pass
             if cancel and cancel():
                 proc.kill()
                 proc.wait()
@@ -2468,12 +2471,13 @@ def check_lisflood(exe, workdir, solver=SOLVER_ACC, sgc=False):
             "message": msg}
 
 
-RATES = {}       # audit P2: calibrate() rates of this session, by executable path
+RATES = {}       # audit P2: calibrate() rates of this session at CAL_CELL_M, by executable path
+CAL_CELL_M = 10.0                # the cell size that known_rate() and wall_limit_s() mean
 
 
 def known_rate(exe):
-    """The calibrate() rate measured in this session for `exe` (cell-seconds per wall second),
-    or None. workflow.run_dam uses it for the automatic wall-clock limit when the run settings
+    """The calibrate() rate measured in this session for `exe` (cell-seconds per wall second at
+    CAL_CELL_M, whatever cell size the test flood had), or None. workflow.run_dam uses it for the automatic wall-clock limit when the run settings
     carry no lisflood_rate (the Estimate tool or the wizard ran the test flood)."""
     if not exe:
         return None
@@ -2508,5 +2512,6 @@ def calibrate(exe, workdir, threads=0, cell_m=10.0, sim_s=1800.0, boann_precisio
         return None
     rate = nr * nc * sim_s / max(dt, 1e-3)
     if exe:
-        RATES[os.path.abspath(str(exe))] = rate
+        # the time step grows with the cell, so the same computer shows twice the rate at 20 m
+        RATES[os.path.abspath(str(exe))] = rate * CAL_CELL_M / cell_m
     return rate

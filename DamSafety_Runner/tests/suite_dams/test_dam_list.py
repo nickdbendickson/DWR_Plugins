@@ -103,9 +103,9 @@ def test_match_count_text():
 
 
 def test_dwr_record_fills_the_embankment_but_not_its_elevations(tmp_path):
-    """3.20.8 (PierreD, 2026-11-16): a DWR record's crest width, slopes and crest length fill the
-    page; its elevations (NGVD 29 or a local datum) never do, so the top of dam and the breach
-    bottom stay blank and come from the DEM. A text such as "2.5;3" (two slopes) is left blank."""
+    """3.20.8: a DWR record's crest width, slopes and crest length fill the page.
+    3.191.0 (Nick crestfix): max_pool_elev fills TOP_FT (VERTCON later); breach bottom and PMF
+    stay blank. A text such as "2.5;3" (two slopes) is left blank."""
     folder = tmp_path / "suite"
     folder.mkdir()
     path = str(folder / "dwr_dams.gpkg")
@@ -156,7 +156,7 @@ def test_dwr_record_fills_the_embankment_but_not_its_elevations(tmp_path):
         assert (got["CREST_WIDTH"], got["US_SLOPE"], got["DS_SLOPE"], got["CREST_LENGTH"]) == \
             ("12", "3.5", "2.5", "1700")
         assert (got["HEIGHT_FT"], got["STORAGE_ACFT"], got["AREA_AC"]) == ("27.5", "1615.5", "154.5")
-        assert got["TOP_FT"] == "" and got["BOTTOM_FT"] == "" and got["PMF_FT"] == ""
+        assert got["TOP_FT"] == "1070" and got["BOTTOM_FT"] == "" and got["PMF_FT"] == ""
         assert page.mark["CREST_WIDTH"].text() == page.mark["HEIGHT_FT"].text()   # both "ok"
         assert page.validatePage()
         # another dam: nothing of the first dam's embankment is left behind

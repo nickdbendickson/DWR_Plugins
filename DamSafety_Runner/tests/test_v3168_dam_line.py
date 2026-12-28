@@ -265,8 +265,9 @@ def v3168_prepare_puts_the_dam_at_its_pack_line_and_none_for_a_neighbour():
             assert dam._dam_line_info["structure_id"] == "2801" and dam._dam_line_info["used"]
             assert any(m.startswith("Dam line: DWR dam line from the pack, structure 2801")
                        for m in info), info
-            assert any("Dam line will be raised to the inventory crest (3 vertices)" in m
-                       for m in info), info
+            # 3.191.0: RAISE_CREST defaults off, so the log says the line is used without raise
+            assert any("crest raise is off" in m and "3 vertices" in m for m in info), info
+            assert not any("will be raised to the inventory crest" in m for m in info), info
             dam, xy, info = run("DWR-2800", (0.0, 40.0))
             assert tuple(xy) == (0.0, 40.0) and not getattr(dam, "crest_line_xy", None), (xy, dam)
             assert any("not used (no DWR line for structure 2800)" in m for m in info), info

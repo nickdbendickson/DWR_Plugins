@@ -756,3 +756,33 @@ So a difference between a caaf850 run and an older ANUGA run comes from other ch
 - **FEMA outline offsets can flip results.** At DWR-8278, one Maxar scene's outlines are 14.7 m SW of the real buildings. Other dams haven't been checked. SWE has been asked for a fix: a per-scene offset check against NSI, Microsoft footprints as the geometry source, and a flag when a snap changes the depth or zone. Until it lands, treat any class that rests on a snapped FEMA outline near a wet/dry edge as needing an imagery check.
 - **From caaf850 (Runner 3.10.47),** ANUGA runs record `anuga_threads` and use 4 threads on the box by default. The results are bit-identical to 1 thread; only the run time changes.
 - Re-baseline numbers aren't yet adopted as the trusted baseline. That needs the user's approval. Note that they were run with the non-default culvert burn on.
+
+## Absaraka ND00199 (DWR-2801): GB-71 168 h test10 ACC run marked SUPERSEDED; deck provenance checklist added (added 2026-12-27)
+
+Appended note by Docs & QA, 2026-12-27 (CST), at Nick's request (Dec 18, 2026). Review only: run folders were read, nothing was re-run, and no earlier numbers in this log were changed. The GB-71 run had no entry in this log before this note, so its numbers are recorded here from its report for the first time.
+
+**Status: SUPERSEDED. Do not cite the GB-71 168 h results.**
+
+- **Run:** GB-71, Absaraka ND00199, full 168 h Boann ACC run with the test10 fixes, laptop `C:\workspaces\absaraka\test10_full_168h_20261218`, started 1:37 AM CST and finished 7:31 AM CST Dec 18, 2026. Box copy and report: `/workspace/absaraka_168h_test10_20261218/REPORT.md`. Boann 14.16.0, ACC 14.8.0, CPU, 12 cores, float64. Base deck: Run 4 fixed40b.
+- **Why it is superseded:** its `run.breakline` was copied unchanged from Run 4 fixed40b (MD5 83263de7c564b54338db62396e6a8d47, as recorded in the GB-71 report), without test10's 14-point bridge fix on road 26 (34th St SE at NBI_9122221). Docs & QA compared the breaklines on the box: fixed40b's road 26 line and the 14 h test10 deck (`/workspace/absaraka_subgrid_test_20261212/test10_nbi9122221_fix/deck/run.breakline`, MD5 dd3d6bba) differ at exactly 14 vertices. The lowest of them is 940.57 ft in fixed40b and 950.99 ft in test10, a 10.42 ft notch. The 168 h run of record's breakline (`/workspace/Absaraka_DWR-2801_inputs_20261227/upload/run.breakline`, copied from `test10_road26fix_168h_20261218`) carries the raised 14 vertices and otherwise matches fixed40b.
+- **Effect, as reported:** the notch halved the NBI_9122221 culvert peak Q, starved the south half of the north lobe, and likely kept 6 Casselton 911 addresses dry.
+- **GB-71 numbers, as reported (superseded):** NBI_9122221 peak Q over 168 h 9.65 m3/s (the 14 h test10 peak was 17.48 m3/s). Wet area 4251.9 / 2430.5 / 1386.8 ac at >= 0.1 / 1 / 2 ft (IoU vs HEC 0.645 / 0.764 / 0.805). North lobe 408 ac. Casselton box 96.3 ac, first arrival 8.07 h. The six Casselton 911 addresses wet in HEC stayed dry. Hazard: ND High, TM 11 Significant, lives in jeopardy 1.8. Volume error -5.31e-10 m3.
+
+**Rerun with the fix restored (GB-75):** the corrected 168 h ACC run is in box `/workspace/absaraka_road26fix_168h_20261218/` (report `REPORT.md`; laptop `C:\workspaces\absaraka\test10_road26fix_168h_20261218`), started 12:11 PM CST and finished 6:06 PM CST Dec 18, 2026. Its `run.par` comment reads "Corrected 168h test10 ACC run with road 26 breakline fix (+3.175 m over NBI_9122221), uniform n=0.050". No file on the box labels this run GB-75; it is identified here as the rerun with the road 26 fix restored. Its numbers, as reported:
+
+| item | corrected 168 h (road26fix) | GB-71 168 h (superseded) | HEC-RAS 168 h |
+|---|---|---|---|
+| NBI_9122221 peak Q m3/s | 17.48 | 9.65 | 20.36 |
+| >= 0.1 ft ac (IoU vs HEC) | 4284.7 (0.657) | 4251.9 (0.645) | 5276.0 |
+| >= 1 ft ac (IoU) | 2429.6 (0.7675) | 2430.5 (0.764) | 2447.9 |
+| >= 2 ft ac (IoU) | 1381.9 (0.807) | 1386.8 (0.805) | 1318.9 |
+| north lobe ac, first h | 445.5, 7.22 | 408.4, 7.22 | 885.9, 6.30 |
+| Casselton box ac, first h | 90.7, 8.10 | 96.3, 8.07 | 124.5, 7.01 |
+| 6 Casselton 911 addresses | all dry | all dry | 0.22-1.35 ft, 29.97-32.13 h |
+| Hazard ND / TM 11 / LIJ | High / Significant / 1.82 | High / Significant / 1.82 | - |
+
+The corrected report still shows all 6 Casselton 911 addresses dry, so restoring the fix did not wet them; the "likely kept dry" link above is not borne out by the rerun for those addresses. The north lobe is still about half of HEC's. `/workspace/absaraka_crest107109_compare_20261227/README.md` and `/workspace/Absaraka_DWR-2801_inputs_20261227/upload/README.md` identify this corrected run as the 168 h run of record.
+
+**Top of dam:** on Dec 27, 2026, Nick set the Absaraka DWR-2801 top of dam to 1071.09 ft NAVD88. This replaces the 1072.18 ft used in the 168 h run of record. A separate docs PR records that decision.
+
+**Prevention:** before launching a run built from a copied deck, fill in the [deck provenance checklist](DECK_PROVENANCE_CHECKLIST.md): diff every copied input against its source deck, record input hashes and origin, confirm each named fix is present before launch, and record the solver, version and key `run.par` settings.

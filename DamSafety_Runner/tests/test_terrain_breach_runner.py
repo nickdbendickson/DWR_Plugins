@@ -413,6 +413,7 @@ def terrain_breach_pass_staging_cuts_the_notch_only_on_the_breach_pass():
     dam = _dam()
     dam.crest_line_xy = None
     st = _settings()
+    st.raise_crest = True          # 3.191.0: default off; this test is the raise staging
     st.midcrest_line = line
     geom = tb.prepare(dam, _hy(), workflow._breach_crest_lines(dam, st, 0.0),
                       dam_xy, (1.0, 0.0), inflow)
