@@ -155,18 +155,27 @@ def crest_burn_settings_default_on_and_in_the_checkpoint_key():
 @test
 def crest_burn_setup_reports_why_it_did_not_apply():
     st = wf.RunSettings()
-    rep, warns, logs = {}, [], []
-    assert wf._crest_burn_setup(st, _Flat(), None, rep, warns, logs.append, None) is None
+    rep, logs = {}, []
+    assert wf._crest_burn_setup(st, _Flat(), None, rep, logs.append, None) is None
     assert rep["crest_burn"]["applied"] is False and "no road or rail" in rep["crest_burn"]["why"]
-    assert not warns                                   # no lines given: nothing to warn about
     st.crest_burn_lines = [[(0.0, 0.0), (10.0, 0.0)]]
     st.crest_burn_download = False
     rep = {}
-    assert wf._crest_burn_setup(st, _Flat(), None, rep, warns, logs.append, None) is None
-    assert rep["crest_burn"]["applied"] is False and warns and "not applied" in warns[0]
+    t = wf._crest_burn_setup(st, _Flat(), None, rep, logs.append, None)
+    assert t.fine is None and "no 1 m terrain" in t.why and "not applied" in logs[-1]
+    # 3.195.0: the wrapper leaves the DEM as it is, and the end of the run says so, once
+    t.arm()
+    g = t.read((0.0, -100.0, 200.0, 100.0), 10.0)
+    assert (g.data == 100.0).all()
+    summary, warns = {}, []
+    t.flood = t.hold(g)
+    wf._crest_burn_report(rep, summary, warns, t)
+    assert rep["crest_burn"]["applied"] is False and "no 1 m terrain" in rep["crest_burn"]["why"]
+    assert len(warns) == 1 and "not applied" in warns[0]
+    assert summary["crest_burn"].startswith("not applied: no 1 m terrain"), summary
     st.crest_burn = False
     rep = {}
-    assert wf._crest_burn_setup(st, _Flat(), None, rep, warns, logs.append, None) is None
+    assert wf._crest_burn_setup(st, _Flat(), None, rep, logs.append, None) is None
     assert "crest_burn" not in rep
 
 

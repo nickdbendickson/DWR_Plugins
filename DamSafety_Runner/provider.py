@@ -81,7 +81,8 @@ class Provider(QgsProcessingProvider):
             ProcessingConfig.addSetting(Setting(
                 self.name(), SET_CREST_DEM, "Crest burn: 1 m DEM or VRT (e.g. the statewide ND "
                 "1 m VRT; empty = the run's DEM if 2 m or finer, else the suite data folder's "
-                "DEM, else USGS 3DEP 1 m)", "", valuetype=Setting.FILE))
+                "DEM (USGS 3DEP 1 m for the road cells it does not cover), else USGS 3DEP 1 m)",
+                "", valuetype=Setting.FILE))
             ProcessingConfig.readSettings()
         except Exception:   # settings are optional; parameters can carry the paths
             pass
