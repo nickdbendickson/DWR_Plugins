@@ -3750,7 +3750,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             # 3.20.11: the automatic placement is _auto_inflow, shared with preview() and the
             # dam point check's replay (behaviour unchanged)
             ai = _auto_inflow(terrain_src, local, dam, dam_xy, h_m, top_m, rad, search_rad,
-                              search_cell, st, warnings, log)
+                              search_cell, st, warnings, log, cancel=cancel)
             inflow_xy, why, toe_kw, toe_pick = ai["xy"], ai["why"], ai["toe_kw"], ai["toe_pick"]
             qa_ctx["downstream"] = ai["ds_info"].get("direction")
             if ai["from_crest"]:
@@ -4861,7 +4861,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if over and st.receptors is not None and len(st.receptors) and plan is None:
             need, info = impmod.edge_decisions(
                 st.receptors, terrain_src, dem, depth_eff, over, tol_m,
-                st.impact_look_ahead_mi * MILE, st.planning_cell_m)
+                st.impact_look_ahead_mi * MILE, st.planning_cell_m, cancel=cancel)
             rec["edge_decisions"] = info
             edge_info_all.append({"run": it, "edges": info})
             for e in over:
@@ -4893,7 +4893,9 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                     if init_grid is not None:
                         base_eff = np.clip(base_eff - np.nan_to_num(init_grid.data), 0.0, None)
                 try:
-                    fpath = stoprule.flow_path(dem, inflow_xy)
+                    fpath = stoprule.flow_path(dem, inflow_xy, cancel=cancel)
+                except lfmod.Cancelled:
+                    raise
                 except (ValueError, IndexError) as ex:
                     fpath = None
                     log("Class-stop rule: the flow path could not be traced ({}).".format(ex))
@@ -5951,7 +5953,7 @@ def adopt_final_engine(out_folder, final_model, st=None, dam_xy=None, log=None):
     return summary
 
 
-def preview(dam, dam_xy, st, terrain_src, inflow_xy=None, out_folder=None):
+def preview(dam, dam_xy, st, terrain_src, inflow_xy=None, out_folder=None, cancel=None):
     """What a run would model, without running any flood model: the breach
     hydrograph, the first domain and simulation time. Used for the run-time
     estimate."""
@@ -5960,6 +5962,7 @@ def preview(dam, dam_xy, st, terrain_src, inflow_xy=None, out_folder=None):
     # run skips its own crest estimator and records the pre-flight guess as a surveyed crest.
     dam = copy.copy(dam)
     warnings = []
+    cancel = cancel or (lambda: False)
     cs = st.cell_size_m
     if out_folder:
         attach_proposed(st, out_folder, dam, warnings, lambda _m: None)
@@ -6011,7 +6014,7 @@ def preview(dam, dam_xy, st, terrain_src, inflow_xy=None, out_folder=None):
                                   dam_xy[0] + search_rad + 30, dam_xy[1] + search_rad + 30),
                                  search_cell)
         ai = _auto_inflow(terrain_src, local, dam, dam_xy, h_m, top_m, rad, search_rad,
-                          search_cell, st, warnings, lambda *_a: None)
+                          search_cell, st, warnings, lambda *_a: None, cancel=cancel)
         inflow_xy, why = ai["xy"], ai["why"]
         if ai["from_crest"]:
             crest = ai["crest"]
@@ -6027,7 +6030,9 @@ def preview(dam, dam_xy, st, terrain_src, inflow_xy=None, out_folder=None):
     half = L + W + 2 * st.planning_cell_m
     pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
                            inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
-    path, plen = terrain.trace_downstream(pl, inflow_xy, L)
+    if cancel():
+        raise lfmod.Cancelled("cancelled")
+    path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
     bounds = terrain.path_bounds(path + [dam_xy], W, snap=cs)
     duration_s = max(hy.duration_s, hy_nb.duration_s if hy_nb is not None else 0.0)
     if st.ambient_cfs and st.ambient_cfs > 0:
@@ -6359,7 +6364,7 @@ def _check_inflow_site(report, st, dam, dam_xy, inflow_xy, path, downstream, fro
 
 
 def _auto_inflow(terrain_src, local, dam, dam_xy, h_m, top_m, rad, search_rad, search_cell, st,
-                 warnings, log):
+                 warnings, log, cancel=None):
     """3.20.11: the automatic breach inflow, as _run_dam_once placed it before (lines taken out
     unchanged so preview() and the dam point check's replay use the same sequence):
     _downstream_inflow (the toe band along a dam line, else find_inflow_point), then
@@ -6371,14 +6376,15 @@ def _auto_inflow(terrain_src, local, dam, dam_xy, h_m, top_m, rad, search_rad, s
     xy, why = _downstream_inflow(terrain_src, local, dam, dam_xy, h_m, top_m, rad,
                                  search_cell, warnings, log, out=ds_info,
                                  max_from_dam_m=getattr(st, "inflow_max_from_dam_m", None),
-                                 **toe_kw)
+                                 cancel=cancel, **toe_kw)
     # out["toe"] is set only when the toe band did not place it
     toe_pick = xy is not None and "toe" not in ds_info
     crest, from_crest = None, False
     if xy is None:
         from_crest = True
         xy, crest, why = terrain.place_from_crest(local, dam_xy, h_m, top_m, search_rad,
-                                                  downstream=ds_info.get("direction"))
+                                                  downstream=ds_info.get("direction"),
+                                                  cancel=cancel)
     return {"xy": xy, "why": why, "crest": crest, "from_crest": from_crest,
             "ds_info": ds_info, "toe_kw": toe_kw, "toe_pick": toe_pick}
 
@@ -6521,7 +6527,7 @@ def _side_conflict_warning(conflict, warnings, log):
     return dict(conflict, warning=msg)
 
 
-def _flip_blocked(pool_grid, pmask, side_how, toe_line, dam_xy, xy2, lvl):
+def _flip_blocked(pool_grid, pmask, side_how, toe_line, dam_xy, xy2, lvl, cancel=None):
     """3.20.12 (review): why the inflow water check must not move the pick to `xy2` on the
     other side of the dam line, or None: it is in the pool (pool_mask, `pmask`) that decided the
     side (terrain.SIDE_POOL / SIDE_POOL_POINT), or in a closed depression of `pool_grid` whose
@@ -6537,7 +6543,7 @@ def _flip_blocked(pool_grid, pmask, side_how, toe_line, dam_xy, xy2, lvl):
         if dec[r, c]:
             return "its toe is in the pool behind the dam that decided the side"
     z = pool_grid.masked()
-    filled = terrain.priority_flood(z)
+    filled = terrain.priority_flood(z, cancel=cancel)
     f = filled[r, c] - z[r, c]
     if np.isfinite(f) and f > terrain.POOL_SHALLOW_M and filled[r, c] >= lvl:
         return ("its toe is in a closed depression that fills to {:.1f} ft, above that "
@@ -6547,7 +6553,7 @@ def _flip_blocked(pool_grid, pmask, side_how, toe_line, dam_xy, xy2, lvl):
 
 def _inflow_water_check(terrain_src, toe_line, direction, how, xy, why, h_m, top_m, pool,
                         dam_xy, band_m, cell_m, max_from_dam_m, wgrid, warnings, log, out,
-                        pool_grid=None, pmask=None, side_how=None):
+                        pool_grid=None, pmask=None, side_how=None, cancel=None):
     """3.20.12, the inflow water check (PierreD, 2026-11-17: the breach inflow landed on the
     reservoir with a dam line given): after the side is chosen, a toe-band pick on
     hydro-flattened water no more than terrain.INFLOW_WATER_DROP x H below the top of dam that
@@ -6638,7 +6644,10 @@ def _inflow_water_check(terrain_src, toe_line, direction, how, xy, why, h_m, top
                     z2 / FT, tie / FT))
     if reason is None:
         try:
-            reason = _flip_blocked(pool_grid, pmask, side_how, toe_line, dam_xy, xy2, lvl)
+            reason = _flip_blocked(pool_grid, pmask, side_how, toe_line, dam_xy, xy2, lvl,
+                                   cancel=cancel)
+        except lfmod.Cancelled:
+            raise
         except Exception as e:                   # noqa: BLE001 - then do not move it
             reason = "its toe's pool not checked: {}: {}".format(type(e).__name__, e)
     if reason is None:
@@ -6672,7 +6681,7 @@ def _inflow_water_check(terrain_src, toe_line, direction, how, xy, why, h_m, top
 def _downstream_inflow(terrain_src, local, dam, dam_xy, h_m, top_m, rad, cell, warnings, log,
                        out=None, max_from_dam_m=None, toe_line=None, toe_band_m=None,
                        toe_cell_m=None, toe_ds_slope_h=None, toe_min_outer_m=None,
-                       toe_ds_slope_src=None):
+                       toe_ds_slope_src=None, cancel=None):
     """find_inflow_point limited to the downstream side of the crest and outside the pool
     (core/terrain.downstream_direction, pool_mask). The pool needs terrain well past the
     reservoir, so it is read on its own (POOL_HALF_M around the dam, at the search cell).
@@ -6777,7 +6786,8 @@ def _downstream_inflow(terrain_src, local, dam, dam_xy, h_m, top_m, rad, cell, w
             xy, why, direction, how = _inflow_water_check(
                 terrain_src, toe_line, direction, how, xy, why, h_m, top_m, pool_raw, dam_xy,
                 toe_band_m, toe_cell_m, max_from_dam_m, wgrid, warnings, log, out,
-                pool_grid=pool_grid, pmask=pmask, side_how=side_info.get("side_how"))
+                pool_grid=pool_grid, pmask=pmask, side_how=side_info.get("side_how"),
+                cancel=cancel)
             if conflict is not None and out is not None:
                 out["water_check"] = dict(out.get("water_check") or {}, side_conflict=conflict)
             return xy, "{}, downstream side ({})".format(why, how)
