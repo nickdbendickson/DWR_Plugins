@@ -104,8 +104,8 @@ def boann_losses_curve_number_closed_box_every_engine():
     q = _scs_q(P, 80.0)
     for name, run, extra in _engines():
         d = tempfile.mkdtemp(prefix="loss_cn_" + name + "_")
-        # NIT rains on whole coarse cells (2 x 2 here), the NoData cell's block included
-        area = z.size * 100.0 if name == "nit" else valid.sum() * 100.0
+        # Boann 16.1.6: NIT rains on each coarse cell's valid-ground share only (ashare),
+        # so gross volume matches valid fine cells, same as ACC/FV here.
         try:
             st = run(_deck(d, z, rain=RAIN, sim=int(1.5 * 3600),
                            extra=extra + ("losses scs", "cn 80")), backend="cpu")
