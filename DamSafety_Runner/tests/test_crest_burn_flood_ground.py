@@ -1391,7 +1391,7 @@ def crest_burn_the_look_past_an_edge_reads_the_plain_dem(out):
     from nd_breach_runner.core import impacts as im
     seen = []
 
-    def decide(rec, terrain_src, dem, depth, over, tol, ahead, cell):
+    def decide(rec, terrain_src, dem, depth, over, tol, ahead, cell, cancel=None):
         b = dem.bounds
         seen.append(int((terrain_src.read(b, cell).data
                          - SyntheticTerrain().read(b, cell).data > 0.01).sum()))
