@@ -465,12 +465,8 @@ class _StubModule(types.ModuleType):
 
 class stub_qt(object):
     """qgis.PyQt (and nothing else of QGIS) replaced by stubs, wizard freshly imported."""
-    # ui_fit (the Runner shim and the Core module it points at) is imported by wizard at load;
-    # pop and restore it too, so the dynamic _StubModule QApplication bound here (no primaryScreen)
-    # never stays cached for a later test that fits a real dialog to the screen.
     NAMES = ("qgis", "qgis.PyQt", "qgis.PyQt.QtWidgets", "qgis.PyQt.QtCore", "qgis.PyQt.QtGui",
-             "qgis.core", "processing", "nd_breach_runner.wizard",
-             "nd_breach_runner.ui_fit", "DamSafety_Core.ui.ui_fit")
+             "qgis.core", "processing", "nd_breach_runner.wizard")
 
     def __enter__(self):
         self.saved = dict((n, sys.modules.get(n)) for n in self.NAMES)

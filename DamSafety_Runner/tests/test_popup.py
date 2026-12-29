@@ -212,11 +212,7 @@ def qt_fakes():
     pkg = sys.modules["nd_breach_runner"]
     names = ("QtCore", "QtWidgets", "QtGui", "sip")
     saved = {n: (sys.modules.get("qgis.PyQt." + n), getattr(pyqt, n, None)) for n in names}
-    # ui_fit (the Runner shim and the Core module it points at) binds QApplication at import; reload
-    # it here too, so dialog/wizard fit to the screen through this rich stub (primaryScreen() -> None)
-    # and never through a QApplication an earlier test left cached (e.g. stub_qt's fabricated class).
-    mods = ("nd_breach_runner.ui_widgets", "nd_breach_runner.dialog", "nd_breach_runner.plugin",
-            "nd_breach_runner.ui_fit", "DamSafety_Core.ui.ui_fit")
+    mods = ("nd_breach_runner.ui_widgets", "nd_breach_runner.dialog", "nd_breach_runner.plugin")
     old_mods = {m: (sys.modules.get(m), getattr(pkg, m.rsplit(".", 1)[1], None)) for m in mods}
     old_core = {n: getattr(core, n, None) for n in ("QgsProject", "QgsRasterLayer", "QgsApplication")}
     old_proc = sys.modules.get("processing")
@@ -226,6 +222,12 @@ def qt_fakes():
         sys.modules["qgis.PyQt." + n] = m
         setattr(pyqt, n, m)
         spec.loader.exec_module(m)
+    # Core ui_fit (DamSafety_Core/ui/ui_fit.py) binds QApplication at import; an earlier test may have
+    # left it bound to a stub with no primaryScreen (e.g. stub_qt's fabricated class). Re-execute it
+    # against the doubles just installed so a dialog fits to this QApplication (primaryScreen() -> None).
+    # reload() rebinds in place, which pop + re-import cannot: the parent package keeps the submodule
+    # attribute, so `from DamSafety_Core.ui import ui_fit` would hand back the stale module.
+    importlib.reload(importlib.import_module("DamSafety_Core.ui.ui_fit"))
 
     class QgsRasterLayer(object):
         def __init__(self, i, n=None):
