@@ -222,12 +222,19 @@ def qt_fakes():
         sys.modules["qgis.PyQt." + n] = m
         setattr(pyqt, n, m)
         spec.loader.exec_module(m)
-    # Core ui_fit (DamSafety_Core/ui/ui_fit.py) binds QApplication at import; an earlier test may have
-    # left it bound to a stub with no primaryScreen (e.g. stub_qt's fabricated class). Re-execute it
-    # against the doubles just installed so a dialog fits to this QApplication (primaryScreen() -> None).
+    # The DamSafety_Core.ui.* modules bind their Qt base classes at import (QApplication, QLabel, ...);
+    # an earlier test may have left one bound to a stub missing a method or attribute -- e.g. stub_qt's
+    # fabricated QApplication with no primaryScreen, or a QLabel whose super() lacks setText. Re-execute
+    # every loaded one against the doubles just installed, so the dialog builds through these classes.
     # reload() rebinds in place, which pop + re-import cannot: the parent package keeps the submodule
-    # attribute, so `from DamSafety_Core.ui import ui_fit` would hand back the stale module.
-    importlib.reload(importlib.import_module("DamSafety_Core.ui.ui_fit"))
+    # attribute, so `from DamSafety_Core.ui import <m>` would hand back the stale module.
+    # Twice: after the first pass every module's own Qt classes are rebound, so the second pass makes
+    # each module's `from .<other> import <cls>` resolve to the rebound sibling, whatever the order.
+    _uims = [m for m in list(sys.modules)
+             if m.startswith("DamSafety_Core.ui.") and sys.modules.get(m) is not None]
+    for _ in range(2):
+        for _uim in _uims:
+            importlib.reload(sys.modules[_uim])
 
     class QgsRasterLayer(object):
         def __init__(self, i, n=None):
