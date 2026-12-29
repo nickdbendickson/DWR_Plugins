@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Core 1.31.1: a fatality rate table with a missing cell gives no loss-of-life total (no result a user has seen moves).** `DamSafety_Core/damsuite/loss.py`, `estimate()`.
+  - The bug: for a severity and warning-time cell with no rate in a signed-off table the code ran `total = None if total is None else total`, which changes nothing. The people in that cell were left out of the sum, and the result still carried a number with `rates_ok` true, so `estimate_text()` printed "loss of life (signed-off rates): N" for an estimate that had skipped them. That under-counts, the one direction the suite's own rule forbids.
+  - Now the total is `None` and the line reads "loss of life: not estimated". Population at risk, the severity and warning-time sums, and the rate and fatalities of each cell that has a rate are as before. A table that has a rate for every cell with a flooded structure in it still gives the sum; a rate of 0 counts as a rate. A cell whose flooded structures hold nobody counts as a cell: without a rate it too leaves the total empty.
+  - Who could see it: only a caller that passes a rate table to `estimate()` or `both_times()`. No window or tool of the suite does today, so no report already written is affected.
+  - Still a limit: the "not estimated" line is followed by "Fatality rates signed off by ..." and does not name the cells that have no rate; they are in `cells` with `rate` None.
+  - This is nd_hazard's fix of 2026-12-20 (commit 29a56ac, its audit #102), which named this file as still carrying the defect; the changed statement and its comment are the same. The two docstrings here now state the rule as well.
+  - Not changed: a rate that reads as a number is used as it is, so a rate below 0, above 1, or not finite is not refused.
+  - Test: `DamSafety_Hazard/tests/test_loss_partial_rates.py` (fails on the old line with a total of 1.0).
 - **Screening 0.88.0 / Finder 0.9.0: a hole in the terrain over a pond's water does not hide its dam (classes, heights and volumes of such ponds move; run tool 16 again on them).** `core/ponds.py`, the same file in both plugins. Older than 0.85.0.
   - The bug: the pond's cells without a terrain height were cut out of its water. With a hole at the dam the shore was read at the edge of the hole, tens of metres from the dam, and the volume under the hole was lost. The dam became a natural depression, sometimes with "no breach flood", and nothing named the hole.
   - The rule now: a hole in the pond's own water is water at the pool level. A hole that reaches the edge of the terrain is still left out, because the terrain ends there. The notes say how much of the water had no height. A pond whose water has a height everywhere does not move.
