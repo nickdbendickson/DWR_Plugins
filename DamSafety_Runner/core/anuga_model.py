@@ -736,7 +736,7 @@ def wet_footprint(dem, flooded, inflow_xy, pad_m):
 
 
 def gmsh_spec(dem, outer, inflow_xy, inlet, culverts, breaklines, st, channel=None,
-              embankments=None, footprint=None, crest_lines=None):
+              embankments=None, footprint=None, crest_lines=None, cancel=None):
     """The gmsh_mesher input: outer ring, breaklines (REFINE_LINES, road and rail
     centrelines on embankments, culverts, the inlet/breach line), the flow path and the
     points that need small triangles (culvert ends, inflow). footprint: the ring for
@@ -757,10 +757,13 @@ def gmsh_spec(dem, outer, inflow_xy, inlet, culverts, breaklines, st, channel=No
         pts += e.tolist()
     if channel is None:
         try:
-            path, _ = terrain.trace_downstream(dem, inflow_xy, 4.0 * max(dem.nx, dem.ny) * dem.dx)
+            path, _ = terrain.trace_downstream(
+                dem, inflow_xy, 4.0 * max(dem.nx, dem.ny) * dem.dx, cancel=cancel)
             # clip first (vertex test), then simplify each inside piece
             channel = [terrain.douglas_peucker(c, max(dem.dx, 10.0))
                        for c in clip_lines_to_polygon([np.asarray(path, float)], outer)]
+        except Cancelled:
+            raise
         except Exception:
             channel = []
     spec = dict(outer=np.asarray(outer, float).tolist(), lines=lines,
@@ -1561,7 +1564,8 @@ def run(workdir, dem, flooded, inflow_xy, direction, inlet_width_m, hydrograph, 
             minfo["refine_footprint"] = {"mode": "wet", "pad_m": pad,
                                          "vertices": int(len(footprint))}
         spec = gmsh_spec(dem, outer, inflow_xy, inlet, culverts, breaklines, st,
-                         embankments=emb, footprint=footprint, crest_lines=crest_pieces)
+                         embankments=emb, footprint=footprint, crest_lines=crest_pieces,
+                         cancel=cancel)
         if spec.get("size_lines"):
             bo = band_options(st)
             minfo["line_band"] = {"lines": len(spec["size_lines"]),
