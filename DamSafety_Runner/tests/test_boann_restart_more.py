@@ -21,7 +21,7 @@ from nd_breach_runner.core.metalflood.cases import valley_deck
 from nd_breach_runner.tests.registry import test
 from nd_breach_runner.tests.test_boann_restart import _compare, _frames, _need_cpu_build
 
-SOLVERS = ("acc", "fv", "fv2", "dg2", "nit")
+SOLVERS = ("acc", "fv", "fv2", "fv2h", "dg2", "nit")
 NY, NX = 24, 36
 
 

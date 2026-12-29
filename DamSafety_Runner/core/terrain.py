@@ -1096,15 +1096,18 @@ def _side(xy, origin, downstream):
     return (xy[0] - origin[0]) * downstream[0] + (xy[1] - origin[1]) * downstream[1]
 
 
-def _downstream_trace(grid, crest_xy, radius_m, downstream):
+def _downstream_trace(grid, crest_xy, radius_m, downstream, cancel=None):
     """The steepest-descent trace from the crest, keeping only cells on the downstream side.
     v3.10.18: on a low embankment between two flat (hydro-flattened) water surfaces the trace
     from the crest can step into the reservoir (DWR-3161: 0.8 ft lower on the pool side,
     40 m south of a dam whose downstream is north). Then the trace is started again a few
     cells out on the downstream side. Returns (cells [(x, y)], start offset m)."""
     try:
-        path, _length = trace_downstream(grid, crest_xy, radius_m)
-    except Exception:                               # noqa: BLE001
+        path, _length = trace_downstream(grid, crest_xy, radius_m, cancel=cancel)
+    except Exception as ex:                         # noqa: BLE001
+        from .lisflood import Cancelled
+        if isinstance(ex, Cancelled):
+            raise
         path = []
     if downstream is None:
         return path[1:], 0.0
@@ -1120,8 +1123,11 @@ def _downstream_trace(grid, crest_xy, radius_m, downstream):
         if not grid.inside(r, c):
             break
         try:
-            path, _length = trace_downstream(grid, start, radius_m)
-        except Exception:                           # noqa: BLE001
+            path, _length = trace_downstream(grid, start, radius_m, cancel=cancel)
+        except Exception as ex:                     # noqa: BLE001
+            from .lisflood import Cancelled
+            if isinstance(ex, Cancelled):
+                raise
             continue
         # the cells the trace reaches from there (not the start), still downstream
         keep = [p for p in path[1:] if _side(p, crest_xy, downstream) > 0.5 * grid.dx]
@@ -1130,7 +1136,8 @@ def _downstream_trace(grid, crest_xy, radius_m, downstream):
     return [], 0.0
 
 
-def streambed_inflow(grid, crest_xy, dam_height_m, top_m, radius_m=150.0, downstream=None):
+def streambed_inflow(grid, crest_xy, dam_height_m, top_m, radius_m=150.0, downstream=None,
+                     cancel=None):
     """Lowest cell on the downstream trace, not the nearest low ground.
 
     Follow steepest descent from the crest. Prefer the first cell at least half
@@ -1138,7 +1145,7 @@ def streambed_inflow(grid, crest_xy, dam_height_m, top_m, radius_m=150.0, downst
     within radius_m. A cell off the trace is not the streambed. `downstream` (unit vector,
     v3.10.18) keeps only cells on the downstream side of the crest (_downstream_trace).
     Returns ((x, y), note) or (None, reason)."""
-    cells, off = _downstream_trace(grid, crest_xy, radius_m, downstream)
+    cells, off = _downstream_trace(grid, crest_xy, radius_m, downstream, cancel=cancel)
     if not cells:
         return None, ("no cell of the downstream trace on the downstream side of the crest"
                       if downstream is not None else "downstream trace did not leave the crest")
@@ -1219,7 +1226,8 @@ def embankment_crest(grid, dam_xy, dam_height_m, top_m, radius_m=400.0):
             band / 0.3048)
 
 
-def place_from_crest(grid, dam_xy, dam_height_m, top_m, radius_m=400.0, downstream=None):
+def place_from_crest(grid, dam_xy, dam_height_m, top_m, radius_m=400.0, downstream=None,
+                     cancel=None):
     """A label point is not always the embankment. Find the crest of this dam
     (`embankment_crest`: ground at the top of dam, never a higher hill), then the nearest toe
     at least half the dam height below the TOP OF DAM.
@@ -1235,7 +1243,8 @@ def place_from_crest(grid, dam_xy, dam_height_m, top_m, radius_m=400.0, downstre
     X, Y = np.meshgrid(xs, ys)
     z = grid.masked()
     moved = math.hypot(crest[0] - dam_xy[0], crest[1] - dam_xy[1])
-    inflow, why = streambed_inflow(grid, crest, dam_height_m, top_m, radius_m, downstream)
+    inflow, why = streambed_inflow(grid, crest, dam_height_m, top_m, radius_m, downstream,
+                                   cancel=cancel)
     if inflow is not None:
         r, c = grid.rc(*inflow)
         if not (grid.inside(r, c) and np.isfinite(z[r, c]) and z[r, c] < top_m):

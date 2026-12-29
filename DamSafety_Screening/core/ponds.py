@@ -210,7 +210,7 @@ def _rim_toe(row, near_k, bw, face_deg):
     return float(row[k0]), float(row[k1]), k0, k1, still_falling
 
 
-def _shore_runs(dem, water, other, cell, pool, prof, p):
+def _shore_runs(dem, water, other, cell, pool, prof, p, void=None):
     """The unbroken stretches of shore that hold water above the ground, read point by point along
     the shore, longest first.
 
@@ -219,7 +219,8 @@ def _shore_runs(dem, water, other, cell, pool, prof, p):
     its own shore the dam is as plain as on a round pond: for each shore cell the ground is read
     straight out from the shore in the bands of _profile (as far as the next water), smoothed over
     the 3 nearest shore cells of the same bank, and given the same rim / toe / head test as a sector. The face must
-    also fall twice the head: a single step on a natural hillside does not."""
+    also fall twice the head: a single step on a natural hillside does not. `void`: the pond's own cells without a
+    DEM value (not in `water`)."""
     bw, nb = prof["bw"], prof["nb"]
     if not (dem[prof["rr"], prof["cc"]] <= pool - p.min_head_m).any():
         return []                                              # no ground in reach is below the water
@@ -260,15 +261,18 @@ def _shore_runs(dem, water, other, cell, pool, prof, p):
     keys = np.array(sorted(hits))
     # one stretch: hits up to 3 cells apart that look the same way (within 90 degrees) and have low ground between
     # their feet as well, so the two banks of a pond a few cells wide are not one, nor joined round its end.
-    # Nodata on dry ground is left out, as in the shore profile; water, other water, off the grid, and high
-    # ground still end the stretch. Bounds, the water mask, nodata and elevation are all read on the same
-    # nearest cell, so neighbouring water or a hole does not change a dry cell's height.
+    # Nodata on dry ground is left out, as in the shore profile; the pond's own water, off the grid, and high
+    # ground end the stretch. Other water counts at its own height: a creek or pool at the toe, well below the
+    # pool, is low ground, water near the pool level is not; without a height it ends the stretch. All are read
+    # on the same nearest cell, so neighbouring water or a hole does not change a dry cell's height.
     pairs = cKDTree(np.column_stack([er[keys], ec[keys]])).query_pairs(3.0, p=np.inf, output_type="ndarray")
     a, b = keys[pairs[:, 0]], keys[pairs[:, 1]]
     link = vr[a] * vr[b] + vc[a] * vc[b] > 0.0
     foot = np.zeros(er.size)
     foot[keys] = [out[hits[i][3]] for i in keys]
-    wet_all = water if other is None else water | other
+    ends = water if void is None else water | void
+    if other is not None:
+        ends = ends | (other & ~np.isfinite(dem))
     for t in np.arange(1, 10) / 10.0:
         mr, mc = vr[a] * (1 - t) + vr[b] * t, vc[a] * (1 - t) + vc[b] * t
         far = (foot[a] * (1 - t) + foot[b] * t) / np.maximum(np.hypot(mr, mc), 1e-6)
@@ -277,7 +281,7 @@ def _shore_runs(dem, water, other, cell, pool, prof, p):
         inside = (rr >= 0) & (rr < dem.shape[0]) & (cc >= 0) & (cc < dem.shape[1])
         rr, cc = np.clip(rr, 0, dem.shape[0] - 1), np.clip(cc, 0, dem.shape[1] - 1)
         z = dem[rr, cc]
-        link &= inside & ~wet_all[rr, cc] & (~np.isfinite(z) | (z <= pool - p.min_head_m))
+        link &= inside & ~ends[rr, cc] & (~np.isfinite(z) | (z <= pool - p.min_head_m))
     pairs = pairs[link]
     n, lab = connected_components(coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
                                              shape=(keys.size, keys.size)), directed=False)
@@ -314,10 +318,11 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
     p = params or PondParams()
     dem = np.asarray(dem, float).copy()
     dem[dem <= -9998.0] = np.nan
+    void = np.asarray(water, bool) & ~np.isfinite(dem)
     water = np.asarray(water, bool) & np.isfinite(dem)
     if water.sum() < 4:
         raise ValueError("the water body covers fewer than 4 valid terrain cells at {:g} m".format(cell))
-    other = None if other is None else (np.asarray(other, bool) & ~water)
+    other = None if other is None else (np.asarray(other, bool) & ~(water | void))
     notes = []
 
     if pool_override is not None and np.isfinite(pool_override):
@@ -332,6 +337,16 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
         if conf_low:
             notes.append("pool read from the shoreline (the DEM water surface is not flat, spread "
                          "{:.2f} m): +-0.3 m or more".format(spread))
+    # a hole in the terrain inside the pond's own water is water at the pool level: cut out, it moved the shore away
+    # from the dam and took its volume out. Where the terrain itself ends (a hole open to the window's edge), it stays out
+    lab, _n = ndi.label(~np.isfinite(dem), np.ones((3, 3)))
+    rim = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    fill = void & ~np.isin(lab, rim[rim > 0])
+    dem[fill] = pool
+    water, void = water | fill, void & ~fill
+    if fill.any():
+        notes.append("{:.0f} % of the water has no terrain height; taken as water at the pool level".format(
+            max(1.0, 100.0 * fill.sum() / water.sum())))
     area = float(water.sum() * cell * cell)
 
     rws, cls = np.nonzero(water)
@@ -371,7 +386,7 @@ def analyze_pond(dem, water, cell, params=None, other=None, excavated_hint=False
         notes.append("shore slope defaulted to 8 deg")
 
     # a dam at the end of a long, narrow reservoir: a small arc from the middle, plain from its shore
-    held = _shore_runs(dem, water, other, cell, pool, prof, p)
+    held = _shore_runs(dem, water, other, cell, pool, prof, p, void)
     held_ft = sum(d["len_m"] for d in held) / FT
     runs = [d for d in held if d["len_m"] >= max(p.min_run_m, 3.0 * cell)]
     if arc >= p.min_arc_deg:
