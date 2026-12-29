@@ -373,6 +373,10 @@ class RunSettings:
         # 3.191.0: inventory-sized (NBI / NDDOT) culverts are cut by default; guessed
         # 1.2 x 0.9 m boxes are listed only (Nick 2026-12-27: real inventory, not guesses)
         self.culvert_burn_matched = True
+        # 3.193.0: inventory culverts inside the domain on a road / rail line are crossings
+        # even off the traced flow path (culvert_guess.inventory_crossings); False = only those
+        # near the trace, as before
+        self.culvert_inventory_all = True
         # 3.14.0: unmatched guesses cut into the DEM as guessed / unverified culverts
         # (culvert_guess.guess_structures); False = listed only. Off by default since 3.191.0.
         self.culvert_burn_guesses = False
@@ -4075,6 +4079,18 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                           not c.get("from_crossing")),
             "added": sum(1 for c in candidates if c.get("from_crossing")),
             "sources": sorted({c.get("source") for c in _xpts})}
+    _inv_culv = _cg0.split_crossings(_inv_all)[0]
+    if _inv_culv and getattr(st, "culvert_inventory_all", True):
+        _road_like = [xy for _n, xy in (getattr(st, "boann_breaklines", None) or [])] + \
+            list(getattr(st, "road_lines", None) or []) + list(getattr(st, "rail_lines", None) or [])
+        if _road_like:
+            _n0 = len(candidates)
+            candidates, _inotes = _cg0.inventory_crossings(
+                candidates, _inv_culv, _road_like, bounds,
+                float(getattr(st, "culvert_match_m", _cg0.MATCH_M) or _cg0.MATCH_M))
+            for n in _inotes:
+                log(n)
+            report["culvert_inventory_off_path"] = {"added": len(candidates) - _n0}
     if candidates:
         from . import culvert_guess as cgmod
         match_m = float(getattr(st, "culvert_match_m", cgmod.MATCH_M) or cgmod.MATCH_M)
