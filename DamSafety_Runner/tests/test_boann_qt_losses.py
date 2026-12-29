@@ -350,6 +350,16 @@ def boann_qt_losses_metal_matches_cpu_build():
     print("  quadtree losses Metal vs CPU: {}".format(qt_losses_gpu_vs_cpu("metal")))
 
 
+@test
+def boann_qt_losses_return_flow_gets_all_of_the_runs_time():
+    """16.2.1: as the uniform FV1 (test_boann_return_flow.py), the quadtree FV1 dropped the time
+    its steps ran past each loss interval. What comes back does not depend on lossint."""
+    _need_cpu_build()
+    back = [_run(efq.run_par, LOSSES + ("lossint {}".format(lossint),))[1]["return_m3"]
+            for lossint in (60, 5)]
+    assert back[0] > 10.0 and abs(back[1] - back[0]) < 1.5e-2 * back[0], back    # was 7.7 %
+
+
 if __name__ == "__main__":
     from nd_breach_runner.tests.registry import TESTS
     for fn in TESTS:

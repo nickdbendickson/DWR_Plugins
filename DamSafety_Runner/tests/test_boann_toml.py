@@ -4,13 +4,18 @@
 - `boann convert` writes that .par, and `boann run CASE.toml` takes the solver from [solver];
 - the small TOML reader for Pythons without tomllib reads what tomllib reads;
 - an unknown table or key, a [terrain] table and a bad value stop with a message."""
+import codecs
 import filecmp
 import json
+import locale
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 
 from nd_breach_runner.core.metalflood import cli
+from nd_breach_runner.core.metalflood import deckio
 from nd_breach_runner.core.metalflood import engine_fv
 from nd_breach_runner.core.metalflood import engine_acc9
 from nd_breach_runner.core.metalflood import tomldeck
@@ -262,7 +267,7 @@ def boann_toml_output_keys_reach_the_deck():
         lines, _n, _b, notes = tomldeck.read_case(toml)
         d = dict(lines)
         assert not any("not used" in n for n in notes), notes
-        assert d["outputs"] == "all" and d["extent_depths"] == "0.1 1.0", d
+        assert d["outputs"] == "all" and d["extent_depths"] == "0.1 1", d
         assert d["arrival_depths"] == "0.01 0.5" and float(d["sampleint"]) == 30.0, d
         assert float(d["ncint"]) == 300.0 and float(d["restartint"]) == 600.0, d
         for k, name in (("crs", "zone.prj"), ("pointfile", "pts.csv"),
@@ -305,3 +310,142 @@ def boann_toml_carries_culverts_and_bridges():
                     (name, ext)
     finally:
         shutil.rmtree(tmp, True)
+
+
+@test
+def boann_toml_takes_1dfriction_and_refuses_a_hash_in_the_path():
+    """16.2.1: `1dfriction = true` was refused as 'not a deck word' (it begins with a digit); and
+    a case in a folder with a '#' in its name wrote that path into the .par, where '#' ends the
+    line, so the DEM was 'not found'. The first is taken, the second says what is wrong."""
+    from nd_breach_runner.core.metalflood import deckio
+    tmp = tempfile.mkdtemp(prefix="boann_toml_1d_")
+    try:
+        valley_deck(tmp, sim_s=900.0)
+        toml = os.path.join(tmp, "case.toml")
+        with open(toml, "w") as f:
+            f.write(CASE.format(solver="acc") + "1dfriction = true\n")
+        tomldeck.write_par(toml, os.path.join(tmp, "case.par"))
+        assert deckio.read_par(os.path.join(tmp, "case.par"))["1dfriction"] is True
+        for bad in ("1 = true\n", "9-x = true\n"):
+            with open(toml, "w") as f:
+                f.write(CASE.format(solver="acc") + bad)
+            try:
+                tomldeck.write_par(toml, os.path.join(tmp, "case.par"))
+            except tomldeck.TomlError:
+                pass
+            else:
+                raise AssertionError("took {!r}".format(bad))
+        sharp = os.path.join(tmp, "site #2")
+        valley_deck(sharp, sim_s=900.0)
+        with open(os.path.join(sharp, "case.toml"), "w") as f:
+            f.write(CASE.format(solver="acc"))
+        try:
+            cli.run(os.path.join(sharp, "case.toml"), backend="cpu", out=lambda *_a: None)
+        except (tomldeck.TomlError, cli.CliError) as e:
+            assert "'#'" in str(e) and "site #2" in str(e), e
+        else:
+            raise AssertionError("ran a case in a folder with a '#'")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_toml_case_runs_in_a_folder_with_an_accent():
+    """16.2.1: Boann writes a TOML case's .par in UTF-8 and read it back in the computer's code
+    page, so on Windows a case under a folder like 'Jos\u00e9' stopped with 'No such file' and a
+    garbled path. A .par is read as UTF-8, and in the code page only where it is not UTF-8."""
+    _need_cpu_build()
+    tmp = tempfile.mkdtemp(prefix="boann_toml_utf_")
+    try:
+        d = os.path.join(tmp, "Jos\u00e9 \u00dcbung")
+        try:
+            valley_deck(d, sim_s=300.0)
+        except (OSError, UnicodeError):
+            from nd_breach_runner.tests.registry import Skip
+            raise Skip("this file system does not take the folder name")
+        with open(os.path.join(d, "case.toml"), "w") as f:
+            f.write(CASE.format(solver="acc").replace("sim_time = 900.0", "sim_time = 300.0"))
+        st = cli.run(os.path.join(d, "case.toml"), backend="cpu", out=lambda *_a: None)
+        assert st["solver"] == "acc" and os.path.isfile(os.path.join(d, "toml_results", "run.max"))
+        # a deck in the code page (as an editor may save it) still reads
+        p = os.path.join(tmp, "old.par")
+        with open(p, "wb") as f:
+            f.write("DEMfile caf\u00e9.asc\n".encode("latin-1"))
+        if _code_page() == "cp1252":
+            assert deckio.read_par(p) == {"demfile": "caf\u00e9.asc"}
+        with open(p, "wb") as f:
+            f.write(b"\xef\xbb\xbf" + "DEMfile caf\u00e9.asc\n".encode("utf-8"))
+        assert deckio.read_par(p) == {"demfile": "caf\u00e9.asc"}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _code_page():
+    """The code page deck_text falls back on here: Windows' own, or cp1252 where the system's
+    encoding is UTF-8 (Linux, macOS)."""
+    if os.name == "nt":
+        import ctypes
+        n = ctypes.windll.kernel32.GetACP()
+        return "cp1252" if n == 65001 else "cp{}".format(n)
+    return "cp1252" if codecs.lookup(locale.getpreferredencoding(False)).name == "utf-8" else None
+
+
+@test
+def boann_toml_deck_text_reads_the_computers_code_page():
+    """17.0.3: a deck that is not UTF-8 reads in the computer's code page also where Python's own
+    default encoding is UTF-8 (PYTHONUTF8, Python 3.15): the same words in both modes. A byte the
+    code page does not have is no traceback."""
+    enc = _code_page()
+    if enc is None:
+        from nd_breach_runner.tests.registry import Skip
+        raise Skip("this system's encoding is neither UTF-8 nor a Windows code page")
+    tmp = tempfile.mkdtemp(prefix="boann_codepage_")
+    try:
+        p = os.path.join(tmp, "old.par")
+        high = bytes(range(0xC0, 0x100))
+        try:
+            want = high.decode(enc)
+        except UnicodeDecodeError:              # a page of two-byte letters (Japanese, Chinese)
+            from nd_breach_runner.tests.registry import Skip
+            raise Skip("{} has no single-byte letters to test".format(enc))
+        with open(p, "wb") as f:
+            f.write(b"DEMfile " + high + b".asc\nsim_time 5\n")
+        root = os.path.dirname(os.path.dirname(os.path.abspath(cli.__file__)))
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from nd_breach_runner.core.metalflood import deckio; "
+                "print(ascii(deckio.read_par(sys.argv[2])))")
+        for mode in ("0", "1"):
+            r = subprocess.run([sys.executable, "-X", "utf8=" + mode, "-c", code,
+                                os.path.dirname(root), p], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            assert r.stdout.strip() == ascii({"demfile": want + ".asc", "sim_time": "5"}), (mode, r.stdout)
+        with open(p, "wb") as f:
+            f.write(b"DEMfile a\x81\xff.asc\nsim_time 5\n")
+        assert deckio.read_par(p)["sim_time"] == "5"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_toml_copied_decks_need_not_be_utf8():
+    """17.0.3: `boann ensemble` and a case with a reservoirfile copy the deck's lines into a new
+    one. They read the deck as UTF-8 alone, so one with a code-page letter, even in a comment,
+    stopped with a decoding error after read_par had taken it."""
+    from nd_breach_runner.core.metalflood import ensemble, reservoir
+    from nd_breach_runner.tests.test_boann_reservoir import _case
+    tmp = tempfile.mkdtemp(prefix="boann_copied_")
+    try:
+        case = _case(tmp)
+        with open(case, "rb") as f:
+            deck = f.read()
+        want = deckio.read_par(case)
+        # a code-page letter in a comment, a byte-order mark before the first word
+        for k, head in enumerate((b"# r\xe9servoir\n", b"\xef\xbb\xbf")):
+            with open(case, "wb") as f:
+                f.write(head + deck)
+            got = deckio.read_par(ensemble.write_member(case, {"name": "m"},
+                                                        os.path.join(tmp, "m{}".format(k))))
+            assert got["sim_time"] == want["sim_time"] and os.path.isfile(got["demfile"]), got
+            got = deckio.read_par(reservoir.prepare(case)[0])
+            assert got["demfile"] == want["demfile"] and "reservoirfile" not in got, got
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

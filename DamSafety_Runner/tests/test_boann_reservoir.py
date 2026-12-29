@@ -399,10 +399,13 @@ def boann_reservoir_empty_pool_lets_out_no_more_than_it_holds():
     r = _res(spillway=[[99.0, 4.0], [108.0, 40.0]], breach={"start_h": 1e6})
     tab = r.route(day)
     assert abs(_let_out(tab) - 8.0e5) < 1e-3 * 8.0e5 and tab["spillway_m3s"][-1] == 0.0, tab
-    assert not r.warnings
+    assert len(r.warnings) == 1 and "the spillway still flows there" in r.warnings[0], r.warnings
     # a table that reaches the breach bottom is not warned about
-    assert not _res(area=[[302.0, 40000.0]] + table, start_level=309.0, crest=308.8,
-                    breach={"bottom": 302.0}).warnings
+    r = _res(area=[[302.0, 40000.0]] + table, start_level=309.0, crest=308.8,
+             breach={"bottom": 302.0})
+    assert not r.warnings                       # nor is a pool that has not been routed yet
+    r.route(day)
+    assert not r.warnings, r.warnings
 
 
 @test
@@ -419,6 +422,28 @@ def boann_reservoir_run_is_told_when_the_breach_reaches_below_the_table():
         assert len(st["reservoir_warnings"]) == 1
         with open(os.path.join(os.path.dirname(case), "results", "run_run.json")) as f:
             warned = json.load(f)["warnings"]
-        assert any("breach bottom (298 m)" in w and "(300 m)" in w for w in warned), warned
+        assert any("breach (bottom 298 m)" in w and "level 300 m" in w for w in warned), warned
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+@test
+def boann_reservoir_stage_area_table_gives_the_trapezoid_volumes():
+    """No test held the volume of a stage-area table: a factor in it would have passed, and with
+    it a wrong dam-break hydrograph. At the table's levels the volume is the trapezoid sum; between
+    them it is linear (the same curve as the stage-storage table with those volumes), and level()
+    is its inverse."""
+    table = [[300.0, 0.0], [305.0, 200000.0], [312.0, 600000.0]]
+    a = _res(area=table, start_level=310.0, crest=311.0, breach={"bottom": 300.0}).storage
+    s = _res(storage=[[300.0, 0.0], [305.0, 500000.0], [312.0, 3300000.0]], start_level=310.0,
+             crest=311.0, breach={"bottom": 300.0}).storage
+    want = {300.0: 0.0, 305.0: 0.5 * 5.0 * 200000.0,
+            312.0: 0.5 * 5.0 * 200000.0 + 0.5 * 7.0 * (200000.0 + 600000.0),
+            302.5: 250000.0, 308.5: 1900000.0}
+    for level, vol in want.items():
+        assert abs(a.volume(level) - vol) < 1e-6, (level, a.volume(level), vol)
+        assert abs(s.volume(level) - vol) < 1e-6, (level, s.volume(level), vol)
+        assert abs(a.level(vol) - level) < 1e-9, (vol, a.level(vol), level)
+    # a prism: area x depth
+    p = _res(area_m2=1.0e5, floor=100.0, start_level=108.0, crest=108.0).storage
+    assert abs(p.volume(108.0) - 8.0e5) < 1e-6 and abs(p.level(4.0e5) - 104.0) < 1e-9
