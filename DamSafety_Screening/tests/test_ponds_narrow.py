@@ -181,13 +181,44 @@ if CHECK:
     centre = (float(np.nonzero(water)[0].mean()), float(np.nonzero(water)[1].mean()))
     runs = pd._shore_runs(dem, water, None, 2.0, r.pool_m, pd._profile(dem, water, None, 2.0, centre, p), p)
     assert len(runs) == 1 and runs[0]["len_m"] >= max(p.min_run_m, 6.0), [x["len_m"] for x in runs]
-    d = dem.copy()
-    d[48, 45] = np.nan                                              # on the foot link between two shore hits
-    r = pd.analyze_pond(d, water, 2.0)
-    assert r.pond_type == E and not r.no_flood, r.notes
-    runs = pd._shore_runs(d, water, None, 2.0, r.pool_m, pd._profile(d, water, None, 2.0, centre, p), p)
-    assert len(runs) == 1 and runs[0]["len_m"] >= max(p.min_run_m, 6.0), [x["len_m"] for x in runs]
-    # other water on that same foot is not low ground: the stretch ends there
+    for hole in ((48, 45), (48, 46)):                               # on the foot link between two shore hits
+        d = dem.copy()
+        d[hole] = np.nan
+        r = pd.analyze_pond(d, water, 2.0)
+        assert r.pond_type == E and not r.no_flood, (hole, r.notes)
+        runs = pd._shore_runs(d, water, None, 2.0, r.pool_m, pd._profile(d, water, None, 2.0, centre, p), p)
+        assert len(runs) == 1 and runs[0]["len_m"] >= max(p.min_run_m, 6.0), (hole, [x["len_m"] for x in runs])
+    # a hole in the terrain over the pond's own water at the dam hides neither the dam nor its volume
+    for h, side in ((2.5, 0.35), (4.0, 0.15)):
+        z, pond, _o = sh.valley_dam(h=h, aspect=5, side=side, az=0.0)
+        whole = pd.analyze_pond(z, pond, 2.0)
+        for n in (6, 13, 25):
+            d = z.copy()
+            d[pond & (np.arange(z.shape[0])[:, None] < np.nonzero(pond)[0].min() + n)] = np.nan
+            r = pd.analyze_pond(d, pond, 2.0)
+            assert r.pond_type == E and not r.no_flood, (h, n, r.pond_type, r.no_flood_reason)
+            assert abs(r.above_grade_m3 / whole.above_grade_m3 - 1.0) < 0.01, (h, n, r.above_grade_m3)
+            assert any("has no terrain height" in x for x in r.notes), r.notes
+        assert not any("has no terrain height" in x for x in whole.notes), whole.notes
+    # a mapped creek from the toe down the valley, below the pool, does not split the dam
+    for left, right in ((44, 46), (43, 47), (45, 47)):
+        creek = np.zeros(dem.shape, bool)
+        creek[:50, left:right] = True
+        d = dem.copy()
+        d[creek] -= 0.3
+        r = pd.analyze_pond(d, water, 2.0, other=creek)
+        assert r.pond_type == E and not r.no_flood and r.height_m > 2.4, (left, right, r.height_m, r.notes)
+    # the pond's own water without a DEM value does not join the two banks of a narrow pond
+    for width, row, skew in ((4, 18, 2), (5, 18, 2), (6, 16, 1)):
+        d = np.full((80, 81 + width), 101.0)
+        pond = np.zeros(d.shape, bool)
+        pond[10:70, 40:40 + width] = True
+        d[pond] = 100.0
+        d[row:row + 2, :39] = d[row + skew:row + skew + 2, 40 + width:] = 97.0
+        d[10:24, 40:40 + width] = np.nan
+        r = pd.analyze_pond(d, pond, 2.0)
+        assert r.pond_type != E, (width, row, r.notes)
+    # other water over the whole foot leaves no toe to read there: no stretch is long enough
     other = np.zeros(dem.shape, bool)
     other[47:50, 40:53] = True                                      # other water across the dam foot
     other &= ~water
