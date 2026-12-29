@@ -1188,6 +1188,18 @@ Boann's own command line and case files (DamSafety Core) gained a lot between 13
 - **Standalone kit, 14.11.1:** the CPU build picks its compiler by compiling and linking a tiny program (`$CXX`, then `g++`, `clang++`, `c++`), so a `c++` on the path that is a clang without the C++ standard headers no longer makes `boann check` report ready while every CPU solver fails.
 - **Culvert seating, 14.11.2 and 14.11.3.** The on-axis strip is still tried first, so a culvert it already places is unchanged. When that strip is road fill above the barrel top, Boann 14.11.2 looks off the barrel axis, within the same 3 cells, for the nearest cell whose bed is below the soffit (the channel beside the fill). Boann 14.11.3 reads the level from the cells on the barrel axis one cell past the end; when that whole layer is above the soffit, the levels come from the inlet cell. A side pit in that window is not the gauge, so the road is cut when the on-axis layer says it should be. A culvert with no cell below the soffit in that reach still raises the same error, and the Runner cuts it into the DEM. A culvert whose outward layer already had a cell below the soffit is unchanged by 14.11.3. The Runner half of the Absaraka fix is in *A fallback culvert cut and the road breakline*.
 
+## Boann 16.2.0 to 17.0.4: what moves and what to run again
+
+DamSafety Core went from Boann 16.2.0 to 17.0.4, which repairs faults. What it means for a run:
+- **Breach inside the terrain with a breakline across the notch: run again, on any engine.** The line (a road, a rail, a levee) kept its crest in the notch and held the water back, so the flood was too small or did not leave the reservoir. If a second line still stands in front of the notch, the warnings now name it.
+- **Culverts close together: run again if two or more culvert links draw from the same model cells** (ACC, and FV1 with links on). Together they could take more water than was there.
+- **Quadtree FV1 with breach inside the terrain on an AMD or NVIDIA card: run again.** The breach never opened.
+- **NIT: run again if the grid is not a whole number of coarse cells, or has no-data cells.**
+- **A road breakline that leaves the grid** no longer has a gap of one cell at the edge. The flood moves only if water reached that gap.
+- **Other ACC, FV1, FV2 and DG2 floods from the Runner, and Screening floods, do not move.**
+- **Decks written by hand: run again if they hold a water level (HFIX, HVAR)** against dry ground on ACC or NIT, or against fast outflow on the other engines, or a side that is FREE on some cells only. The list is in `docs/CHANGELOG.md`.
+- **A dam started under Boann 16.2.0 starts over** instead of resuming, and Screening step 7 warns when it reuses a flood made by it.
+
 ## Boann 16.1.4 to 16.2.0: what moves and what to run again
 
 DamSafety Core went from Boann 16.1.4 to 16.2.0. What it means for a run:
@@ -1359,6 +1371,7 @@ Offline runs now use `offline_packs_20261029_full`. The older `offline_packs_202
 
 ## Not verified in this guide
 
+- The Boann 16.2.0 to 17.0.4 update (*Boann 16.2.0 to 17.0.4: what moves and what to run again*) was written from `DamSafety_Core/boann/hydro/version.py` at commit 1fd4e8b6, Boann's tests and old-against-new runs of small test valleys on the CPU. No real dam was run old against new, no GPU was used, and no QGIS window was opened for it.
 - The Boann 16.1.4 to 16.2.0 update (*Boann 16.1.4 to 16.2.0: what moves and what to run again*) was written from `DamSafety_Core/boann/hydro/version.py` at commit aa5485d7, Boann's tests and old-against-new runs of Boann's two test valleys on the CPU: ACC, quadtree ACC, NIT, FV1, quadtree FV1 and DG2 gave the same files, and FV2 moved only where the inflow was two cells from an open edge. No Runner or Screening deck was run old against new, and no QGIS window was opened for it.
 - The precision setting (*To choose the precision*), the rain wording and the measured figures in *Boann 15.0.1 to 16.1.0: what moves and what to run again* were written from the source and from old-against-new runs of Runner and Screening decks on one Windows PC. The Arc times are from that PC while it was in use. No QGIS window was opened for it.
 - The Boann 15.0.1 to 16.1.0 update (*Boann 15.0.1 to 16.1.0: what moves and what to run again*) was written from `DamSafety_Core/boann/hydro/version.py` and the Boann README at commit 7f270585. No QGIS window was opened and no heavy hydraulic gate was run for it.
