@@ -15,6 +15,7 @@ import numpy as np
 
 from . import conditioning as cond
 from . import terrain
+from .lisflood import Cancelled
 from .units import FT, MILE
 
 try:
@@ -161,7 +162,7 @@ OUTWARD = {"N": (0.0, 1.0), "S": (0.0, -1.0), "E": (1.0, 0.0), "W": (-1.0, 0.0)}
 
 
 def edge_decisions(rec, terrain_src, dem, depth, over_edges, tol_m, look_ahead_m,
-                   planning_cell=30.0, min_swath_m=400.0):
+                   planning_cell=30.0, min_swath_m=400.0, cancel=None):
     """For each edge the flood leaves through deeper than the tolerance: is there
     anything downstream that would matter? Traces the flow path from the
     deepest cell on that edge for `look_ahead_m` and looks for receptors within
@@ -180,7 +181,10 @@ def edge_decisions(rec, terrain_src, dem, depth, over_edges, tol_m, look_ahead_m
                     "look_ahead_mi": round(look_ahead_m / MILE, 1)}
         try:
             plan = terrain_src.read((cx - half, cy - half, cx + half, cy + half), planning_cell)
-            path, plen = terrain.trace_downstream(plan, (x, y), look_ahead_m * 1.25)
+            path, plen = terrain.trace_downstream(plan, (x, y), look_ahead_m * 1.25,
+                                                  cancel=cancel)
+        except Cancelled:
+            raise
         except Exception as ex:      # no terrain beyond: cannot tell, keep going
             rec_info.update({"extend": True, "reason": "no terrain beyond the edge to look "
                                                        "along ({})".format(str(ex)[:60])})

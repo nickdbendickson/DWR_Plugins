@@ -261,17 +261,18 @@ def _shore_runs(dem, water, other, cell, pool, prof, p, void=None):
     keys = np.array(sorted(hits))
     # one stretch: hits up to 3 cells apart that look the same way (within 90 degrees) and have low ground between
     # their feet as well, so the two banks of a pond a few cells wide are not one, nor joined round its end.
-    # Nodata on dry ground is left out, as in the shore profile; water, other water, off the grid, and high
-    # ground still end the stretch. Bounds, the water mask, nodata and elevation are all read on the same
-    # nearest cell, so neighbouring water or a hole does not change a dry cell's height.
+    # Nodata on dry ground is left out, as in the shore profile; the pond's own water, off the grid, and high
+    # ground end the stretch. Other water counts at its own height: a creek or pool at the toe, well below the
+    # pool, is low ground, water near the pool level is not; without a height it ends the stretch. All are read
+    # on the same nearest cell, so neighbouring water or a hole does not change a dry cell's height.
     pairs = cKDTree(np.column_stack([er[keys], ec[keys]])).query_pairs(3.0, p=np.inf, output_type="ndarray")
     a, b = keys[pairs[:, 0]], keys[pairs[:, 1]]
     link = vr[a] * vr[b] + vc[a] * vc[b] > 0.0
     foot = np.zeros(er.size)
     foot[keys] = [out[hits[i][3]] for i in keys]
-    wet_all = water if other is None else water | other
-    if void is not None:
-        wet_all = wet_all | void
+    ends = water if void is None else water | void
+    if other is not None:
+        ends = ends | (other & ~np.isfinite(dem))
     for t in np.arange(1, 10) / 10.0:
         mr, mc = vr[a] * (1 - t) + vr[b] * t, vc[a] * (1 - t) + vc[b] * t
         far = (foot[a] * (1 - t) + foot[b] * t) / np.maximum(np.hypot(mr, mc), 1e-6)
@@ -280,7 +281,7 @@ def _shore_runs(dem, water, other, cell, pool, prof, p, void=None):
         inside = (rr >= 0) & (rr < dem.shape[0]) & (cc >= 0) & (cc < dem.shape[1])
         rr, cc = np.clip(rr, 0, dem.shape[0] - 1), np.clip(cc, 0, dem.shape[1] - 1)
         z = dem[rr, cc]
-        link &= inside & ~wet_all[rr, cc] & (~np.isfinite(z) | (z <= pool - p.min_head_m))
+        link &= inside & ~ends[rr, cc] & (~np.isfinite(z) | (z <= pool - p.min_head_m))
     pairs = pairs[link]
     n, lab = connected_components(coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
                                              shape=(keys.size, keys.size)), directed=False)

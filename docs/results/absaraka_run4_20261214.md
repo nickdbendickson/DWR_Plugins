@@ -222,3 +222,7 @@ Needed from Nick: the correct breach location (old point 622,352 / 5,204,572, or
 - The vertical datum of the north and south DEM strips (carried from Run 3).
 - The provenance of the hand-made dam line beyond its file header and the config.
 - Every statement in the HEC-RAS 168 h section, and Grok Bot's statement of where the 79 h HEC breach line sat (consistent with the Docs & QA cell comparison, not checked against the 79 h plan files).
+
+## Note added 2026-12-27: top of dam decision
+
+On December 27, 2026 (CST), Nick set the top of dam for Absaraka DWR-2801 (ND00199) to **1071.09 ft NAVD88** (1070.0 ft NGVD 29 plus one VERTCON shift of 1.089 ft), with no crest raise or burn. This replaces **1072.18 ft**, which shifted the elevation twice. The 168 h run of record used the old top of dam, 1072.18 ft; the HEC-RAS 168 h datum note above records that value. The values above are kept as recorded. Use 1071.09 ft NAVD88 for new runs. Also recorded in [docs/RESULTS_LOG.md](../RESULTS_LOG.md).
