@@ -458,6 +458,9 @@ def default_answers(dams_folder=""):
         "start_pool": _shared_start_pool(), "start_wse_ft": None,
         "aux_crest_ft": None, "aux_length_ft": None,
         "tier": workflow.TIER_LISFLOOD, "cell_m": workflow.DEFAULT_CELL_M,
+        # 3.197.0: the first domain and the clock, same starting values as the run tool
+        "length_mi": 4.0, "half_width_mi": 1.0, "duration_hr": 0.0,
+        "crest_burn": workflow.CREST_BURN_DEFAULT,
     }
 
 
@@ -504,6 +507,11 @@ def build_rundam_params(a):
     p["MANNING"] = float(a.get("manning_n", 0.05))
     p["TIER"] = TIER_IDS.index(a.get("tier", workflow.TIER_LISFLOOD))
     p["CELL"] = float(a.get("cell_m", 4.0))
+    # 3.197.0: first domain and clock, asked on the Models page (tool defaults 4 mi / 1 mi / auto)
+    p["LENGTH_MI"] = float(a.get("length_mi", 4.0))
+    p["HALF_WIDTH_MI"] = float(a.get("half_width_mi", 1.0))
+    p["DURATION_HR"] = float(a.get("duration_hr", 0.0) or 0.0)
+    p["CREST_BURN"] = bool(a.get("crest_burn", workflow.CREST_BURN_DEFAULT))
     # Boann, fast (algorithms.FLOOD_ENGINES index 1). The wizard does not ask yet; a window
     # that has an engine choice passes it as answers["engine"].
     p["FLOOD_ENGINE"] = int(a["engine"]) if a.get("engine") is not None else 1
@@ -525,6 +533,45 @@ def build_rundam_params(a):
         if ed in ids:
             p["ELEV_DATUM"] = ids.index(ed)
     return p
+
+
+def inspect_dem_z(path, choice="auto"):
+    """(status, message) of the Terrain-page DEM unit check.
+
+    status is one of:
+      ok            the run's resolve_dem_z accepted this choice
+      missing_unit  Detect from the raster found no unit; choose Meters or Feet
+      file_problem  no unit choice reads this raster (scale, offset, vertical shift, ...)
+      unchecked     the file was not opened (missing path, layer id, no GDAL)
+
+    3.197.0: a unitless VRT used to pass Terrain and fail at Run. resolve_dem_z is the same
+    check the run uses. An empty message is not proof the raster records a unit."""
+    text = str(path or "").split("|", 1)[0]
+    if not text or not os.path.isfile(text):
+        return "unchecked", ""
+    choice = choice or "auto"
+    try:
+        gdal_io.resolve_dem_z(text, choice)
+    except ValueError as e:
+        msg = str(e)
+        if "No unit choice reads this file right" in msg:
+            return "file_problem", msg
+        if choice == "auto" or choice in (None, ""):
+            return "missing_unit", (
+                "This DEM records no elevation unit that 'Detect from the raster' can use. "
+                "Choose Meters or Feet on this page. {}".format(msg))
+        return "file_problem", msg
+    except Exception:                                            # noqa - GDAL missing / unreadable
+        return "unchecked", ""
+    return "ok", ""
+
+
+def auto_z_problem(path, choice="auto"):
+    """The Terrain-page error for this DEM and unit choice, or "" when there is none to show.
+
+    Kept for callers that only need the message. Status comes from inspect_dem_z."""
+    status, message = inspect_dem_z(path, choice)
+    return message if status in ("missing_unit", "file_problem") else ""
 
 
 def elev_datum_from_inventory(text):
@@ -606,7 +653,13 @@ def validate_page(page, a, exists=os.path.isfile, isdir=os.path.isdir, models=No
         if a.get("manning_id") and a.get("nlcd_id"):
             warnings.append("Both a Manning's n raster and an NLCD raster are set: the n "
                             "raster is used and the NLCD raster ignored.")
-        if a.get("z_units") == "auto":
+        # 3.197.0: check the raster here, including an explicit Meters / Feet choice, so a
+        # file no unit can read is not waved through after the user leaves Detect.
+        status, problem = inspect_dem_z(a.get("dem_path") or a.get("dem_id") or "",
+                                        a.get("z_units") or "auto")
+        if problem:
+            errors.append(problem)
+        elif a.get("z_units") == "auto":
             warnings.append("Elevation units 'detect': only units recorded in the raster are "
                             "trusted; check the units note in the run report.")
     elif page == "scenario":
@@ -666,6 +719,15 @@ def validate_page(page, a, exists=os.path.isfile, isdir=os.path.isdir, models=No
         if workflow.no_breach_tier_problem(a.get("scenario"), a.get("tier")):
             errors.append(workflow.no_breach_tier_problem(a.get("scenario"), a.get("tier")))
         cell = a.get("cell_m")
+        length = a.get("length_mi", 4.0)
+        half = a.get("half_width_mi", 1.0)
+        dur = a.get("duration_hr", 0.0)
+        if length is None or float(length) < 0.25:
+            errors.append("The first-domain length must be at least 0.25 mi.")
+        if half is None or float(half) < 0.1:
+            errors.append("The first-domain half-width must be at least 0.1 mi.")
+        if dur is not None and float(dur) < 0.0:
+            errors.append("The simulation duration cannot be negative (0 = automatic).")
         if cell is None or cell < 1.0:
             errors.append("The cell size must be at least 1 m.")
         elif cell_finer_than_dem(a.get("dem_cell_m"), cell) and not a.get("fine_cell_ok"):
@@ -844,7 +906,14 @@ def review_text(a, estimate=None, warnings=()):
     lines += ["", "Models",
               "  {}".format(TIER_LABELS.get(a.get("tier"), a.get("tier"))),
               "  Flood engine: {}".format(engine_text(a)),
-              "  Cell size: {:g} m".format(a.get("cell_m", 4.0))]
+              "  Cell size: {:g} m".format(a.get("cell_m", 4.0)),
+              "  First domain: {:g} mi downstream, {:g} mi half-width".format(
+                  float(a.get("length_mi", 4.0)), float(a.get("half_width_mi", 1.0))),
+              "  Duration: {}".format(
+                  "automatic" if not a.get("duration_hr") else
+                  "{:g} h".format(float(a.get("duration_hr")))),
+              "  Crest burn: {}".format(
+                  "on" if a.get("crest_burn", workflow.CREST_BURN_DEFAULT) else "off")]
     if estimate:
         lines += ["", "Run time"] + ["  " + ln for ln in estimate]
     if a.get("record_notes"):

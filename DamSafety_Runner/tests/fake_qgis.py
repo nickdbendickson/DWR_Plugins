@@ -448,10 +448,32 @@ def install():
     qgis = types.ModuleType("qgis")
     qgis.core = core
     pyqt = types.ModuleType("qgis.PyQt")
+
+    class _StubApp(object):                                  # DamSafety_Core/ui/ui_fit.py: no screen
+        @staticmethod                                        # -> fit_window keeps the preferred size
+        def primaryScreen():
+            return None
+
+        @staticmethod
+        def screenAt(*a):
+            return None
+
+        @staticmethod
+        def processEvents():
+            pass
+
+    # Names DamSafety_Core/ui/ui_fit.py imports at module load, so wizard.py / dialog.py can be
+    # (re)imported under this stub in any test order (ui_fit.py is a three-line shim onto Core's).
+    _extra = {"QtCore": {"Qt": _Any(), "QSize": _Any},
+              "QtGui": {"QCursor": _Any()},
+              "QtWidgets": {"QApplication": _StubApp, "QScrollArea": _Any, "QSizePolicy": _Any,
+                            "QVBoxLayout": _Any, "QWidget": _Any}}
     for sub in ("QtCore", "QtGui", "QtWidgets"):
         m = types.ModuleType("qgis.PyQt." + sub)
         for n in ("QIcon", "QUrl", "QDesktopServices", "QAction"):
             setattr(m, n, _Any)
+        for n, v in _extra[sub].items():
+            setattr(m, n, v)
         setattr(pyqt, sub, m)
         sys.modules["qgis.PyQt." + sub] = m
     qgis.PyQt = pyqt

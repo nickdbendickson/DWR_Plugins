@@ -666,7 +666,7 @@ def defaults(alg, dams_folder, dam_id, settings=None):
             p["FORCE_ANUGA"] = True
             p["TIER"] = 1
         # 3.15.0: both are on in the tool itself; the window only passes a switch turned off
-        if not S.get("crest_burn", True):
+        if not S.get("crest_burn", workflow.CREST_BURN_DEFAULT):
             p["CREST_BURN"] = False
         if not S.get("grid_refine", True):
             p["GRID_REFINE"] = False

@@ -27,6 +27,15 @@ from . import lisflood as lfmod
 
 WIDTH_DEFAULT_M = 8.0
 MIN_STEP_M = 0.5
+# How often a long crest sample / deck write polls Cancel. Absaraka's 1 m VRT is 6.45 M
+# crest points; without this, QGIS Cancel sat 50-80 s after "Run 1 with Boann".
+_CANCEL_EVERY = 8
+
+
+def _raise_if_cancelled(cancel):
+    """Raise lisflood.Cancelled when cancel() is true."""
+    if cancel is not None and cancel():
+        raise lfmod.Cancelled("cancelled")
 
 
 def takes(exe):
@@ -110,22 +119,24 @@ class CrestSource:
         return m
 
 
-def densify(xy, step):
+def densify(xy, step, cancel=None):
     """Points every `step` along a polyline, its vertices kept."""
     xy = np.asarray(xy, float)
     pts = [xy[0]]
-    for a, b in zip(xy[:-1], xy[1:]):
+    for i, (a, b) in enumerate(zip(xy[:-1], xy[1:])):
+        if i % 256 == 0:
+            _raise_if_cancelled(cancel)
         n = max(1, int(math.ceil(float(np.hypot(*(b - a))) / step)))
         for k in range(1, n + 1):
             pts.append(a + (b - a) * (k / n))
     return np.asarray(pts)
 
 
-def crest_line(xy, src, width_m=WIDTH_DEFAULT_M, chunk=200):
+def crest_line(xy, src, width_m=WIDTH_DEFAULT_M, chunk=200, cancel=None):
     """(m, 3) points along the line with the crest in metres, or None when no point is on the
     crest raster. Gaps are filled along the line from the points either side."""
     step = max(MIN_STEP_M, src.cell_m)
-    p = densify(xy, step)
+    p = densify(xy, step, cancel=cancel)
     if len(p) < 2:
         return None
     t = np.gradient(p, axis=0)
@@ -137,6 +148,7 @@ def crest_line(xy, src, width_m=WIDTH_DEFAULT_M, chunk=200):
     offs = np.linspace(-half, half, 2 * k + 1) if k else np.zeros(1)
     z = np.full(len(p), np.nan)
     for a in range(0, len(p), chunk):
+        _raise_if_cancelled(cancel)
         s = slice(a, min(len(p), a + chunk))
         q = p[s, None, :] + offs[None, :, None] * nrm[s, None, :]
         z[s] = src.window_max(q)
@@ -149,15 +161,17 @@ def crest_line(xy, src, width_m=WIDTH_DEFAULT_M, chunk=200):
     return np.column_stack([p, z])
 
 
-def build(lines, src, width_m=WIDTH_DEFAULT_M, log=None):
+def build(lines, src, width_m=WIDTH_DEFAULT_M, log=None, cancel=None):
     """[(name, (m, 3) array)] for the lines ([(name, (n, 2) xy)] in the model CRS) with a crest
     from `src` (CrestSource); lines off the raster are left out (counted in the log)."""
     out, missed = [], 0
-    for name, xy in lines:
+    for i, (name, xy) in enumerate(lines):
+        if i % _CANCEL_EVERY == 0:
+            _raise_if_cancelled(cancel)
         xy = np.asarray(xy, float)
         if len(xy) < 2:
             continue
-        c = crest_line(xy, src, width_m)
+        c = crest_line(xy, src, width_m, cancel=cancel)
         if c is None:
             missed += 1
             continue
@@ -173,15 +187,18 @@ def build(lines, src, width_m=WIDTH_DEFAULT_M, log=None):
     return out
 
 
-def write(path, lines, x0, y0):
+def write(path, lines, x0, y0, cancel=None):
     """The deck's breakline file: GeoJSON LineStrings in the deck's local coordinates (the
     model grid's lower-left corner at 0, 0), crest in metres as each vertex's z."""
     feats = []
-    for name, c in lines:
+    for i, (name, c) in enumerate(lines):
+        if i % _CANCEL_EVERY == 0:
+            _raise_if_cancelled(cancel)
         feats.append({"type": "Feature", "properties": {"name": str(name)},
                       "geometry": {"type": "LineString",
                                    "coordinates": [[round(float(x - x0), 3), round(float(y - y0), 3),
                                                     round(float(z), 3)] for x, y, z in c]}})
+    _raise_if_cancelled(cancel)
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"type": "FeatureCollection", "features": feats}, f)
     return path
@@ -209,7 +226,7 @@ def _meets(xy, box):
     return bool((ok & (lo <= hi)).any())
 
 
-def on_grid(lines, box, margin=0.0):
+def on_grid(lines, box, margin=0.0, cancel=None):
     """3.154.0: the lines that meet the model grid of a pass (box = (x0, y0, x1, y1) in the model
     CRS, border included, widened by margin on every side), in their order: the lines Boann's
     own test (breakline._touches) counts as on the grid. A line of fewer than two vertices gives
@@ -220,7 +237,13 @@ def on_grid(lines, box, margin=0.0):
     keeps around the dam can miss it; lisflood.breaklines_on_grid leaves them out of that
     pass's deck."""
     b = (box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin)
-    return [(n, c) for n, c in lines if len(c) >= 2 and _meets(c, b)]
+    out = []
+    for i, (n, c) in enumerate(lines):
+        if i % _CANCEL_EVERY == 0:
+            _raise_if_cancelled(cancel)
+        if len(c) >= 2 and _meets(c, b):
+            out.append((n, c))
+    return out
 
 
 def key(lines):
@@ -343,7 +366,7 @@ def _sample_beds(samples, dem, lowered, bed):
     return out
 
 
-def open_for_cuts(lines, dem_before, notches):
+def open_for_cuts(lines, dem_before, notches, cancel=None):
     """(lines, n_lowered). Crest samples on a face the notch opened are lowered to the higher
     of that face's final beds. A neighbour already at or below the cut counts as open; a
     neighbour that still stands above the cut keeps the road crest. Samples on any other face,
@@ -361,7 +384,9 @@ def open_for_cuts(lines, dem_before, notches):
         return lines, 0
     step = max(0.125 * float(dem_before.dx), 0.5)
     out, n_low = [], 0
-    for name, c in lines:
+    for i, (name, c) in enumerate(lines):
+        if i % _CANCEL_EVERY == 0:
+            _raise_if_cancelled(cancel)
         c = np.asarray(c, float)
         if c.ndim != 2 or c.shape[1] < 3 or len(c) < 2:
             out.append((name, np.array(c, dtype=float, copy=True)))
@@ -733,7 +758,8 @@ def _bridge_openings(bridges):
     return out
 
 
-def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT_DIP_MIN_M):
+def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT_DIP_MIN_M,
+                       cancel=None):
     """(lines, records): carry each road / rail breakline crest across the bare-earth cut at
     every culvert link that crosses it.
 
@@ -767,7 +793,9 @@ def bridge_culvert_cuts(lines, culverts, bridges=(), log=None, dip_min_m=CULVERT
     brs = _bridge_openings(bridges)
     out, records = [], []
     any_changed = False
-    for name, c in lines:
+    for i, (name, c) in enumerate(lines):
+        if i % _CANCEL_EVERY == 0:
+            _raise_if_cancelled(cancel)
         lines_c = c
         c = np.asarray(c, float)
         if c.ndim != 2 or c.shape[1] < 3 or len(c) < 2:

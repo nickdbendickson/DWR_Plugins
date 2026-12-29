@@ -634,7 +634,7 @@ TEMPLATE = {
         "anuga_fine_area_m2": 100.0, "anuga_coarse_area_m2": 1000.0,
         "anuga_near_field_mi": 1.0, "anuga_buffer_m": 500.0,
         "arrival_contours_hr": [0.25, 0.5, 1.0, 2.0, 4.0, 8.0],
-        "crest_burn": True, "crest_burn_dem": None, "grid_refine": True,
+        "crest_burn": workflow.CREST_BURN_DEFAULT, "crest_burn_dem": None, "grid_refine": True,
         "breakline_dem": None, "breakline_dem_z": "auto", "breakline_width_m": None,
         "grid_check_cell_m": workflow.GRID_CHECK_CELL_M, "dam_point_check": workflow.dpc.DEFAULT_MODE,
         "breach_site": "main", "dam_line_ridge_snap_m": workflow.crest_snap.SEARCH_M,
@@ -1282,6 +1282,8 @@ def build_settings(cfg, opts, need_models=True):
                 continue                                   # resolved by find_models
             if v is None and key in ("initial_length_mi", "half_width_mi"):
                 continue                                   # null = left out: sized from the volume
+            if v is None and key == "crest_burn":
+                continue                                   # null = the GUI / RunSettings default (on)
             if key == "sim_time_hr" and not v:
                 v = None                                   # 0 = automatic, as in QGIS
             if key == "sim_max_hr" and not v:

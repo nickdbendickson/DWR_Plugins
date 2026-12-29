@@ -52,6 +52,9 @@ FIELD_TIPS = {
     "res": ("Grid spacing of the downloaded terrain. 10 m is right for screening; 1 m is only "
             "needed for the dam face itself."),
     "cell": ("Terrain grid the model runs on. Finer = slower. 10 m matches the 3DEP download."),
+    "length": ("How far downstream the first model domain reaches. The run tool starts at 4 mi."),
+    "half": ("Half-width of the first domain either side of the flow path. The run tool starts at 1 mi."),
+    "duration": ("Hours of flood to simulate. 0 = the tool estimates it."),
 }
 TIP_HINT = "(i) Hover any field for what it means."
 
@@ -1110,6 +1113,10 @@ def _classes():
             form.addRow("DEM elevation units", self.z)
             self.z.setToolTip(FIELD_TIPS["zunit"])
             self.z.setWhatsThis(FIELD_TIPS["zunit"])          # Shift+F1 from the keyboard
+            # 3.197.0: Detect from the raster is checked here, not only at Run
+            self.z_note = W.QLabel("")
+            self.z_note.setWordWrap(True)
+            form.addRow("", self.z_note)
             self.dem_res.setToolTip(FIELD_TIPS["res"])
             self.dem_res.setWhatsThis(FIELD_TIPS["res"])
             form.addRow("Dams folder", box)
@@ -1132,6 +1139,8 @@ def _classes():
                         self.n.valueChanged):
                 sig.connect(self.sync_advanced)
             self.dem.currentIndexChanged.connect(self.show_coverage)
+            self.dem.currentIndexChanged.connect(self.show_units)
+            self.z.currentIndexChanged.connect(self.show_units)
 
         def sync_advanced(self, *_):
             parts = ["Manning's n {:.3f}".format(self.n.value())]
@@ -1173,6 +1182,28 @@ def _classes():
             self.coverage.setText("{} {}".format(mark, text))
             self.coverage.setStyleSheet("color: {};".format(colour if state != "empty"
                                                             else TOKENS["muted"]))
+            self.show_units()
+
+        @_safe(what="the DEM elevation units check")
+        def show_units(self, *_):
+            """3.197.0: say on this page when Detect from the raster cannot read a unit."""
+            z = self.z.currentData() or "auto"
+            path = _dem_source_path(self.dem.currentData() or "")
+            status, problem = wl.inspect_dem_z(path, z)
+            if problem:
+                mark, colour = ROW_MARKS["bad"]
+                self.z_note.setText("{} {}".format(mark, problem))
+                self.z_note.setStyleSheet("color: {};".format(colour))
+            elif status == "ok" and z == "auto":
+                mark, colour = ROW_MARKS["ok"]
+                self.z_note.setText("{} The raster records an elevation unit.".format(mark))
+                self.z_note.setStyleSheet("color: {};".format(colour))
+            elif status == "unchecked" and path and z == "auto":
+                mark, colour = ROW_MARKS["empty"]
+                self.z_note.setText("{} Elevation units could not be checked on this page.".format(mark))
+                self.z_note.setStyleSheet("color: {};".format(TOKENS["muted"]))
+            else:
+                self.z_note.setText("")
 
         def _dem_algorithm(self):
             """Screening's full Download DEM, else the Runner's USGS-3DEP-for-one-dam tool."""
@@ -1258,6 +1289,7 @@ def _classes():
             fill_layers(self.manning, "raster", True, a.get("manning_id", ""))
             self.z.setCurrentIndex(max(self.z.findData(a.get("z_units", "auto")), 0))
             self.n.setValue(a.get("manning_n", 0.05))
+            self.show_units()
             dams = a.get("dams_folder") or ""
             if wl._in_suite_pack(dams):        # the pack is read-only: never default to it
                 dams = ""
@@ -1276,6 +1308,7 @@ def _classes():
             a = self.answers()
             a["dem_id"] = self.dem.currentData() or ""
             a["dem_name"] = self.dem.currentText()
+            a["dem_path"] = _dem_source_path(a["dem_id"])
             a["z_units"] = self.z.currentData() or "auto"
             a["nlcd_id"] = self.nlcd.currentData() or ""
             a["nlcd_name"] = self.nlcd.currentText()
@@ -1430,6 +1463,32 @@ def _classes():
             form.addRow("Cell size (m; 10 m = 32.8 ft)", self.cell)
             self.cell.setToolTip(FIELD_TIPS["cell"])
             self.cell.setWhatsThis(FIELD_TIPS["cell"])
+            # 3.197.0: the first domain and the clock, same starting values as the run tool
+            self.length = W.QDoubleSpinBox()
+            self.length.setDecimals(2)
+            self.length.setRange(0.25, 200.0)
+            self.length.setSingleStep(0.5)
+            self.length.setValue(4.0)
+            self.length.setSuffix(" mi")
+            self.half_width = W.QDoubleSpinBox()
+            self.half_width.setDecimals(2)
+            self.half_width.setRange(0.1, 100.0)
+            self.half_width.setSingleStep(0.1)
+            self.half_width.setValue(1.0)
+            self.half_width.setSuffix(" mi")
+            self.duration = W.QDoubleSpinBox()
+            self.duration.setDecimals(1)
+            self.duration.setRange(0.0, 336.0)
+            self.duration.setSingleStep(1.0)
+            self.duration.setValue(0.0)
+            self.duration.setSuffix(" h")
+            self.duration.setSpecialValueText("automatic")
+            self.crest_burn = W.QCheckBox("Crest burn: keep road and rail embankments")
+            self.crest_burn.setChecked(True)
+            form.addRow("First domain: downstream length", self.length)
+            form.addRow("First domain: half-width", self.half_width)
+            form.addRow("Simulation duration (0 = automatic)", self.duration)
+            form.addRow("", self.crest_burn)
             outer.addLayout(form)
             self.dem_note = W.QLabel("")           # 3.168.0: a DEM coarser than the cell
             self.dem_note.setWordWrap(True)
@@ -1469,6 +1528,10 @@ def _classes():
             a["final_run"] = bool(self.final_run.isChecked())
             a["dem_cell_m"] = _dem_cell_m(a.get("dem_id"))
             a["fine_cell_ok"] = bool(self.fine_ok.isChecked() or self.final_run.isChecked())
+            a["length_mi"] = float(self.length.value())
+            a["half_width_mi"] = float(self.half_width.value())
+            a["duration_hr"] = float(self.duration.value())
+            a["crest_burn"] = bool(self.crest_burn.isChecked())
             return a
 
         def show_dem_note(self, a):
@@ -1490,6 +1553,10 @@ def _classes():
             eng = a.get("engine")
             self.engine.setCurrentIndex(max(self.engine.findData(1 if eng is None else eng), 0))
             self.final_run.setChecked(bool(a.get("final_run")))
+            self.length.setValue(float(a.get("length_mi", 4.0)))
+            self.half_width.setValue(float(a.get("half_width_mi", 1.0)))
+            self.duration.setValue(float(a.get("duration_hr", 0.0) or 0.0))
+            self.crest_burn.setChecked(bool(a.get("crest_burn", True)))
             self.result.setText("Press the button to time a small test flood on this computer "
                                 "and estimate this dam's run.")
             self.rescale()

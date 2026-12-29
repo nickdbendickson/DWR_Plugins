@@ -160,6 +160,10 @@ GRID_REFINE_CELL_M = 10.0
 # rose 0.36 -> 0.43 -> 0.57 from 20 -> 10 -> 5 m, and Soukup (DWR-2653) FV1 4 m matched the 2 m
 # reference. A saved setting or a typed cell is kept as given.
 DEFAULT_CELL_M = 4.0
+# 3.15.0 / 3.197.0: crest burn is on in the GUI tool, the Processing default, RunSettings and
+# the CLI template. One constant so those four cannot drift. A study that turns it off does so
+# explicitly (CREST_BURN / model.crest_burn / the window check box).
+CREST_BURN_DEFAULT = True
 # 3.136.0: the "Final run (EAP)" preset: Boann shock-capturing FV1 on FINAL_RUN_CELL_M cells (a
 # finer cell the engineer set is kept). FV1 is the engine every outside check of Boann measured
 # (Soukup B24, Malpasset, Toce, EA suite) and gives the velocities the depth x velocity hazard uses.
@@ -322,7 +326,7 @@ class RunSettings:
         # the run's own DEM when it is 2 m or finer, else the suite data folder's DEM (USGS 3DEP
         # 1 m for the road cells it does not cover), else USGS 3DEP 1 m downloaded into the
         # suite's terrain cache (crest_burn_download).
-        self.crest_burn = True
+        self.crest_burn = CREST_BURN_DEFAULT
         self.crest_burn_dem = ""
         self.crest_burn_lines = []
         self.crest_burn_data_folder = ""
@@ -3466,7 +3470,9 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                      "give breakline_dem")
             src = blmod.CrestSource(path, getattr(dem, "crs_wkt", None), zf)
             out = blmod.build(lines, src, getattr(st, "breakline_width_m", None)
-                              or blmod.WIDTH_DEFAULT_M, log=log)
+                              or blmod.WIDTH_DEFAULT_M, log=log, cancel=cancel)
+        except lfmod.Cancelled:
+            raise
         except (ValueError, RuntimeError, ImportError) as e:
             raise lfmod.ModelError("Boann breaklines: {}".format(e))
         _bl_cache["lines"] = out or None
@@ -3501,7 +3507,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                     openings.append((ln[0][0], ln[0][1], ln[-1][0], ln[-1][1]))
                 elif len(ln) == 1:
                     openings.append((ln[0][0], ln[0][1]))
-        bridged, recs = blmod.bridge_culvert_cuts(lines, links, openings, log=log)
+        bridged, recs = blmod.bridge_culvert_cuts(lines, links, openings, log=log, cancel=cancel)
         report["boann_breakline_culvert_bridges"] = recs
         return bridged
 
@@ -3512,7 +3518,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         before, notches = _cut_open["before"], _cut_open["notches"]
         if not lines or not notches or before is None:
             return lines
-        opened, n_low = blmod.open_for_cuts(lines, before, notches)
+        opened, n_low = blmod.open_for_cuts(lines, before, notches, cancel=cancel)
         left = blmod.crest_seals(opened, before, notches)
         report["boann_breakline_openings"] = {
             "vertices": int(n_low), "cuts": len(notches), "still_sealed": len(left)}
@@ -4548,7 +4554,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         marker = os.path.join(wd, lfmod.STABILITY_MARKER)
         if not stability["on"] and os.path.exists(marker):
             os.remove(marker)
-        par = lfmod.write_inputs(wd, dem, inflow_xy, hyd, lst, inflow_line=inline)
+        par = lfmod.write_inputs(wd, dem, inflow_xy, hyd, lst, inflow_line=inline, cancel=cancel)
         _nd_msg = lfmod.nodata_edges_message(lst)
         if _nd_msg:
             log(_nd_msg)
@@ -4577,7 +4583,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 "it again with theta {:g} and CFL {:g}.".format(eng_nm, err, lfmod.STABLE_THETA,
                                                                 lfmod.stable_cfl(st.lisflood_exe)))
             lst = settings()
-            par = lfmod.write_inputs(wd, dem, inflow_xy, hyd, lst, inflow_line=inline)
+            par = lfmod.write_inputs(wd, dem, inflow_xy, hyd, lst, inflow_line=inline, cancel=cancel)
             runtime += lfmod.run(wd, par, lst, prog, cancel, log)
             _note_wall(lst, "lisflood" + tag + " (stable re-run)")
             env = lfmod.read_results(wd, dem, lst, hyd)
@@ -4622,7 +4628,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                     "above or below all four neighbours): the run went unstable. Running it again "
                     "with CFL {:g}.".format(eng_nm, pct, cfl_new))
                 lst = settings()
-                par = lfmod.write_inputs(wd, dem, inflow_xy, hyd, lst, inflow_line=inline)
+                par = lfmod.write_inputs(wd, dem, inflow_xy, hyd, lst, inflow_line=inline, cancel=cancel)
                 runtime += lfmod.run(wd, par, lst, prog, cancel, log)
                 _note_wall(lst, "lisflood" + tag + " (stable re-run)")
                 env = lfmod.read_results(wd, dem, lst, hyd)

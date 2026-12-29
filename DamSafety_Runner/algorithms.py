@@ -989,7 +989,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   workflow.DEFAULT_CELL_M, minimum=0.5)
         # 3.15.0: crest-burn terrain prep and the automatic finer grid (both on by default)
         self._bool("CREST_BURN", "Crest burn: keep road and rail embankments (on by default)",
-                   True, advanced=True, help=(
+                   workflow.CREST_BURN_DEFAULT, advanced=True, help=(
                        "Raise each model cell a road or railway crosses (the Roads / Railways "
                        "layers) to the highest 1 m ground inside it, so embankments the cell "
                        "average flattens still hold water back. Never lowers a cell; the traced "
