@@ -16,6 +16,7 @@ are a signed-off data file, and nothing uses them until an engineer signs them. 
     est = estimate(rows)                      # PAR, severity and warning bands: always
     est["fatalities"] is None                 # until a rate table is signed off
     est = estimate(rows, rates=signed_table)  # then the bands carry rates and it is filled in
+    est["fatalities"] is None                 # still, when the table has no rate for a flooded cell
 
 `rate_table_status()` says whether a table has been signed off, and the windows show PAR with
 "no fatality rate table has been signed off; loss of life is not estimated" until it is. A rate
@@ -170,7 +171,9 @@ def estimate(rows, when="night", rates=None):
          "rates_text", "when", "worst"}
 
     `cells` is {(severity, band): {"par", "structures", "rate", "fatalities"}}. "fatalities" is
-    None for the whole estimate until a rate table is signed off.
+    None for the whole estimate until a rate table is signed off. It is None too when the signed-off
+    table has no readable rate for a cell with a flooded structure in it: "rates_ok" stays True
+    and that cell has "rate" None, so a caller can name the cells that are missing.
 
     Structures with no known arrival time are counted as having no warning (UNKNOWN_WARNING_BAND)
     and tallied in "arrival_unknown" / "par_arrival_unknown" so the assumption can be reported."""
@@ -207,7 +210,10 @@ def estimate(rows, when="night", rates=None):
             cell["rate"] = rate
             if rate is None:
                 cell["fatalities"] = None
-                total = None if total is None else total
+                # a cell with no signed-off rate: the estimate is incomplete, so there is no
+                # total (the PAR of that cell must not be silently dropped from a number that
+                # is reported as complete)
+                total = None
                 continue
             cell["fatalities"] = cell["par"] * rate
             if total is not None:

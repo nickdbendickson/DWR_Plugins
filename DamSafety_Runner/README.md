@@ -5,6 +5,21 @@ with **LISFLOOD-FP** and, optionally, **ANUGA**, following the North Dakota Dam 
 Standards Policy (REG_05.2026). It writes the rasters the ND hazard classification plugin
 reads:
 
+## New in 3.191.0: top of dam, culverts and breaklines from the offline pack
+
+- The dam wizard fills the top of dam (`TOP_FT`) from the DWR crest, or from the maximum-pool
+  elevation when the record has no crest. If you keep that value, the wizard passes the
+  inventory's vertical datum, and the run converts NGVD 29 to NAVD88 with VERTCON.
+- `RAISE_CREST` (advanced) is **off by default**: the model cells along the dam line are not
+  raised to the top of dam unless you turn it on.
+- Inventory-matched culverts are used by default (`CULVERT_BURN_MATCHED` on). Unmatched culvert
+  guesses are only listed in `culvert_candidates.csv` (`CULVERT_BURN_GUESSES` off).
+- A blank `CULVERT_INVENTORY` loads the offline pack's NBI and any NDDOT inventories.
+- The QGIS run tools load the pack's NG911 roads, county roads and NARN railroads as Boann
+  breaklines when the run has none, whether or not receptor roads or rail are given.
+
+Details: [docs/USER_GUIDE.md](../docs/USER_GUIDE.md#top-of-dam-culverts-and-breaklines-from-the-offline-pack-runner-31910-822).
+
 ## Breach volume and the HEC-RAS breach (3.16.2, 3.16.4)
 
 - **Sunny-day breach:** the breach equations use **Vw = the dam's maximum storage** (DWR
@@ -1022,7 +1037,9 @@ The same hook classifies each sensitivity case.
 
 ### Inputs worth getting right
 
-- **Top of dam elevation**, in the DEM's vertical datum. Without it the plugin takes the
+- **Top of dam elevation**, in the DEM's vertical datum, or in the datum given by
+  `ELEV_DATUM`. From 3.191.0 the dam wizard fills it from the DWR inventory (above).
+  Without it the plugin takes the
   highest DEM point within 30 m of the dam point and says so in the report.
 - **Surface area at the top of dam.** Without it the storage curve assumes volume grows
   with depth squared.

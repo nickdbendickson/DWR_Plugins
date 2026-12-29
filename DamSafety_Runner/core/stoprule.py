@@ -74,11 +74,11 @@ def coarse_grid(dem, max_cells=MAX_TRACE_CELLS):
     return Grid(m, dem.x0, dem.y0, dem.dx * k, crs_wkt=dem.crs_wkt)
 
 
-def flow_path(dem, start_xy):
+def flow_path(dem, start_xy, cancel=None):
     """Steepest-descent path from start_xy to the edge of the domain (list of (x, y))."""
     g = coarse_grid(dem)
     w, h = terrain.bounds_size(g.bounds)
-    path, _length = terrain.trace_downstream(g, start_xy, 4.0 * (w + h))
+    path, _length = terrain.trace_downstream(g, start_xy, 4.0 * (w + h), cancel=cancel)
     return path
 
 

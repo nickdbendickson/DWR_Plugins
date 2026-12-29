@@ -1,4 +1,4 @@
-"""Runner 3.197.0: Job F GUI setup findings (DWR-2801, macOS).
+"""Runner 3.198.0: Job F GUI setup findings (DWR-2801, macOS).
 
 1. Detect from the raster on a unitless VRT is refused on the Terrain page.
 2. Crest burn defaults on in the GUI, Processing, RunSettings and the CLI.
