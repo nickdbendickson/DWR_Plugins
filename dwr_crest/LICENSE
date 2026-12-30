@@ -6,6 +6,10 @@ the copyright holder's permission. This matches the license of the Crest app
 in the DamIT repository. Bundled or downloaded third-party components keep
 their own licenses.
 
+Exception: the Crest engine core (the files listed in
+scripts/core-manifest.json) is NOT under this license. It is proprietary, under
+the terms in ENGINE_CORE_LICENSE.txt.
+
 SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 
 # PolyForm Noncommercial License 1.0.0

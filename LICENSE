@@ -28,7 +28,11 @@ GPL-compatible — this is also the QGIS plugin-repository requirement.
 
 The standalone Crest app in dwr_crest/ is licensed under the PolyForm
 Noncommercial License 1.0.0 — see dwr_crest/LICENSE. This file does not
-override that license.
+override that license. The Crest engine core inside it (the files listed in
+dwr_crest/scripts/core-manifest.json) is the exception: it is proprietary,
+under the terms in dwr_crest/ENGINE_CORE_LICENSE.txt: all rights reserved, and
+no use, copying, modification or distribution without the copyright holder's
+written permission.
 
 The standalone AI tools (Heim and Vor) now live in the damit repository
 (damit_ai/) and are licensed under the PolyForm Noncommercial License 1.0.0 —

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-30 (license of the engine core)
+
+- **The shared engine core is proprietary.** The files in `scripts/core-manifest.json` are no longer under the PolyForm
+  Noncommercial License: `ENGINE_CORE_LICENSE.txt` holds their terms (all rights reserved), the same as DamIT Desk's. The
+  rest of the app stays PolyForm. Copies published before this keep the terms they came with. No engine file changes.
+
 ## 2026-12-25 (engine 2026.12.25, from damit: bends in the routed flood, empty receptor lists)
 
 - **The routed flood follows a valley round its bends.** Distance down the traced channel is measured along the channel, so
