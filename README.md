@@ -163,7 +163,8 @@ Windows, Linux x64 and Apple Silicon.
 
 License: the plugins are GPL-3.0-or-later. The Boann flood engine in `DamSafety_Core/boann/` is
 not: it is proprietary, under [DamSafety_Core/BOANN_LICENSE.txt](DamSafety_Core/BOANN_LICENSE.txt).
-See [LICENSE](LICENSE).
+The engine core of the Crest app is proprietary too, under
+[dwr_crest/ENGINE_CORE_LICENSE.txt](dwr_crest/ENGINE_CORE_LICENSE.txt). See [LICENSE](LICENSE).
 
 Repository: https://github.com/nickdbendickson/DWR_Plugins (issues:
 https://github.com/nickdbendickson/DWR_Plugins/issues). LISFLOOD-FP 8.3 is GPL-3.0 (University of
