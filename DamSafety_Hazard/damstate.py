@@ -109,17 +109,25 @@ def _find_layer(proj, lyr):
 
 
 def _is_temporary(lyr, dam_folder):
-    """A layer that will not be there later: a scratch layer, or a file in the system's temp
-    folder (a Processing output). A file inside the dam folder is the dam's own."""
+    """A layer that will not be there later: a scratch layer, or a file in a temp folder (a
+    Processing output). A file inside the dam folder is the dam's own. The paths are compared
+    here as well because QGIS's isTemporary() compares them as text, which misses a Windows
+    path written with '\\' and a temp folder set in the Processing options."""
+    import tempfile
+    from qgis.core import QgsProcessingUtils, QgsProviderRegistry
     from .helpers import normalize_path
-    if not lyr.isTemporary():
-        return False
-    from qgis.core import QgsProviderRegistry
+    if lyr.providerType() == "memory":
+        return True
     parts = QgsProviderRegistry.instance().decodeUri(lyr.providerType(), lyr.source())
     # the file itself, also for a CSV, a zip member or a SpatiaLite table
     src = normalize_path(parts.get("path") or lyr.source().split("|")[0])
-    return lyr.providerType() == "memory" or not src.startswith(
-        normalize_path(dam_folder).rstrip("/\\") + os.sep)
+
+    def inside(folder):
+        return bool(folder) and src.startswith(normalize_path(folder).rstrip("/\\") + os.sep)
+    if inside(dam_folder):
+        return False
+    return (lyr.isTemporary() or inside(tempfile.gettempdir()) or
+            inside(QgsProcessingUtils.tempFolder()))
 
 
 def _carry_layers(proj, state, notes, dam_folder):

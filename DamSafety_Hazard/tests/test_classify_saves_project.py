@@ -201,6 +201,28 @@ def test_boundary_sources(d):
     assert "buffered) is a temporary layer" in w.log_text.toPlainText()
 
 
+def test_temporary_file_qgis_does_not_mark(d):
+    """isTemporary() False (a Windows path with backslashes) does not hide a temp file."""
+    from DamSafety_Hazard import damstate as DS
+
+    class Lyr:
+        def __init__(self, path):
+            self.path = path
+
+        def providerType(self):
+            return "ogr"
+
+        def source(self):
+            return self.path
+
+        def isTemporary(self):
+            return False
+    dam = os.path.join(d, "D10")
+    assert DS._is_temporary(Lyr(os.path.join(d, "out.gpkg")), dam)
+    assert not DS._is_temporary(Lyr(os.path.join(dam, "own.gpkg")), dam)
+    assert not DS._is_temporary(Lyr(os.path.join(ROOT, "x.gpkg")), dam)
+
+
 def main():
     d = tempfile.mkdtemp(prefix="hz_classify_save_")
     try:
