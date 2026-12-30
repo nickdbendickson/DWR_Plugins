@@ -133,7 +133,7 @@ STRUCT_ADVERSE_FT = 0.5        # a culvert whose outlet invert is this much abov
 # went over and back under a 1,500-2,000 ft weir crest 0.1-1.4 ft above the cell beds on 57-72%
 # of steps, and the step halved and doubled 512 times):
 # * the flow over a culvert's road takes the 2D equations ('Conn OverFlow Method 2D=True', as
-#   the dam connection), not the weir equation, so a weir crest near the water surface does
+#   the dam connection of an overtopping breach), not the weir equation, so a weir crest near the water surface does
 #   not switch on and off every step (NDBREACH_HECRAS_STRUCT_OVERFLOW_2D, 0 = weir equation);
 # * the connection line ends where the road stands less than STRUCT_CLIP_FT above the ground on
 #   both sides (no embankment there), instead of running up to STRUCT_MAX_HALF_FT each way over
@@ -146,6 +146,13 @@ STRUCT_ADVERSE_FT = 0.5        # a culvert whose outlet invert is this much abov
 #   above it) and the outlet is no higher than the inlet (all four had adverse barrels, one
 #   climbing 3.9 ft in 105 ft); surveyed inverts are kept (NDBREACH_HECRAS_SEAT_INVERTS, 0 = off).
 STRUCT_OVERFLOW_2D_ENV = "NDBREACH_HECRAS_STRUCT_OVERFLOW_2D"
+# 3.201.0 (Raleigh DWR-2710, HEC-RAS 6.6): with the 2D equations on the dam connection, a piping
+# breach reported up to 41,753 cfs through the pipe while no water left the reservoir or reached
+# the toe for 20 minutes. When the pipe collapsed, the full pool went through an opening most of
+# its final width: 80,891 cfs, against 54,300 cfs with the weir equation. So a piping breach takes
+# the weir equation at the dam. An overtopping breach drains from the start on the 2D equations
+# (70,400 cfs in the same test) and keeps them. 1 or 0 sets either method for every breach.
+DAM_OVERFLOW_2D_ENV = "NDBREACH_HECRAS_DAM_OVERFLOW_2D"
 STRUCT_CLIP_FT = 1.0
 STRUCT_CLIP_ENV = "NDBREACH_HECRAS_STRUCT_CLIP_FT"
 STRUCT_CLIP_SIDE_FT = 25.0     # the ground each side is read this far beyond the road's top
@@ -216,6 +223,12 @@ def _env_flag(name, default=True, environ=None):
 def struct_overflow_2d(environ=None):
     """3.149.0: True (default) = the flow over a structure connection takes the 2D equations."""
     return _env_flag(STRUCT_OVERFLOW_2D_ENV, True, environ)
+
+
+def dam_overflow_2d(breach, environ=None):
+    """3.201.0: whether the dam connection takes the 2D equations. By default not for a piping
+    breach, whose pipe flow HEC-RAS 6.6 then reports but does not move (DAM_OVERFLOW_2D_ENV)."""
+    return _env_flag(DAM_OVERFLOW_2D_ENV, not (breach or {}).get("piping"), environ)
 
 
 def drop_guess_no_fill(environ=None):
@@ -598,7 +611,8 @@ def geometry_text(m, now=None):
     L += ["Conn Near Repeats=1",
           "Connection Up SA=" + name16(AREA_NAME if res2d else SA_NAME),
           "Connection Dn SA=" + name16(AREA_NAME),
-          "Conn Routing Type= 1 ", "Conn Use RC Family=False", "Conn OverFlow Method 2D=True",
+          "Conn Routing Type= 1 ", "Conn Use RC Family=False",
+          "Conn OverFlow Method 2D={}".format("True" if dam_overflow_2d(m.breach) else "False"),
           "Conn Weir WD={}".format(num(m.weir_width, 2)),
           "Conn Weir Coef={}".format(num(m.weir_coef, 3)),
           "Conn Simple Spill Pos Coef=0.05", "Conn Simple Spill Neg Coef=0.05",
@@ -6680,6 +6694,13 @@ def write_readme(path, m, info, notes, dam, params):
             "the plugin's breach shape (hec_breach_mode match_plugin)"
             if info.get("hec_breach_mode", "failure_mode") == "match_plugin" else
             "the run (default piping, Froehlich 2008)"),
+        "| Flow at the dam | {} | {} |".format(
+            *(("2D equations", "the breach opens from the top" if not b["piping"] else
+               "{}=1; HEC-RAS 6.6 may hold the reservoir back until the pipe collapses".format(
+                   DAM_OVERFLOW_2D_ENV)) if dam_overflow_2d(b) else
+              ("weir equation", "a piping breach: with the 2D equations HEC-RAS 6.6 reports the "
+               "pipe flow but moves no water until the pipe collapses, so the peak is too high"
+               if b["piping"] else "{}=0".format(DAM_OVERFLOW_2D_ENV)))),
         "| Breach weir coefficient | {:g} | the plugin's breach weir (HEC-RAS default 2.6) |"
         .format(b["weir_coef"]),
         breach_start_row(b, info, L),
