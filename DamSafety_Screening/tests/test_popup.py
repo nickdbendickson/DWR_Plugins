@@ -828,8 +828,21 @@ for n, steps in (("DWR-1", [("screened", "ndscreen", {"triage": "needs 2D"})]),
         rec.add_status(st, tool, "1", res, when="2026-0{}-01T10:00:00".format(i + 1))
     rec.save()
 QgsProject.instance().__dict__.get("_entries", {}).pop(("NDDamSuite", "home_dams_folder"), None)
+# a fresh window shows "Choose the Dams folder." only when no folder is known anywhere:
+# clear the saved QGIS setting and the suite's one, and hide the default ~/DamSafety/Dams,
+# which exists on machines that ran the suite before (Core 1.23+ pre-fills from those)
+try:
+    from qgis.core import QgsSettings
+    QgsSettings().setValue("NDDamSuite/home_dams_folder", "")
+except Exception:                                                                        # noqa
+    pass
+_SC_SAVED, _SC_DEFAULT = SHW.SC.get("dams_folder"), SHW.SC.default_dams_folder()
+SHW.SC.set("dams_folder", "")
+SHW.SC.default_dams_folder = lambda: os.path.join(work, "no_default_dams")
 home = SHW.SuiteHomeDialog(opened_from="ndscreen")
 assert home.summary_label.text() == "Choose the Dams folder."
+SHW.SC.default_dams_folder = lambda: _SC_DEFAULT
+SHW.SC.set("dams_folder", _SC_SAVED)
 home.dams_edit.setText(HD)
 home._changed()
 assert home.table.rowCount() == 3 and home.table.columnCount() == len(SHW.COLUMNS)

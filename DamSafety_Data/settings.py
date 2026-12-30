@@ -43,8 +43,8 @@ STRUCTURES_SUB = "structures"
 PACK_NAMES = ("nd_dam_suite_pack", "nd_offline_pack")       # compared lower-case
 PACK_FORMAT = "nd-dam-hazard-offline-pack"
 # the folder each source downloads into (sources.build_sources) and both manifest names
-DATA_FOLDERS = ("nsi", "microsoft_footprints", "osm", "usa_structures", "nsi_generator_code",
-                "overture_buildings", "address_points")
+DATA_FOLDERS = ("nsi", "microsoft_footprints", "osm", "osm_layers", "usa_structures",
+                "nsi_generator_code", "overture_buildings", "address_points")
 DATA_MANIFESTS = ("structures_manifest.json", "manifest.json")
 
 
