@@ -439,7 +439,7 @@ def boann_opencl_copy_modes_agree_with_a_quadtree_breach():
     result files, byte for byte, in every way the grids reach the GPU, and the CPU build's answer
     with copies on demand (review #64: with copies the fvq notch never opened on the GPU)."""
     _need_opencl_device()
-    import test_boann_qt_breach as tb
+    from nd_breach_runner.tests import test_boann_qt_breach as tb
     from nd_breach_runner.core.metalflood import engine_accq, engine_fvq, qtmesh
     case = tb._valley()
     lv = np.ones(qtmesh.tiles_of(*case[0].shape), int)
