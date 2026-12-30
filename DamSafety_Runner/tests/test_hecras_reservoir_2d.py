@@ -116,6 +116,32 @@ def hecras_res2d_writers_ic_point_and_2d_to_2d_dam():
 
 
 @test
+def hecras_piping_breach_takes_the_weir_equation_at_the_dam():
+    # HEC-RAS 6.6 reports pipe flow but moves no water when the dam takes the 2D equations
+    def line(m):
+        got = [ln for ln in hm.geometry_text(m).split("\r\n")
+               if ln.startswith("Conn OverFlow Method 2D=")]
+        assert len(got) == 1, got
+        return got[0].split("=")[1]
+    keep = os.environ.pop(hm.DAM_OVERFLOW_2D_ENV, None)
+    try:
+        m = _model_2d()
+        m.breach = {"piping": True}
+        assert line(m) == "False"
+        m.breach = {"piping": False}
+        assert line(m) == "True"
+        os.environ[hm.DAM_OVERFLOW_2D_ENV] = "0"
+        assert line(m) == "False"
+        os.environ[hm.DAM_OVERFLOW_2D_ENV] = "1"
+        m.breach = {"piping": True}
+        assert line(m) == "True"
+    finally:
+        os.environ.pop(hm.DAM_OVERFLOW_2D_ENV, None)
+        if keep is not None:
+            os.environ[hm.DAM_OVERFLOW_2D_ENV] = keep
+
+
+@test
 def hecras_res2d_connection_cells_on_either_side():
     # a line inside a mesh: the cells left of it and right of it
     xs = np.arange(5.0, 100.0, 10.0)
