@@ -482,6 +482,10 @@ def apply_acer11_style(lyr):
         raster_shader = QgsRasterShader()
         raster_shader.setRasterShaderFunction(ramp_shader)
         renderer = QgsSingleBandPseudoColorRenderer(lyr.dataProvider(), 1, raster_shader)
+        # save the classification range on the renderer, so a project saved with this style
+        # reopens with a working ramp (unset min/max read back as nan and render magenta)
+        renderer.setClassificationMin(CLASS_HIGH)
+        renderer.setClassificationMax(CLASS_LOW)
         lyr.setRenderer(renderer)
         # QgsSingleBandPseudoColorRenderer has no invalidateCache() on QGIS 3.34
         if lyr.renderer() and hasattr(lyr.renderer(), "invalidateCache"):
@@ -507,7 +511,10 @@ def apply_class_style(lyr, items):
         ramp_shader.setColorRampItemList(ramp)
         raster_shader = QgsRasterShader()
         raster_shader.setRasterShaderFunction(ramp_shader)
-        lyr.setRenderer(QgsSingleBandPseudoColorRenderer(lyr.dataProvider(), 1, raster_shader))
+        renderer = QgsSingleBandPseudoColorRenderer(lyr.dataProvider(), 1, raster_shader)
+        renderer.setClassificationMin(min(v for v, _, _ in items))
+        renderer.setClassificationMax(max(v for v, _, _ in items))
+        lyr.setRenderer(renderer)
         lyr.triggerRepaint()
         return True
     except Exception as e:

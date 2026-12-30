@@ -903,6 +903,7 @@ class ClassificationTabMixin(object):
 
     def _after_classification(self, res):
         self._last_run = res
+        self._save_dam_state_project(res)
         if hasattr(self, "_refresh_dam_record"):
             self._refresh_dam_record()                 # v2.10: the new "classified" status
         self.open_report_btn.setEnabled(bool(res.get("report")) and
@@ -931,6 +932,35 @@ class ClassificationTabMixin(object):
                 "yes", show=self.open_report_btn.isEnabled())
         if hasattr(self, "_show_view"):
             self._show_view("Results")
+
+    def _save_dam_state_project(self, res):
+        """2.31.1: after a classification, the window's state (rasters, scenarios, baseline,
+        options, picked layers) in <dam folder>/Hazard_<dam>.qgz, so the dam can be reopened
+        in the Hazard window. A project already there is added to, never replaced, and the
+        open project is left for the engineer to save. Never fails the run."""
+        folder = (getattr(self, "config_dam_folder", "") or "").strip()
+        if not folder or not os.path.isdir(folder):
+            return
+        try:
+            from . import damstate
+            path = damstate.default_project_path(folder)
+            if damstate.is_open_project(path):
+                self._save_settings()
+                self._log(">>> {} is the open project: save it (Project > Save) to keep this "
+                          "run's settings and layers".format(os.path.basename(path)))
+                return
+            sc = self._main_scenario()
+            prof = self._settings_profile_for_cfg() if hasattr(
+                self, "_settings_profile_for_cfg") else None
+            r = damstate.save_dam_state(
+                folder, sc["depth"] or "", sc["velocity"] or "", sc["arrival"] or "", sc["dv"],
+                name=sc["name"], profile=(prof or {}).get("path") or "", project_path=path,
+                window_state=self._current_state())
+            self._log(">>> Hazard project saved: {}".format(r["project"]))
+            for n in r["notes"]:
+                self._log(">>> NOTE: {}".format(n))
+        except Exception as e:                                  # noqa: BLE001
+            self._log(">>> NOTE: the Hazard project (.qgz) was not saved: {}".format(e))
 
     def _scenarios(self):
         """The Setup tab rasters as the main breach scenario, then the
