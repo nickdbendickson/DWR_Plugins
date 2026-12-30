@@ -88,12 +88,67 @@ def check_inputs(dam_folder, depth, velocity="", arrival="", dv="", boundary="")
     return probs
 
 
+def is_open_project(path):
+    """True when `path` is the project open in QGIS now."""
+    from qgis.core import QgsProject
+    from .helpers import normalize_path
+    cur = QgsProject.instance().absoluteFilePath() or QgsProject.instance().fileName()
+    return bool(cur) and normalize_path(cur) == normalize_path(path)
+
+
+def _find_layer(proj, lyr):
+    """The layer of `proj` with the source, provider and filter of `lyr`, or None."""
+    def key(x):
+        sub = x.subsetString() if hasattr(x, "subsetString") else ""
+        return x.providerType(), os.path.normcase(x.source().replace("\\", "/")), sub
+    want = key(lyr)
+    for x in proj.mapLayers().values():
+        if x.type() == lyr.type() and key(x) == want:
+            return x
+    return None
+
+
+def _carry_layers(proj, state, notes):
+    """The window's layer choices are ids of layers in the OPEN project: put those layers in
+    `proj` too and point `state` at them. A copy keeps the whole source (a FileGDB, one layer
+    of a GeoPackage, a database table, a filter). A choice that cannot be reopened (a temporary
+    or broken layer) goes back to the window's default, with a note."""
+    from qgis.core import QgsProject
+    for key in S.LAYER_COMBO_KEYS:
+        v = state.get(key)
+        if v in (None, "") or v in S.LAYER_CHOICE_TOKENS:
+            continue
+        lyr = QgsProject.instance().mapLayer(v)
+        why = ("is no longer in the project" if lyr is None else
+               "cannot be read" if not lyr.isValid() else
+               "is a temporary layer" if lyr.providerType() == "memory" else "")
+        if not why:
+            there = _find_layer(proj, lyr)
+            if there is None:
+                there = proj.addMapLayer(lyr.clone())
+            if there is not None:
+                state[key] = there.id()
+                continue
+            why = "could not be copied"
+        for k in (key,) + tuple(S.DEPENDENT_KEYS.get(key, ())):
+            state.pop(k, None)
+        notes.append("the layer picked for {} ({}) {} - pick it again after reopening".format(
+            key.replace("_combo", "").replace("_", " "),
+            lyr.name() if lyr is not None else v, why))
+
+
 def save_dam_state(dam_folder, depth, velocity="", arrival="", dv="", name="Breach", nid="",
                    boundary="", profile="", classify_options=None, project_path="",
-                   dam_id="", log=None):
+                   dam_id="", log=None, window_state=None):
     """Writes <dam folder>/Hazard_<dam>.qgz (or `project_path`) and its JSON copy.
     Returns {"project", "json", "state", "notes"}; raises ValueError on bad inputs.
-    Needs QGIS (qgis.core); the open project is never touched."""
+    Needs QGIS (qgis.core); the open project is never touched.
+
+    `window_state` (2.31.1): the Hazard window's own state (dialog._current_state()), saved
+    whole - scenario table, baseline and every option - in place of one built from the profile
+    and classify options. A project file already there is then added to, never replaced: its
+    layers, styles and layouts stay. Raises OSError, writing nothing, when that file is the
+    open project or cannot be read."""
     from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
     log = log or (lambda m: None)
     probs = check_inputs(dam_folder, depth, velocity, arrival, dv, boundary)
@@ -101,17 +156,24 @@ def save_dam_state(dam_folder, depth, velocity="", arrival="", dv="", name="Brea
         raise ValueError("; ".join(probs))
     notes = []
     prof_state = {}
-    if profile:
+    if profile and window_state is None:
         prof_state, meta = S.load_profile(profile)         # ProfileError: clear message
         notes += list(meta.get("warnings") or [])
     path = project_path or default_project_path(dam_folder, dam_id)
     proj = QgsProject()
+    if window_state is not None and os.path.exists(path):
+        if is_open_project(path):
+            raise OSError("{} is the open project".format(path))
+        if not proj.read(path):
+            raise OSError("the project already there could not be read, so it was left as it "
+                          "is: {}".format(path))
     for p, lname in ((depth, "Max depth (ft)"), (velocity, "Max velocity (ft/s)"),
                      (arrival, "Arrival time (h)"), (dv, "Depth x velocity (ft2/s)")):
         if p:
             lyr = QgsRasterLayer(p, "{} - {}".format(name or "Breach", lname))
             if lyr.isValid():
-                proj.addMapLayer(lyr)
+                if _find_layer(proj, lyr) is None:
+                    proj.addMapLayer(lyr)
             else:
                 notes.append("not a readable raster, left out of the project: {}".format(p))
     bid = ""
@@ -122,12 +184,16 @@ def save_dam_state(dam_folder, depth, velocity="", arrival="", dv="", name="Brea
             bid = b.id()
         else:
             notes.append("model boundary not readable, not set: {}".format(boundary))
-    state = build_state(dam_folder, depth, velocity, arrival, dv, name, nid, bid, prof_state,
-                        classify_options)
+    if window_state is not None:
+        state = dict(window_state)
+        _carry_layers(proj, state, notes)
+    else:
+        state = build_state(dam_folder, depth, velocity, arrival, dv, name, nid, bid,
+                            prof_state, classify_options)
     proj.writeEntry(S.SCOPE, S.KEY, json.dumps(state))
     try:
         lyrs = list(proj.mapLayers().values())
-        if lyrs and lyrs[0].crs().isValid():
+        if lyrs and lyrs[0].crs().isValid() and not proj.crs().isValid():
             proj.setCrs(lyrs[0].crs())
     except Exception:                                       # noqa - the CRS is cosmetic
         pass

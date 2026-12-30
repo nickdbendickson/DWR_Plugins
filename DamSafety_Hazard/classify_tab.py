@@ -29,7 +29,7 @@ from .constants import (
     DEFAULT_WARNING_ISSUED_HR, MAPBOOK_SCALES, MAPBOOK_DEFAULT_SCALE,
     TRAVEL_STATION_MI, DEFAULT_PARCEL_MAX_ACRES,
 )
-from .helpers import log_message, CancelledByUser, get_layer_path
+from .helpers import log_message, CancelledByUser
 from .tokens import TOKENS
 from .structures import SAMPLE_AREAS
 from .processing import is_plugin_output_name, is_downloaded_data_layer
@@ -934,35 +934,33 @@ class ClassificationTabMixin(object):
             self._show_view("Results")
 
     def _save_dam_state_project(self, res):
-        """Write <dam folder>/Hazard_<dam>.qgz after a classification so the dam reopens in
-        the Hazard window with its rasters and options (same file the batch chain writes).
-        Never fails the run."""
+        """2.31.1: after a classification, the window's state (rasters, scenarios, baseline,
+        options, picked layers) in <dam folder>/Hazard_<dam>.qgz, so the dam can be reopened
+        in the Hazard window. A project already there is added to, never replaced, and the
+        open project is left for the engineer to save. Never fails the run."""
         folder = (getattr(self, "config_dam_folder", "") or "").strip()
         if not folder or not os.path.isdir(folder):
             return
         try:
             from . import damstate
+            path = damstate.default_project_path(folder)
+            if damstate.is_open_project(path):
+                self._save_settings()
+                self._log(">>> {} is the open project: save it (Project > Save) to keep this "
+                          "run's settings and layers".format(os.path.basename(path)))
+                return
             sc = self._main_scenario()
-            b = self.boundary_combo.currentData()
-            blayer = QgsProject.instance().mapLayer(b) if b and b not in (
-                None, "__none__") else None
             prof = self._settings_profile_for_cfg() if hasattr(
                 self, "_settings_profile_for_cfg") else None
-            prof_path = (prof or {}).get("path") or ""
             r = damstate.save_dam_state(
-                folder, sc.get("depth") or "", sc.get("velocity") or "",
-                sc.get("arrival") or "", sc.get("dv") or "",
-                name=sc.get("name") or "Breach",
-                nid=self.subject_nid_edit.text().strip(),
-                boundary=get_layer_path(blayer) or "", profile=prof_path or "",
-                dam_id=folder.rstrip("/\\").rsplit(os.sep, 1)[-1],
-                log=lambda m: self._log(">>> " + m) if hasattr(self, "_log") else None)
+                folder, sc["depth"] or "", sc["velocity"] or "", sc["arrival"] or "", sc["dv"],
+                name=sc["name"], profile=(prof or {}).get("path") or "", project_path=path,
+                window_state=self._current_state())
             self._log(">>> Hazard project saved: {}".format(r["project"]))
+            for n in r["notes"]:
+                self._log(">>> NOTE: {}".format(n))
         except Exception as e:                                  # noqa: BLE001
-            try:
-                self._log(">>> NOTE: the Hazard project (.qgz) was not saved: {}".format(e))
-            except Exception:                                   # noqa: BLE001
-                pass
+            self._log(">>> NOTE: the Hazard project (.qgz) was not saved: {}".format(e))
 
     def _scenarios(self):
         """The Setup tab rasters as the main breach scenario, then the

@@ -9,13 +9,13 @@ import unittest
 
 from qgis.core import (
     QgsApplication, QgsProject, QgsRasterLayer, QgsRectangle,
-    QgsMapRendererParallelJob, QgsMapSettings, QgsMultiRenderChecker,
+    QgsMapRendererParallelJob, QgsMapSettings,
 )
 from qgis.PyQt.QtCore import QSize
 from qgis.PyQt.QtGui import QColor
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from DamSafety_Hazard import helpers  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from DamSafety_Hazard import helpers, styles  # noqa: E402
 
 
 def _write_zone_tif(path):
@@ -85,6 +85,21 @@ class TestAcerQgzRenders(unittest.TestCase):
         self.assertNotIn("#ff00ff", colors, "magenta = unmapped values rendered")
         zones = {c for c in colors if c in ("#ef9897", "#f9f4a3", "#c4e0ad")}
         self.assertTrue(zones, "no zone colour rendered; got {}".format(colors))
+
+    def test_depth_style_range_survives_reopening(self):
+        tmp = tempfile.mkdtemp()
+        tif = os.path.join(tmp, "depth.tif")
+        _write_zone_tif(tif)
+        lyr = QgsRasterLayer(tif, "Depth")
+        self.assertTrue(styles.style_depth(lyr, 12.0))
+        p = QgsProject()
+        p.addMapLayer(lyr)
+        self.assertTrue(p.write(os.path.join(tmp, "d.qgz")))
+        q = QgsProject()
+        self.assertTrue(q.read(os.path.join(tmp, "d.qgz")))
+        ren = list(q.mapLayers().values())[0].renderer()
+        self.assertAlmostEqual(ren.classificationMin(), 0.0)
+        self.assertAlmostEqual(ren.classificationMax(), 12.0)
 
 
 if __name__ == "__main__":
