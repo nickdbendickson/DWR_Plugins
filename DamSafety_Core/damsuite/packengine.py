@@ -111,7 +111,7 @@ from urllib.request import Request
 
 from . import hydro3dhp as H3
 from . import packfiles as PF
-from .netproxy import urlopen                   # QGIS's proxy setting applies (1.16.2)
+from .netproxy import CERT_HELP, is_cert_error, urlopen     # QGIS's proxy setting applies (1.16.2)
 from .offline_pack import (PackWriter, DB_NAME, MANIFEST_NAME, ND_BBOX,
                            DEFAULT_PAD_DEG, PackError, STATUS_PARTIAL,
                            write_clean_copy, geom_bbox)
@@ -558,7 +558,10 @@ def http_json(url, params=None, post=False, retries=RETRIES, what=""):
                 kind, reason = "busy", "HTTP {}".format(e.code)
             except _NET_ERRORS as e:
                 last = e
-                if _is_timeout(e):
+                if is_cert_error(e):                    # trying again cannot change this
+                    last, stop = BuildError("{}: {}".format(CERT_HELP, e)), True
+                    kind, reason = "error", _short(e)
+                elif _is_timeout(e):
                     kind, reason = "timeout", "timed out"
                 else:
                     kind, reason = "error", _short(e)
@@ -2102,7 +2105,7 @@ def download_dwr_shapefiles(dest_folder, log=None, bbox=None, fmt="shp", only=No
         req = urllib.request.Request(DWR_DOWNLOAD_URL, data=data,
                                      headers={"User-Agent": _ua()})
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+            with urlopen(req, timeout=TIMEOUT_S) as r:
                 raw = r.read()
         except Exception as e:
             log("  {} failed: {}".format(qlay, e))

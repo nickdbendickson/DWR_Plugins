@@ -9,10 +9,22 @@ otherwise: outside QGIS, with the proxy off, with "Default proxy" (= the system'
 or FTP proxy urllib cannot use, and for an address on QGIS's exclude list. Certificates are
 checked either way; nothing here turns that off.
 
+Core 1.33.1: urllib checks a server against the list of certificate authorities Python came with.
+The Python inside a Mac QGIS app can have none, and no Python knows the authority an employer adds
+to its computers when its network inspects traffic; every download then fails with "unable to get
+local issuer certificate" while the browser and QGIS work. When Python's own list refuses a server,
+urlopen() asks once more with the list this computer trusts (store_context). A server that list
+does not vouch for either is still refused.
+
 QGIS keeps the setting under proxy/ (proxyEnabled, proxyType, proxyHost, proxyPort, proxyUser,
 proxyPassword, authcfg, proxyExcludedUrls, noProxyUrls), read here with QgsSettings, which works
 from any thread. Pure standard library apart from that lazy import.
 """
+import os
+import ssl
+import sys
+import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -93,14 +105,84 @@ def _url_of(req):
     return req.full_url if isinstance(req, urllib.request.Request) else str(req)
 
 
-def urlopen(req, timeout=60, settings=None):
-    """urllib.request.urlopen(req, timeout=timeout) through QGIS's proxy (see above)."""
-    proxy = proxy_for(_url_of(req), settings)
+CERT_HELP = ("this computer does not trust the server's certificate. On a work network that "
+             "inspects traffic, IT has to add its certificate to this computer")
+MAC_CA_FILE = "/etc/ssl/cert.pem"                    # the public authorities macOS ships as a file
+_store_lock = threading.Lock()
+_store = {"ctx": None, "use": False}                 # use: Python's own list has failed here
+
+
+def is_cert_error(e):
+    """True when `e` (or the reason inside a URLError) is a refused server certificate."""
+    return isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError) or isinstance(
+        e, ssl.SSLCertVerificationError)
+
+
+def _system_authorities():
+    """The certificate authorities this computer trusts, as DER bytes, read through Qt (the
+    keychains on a Mac, with their trust settings); [] outside QGIS."""
+    try:
+        from qgis.PyQt.QtNetwork import QSslConfiguration
+        return [bytes(c.toDer()) for c in QSslConfiguration.systemCaCertificates()]
+    except Exception:                                    # noqa: BLE001 - no QGIS / no SSL in Qt
+        return []
+
+
+def store_context():
+    """An ssl context that checks certificates against Python's own list plus this computer's:
+    Qt's reading of it, else the file macOS ships, else certifi's when installed. Made once."""
+    with _store_lock:
+        if _store["ctx"] is None:
+            ctx = ssl.create_default_context()
+            n = 0
+            for der in _system_authorities():
+                try:
+                    ctx.load_verify_locations(cadata=der)
+                    n += 1
+                except (ssl.SSLError, ValueError):       # one OpenSSL cannot read: leave it out
+                    pass
+            if not n and sys.platform == "darwin" and os.path.isfile(MAC_CA_FILE):
+                try:
+                    ctx.load_verify_locations(cafile=MAC_CA_FILE)
+                    n = 1
+                except (ssl.SSLError, OSError):
+                    pass
+            if not n:
+                try:
+                    import certifi
+                    ctx.load_verify_locations(cafile=certifi.where())
+                except Exception:                        # noqa: BLE001 - certifi is optional
+                    pass
+            _store["ctx"] = ctx
+        return _store["ctx"]
+
+
+def _open(req, timeout, proxy, ctx=None):
     if proxy is None:
-        return urllib.request.urlopen(req, timeout=timeout)
+        if ctx is None:
+            return urllib.request.urlopen(req, timeout=timeout)
+        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
     table = {} if proxy == NO_PROXY else {"http": proxy, "https": proxy}
-    return urllib.request.build_opener(urllib.request.ProxyHandler(table)).open(
-        req, timeout=timeout)
+    handlers = [urllib.request.ProxyHandler(table)]
+    if ctx is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=ctx))
+    return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
+
+
+def urlopen(req, timeout=60, settings=None):
+    """urllib.request.urlopen(req, timeout=timeout) through QGIS's proxy, with this computer's
+    certificate authorities when Python's own do not know the server's (see above)."""
+    proxy = proxy_for(_url_of(req), settings)
+    if not _store["use"]:
+        try:
+            return _open(req, timeout, proxy)
+        except urllib.error.URLError as e:
+            if not is_cert_error(e):
+                raise
+        # refused before anything was sent, so asking again repeats nothing
+    r = _open(req, timeout, proxy, store_context())
+    _store["use"] = True                                 # go straight to it from now on
+    return r
 
 
 def env_for(url, env, settings=None):

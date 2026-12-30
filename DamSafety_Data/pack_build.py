@@ -50,6 +50,7 @@ from . import dwr_files as DF
 from . import offline_pack as OP
 from .damsuite import abi as A
 from .damsuite import gpkgpack as GP
+from .damsuite import netproxy                # QGIS's proxy, this computer's certificates
 try:
     from .damsuite import sample_dam as SD
 except ImportError:                          # DamSafety Core before 1.3.0: no sample dam
@@ -720,7 +721,7 @@ def _overpass_down(ctx):
     try:
         req = urllib.request.Request(C.OVERPASS_URL, data=urllib.parse.urlencode(
             {"data": query}).encode("utf-8"), headers={"User-Agent": BP._ua()})
-        with urllib.request.urlopen(req, timeout=OSM_PROBE_TIMEOUT_S) as r:
+        with netproxy.urlopen(req, timeout=OSM_PROBE_TIMEOUT_S) as r:
             r.read()
     except BP.BuildCancelled:
         raise
@@ -1056,7 +1057,7 @@ def _newest_3dhp_product(log):
     try:
         req = urllib.request.Request(TNM_PRODUCTS_URL + "?" + q,
                                      headers={"User-Agent": BP._ua()})
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with netproxy.urlopen(req, timeout=60) as r:
             items = json.loads(r.read().decode("utf-8")).get("items") or []
     except Exception as e:                                       # noqa: BLE001 - fall back
         log("  The National Map products list did not answer ({}) - using {}".format(
@@ -1311,7 +1312,7 @@ def _download(url, dest, refresh, log, max_age=86400):
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": BP._ua()})
     n = 0
-    with urllib.request.urlopen(req, timeout=BP.TIMEOUT_S) as r, open(dest + ".part", "wb") as f:
+    with netproxy.urlopen(req, timeout=BP.TIMEOUT_S) as r, open(dest + ".part", "wb") as f:
         for b in iter(lambda: r.read(1 << 20), b""):
             f.write(b)
             n += len(b)
@@ -1432,7 +1433,7 @@ def dwr_download(qlay, dest, refresh=False, log=None):
             "whichextent": "all", "srid": "4269", "downloadformat": "spat", "qlay": qlay,
             "mapext": DWR_EXTENT, "map": DWR_MAPFILE}).encode()
         req = urllib.request.Request(DWR_URL, data=data, headers={"User-Agent": BP._ua()})
-        with urllib.request.urlopen(req, timeout=BP.TIMEOUT_S) as r:
+        with netproxy.urlopen(req, timeout=BP.TIMEOUT_S) as r:
             raw = r.read()
         if not raw.startswith(b"PK"):
             raise PackBuildError("the DWR MapService sent no file for {} ({} bytes)".format(
@@ -1742,7 +1743,7 @@ def _nlcd_tile(which, box, fn):
              "interpolation": "RSP_NearestNeighbor", "time": NLCD_YEAR_MS, "f": "image"}
         url, timeout = NLCD_ESRI + "?" + urllib.parse.urlencode(q), BP.TIMEOUT_S
     req = urllib.request.Request(url, headers={"User-Agent": BP._ua()})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with netproxy.urlopen(req, timeout=timeout) as r:
         raw = r.read()
     if not (raw[:4] in (b"II*\x00", b"MM\x00*", b"II+\x00")):
         raise PackBuildError("not a GeoTIFF ({} bytes: {!r})".format(len(raw), raw[:80]))

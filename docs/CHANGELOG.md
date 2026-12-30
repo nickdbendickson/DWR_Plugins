@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Core 1.33.1 / Data 1.12.2: Build offline pack works on a Mac whose QGIS Python has no certificate list (no result moves).** Every download of the pack stopped with `[SSL: CERTIFICATE_VERIFY_FAILED] ... unable to get local issuer certificate` (seen on the NDDOT traffic counts).
+  - The cause: these downloads go through Python's urllib, which checks a server against the list of certificate authorities Python came with. The Python inside a Mac QGIS app can have none, and no Python knows the authority an employer adds when its network inspects traffic. NDDOT's server is in order.
+  - `damsuite/netproxy.py`, `urlopen()`: when Python's own list refuses a server, it asks once more with the list this computer trusts (Qt's reading of it, else the file macOS ships, else certifi's). Certificates are still checked, and a server neither list knows is still refused. Where downloads work today nothing changes.
+  - The pack's other downloads (Overpass test, The National Map, the DWR MapService, land cover, the national files, the sample dam) go through the same function, so QGIS's proxy setting applies to them too.
+  - A refused certificate is reported at once, with what to do, not after five tries.
+  - Not changed: downloads outside the pack that call urllib on their own (3DEP terrain in the Runner, imagery, StreamStats, NOAA Atlas 14, Finder).
+  - Tests: `DamSafety_Core/tests/test_netproxy_certs.py` (new).
 - **Runner 3.201.0: a bridge cut stops at the ends of its line, and a piping breach exported to HEC-RAS uses the weir equation at the dam (results move for wide bridges and for those exports).** Both found on Raleigh Dam (DWR-2710), comparing the Runner's flood with HEC-RAS 6.6.
   - **Bridge cuts** (`core/conditioning.py`, `Notch`). The cut took every cell within half its width of the line, also past the line's ends. A bridge's line only crosses the road, so a long bridge dug a near circle, all of it down to the lowest bed. Highway 6 over the Cannonball River (445 ft bridge, 105 ft line): 4.04 ac cut, of which 3.2 ac past the ends; now 0.83 ac. The ten bridges in that model: 6.30 ac before, 2.09 ac now.
   - The cut now runs one cell past each end. Where the low ground past an end does not meet the cut, a channel about one cell wide joins them, so a line that ends inside its embankment stays open. The invert is found as before. A cut up to two cells wide does not move, which covers nearly all culverts.
