@@ -179,6 +179,18 @@ def test_boundary_sources(d):
     assert "boundary_combo" not in st and len(st["scenario_rows"]) == 2
     assert "sketch) is a temporary layer" in w.log_text.toPlainText()
 
+    # a zipped boundary in the dam folder is the dam's own, though these dams are in temp
+    import zipfile
+    w, qgz = _window(os.path.join(d, "D9"))
+    src = _polygons("GPKG", os.path.join(d, "D9", "z.gpkg"), ("zipped",))
+    zp = os.path.join(d, "D9", "z.zip")
+    with zipfile.ZipFile(zp, "w") as z:
+        z.write(src, "z.gpkg")
+    _pick_boundary(w, QgsVectorLayer("/vsizip/" + zp + "/z.gpkg", "zipped", "ogr"))
+    w._save_dam_state_project({})
+    p, st = _read(qgz)
+    assert p.mapLayer(st["boundary_combo"]).name() == "zipped"
+
     # a file in the temp folder (a Processing output) is gone later too
     w, qgz = _window(os.path.join(d, "D8"))
     tmp = _polygons("GPKG", os.path.join(d, "out.gpkg"), ("buffered",))

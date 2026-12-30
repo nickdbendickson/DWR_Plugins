@@ -114,7 +114,10 @@ def _is_temporary(lyr, dam_folder):
     from .helpers import normalize_path
     if not lyr.isTemporary():
         return False
-    src = normalize_path(lyr.source().split("|")[0])
+    from qgis.core import QgsProviderRegistry
+    parts = QgsProviderRegistry.instance().decodeUri(lyr.providerType(), lyr.source())
+    # the file itself, also for a CSV, a zip member or a SpatiaLite table
+    src = normalize_path(parts.get("path") or lyr.source().split("|")[0])
     return lyr.providerType() == "memory" or not src.startswith(
         normalize_path(dam_folder).rstrip("/\\") + os.sep)
 
