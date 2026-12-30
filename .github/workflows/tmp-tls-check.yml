@@ -1,0 +1,36 @@
+name: tmp-tls-check
+on:
+  push:
+    branches: [claude/project-thread-v89749]
+permissions:
+  contents: read
+jobs:
+  tls:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - shell: bash
+        run: |
+          H=gis.dot.nd.gov
+          U="https://$H/ArcGIS/rest/services/external/Public_TrafficCounts/MapServer/0?f=json"
+          echo "== chain sent"; openssl version
+          openssl s_client -connect $H:443 -servername $H -showcerts </dev/null >c.txt 2>&1 || true
+          cat c.txt | head -120
+          echo "== leaf"; openssl x509 -in c.txt -noout -issuer -subject -dates -ext authorityInfoAccess || true
+          echo "== system curl"; /usr/bin/curl -sS -m 40 "$U" | head -c 200 || true; echo
+          python3 -m venv v; v/bin/pip -q install certifi truststore
+          cat >t.py <<'P'
+          import ssl,sys,urllib.request,certifi
+          u=sys.argv[1]
+          def go(n,c):
+              try: print(n,"OK",len(urllib.request.urlopen(u,timeout=40,context=c).read()))
+              except Exception as e: print(n,"FAIL",e)
+          go("certifi",ssl.create_default_context(cafile=certifi.where()))
+          import truststore
+          go("truststore",truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+          P
+          for x in "$U" "https://ndgishub.nd.gov/arcgis/rest/services?f=json" "https://services.arcgis.com/?f=json"; do echo "$x"; v/bin/python t.py "$x"; done
