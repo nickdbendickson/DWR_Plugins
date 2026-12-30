@@ -108,7 +108,18 @@ def _find_layer(proj, lyr):
     return None
 
 
-def _carry_layers(proj, state, notes):
+def _is_temporary(lyr, dam_folder):
+    """A layer that will not be there later: a scratch layer, or a file in the system's temp
+    folder (a Processing output). A file inside the dam folder is the dam's own."""
+    from .helpers import normalize_path
+    if not lyr.isTemporary():
+        return False
+    src = normalize_path(lyr.source().split("|")[0])
+    return lyr.providerType() == "memory" or not src.startswith(
+        normalize_path(dam_folder).rstrip("/\\") + os.sep)
+
+
+def _carry_layers(proj, state, notes, dam_folder):
     """The window's layer choices are ids of layers in the OPEN project: put those layers in
     `proj` too and point `state` at them. A copy keeps the whole source (a FileGDB, one layer
     of a GeoPackage, a database table, a filter). A choice that cannot be reopened (a temporary
@@ -121,7 +132,7 @@ def _carry_layers(proj, state, notes):
         lyr = QgsProject.instance().mapLayer(v)
         why = ("is no longer in the project" if lyr is None else
                "cannot be read" if not lyr.isValid() else
-               "is a temporary layer" if lyr.providerType() == "memory" else "")
+               "is a temporary layer" if _is_temporary(lyr, dam_folder) else "")
         if not why:
             there = _find_layer(proj, lyr)
             if there is None:
@@ -186,7 +197,7 @@ def save_dam_state(dam_folder, depth, velocity="", arrival="", dv="", name="Brea
             notes.append("model boundary not readable, not set: {}".format(boundary))
     if window_state is not None:
         state = dict(window_state)
-        _carry_layers(proj, state, notes)
+        _carry_layers(proj, state, notes, dam_folder)
     else:
         state = build_state(dam_folder, depth, velocity, arrival, dv, name, nid, bid,
                             prof_state, classify_options)

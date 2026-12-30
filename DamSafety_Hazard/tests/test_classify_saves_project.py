@@ -156,7 +156,7 @@ def test_an_unreadable_project_is_left_alone(d):
 
 def test_boundary_sources(d):
     w, qgz = _window(os.path.join(d, "D5"))
-    gpkg = _polygons("GPKG", os.path.join(d, "two.gpkg"), ("first", "second"))
+    gpkg = _polygons("GPKG", os.path.join(d, "D5", "two.gpkg"), ("first", "second"))
     _pick_boundary(w, QgsVectorLayer(gpkg + "|layername=second", "second", "ogr"))
     for _again in range(2):                                # a second save adds no second copy
         w._save_dam_state_project({})
@@ -166,7 +166,7 @@ def test_boundary_sources(d):
 
     if ogr.GetDriverByName("OpenFileGDB").TestCapability(ogr.ODrCCreateDataSource):
         w, qgz = _window(os.path.join(d, "D6"))
-        gdb = _polygons("OpenFileGDB", os.path.join(d, "b.gdb"), ("area",))
+        gdb = _polygons("OpenFileGDB", os.path.join(d, "D6", "b.gdb"), ("area",))
         _pick_boundary(w, QgsVectorLayer(gdb + "|layername=area", "gdb area", "ogr"))
         w._save_dam_state_project({})
         p, st = _read(qgz)
@@ -178,6 +178,15 @@ def test_boundary_sources(d):
     st = _read(qgz)[1]
     assert "boundary_combo" not in st and len(st["scenario_rows"]) == 2
     assert "sketch) is a temporary layer" in w.log_text.toPlainText()
+
+    # a file in the temp folder (a Processing output) is gone later too
+    w, qgz = _window(os.path.join(d, "D8"))
+    tmp = _polygons("GPKG", os.path.join(d, "out.gpkg"), ("buffered",))
+    _pick_boundary(w, QgsVectorLayer(tmp, "buffered", "ogr"))
+    w._save_dam_state_project({})
+    p, st = _read(qgz)
+    assert "boundary_combo" not in st and "buffered" not in _names(p)
+    assert "buffered) is a temporary layer" in w.log_text.toPlainText()
 
 
 def main():
