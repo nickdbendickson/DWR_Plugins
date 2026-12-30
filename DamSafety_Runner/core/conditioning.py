@@ -117,6 +117,21 @@ def _beside_polyline(px, py, line, half):
     return out
 
 
+def _joined(open_, start):
+    """Cells of the mask `open_` that connect to `start` through shared faces."""
+    got = open_ & start
+    while True:
+        g = got.copy()
+        g[1:] |= got[:-1]
+        g[:-1] |= got[1:]
+        g[:, 1:] |= got[:, :-1]
+        g[:, :-1] |= got[:, 1:]
+        g &= open_
+        if np.array_equal(g, got):
+            return got
+        got = g
+
+
 def densify(line, spacing):
     """Points along a polyline every `spacing` metres (ends included)."""
     line = np.asarray(line, dtype=float)
@@ -281,6 +296,8 @@ class Notch:
     min_half_cells: float = 0.5         # 3.157.0: the cut corridor's half-width is at least this
                                         # many cells (0.5 = the old one-cell corridor; structure cuts
                                         # set sqrt(2)/2); the auto-invert search keeps the old width
+    end_cells: float = 1.0              # 3.201.0: the cut runs at most this many cells past each
+                                        # end of the line (before: half the cut's own width)
 
     def opening(self, grid, z):
         """The corridor and invert profile this notch would cut on `z`, without changing it.
@@ -288,7 +305,14 @@ class Notch:
         Returns ((r0, r1, c0, c1), corridor mask, target elevations) for the window, or None
         when the line misses the grid or no finite cell lies in the corridor. `apply` lowers
         the same cells to the same target, so a breakline opened from this profile meets the
-        DEM cut exactly."""
+        DEM cut exactly.
+
+        3.201.0 (Raleigh DWR-2710, NBI 0006035187, a 445 ft bridge with a 105 ft line): the
+        cut has the bridge's width beside the line, and past the line's ends only `end_cells`
+        cells. Before, it ran half its own width past each end, so a wide bridge on a short line
+        dug a near circle (4 ac there) down to the river bed. A cut no wider than 2 * end_cells
+        cells is as before. The auto inverts still read the ground out to half the width, and
+        `_reach_low_ground` keeps the cut joined to it."""
         line = np.asarray(self.line, dtype=float)
         if len(line) < 2:
             return None
@@ -309,6 +333,17 @@ class Notch:
             corridor = ((d <= half) | _beside_polyline(X, Y, line, cut_half)) & np.isfinite(sub)
         else:
             corridor = (d <= half) & np.isfinite(sub)
+        cap = max(float(self.end_cells), 0.0) * grid.dx
+        past_up = past_dn = None
+        if half > cap:
+            # the nearest point of the line is one of its ends
+            past_up = corridor & (s <= 1e-6) & (d > cap)
+            past_dn = corridor & (s >= total - 1e-6) & (d > cap)
+            # a cell square to the line at its very end is beside it, not past it
+            beside = _beside_polyline(X, Y, line, half)
+            past_up &= ~beside
+            past_dn &= ~beside
+            corridor = corridor & ~(past_up | past_dn)
         if not corridor.any():
             return None
         inv_up, inv_dn = self.invert_up_m, self.invert_dn_m
@@ -324,7 +359,31 @@ class Notch:
             if inv_dn is None:
                 inv_dn = float(sub[hi].min()) if hi.any() else float(sub[inv_corr].min())
         target = inv_up + (inv_dn - inv_up) * np.clip(s / total, 0.0, 1.0)
+        if past_up is not None:
+            for past, end_xy, inv in ((past_up, line[0], inv_up), (past_dn, line[-1], inv_dn)):
+                corridor = self._reach_low_ground(X, Y, sub, corridor, target, past, end_xy, inv,
+                                                  grid.dx)
         return (r0, r1, c0, c1), corridor, target
+
+    @staticmethod
+    def _reach_low_ground(X, Y, sub, corridor, target, past, end_xy, inv, dx):
+        """3.201.0: the corridor, plus a channel about one cell wide from the line's end to the
+        lowest ground past it (`past`: the cells the cut covered before) when that ground does
+        not already meet the cut. A line that ends inside its embankment stays open that way."""
+        if not past.any():
+            return corridor
+        low = float(sub[past].min())
+        level = max(low, float(inv)) + 0.05
+        bed = np.where(corridor & (target < sub), target, sub)
+        near = past & (sub <= low + 0.05)
+        open_ = (corridor | past) & (bed <= level)
+        if (_joined(open_, near) & corridor).any():
+            return corridor
+        dist = np.where(near, np.hypot(X - end_xy[0], Y - end_xy[1]), np.inf)
+        i, j = np.unravel_index(int(np.argmin(dist)), dist.shape)
+        d, _s = polyline_distance(X, Y, np.array([end_xy, [X[i, j], Y[i, j]]], dtype=float))
+        # half of sqrt(2) cells and a little: the channel's cells share faces at any angle
+        return corridor | (past & (d <= 0.7072 * dx))
 
     def apply(self, grid, z, init):
         got = self.opening(grid, z)
