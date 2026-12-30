@@ -63,7 +63,11 @@ def style_depth(layer, max_ft=None):
         ramp.setColorRampItemList(items)
         shader = QgsRasterShader()
         shader.setRasterShaderFunction(ramp)
-        layer.setRenderer(QgsSingleBandPseudoColorRenderer(layer.dataProvider(), 1, shader))
+        renderer = QgsSingleBandPseudoColorRenderer(layer.dataProvider(), 1, shader)
+        # unset, the range is saved as nan and a reopened project draws the layer wrong
+        renderer.setClassificationMin(0.0)
+        renderer.setClassificationMax(top)
+        layer.setRenderer(renderer)
         layer.triggerRepaint()
         return True
     except Exception as e:
