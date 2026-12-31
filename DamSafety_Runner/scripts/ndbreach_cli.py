@@ -1431,6 +1431,45 @@ def _point_ids(feats, id_field):
     return np.asarray(xy, dtype=float).reshape(-1, 2), ids
 
 
+def _gpkg_crs_text(path, srs_id):
+    """CRS text for a GeoPackage srs_id from gpkg_spatial_ref_sys (EPSG, ESRI, or WKT).
+    srs_id is a table key, not always an EPSG code."""
+    import sqlite3
+    try:
+        sid = int(srs_id)
+    except (TypeError, ValueError):
+        return None
+    row = None
+    try:
+        con = sqlite3.connect("file:{}?mode=ro".format(path), uri=True)
+        try:
+            row = con.execute(
+                "SELECT organization, organization_coordsys_id, definition "
+                "FROM gpkg_spatial_ref_sys WHERE srs_id = ?", (sid,)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        row = None
+    if not row:
+        return "EPSG:{}".format(sid)
+    org, org_id, definition = row
+    o = str(org or "").strip().upper()
+    try:
+        code = int(org_id)
+    except (TypeError, ValueError):
+        code = None
+    wkt = str(definition or "").strip()
+    if wkt.lower() == "undefined":
+        wkt = ""
+    if o == "EPSG" and code is not None:
+        return "EPSG:{}".format(code)
+    if o and o != "NONE" and code is not None:
+        return "{}:{}".format(o, code)
+    if wkt:
+        return wkt
+    return "EPSG:{}".format(sid)
+
+
 def _user_rows_to_work(recs, setup, vector_crs, dem_projected):
     """CSV user culverts into the model CRS. GeoPackage rows are transformed in
     read_user_file; GeoJSON goes through cache.in_work."""
@@ -1445,8 +1484,6 @@ def _user_rows_to_work(recs, setup, vector_crs, dem_projected):
                 "layers.user_culverts: the coordinates look like longitude/latitude but the "
                 "DEM is in projected coordinates. Reproject the layer to the DEM's CRS, or "
                 "set layers.vector_crs to 'EPSG:4326' (needs GDAL)")
-    if src is None:
-        return recs
     out = []
     for r in recs:
         r = dict(r)
@@ -1581,8 +1618,11 @@ def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
         if low.endswith((".gpkg", ".csv")):
             mk = None
             if low.endswith(".gpkg") and getattr(setup.frame, "osr", None) is not None:
-                def mk(srs_id, _fr=setup.frame):
-                    src = _fr.srs("EPSG:{}".format(int(srs_id)))
+                def mk(srs_id, _fr=setup.frame, _path=upath):
+                    try:
+                        src = _fr.srs(_gpkg_crs_text(_path, srs_id))
+                    except Exception:
+                        return lambda x, y: (x, y)
 
                     def _f(x, y, _src=src, _frame=_fr):
                         p = _frame.array([(x, y)], _src)

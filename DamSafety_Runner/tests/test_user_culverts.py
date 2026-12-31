@@ -126,7 +126,15 @@ def user_culverts_win_match_inventory_priority_and_place_as_surveyed():
     # a STRUCTURES line already at the crossing: skip the user culvert (do not double it)
     struct = {"line": [(0.0, 0.0), (20.0, 0.0)]}
     rows, notes = cg.user_crossings([], [user], [], None, 75.0, structures=[struct])
-    assert rows == [] and any("STRUCTURES" in n for n in notes)
+    assert rows == [] and any("STRUCTURES" in n for n in notes) and not user.get("placed")
+    # a skipped user record must not size a leftover guess (merge only placed rows)
+    far_inv = [_nddot("N1", 1000.0, 0.0)]
+    merged, _n = cg.merge_user_inventory(far_inv, [u for u in [user] if u.get("placed")], 75.0)
+    leftover = {"name": "guess: road 1", "kind": "culvert", "shape": "box", "barrels": 1,
+                "width_m": 1.2, "height_m": 0.9, "source": "guess", "surveyed": False,
+                "line": [(4.0, 0.0), (16.0, 0.0)]}
+    sized, _n = cg.match_inventory([leftover], merged, 75.0)
+    assert sized[0].get("source") == "guess" and sized[0].get("surveyed") is False
     # a generated barrel does not keep point inverts (those ends are arbitrary)
     pt_inv, _e = cg.user_record({"span_ft": 6, "invert_up_ft": 10, "invert_dn_ft": 9,
                                  "name": "pt"}, (100.0, 0.0))
@@ -194,11 +202,15 @@ def user_culverts_default_off_does_not_change_runsettings_or_report():
     assert key["n"] == 1 and key["sig"]
     on.user_culverts[0]["span_ft"] = 12.0
     assert on.as_dict()["user_culverts"]["sig"] != key["sig"]
+    on.user_culverts[0]["span_ft"] = 4.0
+    on.user_culverts[0]["rise_ft"] = 2.0
+    assert on.as_dict()["user_culverts"]["sig"] != key["sig"]
     src = inspect.getsource(workflow)
     i = src.index("user_crossings(")
     j = src.index("match_inventory(candidates", i)
     assert i < j, "user culverts must be placed before match_inventory sizes guesses"
-    assert "if _user:" in src[src.index("user_culverts"):i]
+    k = src.index("merge_user_inventory", i)
+    assert i < k < j, "only placed user culverts are merged into inventory"
 
 
 @register
@@ -261,3 +273,18 @@ def user_culverts_cli_template_and_sections_default_empty():
         dump(p, cfg)
         prep = c.prepare(c.load_config(p), opts)
         assert prep.st.user_culverts == []
+
+    class _Frame(object):
+        def srs(self, text):
+            return object()
+
+        def array(self, a, src=None):
+            import numpy as np
+            a = np.asarray(a, dtype=float).reshape(-1, 2).copy()
+            a[:, 0] += 1000.0
+            return a
+
+    recs = [{"x": 900.0, "y": 0.0, "span_ft": 8, "line": [(900.0, -5.0), (900.0, 5.0)]}]
+    out = c._user_rows_to_work(recs, type("S", (), {"frame": _Frame()})(), None, True)
+    assert abs(out[0]["x"] - 1900.0) < 1e-9 and abs(out[0]["line"][0][0] - 1900.0) < 1e-9
+    assert c._gpkg_crs_text("missing.gpkg", 5070) == "EPSG:5070"

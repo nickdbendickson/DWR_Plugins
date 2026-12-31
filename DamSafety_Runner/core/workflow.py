@@ -4076,17 +4076,12 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     _inv_all = list(getattr(st, "culvert_inventory", None) or [])
     _user = list(getattr(st, "user_culverts", None) or [])
     _match_m = float(getattr(st, "culvert_match_m", _cg0.MATCH_M) or _cg0.MATCH_M)
-    # 3.202.0: user culverts win over inventory within the match distance (empty = no change)
+    # 3.202.0: user culverts are placed after STRUCTURES filtering, then merged (user wins).
+    # Merge waits until after placement so a user culvert skipped on a STRUCTURES line does
+    # not stay in the inventory and size a leftover guess.
     if _user:
-        _n_inv = len(_inv_all)
-        _inv_all, _unotes = _cg0.merge_user_inventory(_inv_all, _user, _match_m)
-        for n in _unotes:
-            log(n)
         n_user = sum(1 for r in _user if r.get("kind") == "culvert")
-        report["user_culverts"] = {
-            "loaded": n_user,
-            "inventory_dropped": _n_inv + n_user - len(_inv_all)}
-        st.culvert_inventory = _inv_all
+        report["user_culverts"] = {"loaded": n_user}
     _xpts = _cg0.split_crossings(_inv_all)[1]
     if _xpts and len(path) >= 2:
         _xlines = [[(float(p[0]), float(p[1])) for p in path]] + [
@@ -4135,9 +4130,16 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             structures=getattr(st, "structures", None))
         for n in _pnotes:
             log(n)
+        placed_user = [r for r in _user if r.get("placed")]
+        _n_inv = len(_inv_all)
+        _inv_all, _unotes = cgmod.merge_user_inventory(_inv_all, placed_user, _match_m)
+        for n in _unotes:
+            log(n)
+        st.culvert_inventory = _inv_all
         if report.get("user_culverts") is not None:
             report["user_culverts"]["placed"] = sum(
                 1 for c in candidates if c.get("from_user"))
+            report["user_culverts"]["inventory_dropped"] = _n_inv + len(placed_user) - len(_inv_all)
     if candidates:
         from . import culvert_guess as cgmod
         match_m = float(getattr(st, "culvert_match_m", cgmod.MATCH_M) or cgmod.MATCH_M)

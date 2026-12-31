@@ -1149,9 +1149,21 @@ def user_settings_key(rows):
     parts = []
     for r in rows:
         try:
-            parts.append("{:.1f},{:.1f},{:.3f},{},{}".format(
+            ln = r.get("line") or []
+            ends = ""
+            if len(ln) >= 2:
+                a, b = ln[0], ln[-1]
+                ends = "{:.1f},{:.1f}-{:.1f},{:.1f}".format(
+                    float(a[0]), float(a[1]), float(b[0]), float(b[1]))
+            iu = r.get("invert_up_m")
+            idn = r.get("invert_dn_m")
+            parts.append("{:.1f},{:.1f},{:.3f},{:.3f},{},{},{},{},{}".format(
                 float(r["x"]), float(r["y"]), float(r.get("span_ft") or 0),
-                int(r.get("barrels") or 1), r.get("shape") or ""))
+                float(r.get("rise_ft") or 0), int(r.get("barrels") or 1),
+                r.get("shape") or "",
+                "" if iu is None else "{:.3f}".format(float(iu)),
+                "" if idn is None else "{:.3f}".format(float(idn)),
+                ends))
         except (TypeError, ValueError, KeyError):
             continue
     parts.sort()
@@ -1210,6 +1222,7 @@ def user_crossings(rows, user_rows, lines, bounds=None, match_m=MATCH_M,
     n_new = n_skip = n_struct = 0
     placed_xy = []
     for r in user_rows or []:
+        r["placed"] = False
         if r.get("kind") != "culvert" or not r.get("span_ft"):
             n_skip += 1
             continue
@@ -1217,9 +1230,6 @@ def user_crossings(rows, user_rows, lines, bounds=None, match_m=MATCH_M,
         if bounds is not None and not (bounds[0] <= x <= bounds[2] and
                                        bounds[1] <= y <= bounds[3]):
             n_skip += 1
-            continue
-        if struct_lines and any(_dist_to_line(x, y, ln) <= match_m for ln in struct_lines):
-            n_struct += 1
             continue
         ln = list(r.get("line") or [])
         supplied_line = len(ln) >= 2
@@ -1238,6 +1248,10 @@ def user_crossings(rows, user_rows, lines, bounds=None, match_m=MATCH_M,
                 x, y = px, py
             else:
                 ln = [(x - h, y), (x + h, y)]
+        if struct_lines and any(_dist_to_line(x, y, sl) <= match_m for sl in struct_lines):
+            n_struct += 1
+            continue
+        r["placed"] = True
         span_m = float(r["span_ft"]) * FT
         rise_m = float(r.get("rise_ft") or r["span_ft"]) * FT
         src = "{} {}".format(r.get("source") or USER_SOURCE, r.get("id") or "")
