@@ -1271,9 +1271,11 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         self._num("STORM_RETURN_HOURS", "Storm losses: return flow time constant (hours)", 12.0,
                   minimum=0.01, advanced=True)
         # 3.206.0: the losses of every cell from the offline pack's soils and land cover
-        self._bool("STORM_SOILS", "Storm losses: curve number or texture of every cell from the "
-                   "offline pack's USDA soils and land cover (the values above fill the gaps)",
-                   False, advanced=True)
+        self._bool("STORM_SOILS", "Storm losses: from the pack's USDA soils layers",
+                   False, advanced=True, help=(
+                       "Each cell gets its own curve number (land cover and soil group) or "
+                       "Green-Ampt values (soil texture) from the offline pack. The single "
+                       "curve number or texture above fills cells with no soils value."))
         # 3.39.0: the solver's Courant number and theta, exposed (were .par / env only). Empty =
         # each engine's stable default. Both reach LISFLOOD-FP and Boann through the .par; every
         # Boann solver caps the Courant number at its own stability ceiling, and a run that loses

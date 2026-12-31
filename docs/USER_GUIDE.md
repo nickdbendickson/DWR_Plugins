@@ -1136,7 +1136,7 @@ Every long job of the Hazard window now runs in the background, the way Classify
 - **"Storm on the model grid: CSV of hour, mm/h (or a .rain file; Boann engines only)"** (`STORM_RAIN`; command line `model.storm_rain`).
 - **"Storm losses (the ground soaks up part of the rain)"** (`STORM_LOSSES`; `model.storm_losses`): *None (all of it runs off)*, *SCS curve number* or *Green-Ampt (soil texture)*.
 - **"Storm losses: curve number (SCS)"** (`STORM_CN`, 75 by default) and **"Green-Ampt soil texture (Rawls et al. 1983)"** (`STORM_TEXTURE`).
-- **"Storm losses: curve number or texture of every cell from the offline pack's USDA soils and land cover (the values above fill the gaps)"** (`STORM_SOILS`, off; Runner 3.206.0; command line `"soils": true` in `model.storm_losses`). See *Losses from the soils layers* below.
+- **"Storm losses: from the pack's USDA soils layers"** (`STORM_SOILS`, off; Runner 3.206.0; command line `"soils": true` in `model.storm_losses`). See *Losses from the soils layers* below.
 - **"Storm losses (Green-Ampt): ponded water soaks in too"** (`STORM_RUNON`, off).
 - **"Storm losses: share of the soaked-in water that comes back (return flow, 0 = none)"** (`STORM_RETURN`, 0) and **"Storm losses: return flow time constant (hours)"** (`STORM_RETURN_HOURS`, 12).
 
