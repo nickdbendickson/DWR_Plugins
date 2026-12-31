@@ -9,7 +9,10 @@ from .grid import Grid, NODATA
 from .units import FT, US_FT
 from ..damsuite import gdalsafe as GS
 from . import dem_zunit as ZU
+from . import geotiff_crs as GCRS
 from .warp_opts import no_overviews, no_vshift
+
+GCRS.install_boann_geotiff11()
 
 Z_AUTO, Z_FEET, Z_US_FEET, Z_METERS = "auto", ZU.FEET, ZU.US_FEET, ZU.METERS
 # 3.10.89 review round 3: an explicit unit used although the raster's unit tag says otherwise
@@ -503,7 +506,7 @@ class GdalTerrain:
         # Edenville-Sanford 2020 storm: a 0 m pit stopped the domain below Midland). #397 caught
         # that pit downstream on the first refill; this refuses the terrain read itself, so the
         # case must tag or supply the DEM's CRS and no read is silently reprojected.
-        if not ds.GetProjection():
+        if not GCRS.projection_wkt(ds):
             raise ValueError(
                 "the terrain {0} has no coordinate system; a terrain read must not be silently "
                 "reprojected or default to EPSG:5070. Tag the DEM's CRS, e.g. "
@@ -540,7 +543,7 @@ class GdalTerrain:
         ds = GS.open_raster(self.dem_path)
         gt = ds.GetGeoTransform()
         px = min(abs(gt[1]), abs(gt[5]))
-        wkt = ds.GetProjection()
+        wkt = GCRS.projection_wkt(ds)
         if not wkt:
             return float(px)
         srs = osr.SpatialReference()
@@ -694,12 +697,13 @@ class GeoTiffWriter:
         if os.path.exists(tmp):
             drv.Delete(tmp)
         ds = GS.checked(drv.Create(tmp, grid.nx, grid.ny, 1, gdal.GDT_Float32,
-                                   options=["COMPRESS=DEFLATE", "TILED=YES", "PREDICTOR=3"]),
+                                   options=GCRS.create_options(
+                                       "COMPRESS=DEFLATE", "TILED=YES", "PREDICTOR=3")),
                         "creating {}".format(tmp))
         ds.SetGeoTransform((grid.x0, grid.dx, 0.0, grid.y0, 0.0, -grid.dx))
         srs = osr.SpatialReference()
         srs.SetFromUserInput(horizontal_wkt(self.work_srs))
-        ds.SetProjection(srs.ExportToWkt())
+        GCRS.set_srs(ds, srs)
         b = ds.GetRasterBand(1)
         b.SetNoDataValue(NODATA)
         a = np.where(np.isfinite(grid.data), grid.data, NODATA).astype(np.float32)
@@ -710,7 +714,8 @@ class GeoTiffWriter:
             if os.path.exists(path):
                 drv.Delete(path)
             kw = dict(dstSRS=horizontal_wkt(self.target_srs), resampleAlg="near", srcNodata=NODATA,
-                      dstNodata=NODATA, creationOptions=["COMPRESS=DEFLATE", "TILED=YES"])
+                      dstNodata=NODATA,
+                      creationOptions=GCRS.create_options("COMPRESS=DEFLATE", "TILED=YES"))
             if self.target_res:
                 kw.update(xRes=self.target_res, yRes=self.target_res)
             # 3.10.89: metres stay metres in a compound target CRS (no vertical shift)
@@ -914,9 +919,10 @@ def nlcd_to_manning_raster(nlcd_path, out_path, lut=None, like_path=None):
     if os.path.exists(out_path):
         drv.Delete(out_path)
     out = GS.checked(drv.Create(out_path, src.RasterXSize, src.RasterYSize, 1, gdal.GDT_Float32,
-                                options=["COMPRESS=DEFLATE", "TILED=YES"]), "creating {}".format(out_path))
+                                options=GCRS.create_options("COMPRESS=DEFLATE", "TILED=YES")),
+                     "creating {}".format(out_path))
     out.SetGeoTransform(src.GetGeoTransform())
-    out.SetProjection(src.GetProjection())
+    GCRS.set_srs(out, GCRS.projection_wkt(src))
     out.GetRasterBand(1).WriteArray(n)
     out.GetRasterBand(1).SetNoDataValue(-9999)
     out = None
