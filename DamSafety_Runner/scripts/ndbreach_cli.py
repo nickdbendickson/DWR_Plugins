@@ -1474,6 +1474,28 @@ def _gpkg_crs_text(path, srs_id):
     return "EPSG:{}".format(sid)
 
 
+def _user_gpkg_transform(frame, path, srs_id):
+    """Point transform for one GeoPackage srs_id into the model CRS. An undefined or
+    unreadable CRS is treated as the DEM CRS (same as CSV with no vector_crs), not as
+    already in the work CRS."""
+    text = _gpkg_crs_text(path, srs_id)
+    src = None
+    note = None
+    if text:
+        try:
+            src = frame.srs(text)
+        except Exception:
+            src = None
+    if src is None:
+        note = ("layers.user_culverts: GeoPackage CRS could not be applied "
+                "(srs_id {}); treating coordinates as the DEM CRS".format(srs_id))
+
+    def _f(x, y, _src=src, _frame=frame):
+        p = _frame.array([(x, y)], _src)
+        return float(p[0][0]), float(p[0][1])
+    return _f, note
+
+
 def _user_rows_to_work(recs, setup, vector_crs, dem_projected):
     """CSV user culverts into the model CRS. GeoPackage rows are transformed in
     read_user_file; GeoJSON goes through cache.in_work."""
@@ -1621,19 +1643,16 @@ def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
         low = upath.lower()
         if low.endswith((".gpkg", ".csv")):
             mk = None
+            _gpkg_notes = []
             if low.endswith(".gpkg") and getattr(setup.frame, "osr", None) is not None:
-                def mk(srs_id, _fr=setup.frame, _path=upath):
-                    try:
-                        src = _fr.srs(_gpkg_crs_text(_path, srs_id))
-                    except Exception:
-                        return lambda x, y: (x, y)
-
-                    def _f(x, y, _src=src, _frame=_fr):
-                        p = _frame.array([(x, y)], _src)
-                        return float(p[0][0]), float(p[0][1])
-                    return _f
+                def mk(srs_id, _fr=setup.frame, _path=upath, _notes=_gpkg_notes):
+                    fn, note = _user_gpkg_transform(_fr, _path, srs_id)
+                    if note:
+                        _notes.append(note)
+                    return fn
             recs, unotes = read_user_file(upath, make_transform=mk)
             notes.extend(unotes)
+            notes.extend(_gpkg_notes)
             if low.endswith(".csv") and recs:
                 recs = _user_rows_to_work(recs, setup, vcrs, dem_projected)
             user_rows = [r for r in recs

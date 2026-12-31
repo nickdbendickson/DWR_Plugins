@@ -144,6 +144,20 @@ def user_culverts_win_match_inventory_priority_and_place_as_surveyed():
                                 "name": "ln"}, (0.0, 0.0), [(0.0, -6.0), (0.0, 6.0)])
     rows, _n = cg.user_crossings([], [lined], [], None, 75.0)
     assert "invert_up_m" in rows[0] and "invert_dn_m" in rows[0]
+    # merge uses the snapped location, not the original point
+    road = [(-50.0, 0.0), (50.0, 0.0)]
+    snap_in, _e = cg.user_record({"span_ft": 8, "name": "snap-in"}, (0.0, 25.0))
+    cg.user_crossings([], [snap_in], [road], None, 75.0)
+    assert snap_in.get("placed") and abs(snap_in["x"]) < 1e-6 and abs(snap_in["y"]) < 1e-6
+    # original hypot(72, 25) ≈ 76.2 > 75 m; after snap to (0,0) the inventory is 72 m away
+    merged, notes = cg.merge_user_inventory([_nddot("N72", 72.0, 0.0)], [snap_in], 75.0)
+    assert len(merged) == 1 and merged[0]["id"] == "snap-in"
+    assert any("1 inventory culvert(s) dropped" in n for n in notes)
+    snap_out, _e = cg.user_record({"span_ft": 8, "name": "snap-out"}, (0.0, 25.0))
+    cg.user_crossings([], [snap_out], [road], None, 75.0)
+    # original hypot(10, 65) ≈ 65.8 < 75 m; after snap, hypot(10, 90) ≈ 90.6, keep inventory
+    merged, notes = cg.merge_user_inventory([_nddot("N90", 10.0, 90.0)], [snap_out], 75.0)
+    assert len(merged) == 2 and any("0 inventory culvert(s) dropped" in n for n in notes)
 
 
 @register
@@ -306,5 +320,21 @@ def user_culverts_cli_template_and_sections_default_empty():
         assert c._gpkg_crs_text(gp, 1) == "ESRI:102039"
         assert c._gpkg_crs_text(gp, 100000) == 'PROJCS["custom"]'
         assert c._gpkg_crs_text(gp, 5070) == "EPSG:5070"
+        class _FrameCrs(object):
+            def srs(self, text):
+                if not text:
+                    raise ValueError("no crs")
+                return text
+            def array(self, a, src=None):
+                import numpy as np
+                a = np.asarray(a, dtype=float).reshape(-1, 2).copy()
+                a[:, 0] += 500.0 if src is None else 1000.0
+                return a
+        fn, note = c._user_gpkg_transform(_FrameCrs(), "missing.gpkg", 0)
+        x, y = fn(900.0, 0.0)
+        assert abs(x - 1400.0) < 1e-9 and note and "DEM CRS" in note
+        fn, note = c._user_gpkg_transform(_FrameCrs(), gp, 1)
+        x, y = fn(900.0, 0.0)
+        assert abs(x - 1900.0) < 1e-9 and note is None
     finally:
         shutil.rmtree(root, ignore_errors=True)

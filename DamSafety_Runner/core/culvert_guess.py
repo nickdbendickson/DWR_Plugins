@@ -1248,6 +1248,7 @@ def user_crossings(rows, user_rows, lines, bounds=None, match_m=MATCH_M,
                 x, y = px, py
             else:
                 ln = [(x - h, y), (x + h, y)]
+        r["x"], r["y"] = x, y
         if struct_lines and any(_dist_to_line(x, y, sl) <= match_m for sl in struct_lines):
             n_struct += 1
             continue
