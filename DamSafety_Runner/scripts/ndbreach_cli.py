@@ -1433,15 +1433,19 @@ def _point_ids(feats, id_field):
 
 def _gpkg_crs_text(path, srs_id):
     """CRS text for a GeoPackage srs_id from gpkg_spatial_ref_sys (EPSG, ESRI, or WKT).
-    srs_id is a table key, not always an EPSG code."""
+    srs_id is a table key, not always an EPSG code. None for undefined (0 / -1)."""
     import sqlite3
+    from urllib.request import pathname2url
     try:
         sid = int(srs_id)
     except (TypeError, ValueError):
         return None
+    if sid in (0, -1):
+        return None
     row = None
     try:
-        con = sqlite3.connect("file:{}?mode=ro".format(path), uri=True)
+        uri = "file:{}?mode=ro".format(pathname2url(os.path.abspath(path)))
+        con = sqlite3.connect(uri, uri=True)
         try:
             row = con.execute(
                 "SELECT organization, organization_coordsys_id, definition "

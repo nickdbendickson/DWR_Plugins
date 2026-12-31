@@ -288,3 +288,23 @@ def user_culverts_cli_template_and_sections_default_empty():
     out = c._user_rows_to_work(recs, type("S", (), {"frame": _Frame()})(), None, True)
     assert abs(out[0]["x"] - 1900.0) < 1e-9 and abs(out[0]["line"][0][0] - 1900.0) < 1e-9
     assert c._gpkg_crs_text("missing.gpkg", 5070) == "EPSG:5070"
+    assert c._gpkg_crs_text("missing.gpkg", 0) is None
+    import sqlite3, tempfile, shutil
+    root = tempfile.mkdtemp()
+    try:
+        gp = os.path.join(root, "esri.gpkg")
+        con = sqlite3.connect(gp)
+        con.execute(
+            "CREATE TABLE gpkg_spatial_ref_sys ("
+            "srs_id INTEGER PRIMARY KEY, organization TEXT, "
+            "organization_coordsys_id INTEGER, definition TEXT)")
+        con.execute("INSERT INTO gpkg_spatial_ref_sys VALUES (1, 'ESRI', 102039, 'PROJCS[x]')")
+        con.execute("INSERT INTO gpkg_spatial_ref_sys VALUES (100000, 'NONE', 100000, "
+                    "'PROJCS[\"custom\"]')")
+        con.commit()
+        con.close()
+        assert c._gpkg_crs_text(gp, 1) == "ESRI:102039"
+        assert c._gpkg_crs_text(gp, 100000) == 'PROJCS["custom"]'
+        assert c._gpkg_crs_text(gp, 5070) == "EPSG:5070"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
