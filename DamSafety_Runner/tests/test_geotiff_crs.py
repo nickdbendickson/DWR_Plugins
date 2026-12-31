@@ -89,7 +89,9 @@ def restore_srs_getprojection_has_third_axis_when_setspatialref_is_refused():
         def SetSpatialRef(self, _srs):
             return 1
 
-    ds = GCRS.restore_srs(Fake())
+    fake = Fake()
+    ds = GCRS.restore_srs(fake)
+    assert ds is fake
     proj = ds.GetProjection() or ""
     srs = ds.GetSpatialRef()
     assert "ellipsoidal" in proj.lower() or (srs is not None and GCRS._axis_count(srs) >= 3), proj

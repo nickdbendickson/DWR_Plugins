@@ -192,29 +192,13 @@ def _has_wanted_axes(ds, want):
     return True
 
 
-class _SrsBound:
-    """When a SWIG dataset refuses instance-attribute assignment, wrap it so
-    GetProjection / GetSpatialRef still return the restored WKT."""
-
-    def __init__(self, ds, wkt):
-        object.__setattr__(self, "_ds", ds)
-        object.__setattr__(self, "_wkt", wkt)
-
-    def GetProjection(self, *a, **k):
-        return self._wkt
-
-    def GetProjectionRef(self, *a, **k):
-        return self._wkt
-
-    def GetSpatialRef(self, *a, **k):
-        return _as_srs(self._wkt)
-
-    def __getattr__(self, name):
-        return getattr(self._ds, name)
-
-
 def _bind_wkt(ds, wkt):
-    """Make GetProjection / GetSpatialRef return `wkt` without writing the file."""
+    """Make GetProjection / GetSpatialRef return `wkt` without writing the file.
+
+    Always returns the same dataset object. A Python wrapper would break
+    gdal.Warp / Translate (crest.fine_max, fill_gaps), which need a real
+    GDAL handle. If the SWIG object refuses instance attributes, leave it
+    unchanged (GetProjection stays the 2-D GeoKeys)."""
     if not wkt:
         return ds
     def GetProjection(*_a, **_k):
@@ -226,9 +210,9 @@ def _bind_wkt(ds, wkt):
         ds.GetProjectionRef = GetProjection
         ds.GetSpatialRef = GetSpatialRef
         ds._dwr_srs_bound = True
-        return ds
     except Exception:                                    # noqa
-        return _SrsBound(ds, wkt)
+        pass
+    return ds
 
 
 def set_srs(ds, wkt):
