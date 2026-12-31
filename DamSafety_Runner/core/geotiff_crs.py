@@ -60,7 +60,12 @@ def _as_srs(wkt):
         return None
     if hasattr(wkt, "ExportToWkt"):
         return wkt
-    from osgeo import osr
+    try:
+        from osgeo import osr
+    except ImportError:
+        # Stub-suite tests construct GdalTerrain with a mock dataset and no
+        # osgeo; restore is a no-op and projection_wkt uses GetProjection().
+        return None
     srs = osr.SpatialReference()
     srs.SetFromUserInput(str(wkt))
     return srs

@@ -7,7 +7,9 @@ it onto the DEM's datum. GeoTIFF 1.1 (GEOTIFF_VERSION=1.1) keeps the WKT in the 
 import inspect
 import os
 import shutil
+import sys
 import tempfile
+import types
 
 import numpy as np
 
@@ -41,6 +43,25 @@ def _aux_in(folder):
     for root, _dirs, files in os.walk(folder):
         found.extend(os.path.join(root, f) for f in files if f.endswith(".aux.xml"))
     return found
+
+
+@test
+def projection_wkt_without_osgeo_uses_getprojection():
+    """The stub suite has no osgeo. GdalTerrain still checks the CRS via
+    projection_wkt; restore must not ImportError."""
+    from nd_breach_runner.core import geotiff_crs as GCRS
+    ds = types.SimpleNamespace(GetProjection=lambda: 'PROJCS["UTM14N"]')
+    saved = {k: sys.modules.get(k) for k in ("osgeo", "osgeo.osr", "osgeo.gdal")}
+    for k in saved:
+        sys.modules[k] = None
+    try:
+        assert GCRS.projection_wkt(ds) == 'PROJCS["UTM14N"]'
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
 
 
 @test
