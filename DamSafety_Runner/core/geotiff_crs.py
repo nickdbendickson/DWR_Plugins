@@ -23,7 +23,7 @@ imported. Other plugins in the same QGIS session then get the wrapped versions
 too. It is idempotent. If DamSafety_Core cannot be imported, the wrap does
 nothing.
 
-Runner 3.207.0.
+Runner 3.205.0.
 """
 import os
 import sys
@@ -146,6 +146,91 @@ def _horizontal_same(a, b):
     return False
 
 
+def _gdal():
+    try:
+        from osgeo import gdal
+        return gdal
+    except ImportError:
+        return None
+
+
+def _try_set_srs(ds, srs):
+    """SetSpatialRef / SetProjection with GDAL errors quiet. A read-only GTiff on
+    QGIS 3.34 LTR prints ERROR 6 and leaves the CRS unchanged; the caller then
+    binds GetProjection so Boann still sees the 3-D WKT."""
+    gdal = _gdal()
+    pushed = False
+    if gdal is not None:
+        try:
+            gdal.PushErrorHandler("CPLQuietErrorHandler")
+            pushed = True
+        except Exception:                                # noqa
+            pushed = False
+    try:
+        setter = getattr(ds, "SetSpatialRef", None)
+        if setter is not None:
+            setter(srs)
+        else:
+            ds.SetProjection(_export_wkt(srs) or srs.ExportToWkt())
+    except Exception:                                    # noqa
+        pass
+    finally:
+        if pushed:
+            try:
+                gdal.PopErrorHandler()
+            except Exception:                            # noqa
+                pass
+
+
+def _has_wanted_axes(ds, want):
+    """True when `ds` reports a CRS with as many axes as `want` (3-D / compound)."""
+    got = _file_srs(ds)
+    if got is None:
+        return False
+    if _axis_count(want) >= 3:
+        return _axis_count(got) >= 3
+    return True
+
+
+class _SrsBound:
+    """When a SWIG dataset refuses instance-attribute assignment, wrap it so
+    GetProjection / GetSpatialRef still return the restored WKT."""
+
+    def __init__(self, ds, wkt):
+        object.__setattr__(self, "_ds", ds)
+        object.__setattr__(self, "_wkt", wkt)
+
+    def GetProjection(self, *a, **k):
+        return self._wkt
+
+    def GetProjectionRef(self, *a, **k):
+        return self._wkt
+
+    def GetSpatialRef(self, *a, **k):
+        return _as_srs(self._wkt)
+
+    def __getattr__(self, name):
+        return getattr(self._ds, name)
+
+
+def _bind_wkt(ds, wkt):
+    """Make GetProjection / GetSpatialRef return `wkt` without writing the file."""
+    if not wkt:
+        return ds
+    def GetProjection(*_a, **_k):
+        return wkt
+    def GetSpatialRef(*_a, **_k):
+        return _as_srs(wkt)
+    try:
+        ds.GetProjection = GetProjection
+        ds.GetProjectionRef = GetProjection
+        ds.GetSpatialRef = GetSpatialRef
+        ds._dwr_srs_bound = True
+        return ds
+    except Exception:                                    # noqa
+        return _SrsBound(ds, wkt)
+
+
 def set_srs(ds, wkt):
     """Write `wkt` (WKT, EPSG:n, or an osr.SpatialReference) onto dataset `ds`.
     Prefers SetSpatialRef so a 3-D CRS is kept; always stamps DWR_SRS_WKT metadata
@@ -160,11 +245,7 @@ def set_srs(ds, wkt):
     except Exception:                                    # noqa - a label only
         pass
     geo = _demote_2d(srs) if _needs_2d_geokeys(srs) else srs
-    setter = getattr(ds, "SetSpatialRef", None)
-    if setter is not None:
-        setter(geo)
-    else:
-        ds.SetProjection(_export_wkt(geo) or geo.ExportToWkt())
+    _try_set_srs(ds, geo)
 
 
 def _file_srs(ds):
@@ -230,15 +311,12 @@ def restore_srs(ds):
         use = meta_srs
     if use is None:
         return ds
-    setter = getattr(ds, "SetSpatialRef", None)
-    try:
-        if setter is not None:
-            setter(use)
-        else:
-            ds.SetProjection(use.ExportToWkt())
-    except Exception:                                    # noqa
-        pass
-    return ds
+    _try_set_srs(ds, use)
+    if _has_wanted_axes(ds, use):
+        return ds
+    # Read-only GTiff on QGIS 3.34: SetSpatialRef is ERROR 6 and GetProjection
+    # stays the 2-D GeoKeys. Boann reads GetProjection, so bind the 3-D WKT.
+    return _bind_wkt(ds, _export_wkt(use))
 
 
 def stamp_file(path, wkt):

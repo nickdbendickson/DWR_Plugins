@@ -1,4 +1,4 @@
-"""Runner 3.207.0: a 3-D / compound CRS survives GDAL_PAM_ENABLED=NO with no .aux.xml.
+"""Runner 3.205.0: a 3-D / compound CRS survives GDAL_PAM_ENABLED=NO with no .aux.xml.
 
 GeoTIFF 1.0 stores leftover WKT2 in a PAM sidecar. Model runs set PAM off, so an
 ellipsoidal LiDAR (EPSG:7912) used to reopen with no CRS and Boann could not shift
@@ -62,6 +62,69 @@ def projection_wkt_without_osgeo_uses_getprojection():
                 sys.modules.pop(k, None)
             else:
                 sys.modules[k] = v
+
+
+@test
+def restore_srs_getprojection_has_third_axis_when_setspatialref_is_refused():
+    """QGIS 3.34 LTR GTiff read-only: SetSpatialRef is ERROR 6 and leaves 2-D GeoKeys.
+    Boann's crest burn reads GetProjection(); that must still be the 3-D DWR_SRS_WKT."""
+    gdal, osr, GCRS = _gdal()
+    s2 = osr.SpatialReference()
+    s2.SetFromUserInput("EPSG:2265")
+    s3 = s2.Clone()
+    s3.PromoteTo3D()
+    w3 = GCRS._export_wkt(s3)
+    assert "ellipsoidal" in w3.lower() or GCRS._axis_count(s3) >= 3, w3
+
+    class Fake:
+        def GetProjection(self):
+            return s2.ExportToWkt()
+
+        def GetSpatialRef(self):
+            return s2
+
+        def GetMetadataItem(self, key):
+            return w3 if key == GCRS.SRS_META else None
+
+        def SetSpatialRef(self, _srs):
+            return 1
+
+    ds = GCRS.restore_srs(Fake())
+    proj = ds.GetProjection() or ""
+    srs = ds.GetSpatialRef()
+    assert "ellipsoidal" in proj.lower() or (srs is not None and GCRS._axis_count(srs) >= 3), proj
+    GCRS.install_boann_geotiff11()
+    from DamSafety_Core.boann.grid import gdalsafe as GS
+    orig = GS.open_raster
+
+    def refuse_then_open(path, update=False):
+        real = orig(path, update=update)
+        if update or real is None:
+            return real
+        real.SetSpatialRef = lambda _s: 1
+        return GCRS.restore_srs(real)
+
+    old_env, old_cfg = _pam_off(gdal)
+    d = tempfile.mkdtemp(prefix="pam_bind_")
+    try:
+        path = os.path.join(d, "ft3.tif")
+        t = gdal.GetDriverByName("GTiff").Create(path, 4, 4, 1, gdal.GDT_Float32,
+                                                 options=GCRS.create_options())
+        t.SetGeoTransform((0.0, 10.0, 0.0, 40.0, 0.0, -10.0))
+        GCRS.set_srs(t, s3)
+        t.GetRasterBand(1).WriteArray(np.zeros((4, 4), np.float32))
+        t.FlushCache()
+        t = None
+        GS.open_raster = refuse_then_open
+        opened = GS.open_raster(path)
+        got = opened.GetProjection() if opened is not None else ""
+        opened = None
+        assert got and ("ellipsoidal" in got.lower() or "2265" in got or "North Dakota" in got), got
+        assert not _aux_in(d), _aux_in(d)
+    finally:
+        GS.open_raster = orig
+        shutil.rmtree(d, True)
+        _pam_restore(gdal, old_env, old_cfg)
 
 
 @test
