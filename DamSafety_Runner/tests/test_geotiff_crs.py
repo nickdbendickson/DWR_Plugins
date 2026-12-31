@@ -67,15 +67,25 @@ def projection_wkt_without_osgeo_uses_getprojection():
 @test
 def projection_wkt_keeps_unparseable_getprojection():
     """Stub GdalTerrain uses PROJCS['UTM14N']. QGIS GDAL SetFromUserInput raises
-    'missing CONVERSION node'; restore must not crash GdalTerrain."""
+    'missing CONVERSION node'; restore must not crash GdalTerrain.
+    Restore the previous exception mode: since GDAL 3.7, osr.UseExceptions
+    also turns exceptions on for gdal and ogr, which later tests must not inherit."""
+    from nd_breach_runner.core import geotiff_crs as GCRS
+    mods = []
     try:
-        from osgeo import osr
-        osr.UseExceptions()
+        from osgeo import gdal, ogr, osr
+        mods = [m for m in (gdal, ogr, osr) if hasattr(m, "GetUseExceptions")]
     except ImportError:
         pass
-    from nd_breach_runner.core import geotiff_crs as GCRS
-    ds = types.SimpleNamespace(GetProjection=lambda: 'PROJCS["UTM14N"]')
-    assert GCRS.projection_wkt(ds) == 'PROJCS["UTM14N"]'
+    saved = [m.GetUseExceptions() for m in mods]
+    try:
+        if mods:
+            osr.UseExceptions()
+        ds = types.SimpleNamespace(GetProjection=lambda: 'PROJCS["UTM14N"]')
+        assert GCRS.projection_wkt(ds) == 'PROJCS["UTM14N"]'
+    finally:
+        for m, on in zip(mods, saved):
+            (m.UseExceptions if on else m.DontUseExceptions)()
 
 
 @test
