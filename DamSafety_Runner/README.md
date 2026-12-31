@@ -5,13 +5,34 @@ with **LISFLOOD-FP** and, optionally, **ANUGA**, following the North Dakota Dam 
 Standards Policy (REG_05.2026). It writes the rasters the ND hazard classification plugin
 reads:
 
+## New in 3.197.0 and 3.198.0: wizard checks, model area and inventory culverts
+
+- **3.198.0:** the dam wizard's **Terrain** page checks the DEM's elevation unit. If the raster
+  records none (for example a LiDAR VRT), the wizard shows a message and does not go on until
+  you choose the unit (Meters or Feet).
+- **3.198.0:** the wizard's **Flood engine and cell size** page asks for the first domain's
+  downstream length (default 4 mi), its half-width on each side of the flow path (default 1 mi)
+  and the simulation duration (default automatic).
+- **Crest burn** (`CREST_BURN`), which keeps road and rail embankments, is **on by default** in
+  the wizard, the Runner window, the Processing tools and the command line. On the command line,
+  `model.crest_burn` in the JSON configuration is on when `true`, left out or `null`; set it to
+  `false` to turn it off. 3.198.0 gives all of these one shared default.
+- **3.198.0:** **Cancel** stops promptly while a Boann run prepares breaklines and writes its
+  input files.
+- **3.197.0:** inventory culverts inside the model area and within 30 m of a road or railway are
+  also included when they are off the traced flow path. Inventory bridges are not added this way.
+
+Details: [wizard setup and crest burn](../docs/USER_GUIDE.md#setting-up-a-run-in-the-dam-wizard-and-crest-burn-runner-31980-835) and
+[inventory culverts off the flow path](../docs/USER_GUIDE.md#inventory-culverts-off-the-traced-flow-path-runner-31970-831).
+
 ## New in 3.191.0: top of dam, culverts and breaklines from the offline pack
 
 - The dam wizard fills the top of dam (`TOP_FT`) from the DWR crest, or from the maximum-pool
   elevation when the record has no crest. If you keep that value, the wizard passes the
   inventory's vertical datum, and the run converts NGVD 29 to NAVD88 with VERTCON.
 - `RAISE_CREST` (advanced) is **off by default**: the model cells along the dam line are not
-  raised to the top of dam unless you turn it on.
+  raised to the top of dam unless you turn it on. It is separate from `CREST_BURN` (road and rail
+  embankments), which is **on by default**.
 - Inventory-matched culverts are used by default (`CULVERT_BURN_MATCHED` on). Unmatched culvert
   guesses are only listed in `culvert_candidates.csv` (`CULVERT_BURN_GUESSES` off).
 - A blank `CULVERT_INVENTORY` loads the offline pack's NBI and any NDDOT inventories.
@@ -419,7 +440,10 @@ model installation*, *Self-test in this QGIS*.
      There is no baseline or incremental result, the HEC-RAS 2D stage is refused, and the
      sensitivity and probabilistic tools (which vary the breach) refuse this scenario.
 3. **Where the water goes in.** The lowest DEM cell just below the dam (or your point).
-4. **First domain.** A steepest-descent trace from there (default 5 mi), buffered 1 mi.
+4. **First domain.** A steepest-descent trace from there, buffered 1 mi on each side by default.
+   The dam wizard and the QGIS run tool start at 4 mi long; the wizard has asked for both sizes
+   since 3.198.0. A command-line configuration without sizes estimates them from the breach
+   volume ([user guide](../docs/USER_GUIDE.md#the-first-domain-growth-in-proportion-to-the-outflow-and-the-breach-site-runner-31690)).
 5. **LISFLOOD-FP**, inertial solver, 10 m cells by default. **How far downstream
    (ND 5.1.1(f)):** if the flood leaves an edge deeper than the tolerance (default 1 ft),
    that edge moves out (default 3 mi) and the model runs again. With structure, road or rail
@@ -885,7 +909,8 @@ Worker logs are kept in `<Dams folder>/_batch_workers/`. Without QGIS:
 *Per dam* scenario runs the flood case where `pmf_inflow.csv` exists and the sunny-day case
 elsewhere. Finished dams are skipped on a re-run; tick *Resume* to continue a dam that was
 interrupted (LISFLOOD-FP runs already finished for identical settings are reused). Cancel
-stops the model within a second or so.
+stops the model within a second or so. From 3.198.0 it also stops promptly while a Boann run
+prepares breaklines and writes its input files, before the first time step.
 
 **Before a long run:** *Estimate the run time* times a small test flood on this computer.
 **Uncertainty:** *Sensitivity of the breach model*. **Chains of dams:** *Cascade failure*.
@@ -1065,7 +1090,9 @@ The same hook classifies each sensitivity case.
   but keeps the band unit 'US survey foot': re-tag it (`gdal_edit -units m`) or warp it again
   with `-novshift` (below about 656 m the ground check stops it, and Meters then runs it with
   the warning). The culvert pre-check, the CLI and the wizard's DEM estimate resolve the unit
-  the same way as a run. The tools that must read a raster without a 'DEM elevation units' to
+  the same way as a run. From 3.198.0 the wizard's **Terrain** page also runs this check and does
+  not go on until a missing unit is chosen or the reported file problem is fixed
+  ([wizard setup](../docs/USER_GUIDE.md#setting-up-a-run-in-the-dam-wizard-and-crest-burn-runner-31980-835)). The tools that must read a raster without a 'DEM elevation units' to
   stop on - Import HEC-RAS results and `hecras-reexport` (their 'Terrain elevation units' /
   `--terrain-z`), the animation hillshade, the HEC-RAS export of a run report older than 3.10.16
   - read the recorded unit, else (the HEC-RAS tools) the Runner's own record of its HEC-RAS
