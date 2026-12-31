@@ -465,7 +465,7 @@ def guess_structures(rows, min_cells=BURN_MIN_CELLS):
 
 
 def lidar_inverts(structures, read_dem, fine_cell=1.0, radius_m=None):
-    """Set the inverts of matched culverts that have none to the lowest LiDAR ground within
+    """Set each invert a matched culvert does not have to the lowest LiDAR ground within
     radius_m (default: the barrel span x barrels, at least 5 m) of each end, read at
     fine_cell - BEFORE the model resamples the DEM. Without this a coarse model cell's
     default invert is the averaged embankment cell itself and the cut does nothing.
@@ -473,14 +473,18 @@ def lidar_inverts(structures, read_dem, fine_cell=1.0, radius_m=None):
     import numpy as np
     notes = []
     for s in structures or []:
-        if s.invert_up_m is not None or s.invert_dn_m is not None:
+        given = (s.invert_up_m, s.invert_dn_m)
+        if None not in given:
             continue
         line = np.asarray(s.line, dtype=float)
         if len(line) < 2:
             continue
         r = radius_m or _X.invert_radius(s.width_m, s.barrels)
         inv = []
-        for x, y in (line[0], line[-1]):
+        for (x, y), have in zip((line[0], line[-1]), given):
+            if have is not None:             # 3.202.0: a user culvert with one invert keeps it
+                inv.append(have)
+                continue
             g = read_dem((x - r - fine_cell, y - r - fine_cell, x + r + fine_cell,
                           y + r + fine_cell), fine_cell)
             z = np.asarray(g.data, dtype=float)
@@ -492,7 +496,8 @@ def lidar_inverts(structures, read_dem, fine_cell=1.0, radius_m=None):
             notes.append("{}: no LiDAR at an end; inverts left to the model grid".format(s.name))
             continue
         s.invert_up_m, s.invert_dn_m = inv[0], inv[1]
-        s.invert_note = "inverts = lowest LiDAR ground within {:.0f} m of each end".format(r)
+        s.invert_note = "inverts = lowest LiDAR ground within {:.0f} m of each end{}".format(
+            r, "" if given == (None, None) else " that had none")
         notes.append("{}: inverts {:.2f} / {:.2f} m from the LiDAR at {:g} m".format(
             s.name, inv[0], inv[1], fine_cell))
     return notes
@@ -1016,19 +1021,13 @@ def _user_pick(p, names):
 
 
 def _user_len_ft(p, ft_keys, m_keys, in_keys=()):
-    """A length in feet from ft / m / inch keys; None if none of them is a positive number."""
-    v = _user_pick(p, ft_keys)
-    if v is not None:
-        x = _nt._pos(v)
-        return x if x else None
-    v = _user_pick(p, m_keys)
-    if v is not None:
-        x = _nt._pos(v)
-        return round(x / FT, 4) if x else None
-    v = _user_pick(p, in_keys)
-    if v is not None:
-        x = _nt._pos(v)
-        return round(x / 12.0, 4) if x else None
+    """A length in feet from ft / m / inch keys: the first that is a positive number (a 0 or
+    text in one key does not hide a size in a later one); None if there is none."""
+    for keys, per_ft in ((ft_keys, 1.0), (m_keys, FT), (in_keys, 12.0)):
+        for k in keys:
+            x = None if _user_blank(p.get(k)) else _nt._pos(p[k])
+            if x:
+                return x if per_ft == 1.0 else round(x / per_ft, 4)
     return None
 
 
@@ -1083,8 +1082,9 @@ def user_record(props, xy, line=None):
             return None, "capacity_cfs is not a barrel size (give span_ft / width_ft / diameter)"
         return None, "no size (span_ft / width_ft / diameter)"
     shape_txt = str(_user_pick(p, _USER_SHAPE) or "").lower()
-    from_dia = (_user_pick(p, ("span_ft", "width_ft", "s_width", "width", "span")) is None
-                and _user_pick(p, ("diameter", "dia") + _USER_SIZE_IN) is not None)
+    from_dia = (_user_len_ft(p, ("span_ft", "width_ft", "s_width", "width", "span"),
+                             _USER_SIZE_M) is None
+                and _user_len_ft(p, ("diameter", "dia"), (), _USER_SIZE_IN) is not None)
     shape = "pipe" if any(w in shape_txt for w in ("pipe", "round", "circ", "cmp")) else (
         "pipe" if (not shape_txt and from_dia) else "box")
     if "arch" in shape_txt:

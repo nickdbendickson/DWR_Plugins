@@ -415,3 +415,32 @@ def user_culverts_not_modelled_is_a_warning():
             assert g.rep["culvert_matches"][0]["burned"] is burn and len(told) == (not burn), told
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+@register
+def user_culverts_unusable_size_does_not_hide_a_later_one():
+    from nd_breach_runner.core import culvert_guess as cg
+    for bad in (0, -1, "n/a"):
+        rec, err = cg.user_record({"span_ft": bad, "diameter_in": 36}, (0.0, 0.0))
+        assert err is None and rec["span_ft"] == 3.0 and rec["shape"] == "pipe", (bad, rec, err)
+        rec, err = cg.user_record({"span_ft": 6, "rise_ft": bad, "height_m": FT}, (0.0, 0.0))
+        assert rec["rise_ft"] == 1.0 and rec["shape"] == "box", (bad, rec)
+
+
+@register
+def user_culverts_one_invert_keeps_it_and_reads_the_other():
+    import numpy as np
+    from nd_breach_runner.core import culvert_guess as cg
+    from nd_breach_runner.core.grid import Grid
+
+    def ground(b, cell):                     # 90 m everywhere
+        n = int(round((b[2] - b[0]) / cell))
+        return Grid(np.full((n, n), 90.0), b[0], b[3], cell)
+
+    for key, want in (("invert_up_m", (88.0, 90.0)), ("invert_dn_m", (90.0, 88.0))):
+        rec, _e = cg.user_record({"span_ft": 6, key: 88.0}, (0.0, 0.0),
+                                 [(0.0, -10.0), (0.0, 10.0)])
+        rows, _n = cg.user_crossings([], [rec], [], None, 75.0)
+        st = cg.matched_structures(rows)
+        cg.lidar_inverts(st, ground)
+        assert (st[0].invert_up_m, st[0].invert_dn_m) == want, (key, st[0].invert_up_m)
