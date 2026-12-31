@@ -1,4 +1,4 @@
-"""Runner 3.204.0: a 3-D / compound CRS survives GDAL_PAM_ENABLED=NO with no .aux.xml.
+"""Runner 3.206.0: a 3-D / compound CRS survives GDAL_PAM_ENABLED=NO with no .aux.xml.
 
 GeoTIFF 1.0 stores leftover WKT2 in a PAM sidecar. Model runs set PAM off, so an
 ellipsoidal LiDAR (EPSG:7912) used to reopen with no CRS and Boann could not shift
