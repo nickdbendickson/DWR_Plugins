@@ -1192,9 +1192,9 @@ Boann's own command line and case files (DamSafety Core) gained a lot between 13
 - **Standalone kit, 14.11.1:** the CPU build picks its compiler by compiling and linking a tiny program (`$CXX`, then `g++`, `clang++`, `c++`), so a `c++` on the path that is a clang without the C++ standard headers no longer makes `boann check` report ready while every CPU solver fails.
 - **Culvert seating, 14.11.2 and 14.11.3.** The on-axis strip is still tried first, so a culvert it already places is unchanged. When that strip is road fill above the barrel top, Boann 14.11.2 looks off the barrel axis, within the same 3 cells, for the nearest cell whose bed is below the soffit (the channel beside the fill). Boann 14.11.3 reads the level from the cells on the barrel axis one cell past the end; when that whole layer is above the soffit, the levels come from the inlet cell. A side pit in that window is not the gauge, so the road is cut when the on-axis layer says it should be. A culvert with no cell below the soffit in that reach still raises the same error, and the Runner cuts it into the DEM. A culvert whose outward layer already had a cell below the soffit is unchanged by 14.11.3. The Runner half of the Absaraka fix is in *A fallback culvert cut and the road breakline*.
 
-## Boann 17.0.6 to 17.0.7: what moves and what to run again
+## Boann 17.0.6 to 17.0.8: what moves and what to run again
 
-DamSafety Core went from Boann 17.0.6 to 17.0.7, which stops false peak speeds. What it means for a run:
+DamSafety Core went from Boann 17.0.6 to 17.0.8, which stops false peak speeds. What it means for a run:
 - **ACC (the default), quadtree ACC and NIT: run again if the velocity looks too high, or if the hazard class rests on velocity.** Where water thinned quickly, a cell could show tens to hundreds of ft/s that were never there. Peak velocity and depth x velocity come down in such cells, and a class that rested on them can drop.
 - **Depths, extents and arrival times do not move.** FV1, FV2, DG2 and sub-grid FV floods do not change.
 - **On steep ground ACC velocities still read above FV1's.** Use FV1 where the velocity itself matters.
@@ -1438,7 +1438,7 @@ Offline runs now use `offline_packs_20261029_full`. The older `offline_packs_202
 
 ## Not verified in this guide
 
-- The Boann 17.0.6 to 17.0.7 update (*Boann 17.0.6 to 17.0.7: what moves and what to run again*) was written from Boann's source at commit 68feadb4, its tests and old-against-new runs of small test valleys on the CPU. No real dam was run old against new, and no QGIS window was opened for it.
+- The Boann 17.0.6 to 17.0.8 update (*Boann 17.0.6 to 17.0.8: what moves and what to run again*) was written from Boann's source at commit 0b1056f7, its tests and old-against-new runs of small test valleys on the CPU. No real dam was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.5 to 17.0.6 update (*Boann 17.0.5 to 17.0.6: what moves and what to run again*) was written from Boann's source at commit 52fb19f9 and its CLI test. No flood was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.4 to 17.0.5 update (*Boann 17.0.4 to 17.0.5: what moves and what to run again*) was written from Boann's source at commit 47dba376, its tests and old-against-new runs of a small test valley on the CPU, with a few on an Intel Arc. No real dam was run old against new, no Mac was used, and no QGIS window was opened for it.
 - The Boann 16.2.0 to 17.0.4 update (*Boann 16.2.0 to 17.0.4: what moves and what to run again*) was written from `DamSafety_Core/boann/hydro/version.py` at commit 1fd4e8b6, Boann's tests and old-against-new runs of small test valleys on the CPU. No real dam was run old against new, no GPU was used, and no QGIS window was opened for it.
