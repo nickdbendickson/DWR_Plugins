@@ -11,6 +11,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SCRIPTS = (os.path.join(ROOT, "DamSafety_Core", "tests", "test_display_units.py"),
+           os.path.join(ROOT, "DamSafety_Core", "tests", "test_qgis_processing_path.py"),
            os.path.join(ROOT, "DamSafety_Core", "tests", "qgis_si_copies_check.py"))
 
 

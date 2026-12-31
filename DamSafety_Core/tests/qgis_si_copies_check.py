@@ -16,15 +16,17 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, "/usr/share/qgis/python/plugins")
+sys.path.insert(0, HERE)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from qgis.core import (QgsApplication, QgsProcessingAlgorithm, QgsProcessingFeedback,   # noqa: E402
                        QgsProcessingOutputFile, QgsProcessingParameterString,
                        QgsProcessingProvider)
+from qgis_processing_path import put_processing_on_path             # noqa: E402
 
 app = QgsApplication([], False)
 app.initQgis()
+put_processing_on_path()
 import processing                                                   # noqa: E402
 from processing.core.Processing import Processing                   # noqa: E402
 Processing.initialize()
