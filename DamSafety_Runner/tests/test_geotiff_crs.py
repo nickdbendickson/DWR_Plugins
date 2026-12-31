@@ -132,14 +132,14 @@ def restore_srs_getprojection_has_third_axis_when_setspatialref_is_refused():
 @test
 def restore_srs_handle_is_accepted_by_warp_and_translate():
     """A Python wrapper around the dataset breaks gdal.Warp (crest.fine_max) and
-    gdal.Translate (fill_gaps). Restored handles, including the VRT fallback,
-    must stay real GDAL datasets."""
+    gdal.Translate (fill_gaps). An in-memory VRT changes GetDriver().ShortName
+    so Download DEM facts that expect GTiff reject a valid unit record.
+    Restore must keep the opened GeoTIFF."""
     gdal, osr, GCRS = _gdal()
     s2 = osr.SpatialReference()
     s2.SetFromUserInput("EPSG:26914")
     s3 = s2.Clone()
     s3.PromoteTo3D()
-    w3 = GCRS._export_wkt(s3)
     old_env, old_cfg = _pam_off(gdal)
     d = tempfile.mkdtemp(prefix="pam_warp_")
     try:
@@ -153,24 +153,15 @@ def restore_srs_handle_is_accepted_by_warp_and_translate():
         t = None
         src = gdal.Open(path, gdal.GA_ReadOnly)
         bound = GCRS.restore_srs(src)
-        assert bound is not None
+        assert bound is src
+        drv = bound.GetDriver().ShortName if bound.GetDriver() is not None else ""
+        assert drv == "GTiff", drv
         wp = gdal.Warp(os.path.join(d, "w.tif"), bound, dstSRS="EPSG:26914")
         assert wp is not None, "Warp refused the restored handle"
         wp = None
         tr = gdal.Translate(os.path.join(d, "t.tif"), bound)
         assert tr is not None, "Translate refused the restored handle"
         tr = None
-        vrt = GCRS._vrt_with_srs(src, w3)
-        assert vrt is not None
-        wproj = vrt.GetProjection() or ""
-        assert "26914" in wproj or "UTM" in wproj or GCRS._axis_count(vrt.GetSpatialRef()) >= 2, wproj
-        wp = gdal.Warp(os.path.join(d, "wv.tif"), vrt, dstSRS="EPSG:26914")
-        assert wp is not None, "Warp refused the VRT fallback"
-        wp = None
-        tr = gdal.Translate(os.path.join(d, "tv.tif"), vrt)
-        assert tr is not None, "Translate refused the VRT fallback"
-        tr = None
-        vrt = None
         src = None
         assert not _aux_in(d), _aux_in(d)
     finally:

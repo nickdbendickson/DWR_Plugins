@@ -192,34 +192,14 @@ def _has_wanted_axes(ds, want):
     return True
 
 
-def _vrt_with_srs(ds, wkt):
-    """In-memory VRT of `ds` carrying `wkt`. gdal.Warp / Translate accept a VRT;
-    they do not accept a Python wrapper around a dataset."""
-    gdal = _gdal()
-    if gdal is None or ds is None or not wkt:
-        return ds
-    vrt = None
-    try:
-        vrt = gdal.Translate("", ds, format="VRT", outputSRS=wkt)
-    except Exception:                                    # noqa
-        try:
-            vrt = gdal.Translate("", ds, options=gdal.TranslateOptions(
-                format="VRT", outputSRS=wkt))
-        except Exception:                                # noqa
-            vrt = None
-    if vrt is None:
-        return ds
-    _try_set_srs(vrt, _as_srs(wkt))
-    return vrt
-
-
 def _bind_wkt(ds, wkt):
     """Make GetProjection / GetSpatialRef return `wkt` without writing the file.
 
-    Prefer shadowing methods on the same handle (Python readers such as Boann).
-    A Python wrapper around the dataset would break gdal.Warp / Translate
-    (crest.fine_max, fill_gaps). If the SWIG object refuses instance attributes,
-    return an in-memory VRT with the CRS instead."""
+    Always the same dataset object: a Python wrapper breaks gdal.Warp / Translate
+    (crest.fine_max, fill_gaps), and an in-memory VRT changes GetDriver().ShortName
+    so Download DEM facts / unit checks that expect GTiff reject a valid record.
+    If the SWIG object refuses instance attributes, leave it unchanged
+    (GetProjection stays the 2-D GeoKeys; DWR_SRS_WKT is still on the file)."""
     if not wkt:
         return ds
     def GetProjection(*_a, **_k):
@@ -231,9 +211,9 @@ def _bind_wkt(ds, wkt):
         ds.GetProjectionRef = GetProjection
         ds.GetSpatialRef = GetSpatialRef
         ds._dwr_srs_bound = True
-        return ds
     except Exception:                                    # noqa
-        return _vrt_with_srs(ds, wkt)
+        pass
+    return ds
 
 
 def set_srs(ds, wkt):
