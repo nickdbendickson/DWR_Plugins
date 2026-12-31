@@ -506,7 +506,7 @@ def apply_cancel(src, cancel):
     source (CrestBurnTerrain.base, ConditionedTerrain.base, PatchedTerrain.inner
     and .patch, CarvedTerrain.inner). GdalTerrain._warp reads `_cancel` from the
     Warp progress callback. Pass cancel=None to clear it. A `lambda: False` dummy
-    is stored as None so CLI/batch warps stay multithreaded. 3.205.0.
+    is stored as None so CLI/batch warps stay multithreaded. 3.206.0.
 
     Only follows `base` / `inner` / `patch` on the instance __dict__: a MagicMock
     would otherwise grow an infinite .base.base... chain."""
@@ -576,7 +576,7 @@ class GdalTerrain:
         # 3.10.89: the values as stored (no vertical shift): read() applies z_to_m once - GDAL's
         # default shift turned a feet compound-CRS DEM into metres when the work CRS is 2D, and
         # z_to_m then converted it again (1300 ftUS read as 120.8 m, not 396.2 m)
-        # 3.205.0: Warp callback returns 0 when Cancel is down so a 1 m VRT of a large
+        # 3.206.0: Warp callback returns 0 when Cancel is down so a 1 m VRT of a large
         # planning window (DWR-2801) stops in about a second, not after the whole warp.
         kw = dict(
             format="MEM", dstSRS=self.work_srs, outputBounds=(xmin, ymin, xmax, ymax),

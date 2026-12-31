@@ -1,4 +1,4 @@
-"""3.191.1–3.205.0: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
+"""3.191.1–3.206.0: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
 import inspect
 import os
 import shutil
@@ -166,7 +166,7 @@ def inflow_water_check_does_not_swallow_cancel():
     tail = src[i:i + 400]
     assert "except lfmod.Cancelled" in tail and tail.index("except lfmod.Cancelled") < \
         tail.index("except Exception"), tail
-    # 3.205.0: the three earlier except Exception around DEM / toe reads re-raise too
+    # 3.206.0: the three earlier except Exception around DEM / toe reads re-raise too
     for needle in ("inflow_water_hit(g, toe_line, direction",
                    "_toe_inflow(terrain_src, toe_line, flip",
                    "inflow_water_hit(g2, toe_line, flip"):
