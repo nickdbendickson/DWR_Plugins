@@ -400,7 +400,18 @@ def user_culverts_unreadable_file_stops_the_command_line():
 
 @register
 def user_culverts_not_modelled_is_a_warning():
-    from nd_breach_runner.core import workflow
-    src = inspect.getsource(workflow)
-    i = src.index("if n_user_match and not burn:")
-    assert "NOT modelled" in src[i:i + 400] and "warnings.append" in src[i:i + 200]
+    """A whole run (stand-in flood model): with the matched cuts off, the report says so."""
+    import shutil
+    from nd_breach_runner.core import culvert_guess as cg
+    from nd_breach_runner.tests.test_boann_device import _run_dam
+    folder = tempfile.mkdtemp()
+    try:
+        for burn in (True, False):
+            rec, _e = cg.user_record({"span_ft": 6, "rise_ft": 4, "name": "U1"}, (1500.0, 0.0))
+            g = _run_dam(os.path.join(folder, str(burn)), user_culverts=[rec],
+                         culvert_burn_matched=burn)
+            told = [w for w in g.rep["warnings"] if "user culvert" in w and "NOT modelled" in w]
+            assert g.rep["user_culverts"]["placed"] == 1, g.rep["user_culverts"]
+            assert g.rep["culvert_matches"][0]["burned"] is burn and len(told) == (not burn), told
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
