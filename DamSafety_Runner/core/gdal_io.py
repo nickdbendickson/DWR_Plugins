@@ -721,6 +721,9 @@ class GeoTiffWriter:
             # 3.10.89: metres stay metres in a compound target CRS (no vertical shift)
             GS.checked(gdal.Warp(path, tmp, options=gdal.WarpOptions(**no_vshift(gdal, kw))),
                        "reprojecting {}".format(path))
+            # Warp copies DWR_SRS_WKT from the work file (the model CRS). Rewrite it
+            # to the output CRS so a later restore cannot put the work CRS on this file.
+            GCRS.stamp_file(path, horizontal_wkt(self.target_srs))
             drv.Delete(tmp)
         tag_result_unit(path)            # 3.146.0: 'ft', 'ft/s', 'h' on the result rasters
         return path

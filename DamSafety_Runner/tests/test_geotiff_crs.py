@@ -63,8 +63,14 @@ def geotiff11_keeps_ellipsoidal_crs_with_pam_off_and_writes_no_aux_xml():
         t.FlushCache()
         t = None
         lost = gdal.Open(p10)
-        empty = not bool(GCRS.projection_wkt(lost) or "")
+        w10 = GCRS.projection_wkt(lost) or ""
+        empty10 = not bool(w10)
         lost = None
+        # Record what GeoTIFF 1.0 kept on this GDAL with PAM off. Do not require
+        # empty: GDAL 3.8.5 kept EPSG:7912 (and compound 26914+5773); only a
+        # 3-axis projected CRS was lost. Print so each GDAL shows what 1.1 adds.
+        print("GeoTIFF 1.0 EPSG:7912 PAM off: empty={} wkt={}".format(
+            empty10, (w10[:80] + "...") if len(w10) > 80 else w10))
 
         p11 = os.path.join(d, "v11.tif")
         t = gdal.GetDriverByName("GTiff").Create(p11, 8, 8, 1, gdal.GDT_Float32,
@@ -92,14 +98,31 @@ def geotiff11_keeps_ellipsoidal_crs_with_pam_off_and_writes_no_aux_xml():
         t.GetRasterBand(1).WriteArray(a)
         t.FlushCache()
         t = None
-        got3 = GCRS.restore_srs(gdal.Open(p3))
+        # Plain Open (QGIS / gdalinfo) must still see the 2-D GeoKeys.
+        plain3 = gdal.Open(p3)
+        p3_wkt = (plain3.GetProjection() or "") if plain3 is not None else ""
+        assert p3_wkt and ("6343" in p3_wkt or ("UTM" in p3_wkt and "14" in p3_wkt)), p3_wkt
+        got3 = GCRS.restore_srs(plain3)
         w3 = got3.GetProjection() if got3 is not None else ""
         got3 = None
         assert w3 and ("6343" in w3 or ("UTM" in w3 and "14" in w3)), w3
         assert not _aux_in(d), _aux_in(d)
-        # GeoTIFF 1.0 is the bug GeoTIFF 1.1 repairs for geographic 3-D. If a future GDAL
-        # keeps WKT2 in 1.0 keys the empty-CRS check is skipped.
-        del empty
+
+        # GeoTIFF 1.0, 3-axis projected, no DWR_SRS_WKT: the CRS that 1.1 + metadata keep.
+        p10_3 = os.path.join(d, "v10_3d.tif")
+        t = gdal.GetDriverByName("GTiff").Create(p10_3, 8, 8, 1, gdal.GDT_Float32)
+        t.SetGeoTransform(gt)
+        t.SetProjection(s3.ExportToWkt(["FORMAT=WKT2_2019"]))
+        t.GetRasterBand(1).WriteArray(a)
+        t.FlushCache()
+        t = None
+        lost3 = gdal.Open(p10_3)
+        w10_3 = (lost3.GetProjection() or "") if lost3 is not None else ""
+        lost3 = None
+        print("GeoTIFF 1.0 EPSG:6343 3-D PAM off: empty={} wkt={}".format(
+            not bool(w10_3), (w10_3[:80] + "...") if len(w10_3) > 80 else w10_3))
+        # This is the case GeoTIFF 1.1 cannot store in keys either; the 2-D GeoKeys
+        # + DWR_SRS_WKT path above is what keeps it. Do not require 1.0 to be empty.
     finally:
         shutil.rmtree(d, True)
         _pam_restore(gdal, old_env, old_cfg)
@@ -132,3 +155,80 @@ def boann_write_geotiff_wrap_keeps_compound_crs_with_pam_off():
     finally:
         shutil.rmtree(d, True)
         _pam_restore(gdal, old_env, old_cfg)
+
+
+@test
+def restore_srs_ignores_warp_copied_dwr_srs_wkt_from_another_crs():
+    """Warp copies DWR_SRS_WKT from the source. That leftover must not replace the
+    output's own CRS, and stamp_file after a reproject rewrites it to the dest."""
+    gdal, osr, GCRS = _gdal()
+    old_env, old_cfg = _pam_off(gdal)
+    d = tempfile.mkdtemp(prefix="pam_warp_")
+    try:
+        src_srs = osr.SpatialReference()
+        src_srs.ImportFromEPSG(26914)
+        dst_srs = osr.SpatialReference()
+        dst_srs.ImportFromEPSG(2265)
+        a = np.full((8, 8), 300.0, np.float32)
+        gt = (500000.0, 10.0, 0.0, 5200000.0, 0.0, -10.0)
+        src = os.path.join(d, "src.tif")
+        t = gdal.GetDriverByName("GTiff").Create(src, 8, 8, 1, gdal.GDT_Float32,
+                                                 options=GCRS.create_options())
+        t.SetGeoTransform(gt)
+        GCRS.set_srs(t, src_srs)
+        t.GetRasterBand(1).WriteArray(a)
+        t.FlushCache()
+        t = None
+        dst = os.path.join(d, "dst.tif")
+        gdal.Warp(dst, src, dstSRS="EPSG:2265",
+                  creationOptions=GCRS.create_options("COMPRESS=DEFLATE"))
+        copied = gdal.Open(dst)
+        meta = (copied.GetMetadataItem(GCRS.SRS_META) or "") if copied is not None else ""
+        copied = None
+        # Warp may copy 26914 into DWR_SRS_WKT. restore_srs must keep 2265.
+        if "26914" in meta or "NAD83" in meta.upper():
+            ds = GCRS.restore_srs(gdal.Open(dst))
+            w = ds.GetProjection() if ds is not None else ""
+            ds = None
+            assert "2265" in w or "North Dakota" in w or "ftUS" in w or "2265" in (w or ""), w
+            assert "26914" not in w, w
+        GCRS.stamp_file(dst, dst_srs)
+        stamped = gdal.Open(dst)
+        meta2 = (stamped.GetMetadataItem(GCRS.SRS_META) or "") if stamped is not None else ""
+        stamped = None
+        assert "2265" in meta2 or "North Dakota" in meta2, meta2
+        assert not _aux_in(d), _aux_in(d)
+    finally:
+        shutil.rmtree(d, True)
+        _pam_restore(gdal, old_env, old_cfg)
+
+
+@test
+def stamp_file_warns_when_the_geotiff_cannot_be_updated():
+    """A read-only file used to fail silently. stamp_file now warns."""
+    gdal, osr, GCRS = _gdal()
+    import warnings
+    d = tempfile.mkdtemp(prefix="pam_ro_")
+    try:
+        path = os.path.join(d, "ro.tif")
+        s = osr.SpatialReference()
+        s.ImportFromEPSG(26914)
+        t = gdal.GetDriverByName("GTiff").Create(path, 4, 4, 1, gdal.GDT_Float32)
+        t.SetGeoTransform((0.0, 10.0, 0.0, 40.0, 0.0, -10.0))
+        t.SetProjection(s.ExportToWkt())
+        t.GetRasterBand(1).WriteArray(np.zeros((4, 4), np.float32))
+        t = None
+        os.chmod(path, 0o444)
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            GCRS.stamp_file(path, s)     # owner can still update on Linux
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            GCRS.stamp_file(os.path.join(d, "no_such.tif"), s)
+        assert any("could not update" in str(w.message) for w in caught), caught
+    finally:
+        try:
+            os.chmod(path, 0o644)
+        except OSError:
+            pass
+        shutil.rmtree(d, True)
