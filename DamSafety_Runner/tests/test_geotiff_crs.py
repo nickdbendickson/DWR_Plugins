@@ -1,4 +1,4 @@
-"""Runner 3.205.0: a 3-D / compound CRS survives GDAL_PAM_ENABLED=NO with no .aux.xml.
+"""Runner 3.207.0: a 3-D / compound CRS survives GDAL_PAM_ENABLED=NO with no .aux.xml.
 
 GeoTIFF 1.0 stores leftover WKT2 in a PAM sidecar. Model runs set PAM off, so an
 ellipsoidal LiDAR (EPSG:7912) used to reopen with no CRS and Boann could not shift
@@ -125,6 +125,55 @@ def restore_srs_getprojection_has_third_axis_when_setspatialref_is_refused():
         assert not _aux_in(d), _aux_in(d)
     finally:
         GS.open_raster = orig
+        shutil.rmtree(d, True)
+        _pam_restore(gdal, old_env, old_cfg)
+
+
+@test
+def restore_srs_handle_is_accepted_by_warp_and_translate():
+    """A Python wrapper around the dataset breaks gdal.Warp (crest.fine_max) and
+    gdal.Translate (fill_gaps). Restored handles, including the VRT fallback,
+    must stay real GDAL datasets."""
+    gdal, osr, GCRS = _gdal()
+    s2 = osr.SpatialReference()
+    s2.SetFromUserInput("EPSG:26914")
+    s3 = s2.Clone()
+    s3.PromoteTo3D()
+    w3 = GCRS._export_wkt(s3)
+    old_env, old_cfg = _pam_off(gdal)
+    d = tempfile.mkdtemp(prefix="pam_warp_")
+    try:
+        path = os.path.join(d, "src.tif")
+        t = gdal.GetDriverByName("GTiff").Create(path, 4, 4, 1, gdal.GDT_Float32,
+                                                 options=GCRS.create_options())
+        t.SetGeoTransform((500000.0, 10.0, 0.0, 5200000.0, 0.0, -10.0))
+        GCRS.set_srs(t, s3)
+        t.GetRasterBand(1).WriteArray(np.zeros((4, 4), np.float32))
+        t.FlushCache()
+        t = None
+        src = gdal.Open(path, gdal.GA_ReadOnly)
+        bound = GCRS.restore_srs(src)
+        assert bound is not None
+        wp = gdal.Warp(os.path.join(d, "w.tif"), bound, dstSRS="EPSG:26914")
+        assert wp is not None, "Warp refused the restored handle"
+        wp = None
+        tr = gdal.Translate(os.path.join(d, "t.tif"), bound)
+        assert tr is not None, "Translate refused the restored handle"
+        tr = None
+        vrt = GCRS._vrt_with_srs(src, w3)
+        assert vrt is not None
+        wproj = vrt.GetProjection() or ""
+        assert "26914" in wproj or "UTM" in wproj or GCRS._axis_count(vrt.GetSpatialRef()) >= 2, wproj
+        wp = gdal.Warp(os.path.join(d, "wv.tif"), vrt, dstSRS="EPSG:26914")
+        assert wp is not None, "Warp refused the VRT fallback"
+        wp = None
+        tr = gdal.Translate(os.path.join(d, "tv.tif"), vrt)
+        assert tr is not None, "Translate refused the VRT fallback"
+        tr = None
+        vrt = None
+        src = None
+        assert not _aux_in(d), _aux_in(d)
+    finally:
         shutil.rmtree(d, True)
         _pam_restore(gdal, old_env, old_cfg)
 
