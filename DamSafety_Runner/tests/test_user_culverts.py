@@ -338,3 +338,69 @@ def user_culverts_cli_template_and_sections_default_empty():
         assert abs(x - 1900.0) < 1e-9 and note is None
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+@register
+def user_culverts_empty_qgis_field_is_not_a_value():
+    from nd_breach_runner.core import culvert_guess as cg
+
+    class Null(object):                      # an empty field, as QGIS gives it
+        def isNull(self):
+            return True
+
+        def __str__(self):
+            return "NULL"
+
+    for empty in (Null(), "NULL", None, " "):
+        rec, err = cg.user_record({"span_ft": empty, "diameter_in": 36.0, "shape": empty,
+                                   "rise_ft": empty, "invert_up_ft": empty, "kind": empty},
+                                  (0.0, 0.0))
+        assert err is None and rec["shape"] == "pipe" and abs(rec["span_ft"] - 3.0) < 1e-9, empty
+        assert "invert_up_m" not in rec
+        rec, err = cg.user_record({"span_ft": empty, "shape": empty}, (0.0, 0.0))
+        assert rec is None and "no size" in err
+
+
+@register
+def user_culverts_unreadable_file_stops_the_command_line():
+    import shutil
+    import sqlite3
+    from nd_breach_runner.core import culvert_guess as cg
+    from nd_breach_runner.tests.test_cli import cli, base_config, dump, Tmp
+    folder = tempfile.mkdtemp()
+    try:
+        for name in ("dam #2.gpkg", "50%25 plan.gpkg"):      # not cut short at # or decoded at %
+            path = os.path.join(folder, name)
+            con = sqlite3.connect(path)
+            con.execute("CREATE TABLE gpkg_geometry_columns (table_name, column_name, srs_id)")
+            con.commit()
+            con.close()
+            recs, notes = cg.read_user_file(path, strict=True)
+            assert recs == [] and not any("not read" in n for n in notes), notes
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    c = cli()
+    with Tmp() as d:
+        p, cfg = base_config(d)
+        with open(os.path.join(d, "broken.gpkg"), "wb") as fh:
+            fh.write(b"not a GeoPackage")
+        import sys
+        opts = c.build_parser().parse_args(["run", p, "--lisflood", sys.executable])
+        for name in ("broken.gpkg", "missing.csv"):
+            assert cg.read_user_file(os.path.join(d, name))[0] == []      # a note by default
+            cfg["layers"] = {"user_culverts": name}
+            dump(p, cfg)
+            try:
+                c.prepare(c.load_config(p), opts)
+            except c.CliError as e:
+                assert "user_culverts" in str(e) or name in str(e), e
+            else:
+                raise AssertionError(name + ": the run went on without its culverts")
+
+
+@register
+def user_culverts_not_modelled_is_a_warning():
+    from nd_breach_runner.core import workflow
+    src = inspect.getsource(workflow)
+    i = src.index("if n_user_match and not burn:")
+    assert "NOT modelled" in src[i:i + 400] and "warnings.append" in src[i:i + 200]

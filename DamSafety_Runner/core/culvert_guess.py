@@ -998,10 +998,19 @@ _USER_XY = (("x", "y"), ("lon", "lat"), ("longitude", "latitude"),
 _USER_LINE = (("x1", "y1", "x2", "y2"), ("lon1", "lat1", "lon2", "lat2"))
 
 
+def _user_blank(v):
+    """True for an empty attribute. An empty field of a QGIS layer is a NULL object whose text
+    is "NULL", not None; taken as a value it hid the next key (a size in diameter_in beside an
+    empty span_ft)."""
+    if v is None or (hasattr(v, "isNull") and v.isNull()):
+        return True
+    return str(v).strip().upper() in ("", "NULL")
+
+
 def _user_pick(p, names):
     for n in names:
         v = p.get(n)
-        if v is not None and str(v).strip() != "":
+        if not _user_blank(v):
             return v
     return None
 
@@ -1311,14 +1320,21 @@ def _csv_line(row):
     return None
 
 
-def read_user_file(path, make_transform=None, make_bbox=None):
+def read_user_file(path, make_transform=None, make_bbox=None, strict=False):
     """User culverts from a GeoJSON, CSV or GeoPackage (pure Python). Coordinates as stored
     unless make_transform(srs_id) -> (x, y) -> (x, y) is given (GeoPackage layers).
     make_bbox(srs_id) -> (xmin, ymin, xmax, ymax) filters GeoPackage points before parsing.
-    Returns (records, notes)."""
+    Returns (records, notes). A file that cannot be read is a note, or a ValueError with
+    strict (the command line: a run must not go on without the culverts it was given)."""
     import os
+
+    def _unread(text):
+        if strict:
+            raise ValueError(text)
+        return [], [text]
+
     if not path or not os.path.isfile(path):
-        return [], ["User culverts: file not found ({})".format(path)]
+        return _unread("User culverts: file not found ({})".format(path))
     ext = os.path.splitext(path)[1].lower()
     try:
         if ext == ".csv":
@@ -1328,10 +1344,12 @@ def read_user_file(path, make_transform=None, make_bbox=None):
         elif ext == ".gpkg":
             items = _read_user_gpkg_items(path, make_transform, make_bbox)
         else:
-            return [], ["User culverts: {} is not GeoJSON, CSV or GeoPackage".format(
-                os.path.basename(path))]
-    except Exception as e:                               # noqa: BLE001 - a bad file is a note
-        return [], ["User culverts {} not read: {}".format(os.path.basename(path), e)]
+            items = None
+    except Exception as e:                               # noqa: BLE001 - see strict
+        return _unread("User culverts {} not read: {}".format(os.path.basename(path), e))
+    if items is None:
+        return _unread("User culverts: {} is not GeoJSON, CSV or GeoPackage".format(
+            os.path.basename(path)))
     recs, notes = parse_user_features(items)
     if recs and not any("User culverts:" in n for n in notes):
         notes.insert(0, "User culverts {}: {} loaded".format(os.path.basename(path), len(recs)))
@@ -1411,10 +1429,13 @@ def _geojson_feature_items(ft):
 
 
 def _read_user_gpkg_items(path, make_transform=None, make_bbox=None):
+    import os
     import sqlite3
+    from urllib.request import pathname2url
     from ..damsuite import suitegpkg as G
     items = []
-    con = sqlite3.connect("file:{}?mode=ro".format(path), uri=True)
+    # quoted: a "#" or "%" in the file name is not part of the URI
+    con = sqlite3.connect("file:{}?mode=ro".format(pathname2url(os.path.abspath(path))), uri=True)
     try:
         layers = con.execute("SELECT table_name, column_name, srs_id "
                              "FROM gpkg_geometry_columns").fetchall()

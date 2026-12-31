@@ -4191,6 +4191,13 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                     m["invert_up_m"], m["invert_dn_m"] = b.invert_up_m, b.invert_dn_m
                 st.structures = list(st.structures) + burned
             report["culvert_matches"] = cgmod.report_entries(candidates, burn)
+            n_user_match = n_match - n_inv_match
+            if n_user_match and not burn:
+                warnings.append(
+                    "{} user culvert(s) are listed in {} but NOT modelled: culvert_burn_matched / "
+                    "CULVERT_BURN_MATCHED is off. Turn it on to use them.".format(
+                        n_user_match, os.path.basename(csv_path)))
+                log(warnings[-1])
             if n_inv_match:
                 warnings.append(
                     "{} culvert guess(es) took their size from an inventory record within "

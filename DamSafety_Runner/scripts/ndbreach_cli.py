@@ -1650,7 +1650,10 @@ def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
                     if note:
                         _notes.append(note)
                     return fn
-            recs, unotes = read_user_file(upath, make_transform=mk)
+            try:
+                recs, unotes = read_user_file(upath, make_transform=mk, strict=True)
+            except ValueError as e:
+                raise CliError("layers.user_culverts: {}".format(e))
             notes.extend(unotes)
             notes.extend(_gpkg_notes)
             if low.endswith(".csv") and recs:
