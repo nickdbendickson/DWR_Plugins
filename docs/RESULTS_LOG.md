@@ -792,3 +792,40 @@ The corrected report still shows all 6 Casselton 911 addresses dry, so restoring
 - **Replaces:** **1072.18 ft**, which applied the datum shift twice.
 - **168 h run of record:** the 168 h run of record used the old top of dam, **1072.18 ft**. Its recorded results are kept as run and were not recomputed with 1071.09 ft. Use 1071.09 ft NAVD88 for new runs, and say which top of dam was used when comparing old and new results.
 - Earlier entries in this log are unchanged. See also the note added to [absaraka_run4_20261214.md](results/absaraka_run4_20261214.md). Runner 3.191.0 (#822) fills the DWR crest and converts it once.
+
+## Boann changes after 17.0.5: reported velocities, depth-velocity and solver speed (added 2026-12-31)
+
+Appended note by Docs & QA, 2026-12-31 (CST), at Nick's request. Review only: written from the Boann PRs, their code and the version notes in Boann's `boann/hydro/version.py`. No flood model was run for this entry. Status below is as of 1:15 PM CST, 2026-12-31; Boann main was 17.0.9.
+
+> **Hazard-class risk: ND hazard classes depend on vmax (depth-velocity). Dams rated on Boann 17.0.5 results may shift class** when run with the newer Boann. There are **no re-baseline numbers yet**. A recheck of **Absaraka (ND00199, DWR-2801)** is planned. The baseline is unchanged.
+
+| Boann PR | Version | State as of writing | Solvers | Expected effect on results |
+|---|---|---|---|---|
+| [Boann #83](https://github.com/nickdbendickson/Boann/pull/83) | 17.0.6 | Merged 2026-12-30, 9:28 PM CST (`52fb19f9`) | Command line, any solver | None. Only the error message of a failed run changes. |
+| [Boann #84](https://github.com/nickdbendickson/Boann/pull/84) | 17.0.7 | Merged 2026-12-31, 12:17 PM CST (`68feadb4`) | ACC, accq, NIT | Max velocity and depth-velocity can change. Max depth unchanged. |
+| [Boann #86](https://github.com/nickdbendickson/Boann/pull/86) | 17.0.8 and 17.0.9 | Merged 2026-12-31, 12:56 PM CST (`92755714`) | FV1, FV2, fv2h, DG2; inlining speeds up every solver on the CPU | Runtime only, with two DG2 exceptions below that can change both max velocity and max depth. |
+| [Boann #85](https://github.com/nickdbendickson/Boann/pull/85) | Labelled 17.0.7 on its branch (conflicts with merged #84) | Open | Sub-grid FV reference copy only | None for flood runs. |
+| [Boann #88](https://github.com/nickdbendickson/Boann/pull/88) | 17.0.10 (proposed) | Open | NIT only | Max velocity and depth-velocity can change. Max depth unchanged. |
+
+The planned merge order was #85, then #88, then #86. In fact #86 merged first, and #85 and #88 are still open. #85 still sets its version to 17.0.7, which #84 already used, and Boann main is 17.0.9, so #85 needs a new version number before it merges.
+
+- **Boann #84 (17.0.7): no false speeds where water thins quickly.** ACC, the quadtree ACC (`accq`) and NIT (the sub-grid local-inertial solver; the old `subli` name runs it too) carry a discharge from one step to the next. Where the water thins within a few steps, the discharge lags behind, and dividing it by the new, thin depth gave a falsely high speed. The reported speed of each cell face is now held to twice the wave speed `sqrt(g h)`. Where the water surface falls along the flow on both sides of the cell steeply enough to give a faster steady (Manning) flow, that Manning speed is the limit, so fast flow on a steep, smooth slope is still reported. Next to the grid's edge the limit is always twice the wave speed. Where there is no friction, no limit is applied.
+  - **Effect:** reported max velocity (`.maxVc`) and depth x velocity (`.maxDV`), the maps made from them, and the velocities at point gauges and in NetCDF frames can change. The limit only lowers a reported speed; it never raises one. The simulated flow and the time step are unchanged, so max depth, flood extent, arrival time and mass balance are unchanged. FV1, FV2, fv2h, DG2 and sub-grid FV are not changed.
+  - **Limits stated in the PR:** ACC still reports higher speeds than FV1 on steep ground; the PR recommends FV1 for final speeds there. The PR's author had not rerun the dam where the false speed was first seen.
+- **Boann #86 (17.0.8 and 17.0.9): faster FV1, FV2, fv2h and DG2.** In 17.0.8 the CPU build calculates only the tiles near water and builds the kernels directly into its loops; the second part applies to every solver on the CPU. In 17.0.9 the tiles used to skip dry areas are 8 x 8 cells instead of 16 x 16, on the CPU, Metal and OpenCL.
+  - **Effect:** with default settings, only runtime changes. The PR reports identical result files in its comparison runs, so neither max velocity nor max depth changes.
+  - **Exception, DG2 with `padaptive` (off by default):** this option chooses between full and first-order accuracy tile by tile. With smaller tiles the band kept at full order is narrower, so both max depth and max velocity can change.
+  - **Exception, DG2 on PoCL 7.2:** #86 also fixes an older fault in that CPU OpenCL runtime, where DG2 could silently lose water in some cases. Such runs can change in both max depth and max velocity. The PR says Intel's CPU OpenCL runtime, the C++ build and Metal gave the same results before and after.
+- **Boann #85 (open): FREE-edge cap in the sub-grid reference.** Only `subfv_hllc_ref.py` changes. It is the double-precision copy of the sub-grid FV solver that DWR_Plugins and damit tests check the real solver against. It now caps the minimum outward speed at an open (`FREE`) edge at the wave speed. The real sub-grid FV solver has had that cap since Boann 17.0.5 ([Boann #82](https://github.com/nickdbendickson/Boann/pull/82)).
+  - **Effect:** no flood run uses this reference file, so neither max velocity nor max depth of a flood run changes.
+- **Boann #88 (open): NIT speeds in channels narrower than a cell.** This corrects a side effect of #84 in NIT only. #84 set the limit on NIT's peak speeds from the average depth across the whole coarse cell, which is much shallower than a narrow channel inside that cell, so some real speeds were reported too low. The limit now uses the depth of water above the lowest point across the cell face, as NIT's point gauges already did.
+  - **Effect:** NIT peak velocity and depth-velocity (`.maxVc`, `.maxDV`) and their maps can rise compared with 17.0.7 through 17.0.9, mainly in narrow channels. NIT point gauges already used the deeper value. Depth, extent, arrival time and the time step are unchanged. ACC and accq are not changed.
+
+**Plugin sync:** DWR_Plugins main still vendors Boann 17.0.5 (#842); damit main also vendors Boann 17.0.5, brought in by [damit #317](https://github.com/nickdbendickson/damit/pull/317). A combined sync that vendors the new Boann into DWR_Plugins and damit is coming and is **not merged**. No single combined sync covering all of these changes was found, and damit has no open Boann sync PR. Two earlier sync PRs are open in DWR_Plugins:
+
+- [#850](https://github.com/nickdbendickson/DWR_Plugins/pull/850) (open) is titled Boann 17.0.8. Its `BOANN.lock` pins Boann commit `0b1056f7`, labelled 17.0.8 there, which holds #84 and an earlier copy of #88. That number now means a different change on Boann main (#86, 17.0.8 and 17.0.9). #850 does not vendor the speed changes of #86 or the reference change of #85. It includes the Boann 17.0.6 commits of #849. It warns that a hazard class resting on a false peak speed can drop.
+- [#849](https://github.com/nickdbendickson/DWR_Plugins/pull/849) (open) vendors Boann 17.0.6 only.
+
+**Remaining open Boann work:** [Boann #87](https://github.com/nickdbendickson/Boann/pull/87) (open, Boann 17.1.0, automatic crests from a fine DEM, off by default) is separate from the changes above.
+
+**Status:** baseline unchanged. No new flood results are recorded here; earlier entries in this log are unchanged. Add the comparison numbers after the planned Absaraka recheck, naming the Boann version and solver of each run.
