@@ -310,7 +310,7 @@ How it works:
 Labels below are from main (checked at 18ae1f5). These are advanced Runner parameters:
 Defaults below are for Runner 3.191.0 and later.
 - **`CULVERT_INVENTORY`:** "Culvert guesses: inventory GeoPackages that size them, separated by ;; (NDDOT bridge inventory, NDDOT Center Line Pipes, NTAD NBI; NBI item 43B = 19 is a culvert)". To use Center Line Pipes, download the FileGDB and convert it first (`ogr2ogr -f GPKG clp.gpkg centerlinepipes.gdb`). Left blank, the QGIS run tools load the offline pack's `NBI_bridges` and any NDDOT centerline pipe and bridge inventories in the pack (Runner 3.191.0). Before 3.191.0 a blank field loaded none of these.
-- **`USER_CULVERTS`** (Runner 3.204.0; default **empty / off**): an optional point or line layer of culverts you supply, merged with the inventory. Empty by default, so current setups do not change. A user culvert within `CULVERT_MATCH_M` of an inventory culvert replaces it (user wins). A user culvert within that distance of a STRUCTURES line is skipped (that opening is already modelled) and is not merged, so it does not size leftover guesses. The CLI key is `layers.user_culverts` (GeoJSON, CSV or GeoPackage); `RunSettings.user_culverts` is the same list. Size is required (`span_ft` / `width_ft` / `diameter` / `S_WIDTH`, or `span_m` / `width_m`, or `diameter_in`); rise, shape (`box` / `pipe`), barrels, optional inverts (`invert_up_ft` / `invert_dn_ft`) and name follow the STRUCTURES synonyms and the Boann shared culvert GeoJSON. `capacity_cfs` is not a barrel size. The setup log names loaded, dropped and invalid counts. Absaraka's 145 hand-entered culverts are this layer; they are not part of the standard setup. User culverts are modelled only while `CULVERT_BURN_MATCHED` is on (the default); with it off, a warning says they are listed but not modelled.
+- **`USER_CULVERTS`** (Runner 3.204.0, #847; default **empty / off**): an optional point or line layer of culverts you supply, merged with the inventory. A placed user culvert within `CULVERT_MATCH_M` of an inventory culvert replaces it (user wins); a user culvert within that distance of a `STRUCTURES` line is skipped. Size is required. Command line: `layers.user_culverts`. See [user culverts](#user-culverts-runner-32040-847) for the fields and steps.
 - **`CULVERT_MATCH_M`** (default **75 m**): a guessed road-crossing culvert takes the size of the nearest inventory culvert within this distance:
   - span → width, rise → height, plus barrels and shape (an arch becomes a box)
   - a user culvert (`USER_CULVERTS`) wins over inventory; NDDOT wins over NBI
@@ -1398,6 +1398,81 @@ On the command line, crest burn is `model.crest_burn` in the JSON configuration 
 Crest burn is separate from `RAISE_CREST`, which raises the model cells along the **dam** line to the top of dam and is **off by default**.
 
 **Cancel during breakline preparation.** Press **Cancel** after the log says **"Run 1 with Boann"** and before the first time step: the run now stops promptly while it prepares road and railway breaklines and writes the model input files. Before 3.198.0, a large LiDAR dataset could keep it running for a minute or more before it stopped.
+
+## User culverts (Runner 3.204.0, #847)
+
+Use this option to add culverts that you have surveyed or entered by hand, or to replace inventory sizes with your own. Your culverts are combined with the NBI / NDDOT inventory. The Absaraka (DWR-2801) flood of record used 145 culverts entered by hand; those culverts are not loaded automatically.
+
+**Default: off.** There is no separate switch. Choosing a layer or naming a file turns the option on. Leave the input empty to keep the setup as it was before 3.204.0.
+
+### Where to enter the culverts
+
+- **QGIS Processing:** in **Run breach model for one dam**, open the advanced parameters and choose one point or line layer for **User culverts (optional; points or lines; empty = off)** (`USER_CULVERTS`). The same input is in **Run breach models for a layer of dams (batch)** and **Sensitivity of the breach model for one dam**. The batch tool uses the same layer for every dam and reads the culverts near each one.
+- **Dam wizard:** the wizard pages do not ask for user culverts. Finish the wizard to open the **Run breach model for one dam** dialog, and choose the layer there before running.
+- **Command line:** put the path to one file in `layers.user_culverts` of the JSON configuration for `DamSafety_Runner/scripts/ndbreach_cli.py` (`run`, or `batch` for several dams). A relative path starts from the folder that holds the configuration file. Set it to `null` or leave it out to turn it off.
+
+      "layers": {
+        "user_culverts": "my_culverts.csv",
+        "vector_crs": "EPSG:4326"
+      }
+
+  The file can be GeoJSON (`.geojson`, `.json`), CSV or GeoPackage (`.gpkg`). The command line reads **every** spatial layer in a GeoPackage, so use a GeoPackage that contains only the culverts you want. If the named file is missing or cannot be read, the command line stops.
+
+### Points, lines and coordinates
+
+Use one feature for each culvert.
+
+- **Line:** the Runner uses the line as the barrel. Draw it from the **upstream end to the downstream end**. Use a line when you know the invert elevations.
+- **Point:** the Runner moves the point to the nearest road, railway or breakline if one is within **30 m** (about 98 ft), and starts with a 12 m barrel across it. If there is no such line that close, it still places a barrel at your point, running east to west. Draw a line instead if the culvert is away from mapped roads or crosses in another direction.
+
+A CSV file needs a header row. Give each point's location as `x`, `y`, or as `lon`, `lat` (`longitude`, `latitude` and `easting`, `northing` also work). For a barrel line, add `x1`, `y1`, `x2`, `y2` (or `lon1`, `lat1`, `lon2`, `lat2`), upstream end first.
+
+    name,lon,lat,span_ft,rise_ft,shape,barrels
+    County road crossing,-97.2500,46.9500,6,4,box,2
+    Township pipe,-97.2450,46.9520,3,,pipe,1
+
+On the command line, coordinates in a CSV or GeoJSON file are taken to be in the DEM's coordinate system, unless a GeoJSON file declares its own or you set `layers.vector_crs`. If your file is in the DEM's coordinate system, leave `vector_crs` as `null`. For longitude and latitude with a projected DEM, set `"vector_crs": "EPSG:4326"` (needs GDAL); naming the CSV columns `lon` and `lat` is not enough, and the run stops if the coordinates look like degrees and no coordinate system is given. `vector_crs` also applies to the other GeoJSON layers in the configuration. A GeoPackage uses the coordinate system stored in the file; if that cannot be used, the Runner warns and treats the coordinates as being in the DEM's coordinate system.
+
+### Fields
+
+Field names can be upper or lower case. Only a location and a **size** are required. All values are in feet unless the field name ends in `_m` (metres) or `_in` (inches). The Boann shared culvert GeoJSON (`span_ft`, `rise_ft`, `invert_up_ft`, `invert_dn_ft`) works as it is.
+
+| What | Field names | Notes |
+|---|---|---|
+| Size (**required**) | `span_ft`, `width_ft`, `S_WIDTH`, `width`, `span`, `diameter`, `dia`; or `span_m`, `width_m`; or `diameter_in`, `dia_in` | Width of one barrel, or the diameter of a pipe. Must be greater than zero. |
+| Rise | `rise_ft`, `height_ft`, `S_HEIGHT`, `height`, `rise`; or `rise_m`, `height_m` | Height of a box. If empty, the Runner uses the span. A pipe's rise is always its span. |
+| Shape | `shape`, `culvert_shape`, `S_SHAPE` | `box` or `pipe`. `round`, `circular` and `cmp` are read as a pipe; an arch is modelled as a box. If empty, a culvert sized only by a diameter field is a pipe, and any other culvert is a box. |
+| Number of barrels | `barrels`, `n_barrels`, `num_barrels`, `cells`, `S_BARRELS` | Default 1. |
+| Upstream invert | `invert_up_ft`, `invert_up`, `inv_up`, `upstream_invert`, `invert_us`, `S_INV_UP`; or `invert_up_m` | Used only for a line. The first end of the line is the upstream end. |
+| Downstream invert | `invert_dn_ft`, `invert_dn`, `inv_dn`, `downstream_invert`, `invert_ds`, `S_INV_DN`; or `invert_dn_m` | Used only for a line. The last end of the line is the downstream end. |
+| Name | `name`, `id`, `structure_id`, `label`, `S_NAME` | Used to identify the culvert in the log and output. |
+| Kind | `kind`, `type`, `structure_type`, `S_KIND`, `structtype` | Leave empty or use `culvert`. Bridges, notches, breaches and openings entered as `open` or `opening` are skipped; put bridges and notches in `STRUCTURES`. An `open bottom` culvert is kept. |
+
+`capacity_cfs` is a flow, not a barrel size. A row with only a capacity, or with no usable size or location, is left out and the rest of the layer is still read. If one size field is empty, zero or text, the Runner tries another size field.
+
+Enter inverts in the same vertical datum as the DEM. The Runner converts the units only. If you give only one invert on a line, the other end is read from the LiDAR. **Inverts given for a point are not used**; both ends of the barrel generated for a point come from the LiDAR.
+
+### How user culverts combine with the inventory
+
+The Runner first places each of your culverts, then measures distances from that placed location. The matching distance is `CULVERT_MATCH_M`, **75 m** (about 246 ft) by default.
+
+1. A user culvert outside the model area is skipped.
+2. **`STRUCTURES` wins over your culvert.** If the placed culvert is within the matching distance of a line in `STRUCTURES` (`layers.structures` on the command line), your culvert is skipped because that opening is already modelled.
+3. A user culvert skipped in either of those steps does not remove any inventory culvert and does not size any other crossing.
+4. **Your culvert wins over the inventory**, both NDDOT and NBI. Every inventory culvert within the matching distance of a placed user culvert is removed, including more than one if several are that close. Other crossing candidates that close (inventory crossings and guessed road crossings) are also removed. Farther away, the inventory is kept and NDDOT still wins over NBI.
+5. A user culvert with no inventory culvert nearby is added as a new culvert. It does not need an inventory, and it can be away from the traced flow path.
+
+Your culverts are not removed as duplicates of each other. If two of your features describe the same crossing, delete one of them before running. To use several barrels at one crossing, use one feature and set `barrels`.
+
+### Check the result
+
+Keep `CULVERT_BURN_MATCHED` ("Culvert inventory: cut matched NBI / NDDOT into the DEM") on; it is on by default. If it is off, your culverts are listed but not modelled, and the run warns you. You do not need to turn on `CULVERT_BURN_GUESSES`.
+
+The setup log lists the rows that were left out and why, how many user culverts were placed or skipped, and which inventory culverts were removed. `run_report.json` records the counts in `user_culverts` (`loaded`, `placed`, `inventory_dropped`). Placed user culverts are listed in `culvert_candidates.csv` with the note "user-supplied culvert" and a name starting with `user`.
+
+The **Preview the DEM conditioning around a dam** tool shows the `USER_CULVERTS` input but does not add these culverts to its preview. Check `culvert_candidates.csv` and the run report instead.
+
+Adding or changing user culverts can change the flood. Compare the flood extent, depths and hazard classification with a run without them, and note which layer each run used. The checkpoint records your culverts' locations, sizes, barrel counts, shapes and inverts, so a change to these is a different run.
 
 ## Inventory culverts off the traced flow path (Runner 3.197.0, #831)
 
