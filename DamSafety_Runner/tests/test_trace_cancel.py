@@ -1,4 +1,8 @@
-"""3.191.1–3.196.1: Cancel during priority_flood / trace_downstream and remaining hot paths."""
+"""3.191.1–3.205.0: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
+import inspect
+import os
+import shutil
+import tempfile
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -8,7 +12,7 @@ from nd_breach_runner.core import anuga_model as anuga_model
 from nd_breach_runner.core import terrain
 from nd_breach_runner.core.grid import Grid
 from nd_breach_runner.core.lisflood import Cancelled
-from nd_breach_runner.tests.registry import test as register
+from nd_breach_runner.tests.registry import need_osgeo, test as register
 
 
 @register
@@ -125,9 +129,95 @@ def flip_blocked_honours_cancel():
 @register
 def inflow_water_check_does_not_swallow_cancel():
     """_inflow_water_check's broad except around _flip_blocked must re-raise Cancelled."""
-    import inspect
     src = inspect.getsource(workflow._inflow_water_check)
     i = src.index("_flip_blocked(")
     tail = src[i:i + 400]
     assert "except lfmod.Cancelled" in tail and tail.index("except lfmod.Cancelled") < \
         tail.index("except Exception"), tail
+    # 3.205.0: the three earlier except Exception around DEM / toe reads re-raise too
+    for needle in ("inflow_water_hit(g, toe_line, direction",
+                   "_toe_inflow(terrain_src, toe_line, flip",
+                   "inflow_water_hit(g2, toe_line, flip"):
+        j = src.index(needle)
+        block = src[j:j + 500]
+        assert "except lfmod.Cancelled" in block and block.index("except lfmod.Cancelled") < \
+            block.index("except Exception"), (needle, block)
+
+
+@register
+def old_side_trace_dir_does_not_swallow_cancel():
+    """_old_side's trace_dir except Exception must re-raise Cancelled."""
+    src = inspect.getsource(terrain._old_side)
+    i = src.index("def trace_dir")
+    block = src[i:i + 600]
+    assert "_reraise_cancelled" in block, block
+
+
+@register
+def gdal_terrain_warp_abort_is_cancelled_not_execution_failed():
+    """A cancelled Warp (callback 0 / Warp returns None) raises Cancelled, not RuntimeError.
+    QGIS showed the latter as 'Execution failed after 218 s' on DWR-2801's 1 m VRT."""
+    need_osgeo()
+    from osgeo import gdal, osr
+    from nd_breach_runner.core import gdal_io
+    d = tempfile.mkdtemp(prefix="warp_cancel_")
+    try:
+        path = os.path.join(d, "dem.tif")
+        s = osr.SpatialReference()
+        s.ImportFromEPSG(26914)
+        ds = gdal.GetDriverByName("GTiff").Create(path, 8, 8, 1, gdal.GDT_Float32)
+        ds.SetGeoTransform((500000.0, 10.0, 0.0, 5200000.0, 0.0, -10.0))
+        ds.SetProjection(s.ExportToWkt())
+        ds.GetRasterBand(1).WriteArray(np.full((8, 8), 300.0, np.float32))
+        ds = None
+        src = gdal_io.GdalTerrain(path, s.ExportToWkt(), z_choice=gdal_io.Z_METERS)
+        gdal_io.apply_cancel(src, lambda: True)
+        with patch.object(gdal, "Warp", return_value=None):
+            try:
+                src.read((500000.0, 5199920.0, 500080.0, 5200000.0), 10.0)
+            except Cancelled:
+                pass
+            else:
+                raise AssertionError("cancelled Warp did not raise Cancelled")
+        src_txt = inspect.getsource(gdal_io.GdalTerrain._warp)
+        assert "callback" in src_txt and "Cancelled" in src_txt, src_txt
+        # a Warp callback that is asked to stop returns 0
+        seen = []
+        def warp_calls_cb(dest, src_path, options=None):
+            cb = None
+            for attr in ("callback", "pfnProgress"):
+                cb = getattr(options, attr, None)
+                if cb:
+                    break
+            if cb is None and options is not None:
+                # WarpOptions is opaque; the keyword was accepted if we got here
+                seen.append("opts")
+                return None
+            seen.append(cb(0.1, "", None) if cb else "no-cb")
+            return None
+        gdal_io.apply_cancel(src, lambda: True)
+        with patch.object(gdal, "Warp", side_effect=warp_calls_cb):
+            try:
+                src._warp(path, (500000.0, 5199920.0, 500080.0, 5200000.0), 10.0, "near")
+            except Cancelled:
+                pass
+            else:
+                raise AssertionError("callback-abort Warp did not raise Cancelled")
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def apply_cancel_walks_wrapped_terrain():
+    """Crest-burn / conditioned wrappers forward _cancel to the inner GdalTerrain."""
+    inner = type("T", (), {})()
+    mid = type("W", (), {})()
+    mid.base = inner
+    outer = type("W", (), {})()
+    outer.inner = mid
+    from nd_breach_runner.core import gdal_io
+    fn = lambda: True
+    gdal_io.apply_cancel(outer, fn)
+    assert outer._cancel is fn and mid._cancel is fn and inner._cancel is fn
+    gdal_io.apply_cancel(outer, None)
+    assert outer._cancel is None and inner._cancel is None

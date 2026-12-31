@@ -21,6 +21,13 @@ def _raise_if_cancelled(cancel):
         raise Cancelled("cancelled")
 
 
+def _reraise_cancelled(ex):
+    """Cancelled is a RuntimeError: a broad except Exception must not swallow it."""
+    from .lisflood import Cancelled
+    if isinstance(ex, Cancelled):
+        raise
+
+
 def priority_flood(dem, cancel=None):
     """Fill depressions so every cell drains to the grid edge (Barnes et al.
     2014, with a tiny increment so flats drain). NaN cells act as outlets.
@@ -264,6 +271,7 @@ def downstream_direction(pool_grid, dam_xy, dam_height_m, crest_line=None, crest
         od, ohow, ocode = _old_side(pool_grid, dam_xy, dam_height_m, crest_line, crest_xy,
                                     near_m, top_m, pool)
     except Exception as e:                          # noqa: BLE001
+        _reraise_cancelled(e)
         if water is None and tentative is None:
             raise
         od, ohow, ocode = None, "the pool rule failed: {}".format(e), SIDE_NONE
@@ -284,8 +292,8 @@ def downstream_direction(pool_grid, dam_xy, dam_height_m, crest_line=None, crest
                     try:
                         warea = max(warea, water_extent(water_read, water_grid.dx, wline,
                                                         -up_side(wd, wline), wb["level"]))
-                    except Exception:               # noqa: BLE001 - the window's area then
-                        pass
+                    except Exception as e:          # noqa: BLE001 - the window's area then
+                        _reraise_cancelled(e)
                 basin["water_area_ac"] = warea
                 big = pond_sized(warea, basin, surface_ac)
             if big:
@@ -371,7 +379,8 @@ def _old_side(pool_grid, dam_xy, dam_height_m, crest_line, crest_xy, near_m, top
             return None
         try:
             path, _l = trace_downstream(pool_grid, start, 300.0)
-        except Exception:                           # noqa: BLE001
+        except Exception as e:                      # noqa: BLE001
+            _reraise_cancelled(e)
             return None
         return unit(flow_direction(path)) if len(path) >= 2 else None
 
