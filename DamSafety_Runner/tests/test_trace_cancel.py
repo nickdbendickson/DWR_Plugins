@@ -71,6 +71,38 @@ def downstream_trace_propagates_cancel():
 
 
 @register
+def trace_downstream_honours_cancel_during_the_walk():
+    """Cancel after the depression fill must still abort the steepest-descent walk.
+    A 1 m VRT warp is the other long step; this covers the inner loop the user
+    clicks Cancel during 'tracing the flow path'."""
+    z = np.linspace(80.0, 0.0, 300).reshape(1, -1).repeat(12, axis=0)
+    g = Grid(z, 0.0, 12.0 * 10.0, 10.0)
+    n = {"n": 0}
+
+    def cancel():
+        n["n"] += 1
+        # Fill of 12×300 cells polls every 256 pops (~15 times). Stay False
+        # through that so this test is the walk, not the fill.
+        return n["n"] >= 18
+
+    try:
+        terrain.trace_downstream(g, (5.0, 60.0), 2500.0, cancel=cancel)
+    except Cancelled:
+        assert n["n"] >= 18, n["n"]
+        return
+    raise AssertionError("trace_downstream walk ignored cancel")
+
+
+@register
+def gdal_terrain_warp_passes_callback_to_gdal_warp():
+    """QGIS 3.34 SWIG WarpOptions can drop the progress pointer. The live-cancel
+    path must pass callback= into gdal.Warp itself so Cancel lands in 1-2 s."""
+    from nd_breach_runner.core import gdal_io
+    src = inspect.getsource(gdal_io.GdalTerrain._warp)
+    assert "callback=cb" in src, src
+
+
+@register
 def stoprule_flow_path_honours_cancel():
     z = np.linspace(50.0, 0.0, 80).reshape(1, -1).repeat(40, axis=0)
     g = Grid(z, 0.0, 40.0 * 10.0, 10.0)

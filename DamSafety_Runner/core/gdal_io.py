@@ -582,6 +582,7 @@ class GdalTerrain:
             format="MEM", dstSRS=self.work_srs, outputBounds=(xmin, ymin, xmax, ymax),
             width=nx, height=ny, resampleAlg=alg, dstNodata=NODATA,
             outputType=gdal.GDT_Float32, srcNodata=src_nodata, multithread=True)
+        cb = None
         if getattr(self, "_cancel", None):
             # A progress callback on a multithreaded Warp can ignore the abort (or
             # deadlock) until workers finish; a live Cancel has to run on one thread.
@@ -589,11 +590,21 @@ class GdalTerrain:
             # keep multithread=True. QGIS isCanceled is live, so the planning warp
             # stays single-threaded — the DWR-2801 hang. Multithreaded abort was not
             # confirmed on macOS from Linux CI.
+            # Pass callback both on WarpOptions and on gdal.Warp: QGIS 3.34's SWIG
+            # WarpOptions has dropped the progress pointer, so Cancel sat until the
+            # whole 1 m VRT warp finished (~108 s).
             kw["multithread"] = False
-            kw["callback"] = lambda complete, message, data: 0 if self._cancelled() else 1
+            cb = lambda complete, message, data: 0 if self._cancelled() else 1
+            kw["callback"] = cb
         opts = gdal.WarpOptions(**no_vshift(gdal, no_overviews(gdal, kw)))
         try:
-            out = gdal.Warp("", path, options=opts)
+            if cb is not None:
+                try:
+                    out = gdal.Warp("", path, options=opts, callback=cb)
+                except TypeError:
+                    out = gdal.Warp("", path, options=opts)
+            else:
+                out = gdal.Warp("", path, options=opts)
         except RuntimeError as e:
             if self._cancelled():
                 import warnings

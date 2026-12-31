@@ -9,9 +9,10 @@ import numpy as np
 _NB = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
 
 
-# How often a long priority-flood / trace polls cancel (Absaraka 10×9 mi planning DEM
-# is ~2.4 M cells; without this, QGIS Cancel sits on "tracing the flow path").
-_CANCEL_EVERY = 8192
+# How often a long priority-flood polls cancel (Absaraka 10×9 mi planning DEM
+# is ~2.4 M cells). 256 pops is a cell batch: Cancel lands in well under a
+# second even when the heap is huge. The walk after the fill polls every step.
+_CANCEL_EVERY = 256
 
 
 def _raise_if_cancelled(cancel):
@@ -82,11 +83,8 @@ def trace_downstream(grid, start_xy, max_length_m, cancel=None):
     length = 0.0
     visited = {(r, c)}
     ny, nx = filled.shape
-    steps = 0
     while length < max_length_m:
-        if cancel is not None and (steps % _CANCEL_EVERY) == 0:
-            _raise_if_cancelled(cancel)
-        steps += 1
+        _raise_if_cancelled(cancel)
         best, best_slope = None, 0.0
         for dr, dc in _NB:
             rr, cc = r + dr, c + dc
