@@ -163,7 +163,10 @@ class PatchedTerrain:
         g = self.inner.read(bounds, cell)
         try:
             p = self.patch.read(bounds, cell)
-        except Exception:
+        except Exception as e:
+            from .lisflood import Cancelled
+            if isinstance(e, Cancelled):
+                raise
             return g
         data = g.data.copy()
         hole = ~g.valid()

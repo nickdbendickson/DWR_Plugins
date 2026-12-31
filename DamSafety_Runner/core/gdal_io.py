@@ -485,27 +485,49 @@ def file_stamp(path):
         return (path, None, None)
 
 
+def _live_cancel(cancel):
+    """True when `cancel` can actually become True (QGIS Cancel). False for None and
+    for `lambda: False`, the stand-in run_dam / preview use when no callback is given.
+    A dummy is not a live cancel: planning-window warps then stay multithreaded."""
+    if cancel is None:
+        return False
+    code = getattr(cancel, "__code__", None)
+    if code is None:
+        return True
+    if (code.co_argcount == 0 and not code.co_freevars and not code.co_cellvars
+            and code.co_names == ()
+            and code.co_consts in ((False,), (None, False))):
+        return False
+    return True
+
+
 def apply_cancel(src, cancel):
     """Set the cooperative-cancel callback on this terrain and every wrapped inner
-    source (CrestBurnTerrain.base, ConditionedTerrain.base, PatchedTerrain.inner,
-    CarvedTerrain.inner). GdalTerrain._warp reads `_cancel` from the Warp progress
-    callback. Pass cancel=None to clear it. 3.205.0.
+    source (CrestBurnTerrain.base, ConditionedTerrain.base, PatchedTerrain.inner
+    and .patch, CarvedTerrain.inner). GdalTerrain._warp reads `_cancel` from the
+    Warp progress callback. Pass cancel=None to clear it. A `lambda: False` dummy
+    is stored as None so CLI/batch warps stay multithreaded. 3.205.0.
 
-    Only follows `base` / `inner` on the instance __dict__: a MagicMock would
-    otherwise grow an infinite .base.base... chain."""
+    Only follows `base` / `inner` / `patch` on the instance __dict__: a MagicMock
+    would otherwise grow an infinite .base.base... chain."""
+    if not _live_cancel(cancel):
+        cancel = None
     seen = set()
-    cur = src
-    while cur is not None and id(cur) not in seen:
+    queue = [src]
+    while queue:
+        cur = queue.pop()
+        if cur is None or id(cur) in seen:
+            continue
         seen.add(id(cur))
         try:
             cur._cancel = cancel
         except Exception:                                # noqa - a mock without __dict__
             pass
         d = getattr(cur, "__dict__", None)
-        nxt = None
         if isinstance(d, dict):
-            nxt = d["base"] if "base" in d else d.get("inner")
-        cur = nxt
+            for key in ("base", "inner", "patch"):
+                if key in d and d[key] is not None:
+                    queue.append(d[key])
 
 
 class GdalTerrain:
@@ -562,14 +584,21 @@ class GdalTerrain:
             outputType=gdal.GDT_Float32, srcNodata=src_nodata, multithread=True)
         if getattr(self, "_cancel", None):
             # A progress callback on a multithreaded Warp can ignore the abort (or
-            # deadlock) until workers finish; cancel has to run on one thread.
+            # deadlock) until workers finish; a live Cancel has to run on one thread.
+            # Dummy `lambda: False` never sets `_cancel` (apply_cancel), so CLI/batch
+            # keep multithread=True. QGIS isCanceled is live, so the planning warp
+            # stays single-threaded — the DWR-2801 hang. Multithreaded abort was not
+            # confirmed on macOS from Linux CI.
             kw["multithread"] = False
             kw["callback"] = lambda complete, message, data: 0 if self._cancelled() else 1
         opts = gdal.WarpOptions(**no_vshift(gdal, no_overviews(gdal, kw)))
         try:
             out = gdal.Warp("", path, options=opts)
-        except RuntimeError:
+        except RuntimeError as e:
             if self._cancelled():
+                import warnings
+                warnings.warn("GdalTerrain._warp: GDAL error at Cancel: {}".format(e),
+                              RuntimeWarning, stacklevel=2)
                 from .lisflood import Cancelled
                 raise Cancelled("cancelled") from None
             raise

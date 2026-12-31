@@ -209,15 +209,52 @@ def gdal_terrain_warp_abort_is_cancelled_not_execution_failed():
 
 @register
 def apply_cancel_walks_wrapped_terrain():
-    """Crest-burn / conditioned wrappers forward _cancel to the inner GdalTerrain."""
+    """Crest-burn / conditioned / patched wrappers forward _cancel to inner and patch."""
     inner = type("T", (), {})()
+    patch = type("P", (), {})()
     mid = type("W", (), {})()
     mid.base = inner
     outer = type("W", (), {})()
     outer.inner = mid
+    outer.patch = patch
     from nd_breach_runner.core import gdal_io
     fn = lambda: True
     gdal_io.apply_cancel(outer, fn)
     assert outer._cancel is fn and mid._cancel is fn and inner._cancel is fn
+    assert patch._cancel is fn
     gdal_io.apply_cancel(outer, None)
-    assert outer._cancel is None and inner._cancel is None
+    assert outer._cancel is None and inner._cancel is None and patch._cancel is None
+
+
+@register
+def apply_cancel_ignores_lambda_false():
+    """run_dam's `cancel or (lambda: False)` must not force a single-thread Warp."""
+    inner = type("T", (), {})()
+    from nd_breach_runner.core import gdal_io
+    gdal_io.apply_cancel(inner, lambda: False)
+    assert getattr(inner, "_cancel", None) is None
+    fn = lambda: True
+    gdal_io.apply_cancel(inner, fn)
+    assert inner._cancel is fn
+    src = inspect.getsource(gdal_io.GdalTerrain._warp)
+    assert "GDAL error at Cancel" in src, src
+
+
+@register
+def patched_terrain_read_does_not_swallow_cancel():
+    """PatchedTerrain.read's except Exception must re-raise Cancelled from the patch."""
+    from nd_breach_runner.core.dem_refill import PatchedTerrain
+    from nd_breach_runner.core.grid import Grid
+
+    z = np.ones((4, 4), float)
+    g = Grid(z, 0.0, 40.0, 10.0)
+    inner = type("I", (), {"read": lambda self, bounds, cell: g})()
+    patch = type("P", (), {"read": lambda self, bounds, cell: (_ for _ in ()).throw(
+        Cancelled("cancelled"))})()
+    src = inspect.getsource(PatchedTerrain.read)
+    assert "Cancelled" in src and "raise" in src, src
+    try:
+        PatchedTerrain(inner, patch).read((0.0, 0.0, 40.0, 40.0), 10.0)
+    except Cancelled:
+        return
+    raise AssertionError("PatchedTerrain.read swallowed Cancelled")
