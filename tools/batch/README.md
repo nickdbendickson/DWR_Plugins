@@ -49,7 +49,7 @@ Dam folders go in `~/ND_Dams/DWR-xxxx`. It reads the offline pack in
 | Solver | `SOLVER=1` (ACC) | FV2 / MWDG2 velocities are not validated for hazard calls. |
 | Model | `TIER=0` | LISFLOOD-FP only. |
 | Cell | `CELL=10` | Coarser over-spreads on flat plains (`--cell`). |
-| Crest burn | `CREST_BURN=true` | Keeps road and rail embankments from the 1 m DEM. |
+| Crest burn | `CREST_BURN=true` | Keeps road and rail embankments from the 1 m DEM (also the Runner's default in QGIS and on the command line). |
 | Finer grid | `GRID_REFINE=true` | Re-runs at 10 m if a coarse run over-spreads. |
 | 5 m check | `GRID_CHECK_CELL=0` | Off: hours per dam. `--check-5m` turns it on. |
 | Near-dam refine | `REFINE_NEAR=false` | Off: it zeroes velocity. |
@@ -128,7 +128,9 @@ never ran is listed too. Nothing in the dams folder is changed.
 
 The DamSafety Runner finds culverts itself: every place a road crosses a channel gets one, and
 a crossing within 75 m of an inventory culvert takes the inventory size (NDDOT Center Line
-Pipes with `--get-clp`; others with `--culvert-inventory`). Matched culverts are cut into the
+Pipes with `--get-clp`; others with `--culvert-inventory`). From Runner 3.197.0 it also adds
+inventory culverts inside the model area that are within 30 m of a road or railway, even off the
+traced flow path ([user guide](../../docs/USER_GUIDE.md#inventory-culverts-off-the-traced-flow-path-runner-31970-831)). Matched culverts are cut into the
 DEM at their inventory size; unmatched ones as **guessed, unverified** 1.2 x 0.9 m boxes, each
 named `guess:` in the report. This script turns both culvert settings on itself. From Runner
 3.191.0 the Runner's own default lists unmatched guesses without cutting them.
