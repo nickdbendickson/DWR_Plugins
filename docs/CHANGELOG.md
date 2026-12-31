@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Data 1.13.0 / Runner 3.204.0: USDA soils (SSURGO) in the offline pack, and storm losses from them (off by default; no result moves).**
+  - **The pack.** Build offline pack adds two 30 m rasters, hydrologic soil group and surface soil texture, from USDA's gNATSGO map units (SSURGO, with the coarser STATSGO2 in its gaps). Run the build again on an existing pack to add them; the layers it holds are kept.
+  - **The storm.** With "curve number or texture of every cell from the offline pack's USDA soils" on (`STORM_SOILS`; `soils` in `model.storm_losses`), Boann gets a curve number for every cell from its land cover and soil group, or Green-Ampt values from its texture, instead of one value for the whole model. Your single value fills cells without soils data.
+  - **What it does not do.** Only rain on the model grid has losses. A breach flood without a storm is unchanged. Green-Ampt does not know roofs and pavement; the curve numbers do.
+
 - **Core 1.34.0 / Boann 17.0.10 / Runner 3.203.0 / Screening 0.91.0: no more false peak speeds on ACC, quadtree ACC and NIT (peak velocity and depth x velocity move; depth, extent, arrival and volume do not).** Boann commit b7be8d1e.
   - **The fault.** These solvers carry a discharge from step to step. Where the water over a face thinned within a few steps the discharge followed late, and the speed shown was that discharge over the new, thin depth: 102 m/s (336 ft/s) in one 4 m cell of a real flood, 891 m/s on a made-up 3 % rough valley where FV1 has 9.
   - **The change.** A speed is shown as at most twice the wave speed, sqrt(g h), or the Manning speed where the surface falls on both sides of the cell and drives steady flow faster than that. In cells beside the grid's edge the limit is twice the wave speed. The flow and the time step are computed as before.

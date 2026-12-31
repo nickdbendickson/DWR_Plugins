@@ -24,7 +24,17 @@ model.storm_losses; run tool STORM_RAIN, STORM_LOSSES, STORM_CN, STORM_TEXTURE):
                     "snowmelt": "", "swe_mm": null,  melt-rate CSV (hour, mm/h) and snow water
                     "return_frac": null,           share of the soaked-in water that comes back
                     "return_hours": null,          ... through a store of this time constant
+                    "soils": false,                true: the curve number or the texture of every
+                                                   cell from the offline pack's USDA soils and
+                                                   land cover (Runner 3.204.0); or your own
+                                                   {"hsg", "texture", "landcover": raster}
                     "words": []}                   any further Boann .par words, as written
+
+With "soils" the curve number of a cell comes from its land cover (NLCD) and hydrologic soil group
+by Boann's TR-55 table, and its Green-Ampt values from its surface texture (Rawls et al. 1983);
+"cn" / "texture" then stand where the layers have no value. Open water and the wetland classes
+need no soil group (their curve number is the same for all four); with Green-Ampt nothing soaks
+in on open water. Roofs and pavement are in the curve numbers, not in the Green-Ampt values.
 
 Losses run on ACC, FV1, NIT and (Runner 3.152.0, Boann 13.8.0) the quadtree FV1 / ACC, there
 without runon; a storm with losses on another Boann engine is refused. On NIT
@@ -38,6 +48,13 @@ import numpy as np
 
 from .lisflood import ModelError
 
+# the offline pack's rasters (DamSafety Data soils.py) and their codes: soil group 1-4 = A-D,
+# 5-7 = A/D, B/D, C/D; texture 1-11 = TEXTURES; 0 = none
+SOILS_PACK = {"hsg": "SSURGO_hydrologic_group", "texture": "SSURGO_soil_texture"}
+SOILS_WHAT = {"hsg": "hydrologic soil groups", "texture": "soil texture",
+              "landcover": "land cover (NLCD)"}
+OPEN_WATER = (11, 12)               # NLCD: water, ice
+ANY_GROUP = (11, 12, 90, 95)        # NLCD classes whose curve number is the same in every group
 LOSS_METHODS = ("scs", "greenampt", "none")
 FROZEN = ("", "restricted", "limited", "unlimited")
 # the USDA texture classes of Boann's Green-Ampt table (losses_prep.TEXTURES order), for the
@@ -129,11 +146,108 @@ def check_losses(spec):
         if not 0.0 <= sat <= 1.0:
             raise ModelError("storm losses: saturation is 0 to 1")
         s["saturation"] = sat
+    so = s.get("soils")
+    if so:
+        if m == "none":
+            raise ModelError("storm losses: soils needs the method scs or greenampt")
+        if so is not True and not isinstance(so, dict):
+            raise ModelError("storm losses: soils is true (the offline pack's layers) or a table "
+                             "of rasters: hsg, texture, landcover")
+        if isinstance(so, dict) and not set(so) <= set(SOILS_WHAT) | {"stamp"}:
+            raise ModelError("storm losses: soils names {}; it takes hsg, texture and "
+                             "landcover".format(", ".join(sorted(set(so) - set(SOILS_WHAT)))))
     return s
 
 
-def losses_words(workdir, name, spec):
-    """The Boann .par lines for the checked losses settings (and the melt file they name)."""
+def soils_paths(spec):
+    """The rasters the checked losses `spec` reads its soils from: {"hsg", "landcover"} for scs,
+    {"texture", "landcover"} for greenampt ("landcover" left out there when there is none), and
+    "stamp", their size and date, so a flood is run again when a layer has changed. The spec's own
+    files first, then the active offline pack's."""
+    given = spec["soils"] if isinstance(spec["soils"], dict) else {}
+    need = ("hsg", "landcover") if spec["method"] == "scs" else ("texture", "landcover")
+    out, missing = {}, []
+    for k in need:
+        p = str(given.get(k) or "")
+        if p and not os.path.isfile(p):
+            raise ModelError("storm losses: the {} raster {} does not exist".format(
+                SOILS_WHAT[k], p))
+        if not p:
+            from ..damsuite import suitedata as SD
+            p = SD.nlcd_raster() if k == "landcover" else SD.pack_file(SOILS_PACK[k],
+                                                                       kind="rasters")
+        if p:
+            out[k] = p
+        elif k != "landcover" or spec["method"] == "scs":
+            missing.append(SOILS_WHAT[k])
+    if missing:
+        raise ModelError(
+            "storm losses from the soils layers: the offline pack in use has no {}. Run Build "
+            "offline pack again (DamSafety Data 1.13.0 or newer adds the soils), or turn the "
+            "option off and give one curve number or texture".format(" and no ".join(missing)))
+    out["stamp"] = [[os.path.getsize(out[k]), int(os.path.getmtime(out[k]))]
+                    for k in need if k in out]
+    return out
+
+
+def prepare(st):
+    """Before a run: the losses settings checked and the soils layers found, so a missing layer
+    stops the run at its start and the report and the checkpoint key name the files used."""
+    if settings_storm(st) is None:
+        return
+    s = check_losses(st.storm_losses)
+    if s and s.get("soils"):
+        st.storm_losses = dict(st.storm_losses, soils=soils_paths(s))
+
+
+def soils_grids(spec, dem):
+    """({"cn"} or {"ga_ks", "ga_psi", "ga_dtheta"}: array on dem's grid, NaN = the run's own
+    value), and a line that says what was read. dem: a Grid in the model's coordinate system."""
+    from . import gdal_io
+    from .metalflood import losses_prep
+    if not getattr(dem, "crs_wkt", None):
+        raise ModelError("storm losses from the soils layers need a DEM with a coordinate system")
+    paths = soils_paths(spec)
+    lc = gdal_io.read_like(paths["landcover"], dem, alg="near") if "landcover" in paths else None
+    lay = gdal_io.read_like(paths["hsg" if spec["method"] == "scs" else "texture"], dem,
+                            alg="near")
+    lay = np.where(lay > 0, lay, np.nan)
+    land = dem.valid()
+    if not np.isfinite(lay[land]).any():
+        raise ModelError("storm losses: the soils layers do not cover this model's area. Give one "
+                         "curve number or texture instead, or a pack that covers it")
+    if spec["method"] == "scs":
+        g = np.where(~np.isfinite(lay) & np.isin(lc, ANY_GROUP), 4.0, lay)
+        a = losses_prep.curve_numbers(lc, g)
+        grids = {"cn": a}
+        v, own = a[land], "curve number {:g}".format(spec["cn"])
+        v = v[np.isfinite(v)]
+        what = "curve number {:.0f} to {:.0f}, mean {:.1f}".format(
+            v.min(), v.max(), v.mean()) if v.size else "no curve number"
+    else:
+        ks, psi, dth = losses_prep.green_ampt(lay, spec["saturation"])
+        row = [t for t in losses_prep.TEXTURES if t[0] == spec["texture"]][0]
+        if lc is not None:
+            wet = np.isin(lc, OPEN_WATER)
+            ks = np.where(wet, 0.0, ks)
+            psi = np.where(wet, np.where(np.isfinite(psi), psi, row[2] * 10.0), psi)
+            dth = np.where(wet, 0.0, dth)
+        a = ks
+        grids = {"ga_ks": ks, "ga_psi": psi, "ga_dtheta": dth}
+        cls = np.round(lay[land & np.isfinite(lay)]).astype(int)
+        n = np.bincount(cls, minlength=12)
+        what = "Green-Ampt by soil texture, mostly " + " and ".join(
+            losses_prep.TEXTURES[k - 1][0] for k in np.argsort(-n)[:2] if n[k])
+        own = spec["texture"]
+    gap = float(np.mean(~np.isfinite(a[land])))
+    return grids, "Storm losses from the USDA soils layers: {}{}".format(
+        what, "; {:.1f}% of the cells have no soils value and take {}".format(100.0 * gap, own)
+        if gap > 0 else "")
+
+
+def losses_words(workdir, name, spec, dem=None, log=None):
+    """The Boann .par lines for the checked losses settings (and the melt file and the soils
+    grids they name). dem: the model's Grid in its real coordinates (soils only)."""
     s = check_losses(spec)
     if s is None:
         return []
@@ -152,6 +266,18 @@ def losses_words(workdir, name, spec):
             out.append("runon")
         if s.get("recovery_hours"):
             out.append("ga_recover_h {:g}".format(float(s["recovery_hours"])))
+    if s.get("soils"):
+        if dem is None:
+            raise ModelError("storm losses from the soils layers need the model's DEM")
+        grids, said = soils_grids(s, dem)
+        for key, a in grids.items():            # the single value above fills their no-data cells
+            fn = "{}.{}.asc".format(name, key)
+            g = dem.like(a)
+            g.x0, g.y0 = 0.0, g.ny * g.dx       # the deck's own origin (lisflood.local_grid)
+            g.write_asc(os.path.join(workdir, fn), fmt="%.4f" if key == "ga_dtheta" else "%.2f")
+            out.append("{}file {}".format(key, fn))
+        if log is not None:
+            log(said)
     if s["frozen"]:
         out.append("frozen {}".format(s["frozen"]))
         if s.get("frozen_cap_mm") not in (None, ""):
@@ -172,9 +298,10 @@ def losses_words(workdir, name, spec):
     return out
 
 
-def write(workdir, name, storm, exe):
+def write(workdir, name, storm, exe, dem=None):
     """Write <name>.rain and return the .par lines for the storm and its losses. storm:
-    {"rain": path, "losses": spec} (RunSettings.storm_rain / storm_losses)."""
+    {"rain": path, "losses": spec} (RunSettings.storm_rain / storm_losses), "log" (optional). dem:
+    the model's Grid in its real coordinates."""
     from . import lisflood as lf
     if not lf.is_gpu_any(exe):
         raise ModelError("a storm on the grid (storm_rain) runs on Boann engines only; this run's "
@@ -194,16 +321,19 @@ def write(workdir, name, storm, exe):
         _write_series(os.path.join(workdir, name + ".rain"), t, v,
                       "storm on the grid (mm/h) written by the Runner")
         lines.append("rainfall {}.rain".format(name))
-    lines += losses_words(workdir, name, storm.get("losses"))
+    lines += losses_words(workdir, name, storm.get("losses"), dem, storm.get("log"))
     if lf.is_gpu_subli(exe) and lines:
         lines.append("nitfloor 1")     # NIT's thin-sheet depth floor (after Boann 12.4.0; else ignored)
     return lines
 
 
-def settings_storm(st):
+def settings_storm(st, log=None):
     """The storm of a RunSettings (None when it names none)."""
     rain = getattr(st, "storm_rain", "") or ""
     lo = getattr(st, "storm_losses", None) or {}
     if not rain and not lo.get("snowmelt"):
         return None
-    return {"rain": rain, "losses": lo}
+    out = {"rain": rain, "losses": lo}
+    if log is not None and lo.get("soils"):
+        out["log"] = log
+    return out

@@ -1135,10 +1135,18 @@ Every long job of the Hazard window now runs in the background, the way Classify
 - **"Storm on the model grid: CSV of hour, mm/h (or a .rain file; Boann engines only)"** (`STORM_RAIN`; command line `model.storm_rain`).
 - **"Storm losses (the ground soaks up part of the rain)"** (`STORM_LOSSES`; `model.storm_losses`): *None (all of it runs off)*, *SCS curve number* or *Green-Ampt (soil texture)*.
 - **"Storm losses: curve number (SCS)"** (`STORM_CN`, 75 by default) and **"Green-Ampt soil texture (Rawls et al. 1983)"** (`STORM_TEXTURE`).
+- **"Storm losses: curve number or texture of every cell from the offline pack's USDA soils and land cover (the values above fill the gaps)"** (`STORM_SOILS`, off; Runner 3.204.0; command line `"soils": true` in `model.storm_losses`). See *Losses from the soils layers* below.
 - **"Storm losses (Green-Ampt): ponded water soaks in too"** (`STORM_RUNON`, off).
 - **"Storm losses: share of the soaked-in water that comes back (return flow, 0 = none)"** (`STORM_RETURN`, 0) and **"Storm losses: return flow time constant (hours)"** (`STORM_RETURN_HOURS`, 12).
 
 **Which engines.** Rain runs only on Boann engines; LISFLOOD-FP, ANUGA and HEC-RAS stop with a message rather than drop the storm. Losses run on Boann ACC, FV1, FV2, DG2, NIT and the quadtree FV1 and ACC (3.152.0); ponded-water soak-in (`STORM_RUNON`) is refused on the quadtree. Sub-grid FV refuses rain. Rain on a deep reservoir or lake is kept by every one of them (FV1, FV2, DG2 and quadtree FV1 from Boann 16.0.0; before that they could lose or gain it, so run such a storm again). On NIT the Runner also sets Boann's `nitfloor 1` (NIT's depth floor for thin rain sheets). FV2 and DG2 losses need Runner 3.160.0 with Boann 14.10.0 / 14.8.0 or later.
+
+**Losses from the soils layers (Runner 3.204.0).** Without this option one curve number or texture holds for the whole model. With it every cell has its own.
+- **What it needs.** An offline pack with the soils layers. Run Build offline pack again with DamSafety Data 1.13.0 or newer; it keeps the layers you have. Without them the run stops at its start and says so.
+- **Curve number.** Read from the cell's land cover (NLCD 2021) and hydrologic soil group with the TR-55 table that `boann losses table` prints. The table is our choice of TR-55 cover types for the NLCD classes, for average moisture and good cover, so check it against the site. Soils in a dual group (A/D, B/D, C/D) count as D, the undrained condition.
+- **Green-Ampt.** Read from the surface texture (Rawls et al. 1983). Nothing soaks in on open water. Roofs and pavement are not known to it, so use the curve number in a town. The HEC-RAS 2D manual's Table 2-5 lists about twice these conductivities for most textures, four times for loam and the same for silt loam, so expect less loss here than with that table.
+- **The single value** still counts: it fills cells that have no soils value. The log gives the curve number's range and mean, or the main textures, and the share of cells filled.
+- **Your own layers.** On the command line `soils` can be a table: `{"hsg": raster, "landcover": raster}` or `{"texture": raster, "landcover": raster}`, with the codes of the pack's layers (groups 1 to 4 are A to D and 5 to 7 are A/D, B/D, C/D; textures 1 to 11 run from sand to clay; 0 is none).
 
 **Reading the result.** Boann's run statistics give the gross rain (`rain_gross_m3`), the volume the ground took (`loss_m3`) and the rain that reached the grid (`rain_m3`, also the `.mass` rain column); the new output `<resroot>.infil` is the lost depth in metres. The Boann README (*Rainfall losses*) gives the curve-number and Green-Ampt method references.
 

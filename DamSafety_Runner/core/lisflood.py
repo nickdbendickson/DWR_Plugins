@@ -1633,7 +1633,7 @@ def write_inputs(workdir, dem_real, inflow_xy, hydrograph, st, name="run", inflo
     storm = getattr(st, "storm", None)
     if storm:                                          # 3.147.0: rain on the grid + losses
         from .storm_grid import write as write_storm
-        lines += write_storm(workdir, name, storm, getattr(st, "exe", None))
+        lines += write_storm(workdir, name, storm, getattr(st, "exe", None), dem_real)
     par = os.path.join(workdir, name + ".par")
     with open(par, "w", encoding="utf-8") as f:
         f.write("# written by ND Dam Breach Runner\n")
