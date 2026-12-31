@@ -318,6 +318,44 @@ def fill_gaps_keeps_3axis_projected_crs_with_pam_off():
 
 
 @test
+def fill_gaps_keeps_ellipsoidal_crs_with_pam_off():
+    """stamp_file must not rewrite EPSG:7912 as WKT1 (no Geographic 3-D)."""
+    gdal, osr, GCRS = _gdal()
+    GCRS.install_boann_geotiff11()
+    from nd_breach_runner.core import gdal_io
+    old_env, old_cfg = _pam_off(gdal)
+    d = tempfile.mkdtemp(prefix="pam_fill_7912_")
+    try:
+        s = osr.SpatialReference()
+        s.ImportFromEPSG(7912)
+        src = os.path.join(d, "holes.tif")
+        a = np.full((8, 8), 302.0, np.float32)
+        a[3:5, 3:5] = -9999.0
+        t = gdal.GetDriverByName("GTiff").Create(src, 8, 8, 1, gdal.GDT_Float32,
+                                                 options=GCRS.create_options())
+        t.SetGeoTransform((11.0, 0.0001, 0.0, 48.0, 0.0, -0.0001))
+        GCRS.set_srs(t, s)
+        t.GetRasterBand(1).WriteArray(a)
+        t.GetRasterBand(1).SetNoDataValue(-9999.0)
+        t.FlushCache()
+        t = None
+        out = os.path.join(d, "filled.tif")
+        r = gdal_io.fill_gaps(src, out, None, 20, 0)
+        assert r["cells_filled"] == 4, r
+        ds = gdal.Open(out)
+        meta = (ds.GetMetadataItem(GCRS.SRS_META) or "") if ds is not None else ""
+        w = GCRS.projection_wkt(ds)
+        ds = None
+        blob = (meta + " " + w).upper()
+        assert "7912" in w or "ITRF" in blob or "ELLIPS" in blob, (w, meta)
+        assert "GEOGCS[" not in (meta or "") or "GEOGCRS[" in (meta or "").upper(), meta
+        assert not _aux_in(d), _aux_in(d)
+    finally:
+        shutil.rmtree(d, True)
+        _pam_restore(gdal, old_env, old_cfg)
+
+
+@test
 def stamp_file_warns_when_the_geotiff_cannot_be_updated():
     """A read-only file used to fail silently. stamp_file now warns."""
     gdal, osr, GCRS = _gdal()

@@ -875,7 +875,8 @@ def fill_gaps(src_path, out_path, extent=None, max_distance_px=100, smoothing=0)
         raise ValueError("the raster has no no-data value, so there are no gaps to fill")
     # Read-only open_raster restores a 3-axis projected CRS onto `ds`. Translate
     # then writes that CRS, which GeoTIFF cannot store, and does not write the
-    # 2-D GeoKeys. Stamp the copy the same way Warp outputs are stamped.
+    # 2-D GeoKeys. Stamp the copy from DWR_SRS_WKT / WKT2, not default WKT1
+    # (WKT1 drops geographic 3-D EPSG:7912).
     wkt = GCRS.projection_wkt(ds)
     kw = {"format": "GTiff", "creationOptions": GCRS.create_options(
         "COMPRESS=DEFLATE", "TILED=YES", "BIGTIFF=IF_SAFER")}

@@ -66,6 +66,21 @@ def _as_srs(wkt):
     return srs
 
 
+def _export_wkt(srs):
+    """WKT that keeps a 3-D / compound CRS. Default ExportToWkt is WKT1, which
+    cannot represent geographic 3-D (EPSG:7912) and can drop the third axis."""
+    if srs is None:
+        return ""
+    for opts in (["FORMAT=WKT2_2019"], ["FORMAT=WKT2"], None):
+        try:
+            w = srs.ExportToWkt() if opts is None else srs.ExportToWkt(opts)
+        except Exception:                                # noqa
+            w = ""
+        if w:
+            return w
+    return ""
+
+
 def _axis_count(srs):
     n = getattr(srs, "GetAxesCount", None)
     if n is not None:
@@ -136,7 +151,7 @@ def set_srs(ds, wkt):
     if srs is None:
         return
     try:
-        ds.SetMetadataItem(SRS_META, srs.ExportToWkt())
+        ds.SetMetadataItem(SRS_META, _export_wkt(srs))
     except Exception:                                    # noqa - a label only
         pass
     geo = _demote_2d(srs) if _needs_2d_geokeys(srs) else srs
@@ -144,7 +159,7 @@ def set_srs(ds, wkt):
     if setter is not None:
         setter(geo)
     else:
-        ds.SetProjection(geo.ExportToWkt())
+        ds.SetProjection(_export_wkt(geo) or geo.ExportToWkt())
 
 
 def _file_srs(ds):
@@ -168,7 +183,7 @@ def projection_wkt(ds):
     if getter is not None:
         srs = getter()
         if srs is not None:
-            w = srs.ExportToWkt()
+            w = _export_wkt(srs)
             if w:
                 return w
     w = ds.GetProjection() or ""
