@@ -1,0 +1,225 @@
+"""3.202.0: optional user culverts (parse, validate, dedup, default off).
+
+Absaraka DWR-2801: the run of record used 145 hand-entered culverts; current setups load
+only inventory. This option stays empty so those setups do not change.
+"""
+import inspect
+import json
+import os
+import tempfile
+
+from nd_breach_runner.tests.registry import test as register
+
+FT = 0.3048
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _nddot(bid, x, y, text="DOUBLE 10X4X30' RCB"):
+    from nd_breach_runner.core import culvert_guess as cg
+    return cg.inventory_record({"BRIDGE_ID": bid, "DESIGNMAINDESC": "Culvert", "CULVERT": text,
+                                "TOTAL_SPANS": 2}, (x, y))
+
+
+@register
+def user_record_parses_point_span_rise_and_inverts():
+    from nd_breach_runner.core import culvert_guess as cg
+    rec, err = cg.user_record({"span_ft": 8, "rise_ft": 4, "barrels": 2, "shape": "box",
+                               "invert_up_ft": 1070.0, "invert_dn_ft": 1069.0, "name": "U1"},
+                              (100.0, 50.0))
+    assert err is None and rec["kind"] == "culvert" and rec["source"] == "user"
+    assert rec["id"] == "U1" and rec["barrels"] == 2 and rec["shape"] == "box"
+    assert abs(rec["span_ft"] - 8.0) < 1e-6 and abs(rec["rise_ft"] - 4.0) < 1e-6
+    assert abs(rec["invert_up_m"] - 1070.0 * FT) < 1e-6
+    assert abs(rec["invert_dn_m"] - 1069.0 * FT) < 1e-6
+
+
+@register
+def user_record_parses_boann_shared_line_and_structure_synonyms():
+    from nd_breach_runner.core import culvert_guess as cg
+    rec, err = cg.user_record({"span_ft": 4.0, "rise_ft": 4.0, "shape": "pipe",
+                               "invert_up_ft": 10.0, "barrels": 1},
+                              (0.0, 0.0), [(0.0, -6.0), (0.0, 6.0)])
+    assert err is None and rec["shape"] == "pipe" and rec["line"][0] == (0.0, -6.0)
+    rec, err = cg.user_record({"S_WIDTH": 6, "S_HEIGHT": 5, "S_SHAPE": "round",
+                               "S_BARRELS": 3, "S_NAME": "K1", "S_INV_UP": 12.0},
+                              (10.0, 20.0))
+    assert err is None and rec["id"] == "K1" and rec["barrels"] == 3 and rec["shape"] == "pipe"
+    assert abs(rec["span_ft"] - 6.0) < 1e-9 and abs(rec["rise_ft"] - 6.0) < 1e-9  # pipe: rise = span
+    rec, err = cg.user_record({"width_m": 1.2, "height_m": 0.9, "shape": "box"}, (1.0, 2.0))
+    assert err is None and abs(rec["span_ft"] - 1.2 / FT) < 1e-3
+    rec, err = cg.user_record({"diameter_in": 48, "shape": "cmp"}, (0.0, 0.0))
+    assert err is None and rec["shape"] == "pipe" and abs(rec["span_ft"] - 4.0) < 1e-6
+
+
+@register
+def user_record_rejects_invalid_and_non_culvert_kinds():
+    from nd_breach_runner.core import culvert_guess as cg
+    rec, err = cg.user_record({}, (0.0, 0.0))
+    assert rec is None and "no size" in err
+    rec, err = cg.user_record({"capacity_cfs": 80}, (0.0, 0.0))
+    assert rec is None and "capacity_cfs" in err
+    rec, err = cg.user_record({"span_ft": -2}, (0.0, 0.0))
+    assert rec is None and "no size" in err
+    rec, err = cg.user_record({"span_ft": 4, "kind": "bridge"}, (0.0, 0.0))
+    assert rec is None and "bridge" in err
+    rec, err = cg.user_record({"span_ft": 4}, (float("nan"), 0.0))
+    assert rec is None and "finite" in err
+    recs, notes = cg.parse_user_features([
+        ({"span_ft": 4, "name": "ok"}, (1.0, 1.0), None),
+        ({}, (2.0, 2.0), None),
+        ({"span_ft": 3, "type": "notch"}, (3.0, 3.0), None)])
+    assert len(recs) == 1 and recs[0]["id"] == "ok"
+    assert any("2 dropped" in n for n in notes) and any("no size" in n for n in notes)
+
+
+@register
+def user_culverts_dedup_inventory_user_wins_at_match_distance():
+    from nd_breach_runner.core import culvert_guess as cg
+    inv = [_nddot("09-118-21.1", 0.0, 0.0), _nddot("09-116-15.0", 1000.0, 0.0)]
+    user, _e = cg.user_record({"span_ft": 12, "rise_ft": 6, "name": "hand"}, (40.0, 0.0))
+    merged, notes = cg.merge_user_inventory(inv, [user], 75.0)
+    assert len(merged) == 2, merged  # user + the far inventory
+    assert merged[0]["source"] == "user" and merged[0]["id"] == "hand"
+    assert merged[1]["id"] == "09-116-15.0"
+    assert any("1 inventory culvert(s) dropped" in n for n in notes)
+    # farther than the rule: both inventory records kept
+    far, _e = cg.user_record({"span_ft": 8, "name": "far"}, (200.0, 0.0))
+    merged, notes = cg.merge_user_inventory(inv, [far], 75.0)
+    assert len(merged) == 3 and any("0 inventory culvert(s) dropped" in n for n in notes)
+    # empty user list: inventory unchanged, no notes (default off)
+    merged, notes = cg.merge_user_inventory(inv, [], 75.0)
+    assert merged == inv and notes == []
+    merged, notes = cg.merge_user_inventory(inv, None, 75.0)
+    assert merged == inv and notes == []
+
+
+@register
+def user_culverts_win_match_inventory_priority_and_place_as_surveyed():
+    from nd_breach_runner.core import culvert_guess as cg
+    inv = [_nddot("N1", 0.0, 0.0)]
+    user, _e = cg.user_record({"span_ft": 20, "rise_ft": 8, "name": "hand"}, (10.0, 0.0))
+    merged, _n = cg.merge_user_inventory(inv, [user], 75.0)
+    guess = {"name": "guess: road 1", "kind": "culvert", "shape": "box", "barrels": 1,
+             "width_m": 1.2, "height_m": 0.9, "source": "guess", "surveyed": False,
+             "line": [(-6.0, 0.0), (6.0, 0.0)]}
+    rows, _n = cg.match_inventory([guess], merged, 75.0)
+    assert rows[0]["source"].startswith("user ") and rows[0]["surveyed"] is True
+    assert abs(rows[0]["width_m"] - 20 * FT) < 1e-3
+    # placed as a surveyed candidate even with no road
+    rows, notes = cg.user_crossings([], [user], [], None, 75.0)
+    assert len(rows) == 1 and rows[0]["from_user"] and rows[0]["match_m"] == 0.0
+    assert rows[0]["surveyed"] is True and abs(rows[0]["width_m"] - 20 * FT) < 1e-3
+    assert any("1 placed" in n for n in notes)
+    # a nearby guess is dropped
+    rows, notes = cg.user_crossings([guess], [user], [], None, 75.0)
+    assert len(rows) == 1 and rows[0]["from_user"]
+    assert any("1 other candidate" in n for n in notes)
+
+
+@register
+def user_culverts_read_geojson_and_csv():
+    from nd_breach_runner.core import culvert_guess as cg
+    folder = tempfile.mkdtemp()
+    gj = os.path.join(folder, "u.geojson")
+    with open(gj, "w", encoding="utf-8") as fh:
+        json.dump({"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"span_ft": 8, "rise_ft": 4, "name": "L1"},
+             "geometry": {"type": "LineString", "coordinates": [[0, -5], [0, 5]]}},
+            {"type": "Feature", "properties": {"width_ft": 3, "shape": "pipe", "name": "P1"},
+             "geometry": {"type": "Point", "coordinates": [50, 0]}},
+            {"type": "Feature", "properties": {"kind": "bridge", "span_ft": 40},
+             "geometry": {"type": "Point", "coordinates": [80, 0]}}]}, fh)
+    recs, notes = cg.read_user_file(gj)
+    assert [r["id"] for r in recs] == ["L1", "P1"], recs
+    assert recs[0]["line"][0] == (0, -5) and recs[1]["shape"] == "pipe"
+    assert any("2 loaded" in n and "1 dropped" in n for n in notes)
+    csv_path = os.path.join(folder, "u.csv")
+    with open(csv_path, "w", encoding="utf-8") as fh:
+        fh.write("name,x,y,span_ft,rise_ft,shape,barrels\n")
+        fh.write("C1,10,20,6,4,box,1\n")
+        fh.write("bad,30,40,,,\n")
+    recs, notes = cg.read_user_file(csv_path)
+    assert len(recs) == 1 and recs[0]["id"] == "C1" and abs(recs[0]["x"] - 10) < 1e-9
+    assert any("1 dropped" in n for n in notes)
+    recs, notes = cg.read_user_file(os.path.join(folder, "missing.geojson"))
+    assert recs == [] and any("not found" in n for n in notes)
+
+
+@register
+def user_culverts_default_off_does_not_change_runsettings_or_report():
+    from nd_breach_runner.core import workflow
+    st = workflow.RunSettings()
+    assert st.user_culverts == []
+    assert "user_culverts" not in st.as_dict()
+    assert "user_culverts" not in workflow.key_settings(st)
+    on = workflow.RunSettings()
+    on.user_culverts = [{"x": 1.0, "y": 2.0, "kind": "culvert", "source": "user",
+                         "span_ft": 4.0, "id": "U"}]
+    assert on.as_dict()["user_culverts"] == 1
+    src = inspect.getsource(workflow)
+    i = src.index("user_crossings(")
+    j = src.index("match_inventory(candidates", i)
+    assert i < j, "user culverts must be placed before match_inventory sizes guesses"
+    assert "if _user:" in src[src.index("user_culverts"):i]
+
+
+@register
+def user_culverts_processing_parameter_is_optional_and_empty_by_default():
+    from nd_breach_runner.tests import fake_qgis
+    fake_qgis.install()
+    import importlib
+    from nd_breach_runner import algorithms as A
+    importlib.reload(A)
+    from nd_breach_runner.core import workflow
+    from nd_breach_runner.tests.fake_qgis import FakeFeature, FakeGeometry, FakeSource
+    alg = A.RunDamAlgorithm()
+    alg.initAlgorithm()
+    pdef = {p.name(): p for p in alg.parameterDefinitions()}
+    assert "USER_CULVERTS" in pdef
+    desc = pdef["USER_CULVERTS"].description
+    text = desc() if callable(desc) else desc
+    assert "optional" in text.lower() or "empty" in text.lower()
+    src = open(os.path.join(HERE, "..", "algorithms.py"), encoding="utf-8").read()
+    i = src.index('"USER_CULVERTS"')
+    blob = src[i:i + 1200].lower()
+    assert "span_ft" in blob and "user wins" in blob
+    st = workflow.RunSettings()
+    st.max_extent_mi = 45.0
+    notes = alg.apply_features(st, {}, fake_qgis.QgsProcessingContext(),
+                               fake_qgis.QgsCoordinateReferenceSystem("EPSG:5070"), (0.0, 0.0))
+    assert st.user_culverts == []
+    assert not any("User culvert" in n for n in notes)
+    src = FakeSource([FakeFeature(FakeGeometry("point", [[(10.0, 0.0)]]),
+                                  span_ft=8, rise_ft=4, name="U1")],
+                     names=["span_ft", "rise_ft", "name"])
+    st2 = workflow.RunSettings()
+    st2.max_extent_mi = 45.0
+    notes = alg.apply_features(st2, {"USER_CULVERTS": src}, fake_qgis.QgsProcessingContext(),
+                               fake_qgis.QgsCoordinateReferenceSystem("EPSG:5070"), (0.0, 0.0))
+    assert len(st2.user_culverts) == 1 and st2.user_culverts[0]["id"] == "U1"
+    assert any("1 loaded" in n for n in notes)
+
+
+@register
+def user_culverts_cli_template_and_sections_default_empty():
+    from nd_breach_runner.tests.test_cli import cli, base_config, dump, fc, pt, Tmp
+    c = cli()
+    assert c.SECTIONS["layers"]["user_culverts"] == ("path",)
+    assert c.TEMPLATE["layers"]["user_culverts"] is None
+    assert "user_culverts" in c.TEMPLATE["layers"]["_help"]
+    with Tmp() as d:
+        p, cfg = base_config(d)
+        dump(os.path.join(d, "user.geojson"), fc([
+            pt(900, 0, span_ft=8, rise_ft=4, name="Hand1"),
+            pt(9e6, 0, span_ft=8, name="far")]))
+        cfg["layers"] = {"user_culverts": "user.geojson"}
+        dump(p, cfg)
+        import sys
+        opts = c.build_parser().parse_args(["run", p, "--lisflood", sys.executable])
+        prep = c.prepare(c.load_config(p), opts)
+        assert len(prep.st.user_culverts) == 1 and prep.st.user_culverts[0]["id"] == "Hand1"
+        assert any("user culvert" in n.lower() for n in prep.notes)
+        cfg["layers"] = {}
+        dump(p, cfg)
+        prep = c.prepare(c.load_config(p), opts)
+        assert prep.st.user_culverts == []

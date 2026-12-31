@@ -381,6 +381,10 @@ class RunSettings:
         # even off the traced flow path (culvert_guess.inventory_crossings); False = only those
         # near the trace, as before
         self.culvert_inventory_all = True
+        # 3.202.0: optional user-supplied culverts (inventory-like dicts from USER_CULVERTS /
+        # layers.user_culverts). Empty by default: a run that does not name a layer is unchanged.
+        # Merged with culvert_inventory (user wins within culvert_match_m) in the setup log.
+        self.user_culverts = []
         # 3.14.0: unmatched guesses cut into the DEM as guessed / unverified culverts
         # (culvert_guess.guess_structures); False = listed only. Off by default since 3.191.0.
         self.culvert_burn_guesses = False
@@ -636,6 +640,10 @@ class RunSettings:
                     d[k] = len(v)
             elif k in ("culvert_inventory", "crest_burn_lines", "culvert_channel_lines"):
                 d[k] = len(v or [])
+            elif k == "user_culverts":
+                if not v:
+                    continue             # 3.202.0: off - the report and checkpoint stay as before
+                d[k] = len(v)
             elif k == "crest_burn_http":
                 d[k] = v is not None
             elif k == "edits":
@@ -4064,15 +4072,27 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     # type them (bridge / ford / culvert); they never size one (culvert_guess.apply_crossings)
     not_culverts = []
     from . import culvert_guess as _cg0
-    _inv_all = getattr(st, "culvert_inventory", None) or []
+    _inv_all = list(getattr(st, "culvert_inventory", None) or [])
+    _user = list(getattr(st, "user_culverts", None) or [])
+    _match_m = float(getattr(st, "culvert_match_m", _cg0.MATCH_M) or _cg0.MATCH_M)
+    # 3.202.0: user culverts win over inventory within the match distance (empty = no change)
+    if _user:
+        _n_inv = len(_inv_all)
+        _inv_all, _unotes = _cg0.merge_user_inventory(_inv_all, _user, _match_m)
+        for n in _unotes:
+            log(n)
+        n_user = sum(1 for r in _user if r.get("kind") == "culvert")
+        report["user_culverts"] = {
+            "loaded": n_user,
+            "inventory_dropped": _n_inv + n_user - len(_inv_all)}
+        st.culvert_inventory = _inv_all
     _xpts = _cg0.split_crossings(_inv_all)[1]
     if _xpts and len(path) >= 2:
         _xlines = [[(float(p[0]), float(p[1])) for p in path]] + [
             [(float(p[0]), float(p[1])) for p in np.asarray(ln)]
             for ln in (getattr(st, "culvert_channel_lines", None) or [])]
         candidates, _xnotes = _cg0.apply_crossings(
-            candidates, _xpts, _xlines,
-            float(getattr(st, "culvert_match_m", _cg0.MATCH_M) or _cg0.MATCH_M),
+            candidates, _xpts, _xlines, _match_m,
             tag=bool(getattr(st, "culvert_xing_tag", True)),
             add=bool(getattr(st, "culvert_xing_add", True)),
             minor_tag=bool(getattr(st, "culvert_xing_minor_tag", True)),
@@ -4085,15 +4105,16 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                           not c.get("from_crossing")),
             "added": sum(1 for c in candidates if c.get("from_crossing")),
             "sources": sorted({c.get("source") for c in _xpts})}
-    _inv_culv = _cg0.split_crossings(_inv_all)[0]
+    _inv_culv = [r for r in _cg0.split_crossings(_inv_all)[0]
+                 if (r.get("source") or "") != _cg0.USER_SOURCE
+                 and not str(r.get("source") or "").startswith(_cg0.USER_SOURCE + " ")]
+    _road_like = [xy for _n, xy in (getattr(st, "boann_breaklines", None) or [])] + \
+        list(getattr(st, "road_lines", None) or []) + list(getattr(st, "rail_lines", None) or [])
     if _inv_culv and getattr(st, "culvert_inventory_all", True):
-        _road_like = [xy for _n, xy in (getattr(st, "boann_breaklines", None) or [])] + \
-            list(getattr(st, "road_lines", None) or []) + list(getattr(st, "rail_lines", None) or [])
         if _road_like:
             _n0 = len(candidates)
             candidates, _inotes = _cg0.inventory_crossings(
-                candidates, _inv_culv, _road_like, bounds,
-                float(getattr(st, "culvert_match_m", _cg0.MATCH_M) or _cg0.MATCH_M))
+                candidates, _inv_culv, _road_like, bounds, _match_m)
             for n in _inotes:
                 log(n)
             report["culvert_inventory_off_path"] = {"added": len(candidates) - _n0}
@@ -4106,6 +4127,18 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             if dropped:
                 log("{} culvert guess(es) within {:.0f} m of a STRUCTURES line dropped".format(
                     len(dropped), match_m))
+    if _user:
+        from . import culvert_guess as cgmod
+        candidates, _pnotes = cgmod.user_crossings(
+            candidates, _user, _road_like, bounds, _match_m)
+        for n in _pnotes:
+            log(n)
+        if report.get("user_culverts") is not None:
+            report["user_culverts"]["placed"] = sum(
+                1 for c in candidates if c.get("from_user"))
+    if candidates:
+        from . import culvert_guess as cgmod
+        match_m = float(getattr(st, "culvert_match_m", cgmod.MATCH_M) or cgmod.MATCH_M)
         inv = cgmod.split_crossings(getattr(st, "culvert_inventory", None) or [])[0]
         if inv and candidates:
             candidates, mnotes = cgmod.match_inventory(candidates, inv, match_m)

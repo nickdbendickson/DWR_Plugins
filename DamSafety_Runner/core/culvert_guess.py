@@ -22,6 +22,12 @@ A guess near a structure from the STRUCTURES layer is dropped: that crossing is
 already modelled. Matched guesses are cut into the DEM only when the engineer asks
 for it (Settings.culvert_burn_matched).
 
+3.202.0: an optional user culvert layer (USER_CULVERTS / layers.user_culverts /
+RunSettings.user_culverts) is merged with the inventory. Empty by default, so a run
+that does not name one is unchanged. User records within USER_DEDUP_M (the same 75 m
+as CULVERT_MATCH_M unless the run sets another match distance) of an inventory
+culvert replace that inventory record. See user_record for the attribute schema.
+
 3.14.0 (DWR-10554 run on main 33a93c0; PierreD, 2026-11-03): unmatched guesses are cut into the
 DEM too, as GUESSED / UNVERIFIED culverts (Settings.culvert_burn_guesses, on by default; the
 Processing tool's CULVERT_BURN_GUESSES). They use the same cut as a matched guess - the line
@@ -44,6 +50,8 @@ _SHARED = (guess_crossings, BURN_MARGIN_M)       # kept as this module's names
 
 FT = 0.3048
 MATCH_M = 75.0                 # default guess-to-inventory match distance (m)
+USER_DEDUP_M = MATCH_M         # 3.202.0: user vs inventory, same crossing; user wins
+USER_SOURCE = "user"
 NBI_CULVERT_43B = "19"         # NBI item 43B: 19 = culvert
 
 
@@ -217,6 +225,8 @@ def clp_record(props, xy):
 
 def _priority(r):
     src = r.get("source") or ""
+    if src == USER_SOURCE or str(src).startswith(USER_SOURCE + " "):
+        return -1                  # 3.202.0: a user culvert wins over NDDOT / CLP / NBI
     if src == "NDDOT":
         return 0
     if src == "NDDOT CLP":
@@ -337,6 +347,10 @@ def match_inventory(guesses, inventory, match_m=MATCH_M):
             g["invert_datum"] = r.get("invert_datum") or "plan"
             g["note"] += "; NDDOT plan-datum end elevations {} / {} ft (left / right; not used: " \
                 "the burn uses the LiDAR)".format(*r["clp_inverts_ft"])
+        if r.get("invert_up_m") is not None:
+            g["invert_up_m"] = r["invert_up_m"]
+        if r.get("invert_dn_m") is not None:
+            g["invert_dn_m"] = r["invert_dn_m"]
         if r.get("barrel_len_ft"):
             g["barrel_len_m"] = round(float(r["barrel_len_ft"]) * FT, 2)
         used_g.add(gi)
@@ -412,6 +426,10 @@ def matched_structures(rows, min_cells=BURN_MIN_CELLS):
         s.source = g.get("source") or "inventory"
         s.surveyed = True
         s.min_cells = int(min_cells)
+        if g.get("invert_up_m") is not None:
+            s.invert_up_m = float(g["invert_up_m"])
+        if g.get("invert_dn_m") is not None:
+            s.invert_dn_m = float(g["invert_dn_m"])
         out.append(s)
     return out
 
@@ -927,6 +945,438 @@ def inventory_crossings(rows, inventory, lines, bounds=None, match_m=MATCH_M,
                          n_new, snap_m, "; {} more not within {:.0f} m of one".format(
                              n_off_line, snap_m) if n_off_line else ""))
     return rows, notes
+
+
+# ------------------------------------------------ user culverts (3.202.0) --
+# Optional layer, empty by default. Point or line. Sizes in feet unless the key ends _m
+# (metres) or _in (inches). Capacity (cfs) is not a barrel size: a row with only that is
+# dropped. The Boann shared culvert GeoJSON (span_ft, rise_ft, invert_up_ft, invert_dn_ft,
+# barrels, shape; LineString, upstream end first) is accepted, as is the STRUCTURES-layer
+# synonym set and a CSV of x,y (or lon,lat) plus the same attributes.
+#
+# Size (required): span_ft, width_ft, width, span, diameter, dia, S_WIDTH, span_m, width_m,
+#                  diameter_in
+# Rise (optional; a pipe uses its span): rise_ft, height_ft, height, rise, S_HEIGHT,
+#                  rise_m, height_m
+# Shape: shape, culvert_shape, S_SHAPE  (box / pipe; round, circ, cmp -> pipe; arch -> box)
+# Barrels: barrels, n_barrels, num_barrels, cells, S_BARRELS  (default 1)
+# Inverts (optional): invert_up / invert_up_ft / inv_up / S_INV_UP / invert_up_m
+#                     invert_dn / invert_dn_ft / inv_dn / S_INV_DN / invert_dn_m
+# Name: name, id, structure_id, label, S_NAME
+# Kind: kind, type, structure_type, S_KIND  (blank = culvert; bridge and notch are skipped)
+# CSV coordinates: x,y or lon,lat or easting,northing; optional x1,y1,x2,y2 for a barrel line
+USER_SCHEMA = (
+    "Size (required, ft unless the key ends _m or _in): span_ft, width_ft, width, span, "
+    "diameter, dia, S_WIDTH, span_m, width_m, diameter_in. Rise (optional; a pipe uses its "
+    "span): rise_ft, height_ft, height, rise, S_HEIGHT, rise_m, height_m. Shape: shape, "
+    "culvert_shape, S_SHAPE (box / pipe; round, circ, cmp -> pipe; arch -> box). Barrels: "
+    "barrels, n_barrels, num_barrels, cells, S_BARRELS (default 1). Inverts (optional, ft "
+    "unless _m): invert_up / invert_up_ft / inv_up / S_INV_UP / invert_up_m and the matching "
+    "downstream keys. Name: name, id, structure_id, label, S_NAME. Kind: kind, type, "
+    "structure_type, S_KIND (blank = culvert; a bridge or notch is skipped). CSV: x,y or "
+    "lon,lat; optional x1,y1,x2,y2 for a barrel line. The Boann shared culvert GeoJSON "
+    "(span_ft, rise_ft, invert_up_ft, invert_dn_ft) is accepted. capacity_cfs is not a size."
+)
+
+_USER_SIZE_FT = ("span_ft", "width_ft", "s_width", "width", "span", "diameter", "dia")
+_USER_SIZE_M = ("span_m", "width_m")
+_USER_SIZE_IN = ("diameter_in", "dia_in")
+_USER_RISE_FT = ("rise_ft", "height_ft", "s_height", "height", "rise")
+_USER_RISE_M = ("rise_m", "height_m")
+_USER_SHAPE = ("shape", "culvert_shape", "s_shape")
+_USER_BARRELS = ("barrels", "n_barrels", "num_barrels", "cells", "s_barrels")
+_USER_INV_UP_FT = ("invert_up_ft", "invert_up", "inv_up", "upstream_invert", "invert_us",
+                   "s_inv_up")
+_USER_INV_UP_M = ("invert_up_m",)
+_USER_INV_DN_FT = ("invert_dn_ft", "invert_dn", "inv_dn", "downstream_invert", "invert_ds",
+                   "s_inv_dn")
+_USER_INV_DN_M = ("invert_dn_m",)
+_USER_NAME = ("name", "id", "structure_id", "label", "s_name")
+_USER_KIND = ("kind", "type", "structure_type", "s_kind", "structtype")
+_USER_XY = (("x", "y"), ("lon", "lat"), ("longitude", "latitude"),
+            ("easting", "northing"), ("x_m", "y_m"))
+_USER_LINE = (("x1", "y1", "x2", "y2"), ("lon1", "lat1", "lon2", "lat2"))
+
+
+def _user_pick(p, names):
+    for n in names:
+        v = p.get(n)
+        if v is not None and str(v).strip() != "":
+            return v
+    return None
+
+
+def _user_len_ft(p, ft_keys, m_keys, in_keys=()):
+    """A length in feet from ft / m / inch keys; None if none of them is a positive number."""
+    v = _user_pick(p, ft_keys)
+    if v is not None:
+        x = _nt._pos(v)
+        return x if x else None
+    v = _user_pick(p, m_keys)
+    if v is not None:
+        x = _nt._pos(v)
+        return round(x / FT, 4) if x else None
+    v = _user_pick(p, in_keys)
+    if v is not None:
+        x = _nt._pos(v)
+        return round(x / 12.0, 4) if x else None
+    return None
+
+
+def _user_elev_m(p, ft_keys, m_keys):
+    """An elevation in metres, or None. Feet unless the key is in m_keys."""
+    v = _user_pick(p, m_keys)
+    if v is not None:
+        x = _nt._num(v)
+        return x
+    v = _user_pick(p, ft_keys)
+    if v is not None:
+        x = _nt._num(v)
+        return None if x is None else x * FT
+    return None
+
+
+def user_record(props, xy, line=None):
+    """One user culvert as an inventory-like dict, or (None, reason) when it is invalid.
+
+    props: attribute map (any case). xy: (x, y) in the work CRS. line: optional barrel
+    [(x, y), ...] (upstream end first). See USER_SCHEMA.
+    """
+    p = _low(props)
+    ktxt = str(_user_pick(p, _USER_KIND) or "").strip().lower()
+    if any(w in ktxt for w in ("bridge", "notch", "breach", "open")):
+        return None, "kind is '{}' (not a culvert)".format(ktxt or "bridge")
+    x = y = None
+    try:
+        x, y = float(xy[0]), float(xy[1])
+    except (TypeError, ValueError, IndexError):
+        return None, "no coordinates"
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return None, "coordinates are not finite"
+    span_ft = _user_len_ft(p, _USER_SIZE_FT, _USER_SIZE_M, _USER_SIZE_IN)
+    if not span_ft:
+        ctext = _nt._txt(p.get("culvert"))
+        if ctext:
+            c = _nt.parse_culvert_text(ctext)
+            span_ft = c.get("span_ft")
+            if span_ft:
+                p = dict(p)
+                if c.get("rise_ft") and _user_len_ft(p, _USER_RISE_FT, _USER_RISE_M) is None:
+                    p["rise_ft"] = c["rise_ft"]
+                if c.get("shape") and not _user_pick(p, _USER_SHAPE):
+                    p["shape"] = c["shape"]
+                if c.get("barrels") and not _user_pick(p, _USER_BARRELS):
+                    p["barrels"] = c["barrels"]
+    if not span_ft:
+        if _user_pick(p, ("capacity_cfs", "capacity", "q_cfs")):
+            return None, "capacity_cfs is not a barrel size (give span_ft / width_ft / diameter)"
+        return None, "no size (span_ft / width_ft / diameter)"
+    shape_txt = str(_user_pick(p, _USER_SHAPE) or "").lower()
+    shape = "pipe" if any(w in shape_txt for w in ("pipe", "round", "circ", "cmp")) else "box"
+    if "arch" in shape_txt:
+        shape = "box"
+    rise_ft = _user_len_ft(p, _USER_RISE_FT, _USER_RISE_M)
+    if shape == "pipe":
+        rise_ft = span_ft
+    elif not rise_ft:
+        rise_ft = span_ft
+    n = _nt._pos(_user_pick(p, _USER_BARRELS))
+    barrels = int(round(n)) if n else 1
+    if barrels < 1:
+        barrels = 1
+    name = _nt._txt(_user_pick(p, _USER_NAME))
+    rec = {"x": x, "y": y, "id": name or "{:.0f},{:.0f}".format(x, y),
+           "source": USER_SOURCE, "kind": "culvert",
+           "span_ft": round(float(span_ft), 4), "rise_ft": round(float(rise_ft), 4),
+           "barrels": barrels, "shape": shape, "notes": [], "surveyed": True}
+    inv_u = _user_elev_m(p, _USER_INV_UP_FT, _USER_INV_UP_M)
+    inv_d = _user_elev_m(p, _USER_INV_DN_FT, _USER_INV_DN_M)
+    if inv_u is not None:
+        rec["invert_up_m"] = inv_u
+    if inv_d is not None:
+        rec["invert_dn_m"] = inv_d
+    ln = []
+    if line:
+        for pt in line:
+            try:
+                ln.append((float(pt[0]), float(pt[1])))
+            except (TypeError, ValueError, IndexError):
+                ln = []
+                break
+    if len(ln) >= 2:
+        rec["line"] = ln
+    return rec, None
+
+
+def parse_user_features(items):
+    """items: iterable of (props, xy, line_or_None). Returns (records, notes)."""
+    out, notes, bad = [], [], []
+    for i, item in enumerate(items or [], 1):
+        props, xy, line = item[0], item[1], item[2] if len(item) > 2 else None
+        rec, err = user_record(props, xy, line)
+        if rec is None:
+            bad.append("row {}: {}".format(i, err or "invalid"))
+            continue
+        if not _nt._txt(_user_pick(_low(props or {}), _USER_NAME)):
+            rec["id"] = "user {}".format(len(out) + 1)
+        out.append(rec)
+    if out:
+        notes.append("User culverts: {} loaded{}".format(
+            len(out), "; {} dropped ({})".format(len(bad), "; ".join(bad[:8])
+                                                 + (" ..." if len(bad) > 8 else ""))
+            if bad else ""))
+    elif bad:
+        notes.append("User culverts: none loaded; {} dropped ({})".format(
+            len(bad), "; ".join(bad[:8]) + (" ..." if len(bad) > 8 else "")))
+    elif items:
+        notes.append("User culverts: the layer had no point or line features")
+    return out, notes
+
+
+def merge_user_inventory(inventory, user_rows, dedup_m=USER_DEDUP_M):
+    """Put user culverts in front of the inventory and drop an inventory culvert within
+    dedup_m of a user culvert (user wins). Crossing-point records are kept. Returns
+    (merged, notes). Empty user_rows leaves inventory unchanged (no notes)."""
+    user = [r for r in user_rows or [] if r.get("kind") == "culvert"]
+    if not user:
+        return list(inventory or []), []
+    dedup_m = float(dedup_m)
+    kept, dropped = [], []
+    for r in inventory or []:
+        if r.get("kind") != "culvert":
+            kept.append(r)
+            continue
+        try:
+            rx, ry = float(r["x"]), float(r["y"])
+        except (TypeError, ValueError, KeyError):
+            kept.append(r)
+            continue
+        hit = next((u for u in user if math.hypot(rx - float(u["x"]),
+                                                  ry - float(u["y"])) <= dedup_m), None)
+        (dropped if hit is not None else kept).append(r)
+    notes = ["User culverts: {} loaded, {} inventory culvert(s) dropped within {:.0f} m "
+             "(user wins)".format(len(user), len(dropped), dedup_m)]
+    if dropped:
+        labels = [_label(d) for d in dropped[:8]]
+        notes.append("User culverts: dropped inventory " + ", ".join(labels)
+                     + (" ..." if len(dropped) > 8 else ""))
+    return list(user) + kept, notes
+
+
+def user_crossings(rows, user_rows, lines, bounds=None, match_m=MATCH_M,
+                   snap_m=INVENTORY_SNAP_M, length_m=_X.GUESS_LENGTH_M):
+    """Place each user culvert as a surveyed candidate (already sized). A barrel line on the
+    record is used as given; a point snaps to a road / rail line within snap_m, else a
+    default barrel at the point. Other candidates within match_m of a user culvert are
+    dropped (user wins). Returns (rows, notes)."""
+    rows = [dict(g) for g in rows or []]
+    notes = []
+    match_m, snap_m = float(match_m), float(snap_m)
+    boxes = _line_boxes(lines)
+    n_new = n_skip = 0
+    placed_xy = []
+    for r in user_rows or []:
+        if r.get("kind") != "culvert" or not r.get("span_ft"):
+            n_skip += 1
+            continue
+        x, y = float(r["x"]), float(r["y"])
+        if bounds is not None and not (bounds[0] <= x <= bounds[2] and
+                                       bounds[1] <= y <= bounds[3]):
+            n_skip += 1
+            continue
+        ln = list(r.get("line") or [])
+        if len(ln) < 2:
+            near = [ln_ for ln_, b in zip(lines or [], boxes) if b is not None and
+                    b[0] - snap_m <= x <= b[2] + snap_m and b[1] - snap_m <= y <= b[3] + snap_m]
+            s = _snap(x, y, near)
+            h = 0.5 * float(length_m)
+            if s is not None and s[0] <= snap_m:
+                _d, (px, py), u = s
+                u = u or (1.0, 0.0)
+                n = (-u[1], u[0])
+                ln = [(px - n[0] * h, py - n[1] * h), (px + n[0] * h, py + n[1] * h)]
+                x, y = px, py
+            else:
+                ln = [(x - h, y), (x + h, y)]
+        span_m = float(r["span_ft"]) * FT
+        rise_m = float(r.get("rise_ft") or r["span_ft"]) * FT
+        src = "{} {}".format(r.get("source") or USER_SOURCE, r.get("id") or "")
+        g = {"name": src.strip(), "kind": "culvert",
+             "shape": _runner_shape(r.get("shape")), "barrels": int(r.get("barrels") or 1),
+             "width_m": round(span_m, 3), "height_m": round(rise_m, 3),
+             "source": src.strip(), "surveyed": True, "match_m": 0.0,
+             "line": ln, "note": "user-supplied culvert",
+             "xy": (x, y), "from_user": True, "from_inventory": True}
+        if r.get("invert_up_m") is not None:
+            g["invert_up_m"] = r["invert_up_m"]
+        if r.get("invert_dn_m") is not None:
+            g["invert_dn_m"] = r["invert_dn_m"]
+        rows.append(g)
+        placed_xy.append((x, y))
+        n_new += 1
+    kept, dropped = [], 0
+    for g in rows:
+        if g.get("from_user"):
+            kept.append(g)
+            continue
+        c = g.get("xy") or _mid(g.get("line") or [])
+        if c is not None and any(math.hypot(c[0] - ux, c[1] - uy) <= match_m
+                                 for ux, uy in placed_xy):
+            dropped += 1
+            continue
+        kept.append(g)
+    if n_new or n_skip or dropped:
+        notes.append("User culverts: {} placed{}".format(
+            n_new,
+            ("; {} skipped (no size, or outside the domain)".format(n_skip) if n_skip else "")
+            + ("; {} other candidate(s) dropped within {:.0f} m".format(dropped, match_m)
+               if dropped else "")))
+    return kept, notes
+
+
+def _csv_xy(row):
+    p = _low(row)
+    for a, b in _USER_XY:
+        xa, yb = _nt._num(p.get(a)), _nt._num(p.get(b))
+        if xa is not None and yb is not None:
+            return (xa, yb)
+    return None
+
+
+def _csv_line(row):
+    p = _low(row)
+    for keys in _USER_LINE:
+        vals = [_nt._num(p.get(k)) for k in keys]
+        if all(v is not None for v in vals):
+            return [(vals[0], vals[1]), (vals[2], vals[3])]
+    return None
+
+
+def read_user_file(path, make_transform=None, make_bbox=None):
+    """User culverts from a GeoJSON, CSV or GeoPackage (pure Python). Coordinates as stored
+    unless make_transform(srs_id) -> (x, y) -> (x, y) is given (GeoPackage layers).
+    make_bbox(srs_id) -> (xmin, ymin, xmax, ymax) filters GeoPackage points before parsing.
+    Returns (records, notes)."""
+    import os
+    if not path or not os.path.isfile(path):
+        return [], ["User culverts: file not found ({})".format(path)]
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext == ".csv":
+            items = _read_user_csv_items(path)
+        elif ext in (".geojson", ".json"):
+            items = _read_user_geojson_items(path)
+        elif ext == ".gpkg":
+            items = _read_user_gpkg_items(path, make_transform, make_bbox)
+        else:
+            return [], ["User culverts: {} is not GeoJSON, CSV or GeoPackage".format(
+                os.path.basename(path))]
+    except Exception as e:                               # noqa: BLE001 - a bad file is a note
+        return [], ["User culverts {} not read: {}".format(os.path.basename(path), e)]
+    recs, notes = parse_user_features(items)
+    if recs and not any("User culverts:" in n for n in notes):
+        notes.insert(0, "User culverts {}: {} loaded".format(os.path.basename(path), len(recs)))
+    elif recs:
+        notes[0] = "User culverts {}: ".format(os.path.basename(path)) + notes[0].split(": ", 1)[-1]
+    return recs, notes
+
+
+def _read_user_csv_items(path):
+    import csv
+    items = []
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        for row in reader:
+            xy = _csv_xy(row)
+            if xy is None:
+                items.append((row, (None, None), _csv_line(row)))
+                continue
+            items.append((row, xy, _csv_line(row)))
+    return items
+
+
+def _read_user_geojson_items(path):
+    import json
+    with open(path, encoding="utf-8-sig") as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        raise ValueError("not a GeoJSON object")
+    t = data.get("type")
+    if t == "FeatureCollection":
+        feats = data.get("features") or []
+    elif t == "Feature":
+        feats = [data]
+    else:
+        feats = [{"type": "Feature", "geometry": data, "properties": {}}]
+    items = []
+    for ft in feats:
+        g = ft.get("geometry") or {}
+        props = ft.get("properties") or {}
+        gt, coords = g.get("type"), g.get("coordinates") or []
+        if gt == "Point":
+            items.append((props, (coords[0], coords[1]), None))
+        elif gt == "MultiPoint":
+            for c in coords:
+                items.append((props, (c[0], c[1]), None))
+        elif gt == "LineString":
+            ln = [(p[0], p[1]) for p in coords]
+            if ln:
+                items.append((props, ln[len(ln) // 2], ln))
+        elif gt == "MultiLineString":
+            for part in coords:
+                ln = [(p[0], p[1]) for p in part]
+                if len(ln) >= 2:
+                    items.append((props, ln[len(ln) // 2], ln))
+        else:
+            items.append((props, (None, None), None))
+    return items
+
+
+def _read_user_gpkg_items(path, make_transform=None, make_bbox=None):
+    import sqlite3
+    from ..damsuite import suitegpkg as G
+    items = []
+    con = sqlite3.connect("file:{}?mode=ro".format(path), uri=True)
+    try:
+        layers = con.execute("SELECT table_name, column_name, srs_id "
+                             "FROM gpkg_geometry_columns").fetchall()
+        for table, gcol, srs_id in layers:
+            transform = make_transform(srs_id) if make_transform is not None else None
+            bb = make_bbox(srs_id) if make_bbox is not None else None
+            qt = '"{}"'.format(table.replace('"', '""'))
+            cur = con.execute("SELECT * FROM {}".format(qt))
+            names = [d[0] for d in cur.description]
+            for row in cur:
+                props = dict(zip(names, row))
+                geom, _srs = G.parse_blob(props.pop(gcol, None))
+                if not geom:
+                    continue
+                kind = G.kind(geom)
+                if kind == "line":
+                    parts = G.lines_of(geom)
+                    for ln in parts:
+                        if len(ln) < 2:
+                            continue
+                        pts = [(float(p[0]), float(p[1])) for p in ln]
+                        if transform is not None:
+                            pts = [transform(p[0], p[1]) for p in pts]
+                        x, y = pts[len(pts) // 2]
+                        if bb is not None and not (bb[0] <= x <= bb[2] and bb[1] <= y <= bb[3]):
+                            continue
+                        items.append((props, (x, y), pts))
+                else:
+                    pts = G.points_of(geom) if geom else []
+                    if not pts:
+                        continue
+                    x, y = pts[0][0], pts[0][1]
+                    if bb is not None and not (bb[0] <= x <= bb[2] and bb[1] <= y <= bb[3]):
+                        continue
+                    if transform is not None:
+                        x, y = transform(x, y)
+                    items.append((props, (x, y), None))
+    finally:
+        con.close()
+    return items
 
 
 def drop_not_culverts(rows):

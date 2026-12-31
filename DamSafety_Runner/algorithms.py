@@ -618,9 +618,11 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             set_advanced(p)
         self.addParameter(p)
 
-    def _layer(self, name, desc, kind, advanced=False):
+    def _layer(self, name, desc, kind, advanced=False, help=None):
         kinds = list(kind) if isinstance(kind, (list, tuple)) else [kind]
         p = QgsProcessingParameterFeatureSource(name, desc, kinds, optional=True)
+        if help:
+            _set_help(p, help)
         if advanced:
             set_advanced(p)
         self.addParameter(p)
@@ -830,6 +832,19 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                    "separated by ;; (NDDOT bridge inventory, NDDOT Center Line Pipes, NTAD NBI; "
                    "NBI item 43B = 19 is a culvert; SARP / USGS stream crossings place and type "
                    "crossings but carry no size)", advanced=True)
+        self._layer("USER_CULVERTS", "User culverts (optional; points or lines; empty = off)",
+                    [SOURCE_POINT, SOURCE_LINE], advanced=True,
+                    help="3.202.0: a layer of culverts you supply, merged with the NBI / NDDOT "
+                    "inventory. Empty by default, so current setups do not change. A user "
+                    "culvert within CULVERT_MATCH_M (75 m) of an inventory culvert replaces it "
+                    "(user wins). Point or line. Size is required: span_ft / width_ft / width / "
+                    "span / diameter / S_WIDTH (feet), or span_m / width_m, or diameter_in. "
+                    "Rise: rise_ft / height_ft / S_HEIGHT (a pipe uses its span). Shape: box or "
+                    "pipe (round / circ / cmp). Barrels: barrels / S_BARRELS (default 1). "
+                    "Inverts: invert_up / invert_up_ft / S_INV_UP and invert_dn (feet, or _m). "
+                    "Name: name / id / S_NAME. Kind: blank = culvert; a bridge or notch is "
+                    "skipped. The Boann shared culvert GeoJSON (span_ft, rise_ft, invert_up_ft) "
+                    "is accepted. capacity_cfs is not a barrel size. Listed in the setup log.")
         self._bool("CULVERT_PACK_CROSSINGS", "Culvert guesses: use the pack's SARP / USGS "
                    "stream crossings", True, advanced=True,
                    help="3.138.0: the pack's ABI_small_barriers_surveyed, "
@@ -2148,6 +2163,26 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         st.culvert_match_m = match_m
         st.culvert_burn_matched = burn_matched
         st.culvert_burn_guesses = burn_guesses
+        # 3.202.0: optional user culverts (empty = off; merged with inventory in the workflow)
+        user_rows = []
+        if self.parameterDefinition("USER_CULVERTS") is not None:
+            usrc = self.parameterAsSource(parameters, "USER_CULVERTS", context)
+            if usrc is not None:
+                from .core.culvert_guess import parse_user_features
+                names = qio.field_names(usrc)
+                a, b = tf(usrc)
+                items = []
+                for line, at in qio.lines(usrc, a, b, center_xy, radius, fields=names):
+                    mid = (float(line[0][0] + line[-1][0]) / 2.0,
+                           float(line[0][1] + line[-1][1]) / 2.0)
+                    items.append((at, mid, [(float(p[0]), float(p[1])) for p in line]))
+                for xy, at in qio.points_attrs(usrc, a, b, center_xy, radius, fields=names):
+                    items.append((at, (float(xy[0]), float(xy[1])), None))
+                user_rows, unotes = parse_user_features(items)
+                notes.extend(unotes)
+                self._record("User culverts", self._vector_path(parameters, "USER_CULVERTS",
+                                                                context) or "")
+        st.user_culverts = user_rows
         # 3.191.0: RAISE_CREST (default off)
         if self.parameterDefinition("RAISE_CREST") is not None:
             st.raise_crest = self.parameterAsBool(parameters, "RAISE_CREST", context)
