@@ -23,7 +23,7 @@ imported. Other plugins in the same QGIS session then get the wrapped versions
 too. It is idempotent. If DamSafety_Core cannot be imported, the wrap does
 nothing.
 
-Runner 3.205.0.
+Runner 3.207.0.
 """
 import os
 import sys
@@ -66,9 +66,12 @@ def _as_srs(wkt):
         # Stub-suite tests construct GdalTerrain with a mock dataset and no
         # osgeo; restore is a no-op and projection_wkt uses GetProjection().
         return None
-    srs = osr.SpatialReference()
-    srs.SetFromUserInput(str(wkt))
-    return srs
+    try:
+        srs = osr.SpatialReference()
+        srs.SetFromUserInput(str(wkt))
+        return srs
+    except Exception:                                    # noqa - incomplete mock WKT, leftover tag
+        return None
 
 
 def _export_wkt(srs):

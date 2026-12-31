@@ -1,4 +1,4 @@
-"""Runner 3.205.0: a 3-D / compound CRS survives GDAL_PAM_ENABLED=NO with no .aux.xml.
+"""Runner 3.207.0: a 3-D / compound CRS survives GDAL_PAM_ENABLED=NO with no .aux.xml.
 
 GeoTIFF 1.0 stores leftover WKT2 in a PAM sidecar. Model runs set PAM off, so an
 ellipsoidal LiDAR (EPSG:7912) used to reopen with no CRS and Boann could not shift
@@ -62,6 +62,20 @@ def projection_wkt_without_osgeo_uses_getprojection():
                 sys.modules.pop(k, None)
             else:
                 sys.modules[k] = v
+
+
+@test
+def projection_wkt_keeps_unparseable_getprojection():
+    """Stub GdalTerrain uses PROJCS['UTM14N']. QGIS GDAL SetFromUserInput raises
+    'missing CONVERSION node'; restore must not crash GdalTerrain."""
+    try:
+        from osgeo import osr
+        osr.UseExceptions()
+    except ImportError:
+        pass
+    from nd_breach_runner.core import geotiff_crs as GCRS
+    ds = types.SimpleNamespace(GetProjection=lambda: 'PROJCS["UTM14N"]')
+    assert GCRS.projection_wkt(ds) == 'PROJCS["UTM14N"]'
 
 
 @test
