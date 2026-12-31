@@ -2128,6 +2128,25 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                 self._structure_gate = "nocrs"
             elif not structs and _source_has_features(src):
                 self._structure_gate = "outside"
+        # 3.202.0: optional user culverts (empty = off; merged with inventory in the workflow)
+        user_rows = []
+        if self.parameterDefinition("USER_CULVERTS") is not None:
+            usrc = self.parameterAsSource(parameters, "USER_CULVERTS", context)
+            if usrc is not None:
+                from .core.culvert_guess import parse_user_features
+                names = qio.field_names(usrc)
+                a, b = tf(usrc)
+                items = []
+                for line, at in qio.lines(usrc, a, b, center_xy, radius, fields=names):
+                    mid = (float(line[0][0] + line[-1][0]) / 2.0,
+                           float(line[0][1] + line[-1][1]) / 2.0)
+                    items.append((at, mid, [(float(p[0]), float(p[1])) for p in line]))
+                for xy, at in qio.points_attrs(usrc, a, b, center_xy, radius, fields=names):
+                    items.append((at, (float(xy[0]), float(xy[1])), None))
+                user_rows, unotes = parse_user_features(items)
+                notes.extend(unotes)
+                self._record("User culverts", self._vector_path(parameters, "USER_CULVERTS",
+                                                                context) or "")
         if road_lines:
             csrc = self.parameterAsSource(parameters, "CHANNEL_LINES", context)
             chans = []
@@ -2143,10 +2162,9 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                 if structs:
                     from .core.culvert_guess import drop_near_structures
                     rows, _dropped = drop_near_structures(rows, structs, match_m)
-                # 3.202.0: a user culvert can replace an inventory record, so with a user layer the
-                # run sizes these once the user culverts are placed (workflow), not here
-                late = (self.parameterDefinition("USER_CULVERTS") is not None and
-                        self.parameterAsSource(parameters, "USER_CULVERTS", context) is not None)
+                # 3.202.0: a user culvert can replace an inventory record, so with user culverts
+                # the run sizes these once those are placed (workflow), not here
+                late = bool(user_rows)
                 if rows and inventory and not late:
                     from .core.culvert_guess import match_inventory
                     rows, mnotes = match_inventory(rows, inventory, match_m)
@@ -2168,25 +2186,6 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         st.culvert_match_m = match_m
         st.culvert_burn_matched = burn_matched
         st.culvert_burn_guesses = burn_guesses
-        # 3.202.0: optional user culverts (empty = off; merged with inventory in the workflow)
-        user_rows = []
-        if self.parameterDefinition("USER_CULVERTS") is not None:
-            usrc = self.parameterAsSource(parameters, "USER_CULVERTS", context)
-            if usrc is not None:
-                from .core.culvert_guess import parse_user_features
-                names = qio.field_names(usrc)
-                a, b = tf(usrc)
-                items = []
-                for line, at in qio.lines(usrc, a, b, center_xy, radius, fields=names):
-                    mid = (float(line[0][0] + line[-1][0]) / 2.0,
-                           float(line[0][1] + line[-1][1]) / 2.0)
-                    items.append((at, mid, [(float(p[0]), float(p[1])) for p in line]))
-                for xy, at in qio.points_attrs(usrc, a, b, center_xy, radius, fields=names):
-                    items.append((at, (float(xy[0]), float(xy[1])), None))
-                user_rows, unotes = parse_user_features(items)
-                notes.extend(unotes)
-                self._record("User culverts", self._vector_path(parameters, "USER_CULVERTS",
-                                                                context) or "")
         st.user_culverts = user_rows
         # 3.191.0: RAISE_CREST (default off)
         if self.parameterDefinition("RAISE_CREST") is not None:

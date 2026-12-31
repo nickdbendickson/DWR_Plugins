@@ -468,13 +468,15 @@ def user_culverts_replace_an_inventory_culvert_that_had_sized_a_channel_crossing
               "CHANNEL_LINES": line((0.0, -500.0), (0.0, 500.0))}
     user = FakeSource([FakeFeature(FakeGeometry("point", [[(120.0, 0.0)]]), span_ft=8, name="U1")],
                       names=["span_ft", "name"])
-    for given in (False, True):
+    none = FakeSource([], names=["span_ft"])           # a layer with no culvert in it = no layer
+    for layer in (None, none, user):
+        given = layer is user
         st = workflow.RunSettings()
         st.max_extent_mi = 45.0
         with mock.patch.object(cg, "read_inventory_gpkg",
                                side_effect=lambda *a: [_nddot("N1", 60.0, 0.0)]), \
                 mock.patch.object(cg, "pack_crossing_files", return_value=[]):
-            alg.apply_features(st, dict(layers, **({"USER_CULVERTS": user} if given else {})),
+            alg.apply_features(st, dict(layers, **({"USER_CULVERTS": layer} if layer else {})),
                                fake_qgis.QgsProcessingContext(),
                                fake_qgis.QgsCoordinateReferenceSystem("EPSG:5070"), (0.0, 0.0))
         assert len(st.culvert_candidates) == 1, st.culvert_candidates
