@@ -43,6 +43,7 @@ relative to the file. Keys that start with an underscore are ignored, null means
              start_pool (top|normal|stated) + start_wse_ft for a sunny day that does not start
              at the top of dam; aux_crest_ft, aux_length_ft, aux_c: auxiliary spillway weir
   layers     GeoJSON files: receptor_points/roads/rail, structures (culverts, bridges, notches),
+             user_culverts (optional; GeoJSON, CSV or GeoPackage; empty = off),
              channels, ponds, refine_lines, gauges, breaklines (Boann), and their options;
              vector_crs
   manning    n, raster, nlcd, nlcd_n
@@ -326,7 +327,8 @@ SECTIONS = {
     "layers": {"receptor_points": ("path",), "receptor_roads": ("path",),
                "receptor_rail": ("path",), "lookahead_mi": ("num", 0.1, None),
                "structures": ("path",), "structure_fields": ("dict",),
-               "structure_defaults": ("dict",), "channels": ("path",),
+               "structure_defaults": ("dict",), "user_culverts": ("path",),
+               "channels": ("path",),
                "channel_width_ft": ("num", 1.0, None), "channel_depth_ft": ("num", 0.0, None),
                "ponds": ("path",), "pond_depth_ft": ("num", 0.1, None),
                "refine_lines": ("path",), "gauges": ("path",), "gauge_name_field": ("str",),
@@ -567,12 +569,18 @@ TEMPLATE = {
         "_help": "GeoJSON files (points, lines or polygons) in the DEM's CRS, or with a crs "
                  "member / vector_crs 'EPSG:xxxx' (needs GDAL). structure_fields maps S_KIND, "
                  "S_WIDTH, S_HEIGHT, S_BARRELS, S_SHAPE, S_INV_UP, S_INV_DN, S_NAME to "
-                 "property names; structure_defaults: kind, width_ft, height_ft. breaklines: "
-                 "road / rail / levee lines whose crest Boann holds on the cell edges (crest "
-                 "from model.breakline_dem).",
+                 "property names; structure_defaults: kind, width_ft, height_ft. "
+                 "user_culverts: optional GeoJSON, CSV or GeoPackage of culverts you supply "
+                 "(points or lines; empty = off). Merged with the NBI / NDDOT inventory; a "
+                 "user culvert within model.culvert_match_m (75 m) of an inventory culvert "
+                 "replaces it. Schema: span_ft / width_ft / diameter (required), rise_ft, "
+                 "shape (box/pipe), barrels, invert_up_ft / invert_dn_ft, name; CSV x,y or "
+                 "lon,lat. breaklines: road / rail / levee lines whose crest Boann holds on "
+                 "the cell edges (crest from model.breakline_dem).",
         "receptor_points": None, "receptor_roads": None, "receptor_rail": None,
         "lookahead_mi": 5.0, "structures": None, "structure_fields": {},
         "structure_defaults": {"kind": "culvert", "width_ft": 4.0, "height_ft": 4.0},
+        "user_culverts": None,
         "channels": None, "channel_width_ft": 15.0, "channel_depth_ft": 1.0, "ponds": None,
         "pond_depth_ft": 5.0, "refine_lines": None, "gauges": None, "gauge_name_field": None,
         "vector_crs": None, "dam_lines": None, "breaklines": None},
@@ -1423,6 +1431,97 @@ def _point_ids(feats, id_field):
     return np.asarray(xy, dtype=float).reshape(-1, 2), ids
 
 
+def _gpkg_crs_text(path, srs_id):
+    """CRS text for a GeoPackage srs_id from gpkg_spatial_ref_sys (EPSG, ESRI, or WKT).
+    srs_id is a table key, not always an EPSG code. None for undefined (0 / -1)."""
+    import sqlite3
+    from urllib.request import pathname2url
+    try:
+        sid = int(srs_id)
+    except (TypeError, ValueError):
+        return None
+    if sid in (0, -1):
+        return None
+    row = None
+    try:
+        uri = "file:{}?mode=ro".format(pathname2url(os.path.abspath(path)))
+        con = sqlite3.connect(uri, uri=True)
+        try:
+            row = con.execute(
+                "SELECT organization, organization_coordsys_id, definition "
+                "FROM gpkg_spatial_ref_sys WHERE srs_id = ?", (sid,)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        row = None
+    if not row:
+        return "EPSG:{}".format(sid)
+    org, org_id, definition = row
+    o = str(org or "").strip().upper()
+    try:
+        code = int(org_id)
+    except (TypeError, ValueError):
+        code = None
+    wkt = str(definition or "").strip()
+    if wkt.lower() == "undefined":
+        wkt = ""
+    if o == "EPSG" and code is not None:
+        return "EPSG:{}".format(code)
+    if o and o != "NONE" and code is not None:
+        return "{}:{}".format(o, code)
+    if wkt:
+        return wkt
+    return "EPSG:{}".format(sid)
+
+
+def _user_gpkg_transform(frame, path, srs_id):
+    """Point transform for one GeoPackage srs_id into the model CRS. An undefined or
+    unreadable CRS is treated as the DEM CRS (same as CSV with no vector_crs), not as
+    already in the work CRS."""
+    text = _gpkg_crs_text(path, srs_id)
+    src = None
+    note = None
+    if text:
+        try:
+            src = frame.srs(text)
+        except Exception:
+            src = None
+    if src is None:
+        note = ("layers.user_culverts: GeoPackage CRS could not be applied "
+                "(srs_id {}); treating coordinates as the DEM CRS".format(srs_id))
+
+    def _f(x, y, _src=src, _frame=frame):
+        p = _frame.array([(x, y)], _src)
+        return float(p[0][0]), float(p[0][1])
+    return _f, note
+
+
+def _user_rows_to_work(recs, setup, vector_crs, dem_projected):
+    """CSV user culverts into the model CRS. GeoPackage rows are transformed in
+    read_user_file; GeoJSON goes through cache.in_work."""
+    if not recs:
+        return recs
+    src = setup.frame.srs(vector_crs) if vector_crs else None
+    if src is None and dem_projected:
+        xs = [abs(float(r["x"])) for r in recs]
+        ys = [abs(float(r["y"])) for r in recs]
+        if xs and ys and max(xs) <= 180.0 and max(ys) <= 90.0:
+            raise CliError(
+                "layers.user_culverts: the coordinates look like longitude/latitude but the "
+                "DEM is in projected coordinates. Reproject the layer to the DEM's CRS, or "
+                "set layers.vector_crs to 'EPSG:4326' (needs GDAL)")
+    out = []
+    for r in recs:
+        r = dict(r)
+        p = setup.frame.array([(r["x"], r["y"])], src)
+        r["x"], r["y"] = float(p[0][0]), float(p[0][1])
+        if r.get("line"):
+            ln = setup.frame.array(r["line"], src)
+            r["line"] = [(float(a), float(b)) for a, b in ln]
+        out.append(r)
+    return out
+
+
 def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
     """Read the flow-path layers around the dam into `st` (the counterpart of the QGIS
     tools' apply_features). Returns notes."""
@@ -1535,6 +1634,62 @@ def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
                 structmod.label_source(structs[-1], at)          # 3.14.1: OSM = mapped only
                 i += 1
     st.structures = structs
+    # 3.204.0: optional user culverts (empty = off; merged with inventory in the workflow)
+    user_rows = []
+    upath = cfg.path_of(ly.get("user_culverts"))
+    if upath:
+        cgmod = importlib.import_module(PKG + ".core.culvert_guess")
+        parse_user_features, read_user_file = cgmod.parse_user_features, cgmod.read_user_file
+        low = upath.lower()
+        if low.endswith((".gpkg", ".csv")):
+            mk = None
+            _gpkg_notes = []
+            if low.endswith(".gpkg") and getattr(setup.frame, "osr", None) is not None:
+                def mk(srs_id, _fr=setup.frame, _path=upath, _notes=_gpkg_notes):
+                    fn, note = _user_gpkg_transform(_fr, _path, srs_id)
+                    if note:
+                        _notes.append(note)
+                    return fn
+            try:
+                recs, unotes = read_user_file(upath, make_transform=mk, strict=True)
+            except ValueError as e:
+                raise CliError("layers.user_culverts: {}".format(e))
+            notes.extend(unotes)
+            notes.extend(_gpkg_notes)
+            if low.endswith(".csv") and recs:
+                recs = _user_rows_to_work(recs, setup, vcrs, dem_projected)
+            user_rows = [r for r in recs
+                         if in_box(np.asarray([[r["x"], r["y"]]], dtype=float),
+                                   center_xy, radius)]
+            if recs and not user_rows:
+                notes.append("layers.user_culverts: none of its {} culvert(s) lies within "
+                             "{:.0f} mi of the dam; check that it is in the DEM's CRS".format(
+                                 len(recs), radius / MILE))
+        else:
+            feats = cache.in_work(upath, setup, vcrs, dem_projected)
+            items = []
+            for kind, parts, props in feats:
+                if kind == "line":
+                    for ln in parts:
+                        if len(ln) >= 2 and in_box(np.asarray(ln, dtype=float), center_xy, radius):
+                            mid = (float(ln[0][0] + ln[-1][0]) / 2.0,
+                                   float(ln[0][1] + ln[-1][1]) / 2.0)
+                            items.append((props, mid,
+                                          [(float(q[0]), float(q[1])) for q in ln]))
+                elif kind == "point":
+                    for ln in parts:
+                        for q in ln:
+                            xy = (float(q[0]), float(q[1]))
+                            if in_box(np.asarray([xy], dtype=float), center_xy, radius):
+                                items.append((props, xy, None))
+            recs, unotes = parse_user_features(items)
+            notes.extend(unotes)
+            user_rows = recs
+            if feats and not items:
+                notes.append("layers.user_culverts: none of its {} feature(s) lies within "
+                             "{:.0f} mi of the dam; check that it is in the DEM's CRS".format(
+                                 len(feats), radius / MILE))
+    st.user_culverts = user_rows
     # DEM conditioning
     ed = condmod.Edits()
     feats = layer("channels")
@@ -1592,6 +1747,8 @@ def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
                       "xy": (float(xy[i][0]), float(xy[i][1]))} for i in range(len(xy))]
     if st.structures:
         notes.append("{} culvert/bridge/notch structure(s) read".format(len(st.structures)))
+    if st.user_culverts:
+        notes.append("{} user culvert(s) read".format(len(st.user_culverts)))
     return notes
 
 

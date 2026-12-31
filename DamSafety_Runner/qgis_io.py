@@ -32,6 +32,28 @@ def _tf(tf, pt):
     return (q.x(), q.y())
 
 
+def points_attrs(source, to_work, work_to_layer=None, center_xy=None, radius_m=0.0, fields=()):
+    """[((x, y), {field: value})] for the point features in the box."""
+    out = []
+    for f in _features(source, center_xy, radius_m, work_to_layer):
+        g = f.geometry()
+        if g is None or g.isEmpty():
+            continue
+        if geometry_kind(g) != "point":
+            continue
+        pts = g.asMultiPoint() if g.isMultipart() else [g.asPoint()]
+        attrs = {}
+        for name in fields:
+            if name:
+                try:
+                    attrs[name] = f[name]
+                except (KeyError, IndexError):
+                    attrs[name] = None
+        for p in pts:
+            out.append((_tf(to_work, p), attrs))
+    return out
+
+
 def points(source, to_work, work_to_layer=None, center_xy=None, radius_m=0.0, id_field=None):
     """([(x, y)], [id]) of the point features in the box."""
     xy, ids = [], []
