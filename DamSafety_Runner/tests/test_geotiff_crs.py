@@ -4,6 +4,7 @@ GeoTIFF 1.0 stores leftover WKT2 in a PAM sidecar. Model runs set PAM off, so an
 ellipsoidal LiDAR (EPSG:7912) used to reopen with no CRS and Boann could not shift
 it onto the DEM's datum. GeoTIFF 1.1 (GEOTIFF_VERSION=1.1) keeps the WKT in the file.
 """
+import inspect
 import os
 import shutil
 import tempfile
@@ -197,6 +198,79 @@ def restore_srs_ignores_warp_copied_dwr_srs_wkt_from_another_crs():
         meta2 = (stamped.GetMetadataItem(GCRS.SRS_META) or "") if stamped is not None else ""
         stamped = None
         assert "2265" in meta2 or "North Dakota" in meta2, meta2
+        assert not _aux_in(d), _aux_in(d)
+    finally:
+        shutil.rmtree(d, True)
+        _pam_restore(gdal, old_env, old_cfg)
+
+
+@test
+def restore_srs_does_not_replace_an_existing_compound_crs():
+    """A leftover DWR_SRS_WKT with the same horizontal CRS must not overwrite a
+    compound / 3-D CRS already stored in the file (Warp copying metadata)."""
+    gdal, osr, GCRS = _gdal()
+    old_env, old_cfg = _pam_off(gdal)
+    d = tempfile.mkdtemp(prefix="pam_vert_")
+    try:
+        file_srs = osr.SpatialReference()
+        file_srs.SetFromUserInput("EPSG:26914+5773")
+        ellip = osr.SpatialReference()
+        ellip.SetFromUserInput("EPSG:26914")
+        ellip.PromoteTo3D()
+        path = os.path.join(d, "compound.tif")
+        t = gdal.GetDriverByName("GTiff").Create(path, 6, 6, 1, gdal.GDT_Float32,
+                                                 options=GCRS.create_options())
+        t.SetGeoTransform((500000.0, 10.0, 0.0, 5200000.0, 0.0, -10.0))
+        GCRS.set_srs(t, file_srs)
+        t.SetMetadataItem(GCRS.SRS_META, ellip.ExportToWkt())
+        t.GetRasterBand(1).WriteArray(np.full((6, 6), 300.0, np.float32))
+        t.FlushCache()
+        t = None
+        ds = GCRS.restore_srs(gdal.Open(path))
+        back = ds.GetProjection() if ds is not None else ""
+        ds = None
+        assert back, back
+        b = osr.SpatialReference()
+        b.ImportFromWkt(back)
+        assert b.GetAttrValue("VERT_CS") or "5773" in back or "EGM96" in back.upper(), back
+        assert "ellipsoidal height" not in back.lower(), back
+        assert not _aux_in(d), _aux_in(d)
+    finally:
+        shutil.rmtree(d, True)
+        _pam_restore(gdal, old_env, old_cfg)
+
+
+@test
+def update_open_does_not_restore_srs_before_flush():
+    """Wrapped open_raster(update=True) must not restore a 3-axis CRS onto a
+    handle that later FlushCache (tag_result_unit)."""
+    gdal, osr, GCRS = _gdal()
+    GCRS.install_boann_geotiff11()
+    from DamSafety_Core.damsuite import gdalsafe as GS
+    old_env, old_cfg = _pam_off(gdal)
+    d = tempfile.mkdtemp(prefix="pam_upd_")
+    try:
+        s3 = osr.SpatialReference()
+        s3.SetFromUserInput("EPSG:6343")
+        s3.PromoteTo3D()
+        path = os.path.join(d, "v3d.tif")
+        t = gdal.GetDriverByName("GTiff").Create(path, 4, 4, 1, gdal.GDT_Float32,
+                                                 options=GCRS.create_options())
+        t.SetGeoTransform((500000.0, 10.0, 0.0, 5200000.0, 0.0, -10.0))
+        GCRS.set_srs(t, s3)
+        t.GetRasterBand(1).WriteArray(np.zeros((4, 4), np.float32))
+        t.FlushCache()
+        t = None
+        src = inspect.getsource(GS.open_raster)
+        assert "if update" in src and "restore_srs" in src, src
+        ds = GS.open_raster(path, update=True)
+        ds.GetRasterBand(1).SetUnitType("ft")
+        ds.FlushCache()
+        ds = None
+        plain = gdal.Open(path)
+        w = (plain.GetProjection() or "") if plain is not None else ""
+        plain = None
+        assert w and ("6343" in w or ("UTM" in w and "14" in w)), w
         assert not _aux_in(d), _aux_in(d)
     finally:
         shutil.rmtree(d, True)

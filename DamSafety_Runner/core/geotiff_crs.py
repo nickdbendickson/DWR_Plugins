@@ -180,10 +180,18 @@ def projection_wkt(ds):
         return ""
 
 
+def _is_2d(srs):
+    """True when `srs` is only the horizontal CRS (not compound, not 3-axis)."""
+    if srs is None or srs.IsCompound():
+        return False
+    return _axis_count(srs) < 3
+
+
 def restore_srs(ds):
     """Put a 3-D / compound CRS back from DWR_SRS_WKT when the file has none, or
-    when the metadata is a 3-D promotion of the file's 2-D GeoKeys. A leftover
-    DWR_SRS_WKT copied by Warp/Translate that does not match the file is ignored.
+    when the file has only 2-D GeoKeys and the metadata is a 3-D promotion of
+    those keys. A leftover DWR_SRS_WKT copied by Warp/Translate that does not
+    match, or that would replace an existing compound / 3-D CRS, is ignored.
     In-memory only: nothing is written."""
     if ds is None:
         return ds
@@ -197,7 +205,8 @@ def restore_srs(ds):
     use = None
     if file_srs is None:
         use = meta_srs
-    elif meta_srs is not None and _axis_count(meta_srs) >= 3 and _horizontal_same(file_srs, meta_srs):
+    elif (meta_srs is not None and _axis_count(meta_srs) >= 3
+          and _is_2d(file_srs) and _horizontal_same(file_srs, meta_srs)):
         use = meta_srs
     if use is None:
         return ds
@@ -252,7 +261,13 @@ def _wrap_open(mod):
     if orig is None or getattr(orig, "_dwr_srs_restore", False):
         return
     def open_raster(path, update=False):
-        return restore_srs(orig(path, update=update))
+        ds = orig(path, update=update)
+        # Update opens can FlushCache (tag_result_unit). Restoring a 3-axis
+        # projected CRS onto that handle would write it back; GeoTIFF then
+        # drops it on close. Restore is in-memory, for read-only opens only.
+        if update:
+            return ds
+        return restore_srs(ds)
     open_raster._dwr_srs_restore = True
     mod.open_raster = open_raster
 
