@@ -618,9 +618,11 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
             set_advanced(p)
         self.addParameter(p)
 
-    def _layer(self, name, desc, kind, advanced=False):
+    def _layer(self, name, desc, kind, advanced=False, help=None):
         kinds = list(kind) if isinstance(kind, (list, tuple)) else [kind]
         p = QgsProcessingParameterFeatureSource(name, desc, kinds, optional=True)
+        if help:
+            _set_help(p, help)
         if advanced:
             set_advanced(p)
         self.addParameter(p)
@@ -830,6 +832,19 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                    "separated by ;; (NDDOT bridge inventory, NDDOT Center Line Pipes, NTAD NBI; "
                    "NBI item 43B = 19 is a culvert; SARP / USGS stream crossings place and type "
                    "crossings but carry no size)", advanced=True)
+        self._layer("USER_CULVERTS", "User culverts (optional; points or lines; empty = off)",
+                    [SOURCE_POINT, SOURCE_LINE], advanced=True,
+                    help="3.204.0: a layer of culverts you supply, merged with the NBI / NDDOT "
+                    "inventory. Empty by default, so current setups do not change. A user "
+                    "culvert within CULVERT_MATCH_M (75 m) of an inventory culvert replaces it "
+                    "(user wins). Point or line. Size is required: span_ft / width_ft / width / "
+                    "span / diameter / S_WIDTH (feet), or span_m / width_m, or diameter_in. "
+                    "Rise: rise_ft / height_ft / S_HEIGHT (a pipe uses its span). Shape: box or "
+                    "pipe (round / circ / cmp). Barrels: barrels / S_BARRELS (default 1). "
+                    "Inverts: invert_up / invert_up_ft / S_INV_UP and invert_dn (feet, or _m). "
+                    "Name: name / id / S_NAME. Kind: blank = culvert; a bridge or notch is "
+                    "skipped. The Boann shared culvert GeoJSON (span_ft, rise_ft, invert_up_ft) "
+                    "is accepted. capacity_cfs is not a barrel size. Listed in the setup log.")
         self._bool("CULVERT_PACK_CROSSINGS", "Culvert guesses: use the pack's SARP / USGS "
                    "stream crossings", True, advanced=True,
                    help="3.138.0: the pack's ABI_small_barriers_surveyed, "
@@ -1255,7 +1270,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   "(return flow, 0 = none)", 0.0, minimum=0.0, maximum=1.0, advanced=True)
         self._num("STORM_RETURN_HOURS", "Storm losses: return flow time constant (hours)", 12.0,
                   minimum=0.01, advanced=True)
-        # 3.204.0: the losses of every cell from the offline pack's soils and land cover
+        # 3.206.0: the losses of every cell from the offline pack's soils and land cover
         self._bool("STORM_SOILS", "Storm losses: curve number or texture of every cell from the "
                    "offline pack's USDA soils and land cover (the values above fill the gaps)",
                    False, advanced=True)
@@ -1508,7 +1523,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                     "runon": self.parameterAsBool(parameters, "STORM_RUNON", context)}
                 if self.parameterDefinition("STORM_SOILS") is not None and k in (1, 2) and \
                         self.parameterAsBool(parameters, "STORM_SOILS", context):
-                    st.storm_losses["soils"] = True             # 3.204.0
+                    st.storm_losses["soils"] = True             # 3.206.0
                 if self.parameterDefinition("STORM_RETURN") is not None:
                     b = self.parameterAsDouble(parameters, "STORM_RETURN", context)
                     if b > 0.0:
@@ -2120,6 +2135,25 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                 self._structure_gate = "nocrs"
             elif not structs and _source_has_features(src):
                 self._structure_gate = "outside"
+        # 3.204.0: optional user culverts (empty = off; merged with inventory in the workflow)
+        user_rows = []
+        if self.parameterDefinition("USER_CULVERTS") is not None:
+            usrc = self.parameterAsSource(parameters, "USER_CULVERTS", context)
+            if usrc is not None:
+                from .core.culvert_guess import parse_user_features
+                names = qio.field_names(usrc)
+                a, b = tf(usrc)
+                items = []
+                for line, at in qio.lines(usrc, a, b, center_xy, radius, fields=names):
+                    mid = (float(line[0][0] + line[-1][0]) / 2.0,
+                           float(line[0][1] + line[-1][1]) / 2.0)
+                    items.append((at, mid, [(float(p[0]), float(p[1])) for p in line]))
+                for xy, at in qio.points_attrs(usrc, a, b, center_xy, radius, fields=names):
+                    items.append((at, (float(xy[0]), float(xy[1])), None))
+                user_rows, unotes = parse_user_features(items)
+                notes.extend(unotes)
+                self._record("User culverts", self._vector_path(parameters, "USER_CULVERTS",
+                                                                context) or "")
         if road_lines:
             csrc = self.parameterAsSource(parameters, "CHANNEL_LINES", context)
             chans = []
@@ -2135,17 +2169,21 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                 if structs:
                     from .core.culvert_guess import drop_near_structures
                     rows, _dropped = drop_near_structures(rows, structs, match_m)
-                if rows and inventory:
+                # 3.204.0: a user culvert can replace an inventory record, so with user culverts
+                # the run sizes these once those are placed (workflow), not here
+                late = bool(user_rows)
+                if rows and inventory and not late:
                     from .core.culvert_guess import match_inventory
                     rows, mnotes = match_inventory(rows, inventory, match_m)
                     notes.extend(mnotes)
                 st.culvert_candidates = rows
                 if rows:
                     n_m = sum(1 for r in rows if r.get("match_m") is not None)
-                    notes.append("{} culvert candidate(s) where a road crosses a channel, {} sized "
+                    notes.append("{} culvert candidate(s) where a road crosses a channel, {} "
                                  "from the inventory. Listed in culvert_candidates.csv. "
                                  "Matched: {}. Unmatched: {}.".format(
-                                     len(rows), n_m,
+                                     len(rows), "to be sized during the run" if late and inventory
+                                     else "{} sized".format(n_m),
                                      "cut into the DEM" if burn_matched else
                                      "not cut into the DEM",
                                      "cut into the DEM as guessed, unverified culverts" if
@@ -2155,6 +2193,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
         st.culvert_match_m = match_m
         st.culvert_burn_matched = burn_matched
         st.culvert_burn_guesses = burn_guesses
+        st.user_culverts = user_rows
         # 3.191.0: RAISE_CREST (default off)
         if self.parameterDefinition("RAISE_CREST") is not None:
             st.raise_crest = self.parameterAsBool(parameters, "RAISE_CREST", context)
