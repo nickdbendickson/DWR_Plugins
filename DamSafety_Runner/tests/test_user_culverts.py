@@ -444,3 +444,42 @@ def user_culverts_one_invert_keeps_it_and_reads_the_other():
         st = cg.matched_structures(rows)
         cg.lidar_inverts(st, ground)
         assert (st[0].invert_up_m, st[0].invert_dn_m) == want, (key, st[0].invert_up_m)
+
+
+@register
+def user_culverts_replace_an_inventory_culvert_that_had_sized_a_channel_crossing():
+    """CHANNEL_LINES: the tool used to size a crossing from the inventory before the user culverts
+    were placed, so a crossing over 75 m from the user culvert kept a replaced record's barrel."""
+    from unittest import mock
+    from nd_breach_runner.tests import fake_qgis
+    fake_qgis.install()
+    import importlib
+    from nd_breach_runner import algorithms as A
+    importlib.reload(A)
+    from nd_breach_runner.core import culvert_guess as cg, workflow
+    from nd_breach_runner.tests.fake_qgis import FakeFeature, FakeGeometry, FakeSource
+    alg = A.RunDamAlgorithm()
+    alg.initAlgorithm()
+
+    def line(*pts):
+        return FakeSource([FakeFeature(FakeGeometry("line", [list(pts)]))], names=[])
+
+    layers = {"RECEPTOR_ROADS": line((-500.0, 0.0), (500.0, 0.0)), "CULVERT_INVENTORY": "inv.gpkg",
+              "CHANNEL_LINES": line((0.0, -500.0), (0.0, 500.0))}
+    user = FakeSource([FakeFeature(FakeGeometry("point", [[(120.0, 0.0)]]), span_ft=8, name="U1")],
+                      names=["span_ft", "name"])
+    for given in (False, True):
+        st = workflow.RunSettings()
+        st.max_extent_mi = 45.0
+        with mock.patch.object(cg, "read_inventory_gpkg",
+                               side_effect=lambda *a: [_nddot("N1", 60.0, 0.0)]), \
+                mock.patch.object(cg, "pack_crossing_files", return_value=[]):
+            alg.apply_features(st, dict(layers, **({"USER_CULVERTS": user} if given else {})),
+                               fake_qgis.QgsProcessingContext(),
+                               fake_qgis.QgsCoordinateReferenceSystem("EPSG:5070"), (0.0, 0.0))
+        assert len(st.culvert_candidates) == 1, st.culvert_candidates
+        assert (st.culvert_candidates[0].get("match_m") is None) is given
+    rows, _n = cg.user_crossings(st.culvert_candidates, st.user_culverts, [], None, 75.0)
+    inv, _n = cg.merge_user_inventory(st.culvert_inventory, st.user_culverts, 75.0)
+    rows, _n = cg.match_inventory(rows, inv, 75.0)
+    assert [r["source"] for r in rows if r.get("match_m") is not None] == ["user U1"], rows

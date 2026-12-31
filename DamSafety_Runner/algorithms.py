@@ -2143,17 +2143,22 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                 if structs:
                     from .core.culvert_guess import drop_near_structures
                     rows, _dropped = drop_near_structures(rows, structs, match_m)
-                if rows and inventory:
+                # 3.202.0: a user culvert can replace an inventory record, so with a user layer the
+                # run sizes these once the user culverts are placed (workflow), not here
+                late = (self.parameterDefinition("USER_CULVERTS") is not None and
+                        self.parameterAsSource(parameters, "USER_CULVERTS", context) is not None)
+                if rows and inventory and not late:
                     from .core.culvert_guess import match_inventory
                     rows, mnotes = match_inventory(rows, inventory, match_m)
                     notes.extend(mnotes)
                 st.culvert_candidates = rows
                 if rows:
                     n_m = sum(1 for r in rows if r.get("match_m") is not None)
-                    notes.append("{} culvert candidate(s) where a road crosses a channel, {} sized "
+                    notes.append("{} culvert candidate(s) where a road crosses a channel, {} "
                                  "from the inventory. Listed in culvert_candidates.csv. "
                                  "Matched: {}. Unmatched: {}.".format(
-                                     len(rows), n_m,
+                                     len(rows), "to be sized during the run" if late and inventory
+                                     else "{} sized".format(n_m),
                                      "cut into the DEM" if burn_matched else
                                      "not cut into the DEM",
                                      "cut into the DEM as guessed, unverified culverts" if
