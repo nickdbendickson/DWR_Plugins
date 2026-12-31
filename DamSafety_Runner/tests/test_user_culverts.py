@@ -49,6 +49,11 @@ def user_record_parses_boann_shared_line_and_structure_synonyms():
     assert err is None and abs(rec["span_ft"] - 1.2 / FT) < 1e-3
     rec, err = cg.user_record({"diameter_in": 48, "shape": "cmp"}, (0.0, 0.0))
     assert err is None and rec["shape"] == "pipe" and abs(rec["span_ft"] - 4.0) < 1e-6
+    rec, err = cg.user_record({"diameter": 4}, (0.0, 0.0))
+    assert err is None and rec["shape"] == "pipe" and abs(rec["span_ft"] - 4.0) < 1e-6
+    rec, err = cg.user_record({"span_ft": 8, "rise_ft": 4}, (0.0, -6.0),
+                             [(0.0, -6.0), (0.0, 6.0)])
+    assert err is None and abs(rec["x"]) < 1e-9 and abs(rec["y"]) < 1e-9  # line midpoint, not a vertex
 
 
 @register
@@ -62,6 +67,10 @@ def user_record_rejects_invalid_and_non_culvert_kinds():
     assert rec is None and "no size" in err
     rec, err = cg.user_record({"span_ft": 4, "kind": "bridge"}, (0.0, 0.0))
     assert rec is None and "bridge" in err
+    rec, err = cg.user_record({"span_ft": 4, "kind": "open bottom"}, (0.0, 0.0))
+    assert rec is not None and rec["kind"] == "culvert"
+    rec, err = cg.user_record({"span_ft": 4, "kind": "open"}, (0.0, 0.0))
+    assert rec is None and "open" in err
     rec, err = cg.user_record({"span_ft": 4}, (float("nan"), 0.0))
     assert rec is None and "finite" in err
     recs, notes = cg.parse_user_features([
@@ -114,6 +123,19 @@ def user_culverts_win_match_inventory_priority_and_place_as_surveyed():
     rows, notes = cg.user_crossings([guess], [user], [], None, 75.0)
     assert len(rows) == 1 and rows[0]["from_user"]
     assert any("1 other candidate" in n for n in notes)
+    # a STRUCTURES line already at the crossing: skip the user culvert (do not double it)
+    struct = {"line": [(0.0, 0.0), (20.0, 0.0)]}
+    rows, notes = cg.user_crossings([], [user], [], None, 75.0, structures=[struct])
+    assert rows == [] and any("STRUCTURES" in n for n in notes)
+    # a generated barrel does not keep point inverts (those ends are arbitrary)
+    pt_inv, _e = cg.user_record({"span_ft": 6, "invert_up_ft": 10, "invert_dn_ft": 9,
+                                 "name": "pt"}, (100.0, 0.0))
+    rows, _n = cg.user_crossings([], [pt_inv], [], None, 75.0)
+    assert "invert_up_m" not in rows[0] and "invert_dn_m" not in rows[0]
+    lined, _e = cg.user_record({"span_ft": 6, "invert_up_ft": 10, "invert_dn_ft": 9,
+                                "name": "ln"}, (0.0, 0.0), [(0.0, -6.0), (0.0, 6.0)])
+    rows, _n = cg.user_crossings([], [lined], [], None, 75.0)
+    assert "invert_up_m" in rows[0] and "invert_dn_m" in rows[0]
 
 
 @register
@@ -132,15 +154,28 @@ def user_culverts_read_geojson_and_csv():
     recs, notes = cg.read_user_file(gj)
     assert [r["id"] for r in recs] == ["L1", "P1"], recs
     assert recs[0]["line"][0] == (0, -5) and recs[1]["shape"] == "pipe"
+    assert abs(recs[0]["x"]) < 1e-9 and abs(recs[0]["y"]) < 1e-9
     assert any("2 loaded" in n and "1 dropped" in n for n in notes)
     csv_path = os.path.join(folder, "u.csv")
     with open(csv_path, "w", encoding="utf-8") as fh:
-        fh.write("name,x,y,span_ft,rise_ft,shape,barrels\n")
-        fh.write("C1,10,20,6,4,box,1\n")
-        fh.write("bad,30,40,,,\n")
+        fh.write("name,x,y,span_ft,rise_ft,shape,barrels,x1,y1,x2,y2\n")
+        fh.write("C1,10,20,6,4,box,1,,,,\n")
+        fh.write("C2,100,100,8,4,box,1,0,-6,0,6\n")
+        fh.write("bad,30,40,,,,,,,\n")
     recs, notes = cg.read_user_file(csv_path)
-    assert len(recs) == 1 and recs[0]["id"] == "C1" and abs(recs[0]["x"] - 10) < 1e-9
+    by_id = {r["id"]: r for r in recs}
+    assert abs(by_id["C1"]["x"] - 10) < 1e-9
+    assert abs(by_id["C2"]["x"]) < 1e-9 and abs(by_id["C2"]["y"]) < 1e-9  # barrel midpoint
     assert any("1 dropped" in n for n in notes)
+    bad_gj = os.path.join(folder, "bad.geojson")
+    with open(bad_gj, "w", encoding="utf-8") as fh:
+        json.dump({"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"span_ft": 8, "name": "ok"},
+             "geometry": {"type": "Point", "coordinates": [1, 2]}},
+            {"type": "Feature", "properties": {"span_ft": 8, "name": "empty"},
+             "geometry": {"type": "Point", "coordinates": []}}]}, fh)
+    recs, notes = cg.read_user_file(bad_gj)
+    assert [r["id"] for r in recs] == ["ok"] and any("1 dropped" in n for n in notes)
     recs, notes = cg.read_user_file(os.path.join(folder, "missing.geojson"))
     assert recs == [] and any("not found" in n for n in notes)
 
@@ -154,8 +189,11 @@ def user_culverts_default_off_does_not_change_runsettings_or_report():
     assert "user_culverts" not in workflow.key_settings(st)
     on = workflow.RunSettings()
     on.user_culverts = [{"x": 1.0, "y": 2.0, "kind": "culvert", "source": "user",
-                         "span_ft": 4.0, "id": "U"}]
-    assert on.as_dict()["user_culverts"] == 1
+                         "span_ft": 4.0, "id": "U", "barrels": 1, "shape": "box"}]
+    key = on.as_dict()["user_culverts"]
+    assert key["n"] == 1 and key["sig"]
+    on.user_culverts[0]["span_ft"] = 12.0
+    assert on.as_dict()["user_culverts"]["sig"] != key["sig"]
     src = inspect.getsource(workflow)
     i = src.index("user_crossings(")
     j = src.index("match_inventory(candidates", i)

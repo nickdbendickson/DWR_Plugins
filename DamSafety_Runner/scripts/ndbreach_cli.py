@@ -1431,6 +1431,34 @@ def _point_ids(feats, id_field):
     return np.asarray(xy, dtype=float).reshape(-1, 2), ids
 
 
+def _user_rows_to_work(recs, setup, vector_crs, dem_projected):
+    """CSV user culverts into the model CRS. GeoPackage rows are transformed in
+    read_user_file; GeoJSON goes through cache.in_work."""
+    if not recs:
+        return recs
+    src = setup.frame.srs(vector_crs) if vector_crs else None
+    if src is None and dem_projected:
+        xs = [abs(float(r["x"])) for r in recs]
+        ys = [abs(float(r["y"])) for r in recs]
+        if xs and ys and max(xs) <= 180.0 and max(ys) <= 90.0:
+            raise CliError(
+                "layers.user_culverts: the coordinates look like longitude/latitude but the "
+                "DEM is in projected coordinates. Reproject the layer to the DEM's CRS, or "
+                "set layers.vector_crs to 'EPSG:4326' (needs GDAL)")
+    if src is None:
+        return recs
+    out = []
+    for r in recs:
+        r = dict(r)
+        p = setup.frame.array([(r["x"], r["y"])], src)
+        r["x"], r["y"] = float(p[0][0]), float(p[0][1])
+        if r.get("line"):
+            ln = setup.frame.array(r["line"], src)
+            r["line"] = [(float(a), float(b)) for a, b in ln]
+        out.append(r)
+    return out
+
+
 def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
     """Read the flow-path layers around the dam into `st` (the counterpart of the QGIS
     tools' apply_features). Returns notes."""
@@ -1551,8 +1579,19 @@ def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
         parse_user_features, read_user_file = cgmod.parse_user_features, cgmod.read_user_file
         low = upath.lower()
         if low.endswith((".gpkg", ".csv")):
-            recs, unotes = read_user_file(upath)
+            mk = None
+            if low.endswith(".gpkg") and getattr(setup.frame, "osr", None) is not None:
+                def mk(srs_id, _fr=setup.frame):
+                    src = _fr.srs("EPSG:{}".format(int(srs_id)))
+
+                    def _f(x, y, _src=src, _frame=_fr):
+                        p = _frame.array([(x, y)], _src)
+                        return float(p[0][0]), float(p[0][1])
+                    return _f
+            recs, unotes = read_user_file(upath, make_transform=mk)
             notes.extend(unotes)
+            if low.endswith(".csv") and recs:
+                recs = _user_rows_to_work(recs, setup, vcrs, dem_projected)
             user_rows = [r for r in recs
                          if in_box(np.asarray([[r["x"], r["y"]]], dtype=float),
                                    center_xy, radius)]

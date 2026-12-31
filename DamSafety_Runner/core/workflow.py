@@ -643,7 +643,8 @@ class RunSettings:
             elif k == "user_culverts":
                 if not v:
                     continue             # 3.202.0: off - the report and checkpoint stay as before
-                d[k] = len(v)
+                from .culvert_guess import user_settings_key
+                d[k] = user_settings_key(v)
             elif k == "crest_burn_http":
                 d[k] = v is not None
             elif k == "edits":
@@ -4130,7 +4131,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     if _user:
         from . import culvert_guess as cgmod
         candidates, _pnotes = cgmod.user_crossings(
-            candidates, _user, _road_like, bounds, _match_m)
+            candidates, _user, _road_like, bounds, _match_m,
+            structures=getattr(st, "structures", None))
         for n in _pnotes:
             log(n)
         if report.get("user_culverts") is not None:
@@ -4158,6 +4160,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     if candidates:
         from . import culvert_guess as cgmod
         n_match = sum(1 for c in candidates if c.get("match_m") is not None)
+        n_inv_match = sum(1 for c in candidates if c.get("match_m") is not None
+                          and not c.get("from_user"))
         burn = bool(getattr(st, "culvert_burn_matched", False))
         # H6-1: flag guessed cuts that cross the dam embankment (DWR dam line, not the point);
         # mark/report only - on_dam goes to the CSV and the report table, nothing is cut.
@@ -4185,13 +4189,14 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                     m["invert_up_m"], m["invert_dn_m"] = b.invert_up_m, b.invert_dn_m
                 st.structures = list(st.structures) + burned
             report["culvert_matches"] = cgmod.report_entries(candidates, burn)
-            warnings.append(
-                "{} culvert guess(es) took their size from an inventory record within {:.0f} m "
-                "({}); listed in {}.".format(
-                    n_match, float(getattr(st, "culvert_match_m", 75.0)),
-                    "cut into the DEM" if burn else "not cut into the DEM; set "
-                    "culvert_burn_matched to cut them", os.path.basename(csv_path)))
-            log(warnings[-1])
+            if n_inv_match:
+                warnings.append(
+                    "{} culvert guess(es) took their size from an inventory record within "
+                    "{:.0f} m ({}); listed in {}.".format(
+                        n_inv_match, float(getattr(st, "culvert_match_m", 75.0)),
+                        "cut into the DEM" if burn else "not cut into the DEM; set "
+                        "culvert_burn_matched to cut them", os.path.basename(csv_path)))
+                log(warnings[-1])
         if len(candidates) > n_match:
             n_guess = len(candidates) - n_match
             if bool(getattr(st, "culvert_burn_guesses", False)):

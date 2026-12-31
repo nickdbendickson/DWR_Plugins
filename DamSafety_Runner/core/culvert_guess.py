@@ -1044,7 +1044,9 @@ def user_record(props, xy, line=None):
     """
     p = _low(props)
     ktxt = str(_user_pick(p, _USER_KIND) or "").strip().lower()
-    if any(w in ktxt for w in ("bridge", "notch", "breach", "open")):
+    words = set("".join(ch if ch.isalpha() else " " for ch in ktxt).split())
+    # "open" alone is a notch; "open bottom" is a culvert. Do not substring-match "open".
+    if words & {"bridge", "notch", "breach"} or ktxt in ("open", "opening"):
         return None, "kind is '{}' (not a culvert)".format(ktxt or "bridge")
     x = y = None
     try:
@@ -1072,7 +1074,10 @@ def user_record(props, xy, line=None):
             return None, "capacity_cfs is not a barrel size (give span_ft / width_ft / diameter)"
         return None, "no size (span_ft / width_ft / diameter)"
     shape_txt = str(_user_pick(p, _USER_SHAPE) or "").lower()
-    shape = "pipe" if any(w in shape_txt for w in ("pipe", "round", "circ", "cmp")) else "box"
+    from_dia = (_user_pick(p, ("span_ft", "width_ft", "s_width", "width", "span")) is None
+                and _user_pick(p, ("diameter", "dia") + _USER_SIZE_IN) is not None)
+    shape = "pipe" if any(w in shape_txt for w in ("pipe", "round", "circ", "cmp")) else (
+        "pipe" if (not shape_txt and from_dia) else "box")
     if "arch" in shape_txt:
         shape = "box"
     rise_ft = _user_len_ft(p, _USER_RISE_FT, _USER_RISE_M)
@@ -1105,6 +1110,8 @@ def user_record(props, xy, line=None):
                 break
     if len(ln) >= 2:
         rec["line"] = ln
+        mx, my = _mid(ln)
+        rec["x"], rec["y"] = mx, my
     return rec, None
 
 
@@ -1131,6 +1138,25 @@ def parse_user_features(items):
     elif items:
         notes.append("User culverts: the layer had no point or line features")
     return out, notes
+
+
+def user_settings_key(rows):
+    """Checkpoint key: count plus a short signature of location and size, so Resume does
+    not reuse a flood when the barrels moved. None when the option is off."""
+    import hashlib
+    if not rows:
+        return None
+    parts = []
+    for r in rows:
+        try:
+            parts.append("{:.1f},{:.1f},{:.3f},{},{}".format(
+                float(r["x"]), float(r["y"]), float(r.get("span_ft") or 0),
+                int(r.get("barrels") or 1), r.get("shape") or ""))
+        except (TypeError, ValueError, KeyError):
+            continue
+    parts.sort()
+    return {"n": len(rows),
+            "sig": hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:12]}
 
 
 def merge_user_inventory(inventory, user_rows, dedup_m=USER_DEDUP_M):
@@ -1164,16 +1190,24 @@ def merge_user_inventory(inventory, user_rows, dedup_m=USER_DEDUP_M):
 
 
 def user_crossings(rows, user_rows, lines, bounds=None, match_m=MATCH_M,
-                   snap_m=INVENTORY_SNAP_M, length_m=_X.GUESS_LENGTH_M):
+                   snap_m=INVENTORY_SNAP_M, length_m=_X.GUESS_LENGTH_M, structures=None):
     """Place each user culvert as a surveyed candidate (already sized). A barrel line on the
     record is used as given; a point snaps to a road / rail line within snap_m, else a
     default barrel at the point. Other candidates within match_m of a user culvert are
-    dropped (user wins). Returns (rows, notes)."""
+    dropped (user wins). A user culvert within match_m of a STRUCTURES line is skipped
+    (that crossing is already modelled). Returns (rows, notes)."""
     rows = [dict(g) for g in rows or []]
     notes = []
     match_m, snap_m = float(match_m), float(snap_m)
     boxes = _line_boxes(lines)
-    n_new = n_skip = 0
+    struct_lines = []
+    for s in structures or []:
+        ln = getattr(s, "line", None)
+        if ln is None and isinstance(s, dict):
+            ln = s.get("line")
+        if ln is not None and len(ln) >= 2:
+            struct_lines.append(ln)
+    n_new = n_skip = n_struct = 0
     placed_xy = []
     for r in user_rows or []:
         if r.get("kind") != "culvert" or not r.get("span_ft"):
@@ -1184,8 +1218,14 @@ def user_crossings(rows, user_rows, lines, bounds=None, match_m=MATCH_M,
                                        bounds[1] <= y <= bounds[3]):
             n_skip += 1
             continue
+        if struct_lines and any(_dist_to_line(x, y, ln) <= match_m for ln in struct_lines):
+            n_struct += 1
+            continue
         ln = list(r.get("line") or [])
-        if len(ln) < 2:
+        supplied_line = len(ln) >= 2
+        if supplied_line:
+            x, y = _mid(ln)
+        else:
             near = [ln_ for ln_, b in zip(lines or [], boxes) if b is not None and
                     b[0] - snap_m <= x <= b[2] + snap_m and b[1] - snap_m <= y <= b[3] + snap_m]
             s = _snap(x, y, near)
@@ -1207,10 +1247,12 @@ def user_crossings(rows, user_rows, lines, bounds=None, match_m=MATCH_M,
              "source": src.strip(), "surveyed": True, "match_m": 0.0,
              "line": ln, "note": "user-supplied culvert",
              "xy": (x, y), "from_user": True, "from_inventory": True}
-        if r.get("invert_up_m") is not None:
-            g["invert_up_m"] = r["invert_up_m"]
-        if r.get("invert_dn_m") is not None:
-            g["invert_dn_m"] = r["invert_dn_m"]
+        # inverts belong to the supplied barrel ends; a generated barrel uses LiDAR inverts
+        if supplied_line:
+            if r.get("invert_up_m") is not None:
+                g["invert_up_m"] = r["invert_up_m"]
+            if r.get("invert_dn_m") is not None:
+                g["invert_dn_m"] = r["invert_dn_m"]
         rows.append(g)
         placed_xy.append((x, y))
         n_new += 1
@@ -1225,10 +1267,12 @@ def user_crossings(rows, user_rows, lines, bounds=None, match_m=MATCH_M,
             dropped += 1
             continue
         kept.append(g)
-    if n_new or n_skip or dropped:
+    if n_new or n_skip or n_struct or dropped:
         notes.append("User culverts: {} placed{}".format(
             n_new,
             ("; {} skipped (no size, or outside the domain)".format(n_skip) if n_skip else "")
+            + ("; {} skipped (already a STRUCTURES line within {:.0f} m)".format(
+                n_struct, match_m) if n_struct else "")
             + ("; {} other candidate(s) dropped within {:.0f} m".format(dropped, match_m)
                if dropped else "")))
     return kept, notes
@@ -1287,11 +1331,9 @@ def _read_user_csv_items(path):
     with open(path, newline="", encoding="utf-8-sig") as fh:
         reader = csv.DictReader(fh)
         for row in reader:
-            xy = _csv_xy(row)
-            if xy is None:
-                items.append((row, (None, None), _csv_line(row)))
-                continue
-            items.append((row, xy, _csv_line(row)))
+            ln = _csv_line(row)
+            xy = _mid(ln) if ln is not None else _csv_xy(row)
+            items.append((row, xy if xy is not None else (None, None), ln))
     return items
 
 
@@ -1310,26 +1352,47 @@ def _read_user_geojson_items(path):
         feats = [{"type": "Feature", "geometry": data, "properties": {}}]
     items = []
     for ft in feats:
-        g = ft.get("geometry") or {}
-        props = ft.get("properties") or {}
-        gt, coords = g.get("type"), g.get("coordinates") or []
-        if gt == "Point":
-            items.append((props, (coords[0], coords[1]), None))
-        elif gt == "MultiPoint":
-            for c in coords:
-                items.append((props, (c[0], c[1]), None))
-        elif gt == "LineString":
-            ln = [(p[0], p[1]) for p in coords]
-            if ln:
-                items.append((props, ln[len(ln) // 2], ln))
-        elif gt == "MultiLineString":
-            for part in coords:
-                ln = [(p[0], p[1]) for p in part]
-                if len(ln) >= 2:
-                    items.append((props, ln[len(ln) // 2], ln))
-        else:
+        try:
+            items.extend(_geojson_feature_items(ft))
+        except (TypeError, ValueError, IndexError, KeyError):
+            props = (ft or {}).get("properties") or {}
             items.append((props, (None, None), None))
     return items
+
+
+def _geojson_xy(coords):
+    if not coords or len(coords) < 2:
+        return None
+    return (float(coords[0]), float(coords[1]))
+
+
+def _geojson_line(coords):
+    ln = []
+    for p in coords or []:
+        if not p or len(p) < 2:
+            continue
+        ln.append((float(p[0]), float(p[1])))
+    return ln
+
+
+def _geojson_feature_items(ft):
+    g = (ft or {}).get("geometry") or {}
+    props = (ft or {}).get("properties") or {}
+    gt, coords = g.get("type"), g.get("coordinates") or []
+    if gt == "Point":
+        return [(props, _geojson_xy(coords) or (None, None), None)]
+    if gt == "MultiPoint":
+        return [(props, _geojson_xy(c) or (None, None), None) for c in coords]
+    if gt == "LineString":
+        ln = _geojson_line(coords)
+        return [(props, _mid(ln) if len(ln) >= 2 else (None, None), ln or None)]
+    if gt == "MultiLineString":
+        out = []
+        for part in coords:
+            ln = _geojson_line(part)
+            out.append((props, _mid(ln) if len(ln) >= 2 else (None, None), ln or None))
+        return out or [(props, (None, None), None)]
+    return [(props, (None, None), None)]
 
 
 def _read_user_gpkg_items(path, make_transform=None, make_bbox=None):
@@ -1360,7 +1423,7 @@ def _read_user_gpkg_items(path, make_transform=None, make_bbox=None):
                         pts = [(float(p[0]), float(p[1])) for p in ln]
                         if transform is not None:
                             pts = [transform(p[0], p[1]) for p in pts]
-                        x, y = pts[len(pts) // 2]
+                        x, y = _mid(pts)
                         if bb is not None and not (bb[0] <= x <= bb[2] and bb[1] <= y <= bb[3]):
                             continue
                         items.append((props, (x, y), pts))
