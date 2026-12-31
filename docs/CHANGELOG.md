@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Core 1.33.2 / Boann 17.0.6 / Runner 3.201.1 / Screening 0.90.1: the vendored engine moves from 17.0.5 to 17.0.6 (no result moves).** Boann commit 52fb19f9.
+  - **A failed run names the products' error.** Where the maps or `run.json` failed and the `--stats-json` file could not be written either, the run ended with the statistics file's error and never said what had gone wrong with the maps. It now ends with the products' error, and names the statistics file on a line of its own before it. This is on Boann's own command line; the Runner and Screening do not pass `--stats-json`.
+  - A Runner dam or Monte Carlo study begun under Boann 17.0.5 starts over once, and Screening step 7 warns when it reuses a 17.0.5 flood, because both record Boann's version.
+  - Tests: the Runner's copy of Boann's CLI test follows Boann 52fb19f9 (`boann_cli_names_the_products_error_first`).
 - **Core 1.33.1 / Data 1.12.3: Build offline pack works on a Mac whose QGIS Python has no certificate list (no result moves).** Every download of the pack stopped with `[SSL: CERTIFICATE_VERIFY_FAILED] ... unable to get local issuer certificate` (seen on the NDDOT traffic counts).
   - The cause: these downloads go through Python's urllib, which checks a server against the list of certificate authorities Python came with. The Python inside a Mac QGIS app can have none, and no Python knows the authority an employer adds when its network inspects traffic. NDDOT's server is in order.
   - `damsuite/netproxy.py`, `urlopen()`: when Python's own list refuses a server, it asks once more with the list this computer trusts (Qt's reading of it, else the file macOS ships, else certifi's). Certificates are still checked, and a server neither list knows is still refused. Where downloads work today nothing changes.
