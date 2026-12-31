@@ -278,6 +278,46 @@ def update_open_does_not_restore_srs_before_flush():
 
 
 @test
+def fill_gaps_keeps_3axis_projected_crs_with_pam_off():
+    """Read-only open restores a 3-axis projected CRS; Translate of that handle
+    used to write a GeoTIFF with no GeoKeys. fill_gaps stamps 2-D keys + DWR_SRS_WKT."""
+    gdal, osr, GCRS = _gdal()
+    GCRS.install_boann_geotiff11()
+    from nd_breach_runner.core import gdal_io
+    old_env, old_cfg = _pam_off(gdal)
+    d = tempfile.mkdtemp(prefix="pam_fill_")
+    try:
+        s3 = osr.SpatialReference()
+        s3.SetFromUserInput("EPSG:6343")
+        s3.PromoteTo3D()
+        src = os.path.join(d, "holes.tif")
+        a = np.full((8, 8), 300.0, np.float32)
+        a[3:5, 3:5] = -9999.0
+        t = gdal.GetDriverByName("GTiff").Create(src, 8, 8, 1, gdal.GDT_Float32,
+                                                 options=GCRS.create_options())
+        t.SetGeoTransform((500000.0, 10.0, 0.0, 5200000.0, 0.0, -10.0))
+        GCRS.set_srs(t, s3)
+        t.GetRasterBand(1).WriteArray(a)
+        t.GetRasterBand(1).SetNoDataValue(-9999.0)
+        t.FlushCache()
+        t = None
+        out = os.path.join(d, "filled.tif")
+        r = gdal_io.fill_gaps(src, out, None, 20, 0)
+        assert r["cells_filled"] == 4, r
+        plain = gdal.Open(out)
+        w = (plain.GetProjection() or "") if plain is not None else ""
+        restored = GCRS.restore_srs(plain)
+        w3 = restored.GetProjection() if restored is not None else ""
+        plain = None
+        assert w and ("6343" in w or ("UTM" in w and "14" in w)), w
+        assert w3 and ("6343" in w3 or ("UTM" in w3 and "14" in w3)), w3
+        assert not _aux_in(d), _aux_in(d)
+    finally:
+        shutil.rmtree(d, True)
+        _pam_restore(gdal, old_env, old_cfg)
+
+
+@test
 def stamp_file_warns_when_the_geotiff_cannot_be_updated():
     """A read-only file used to fail silently. stamp_file now warns."""
     gdal, osr, GCRS = _gdal()

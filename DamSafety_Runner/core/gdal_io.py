@@ -873,12 +873,17 @@ def fill_gaps(src_path, out_path, extent=None, max_distance_px=100, smoothing=0)
     nodata = ds.GetRasterBand(1).GetNoDataValue()
     if nodata is None:
         raise ValueError("the raster has no no-data value, so there are no gaps to fill")
-    kw = {"format": "GTiff", "creationOptions": ["COMPRESS=DEFLATE", "TILED=YES",
-                                                 "BIGTIFF=IF_SAFER"]}
+    # Read-only open_raster restores a 3-axis projected CRS onto `ds`. Translate
+    # then writes that CRS, which GeoTIFF cannot store, and does not write the
+    # 2-D GeoKeys. Stamp the copy the same way Warp outputs are stamped.
+    wkt = GCRS.projection_wkt(ds)
+    kw = {"format": "GTiff", "creationOptions": GCRS.create_options(
+        "COMPRESS=DEFLATE", "TILED=YES", "BIGTIFF=IF_SAFER")}
     if extent:
         kw["projWin"] = (extent[0], extent[3], extent[2], extent[1])
     tmp = out_path + ".tmp.tif"
     GS.checked(gdal.Translate(tmp, ds, options=gdal.TranslateOptions(**kw)), "copying {}".format(src_path))
+    GCRS.stamp_file(tmp, wkt)
     o = GS.open_raster(tmp, update=True)
     band = o.GetRasterBand(1)
     a0 = band.ReadAsArray()
