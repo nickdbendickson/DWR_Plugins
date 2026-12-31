@@ -31,6 +31,7 @@ import urllib.parse
 import urllib.request
 
 from . import dam_record as DR
+from . import netproxy
 
 VERSION = "1.0"
 FOLDER = "sample_dam"
@@ -225,7 +226,7 @@ def tile_url(tile):
 
 def _fetch(url, timeout=TIMEOUT_S):
     req = urllib.request.Request(url, headers={"User-Agent": "DamSafety-suite"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with netproxy.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 

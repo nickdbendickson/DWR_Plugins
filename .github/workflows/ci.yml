@@ -127,6 +127,7 @@ jobs:
       - name: Offline pack safety - extraction caps, cache-escaping names, row inflate cap, evaluation cache cap (QGIS-free)
         run: |
           python3 DamSafety_Core/tests/test_offline_pack_safety.py
+          python3 DamSafety_Core/tests/test_netproxy_certs.py
           python3 DamSafety_Core/tests/test_pack_rows_safety.py
           python3 DamSafety_Hazard/tests/test_evalcache_size_cap.py
       - name: A settings workbook or project cannot choose the solver program (security audit run-2, QGIS-free)
