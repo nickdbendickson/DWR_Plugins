@@ -5,7 +5,7 @@ with **LISFLOOD-FP** and, optionally, **ANUGA**, following the North Dakota Dam 
 Standards Policy (REG_05.2026). It writes the rasters the ND hazard classification plugin
 reads:
 
-## New in 3.202.0: optional user culverts (off by default)
+## New in 3.204.0: optional user culverts (off by default)
 
 An optional `USER_CULVERTS` layer (Processing / the full Runner tool), `layers.user_culverts` in the CLI, or `RunSettings.user_culverts` loads culverts you supply (point or line; size, shape, barrels, optional inverts) and merges them with the NBI / NDDOT inventory. A user culvert within 75 m (`CULVERT_MATCH_M`) of an inventory culvert replaces it. Leave it empty: current setups do not change. See [USER_GUIDE.md](../docs/USER_GUIDE.md#culvert-matching-30-merged-1034z).
 

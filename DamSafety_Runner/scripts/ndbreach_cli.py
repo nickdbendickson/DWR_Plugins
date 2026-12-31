@@ -1634,7 +1634,7 @@ def apply_layers(st, cfg, setup, center_xy, cache, dem_projected=True):
                 structmod.label_source(structs[-1], at)          # 3.14.1: OSM = mapped only
                 i += 1
     st.structures = structs
-    # 3.202.0: optional user culverts (empty = off; merged with inventory in the workflow)
+    # 3.204.0: optional user culverts (empty = off; merged with inventory in the workflow)
     user_rows = []
     upath = cfg.path_of(ly.get("user_culverts"))
     if upath:

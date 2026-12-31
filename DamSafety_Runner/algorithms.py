@@ -834,7 +834,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                    "crossings but carry no size)", advanced=True)
         self._layer("USER_CULVERTS", "User culverts (optional; points or lines; empty = off)",
                     [SOURCE_POINT, SOURCE_LINE], advanced=True,
-                    help="3.202.0: a layer of culverts you supply, merged with the NBI / NDDOT "
+                    help="3.204.0: a layer of culverts you supply, merged with the NBI / NDDOT "
                     "inventory. Empty by default, so current setups do not change. A user "
                     "culvert within CULVERT_MATCH_M (75 m) of an inventory culvert replaces it "
                     "(user wins). Point or line. Size is required: span_ft / width_ft / width / "
@@ -2128,7 +2128,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                 self._structure_gate = "nocrs"
             elif not structs and _source_has_features(src):
                 self._structure_gate = "outside"
-        # 3.202.0: optional user culverts (empty = off; merged with inventory in the workflow)
+        # 3.204.0: optional user culverts (empty = off; merged with inventory in the workflow)
         user_rows = []
         if self.parameterDefinition("USER_CULVERTS") is not None:
             usrc = self.parameterAsSource(parameters, "USER_CULVERTS", context)
@@ -2162,7 +2162,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                 if structs:
                     from .core.culvert_guess import drop_near_structures
                     rows, _dropped = drop_near_structures(rows, structs, match_m)
-                # 3.202.0: a user culvert can replace an inventory record, so with user culverts
+                # 3.204.0: a user culvert can replace an inventory record, so with user culverts
                 # the run sizes these once those are placed (workflow), not here
                 late = bool(user_rows)
                 if rows and inventory and not late:

@@ -381,7 +381,7 @@ class RunSettings:
         # even off the traced flow path (culvert_guess.inventory_crossings); False = only those
         # near the trace, as before
         self.culvert_inventory_all = True
-        # 3.202.0: optional user-supplied culverts (inventory-like dicts from USER_CULVERTS /
+        # 3.204.0: optional user-supplied culverts (inventory-like dicts from USER_CULVERTS /
         # layers.user_culverts). Empty by default: a run that does not name a layer is unchanged.
         # Merged with culvert_inventory (user wins within culvert_match_m) in the setup log.
         self.user_culverts = []
@@ -642,7 +642,7 @@ class RunSettings:
                 d[k] = len(v or [])
             elif k == "user_culverts":
                 if not v:
-                    continue             # 3.202.0: off - the report and checkpoint stay as before
+                    continue             # 3.204.0: off - the report and checkpoint stay as before
                 from .culvert_guess import user_settings_key
                 d[k] = user_settings_key(v)
             elif k == "crest_burn_http":
@@ -4076,7 +4076,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     _inv_all = list(getattr(st, "culvert_inventory", None) or [])
     _user = list(getattr(st, "user_culverts", None) or [])
     _match_m = float(getattr(st, "culvert_match_m", _cg0.MATCH_M) or _cg0.MATCH_M)
-    # 3.202.0: user culverts are placed after STRUCTURES filtering, then merged (user wins).
+    # 3.204.0: user culverts are placed after STRUCTURES filtering, then merged (user wins).
     # Merge waits until after placement so a user culvert skipped on a STRUCTURES line does
     # not stay in the inventory and size a leftover guess.
     if _user:

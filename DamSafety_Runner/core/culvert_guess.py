@@ -22,7 +22,7 @@ A guess near a structure from the STRUCTURES layer is dropped: that crossing is
 already modelled. Matched guesses are cut into the DEM only when the engineer asks
 for it (Settings.culvert_burn_matched).
 
-3.202.0: an optional user culvert layer (USER_CULVERTS / layers.user_culverts /
+3.204.0: an optional user culvert layer (USER_CULVERTS / layers.user_culverts /
 RunSettings.user_culverts) is merged with the inventory. Empty by default, so a run
 that does not name one is unchanged. User records within USER_DEDUP_M (the same 75 m
 as CULVERT_MATCH_M unless the run sets another match distance) of an inventory
@@ -50,7 +50,7 @@ _SHARED = (guess_crossings, BURN_MARGIN_M)       # kept as this module's names
 
 FT = 0.3048
 MATCH_M = 75.0                 # default guess-to-inventory match distance (m)
-USER_DEDUP_M = MATCH_M         # 3.202.0: user vs inventory, same crossing; user wins
+USER_DEDUP_M = MATCH_M         # 3.204.0: user vs inventory, same crossing; user wins
 USER_SOURCE = "user"
 NBI_CULVERT_43B = "19"         # NBI item 43B: 19 = culvert
 
@@ -226,7 +226,7 @@ def clp_record(props, xy):
 def _priority(r):
     src = r.get("source") or ""
     if src == USER_SOURCE or str(src).startswith(USER_SOURCE + " "):
-        return -1                  # 3.202.0: a user culvert wins over NDDOT / CLP / NBI
+        return -1                  # 3.204.0: a user culvert wins over NDDOT / CLP / NBI
     if src == "NDDOT":
         return 0
     if src == "NDDOT CLP":
@@ -482,7 +482,7 @@ def lidar_inverts(structures, read_dem, fine_cell=1.0, radius_m=None):
         r = radius_m or _X.invert_radius(s.width_m, s.barrels)
         inv = []
         for (x, y), have in zip((line[0], line[-1]), given):
-            if have is not None:             # 3.202.0: a user culvert with one invert keeps it
+            if have is not None:             # 3.204.0: a user culvert with one invert keeps it
                 inv.append(have)
                 continue
             g = read_dem((x - r - fine_cell, y - r - fine_cell, x + r + fine_cell,
@@ -952,7 +952,7 @@ def inventory_crossings(rows, inventory, lines, bounds=None, match_m=MATCH_M,
     return rows, notes
 
 
-# ------------------------------------------------ user culverts (3.202.0) --
+# ------------------------------------------------ user culverts (3.204.0) --
 # Optional layer, empty by default. Point or line. Sizes in feet unless the key ends _m
 # (metres) or _in (inches). Capacity (cfs) is not a barrel size: a row with only that is
 # dropped. The Boann shared culvert GeoJSON (span_ft, rise_ft, invert_up_ft, invert_dn_ft,
