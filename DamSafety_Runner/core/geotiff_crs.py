@@ -23,7 +23,7 @@ imported. Other plugins in the same QGIS session then get the wrapped versions
 too. It is idempotent. If DamSafety_Core cannot be imported, the wrap does
 nothing.
 
-Runner 3.206.0.
+Runner 3.207.0.
 """
 import os
 import sys
