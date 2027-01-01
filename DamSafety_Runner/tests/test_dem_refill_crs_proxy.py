@@ -235,6 +235,51 @@ def refill_tile_without_ground_is_refused():
     dem_refill.check_tile(_tif(os.path.join(d, "ok.tif"), ok, -9999.0))    # ground, with a hole
 
 
+def _must_refuse(path, *words):
+    """check_tile must raise IOError whose message contains every word in `words`."""
+    try:
+        dem_refill.check_tile(path)
+    except IOError as e:
+        text = str(e)
+        for w in words:
+            assert w in text, (path, w, text)
+        return text
+    raise AssertionError("tile was accepted: {}".format(path))
+
+
+@register
+def refill_flat_valid_cells_are_refused_even_with_nodata():
+    # #789: the flat-value guard used to require good.all(), so a 0 m (or any one-value) tile with
+    # even one no-data / invalid cell was accepted and fill_grid could patch holes at that value.
+    # Fully valid tiles and fully invalid tiles stay refused; varied ground stays accepted.
+    need_osgeo()
+    import numpy as np
+    d = tempfile.mkdtemp()
+    nd = -9999.0
+    flat0 = np.zeros((4, 5), dtype="float32")
+    _must_refuse(_tif(os.path.join(d, "flat0.tif"), flat0, None), "flat", "ground")
+    collar = flat0.copy()
+    collar[0, 0] = nd
+    _must_refuse(_tif(os.path.join(d, "flat0_collar.tif"), collar, nd), "flat", "ground")
+    nan_collar = flat0.astype("float32")
+    nan_collar[-1, -1] = np.nan
+    _must_refuse(_tif(os.path.join(d, "flat0_nan.tif"), nan_collar, None), "flat", "ground")
+    flat_nd = np.full((4, 5), 191.87, dtype="float32")
+    _must_refuse(_tif(os.path.join(d, "flat.tif"), flat_nd, None), "flat", "ground")
+    collar_nd = flat_nd.copy()
+    collar_nd[:, 0] = nd
+    _must_refuse(_tif(os.path.join(d, "flat_collar.tif"), collar_nd, nd), "flat", "ground")
+    _must_refuse(_tif(os.path.join(d, "all_nodata.tif"), np.full((4, 5), nd), nd), "no ground")
+    _must_refuse(_tif(os.path.join(d, "all_nodata_untagged.tif"), np.full((4, 5), nd), None),
+                 "no ground")
+    _must_refuse(_tif(os.path.join(d, "all_nan.tif"), np.full((4, 5), np.nan), None), "no ground")
+    varied = np.array([[190.0, 191.5, 193.0], [189.0, 192.0, 194.5]], dtype="float32")
+    dem_refill.check_tile(_tif(os.path.join(d, "varied.tif"), varied, None))
+    varied_hole = varied.copy()
+    varied_hole[1, 1] = nd
+    dem_refill.check_tile(_tif(os.path.join(d, "varied_hole.tif"), varied_hole, nd))
+
+
 def _run():
     tests = [refill_requests_the_grids_working_crs_not_hardcoded_5070,
              refill_accepts_epsg_string_and_defaults_to_5070,
@@ -246,7 +291,8 @@ def _run():
              refill_bigtiff_body_over_floor_succeeds,
              refill_retries_transport_errors_then_succeeds,
              refill_asks_3dep_to_mark_cells_without_ground,
-             refill_tile_without_ground_is_refused]
+             refill_tile_without_ground_is_refused,
+             refill_flat_valid_cells_are_refused_even_with_nodata]
     failed = 0
     for fn in tests:
         try:
