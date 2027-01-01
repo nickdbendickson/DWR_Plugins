@@ -1,4 +1,4 @@
-"""3.191.1–3.206.0: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
+"""3.191.1–3.210.0: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
 import inspect
 import os
 import shutil
@@ -424,9 +424,9 @@ def gdal_terrain_tiled_warp_matches_a_single_warp():
 
 @register
 def gdal_terrain_vrt_source_opens_honour_cancel():
-    """Cold first read of a VRT opens each overlapping GeoTIFF before Warp
-    reports progress. Cancel between those opens must stop without opening the
-    rest (clear the Python warp cache to simulate a fresh QGIS session)."""
+    """Cold first read of a VRT must Cancel between tiles without warping the
+    rest. 3.210.0 resolves overlapping sources without Open; Warp uses a
+    private source per tile, so Cancel is the tile boundary (Job R)."""
     need_osgeo()
     from osgeo import gdal
     from nd_breach_runner.core import gdal_io
@@ -442,25 +442,22 @@ def gdal_terrain_vrt_source_opens_honour_cancel():
         _v = None
         src = gdal_io.GdalTerrain(vrt, "EPSG:26914", z_choice=gdal_io.Z_METERS,
                                   cache_entries=0)
-        opened = []
-        real = gdal_io.GS.open_raster
+        warps = {"n": 0}
+        real = gdal.Warp
 
-        def spy(path, *a, **k):
-            p = os.path.abspath(path)
-            if p.lower().endswith(".tif"):
-                opened.append(p)
-            return real(path, *a, **k)
+        def counting(*a, **k):
+            warps["n"] += 1
+            return real(*a, **k)
 
-        gdal_io.apply_cancel(src, lambda: len(opened) >= 1)
-        with patch.object(gdal_io.GS, "open_raster", side_effect=spy):
+        gdal_io.apply_cancel(src, lambda: warps["n"] >= 1)
+        with patch.object(gdal, "Warp", side_effect=counting):
             try:
                 src.read((500000.0, 5200000.0 - 800.0, 500000.0 + 2400.0, 5200000.0), 10.0)
             except Cancelled:
                 pass
             else:
-                raise AssertionError("VRT source open did not raise Cancelled")
-        tif_opens = [p for p in opened if p.endswith(".tif")]
-        assert 1 <= len(tif_opens) < 3, tif_opens
+                raise AssertionError("VRT tiled warp did not raise Cancelled")
+        assert warps["n"] == 1, warps["n"]
     finally:
         shutil.rmtree(d, True)
 
@@ -565,5 +562,103 @@ def gdal_terrain_vrt_sources_overlapping_maps_work_crs_bounds():
         raw = gdal_io.vrt_sources_overlapping(vrt, ll_bounds)
         raw_names = [os.path.basename(p) for p in raw]
         assert "t0.tif" not in raw_names, raw_names
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def warp_tile_cells_caps_by_source_pixels():
+    """64 output cells at 30 m is ~1.9 km of 1 m source; Job R caps that at
+    one USGS 3DEP 512-pixel block (~17 cells). Same-resolution warps keep 64."""
+    from nd_breach_runner.core import gdal_io
+    assert gdal_io.warp_tile_cells(30.0, 1.0) == 17
+    assert gdal_io.warp_tile_cells(10.0, 10.0) == 64
+    assert gdal_io.warp_tile_cells(30.0, 30.0) == 64
+    assert gdal_io.warp_tile_cells(30.0, 0.0) == 64
+    assert gdal_io.WARP_TILE_SRC_PX == 512
+    src = inspect.getsource(gdal_io.GdalTerrain._warp)
+    assert "warp_tile_cells" in src
+    tiles = inspect.getsource(gdal_io.GdalTerrain._warp_tiles)
+    assert "pump_gui_events" in tiles
+    assert "_tile_source" in tiles
+    body = inspect.getsource(gdal_io)
+    assert "GDAL_DISABLE_READDIR_ON_OPEN" in body
+    assert "EMPTY_DIR" in body
+    assert "/vsimem/dwr_plan_" in body
+    assert "GDAL_PAM_ENABLED" in inspect.getsource(gdal_io._gdal_cancel_config)
+    assert "processEvents" in inspect.getsource(gdal_io.pump_gui_events)
+
+
+@register
+def gdal_terrain_live_cancel_warps_a_private_source():
+    """A live Cancel must not Warp the mosaic VRT path QGIS's canvas already
+    opened (gdal.Open is shared). Each tile uses one overlapping GeoTIFF or a
+    /vsimem/ VRT of those files."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="vrt_priv_")
+    try:
+        tiles = [_write_dem(os.path.join(d, "t{}.tif".format(i)), 80, 80,
+                            x0=500000.0 + i * 800.0) for i in range(3)]
+        vrt = os.path.join(d, "mosaic.vrt")
+        _v = gdal.BuildVRT(vrt, tiles)
+        _v = None
+        src = gdal_io.GdalTerrain(vrt, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                  cache_entries=0)
+        seen = []
+        real = gdal.Warp
+
+        def spy(*a, **k):
+            seen.append(a[1] if len(a) > 1 else k.get("srcDSOrSrcDSTab"))
+            return real(*a, **k)
+
+        def never():
+            return 1 == 0
+        gdal_io.apply_cancel(src, never)
+        with patch.object(gdal, "Warp", side_effect=spy):
+            g = src.read((500000.0, 5200000.0 - 800.0, 500000.0 + 2400.0, 5200000.0), 10.0)
+        assert g.data.shape == (80, 240)
+        vrt_abs = os.path.abspath(vrt)
+        assert seen, "Warp was not called"
+        for s in seen:
+            p = os.path.abspath(str(s)) if s and not str(s).startswith("/vsimem/") else str(s)
+            assert p != vrt_abs, seen
+            sl = str(s).replace("\\", "/")
+            assert sl.endswith(".tif") or sl.startswith("/vsimem/"), seen
+        sidecars = [f for f in os.listdir(d) if f.endswith(".aux.xml")]
+        assert sidecars == [], sidecars
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_source_pixel_tiles_match_a_single_warp():
+    """1 m source onto 30 m output tiles at 17 cells; values must match a
+    single Warp (no live Cancel)."""
+    need_osgeo()
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="warp_1m_")
+    try:
+        nx = ny = 600
+        ramp = (300.0 + 0.01 * np.arange(nx, dtype=np.float32)[None, :]
+                + 0.02 * np.arange(ny, dtype=np.float32)[:, None])
+        path = _write_dem(os.path.join(d, "dem.tif"), nx, ny, dx=1.0, data=ramp)
+        a = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                cache_entries=0)
+        b = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                cache_entries=0)
+        box = (500000.0, 5200000.0 - 600.0, 500000.0 + 600.0, 5200000.0)
+        g1 = a.read(box, 30.0)
+        def never():
+            return 1 == 0
+        gdal_io.apply_cancel(b, never)
+        g2 = b.read(box, 30.0)
+        assert g1.data.shape == g2.data.shape == (20, 20)
+        assert np.allclose(g1.data, g2.data, equal_nan=True, atol=1e-4, rtol=0)
+        sidecars = [f for f in os.listdir(d) if f.endswith(".aux.xml")]
+        assert sidecars == [], sidecars
     finally:
         shutil.rmtree(d, True)

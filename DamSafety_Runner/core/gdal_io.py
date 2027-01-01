@@ -397,8 +397,104 @@ DEM_CACHE_ENTRIES = 3      # audit P3: warped DEM windows kept per GdalTerrain
 # Output cells per cancel-checked warp tile. A 1 m VRT onto a 30 m planning
 # grid is a small output (Absaraka ~540 cells) from a huge source; GDAL then
 # reports progress only at 0 % and 100 %, so Cancel is ignored for the whole
-# read. 64 cells at 30 m is ~1.9 km: a few LiDAR tiles, Cancel between them.
+# read. 64 cells at 30 m is ~1.9 km of 1 m source (~3.7e6 pixels) and can sit
+# inside one gdal.Warp while QGIS's map canvas holds the same VRT (Job Q: ~96 s
+# from Cancel to Cancelled on a first session after sudo purge; CLI of the same
+# window is ~4 s). Cap also by source pixels (one USGS 3DEP COG 512-cell block)
+# so the in-flight Warp is a few hundred metres of 1 m LiDAR, not 2 km.
 WARP_TILE_CELLS = 64
+WARP_TILE_SRC_PX = 512
+
+
+def warp_tile_cells(out_cell, src_cell, max_out=WARP_TILE_CELLS, max_src_px=WARP_TILE_SRC_PX):
+    """Output cells per live-Cancel warp tile: never more than `max_out`, and
+    never more than `max_src_px` source pixels on a side (Job R / 3.210.0)."""
+    out_cell = float(out_cell)
+    src_cell = float(src_cell) if src_cell and src_cell > 0 else out_cell
+    by_src = max(1, int(max_src_px * src_cell / out_cell))
+    return max(1, min(int(max_out), by_src))
+
+
+def pump_gui_events():
+    """Let QGIS see a Cancel click when the algorithm is on the GUI thread.
+
+    QgsProcessingFeedback.isCanceled() is only updated when Qt runs the event
+    loop. A blocking gdal.Warp on the main thread (QGIS 3.34 Processing dialog
+    on macOS) queues the click until Warp returns, which is the Job Q 96 s
+    freeze. Worker-thread runs must not call processEvents. Missing PyQt is a
+    no-op (CLI, stub suite)."""
+    try:
+        from qgis.PyQt.QtCore import QCoreApplication, QThread
+    except Exception:
+        try:
+            from PyQt5.QtCore import QCoreApplication, QThread
+        except Exception:
+            try:
+                from PyQt6.QtCore import QCoreApplication, QThread
+            except Exception:
+                return
+    app = QCoreApplication.instance()
+    if app is None:
+        return
+    try:
+        if QThread.currentThread() is not app.thread():
+            return
+        app.processEvents()
+    except Exception:
+        return
+
+
+def _gdal_cancel_config(gdal):
+    """Context manager: no directory scan for .aux.xml / .ovr on each Open, and
+    PAM off so a warp writes no sidecars. Restores the previous GDAL options."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _ctx():
+        keys = ("GDAL_DISABLE_READDIR_ON_OPEN", "GDAL_PAM_ENABLED")
+        old = {k: gdal.GetConfigOption(k) for k in keys}
+        gdal.SetConfigOption("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
+        gdal.SetConfigOption("GDAL_PAM_ENABLED", "NO")
+        try:
+            yield
+        finally:
+            for k, v in old.items():
+                gdal.SetConfigOption(k, v)
+    return _ctx()
+
+
+def _private_warp_source(files, fallback, tag):
+    """A raster GDAL Warp can open without sharing QGIS's handle of `fallback`.
+
+    `gdal.Open` is shared: the Processing warp and the map canvas that opened
+    the same 1 m VRT contend for one dataset (Job Q first QGIS after purge).
+    One overlapping GeoTIFF is used as-is; several become a /vsimem/ VRT.
+    Returns (path, owned) — owned paths must be Unlink'd."""
+    files = [f for f in (files or []) if f]
+    if not files:
+        return fallback, False
+    if len(files) == 1:
+        return files[0], False
+    gdal, _ = _gdal()
+    vpath = "/vsimem/dwr_plan_{}_{}.vrt".format(os.getpid(), tag)
+    try:
+        ds = gdal.BuildVRT(vpath, files)
+    except Exception:
+        return fallback, False
+    if ds is None:
+        return fallback, False
+    ds = None
+    return vpath, True
+
+
+def _unlink_vsimem(path):
+    if not path:
+        return
+    try:
+        gdal, _ = _gdal()
+        gdal.Unlink(path)
+    except Exception:
+        pass
 
 
 class WarpCache:
@@ -689,28 +785,46 @@ class GdalTerrain:
         c = getattr(self, "_cancel", None)
         return bool(c and c())
 
+    def _src_cell_m(self):
+        cached = getattr(self, "_src_cell_m_cached", None)
+        if cached is not None:
+            return cached
+        try:
+            cached = float(self.native_cell_m())
+        except Exception:
+            cached = 0.0
+        self._src_cell_m_cached = cached
+        return cached
+
     def _open_sources(self, path, bounds):
-        """Open VRT source GeoTIFFs that overlap `bounds`, polling Cancel between
-        files. The cold first read of a statewide 1 m LiDAR VRT spends most of its
-        time here (header parse + OS cache); GDAL Warp does not call its progress
-        callback until those opens finish."""
-        if not getattr(self, "_cancel", None):
-            return
+        """Overlapping VRT GeoTIFFs for `bounds`, polling Cancel between names.
+
+        Does not Open the files (Job R: those Opens are milliseconds; the stall
+        is gdal.Warp of the project VRT on the GUI thread). Returns [] when the
+        mosaic cannot be parsed; Warp then uses `path` as before."""
         if self._cancelled():
             _raise_cancelled()
         try:
             files = vrt_sources_overlapping(path, bounds, src_srs=self.work_srs)
         except Exception:                                # noqa - Warp still opens them
-            return
-        gdal, _ = _gdal()
+            return []
+        out = []
         for f in files:
+            pump_gui_events()
             if self._cancelled():
                 _raise_cancelled()
-            try:
-                ds = GS.open_raster(f)
-            except Exception:                            # noqa - Warp reports a missing tile
-                continue
-            ds = None
+            out.append(f)
+        return out
+
+    def _tile_source(self, path, bounds, tag):
+        """Raster Warp should open for this tile: a private VRT or one GeoTIFF.
+
+        Live Cancel must not Warp the same path QGIS's canvas already holds
+        (gdal.Open is shared). CLI/batch (`_cancel` unset) keep the original."""
+        if not getattr(self, "_cancel", None):
+            return path, False
+        files = self._open_sources(path, bounds)
+        return _private_warp_source(files, path, "{}_{}".format(id(self) & 0xFFFFFFFF, tag))
 
     def _warp(self, path, bounds, cell, alg, src_nodata=None):
         xmin, ymin, xmax, ymax = bounds
@@ -718,35 +832,51 @@ class GdalTerrain:
         ny = int(round((ymax - ymin) / cell))
         xmax, ymin = xmin + nx * cell, ymax - ny * cell
         snapped = (xmin, ymin, xmax, ymax)
+        pump_gui_events()
         if self._cancelled():
             _raise_cancelled()
-        self._open_sources(path, snapped)
-        tile = WARP_TILE_CELLS
+        tile = warp_tile_cells(cell, self._src_cell_m())
         if getattr(self, "_cancel", None) and (nx > tile or ny > tile):
-            return self._warp_tiles(path, snapped, cell, alg, src_nodata, nx, ny)
-        return self._warp_window(path, snapped, cell, alg, src_nodata, nx, ny)
+            return self._warp_tiles(path, snapped, cell, alg, src_nodata, nx, ny, tile)
+        src, owned = self._tile_source(path, snapped, 0)
+        try:
+            return self._warp_window(src, snapped, cell, alg, src_nodata, nx, ny)
+        finally:
+            if owned:
+                _unlink_vsimem(src)
 
-    def _warp_tiles(self, path, bounds, cell, alg, src_nodata, nx, ny):
+    def _warp_tiles(self, path, bounds, cell, alg, src_nodata, nx, ny, step=None):
         """Warp `bounds` as output tiles so Cancel is polled between them.
 
         A 30 m planning grid of a 10 mi window is ~500 cells: GDAL treats that as
         one chunk, so its Warp callback fires only at 0 % and 100 % while it
         reads the 1 m VRT (DWR-2801: ~100 s cold, 0.2 s from WarpCache). Tiles
-        of WARP_TILE_CELLS keep each source window to a few LiDAR tiles."""
+        are sized by source pixels (3.210.0) so a 1 m→30 m tile is ~17 cells,
+        not 64 (~2 km of 1 m source). Each tile Warps a private overlapping
+        source, and Qt events are pumped so a GUI-thread Cancel click lands."""
         xmin, ymin, xmax, ymax = bounds
         a = np.full((ny, nx), np.nan)
         wkt = None
-        step = WARP_TILE_CELLS
+        if step is None:
+            step = warp_tile_cells(cell, self._src_cell_m())
+        n = 0
         for i0 in range(0, ny, step):
             for j0 in range(0, nx, step):
+                pump_gui_events()
                 if self._cancelled():
                     _raise_cancelled()
                 i1 = min(i0 + step, ny)
                 j1 = min(j0 + step, nx)
                 tile_bounds = (xmin + j0 * cell, ymax - i1 * cell,
                                xmin + j1 * cell, ymax - i0 * cell)
-                g = self._warp_window(path, tile_bounds, cell, alg, src_nodata,
-                                      j1 - j0, i1 - i0)
+                src, owned = self._tile_source(path, tile_bounds, n)
+                n += 1
+                try:
+                    g = self._warp_window(src, tile_bounds, cell, alg, src_nodata,
+                                          j1 - j0, i1 - i0)
+                finally:
+                    if owned:
+                        _unlink_vsimem(src)
                 a[i0:i1, j0:j1] = g.data
                 wkt = g.crs_wkt
         return Grid(a, xmin, ymax, cell, crs_wkt=wkt)
@@ -762,6 +892,9 @@ class GdalTerrain:
         # planning window (DWR-2801) stops in about a second, not after the whole warp.
         # 3.209.0: the callback still does not fire during source opens or a one-chunk
         # resample of a small output; `_open_sources` and `_warp_tiles` cover those.
+        # 3.210.0: live Cancel Warps a private overlapping source (not the project
+        # VRT QGIS already opened), tiles by source pixels, pumps Qt events between
+        # tiles, and sets GDAL_DISABLE_READDIR_ON_OPEN / PAM off around the Warp.
         kw = dict(
             format="MEM", dstSRS=self.work_srs, outputBounds=(xmin, ymin, xmax, ymax),
             width=nx, height=ny, resampleAlg=alg, dstNodata=NODATA,
@@ -782,13 +915,14 @@ class GdalTerrain:
             kw["callback"] = cb
         opts = gdal.WarpOptions(**no_vshift(gdal, no_overviews(gdal, kw)))
         try:
-            if cb is not None:
-                try:
-                    out = gdal.Warp("", path, options=opts, callback=cb)
-                except TypeError:
+            with _gdal_cancel_config(gdal):
+                if cb is not None:
+                    try:
+                        out = gdal.Warp("", path, options=opts, callback=cb)
+                    except TypeError:
+                        out = gdal.Warp("", path, options=opts)
+                else:
                     out = gdal.Warp("", path, options=opts)
-            else:
-                out = gdal.Warp("", path, options=opts)
         except RuntimeError as e:
             if self._cancelled():
                 import warnings
