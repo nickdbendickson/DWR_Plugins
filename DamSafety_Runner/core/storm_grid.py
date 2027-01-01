@@ -26,7 +26,7 @@ model.storm_losses; run tool STORM_RAIN, STORM_LOSSES, STORM_CN, STORM_TEXTURE):
                     "return_hours": null,          ... through a store of this time constant
                     "soils": false,                true: the curve number or the texture of every
                                                    cell from the offline pack's USDA soils and
-                                                   land cover (Runner 3.209.0); or your own
+                                                   land cover (Runner 3.210.0); or your own
                                                    {"hsg", "texture", "landcover": raster}
                     "words": []}                   any further Boann .par words, as written
 
