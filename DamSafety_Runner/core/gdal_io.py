@@ -402,7 +402,7 @@ DEM_CACHE_ENTRIES = 3      # audit P3: warped DEM windows kept per GdalTerrain
 # from Cancel to Cancelled on a first session after sudo purge; CLI of the same
 # window is ~4 s). Cap also by source pixels (one USGS 3DEP COG 512-cell block)
 # so the in-flight Warp is a few hundred metres of 1 m LiDAR, not 2 km.
-# 3.213.0: a 46.8 km planning window at 30 m is ~1,560 cells; 17-cell tiles
+# 3.213.1: a 46.8 km planning window at 30 m is ~1,560 cells; 17-cell tiles
 # would be ~8,400 Warps. Cap the tile count so a GUI run of a huge window
 # is not thousands of Warps, but keep 17-cell tiles on a default first-domain
 # read (~540 cells at 30 m → 32×32 = 1,024 Warps, the Job Q/R Cancel budget).
@@ -710,7 +710,7 @@ def _interactive_qgis():
     """True in an interactive QGIS session (`iface` set): a dialog Cancel can land.
 
     qgis_process, processing.run from a script with no GUI, the CLI and batch
-    leave iface unset. Missing qgis is a no-op (CLI, stub suite). 3.213.0."""
+    leave iface unset. Missing qgis is a no-op (CLI, stub suite). 3.213.1."""
     try:
         import qgis.utils as qu
     except Exception:
@@ -726,7 +726,7 @@ def _tile_for_cancel(cancel):
     batch they stay False, but `_live_cancel` still treats them as live — that
     was the 3.211.0 Absaraka hang (thousands of 17-cell single-thread Warps).
     Bound methods tile only in interactive QGIS. Explicit zero-arg callbacks
-    (tests, a lambda that can trip) still tile. 3.213.0."""
+    (tests, a lambda that can trip) still tile. 3.213.1."""
     if not _live_cancel(cancel):
         return False
     if getattr(cancel, "__self__", None) is not None:
@@ -744,7 +744,7 @@ def apply_cancel(src, cancel):
     `_cancel_tiles` is set only when a Cancel can really arrive from a GUI
     dialog (or an explicit test lambda). Headless `_Feedback.cancel` still
     arms `_cancel` so a click is seen between steps, but the planning DEM is
-    one multithreaded Warp. 3.213.0.
+    one multithreaded Warp. 3.213.1.
 
     Only follows `base` / `inner` / `patch` on the instance __dict__: a MagicMock
     would otherwise grow an infinite .base.base... chain."""
@@ -967,7 +967,7 @@ class GdalTerrain:
         if self._cancelled():
             _raise_cancelled()
         src, owned = path, False
-        # 3.213.0: tile / vsimem / single-thread only when a GUI Cancel can land
+        # 3.213.1: tile / vsimem / single-thread only when a GUI Cancel can land
         # (`_cancel_tiles`). Headless `_Feedback.cancel` is live for polling but
         # must stay one multithreaded Warp of the original path (Absaraka DWR-2801:
         # 17-cell tiles of a 46.8 km window were ~8,400 Warps / ~1.5 h).

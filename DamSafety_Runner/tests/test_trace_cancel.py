@@ -1,4 +1,4 @@
-"""3.191.1–3.213.0: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
+"""3.191.1–3.213.1: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
 import inspect
 import os
 import shutil
@@ -806,7 +806,7 @@ def gdal_terrain_source_pixel_tiles_match_a_single_warp():
 
 @register
 def gdal_terrain_headless_and_tiled_gui_match_a_single_warp():
-    """3.213.0 regression: headless bound-method Cancel (one Warp) and GUI
+    """3.213.1 regression: headless bound-method Cancel (one Warp) and GUI
     tiled Cancel must match a single untiled Warp numerically, including a
     1 m → 30 m bilinear-style ramp."""
     need_osgeo()
