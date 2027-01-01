@@ -34,7 +34,7 @@ REFERENCE = (
     "NID_dams", "NSI_structures", "OSM_campgrounds", "OSM_lifelines", "OSM_places",
     "USA_Structures", "lifeline_eia_power_plants", "lifeline_nd_assisted_living",
     "lifeline_nd_basic_care", "lifeline_nd_hospitals", "lifeline_nd_skilled_nursing",
-    "NLCD_2021_landcover", "OSM_crossings", "OSM_trailer_parks",
+    "NLCD_2021_landcover", "SSURGO_hydrologic_group", "SSURGO_soil_texture", "OSM_crossings", "OSM_trailer_parks",
     "ABI_dams", "ABI_small_barriers_surveyed", "ABI_road_crossings_unsurveyed",
     "NDDEQ_landfills", "NDDEQ_source_water_protection_community",
     "NDDEQ_source_water_protection_noncommunity")
@@ -270,6 +270,14 @@ def mocked(tmp_path, monkeypatch):
     # on a USGS server and took minutes in CI. test_hydro_downloads_file_when_service_down and
     # test_hydro_download_off_reads_service cover that route with the service mocked.
     monkeypatch.setenv("NDSUITE_3DHP_DOWNLOAD", "0")
+
+    # 1.13.0: the USDA soils (test_soils.py covers the download)
+    def soils(grid, dest, log=None, cancel=None, fresh=False):
+        calls.append("soils")
+        os.makedirs(dest, exist_ok=True)
+        return ({n: _tif(os.path.join(dest, n + ".tif")) for n in PB.SL.NAMES},
+                {"url": "https://soils.example.test/", "source": "mock"})
+    monkeypatch.setattr(PB.SL, "download", soils)
     return calls, _tif(str(tmp_path / "nlcd.tif"))
 
 
@@ -300,7 +308,7 @@ def test_build_writes_both_formats(tmp_path, mocked):
         m2["rasters"]["NLCD_2021_landcover"]["sha256"]
     assert (p1 / "landcover" / "NLCD_2021_landcover.gpkg").is_file()
     assert set(m1["datasets"]) == set(m2["datasets"])
-    assert set(REFERENCE) - {"NLCD_2021_landcover", "DWR_unknown_structures"} <= set(
+    assert set(REFERENCE) - {"NLCD_2021_landcover", "DWR_unknown_structures"} - set(PB.SL.NAMES) <= set(
         m2["datasets"])
     assert "DWR_unknown_structures" in m2["left_out"]
     for e in list(m2["datasets"].values()) + list(m2["rasters"].values()):

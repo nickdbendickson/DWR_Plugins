@@ -33,6 +33,7 @@ from . import core
 FOLDER = "ND_Dam_Suite_Pack"
 LOCAL_SOURCES = ("ND DWR file", "HIFLD file supplied")     # manifest "source" of local layers
 DEFAULT_REFRESH_DAYS = 30
+SOILS_DAYS = 365                  # the pack's USDA soils: a new survey release every October
 
 
 def pack_builder():
@@ -113,6 +114,14 @@ class DataPackSource(core.Source):
                 if name not in rasters:
                     missing.append(name)
                 continue                      # the 2021 land cover does not change
+            if kind == "soils":               # 1.13.0: the surveys are republished once a year
+                e = rasters.get(name)
+                age = self._age_days(e.get("fetched")) if isinstance(e, dict) else None
+                if not isinstance(e, dict):
+                    missing.append(name)
+                elif age is None or age > max(self.refresh_days, SOILS_DAYS):
+                    stale.append(name)
+                continue
             names = [c[0] for c in t["spec"]["choices"]] if kind == "first_of" else [name]
             have = [sets[n] for n in names if isinstance(sets.get(n), dict)]
             if not have:

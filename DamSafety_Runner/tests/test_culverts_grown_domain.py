@@ -1,4 +1,4 @@
-"""3.210.0: a domain that grows gets the culverts of the ground it adds.
+"""3.211.0: a domain that grows gets the culverts of the ground it adds.
 
 Inventory and user culverts were placed once, inside the first domain. A culvert farther down was
 left out of every pass, so its road stood as a wall in the added ground. These tests run a whole
@@ -165,3 +165,53 @@ def finished_flood_from_before_keeps_the_culverts_it_ran_with():
             json.dump(s, f)
         rep, _g = _run(tmp, resume=True)
         assert _modelled(rep) == ["NBI 111", "NBI 222"], _modelled(rep)
+
+
+@test
+def resumed_older_checkpoint_drops_the_smaller_domains_culvert_warning():
+    from nd_breach_runner.core import lisflood as lf
+    with _Folder() as tmp:
+        def stop(n):
+            if n == 2:
+                raise lf.Cancelled("cancelled")
+        try:
+            _run(tmp, after=stop, resume=True)
+            raise AssertionError("the second pass was to be cancelled")
+        except lf.Cancelled:
+            pass
+        p = os.path.join(tmp, "_breach_model", wf.STATE_FILE)
+        with open(p, encoding="utf-8") as f:
+            s = json.load(f)
+        # as 3.210.0 left it: the first domain's count, and no culvert_bounds
+        took = "culvert guess(es) took their size"
+        assert sum(took in w for w in s["warnings"]) == 1, s["warnings"]
+        s["warnings"] = [w.replace("2 " + took, "1 " + took) for w in s["warnings"]] + ["kept 7"]
+        s.pop("culvert_bounds", None)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(s, f)
+        rep, _g = _run(tmp, resume=True)
+        now = [w for w in rep["warnings"] if took in w]
+        assert len(now) == 1 and now[0].startswith("2 "), now
+        assert "kept 7" in rep["warnings"], "the other checkpoint warnings stay"
+
+
+@test
+def grown_domain_without_structures_leaves_none_of_the_smaller_domains():
+    from nd_breach_runner.core import structures as sm
+    names = ("culverts.geojson", "culvert_candidates.csv", "structures.json")
+    with _Folder() as tmp:
+        st, rep = _settings(structures=[]), {}
+
+        def place(bounds):
+            if bounds == "first":
+                st.structures = [sm.Structure(name="c", kind=sm.KIND_CULVERT, width_m=3.0,
+                                              height_m=2.0, line=[(0.0, 0.0), (9.0, 0.0)])]
+                for n in names[:2]:
+                    open(os.path.join(tmp, n), "w").close()
+        culverts = wf._DomainCulverts(st, [], rep, place, tmp)
+        assert culverts.place("first") == 1
+        wf._record_structures(st, rep, tmp)
+        assert rep["structures_used"] and all(os.path.exists(os.path.join(tmp, n)) for n in names)
+        assert culverts.place("grown") == 0
+        wf._record_structures(st, rep, tmp)
+        assert not rep and not any(os.path.exists(os.path.join(tmp, n)) for n in names), rep
