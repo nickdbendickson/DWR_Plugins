@@ -188,6 +188,26 @@ def hecras_qa_flat_bed_tie_keeps_zero_based_barrel_ids():
 
 
 @test
+def hecras_qa_barrel_index_needs_the_stored_cell_id():
+    """A 0-based table storing 8 must not flip to 1-based because message Cell 9 matches
+    cell_min[8]. Only a table that stores 9 is 1-based."""
+    n = 20
+    z = np.zeros(n)
+    z[8] = 2042.09
+    z[9] = 2038.70
+    msg = qa.parse_compute_messages(
+        "guess_ x Culvert #1 Elev DS: 2038.75 Cell 9 cell elev: 2042.09")
+    zero = qa.align_barrel_cells(
+        [{"connection": "guess_ x", "end": "ds", "invert_ft": 2038.75, "cells": [8]}],
+        n, messages=msg, cell_min=z)
+    assert zero[0]["hdf_cell_base"] == 0 and zero[0]["cells"] == [8], zero
+    one = qa.align_barrel_cells(
+        [{"connection": "guess_ x", "end": "ds", "invert_ft": 2038.75, "cells": [9]}],
+        n, messages=msg, cell_min=z)
+    assert one[0]["hdf_cell_base"] == 1 and one[0]["cells"] == [8], one
+
+
+@test
 def hecras_qa_identical_barrels_share_a_culvert_group():
     """HDF barrel rows are not Connection Culv= lines. Three identical barrels are group 0;
     a later invert pair is group 1."""
@@ -686,6 +706,33 @@ def hecras_qa_find_plan_hdf_from_a_dam_folder():
 
 
 @test
+def hecras_qa_find_g01_in_the_stage_project_and_honours_geom_file():
+    """Dam-folder QA copies the HDF into _hecras; the .g01 stays in the stage project.
+    Geom File=g02 must win over a sibling .g01."""
+    d = tempfile.mkdtemp()
+    proj = tempfile.mkdtemp()
+    try:
+        keep = os.path.join(d, "_hecras")
+        os.makedirs(keep)
+        hdf = os.path.join(keep, "hyd48.p01.hdf")
+        open(hdf, "wb").write(b"not-hdf")
+        with open(os.path.join(keep, "hecras_stage.json"), "w", encoding="utf-8") as f:
+            json.dump({"project": proj, "results_hdf": hdf}, f)
+        g01 = os.path.join(proj, "hyd48.g01")
+        open(g01, "w").write("g01")
+        assert qa.find_g01(hdf) == g01
+        g02 = os.path.join(proj, "hyd48.g02")
+        open(g02, "w").write("g02")
+        with open(os.path.join(proj, "hyd48.p01"), "w", encoding="ascii") as f:
+            f.write("Plan Title=t\nGeom File=g02\n")
+        assert qa.find_g01(hdf) == g02
+        assert qa.find_plan_hdf(d) == hdf
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(proj, ignore_errors=True)
+
+
+@test
 def hecras_qa_run_stage_calls_the_module_after_run_quality():
     src = open(os.path.join(os.path.dirname(qa.__file__), "hecras_engine.py"),
                encoding="utf-8").read()
@@ -741,6 +788,34 @@ def hecras_qa_assess_notes_other_2d_areas():
     report = qa.assess(th._FakeH5(layout, root))
     assert report["area"] == "Perimeter 1"
     assert any("2D flow areas" in n for n in report["notes"]), report["notes"]
+
+
+@test
+def hecras_qa_breaklines_do_not_borrow_another_2d_area():
+    """A file-wide breakline fallback must not treat another 2D area's channel as this one's."""
+    layout, root, _z = _qa_layout()
+    g = GEO.format("Perimeter 1")
+    for k in list(layout):
+        if k.startswith(g + "Break Lines"):
+            del layout[k]
+    g2 = GEO.format("Perimeter 2")
+    layout[g2 + "Cells Center Coordinate"] = (np.zeros((4, 2)), {})
+    layout[g2 + "Cells Minimum Elevation"] = (
+        np.zeros(4), {"Units": np.bytes_(b"ft")})
+    bdt = np.dtype([("Name", "S32")])
+    layout[g2 + "Break Lines/Attributes"] = (np.array([(b"Channel other",)], dtype=bdt), {})
+    layout[g2 + "Break Lines/Polyline Info"] = (np.array([[0, 2]], dtype=np.int32), {})
+    layout[g2 + "Break Lines/Polyline Points"] = (
+        np.array([[1010.0, 2015.0], [1030.0, 2015.0]]), {})
+    f, close = qa._open(th._FakeH5(layout, root))
+    try:
+        cat = qa.hecras.Catalog(f)
+        lay = qa.hecras.discover(cat)
+        breaks, _bcs, channel = qa._break_and_bc_lines(cat, lay["area"], lay.get("areas"))
+        assert channel == [], channel
+        assert not any("Channel other" in r["name"] for r in breaks), breaks
+    finally:
+        close()
 
 
 @test
@@ -828,3 +903,29 @@ def hecras_qa_propose_fixes_without_g01_notes_in_written_reports():
     finally:
         shutil.rmtree(d, ignore_errors=True)
         shutil.rmtree(out, ignore_errors=True)
+
+
+@test
+def hecras_qa_sidecar_messages_follow_the_stage_project():
+    """A _hecras HDF copy with no compute-message text still reads computeMsgs.txt from
+    the stage project folder."""
+    _need_h5py()
+    layout, root, _z = _qa_layout()
+    del layout["Results/Summary/Compute Messages (text)"]
+    d = tempfile.mkdtemp()
+    proj = tempfile.mkdtemp()
+    try:
+        keep = os.path.join(d, "_hecras")
+        os.makedirs(keep)
+        hdf = os.path.join(keep, "hyd48.p01.hdf")
+        th._write_h5(hdf, layout, root)
+        with open(os.path.join(keep, "hecras_stage.json"), "w", encoding="utf-8") as f:
+            json.dump({"project": proj, "results_hdf": hdf}, f)
+        with open(os.path.join(proj, "hyd48.p01.computeMsgs.txt"), "w", encoding="latin-1") as f:
+            f.write("Maximum iteration location: Cell 3\n")
+        report = qa.assess(hdf)
+        assert report["messages"].get("iteration_cap_count") == 1, report["messages"]
+        assert _st(report, "iteration caps") == "warn", report
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(proj, ignore_errors=True)

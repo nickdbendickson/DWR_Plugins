@@ -43,6 +43,7 @@ STORAGE_WARN_FRAC = 0.20                  # (Volume Ending - Starting) / inflow
 STEEP_NEAR_FT = 100.0                     # only channel cells this close to a channel breakline
 CHANNEL_NAME_RE = re.compile(r"channel|thalweg|\bstream\b|\bcreek\b|\briver\b|\bditch\b",
                              re.I)
+PLAN_HDF_RE = re.compile(r"(.+)\.p(\d+)\.(?:tmp\.)?hdf$", re.I)
 BREACH_NAME_RE = re.compile(r"\bbreach\b", re.I)
 GUESS_NAME_RE = re.compile(r"^\s*guess|\bguess[_ ]", re.I)
 WORST_N = 10
@@ -311,9 +312,10 @@ def barrel_index_base(n, messages=None, cell_min=None, barrels=None):
     A stored 0 cannot be 1-based; a stored n cannot be 0-based. Those beat elevation
     matching. Compute-message 'Cell N cell elev: Z' is 1-based: when that elevation matches
     cell_min[N-1] and not cell_min[N], a table that stores N is 1-based (Raleigh: both the
-    message and Barrels/Downstream Cells said 92513, whose bed is cell_min[92512]). A flat
-    bed matches both neighbours, so a tie falls through to 0-based rather than shifting
-    every barrel by one."""
+    message and Barrels/Downstream Cells said 92513, whose bed is cell_min[92512]). A table
+    that stores N-1 instead is 0-based even when the message elevation matches cell_min[N-1].
+    A flat bed matches both neighbours, so a tie falls through to 0-based rather than
+    shifting every barrel by one."""
     ids = []
     for b in barrels or ():
         ids.extend(int(c) for c in (b.get("cells") or ()) if c is not None)
@@ -321,16 +323,26 @@ def barrel_index_base(n, messages=None, cell_min=None, barrels=None):
         return 0
     if ids and n in ids:
         return 1
+    idset = set(ids)
     votes_0 = votes_1 = 0
     z = None if cell_min is None else np.asarray(cell_min, float).reshape(-1)
     for m in (messages or {}).get("inverts_below_cell") or []:
         c1, elev = m.get("cell_1"), _num(m.get("cell_elev_ft"))
         if not c1 or elev is None or z is None:
             continue
-        if 0 <= c1 < n and c1 < len(z) and np.isfinite(z[c1]) and abs(float(z[c1]) - elev) < 0.02:
+        match_1 = (1 <= c1 <= n and np.isfinite(z[c1 - 1]) and
+                   abs(float(z[c1 - 1]) - elev) < 0.02)
+        match_0 = (0 <= c1 < n and c1 < len(z) and np.isfinite(z[c1]) and
+                   abs(float(z[c1]) - elev) < 0.02)
+        if match_1 and match_0:
+            continue
+        if match_1:
+            if c1 in idset:
+                votes_1 += 1
+            elif (c1 - 1) in idset:
+                votes_0 += 1
+        elif match_0 and c1 in idset:
             votes_0 += 1
-        if 1 <= c1 <= n and np.isfinite(z[c1 - 1]) and abs(float(z[c1 - 1]) - elev) < 0.02:
-            votes_1 += 1
     if votes_1 > votes_0:
         return 1
     return 0
@@ -597,18 +609,22 @@ def _int_cells(arr):
     return a
 
 
-def _polylines(cat, under=None, area=None):
+def _polylines(cat, under=None, area=None, forbid_areas=()):
     """HEC-RAS polyline tables: Attributes.Name + Polyline Info (start, count) + Points.
 
     Each Polyline Points dataset is paired with Info / Attributes in the same group, so two
-    Break Lines folders (channel and breach) are both read."""
+    Break Lines folders (channel and breach) are both read. `forbid_areas` drops lines whose
+    path sits under another 2D area (used when falling back to a file-wide search)."""
     pts_hits = cat.find(("polyline", "points"), under=under, area=area)
     if not pts_hits:
         pts_hits = cat.find("polyline points", under=under, area=area)
     info_hits = cat.find(("polyline", "info"), under=under, area=area)
     att_hits = cat.find("attributes", exact=True, under=under, area=area)
+    forbid = {hecras._norm(a) for a in forbid_areas if a}
     out = []
     for ppath, pobj in pts_hits:
+        if forbid and any(hecras._norm(p) in forbid for p in ppath.split("/")[:-1]):
+            continue
         geo = ppath.rsplit("/", 1)[0]
         info_hit = next((h for h in info_hits if h[0].rsplit("/", 1)[0] == geo), None)
         att_hit = next((h for h in att_hits if h[0].rsplit("/", 1)[0] == geo), None)
@@ -639,15 +655,16 @@ def _polylines(cat, under=None, area=None):
     return out
 
 
-def _break_and_bc_lines(cat, area):
+def _break_and_bc_lines(cat, area, all_areas=None):
     """Breaklines and boundary-condition polylines of the 2D area, plus channel-only lines."""
+    others = [a for a in (all_areas or ()) if a and hecras._norm(a) != hecras._norm(area)]
     breaks, bcs = [], []
     for under, bucket in (("break line", breaks), ("breakline", breaks),
                           ("boundary condition", bcs), ("bc line", bcs)):
         try:
             hits = _polylines(cat, under=under, area=area)
             if not hits:
-                hits = _polylines(cat, under=under)
+                hits = _polylines(cat, under=under, forbid_areas=others)
             bucket.extend(hits)
         except Exception:                                # noqa - optional tables
             pass
@@ -1010,7 +1027,8 @@ def log_lines(report):
     return out
 
 
-def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
+def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None,
+           extra_dirs=None):
     """Read-only QA of a plan HDF (path or open h5py-like file)."""
     notes = []
     checks = []
@@ -1077,7 +1095,7 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
         areas = _arr(area_hit[0]) if area_hit else None
         if areas is not None:
             areas = np.asarray(areas, float).reshape(-1)[:n]
-        breaks, bcs, channel = _break_and_bc_lines(cat, area_name)
+        breaks, bcs, channel = _break_and_bc_lines(cat, area_name, lay.get("areas"))
         near_lines = [r["line"] for r in breaks + bcs]
         chan_lines = [r["line"] for r in channel]
 
@@ -1121,13 +1139,9 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
         # 3. compute messages (needed to tell 0- vs 1-based barrel cell ids)
         text = messages_text if messages_text is not None else _messages_from_cat(cat)
         if not text and isinstance(hdf, str):
-            base = os.path.basename(hdf)
-            m = re.match(r"(.+)\.p(\d+)\.(?:tmp\.)?hdf$", base, re.I)
-            if m:
-                cm = he.compute_messages(os.path.dirname(hdf), m.group(1), m.group(2))
-                text = cm.get("text") or ""
-                if cm.get("source"):
-                    report["messages_source"] = cm["source"]
+            text, src = _sidecar_compute_messages(hdf, extra_dirs=extra_dirs)
+            if src:
+                report["messages_source"] = src
         msg = scale_messages_to_ft(parse_compute_messages(text), to_ft)
         if not text:
             # Empty / missing compute messages is not "zero iteration caps".
@@ -1716,17 +1730,111 @@ def find_plan_hdf(path):
     return sorted(hits)[0]
 
 
-def find_g01(hdf, given=None):
+def _search_dirs_for_hdf(hdf, extra_dirs=None):
+    """Folders that may hold the plan's .g0x / computeMsgs.txt: beside the HDF, then the
+    dam folder, `_hecras/model`, and hecras_stage.json `project` when the HDF is a copy."""
+    hdf = os.path.abspath(hdf)
+    d = os.path.dirname(hdf)
+    out = [d]
+    if os.path.basename(d).lower() == "_hecras":
+        parent = os.path.dirname(d)
+        if parent:
+            out.append(parent)
+        model = os.path.join(d, "model")
+        if os.path.isdir(model):
+            out.append(model)
+        stage_p = os.path.join(d, "hecras_stage.json")
+        if os.path.isfile(stage_p):
+            try:
+                with open(stage_p, encoding="utf-8") as f:
+                    st = json.load(f) or {}
+            except (OSError, ValueError):
+                st = {}
+            proj = st.get("project")
+            if proj and os.path.isdir(proj):
+                out.append(os.path.abspath(proj))
+    for p in extra_dirs or ():
+        if p and os.path.isdir(p):
+            out.append(os.path.abspath(p))
+    seen, dirs = set(), []
+    for p in out:
+        if p not in seen:
+            seen.add(p)
+            dirs.append(p)
+    return dirs
+
+
+def _plan_geom_name(stem, dirs, plan=None):
+    """`hyd48.g02` from the plan file's Geom File=, else None."""
+    names = []
+    if plan:
+        names.append("{}.p{}".format(stem, plan))
+        if len(plan) == 1:
+            names.append("{}.p0{}".format(stem, plan))
+    plan_path = None
+    for folder in dirs:
+        try:
+            files = os.listdir(folder)
+        except OSError:
+            continue
+        low = {x.lower(): x for x in files}
+        if names:
+            hits = [low[n.lower()] for n in names if n.lower() in low]
+        else:
+            hits = sorted(n for n in files
+                          if re.match(r"{}\.p\d+$".format(re.escape(stem)), n, re.I))
+        if hits:
+            plan_path = os.path.join(folder, hits[0])
+            break
+    if not plan_path:
+        return None
+    try:
+        with open(plan_path, encoding="ascii", errors="replace") as f:
+            txt = f.read()
+    except OSError:
+        return None
+    for line in txt.splitlines():
+        k, _, v = line.partition("=")
+        if k.strip() == "Geom File":
+            g = v.strip().lstrip("gG") or "01"
+            if g.isdigit():
+                return "{}.g{}".format(stem, g.zfill(2) if len(g) < 2 else g)
+            return None
+    return None
+
+
+def _sidecar_compute_messages(hdf, extra_dirs=None):
+    """computeMsgs.txt (or a plan HDF) beside the results copy or in the stage project."""
+    m = PLAN_HDF_RE.match(os.path.basename(hdf))
+    if not m:
+        return "", ""
+    for folder in _search_dirs_for_hdf(hdf, extra_dirs=extra_dirs):
+        cm = he.compute_messages(folder, m.group(1), m.group(2))
+        text = cm.get("text") or ""
+        if text:
+            return text, cm.get("source") or ""
+    return "", ""
+
+
+def find_g01(hdf, given=None, extra_dirs=None):
     if given:
         return given
     hdf = os.path.abspath(hdf)
-    d, base = os.path.dirname(hdf), os.path.basename(hdf)
-    m = re.match(r"(.+)\.p\d+\.(?:tmp\.)?hdf$", base, re.I)
-    stem = m.group(1) if m else os.path.splitext(base)[0]
-    for n in (stem + ".g01", stem + ".g02", stem + ".g03"):
-        p = os.path.join(d, n)
-        if os.path.isfile(p):
-            return p
+    dirs = _search_dirs_for_hdf(hdf, extra_dirs=extra_dirs)
+    m = PLAN_HDF_RE.match(os.path.basename(hdf))
+    stem = m.group(1) if m else os.path.splitext(os.path.basename(hdf))[0]
+    plan = m.group(2) if m else None
+    names = []
+    planned = _plan_geom_name(stem, dirs, plan=plan)
+    if planned:
+        names.append(planned)
+    else:
+        names.extend([stem + ".g01", stem + ".g02", stem + ".g03"])
+    for folder in dirs:
+        for n in names:
+            p = os.path.join(folder, n)
+            if os.path.isfile(p):
+                return p
     return None
 
 
@@ -1734,10 +1842,11 @@ def run_on_plan(path, out_dir=None, g01=None, messages_text=None, propose_fixes=
                 accept_path=None, overwrite=False, crs=None, units_fallback=None):
     """Assess a plan HDF (or a folder that holds one), write reports, optionally a .g01 copy."""
     hdf = find_plan_hdf(path)
-    g01 = find_g01(hdf, g01)
+    extra = [os.path.abspath(path)] if os.path.isdir(path) else []
+    g01 = find_g01(hdf, g01, extra_dirs=extra)
     out_dir = os.path.abspath(out_dir or os.path.dirname(hdf))
     report = assess(hdf, messages_text=messages_text, g01=g01,
-                    units_fallback=units_fallback)
+                    units_fallback=units_fallback, extra_dirs=extra)
     # Read-only QA reports first so a later invert-copy refusal cannot drop them.
     write_reports(report, out_dir, crs=crs)
     extra_files = {}
