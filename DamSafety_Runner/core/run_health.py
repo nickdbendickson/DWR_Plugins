@@ -23,11 +23,11 @@ Checks (each skipped when the report does not carry what it needs):
                 against the run's edge tolerance (default 1 ft): warn over it (the extent may
                 be limited by the model's edge). 3.173.0: also HEC-RAS's deepest water against
                 a closed wall of its 2D area (away from its boundary-condition lines).
-  WSE error     (3.212.0) HEC-RAS's largest cell water-surface error: warn over 0.1 ft, fail
+  WSE error     (3.214.0) HEC-RAS's largest cell water-surface error: warn over 0.1 ft, fail
                 over 1 ft (hecras_quality["max_ws_error_ft"]).
-  storage remaining  (3.212.0) HEC-RAS (Volume Ending − Starting) / inflow: warn over 20 %, or
+  storage remaining  (3.214.0) HEC-RAS (Volume Ending − Starting) / inflow: warn over 20 %, or
                 when hecras_quality says the outflow is still rising.
-  iteration caps  (3.212.0) HEC-RAS compute-message "Maximum iteration location" / 2D
+  iteration caps  (3.214.0) HEC-RAS compute-message "Maximum iteration location" / 2D
                 iteration-cap records, counted by core/hecras_qa.py: warn when any were parsed.
   reservoir storage  (3.113.0) a carved reservoir bed (core/reservoir_carve.py, bowl or valley):
                 its volume at the top of dam against the storage curve's: pass within 2 %, warn
@@ -45,9 +45,9 @@ COVERAGE_WARN = 0.98
 VOLUME_FAIL_RATIO = 1.02        # 3.111.0
 VOLUME_WARN_RATIO = 1.005       # = anuga_model.VOLUME_CHECK_LIMIT
 EDGE_TOL_FT = 1.0               # = workflow.RunSettings.edge_tolerance_ft's default
-WS_ERROR_WARN_FT = 0.1          # 3.212.0: = hecras_qa.WS_ERROR_WARN_FT
-WS_ERROR_FAIL_FT = 1.0          # 3.212.0: = hecras_qa.WS_ERROR_FAIL_FT
-STORAGE_WARN_FRAC = 0.20        # 3.212.0: = hecras_qa.STORAGE_WARN_FRAC
+WS_ERROR_WARN_FT = 0.1          # 3.214.0: = hecras_qa.WS_ERROR_WARN_FT
+WS_ERROR_FAIL_FT = 1.0          # 3.214.0: = hecras_qa.WS_ERROR_FAIL_FT
+STORAGE_WARN_FRAC = 0.20        # 3.214.0: = hecras_qa.STORAGE_WARN_FRAC
 SUBMITTAL_CHECKS = ("mass balance", "volume balance", "edge depth", "extent",
                     "reservoir storage", "WSE error", "storage remaining")
 RESERVOIR_TOL_PCT = 2.0         # 3.113.0: = reservoir_carve.VOL_TOL
@@ -181,7 +181,7 @@ def assess(rep):
         else:
             add("edge depth", "pass", "{} on the model edge".format(txt))
 
-    # 3.212.0: HEC-RAS cell water-surface error, storage left at the end, iteration caps
+    # 3.214.0: HEC-RAS cell water-surface error, storage left at the end, iteration caps
     wserr = _num(hq.get("max_ws_error_ft"))
     if wserr is not None:
         st = "fail" if wserr > WS_ERROR_FAIL_FT else "warn" if wserr > WS_ERROR_WARN_FT else "pass"
