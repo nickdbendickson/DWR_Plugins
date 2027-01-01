@@ -1,0 +1,1489 @@
+"""Read-only HEC-RAS QA of a finished plan HDF (Runner 3.209.0).
+
+The Runner's pre-run mesh and structure checks (boannmesh.quality, hecras_structures.cells_check)
+use the computation points and the terrain the Runner sampled. On a real 2D SWE-ELM model
+(Raleigh DWR-2710, HEC-RAS 6.6, 94,716 cells) those disagreed with the cells HEC-RAS actually
+connected, and HEC-RAS's own invert / weir / iteration warnings were only excerpted when they
+said ERROR. This module reads HEC-RAS's tables and compute messages from the finished plan HDF.
+
+    assess(hdf) -> report dict. Never writes the input. Never raises on a readable file:
+                   what cannot be read is listed in notes.
+    write_reports(report, out_dir) -> hecras_qa.json, hecras_qa.md, hecras_qa.geojson
+    propose_invert_copy(g01, report, dest, accept=) -> a COPY of the .g01 with accepted
+                   invert reseats only (surveyed inverts are never applied).
+
+CLI:  python -m nd_breach_runner.core.hecras_qa PLAN.p##.hdf [--out DIR]
+      ndbreach_cli.py hecras-qa PLAN.p##.hdf [--out DIR] [--propose-fixes] [--accept LOG.csv]
+
+Needs numpy. Reading an HDF needs h5py (the same optional package core/hecras.py uses).
+"""
+import csv
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+
+import numpy as np
+
+from . import hecras
+from . import hecras_engine as he
+from . import hecras_structures as hs
+from .boannmesh import RATIO_WARN
+
+# --- thresholds (Raleigh DWR-2710 and the run-health card) -------------------------------
+FIT_MARGIN_FT = hs.FIT_MARGIN_FT          # 0.05 ft: invert / weir vs the connected cell
+SIZE_JUMP_RATIO = RATIO_WARN              # 4x neighbour area, same as boannmesh.quality
+SIZE_JUMP_NEAR_CELLS = 2.0                # hops of typical cell size to a BC or breakline
+WEIR_RAISE_FT = 0.1                       # compute-message "weir was raised" amount
+WS_ERROR_WARN_FT = 0.1                    # run_health: warn above this
+WS_ERROR_FAIL_FT = 1.0                    # run_health: fail above this
+STORAGE_WARN_FRAC = 0.20                  # (Volume Ending - Starting) / inflow
+STEEP_NEAR_FT = 100.0                     # only channel cells this close to a channel breakline
+CHANNEL_NAME_RE = re.compile(r"channel|thalweg|\bstream\b|\bcreek\b|\briver\b|\bditch\b",
+                             re.I)
+BREACH_NAME_RE = re.compile(r"\bbreach\b", re.I)
+GUESS_NAME_RE = re.compile(r"^\s*guess|\bguess[_ ]", re.I)
+WORST_N = 10
+QA_JSON = "hecras_qa.json"
+QA_MD = "hecras_qa.md"
+QA_GEOJSON = "hecras_qa.geojson"
+QA_CHANGES_CSV = "hecras_qa_changes.csv"
+QA_CHANGES_JSON = "hecras_qa_changes.json"
+ACCEPT_WORDS = ("yes", "y", "x", "1", "true", "accept", "accepted", "ok")
+ST_FLAGGED = "flagged"
+ST_ACCEPTED = "applied_accepted"
+ST_NOT_ACCEPTED = "not_applied"
+ST_SURVEYED = "surveyed_flag_only"
+ST_STALE = "accept_stale"
+LOG_COLUMNS = ("item_id", "accept", "status", "connection", "end", "origin",
+               "hdf_cells", "invert_ft", "lowest_cell_min_ft", "highest_cell_min_ft",
+               "proposed_ft", "change_ft", "reason")
+
+
+def plugin_version():
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "metadata.txt")
+    try:
+        with open(p, encoding="utf-8") as f:
+            for ln in f:
+                if ln.startswith("version="):
+                    return ln.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return "?"
+
+
+def _num(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if np.isfinite(v) else None
+
+
+def _jsonable(obj):
+    if obj is None or isinstance(obj, (str, bool, int)):
+        return obj
+    if isinstance(obj, float):
+        return None if not np.isfinite(obj) else obj
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating,)):
+        v = float(obj)
+        return None if not np.isfinite(v) else v
+    if isinstance(obj, (list, tuple)):
+        return [_jsonable(x) for x in obj]
+    if isinstance(obj, dict):
+        return {str(k): _jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, np.ndarray):
+        return _jsonable(obj.tolist())
+    return str(obj)
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _round(v, nd=3):
+    v = _num(v)
+    return None if v is None else round(v, nd)
+
+
+def is_guessed_name(name):
+    """True when the connection name marks a guessed / terrain-derived culvert."""
+    return bool(name) and bool(GUESS_NAME_RE.search(str(name)))
+
+
+def is_channel_name(name):
+    s = str(name or "")
+    return bool(CHANNEL_NAME_RE.search(s)) and not BREACH_NAME_RE.search(s)
+
+
+# --- compute messages --------------------------------------------------------------------
+_INVERT_RE = re.compile(
+    r"(?P<name>.+?)\s+Culvert\s+#?(?P<culv>\S+)\s+Elev\s+"
+    r"(?P<end>US|DS|Up|Dn|Upstream|Downstream)\s*:\s*(?P<inv>[-+]?\d+(?:\.\d+)?)\s+"
+    r"Cell\s+(?P<cell>\d+)\s+cell\s*elev\s*:\s*(?P<elev>[-+]?\d+(?:\.\d+)?)",
+    re.I)
+_WEIR_RE = re.compile(
+    r"weir was raised a maximum of\s+(?P<ft>[-+]?\d+(?:\.\d+)?)\s*"
+    r"(?:ft|feet)?\s+at station\s+(?P<sta>[-+]?\d+(?:\.\d+)?)",
+    re.I)
+_ITER_CELL_RE = re.compile(r"\bcells?\s+(\d+)\b", re.I)
+_ITER_LINE_RE = re.compile(
+    r"maximum iteration|max(?:imum)? iterations|iteration(?:s)? (?:limit|cap)|"
+    r"2d iteration", re.I)
+_LOWER_LINE_RE = re.compile(r"lower than the cell|invert elevation is lower", re.I)
+
+
+def parse_compute_messages(text):
+    """Invert-below-cell, weir-raised and iteration-cap records from HEC-RAS compute text.
+
+    Cell numbers in the messages are HEC-RAS's 1-based cell ids. Iteration records are grouped
+    by that 1-based id. Does not require an HDF."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    inverts, weirs, caps = [], [], []
+    cap_by_cell = {}
+    for raw in text.splitlines():
+        ln = raw.strip()
+        if not ln:
+            continue
+        for m in _INVERT_RE.finditer(ln):
+            end = m.group("end").lower()
+            if end in ("up", "upstream"):
+                end = "us"
+            elif end in ("dn", "downstream"):
+                end = "ds"
+            inverts.append({
+                "connection": m.group("name").strip(" :-"),
+                "culvert": m.group("culv"),
+                "end": end,
+                "invert_ft": _round(m.group("inv"), 3),
+                "cell_1": int(m.group("cell")),
+                "cell_elev_ft": _round(m.group("elev"), 3),
+                "line": ln,
+            })
+        for m in _WEIR_RE.finditer(ln):
+            ft = _round(m.group("ft"), 3)
+            weirs.append({
+                "raise_ft": ft,
+                "station": _round(m.group("sta"), 3),
+                "flag": bool(ft is not None and ft >= WEIR_RAISE_FT - 1e-9),
+                "line": ln,
+            })
+        if _ITER_LINE_RE.search(ln):
+            cells = [int(x) for x in _ITER_CELL_RE.findall(ln)]
+            if not cells:
+                caps.append({"cell_1": None, "line": ln})
+                continue
+            for c in cells:
+                caps.append({"cell_1": c, "line": ln})
+                cap_by_cell[c] = cap_by_cell.get(c, 0) + 1
+    by_cell = [{"cell_1": c, "count": n} for c, n in sorted(cap_by_cell.items(),
+                                                            key=lambda kv: (-kv[1], kv[0]))]
+    return {
+        "inverts_below_cell": inverts,
+        "weir_raised": weirs,
+        "iteration_caps": caps,
+        "iteration_cap_count": len(caps),
+        "iteration_cap_cells": len(cap_by_cell),
+        "iteration_by_cell": by_cell[:50],
+        "lower_than_cell_lines": sum(1 for ln in text.splitlines() if _LOWER_LINE_RE.search(ln)),
+    }
+
+
+# --- array-level checks (no HDF) ---------------------------------------------------------
+def neighbour_area_ratios(area, faces, n=None):
+    """Per-face neighbour area ratio and the per-cell maximum, from Cells Surface Area and
+    Faces Cell Indexes. `faces` is (F, 2). Ghost / negative indexes are skipped."""
+    area = np.asarray(area, float).reshape(-1)
+    fc = np.asarray(faces)
+    if fc.ndim != 2 or fc.shape[1] < 2:
+        return {"ratio": np.zeros(0), "i": np.zeros(0, np.int64), "j": np.zeros(0, np.int64),
+                "cell_ratio": np.ones(len(area))}
+    n = int(n if n is not None else len(area))
+    a = fc[:, 0].astype(np.int64)
+    b = fc[:, 1].astype(np.int64)
+    ok = (a >= 0) & (b >= 0) & (a < n) & (b < n) & (a < len(area)) & (b < len(area))
+    a, b = a[ok], b[ok]
+    ai, aj = area[a], area[b]
+    lo = np.minimum(ai, aj)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.where(lo > 0, np.maximum(ai, aj) / lo, np.inf)
+    cell_ratio = np.ones(n)
+    if len(a):
+        np.maximum.at(cell_ratio, a, ratio)
+        np.maximum.at(cell_ratio, b, ratio)
+    return {"ratio": ratio, "i": a, "j": b, "cell_ratio": cell_ratio}
+
+
+def size_jumps(area, faces, xy, lines=(), n=None, ratio_warn=SIZE_JUMP_RATIO,
+               near_cells=SIZE_JUMP_NEAR_CELLS):
+    """Neighbour area-ratio jumps. `lines` are BC / break polylines; jumps within `near_cells`
+    typical cell sizes of one are high priority (the Raleigh 6.7x jump sat on the breach
+    inflow line)."""
+    area = np.asarray(area, float).reshape(-1)
+    n = int(n if n is not None else len(area))
+    got = neighbour_area_ratios(area, faces, n)
+    ratio, i, j = got["ratio"], got["i"], got["j"]
+    big = np.isfinite(ratio) & (ratio > ratio_warn)
+    typ = float(np.sqrt(np.nanmedian(area[:n][np.isfinite(area[:n]) & (area[:n] > 0)]))) \
+        if n and np.isfinite(area[:n]).any() else 0.0
+    near = np.zeros(n, dtype=bool)
+    if lines and typ > 0 and n:
+        x = np.asarray(xy, float).reshape(-1, 2)[:n, 0]
+        y = np.asarray(xy, float).reshape(-1, 2)[:n, 1]
+        d = he._dist_to_lines(x, y, lines)
+        near = np.isfinite(d) & (d <= near_cells * typ)
+    rows = []
+    order = np.argsort(-np.where(np.isfinite(ratio), ratio, -1.0))
+    for k in order:
+        if not big[k]:
+            break
+        ci, cj = int(i[k]), int(j[k])
+        pri = bool(near[ci] or near[cj]) if ci < n and cj < n else False
+        rows.append({
+            "cells": [ci, cj],
+            "cells_1": [ci + 1, cj + 1],
+            "ratio": _round(float(ratio[k]), 2),
+            "areas": [_round(float(area[ci]), 1), _round(float(area[cj]), 1)],
+            "priority": pri,
+            "near_bc_or_breakline": pri,
+        })
+    pri_cells = sorted({c for r in rows if r["priority"] for c in r["cells"]})
+    return {
+        "max_ratio": _round(float(np.nanmax(ratio)), 2) if len(ratio) and np.isfinite(ratio).any()
+        else None,
+        "n_faces_over": int(big.sum()),
+        "n_priority": int(sum(1 for r in rows if r["priority"])),
+        "typical_cell_ft": _round(typ, 2),
+        "jumps": rows[:200],
+        "worst": rows[:WORST_N],
+        "priority_cells": pri_cells,
+        "cell_ratio": got["cell_ratio"],
+    }
+
+
+def cells_1_to_0(cells, n):
+    """HEC-RAS compute-message / UI cell numbers are 1-based; mesh arrays are 0-based."""
+    out = []
+    for c in cells or ():
+        try:
+            c = int(c)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= c <= n:
+            out.append(c - 1)
+    return out
+
+
+def barrel_index_base(n, messages=None, cell_min=None, barrels=None):
+    """0 if HDF barrel cell ids are 0-based (Faces Cell Indexes convention), 1 if they are
+    the 1-based numbers HEC-RAS prints.
+
+    Compute-message 'Cell N cell elev: Z' is 1-based. When that elevation matches
+    cell_min[N-1] and not cell_min[N], the barrel table that stores N is 1-based (Raleigh:
+    both the message and Barrels/Downstream Cells said 92513, whose bed is cell_min[92512]).
+    A stored 0 is always 0-based; a stored n with no 0 is 1-based."""
+    votes_0 = votes_1 = 0
+    z = None if cell_min is None else np.asarray(cell_min, float).reshape(-1)
+    for m in (messages or {}).get("inverts_below_cell") or []:
+        c1, elev = m.get("cell_1"), _num(m.get("cell_elev_ft"))
+        if not c1 or elev is None or z is None:
+            continue
+        if 0 <= c1 < n and c1 < len(z) and np.isfinite(z[c1]) and abs(float(z[c1]) - elev) < 0.02:
+            votes_0 += 1
+        if 1 <= c1 <= n and np.isfinite(z[c1 - 1]) and abs(float(z[c1 - 1]) - elev) < 0.02:
+            votes_1 += 1
+    if votes_1 > votes_0:
+        return 1
+    if votes_0 > votes_1:
+        return 0
+    ids = []
+    for b in barrels or ():
+        ids.extend(int(c) for c in (b.get("cells") or ()) if c is not None)
+    if ids and min(ids) >= 1 and n in ids:
+        return 1
+    return 0
+
+
+def align_barrel_cells(barrels, n, messages=None, cell_min=None):
+    """Copy of `barrels` with `cells` mapped to 0-based indexes."""
+    base = barrel_index_base(n, messages=messages, cell_min=cell_min, barrels=barrels)
+    out = []
+    for b in barrels:
+        rec = dict(b)
+        cells = []
+        for c in b.get("cells") or ():
+            try:
+                c = int(c)
+            except (TypeError, ValueError):
+                continue
+            if base == 1:
+                if 1 <= c <= n:
+                    cells.append(c - 1)
+            else:
+                if 0 <= c < n:
+                    cells.append(c)
+                elif c == n:
+                    cells.append(c - 1)
+        rec["cells"] = cells
+        rec["hdf_cell_base"] = base
+        out.append(rec)
+    return out
+
+
+def invert_vs_connected_cells(barrels, cell_min, margin_ft=FIT_MARGIN_FT):
+    """Each barrel end against the cell(s) HEC-RAS listed on that end.
+
+    Flag when the invert is below any connected cell minimum + `margin_ft` (the same seat
+    `hecras_structures.fit_to_cells` uses). Proposed reseat is the highest connected cell
+    min + margin (what silences HEC-RAS's warning). Surveyed vs guessed is the caller's
+    `origin` on each barrel. `barrels`: iterable of dicts with connection, end ('us'/'ds'),
+    invert_ft, cells [int, 0-based], origin ('guess'|'terrain'|'surveyed'|None)."""
+    z = np.asarray(cell_min, float).reshape(-1)
+    n = len(z)
+    out = []
+    for b in barrels:
+        cells = []
+        for c in b.get("cells") or ():
+            c = int(c)
+            if 0 <= c < n:
+                cells.append(c)
+            elif 1 <= c <= n:
+                cells.append(c - 1)
+        if not cells:
+            continue
+        mins = [float(z[c]) for c in cells if np.isfinite(z[c])]
+        if not mins:
+            continue
+        lo, hi = min(mins), max(mins)
+        inv = _num(b.get("invert_ft"))
+        if inv is None:
+            continue
+        below_any = inv < hi + margin_ft - 1e-9
+        below_lo = inv < lo + margin_ft - 1e-9
+        proposed = _round(hi + margin_ft, 2)
+        origin = (b.get("origin") or ("guess" if is_guessed_name(b.get("connection"))
+                                      else "surveyed"))
+        if below_any:
+            out.append({
+                "connection": b.get("connection") or "",
+                "culvert": b.get("culvert") or "",
+                "end": b.get("end") or "",
+                "origin": origin,
+                "invert_ft": _round(inv, 3),
+                "cells": cells,
+                "cells_1": [c + 1 for c in cells],
+                "lowest_cell_min_ft": _round(lo, 3),
+                "highest_cell_min_ft": _round(hi, 3),
+                "below_lowest": below_lo,
+                "deficit_ft": _round(hi - inv, 3),
+                "proposed_ft": proposed,
+                "change_ft": _round(proposed - inv, 3),
+                "apply": origin in ("guess", "terrain"),
+            })
+    return out
+
+
+def steep_channel_faces(cell_min, faces, xy, channel_lines, error_ft=None, cap_cells=None,
+                        n=None, near_ft=STEEP_NEAR_FT, top_frac=0.01, top_min=15):
+    """Steep neighbour bed steps, flagged only on cells near a channel breakline that also
+    show a high WSE error or an iteration-cap hit. A plain steepness rule on Raleigh flagged
+    about 27,000 cells; this join is the useful check."""
+    z = np.asarray(cell_min, float).reshape(-1)
+    n = int(n if n is not None else len(z))
+    fc = np.asarray(faces)
+    drop = np.zeros(n)
+    if fc.ndim == 2 and fc.shape[1] >= 2 and n:
+        a = fc[:, 0].astype(np.int64)
+        b = fc[:, 1].astype(np.int64)
+        ok = (a >= 0) & (b >= 0) & (a < n) & (b < n) & (a < len(z)) & (b < len(z))
+        a, b = a[ok], b[ok]
+        if len(a):
+            dz = np.abs(z[a] - z[b])
+            np.maximum.at(drop, a, dz)
+            np.maximum.at(drop, b, dz)
+    near = np.zeros(n, dtype=bool)
+    if channel_lines and n:
+        p = np.asarray(xy, float).reshape(-1, 2)[:n]
+        d = he._dist_to_lines(p[:, 0], p[:, 1], channel_lines)
+        near = np.isfinite(d) & (d <= near_ft)
+    err = np.zeros(n)
+    if error_ft is not None:
+        e = np.asarray(error_ft, float).reshape(-1)
+        m = min(n, len(e))
+        err[:m] = np.nan_to_num(np.abs(e[:m]), nan=0.0)
+    caps = np.zeros(n, dtype=bool)
+    for c in cap_cells or ():
+        c = int(c)
+        if 0 <= c < n:
+            caps[c] = True
+        elif 1 <= c <= n:
+            caps[c - 1] = True
+    if n and err.any():
+        k = max(top_min, int(np.ceil(top_frac * n)))
+        thr = float(np.partition(err, n - k)[n - k]) if k < n else 0.0
+        high_err = err >= max(thr, WS_ERROR_FAIL_FT) if thr > 0 else err >= WS_ERROR_FAIL_FT
+    else:
+        high_err = np.zeros(n, dtype=bool)
+    pick = near & (high_err | caps)
+    rows = []
+    if pick.any():
+        for c in np.argsort(-np.where(pick, drop, -1.0)):
+            if not pick[c]:
+                break
+            rows.append({
+                "cell": int(c),
+                "cell_1": int(c) + 1,
+                "bed_drop_ft": _round(float(drop[c]), 2),
+                "ws_error_ft": _round(float(err[c]), 3),
+                "iteration_cap": bool(caps[c]),
+            })
+            if len(rows) >= 200:
+                break
+    return {
+        "n_flagged": int(pick.sum()),
+        "n_channel_near": int(near.sum()),
+        "max_bed_drop_ft": _round(float(drop.max()), 2) if n else None,
+        "cells": rows[:WORST_N] if rows else [],
+        "all": rows,
+    }
+
+
+def storage_remaining(volume, outflow_series=None):
+    """Share of inflow still stored at the end, and whether the outflow is still rising."""
+    if not volume:
+        return None
+    vin = _num(volume.get("inflow"))
+    start = _num(volume.get("start")) or 0.0
+    end = _num(volume.get("end"))
+    if vin is None or vin <= 0 or end is None:
+        return None
+    frac = (end - start) / vin
+    rising = None
+    if outflow_series is not None:
+        s = np.asarray(outflow_series, float).reshape(-1)
+        s = s[np.isfinite(s)]
+        if len(s) >= 2:
+            rising = bool(s[-1] > s[-2] + abs(s[-2]) * 1e-6 + 1e-9)
+    rec = {
+        "storage_frac": _round(frac, 4),
+        "start": start,
+        "end": end,
+        "inflow": vin,
+        "outflow": _num(volume.get("outflow")),
+        "outflow_pct": _num(volume.get("outflow_pct")),
+        "outflow_rising": rising,
+        "warn": bool(frac > STORAGE_WARN_FRAC or rising),
+    }
+    return rec
+
+
+# --- HDF readers -------------------------------------------------------------------------
+def _open(hdf):
+    return hecras._open_hdf(hdf)
+
+
+def _cell_count(f, area, fallback):
+    return he._real_cell_count(f, area, fallback)
+
+
+def _ds(cat, keys, **kw):
+    hits = cat.find(keys, **kw)
+    return hits[0] if hits else None
+
+
+def _arr(item):
+    if item is None:
+        return None
+    return np.asarray(hecras._read(item[1]))
+
+
+def _names_from_table(arr):
+    """Name-like field of a compound HDF table as a list of str."""
+    if arr is None or not getattr(arr.dtype, "names", None):
+        return []
+    key = next((n for n in arr.dtype.names if hecras._norm(n) in ("name", "connection",
+                                                                  "sa 2d connection",
+                                                                  "conn name")), None)
+    if key is None:
+        key = next((n for n in arr.dtype.names if "name" in hecras._norm(n)), None)
+    if key is None:
+        return []
+    return [hecras._text(v).strip() for v in arr[key]]
+
+
+def _field(arr, *cands):
+    if arr is None or not getattr(arr.dtype, "names", None):
+        return None
+    low = {hecras._norm(n): n for n in arr.dtype.names}
+    for c in cands:
+        if hecras._norm(c) in low:
+            return np.asarray(arr[low[hecras._norm(c)]])
+    for n in arr.dtype.names:
+        nn = hecras._norm(n)
+        if any(hecras._norm(c) in nn for c in cands):
+            return np.asarray(arr[n])
+    return None
+
+
+def _int_cells(arr):
+    """Integer cell ids from a 1-d / 2-d / compound dataset. -1 and NaN dropped later."""
+    if arr is None:
+        return None
+    if getattr(arr.dtype, "names", None):
+        col = _field(arr, "cell", "cells", "cell index", "cell indexes")
+        return None if col is None else np.asarray(col)
+    a = np.asarray(arr)
+    if a.dtype.kind in "OUS":
+        return None
+    return a
+
+
+def _polylines(cat, under=None, area=None):
+    """HEC-RAS polyline tables: Attributes.Name + Polyline Info (start, count) + Points.
+
+    Each Polyline Points dataset is paired with Info / Attributes in the same group, so two
+    Break Lines folders (channel and breach) are both read."""
+    pts_hits = cat.find(("polyline", "points"), under=under, area=area)
+    if not pts_hits:
+        pts_hits = cat.find("polyline points", under=under, area=area)
+    info_hits = cat.find(("polyline", "info"), under=under, area=area)
+    att_hits = cat.find("attributes", exact=True, under=under, area=area)
+    out = []
+    for ppath, pobj in pts_hits:
+        geo = ppath.rsplit("/", 1)[0]
+        info_hit = next((h for h in info_hits if h[0].rsplit("/", 1)[0] == geo), None)
+        att_hit = next((h for h in att_hits if h[0].rsplit("/", 1)[0] == geo), None)
+        if info_hit is None:
+            continue
+        pts = np.asarray(hecras._read(pobj), float)
+        if pts.ndim == 1:
+            pts = pts.reshape(-1, 2)
+        if pts.ndim != 2 or pts.shape[1] < 2:
+            continue
+        info = np.asarray(hecras._read(info_hit[1]))
+        names = _names_from_table(_arr(att_hit)) if att_hit is not None else []
+        for i, row in enumerate(np.atleast_1d(info)):
+            if getattr(row, "dtype", None) is not None and getattr(row.dtype, "names", None):
+                start = int(row[row.dtype.names[0]])
+                count = int(row[row.dtype.names[1]]) if len(row.dtype.names) > 1 else 0
+            else:
+                row = np.atleast_1d(row)
+                start = int(row[0])
+                count = int(row[1]) if len(row) > 1 else 0
+            if count <= 0 or start < 0:
+                continue
+            xy = pts[start:start + count, :2]
+            if len(xy) < 2:
+                continue
+            name = names[i] if i < len(names) else "line {}".format(i + 1)
+            out.append({"name": name, "line": xy})
+    return out
+
+
+def _break_and_bc_lines(cat, area):
+    """Breaklines and boundary-condition polylines of the 2D area, plus channel-only lines."""
+    breaks, bcs = [], []
+    for under, bucket in (("break line", breaks), ("breakline", breaks),
+                          ("boundary condition", bcs), ("bc line", bcs)):
+        try:
+            bucket.extend(_polylines(cat, under=under, area=area if "break" in under else None))
+        except Exception:                                # noqa - optional tables
+            pass
+        if "break" not in under:
+            try:
+                bucket.extend(_polylines(cat, under=under))
+            except Exception:                            # noqa
+                pass
+    # de-dupe by name + first point
+    def uniq(rows):
+        seen, out = set(), []
+        for r in rows:
+            k = (r["name"], round(float(r["line"][0, 0]), 2), round(float(r["line"][0, 1]), 2))
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append(r)
+        return out
+    breaks, bcs = uniq(breaks), uniq(bcs)
+    channel = [r for r in breaks if is_channel_name(r["name"])]
+    return breaks, bcs, channel
+
+
+def _barrels_from_hdf(cat, f):
+    """Barrel ends and the cells HEC-RAS connected them to, from Geometry/Structures."""
+    us = _ds(cat, ("upstream", "cells"), under="culvert") or \
+        _ds(cat, ("upstream", "cells"), under="barrel")
+    ds = _ds(cat, ("downstream", "cells"), under="culvert") or \
+        _ds(cat, ("downstream", "cells"), under="barrel")
+    if us is None and ds is None:
+        us = _ds(cat, ("upstream", "cells"), under="structures")
+        ds = _ds(cat, ("downstream", "cells"), under="structures")
+    att = _ds(cat, "attributes", exact=True, under="barrel") or \
+        _ds(cat, "attributes", exact=True, under="culvert groups")
+    grp = _ds(cat, "attributes", exact=True, under="culvert groups")
+    us_a, ds_a = _int_cells(_arr(us)), _int_cells(_arr(ds))
+    att_a = _arr(att)
+    grp_a = _arr(grp)
+    names = _names_from_table(att_a) or _names_from_table(grp_a)
+    inv_us = _field(att_a, "us invert", "upstream invert", "invert us", "inlet invert")
+    inv_ds = _field(att_a, "ds invert", "downstream invert", "invert ds", "outlet invert")
+    if inv_us is None:
+        inv_us = _field(grp_a, "us invert", "upstream invert", "invert us")
+    if inv_ds is None:
+        inv_ds = _field(grp_a, "ds invert", "downstream invert", "invert ds")
+    # how many barrels?
+    n = 0
+    for a in (us_a, ds_a, inv_us, inv_ds, names):
+        if a is None:
+            continue
+        n = max(n, len(a) if not isinstance(a, list) else len(a))
+    if n == 0:
+        return []
+
+    def row_cells(arr, i):
+        if arr is None or i >= (arr.shape[0] if hasattr(arr, "shape") else len(arr)):
+            return []
+        row = np.atleast_1d(arr[i])
+        out = []
+        for v in row.ravel().tolist():
+            try:
+                c = int(v)
+            except (TypeError, ValueError):
+                continue
+            if c >= 0:
+                out.append(c)
+        return out
+
+    barrels = []
+    for i in range(n):
+        name = names[i] if i < len(names) else "barrel {}".format(i + 1)
+        origin = "guess" if is_guessed_name(name) else "surveyed"
+        for end, cells, invs in (("us", row_cells(us_a, i), inv_us),
+                                 ("ds", row_cells(ds_a, i), inv_ds)):
+            inv = None
+            if invs is not None and i < len(np.atleast_1d(invs)):
+                inv = _num(np.atleast_1d(invs)[i])
+            barrels.append({
+                "connection": name,
+                "culvert": "",
+                "end": end,
+                "invert_ft": inv,
+                "cells": cells,
+                "origin": origin,
+            })
+    return barrels
+
+
+def _ws_error(cat, area, n):
+    err = cat.find(("maximum", "water surface", "error"), area=area)
+    if not err:
+        return None
+    v, _ = hecras._values(hecras._read(err[0][1]))
+    v = hecras._clean(np.asarray(v, float).reshape(-1))
+    return v[:n]
+
+
+def _outflow_series(cat):
+    hits = cat.find(("boundary", "flux"), under="time series")
+    for p, o in hits:
+        if "out" not in hecras._norm(p):
+            continue
+        a = np.asarray(hecras._read(o), float).reshape(-1)
+        if len(a) >= 2:
+            return a
+    return None
+
+
+def _messages_from_cat(cat):
+    hits = cat.find("compute messages")
+    if not hits:
+        return ""
+    return he._h5_text(hecras._read(hits[0][1]))
+
+
+def _unit_to_ft(cat, path, fallback="us"):
+    u = cat.units_of(path) if path else None
+    u = u or fallback
+    return 1.0 if u != "si" else 1.0 / 0.3048
+
+
+# --- report ------------------------------------------------------------------------------
+def _status_of(checks):
+    rank = {"pass": 0, "warn": 1, "fail": 2, "skip": -1}
+    st = "pass"
+    for c in checks:
+        if rank.get(c.get("status"), 0) > rank[st]:
+            st = c["status"]
+    return st
+
+
+def _add(checks, name, status, text, extra=None):
+    rec = {"name": name, "status": status, "text": text}
+    if extra:
+        rec.update(extra)
+    checks.append(rec)
+
+
+def health_patch(report):
+    """Fields run_health.assess reads off hecras_quality (safe to merge into that dict)."""
+    if not report:
+        return {}
+    st = report.get("storage") or {}
+    it = report.get("messages") or {}
+    err = report.get("ws_error") or {}
+    return {
+        "storage_frac": st.get("storage_frac"),
+        "outflow_rising": st.get("outflow_rising"),
+        "iteration_cap_count": it.get("iteration_cap_count"),
+        "iteration_cap_cells": it.get("iteration_cap_cells"),
+        "qa_status": report.get("status"),
+        "qa_n_inverts": len(report.get("inverts") or []),
+        "qa_n_size_jumps_priority": (report.get("size_jumps") or {}).get("n_priority"),
+        "max_ws_error_ft": err.get("max_ft", report.get("max_ws_error_ft")),
+    }
+
+
+def log_lines(report):
+    out = []
+    if not report:
+        return out
+    out.append("HEC-RAS QA: {} ({}).".format(report.get("status", "?").upper(),
+                                             "; ".join(
+                                                 "{} {}".format(c["name"], c["status"])
+                                                 for c in report.get("checks") or [])))
+    for c in report.get("checks") or []:
+        if c.get("status") in ("warn", "fail"):
+            out.append("HEC-RAS QA {}: {} - {}".format(c["status"].upper(), c["name"],
+                                                       c["text"]))
+    return out
+
+
+def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
+    """Read-only QA of a plan HDF (path or open h5py-like file)."""
+    notes = []
+    checks = []
+    report = {
+        "tool": "DamSafety Runner HEC-RAS QA",
+        "runner_version": plugin_version(),
+        "date": datetime.date.today().isoformat(),
+        "hdf": os.path.abspath(hdf) if isinstance(hdf, str) else None,
+        "g01": os.path.abspath(g01) if g01 else None,
+        "read_only": True,
+        "thresholds": {
+            "size_jump_ratio": SIZE_JUMP_RATIO,
+            "size_jump_near_cells": SIZE_JUMP_NEAR_CELLS,
+            "invert_margin_ft": FIT_MARGIN_FT,
+            "weir_raise_ft": WEIR_RAISE_FT,
+            "ws_error_warn_ft": WS_ERROR_WARN_FT,
+            "ws_error_fail_ft": WS_ERROR_FAIL_FT,
+            "storage_warn_frac": STORAGE_WARN_FRAC,
+            "steep_near_ft": STEEP_NEAR_FT,
+        },
+        "notes": notes,
+        "checks": checks,
+        "features": [],
+    }
+    try:
+        f, close = _open(hdf)
+    except hecras.HecRasError as e:
+        notes.append(str(e))
+        report["status"] = "skip"
+        _add(checks, "hdf", "skip", str(e))
+        return report
+    try:
+        cat = hecras.Catalog(f)
+        try:
+            lay = hecras.discover(cat, area)
+        except hecras.HecRasError as e:
+            notes.append(str(e))
+            report["status"] = "skip"
+            _add(checks, "hdf", "skip", str(e))
+            return report
+        area_name = lay["area"]
+        xy = np.asarray(hecras._read(lay["centers"][1]), dtype=np.float64)
+        z = hecras._clean(np.asarray(hecras._read(lay["min_elev"][1]), float).reshape(-1))
+        n_xy = len(xy) if xy.ndim == 2 else 0
+        n = _cell_count(f, area_name, min(len(z), n_xy) if n_xy else len(z))
+        n = min(n, len(z), n_xy) if n_xy else min(n, len(z))
+        xy = xy[:n, :2] if n_xy else np.zeros((n, 2))
+        z = z[:n]
+        to_ft = _unit_to_ft(cat, lay["min_elev"][0], units_fallback or "us")
+        z_ft = z * to_ft
+        faces = _arr(lay["face_cells"]) if lay.get("face_cells") else None
+        area_hit = cat.find("cells surface area", area=area_name)
+        areas = _arr(area_hit[0]) if area_hit else None
+        if areas is not None:
+            areas = np.asarray(areas, float).reshape(-1)[:n]
+        breaks, bcs, channel = _break_and_bc_lines(cat, area_name)
+        near_lines = [r["line"] for r in breaks + bcs]
+        chan_lines = [r["line"] for r in channel]
+
+        # 1. cell-size jumps
+        if areas is not None and faces is not None:
+            jumps = size_jumps(areas, faces, xy, near_lines, n=n)
+            report["size_jumps"] = {k: v for k, v in jumps.items() if k != "cell_ratio"}
+            mx = jumps["max_ratio"]
+            if mx is None:
+                _add(checks, "size jump", "skip", "no finite cell areas")
+            elif jumps["n_priority"]:
+                w = jumps["worst"][0]
+                _add(checks, "size jump", "warn",
+                     "largest neighbour area ratio {}x ({} faces over {}x, {} of them within "
+                     "{:g} cells of a BC or breakline); worst cells {} / {} at {:.1f}x".format(
+                         mx, jumps["n_faces_over"], SIZE_JUMP_RATIO, jumps["n_priority"],
+                         SIZE_JUMP_NEAR_CELLS, w["cells_1"][0], w["cells_1"][1], w["ratio"]))
+            elif jumps["n_faces_over"]:
+                _add(checks, "size jump", "warn",
+                     "largest neighbour area ratio {}x ({} faces over {}x); none next to a "
+                     "BC or breakline".format(mx, jumps["n_faces_over"], SIZE_JUMP_RATIO))
+            else:
+                _add(checks, "size jump", "pass",
+                     "largest neighbour area ratio {}x (limit {}x)".format(mx, SIZE_JUMP_RATIO))
+            seen = set()
+            for r in list(jumps["worst"]) + [x for x in jumps["jumps"] if x["priority"]]:
+                key = tuple(r["cells"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                report["features"].append({
+                    "kind": "cell", "check": "size jump",
+                    "cell": r["cells"][0], "severity": "priority" if r["priority"] else "warn",
+                    "ratio": r["ratio"], "cells_1": r["cells_1"],
+                })
+        else:
+            _add(checks, "size jump", "skip",
+                 "plan HDF has no Cells Surface Area or Faces Cell Indexes")
+            notes.append("Size jumps need Geometry/.../Cells Surface Area and Faces Cell Indexes.")
+
+        # 3. compute messages (needed to tell 0- vs 1-based barrel cell ids)
+        text = messages_text if messages_text is not None else _messages_from_cat(cat)
+        if not text and isinstance(hdf, str):
+            base = os.path.basename(hdf)
+            m = re.match(r"(.+)\.p(\d+)\.(?:tmp\.)?hdf$", base, re.I)
+            if m:
+                cm = he.compute_messages(os.path.dirname(hdf), m.group(1), m.group(2))
+                text = cm.get("text") or ""
+                if cm.get("source"):
+                    report["messages_source"] = cm["source"]
+        msg = parse_compute_messages(text)
+        report["messages"] = {k: v for k, v in msg.items() if k != "iteration_caps"}
+        report["messages"]["iteration_caps_head"] = (msg.get("iteration_by_cell") or [])[:WORST_N]
+
+        # 2. culvert inverts vs HEC-RAS connected cells
+        barrels = align_barrel_cells(_barrels_from_hdf(cat, f), n, messages=msg, cell_min=z_ft)
+        report["barrels_read"] = len(barrels)
+        report["hdf_cell_base"] = (barrels[0].get("hdf_cell_base") if barrels else 0)
+        inverts = invert_vs_connected_cells(barrels, z_ft)
+        report["inverts"] = inverts
+        if not barrels:
+            _add(checks, "culvert invert", "skip",
+                 "no Culvert Groups / Barrels cell tables in the geometry")
+        elif not inverts:
+            _add(checks, "culvert invert", "pass",
+                 "{} barrel ends, none below the cells HEC-RAS connected".format(len(barrels)))
+        else:
+            worst = max(inverts, key=lambda r: r.get("deficit_ft") or 0)
+            _add(checks, "culvert invert", "warn",
+                 "{} barrel end(s) below the connected 2D cell (worst {} {} {} ft below cell(s) "
+                 "{}; HEC-RAS cell min {:.2f} to {:.2f} ft)".format(
+                     len(inverts), worst["connection"], worst["end"], worst["deficit_ft"],
+                     ", ".join(str(c) for c in worst["cells_1"]),
+                     worst["lowest_cell_min_ft"], worst["highest_cell_min_ft"]))
+            for r in inverts:
+                report["features"].append({
+                    "kind": "structure", "check": "culvert invert",
+                    "connection": r["connection"], "end": r["end"],
+                    "cells_1": r["cells_1"], "severity": "warn",
+                    "invert_ft": r["invert_ft"], "proposed_ft": r["proposed_ft"],
+                    "origin": r["origin"],
+                })
+
+        # 3. compute messages (parsed above so barrel cell numbering can use them)
+        # merge message inverts that the barrel table missed
+        seen = {(r["connection"].lower(), r["end"], r.get("cells_1", [None])[0]) for r in inverts}
+        extra = 0
+        for mrec in msg["inverts_below_cell"]:
+            key = (mrec["connection"].lower(), mrec["end"], mrec["cell_1"])
+            if key in seen:
+                continue
+            extra += 1
+            report["features"].append({
+                "kind": "structure", "check": "culvert invert (compute message)",
+                "connection": mrec["connection"], "end": mrec["end"],
+                "cells_1": [mrec["cell_1"]], "severity": "warn",
+                "invert_ft": mrec["invert_ft"], "cell_elev_ft": mrec["cell_elev_ft"],
+            })
+        n_weir = sum(1 for w in msg["weir_raised"] if w.get("flag"))
+        if msg["inverts_below_cell"] or n_weir or extra:
+            _add(checks, "compute messages", "warn",
+                 "{} 'lower than the cell' invert warning(s), {} weir raise(s) of at least "
+                 "{:g} ft".format(len(msg["inverts_below_cell"]), n_weir, WEIR_RAISE_FT))
+        elif text:
+            _add(checks, "compute messages", "pass",
+                 "no invert-below-cell or weir-raised warnings parsed")
+        else:
+            _add(checks, "compute messages", "skip", "no compute messages in the plan HDF")
+        for w in msg["weir_raised"]:
+            if w.get("flag"):
+                report["features"].append({
+                    "kind": "structure", "check": "weir raised",
+                    "station": w["station"], "raise_ft": w["raise_ft"], "severity": "warn",
+                })
+        if msg["iteration_cap_count"]:
+            head = msg["iteration_by_cell"][:3]
+            bits = ", ".join("cell {} x{}".format(h["cell_1"], h["count"]) for h in head) or \
+                "ungrouped"
+            _add(checks, "iteration caps", "warn",
+                 "{:,} maximum-iteration record(s) in {:,} cell(s) ({})".format(
+                     msg["iteration_cap_count"], msg["iteration_cap_cells"], bits))
+        else:
+            _add(checks, "iteration caps", "pass" if text else "skip",
+                 "no maximum-iteration records" if text else "no compute messages")
+
+        # 4. steep channel faces (post-run join)
+        err = _ws_error(cat, area_name, n)
+        if err is not None:
+            err_ft = np.abs(err) * to_ft
+            report["ws_error"] = {
+                "max_ft": _round(float(np.nanmax(err_ft)) if np.isfinite(err_ft).any() else 0, 3),
+                "n_over_1ft": int(np.sum(err_ft >= WS_ERROR_FAIL_FT)),
+                "n_over_0p1ft": int(np.sum(err_ft >= WS_ERROR_WARN_FT)),
+            }
+            report["max_ws_error_ft"] = report["ws_error"]["max_ft"]
+        cap_cells_1 = [h["cell_1"] for h in msg["iteration_by_cell"] if h.get("cell_1")]
+        cap_cells_0 = cells_1_to_0(cap_cells_1, n)
+        if faces is not None:
+            steep = steep_channel_faces(z_ft, faces, xy, chan_lines, error_ft=err_ft
+                                        if err is not None else None,
+                                        cap_cells=cap_cells_0, n=n)
+            report["steep_faces"] = {k: v for k, v in steep.items() if k != "all"}
+            if not chan_lines:
+                _add(checks, "steep channel faces", "skip",
+                     "no channel breakline in the geometry (plain steepness is not flagged)")
+            elif err is None and not cap_cells_1:
+                _add(checks, "steep channel faces", "skip",
+                     "no cell WSE error and no iteration-cap records to join with")
+            elif steep["n_flagged"]:
+                w = steep["cells"][0]
+                _add(checks, "steep channel faces", "warn",
+                     "{} channel cell(s) with a steep neighbour bed and a high WSE error or "
+                     "iteration cap (worst cell {} drop {} ft, WSE error {} ft)".format(
+                         steep["n_flagged"], w["cell_1"], w["bed_drop_ft"], w["ws_error_ft"]))
+                for r in steep["cells"]:
+                    report["features"].append({
+                        "kind": "cell", "check": "steep channel face",
+                        "cell": r["cell"], "severity": "flag",
+                        "bed_drop_ft": r["bed_drop_ft"], "ws_error_ft": r["ws_error_ft"],
+                    })
+            else:
+                _add(checks, "steep channel faces", "pass",
+                     "no channel cell near a breakline with both a steep face and a high "
+                     "WSE error / iteration cap")
+        else:
+            _add(checks, "steep channel faces", "skip", "no Faces Cell Indexes")
+
+        # 5. volume / storage / WSE (run_health grades these too)
+        try:
+            vol = he.volume_accounting(f)
+        except Exception as e:                               # noqa - a report, not a gate
+            vol = None
+            notes.append("Volume accounting: {}: {}".format(type(e).__name__, e))
+        report["volume"] = vol
+        st = storage_remaining(vol, _outflow_series(cat))
+        report["storage"] = st
+        if vol and _num(vol.get("error_pct")) is not None:
+            ep = abs(vol["error_pct"])
+            stt = "fail" if ep > 1.0 else "warn" if ep > 0.5 else "pass"
+            _add(checks, "volume error", stt,
+                 "HEC-RAS volume accounting error {:g}%".format(vol["error_pct"]))
+        else:
+            _add(checks, "volume error", "skip", "no volume accounting in the plan HDF")
+        if st:
+            bits = "{:.0%} of inflow still stored at the end".format(st["storage_frac"])
+            if st.get("outflow_rising"):
+                bits += "; outflow still rising"
+            _add(checks, "storage remaining", "warn" if st["warn"] else "pass", bits)
+        else:
+            _add(checks, "storage remaining", "skip", "no start/end/inflow volume")
+        we = report.get("ws_error") or {}
+        if we.get("max_ft") is not None:
+            mx = we["max_ft"]
+            stt = "fail" if mx > WS_ERROR_FAIL_FT else "warn" if mx > WS_ERROR_WARN_FT else "pass"
+            _add(checks, "WSE error", stt,
+                 "largest cell water-surface error {:g} ft ({} cells over 1 ft)".format(
+                     mx, we.get("n_over_1ft") or 0))
+        else:
+            _add(checks, "WSE error", "skip", "no Maximum Water Surface Error")
+
+        report["area"] = area_name
+        report["n_cells"] = n
+        report["crs_wkt"] = hecras._text((cat.group_attrs.get("") or {}).get("Projection"))
+        report["breaklines"] = [b["name"] for b in breaks]
+        report["bc_lines"] = [b["name"] for b in bcs]
+        report["channel_breaklines"] = [b["name"] for b in channel]
+        # cell xy for GeoJSON
+        report["_xy"] = xy
+        report["status"] = _status_of(checks)
+        return report
+    finally:
+        close()
+
+
+def _feature_xy(report, feat):
+    xy = report.get("_xy")
+    if xy is None:
+        return None
+    c = feat.get("cell")
+    if c is None and feat.get("cells_1"):
+        c = int(feat["cells_1"][0]) - 1
+    if c is None:
+        return None
+    c = int(c)
+    if 0 <= c < len(xy):
+        return [round(float(xy[c, 0]), 2), round(float(xy[c, 1]), 2)]
+    return None
+
+
+def write_geojson(report, path, crs=None):
+    feats = []
+    for feat in report.get("features") or []:
+        xy = _feature_xy(report, feat)
+        geom = {"type": "Point", "coordinates": xy} if xy else None
+        props = {k: _jsonable(v) for k, v in feat.items()}
+        if xy:
+            props["x"], props["y"] = xy
+        if geom is None:
+            continue
+        feats.append({"type": "Feature", "geometry": geom, "properties": props})
+    doc = {"type": "FeatureCollection", "name": "hecras_qa", "features": feats}
+    if crs:
+        doc["crs"] = {"type": "name", "properties": {"name": crs}}
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1)
+    os.replace(tmp, path)
+    return len(feats)
+
+
+def markdown_report(report):
+    t = report.get("thresholds") or {}
+    L = ["# HEC-RAS QA", "",
+         "DamSafety Runner {} · {} · **{}**".format(report.get("runner_version"),
+                                                    report.get("date"),
+                                                    (report.get("status") or "?").upper()),
+         "",
+         "Read-only checks of a finished HEC-RAS plan HDF (the `.p##.hdf` with its geometry). "
+         "Nothing here edits the original model. Proposed invert reseats go to a **copy** of "
+         "the `.g01` and only when `--propose-fixes` is set; surveyed inverts are flagged only.",
+         "",
+         "| | |", "|---|---|",
+         "| Plan HDF | `{}` |".format(report.get("hdf") or ""),
+         "| 2D area | {} ({:,} cells) |".format(report.get("area") or "?",
+                                                report.get("n_cells") or 0),
+         "| Status | **{}** |".format((report.get("status") or "?").upper()),
+         ""]
+    L += ["## Checks", "",
+          "| Check | Status | Finding |", "|---|---|---|"]
+    for c in report.get("checks") or []:
+        L.append("| {} | {} | {} |".format(c["name"], c["status"].upper(),
+                                           str(c["text"]).replace("|", "/")))
+    L += ["", "## Thresholds", "",
+          "| Check | Rule |", "|---|---|",
+          "| Size jump | Neighbour cell-area ratio over {:g}x; priority within {:g} typical "
+          "cell sizes of a BC or breakline |".format(t.get("size_jump_ratio", SIZE_JUMP_RATIO),
+                                                     t.get("size_jump_near_cells",
+                                                           SIZE_JUMP_NEAR_CELLS)),
+          "| Culvert invert | Invert below any cell min + {:g} ft on "
+          "`Barrels/Upstream Cells` or `Downstream Cells` (HEC-RAS's own tables, not the "
+          "Runner's nearest computation point) |".format(t.get("invert_margin_ft", FIT_MARGIN_FT)),
+          "| Weir raised | Compute-message raise of at least {:g} ft |".format(
+              t.get("weir_raise_ft", WEIR_RAISE_FT)),
+          "| WSE error | Warn above {:g} ft, fail above {:g} ft |".format(
+              t.get("ws_error_warn_ft", WS_ERROR_WARN_FT),
+              t.get("ws_error_fail_ft", WS_ERROR_FAIL_FT)),
+          "| Volume error | Existing run_health limits: warn over 0.5 %, fail over 1 % |",
+          "| Storage remaining | (Volume Ending − Starting) / inflow; warn over {:.0%} or "
+          "if the outflow is still rising |".format(t.get("storage_warn_frac",
+                                                          STORAGE_WARN_FRAC)),
+          "| Steep channel faces | Flag only: cells within {:g} ft of a channel breakline "
+          "that also have a high WSE error or an iteration-cap hit |".format(
+              t.get("steep_near_ft", STEEP_NEAR_FT)),
+          "| Iteration caps | Count of 'Maximum iteration location' / 2D iteration-cap "
+          "records, grouped by cell |",
+          ""]
+    jumps = report.get("size_jumps") or {}
+    if jumps.get("worst"):
+        L += ["## Size jumps", "",
+              "| Cells | Ratio | Areas | Near BC / breakline |", "|---|---|---|---|"]
+        for r in jumps["worst"]:
+            L.append("| {} | {}x | {} | {} |".format(
+                " / ".join(str(c) for c in r["cells_1"]), r["ratio"],
+                ", ".join(str(a) for a in r["areas"]),
+                "yes" if r["priority"] else ""))
+        L.append("")
+    inv = report.get("inverts") or []
+    if inv:
+        L += ["## Culvert inverts below the connected cell", "",
+              "Cells are the ones on `Barrels/Upstream Cells` and `Downstream Cells`, not "
+              "the nearest computation point. Guessed and terrain-derived inverts may be "
+              "reseated on a copy (`--propose-fixes` + accept list). Surveyed inverts stay "
+              "flagged only.", "",
+              "| Connection | End | Origin | Invert (ft) | Connected cells | Cell min "
+              "(low / high) | Proposed (ft) |", "|---|---|---|---|---|---|---|"]
+        for r in inv:
+            L.append("| {} | {} | {} | {} | {} | {} / {} | {} |".format(
+                r["connection"], r["end"], r["origin"], r["invert_ft"],
+                ", ".join(str(c) for c in r["cells_1"]),
+                r["lowest_cell_min_ft"], r["highest_cell_min_ft"],
+                r["proposed_ft"] if r.get("apply") else "flag only"))
+        L.append("")
+    msg = report.get("messages") or {}
+    weirs = [w for w in (msg.get("weir_raised") or []) if w.get("flag")]
+    if weirs:
+        L += ["## Weir raised (compute messages)", "",
+              "| Station | Raise (ft) |", "|---|---|"]
+        for w in weirs[:50]:
+            L.append("| {} | {} |".format(w["station"], w["raise_ft"]))
+        L.append("")
+    head = msg.get("iteration_caps_head") or msg.get("iteration_by_cell") or []
+    if head:
+        L += ["## Iteration caps by cell", "",
+              "| Cell | Records |", "|---|---|"]
+        for h in head[:WORST_N]:
+            L.append("| {} | {} |".format(h.get("cell_1"), h.get("count")))
+        L.append("")
+    steep = (report.get("steep_faces") or {}).get("cells") or []
+    if steep:
+        L += ["## Steep channel faces (flag only)", "",
+              "| Cell | Bed drop (ft) | WSE error (ft) | Iteration cap |", "|---|---|---|---|"]
+        for r in steep:
+            L.append("| {} | {} | {} | {} |".format(
+                r["cell_1"], r["bed_drop_ft"], r["ws_error_ft"],
+                "yes" if r.get("iteration_cap") else ""))
+        L.append("")
+    if report.get("notes"):
+        L += ["## Notes", ""]
+        for n in report["notes"]:
+            L.append("- " + n)
+        L.append("")
+    L.append("Outputs: `hecras_qa.json`, this Markdown file, and `hecras_qa.geojson` of flagged "
+             "cells and structures.")
+    return "\n".join(L) + "\n"
+
+
+def write_reports(report, out_dir, crs=None):
+    """Write the JSON, Markdown and GeoJSON reports. Returns {kind: path}."""
+    os.makedirs(out_dir, exist_ok=True)
+    slim = {k: v for k, v in report.items() if k != "_xy"}
+    paths = {}
+    jp = os.path.join(out_dir, QA_JSON)
+    tmp = jp + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(_jsonable(slim), f, indent=1)
+    os.replace(tmp, jp)
+    paths["json"] = jp
+    mp = os.path.join(out_dir, QA_MD)
+    tmp = mp + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(markdown_report(report))
+    os.replace(tmp, mp)
+    paths["md"] = mp
+    gp = os.path.join(out_dir, QA_GEOJSON)
+    write_geojson(report, gp, crs=crs)
+    paths["geojson"] = gp
+    report["files"] = paths
+    return paths
+
+
+# --- proposed invert copy (explicit flag, never the original) ----------------------------
+def read_accept(path):
+    """{item_id: proposed_ft or None} from a change-log CSV or a list of ids."""
+    out = {}
+    if not path:
+        return out
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        text = f.read()
+    first = text.splitlines()[0] if text.strip() else ""
+    if "item_id" in first and "," in first:
+        for r in csv.DictReader(text.splitlines()):
+            if str(r.get("accept") or "").strip().lower() in ACCEPT_WORDS:
+                iid = (r.get("item_id") or "").strip()
+                if iid:
+                    out[iid] = _num(r.get("proposed_ft"))
+    else:
+        for ln in text.splitlines():
+            ln = ln.split("#", 1)[0].strip()
+            if ln:
+                out[ln.split(",")[0].strip()] = None
+    return out
+
+
+def invert_change_items(report):
+    """Change-log rows for invert findings. Surveyed inverts cannot be applied."""
+    items = []
+    for i, r in enumerate(report.get("inverts") or [], 1):
+        iid = "{}:{}:{}".format(re.sub(r"[^A-Za-z0-9_.-]+", "_", r["connection"]) or "conn",
+                                r["end"], i)
+        apply = bool(r.get("apply"))
+        items.append({
+            "item_id": iid,
+            "accept": "",
+            "status": ST_SURVEYED if not apply else ST_FLAGGED,
+            "connection": r["connection"],
+            "end": r["end"],
+            "origin": r["origin"],
+            "hdf_cells": " ".join(str(c) for c in r.get("cells_1") or []),
+            "invert_ft": r["invert_ft"],
+            "lowest_cell_min_ft": r["lowest_cell_min_ft"],
+            "highest_cell_min_ft": r["highest_cell_min_ft"],
+            "proposed_ft": r["proposed_ft"] if apply else None,
+            "change_ft": r["change_ft"] if apply else None,
+            "reason": ("surveyed invert: flagged only" if not apply else
+                       "raise to the highest connected HEC-RAS cell min + {:g} ft".format(
+                           FIT_MARGIN_FT)),
+        })
+    return items
+
+
+def _rewrite_g01_inverts(text, applied):
+    """Replace Connection Culv invert fields for accepted items. `applied` is
+    {(connection_lower, end): new_ft}."""
+    if not applied:
+        return text, 0
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines()
+    conn = None
+    n = 0
+    out = []
+    for ln in lines:
+        if ln.startswith("Connection="):
+            conn = ln.split("=", 1)[1].split(",")[0].strip()
+        if conn and ln.startswith("Connection Culv="):
+            parts = ln.split("=")[1].split(",")
+            # shape, rise, span, length, n, Ke, exit, chart, scale, inv_up, inv_dn, ...
+            if len(parts) >= 11:
+                key_up = (conn.lower(), "us")
+                key_dn = (conn.lower(), "ds")
+                changed = False
+                if key_up in applied:
+                    parts[9] = "{:.2f}".format(applied[key_up])
+                    n += 1
+                    changed = True
+                if key_dn in applied:
+                    parts[10] = "{:.2f}".format(applied[key_dn])
+                    n += 1
+                    changed = True
+                if changed:
+                    ln = "Connection Culv=" + ",".join(parts)
+        out.append(ln)
+    return nl.join(out) + (nl if text.endswith(("\n", "\r")) else ""), n
+
+
+def propose_invert_copy(g01, report, dest, accept=None, overwrite=False):
+    """Copy `g01` to `dest` and apply accepted guessed/terrain invert reseats. The input is
+    never written. Surveyed inverts stay flagged. Returns the change-log dict."""
+    g01 = os.path.abspath(g01)
+    dest = os.path.abspath(dest)
+    if dest == g01:
+        raise ValueError("the invert copy must not be the input .g01")
+    if os.path.exists(dest) and not overwrite:
+        raise ValueError("refusing to replace {} (pass overwrite=True)".format(dest))
+    sha_in = _sha256(g01)
+    items = invert_change_items(report)
+    accept = dict(accept or {})
+    applied_map = {}
+    for it in items:
+        if it["status"] == ST_SURVEYED:
+            continue
+        if it["item_id"] not in accept:
+            it["status"] = ST_NOT_ACCEPTED
+            continue
+        want = accept[it["item_id"]]
+        if want is not None and it["proposed_ft"] is not None and \
+                abs(want - it["proposed_ft"]) > 0.005:
+            it["status"] = ST_STALE
+            continue
+        it["status"] = ST_ACCEPTED
+        it["accept"] = "yes"
+        applied_map[(it["connection"].lower(), it["end"])] = it["proposed_ft"]
+    with open(g01, encoding="latin-1", newline="") as f:
+        text = f.read()
+    new, n_fields = _rewrite_g01_inverts(text, applied_map)
+    os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+    tmp = dest + ".qa_tmp"
+    with open(tmp, "w", encoding="latin-1", newline="") as f:
+        f.write(new)
+    os.replace(tmp, dest)
+    sha_out = _sha256(dest)
+    count = {}
+    for it in items:
+        count[it["status"]] = count.get(it["status"], 0) + 1
+    return {
+        "tool": "DamSafety Runner HEC-RAS QA invert copy",
+        "runner_version": plugin_version(),
+        "date": datetime.date.today().isoformat(),
+        "input": g01, "input_sha256": sha_in,
+        "output": dest, "output_sha256": sha_out,
+        "fields_rewritten": n_fields,
+        "counts": count,
+        "items": items,
+        "accepted_ids_not_found": sorted(k for k in accept if k not in {i["item_id"] for i in items}),
+    }
+
+
+def write_change_log(log, out_dir):
+    os.makedirs(out_dir, exist_ok=True)
+    jp = os.path.join(out_dir, QA_CHANGES_JSON)
+    with open(jp, "w", encoding="utf-8") as f:
+        json.dump(_jsonable(log), f, indent=1)
+    cp = os.path.join(out_dir, QA_CHANGES_CSV)
+    with open(cp, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, LOG_COLUMNS)
+        w.writeheader()
+        for it in log.get("items") or []:
+            w.writerow({k: it.get(k, "") for k in LOG_COLUMNS})
+    log["files"] = {"json": jp, "csv": cp}
+    return log["files"]
+
+
+# --- orchestration -----------------------------------------------------------------------
+def find_plan_hdf(path):
+    """A plan HDF, or the first one in a dam / project / `_hecras` folder."""
+    path = os.path.abspath(path)
+    if os.path.isfile(path) and path.lower().endswith(".hdf"):
+        return path
+    if not os.path.isdir(path):
+        raise FileNotFoundError("no such HEC-RAS plan HDF or folder: {}".format(path))
+    stage = os.path.join(path, "_hecras", "hecras_stage.json")
+    if os.path.isfile(stage):
+        try:
+            with open(stage, encoding="utf-8") as f:
+                st = json.load(f) or {}
+            p = st.get("results_hdf")
+            if p and os.path.isfile(p):
+                return p
+        except (OSError, ValueError):
+            pass
+        keep = os.path.join(path, "_hecras")
+        hits = sorted(n for n in os.listdir(keep) if re.search(r"\.p\d+\.hdf$", n, re.I))
+        if hits:
+            return os.path.join(keep, hits[0])
+    hits = []
+    for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
+        for n in files:
+            if re.search(r"\.p\d+\.hdf$", n, re.I):
+                hits.append(os.path.join(root, n))
+        if hits:
+            break
+    if not hits:
+        raise FileNotFoundError("no .p##.hdf in {}".format(path))
+    return sorted(hits)[0]
+
+
+def find_g01(hdf, given=None):
+    if given:
+        return given
+    hdf = os.path.abspath(hdf)
+    d, base = os.path.dirname(hdf), os.path.basename(hdf)
+    m = re.match(r"(.+)\.p\d+\.(?:tmp\.)?hdf$", base, re.I)
+    stem = m.group(1) if m else os.path.splitext(base)[0]
+    for n in (stem + ".g01", stem + ".g02", stem + ".g03"):
+        p = os.path.join(d, n)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def run_on_plan(path, out_dir=None, g01=None, messages_text=None, propose_fixes=False,
+                accept_path=None, overwrite=False, crs=None):
+    """Assess a plan HDF (or a folder that holds one), write reports, optionally a .g01 copy."""
+    hdf = find_plan_hdf(path)
+    g01 = find_g01(hdf, g01)
+    out_dir = os.path.abspath(out_dir or os.path.dirname(hdf))
+    report = assess(hdf, messages_text=messages_text, g01=g01)
+    write_reports(report, out_dir, crs=crs)
+    if propose_fixes:
+        if not g01:
+            report.setdefault("notes", []).append(
+                "No .g01 next to the plan HDF; invert copy not written.")
+        else:
+            dest = os.path.join(out_dir, os.path.splitext(os.path.basename(g01))[0] +
+                                "_qa_copy.g01")
+            accept = read_accept(accept_path) if accept_path else {}
+            log = propose_invert_copy(g01, report, dest, accept=accept, overwrite=overwrite)
+            write_change_log(log, out_dir)
+            report["invert_copy"] = {k: log[k] for k in
+                                     ("output", "output_sha256", "counts", "fields_rewritten")
+                                     if k in log}
+            report["files"] = dict(report.get("files") or {}, changes_csv=os.path.join(
+                out_dir, QA_CHANGES_CSV), invert_g01=dest)
+    # drop the private xy array before returning (reports already used it)
+    report.pop("_xy", None)
+    return report
+
+
+# --- CLI ---------------------------------------------------------------------------------
+USAGE = """hecras-qa: read-only checks of a finished HEC-RAS plan HDF.
+
+  ndbreach_cli.py hecras-qa PLAN.p01.hdf [--out DIR]
+  ndbreach_cli.py hecras-qa DAM_FOLDER [--out DIR]
+  ndbreach_cli.py hecras-qa PLAN.p01.hdf --propose-fixes --accept hecras_qa_changes.csv
+
+Writes hecras_qa.json, hecras_qa.md and hecras_qa.geojson. The original model is never
+written. --propose-fixes copies the .g01 and applies only accepted guessed/terrain invert
+reseats (surveyed inverts stay flagged).
+"""
+
+
+def _parser():
+    import argparse
+    ap = argparse.ArgumentParser(prog="ndbreach_cli.py hecras-qa", description=USAGE,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("path", help="a .p##.hdf, a dam folder, or a HEC-RAS project folder")
+    ap.add_argument("--out", default="", help="report folder (default: the HDF's folder)")
+    ap.add_argument("--g01", default="", help="geometry file for an invert copy")
+    ap.add_argument("--messages", default="", help="computeMsgs.txt if the HDF has none")
+    ap.add_argument("--propose-fixes", action="store_true",
+                    help="write a COPY of the .g01; apply only accepted guessed/terrain inverts")
+    ap.add_argument("--accept", default="", help="change-log CSV with accept=yes, or a list of ids")
+    ap.add_argument("--overwrite", action="store_true", help="replace an earlier copy in --out")
+    ap.add_argument("--crs", default="", help="CRS name for the GeoJSON, e.g. EPSG:2266")
+    return ap
+
+
+def main(argv=None):
+    import sys
+    a = _parser().parse_args(argv)
+    text = None
+    if a.messages:
+        with open(a.messages, encoding="latin-1") as f:
+            text = f.read()
+    try:
+        report = run_on_plan(a.path, out_dir=a.out or None, g01=a.g01 or None,
+                             messages_text=text, propose_fixes=a.propose_fixes,
+                             accept_path=a.accept or None, overwrite=a.overwrite,
+                             crs=a.crs or None)
+    except (OSError, ValueError, hecras.HecRasError) as e:
+        sys.stderr.write("hecras-qa: {}\n".format(e))
+        return 2
+    files = report.get("files") or {}
+    print("HEC-RAS QA {}: {} -> {}".format((report.get("status") or "?").upper(),
+                                           report.get("hdf"), files.get("md") or a.out or "."))
+    for c in report.get("checks") or []:
+        if c.get("status") in ("warn", "fail"):
+            print("  {} {}: {}".format(c["status"].upper(), c["name"], c["text"]))
+    return 0
+
+
+if __name__ == "__main__":                                   # pragma: no cover
+    import sys
+    sys.exit(main())

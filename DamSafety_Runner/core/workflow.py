@@ -7422,6 +7422,14 @@ def render_report(r):
         lines.append("| HEC-RAS wall-clock limit | {} |".format(s["hecras_time_limit"]))
     if s.get("hecras_depth_basis"):
         lines.append("| HEC-RAS depth basis | {} |".format(s["hecras_depth_basis"]))
+    hq = r.get("hecras_quality") if isinstance(r.get("hecras_quality"), dict) else {}
+    qa = hq.get("qa") if isinstance(hq.get("qa"), dict) else {}
+    if qa.get("status"):
+        qa_txt = qa["status"].upper()
+        md = (qa.get("files") or {}).get("md")
+        if md:
+            qa_txt += " ({})".format(md)
+        lines.append("| HEC-RAS QA | {} |".format(qa_txt))
     lines.append("")
     # A5 (v3.22.0): one line naming the inputs behind the headline routed breach peak
     _peak_inputs = headline_peak_inputs(r)
