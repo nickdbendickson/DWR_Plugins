@@ -48,6 +48,7 @@ from . import build_nd_pack as BP
 from . import constants as C
 from . import dwr_files as DF
 from . import offline_pack as OP
+from . import soils as SL
 from .damsuite import abi as A
 from .damsuite import gpkgpack as GP
 from .damsuite import netproxy                # QGIS's proxy, this computer's certificates
@@ -180,7 +181,7 @@ def _e(name, label, group, kind, spec, **info):
 def registry(dwr_folder=None, hifld_folder=None, nlcd_file=None):
     """Every layer of the pack: [{name, label, group, kind, spec, info}]. kind: the engine's
     arcgis / nsi / osm / local_gpkg, or hydro (3DHP, NHD in the areas 3DHP cannot serve), abi
-    (Aquatic Barrier Inventory CSV), ogr (a local vector file), dwr_download, nlcd (the raster), none (cannot
+    (Aquatic Barrier Inventory CSV), ogr (a local vector file), dwr_download, nlcd / soils (the rasters), none (cannot
     be fetched: listed as left out). Same names as the reference ND_Dam_Suite_Pack, plus ABI_*
     and NDDEQ_*. Both AADT sources are kept: HPMS_ND_<year> (FHWA HPMS, newest year that
     answers) and NDDOT_traffic_counts, for comparison. A HIFLD layer without a file is left
@@ -259,6 +260,8 @@ def registry(dwr_folder=None, hifld_folder=None, nlcd_file=None):
                 "the DWR folder of the build window")))
     out.append(_e(NLCD_NAME, NLCD_LABEL, GP.RASTER_GROUP, "nlcd",
                   {"path": nlcd_file} if nlcd_file else {}))
+    for name in SL.NAMES:                    # 1.13.0
+        out.append(_e(name, SL.LABELS[name], SL.GROUP, "soils", {}, category="soils"))
     return out
 
 
@@ -523,7 +526,7 @@ def _build(p2, p1, wk, bbox, table, todo, want, refresh, workers, progress, log,
         raise PackBuildError("{} (delete the {} folder to start again)".format(e, WORK))
     workers = max(1, int(workers or C.DOWNLOAD_WORKERS))
     failed, left = {}, {}
-    vec = [t for t in todo if t["kind"] not in ("nlcd", "none")]
+    vec = [t for t in todo if t["kind"] not in ("nlcd", "soils", "none")]
     n = max(1, len(todo))
     _begin_build_cancel(isolate_cancel)
     # 1.8.0: shared by the two hydro layers (the 3DHP service test, the national file)
@@ -616,6 +619,20 @@ def _build(p2, p1, wk, bbox, table, todo, want, refresh, workers, progress, log,
             if NLCD_NAME not in man2.get("rasters", {}):
                 man2.setdefault("left_out", {})[NLCD_NAME] = "download failed: {}".format(e)
             log("  NLCD FAILED: {}".format(e))
+        _finish2(p2, man2)
+    so = [t for t in todo if t["kind"] == "soils"]
+    if so:                                                       # 1.13.0
+        progress(98.0, "Soils rasters\u2026")
+        try:
+            _soils(p2, man2, so, bbox, wk, refresh, log, cancel)
+        except BP.BuildCancelled:
+            raise
+        except Exception as e:                                   # noqa: BLE001 - reported
+            for t in so:
+                failed[t["name"]] = str(e)
+                if t["name"] not in man2.get("rasters", {}):
+                    man2.setdefault("left_out", {})[t["name"]] = "download failed: {}".format(e)
+            log("  Soils FAILED: {}".format(e))
         _finish2(p2, man2)
     man1 = nlcd_format1(p1, p2, man1, man2, log)      # 1.5.2: the raster in format 1 too
     progress(100.0, "Offline pack written")
@@ -1514,17 +1531,20 @@ def write_format1(db, p1, man, infos, left, log):
 
 
 def nlcd_format1(p1, p2, man1, man2, log=None):
-    """1.5.2: the format-2 pack's NLCD land cover GeoPackage copied into the format-1 pack
-    (nd_offline_pack/landcover/NLCD_2021_landcover.gpkg, the same file) and listed in its
-    manifest "rasters", so the format-1 pack holds every layer the plugins read. A copy with
-    the same size and sha256 is kept. Without the raster in format 2 the format-1 manifest
-    names it as not included. Returns the format-1 manifest (rewritten)."""
+    """1.5.2: the format-2 pack's rasters (NLCD land cover; 1.13.0: the soils) copied into the
+    format-1 pack (nd_offline_pack/landcover/NLCD_2021_landcover.gpkg, the same file) and listed
+    in its manifest "rasters", so the format-1 pack holds every layer the plugins read. A copy
+    with the same size and sha256 is kept. Without the land cover in format 2 the format-1
+    manifest names it as not included. Returns the format-1 manifest (rewritten)."""
     log = log or (lambda m: None)
     man1 = dict(man1)
-    e2 = (man2.get("rasters") or {}).get(NLCD_NAME) or {}
-    src = os.path.join(p2, *e2["file"].split("/")) if e2.get("file") else ""
     rasters = dict(man1.get("rasters") or {})
-    if src and os.path.isfile(src):
+    for name in (NLCD_NAME,) + SL.NAMES:
+        e2 = (man2.get("rasters") or {}).get(name) or {}
+        src = os.path.join(p2, *e2["file"].split("/")) if e2.get("file") else ""
+        if not (src and os.path.isfile(src)):
+            rasters.pop(name, None)
+            continue
         dst = os.path.join(p1, *e2["file"].split("/"))
         e1 = {k: v for k, v in e2.items() if not k.startswith("_")}
         size = os.path.getsize(src)
@@ -1536,10 +1556,10 @@ def nlcd_format1(p1, p2, man1, man2, log=None):
             os.replace(dst + ".part", dst)
             log("Format 1: {} copied ({:.1f} MB)".format(e2["file"], size / 1048576.0))
         e1.update(file_size=size, sha256=sha)
-        rasters[NLCD_NAME] = e1
+        rasters[name] = e1
+    if NLCD_NAME in rasters:
         man1.pop("rasters_not_included", None)
     else:
-        rasters.pop(NLCD_NAME, None)
         man1["rasters_not_included"] = {
             NLCD_NAME: "the NLCD raster is not in {} either".format(PACK2)}
     man1["rasters"] = rasters
@@ -1648,6 +1668,28 @@ def _nlcd(p2, man2, t, bbox, wk, refresh, log, cancel):
         info.update(url=url, source=source)
     GP.add_raster_file(p2, man2, NLCD_NAME, src, info, log)
     man2.setdefault("left_out", {}).pop(NLCD_NAME, None)
+
+
+def _soils(p2, man2, todo, bbox, wk, refresh, log, cancel):
+    """1.13.0: the soils rasters (soils.py) of `todo` into the format-2 pack."""
+    have = man2.get("rasters") or {}
+
+    def kept(name):
+        e = have.get(name) or {}
+        return e.get("bbox") == list(bbox) and e.get("file") and os.path.isfile(
+            os.path.join(p2, *e["file"].split("/")))
+    need = [t["name"] for t in todo if refresh or not kept(t["name"])]
+    if not need:
+        log("USDA soils: already in the pack (kept)")
+        return
+    log("USDA soils (SSURGO), 30 m")
+    files, info = SL.download(nlcd_grid(bbox), os.path.join(wk, "soils"), log, cancel,
+                              fresh=bool(refresh))
+    for name in need:
+        GP.add_raster_file(p2, man2, name, files[name], dict(
+            info, label=SL.LABELS[name], fetched=datetime.date.today().isoformat(),
+            bbox=list(bbox), category="soils", group=SL.GROUP, codes=SL.CODES[name]), log)
+        man2.setdefault("left_out", {}).pop(name, None)
 
 
 def nlcd_grid(bbox):

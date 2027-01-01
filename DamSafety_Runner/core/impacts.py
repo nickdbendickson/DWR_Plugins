@@ -180,9 +180,14 @@ def edge_decisions(rec, terrain_src, dem, depth, over_edges, tol_m, look_ahead_m
         rec_info = {"edge": e, "edge_depth_ft": round(d_max / FT, 2), "wet_span_m": round(span),
                     "look_ahead_mi": round(look_ahead_m / MILE, 1)}
         try:
-            plan = terrain_src.read((cx - half, cy - half, cx + half, cy + half), planning_cell)
-            path, plen = terrain.trace_downstream(plan, (x, y), look_ahead_m * 1.25,
-                                                  cancel=cancel)
+            from . import gdal_io as gio
+            gio.apply_cancel(terrain_src, cancel)
+            try:
+                plan = terrain_src.read((cx - half, cy - half, cx + half, cy + half), planning_cell)
+                path, plen = terrain.trace_downstream(plan, (x, y), look_ahead_m * 1.25,
+                                                      cancel=cancel)
+            finally:
+                gio.apply_cancel(terrain_src, None)
         except Cancelled:
             raise
         except Exception as ex:      # no terrain beyond: cannot tell, keep going

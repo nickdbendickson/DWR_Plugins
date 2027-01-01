@@ -397,7 +397,7 @@ Manning normal depth, mass balance, radial symmetry), *Validation record (Word)*
 model installation*, *Self-test in this QGIS*.
 
 **Without QGIS**: `scripts/ndbreach_cli.py` (`run`, `batch`, `hydrograph`, `estimate`, `check`,
-`selftest`, `template`) runs the same workflow from a JSON configuration.
+`selftest`, `template`, `hecras-qa`) runs the same workflow from a JSON configuration.
 `scripts/install_macos.sh` checks for and installs the pieces on a Mac.
 
 ## How a run works

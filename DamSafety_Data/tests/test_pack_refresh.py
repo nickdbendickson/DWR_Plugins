@@ -115,7 +115,7 @@ def test_refresh_fetches_only_old_layers_both_formats(tmp_path, mocked, monkeypa
     up = core.Updater(str(tmp_path / "data"), [src], None)
     res = up.check_and_update(force=True)
     assert [(r.status, r.message.split(";")[0]) for r in res] == [
-        ("updated", "{} layers, both formats".format(len(before) + 1))], res
+        ("updated", "{} layers, both formats".format(len(before) + 3))], res   # + land cover, 2 soils
     assert sorted(calls) == ["ND_counties", "NID_dams"]
     after = stamp()
     changed = sorted(k for k in before if after[k] != before[k])

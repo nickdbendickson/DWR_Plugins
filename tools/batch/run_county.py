@@ -187,6 +187,8 @@ def run_anuga(py, tool, sel, layer, out, args, inventory):
         ["CELL=%g" % args.cell] + ANUGA_EXTRA
     if inventory:
         params.append("CULVERT_INVENTORY=" + ";;".join(inventory))
+    if getattr(args, "user_culverts", ""):
+        params.append("USER_CULVERTS=" + args.user_culverts)
     for p in params:
         cmd += ["--runner-param", p]
     cmd += ["--redo"] if args.redo else []
@@ -210,6 +212,9 @@ def main():
     ap.add_argument("--data-folder", default=os.environ.get("NDSUITE_DATA", "~/ND_Suite_Data"))
     ap.add_argument("--dem", default="", help="anuga mode: DEM/VRT (default the suite's dem/ND_1m_suite.vrt)")
     ap.add_argument("--culvert-inventory", action="append", default=[])
+    ap.add_argument("--user-culverts", default="",
+                    help="anuga mode: optional user culvert layer (points or lines; GeoJSON, CSV "
+                         "or GeoPackage). Merged with inventory (USER_CULVERTS). Empty = off.")
     ap.add_argument("--get-clp", action="store_true", help="anuga mode: download NDDOT Center Line Pipes")
     ap.add_argument("--parallel", type=int, default=2, help="lisflood mode: structures at a time (default 2)")
     ap.add_argument("--cell", type=float, default=10.0)
@@ -246,6 +251,7 @@ def main():
     need_hv = args.need_hv or args.mode == "anuga"
     args.root = os.path.abspath(os.path.expanduser(args.root))
     args.data_folder = os.path.abspath(os.path.expanduser(args.data_folder))
+    args.user_culverts = os.path.abspath(os.path.expanduser(args.user_culverts)) if args.user_culverts else ""
     py, tool = find_damchain()
     inventory = []
     if args.mode == "anuga":

@@ -131,7 +131,15 @@ def keepout_mask_burns_points_and_polygons_in_any_crs():
         assert n == 1 and per[pts] == 1, (n, per)                # the far point is dropped
         rows, cols = np.nonzero(m)
         assert m[20, 30] and 16 <= m.sum() <= 49, int(m.sum())
-        assert rows.min() >= 17 and rows.max() <= 23 and cols.min() >= 27 and cols.max() <= 33
+        # 25 m buffer around a 10 m cell: about 2.5 cells. GEOS Buffer + ALL_TOUCHED on
+        # macOS can include one extra column (cols.min() == 26) that Linux leaves out.
+        # Tight bounds on Linux/Windows so a one-column drift there still fails.
+        import sys
+        if sys.platform == "darwin":
+            cmin, cmax = 26, 34
+        else:
+            cmin, cmax = 27, 33
+        assert rows.min() >= 17 and rows.max() <= 23 and cols.min() >= cmin and cols.max() <= cmax
         m0, _n, _p = C.keepout_mask((50, 60), GT, _wkt(), [pts], buffer_m=0.0)
         assert m0.sum() <= 1, int(m0.sum())                      # a bare point: one cell at most
         mp, _n, _p = C.keepout_mask((50, 60), GT, _wkt(), [poly], buffer_m=0.0)

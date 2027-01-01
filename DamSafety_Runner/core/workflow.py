@@ -2016,6 +2016,8 @@ def place_midcrest(dam, st, dam_xy, read, cell_m=1.0):
                 rec["site_fallback"] = ("breach_site 'highest' needs a newer DamSafety Core "
                                         "(damsuite.midcrest.highest_site); the breach stays at "
                                         "mid-crest")
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                                   # noqa - never stop a run for this
         base["warning"] = "mid-crest not read ({}: {}): the dam point is used as given".format(
             type(e).__name__, e)
@@ -2050,6 +2052,8 @@ def snap_dam_line(dam, st, read, cell_m, report, warnings, log):
         z = np.where(g.valid(), g.data, np.nan)
         zfn = mcmod.bilinear(z, (g.x0, g.dx, 0.0, g.y0, 0.0, -g.dx))
         new, rec = crest_snap.snap_to_ridge(pts, zfn, search_m=snap_m)
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                                   # noqa - never stop a run for this
         new, rec = None, {"error": "{}: {}".format(type(e).__name__, e), "search_m": snap_m}
     rec["cell_m"] = float(cell_m)
@@ -2082,6 +2086,8 @@ def _toe_breach_site(dam, st, dam_xy, inflow_xy, raw_terrain, cs, report, warnin
         zz = np.where(g.valid(), g.data, np.nan)
         ts = mcmod.toe_site(pts, mcmod.bilinear(zz, (g.x0, g.dx, 0.0, g.y0, 0.0, -g.dx)),
                             inflow_xy, original_xy=dam_xy)
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                                   # noqa - never stop a run for this
         warnings.append("Breach site 'toe' not used ({}: {}); the breach stays at mid-crest."
                         .format(type(e).__name__, e))
@@ -2410,6 +2416,8 @@ def _dam_point_check(dam, st, dam_xy, inflow_xy, terrain_src, cs, report, warnin
                 repr(getattr(st, "dam_point_others", None)),
                 repr(getattr(st, "dam_point_lines", None))))
             rec = dpc.cache_get(key)
+        except lfmod.Cancelled:
+            raise
         except Exception as e:                           # noqa: BLE001 - no cache, no stop
             log("Dam point check: no cache ({}: {})".format(type(e).__name__, e))
             key = rec = None
@@ -2423,6 +2431,8 @@ def _dam_point_check(dam, st, dam_xy, inflow_xy, terrain_src, cs, report, warnin
                                    npool=npool)
                 if rec.get("outcome") != "error":
                     dpc.cache_put(key, copy.deepcopy(rec))
+            except lfmod.Cancelled:
+                raise
             except Exception as e:                       # noqa: BLE001 - never stop the run
                 rec = dpc.record("error", mode, dam_xy,
                                  error="{}: {}".format(type(e).__name__, e))
@@ -3045,6 +3055,7 @@ def _run_dam_claimed(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy
     then, when the setting is on and the ACC fast-flow check flags it, the same dam on Boann FV1
     (_steep_fv1_rerun, 3.112.0)."""
     log = log or (lambda m: None)
+    stormmod.prepare(st)                  # 3.210.0: the storm's soils layers, before any key
     if not steep_fv1_wanted(st):
         return _run_dam_refined(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy,
                                 progress, log, cancel)
@@ -3324,6 +3335,11 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     # 3.14.7: terrain-aware grid default on flat section-road plains (DWR-2801 / PierreD).
     # Classify a coarse DEM window around the dam; record report["terrain_grid"]; warn when
     # the cell is coarser than 10 m on a flat plain. Does not change the run's cell.
+    # 3.209.0: this is the first DEM warp (4 km of a 1 m VRT). Arm Cancel so a click
+    # at Run is not ignored until the classify finishes, and name the step.
+    from . import gdal_io as gio
+    gio.apply_cancel(terrain_src, cancel)
+    progress(0, "classifying the terrain")
     try:
         _tg = griddef.from_terrain(terrain_src, dam_xy)
         report["terrain_grid"] = griddef.report_entry(_tg, cs)
@@ -3331,6 +3347,9 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if _tg_warn:
             warnings.append(_tg_warn)
             log(_tg_warn)
+    except lfmod.Cancelled:
+        gio.apply_cancel(terrain_src, None)
+        raise
     except Exception as _tg_err:
         report["terrain_grid"] = {"kind": griddef.KIND_UNKNOWN, "error": str(_tg_err)}
 
@@ -3567,6 +3586,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         try:
             inv_notes = structmod.reconcile_inverts(st.structures, terrain_src.read,
                                                     getattr(st, "invert_tol_m", 3.0 * FT), min(cs, 3.0))
+        except lfmod.Cancelled:
+            raise
         except Exception as e:                                   # noqa - never stop the run for this
             inv_notes = ["inventory inverts not checked: {}".format(e)]
         for n in inv_notes:
@@ -3668,6 +3689,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         for w in st.vertical_datum.get("warnings") or []:
             if w not in warnings:
                 warnings.append(w)
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                                   # noqa - never stop the run for this
         warnings.append("Elevation datum not checked: {}: {}".format(type(e).__name__, e))
 
@@ -3968,7 +3991,6 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         downstream=qa_ctx.get("downstream"), crs_wkt=report.get("work_crs"))
 
     # --- initial domain from a flow trace --------------------------------------
-    progress(3, "tracing the flow path")
     # 3.167.0: a first domain the user did not size comes from the breach volume
     _len_mi, _hw_mi, _first = dsz.resolve_first_domain(st, hy.volume_m3) if plan is None else (
         st.initial_length_mi, st.half_width_mi, None)
@@ -3983,15 +4005,25 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     if plan is not None:
         path, direction, bounds = plan["path"], plan["direction"], tuple(plan["bounds"])
         plen = plan.get("trace_length_m", 0.0)
+        gio.apply_cancel(terrain_src, None)
     else:
         half = L + W + 2 * st.planning_cell_m
-        if cancel():
-            raise lfmod.Cancelled("cancelled")
-        pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
-                               inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
-        if cancel():
-            raise lfmod.Cancelled("cancelled")
-        path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
+        gio.apply_cancel(terrain_src, cancel)
+        try:
+            if cancel():
+                raise lfmod.Cancelled("cancelled")
+            # 3.209.0: the planning-window warp of a 1 m VRT is the long cold step
+            # (DWR-2801: ~100 s first time, 0.2 s from WarpCache). Name it; the
+            # steepest-descent walk is "tracing" only after the DEM is in memory.
+            progress(3, "reading the planning DEM")
+            pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
+                                   inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
+            if cancel():
+                raise lfmod.Cancelled("cancelled")
+            progress(3, "tracing the flow path")
+            path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
+        finally:
+            gio.apply_cancel(terrain_src, None)
         direction = terrain.flow_direction(path)
         bounds = terrain.path_bounds(path + [dam_xy], W, snap=cs)
         if _first and _first.get("length_from") == "estimate":
@@ -4582,7 +4614,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 sgc=chans,
                 terrain_breach=tb_spec,
                 culverts=cv_links,
-                storm=stormmod.settings_storm(st),
+                storm=stormmod.settings_storm(st, log),
                 breaklines=opened_breaklines(dem),
                 **stable_kw())
         lst = settings()
@@ -6257,11 +6289,18 @@ def preview(dam, dam_xy, st, terrain_src, inflow_xy=None, out_folder=None, cance
     L = st.initial_length_mi * MILE
     W = st.half_width_mi * MILE
     half = L + W + 2 * st.planning_cell_m
-    pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
-                           inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
-    if cancel():
-        raise lfmod.Cancelled("cancelled")
-    path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
+    from . import gdal_io as gio
+    gio.apply_cancel(terrain_src, cancel)
+    try:
+        if cancel():
+            raise lfmod.Cancelled("cancelled")
+        pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
+                               inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
+        if cancel():
+            raise lfmod.Cancelled("cancelled")
+        path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
+    finally:
+        gio.apply_cancel(terrain_src, None)
     bounds = terrain.path_bounds(path + [dam_xy], W, snap=cs)
     duration_s = max(hy.duration_s, hy_nb.duration_s if hy_nb is not None else 0.0)
     if st.ambient_cfs and st.ambient_cfs > 0:
@@ -6807,6 +6846,8 @@ def _inflow_water_check(terrain_src, toe_line, direction, how, xy, why, h_m, top
     try:
         g = wgrid if _covers(wgrid, xy) else _water_window(terrain_src, toe_line, cover_xy=xy)
         hit = terrain.inflow_water_hit(g, toe_line, direction, h_m, top_m, xy)
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                       # noqa: BLE001
         rec = {"ok": None, "why": "not checked: {}: {}".format(type(e).__name__, e)}
         hit = None
@@ -6840,6 +6881,8 @@ def _inflow_water_check(terrain_src, toe_line, direction, how, xy, why, h_m, top
         xy2, why2 = _toe_inflow(terrain_src, toe_line, flip, h_m, top_m,
                                 terrain.pool_downstream_off(pool, toe_line, flip), dam_xy,
                                 band_m, cell_m, max_from_dam_m)
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                       # noqa: BLE001
         xy2, why2 = None, "{}: {}".format(type(e).__name__, e)
     if xy2 is None:
@@ -6850,6 +6893,8 @@ def _inflow_water_check(terrain_src, toe_line, direction, how, xy, why, h_m, top
             hit2 = terrain.inflow_water_hit(g2, toe_line, flip, h_m, top_m, xy2)
             r, c = g2.rc(xy2[0], xy2[1])
             z2 = float(g2.data[r, c]) if g2.inside(r, c) and g2.valid()[r, c] else float("nan")
+        except lfmod.Cancelled:
+            raise
         except Exception as e:                   # noqa: BLE001
             hit2, z2 = None, float("nan")
             reason = "not read: {}: {}".format(type(e).__name__, e)
@@ -7406,6 +7451,14 @@ def render_report(r):
         lines.append("| HEC-RAS wall-clock limit | {} |".format(s["hecras_time_limit"]))
     if s.get("hecras_depth_basis"):
         lines.append("| HEC-RAS depth basis | {} |".format(s["hecras_depth_basis"]))
+    hq = r.get("hecras_quality") if isinstance(r.get("hecras_quality"), dict) else {}
+    qa = hq.get("qa") if isinstance(hq.get("qa"), dict) else {}
+    if qa.get("status"):
+        qa_txt = qa["status"].upper()
+        md = (qa.get("files") or {}).get("md")
+        if md:
+            qa_txt += " ({})".format(md)
+        lines.append("| HEC-RAS QA | {} |".format(qa_txt))
     lines.append("")
     # A5 (v3.22.0): one line naming the inputs behind the headline routed breach peak
     _peak_inputs = headline_peak_inputs(r)

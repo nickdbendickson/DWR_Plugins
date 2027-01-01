@@ -134,15 +134,9 @@ traced flow path ([user guide](../../docs/USER_GUIDE.md#inventory-culverts-off-t
 DEM at their inventory size; unmatched ones as **guessed, unverified** 1.2 x 0.9 m boxes, each
 named `guess:` in the report. This script turns both culvert settings on itself. From Runner
 3.191.0 the Runner's own default lists unmatched guesses without cutting them.
-
-From Runner 3.204.0 the Runner also takes an optional layer of culverts you supply,
-`USER_CULVERTS` (empty / off by default; [user guide](../../docs/USER_GUIDE.md#user-culverts-runner-32040-847)).
-A user culvert within 75 m of an inventory culvert replaces it. The batch scripts in this folder
-do not set that input and have no option for it; `--culvert-inventory` takes inventory files, not
-a user culvert layer. To run several dams with user culverts, use the QGIS Processing tool
-**Run breach models for a layer of dams (batch)**, or the command line's `batch` with
-`layers.user_culverts` in its configuration.
-
+`--user-culverts FILE` (Runner 3.208.0) passes an optional point or line layer of culverts you
+supply (`USER_CULVERTS`; GeoJSON, CSV or GeoPackage; [user guide](../../docs/USER_GUIDE.md#user-culverts-runner-32040-847)). Empty by default. A user culvert within
+75 m of an inventory culvert replaces it. The same flag is on `run_county.py` in `--mode anuga`.
 Screening, Hazard and HEC-RAS are skipped. ANUGA needs the
 `ndanuga` env and takes hours per dam; `--parallel N` runs N groups, each in its own `partN`
 folder. Results: `~/DamSafety/Dams44_ANUGA/<dam>/`.

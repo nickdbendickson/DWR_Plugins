@@ -162,6 +162,19 @@ def from_terrain_stub_on_bad_src():
     info2 = gd.from_terrain(Boom(), (100.0, 200.0))
     assert info2["kind"] == gd.KIND_UNKNOWN
 
+    class Stop:
+        def read(self, *a, **k):
+            from nd_breach_runner.core.lisflood import Cancelled
+            raise Cancelled("cancelled")
+
+    try:
+        gd.from_terrain(Stop(), (100.0, 200.0))
+    except Exception as e:
+        from nd_breach_runner.core.lisflood import Cancelled
+        assert isinstance(e, Cancelled), type(e)
+    else:
+        raise AssertionError("from_terrain swallowed Cancelled")
+
     class FlatSrc:
         def read(self, bounds, cell):
             z, _ = _flat_dem(n=50, cell=cell)

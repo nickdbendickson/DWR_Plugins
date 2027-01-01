@@ -59,6 +59,8 @@ import numpy as np
 from .metalterrain.crest import (MIN_CELL_M, FINE_MAX_PX_M, MAX_RAISE_M,
                                  PATH_GUARD_CELLS, BRIDGE_GUARD_CELLS, line_cells, guard_cells,
                                  burn)
+from . import geotiff_crs as GCRS
+GCRS.install_boann_geotiff11()
 _SHARED = (MAX_RAISE_M, PATH_GUARD_CELLS, BRIDGE_GUARD_CELLS)   # kept as this module's names
 CHUNK_CELLS = 256          # fine reads are made in blocks of this many model cells square
 RETRY_WAIT_S = (10.0, 30.0, 60.0)  # 3DEP 1 m tile retries (USGS gateway errors are common)

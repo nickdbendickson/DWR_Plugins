@@ -726,17 +726,19 @@ def write_tif(grid, path, crs_wkt):
     except ImportError:
         return None
     from ..damsuite import gdalsafe as GS
+    from . import geotiff_crs as GCRS
     drv = gdal.GetDriverByName("GTiff")
     if os.path.exists(path):
         drv.Delete(path)
     ds = GS.checked(drv.Create(path, grid.nx, grid.ny, 1, gdal.GDT_Float32,
-                               options=["COMPRESS=DEFLATE", "TILED=YES", "PREDICTOR=3"]),
+                               options=GCRS.create_options(
+                                   "COMPRESS=DEFLATE", "TILED=YES", "PREDICTOR=3")),
                     "creating {}".format(path))
     ds.SetGeoTransform((grid.x0, grid.dx, 0.0, grid.y0, 0.0, -grid.dx))
     if crs_wkt:
         srs = osr.SpatialReference()
         srs.SetFromUserInput(crs_wkt)
-        ds.SetProjection(srs.ExportToWkt())
+        GCRS.set_srs(ds, srs)
     b = ds.GetRasterBand(1)
     b.SetNoDataValue(-9999.0)
     b.SetUnitType("metre")

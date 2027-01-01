@@ -17,6 +17,8 @@
     python3 ndbreach_cli.py hecras-reexport DAM_FOLDER [--out DIR]
                                                        HEC-RAS rasters again from the .p01.hdf
                                                        and the terrain (no model run)
+    python3 ndbreach_cli.py hecras-qa PLAN.p01.hdf [--out DIR]
+                                                       read-only HEC-RAS QA of a finished plan
 
 Run it with any Python that has numpy. GeoTIFF and other GDAL-readable DEMs need GDAL's Python
 bindings (`osgeo`), which QGIS's own Python has:
@@ -309,6 +311,8 @@ MODEL_KEYS = {
     "max_wall_s": ("max_wall_s", ("num", 0.0, None)),
     "max_total_wall_s": ("max_total_wall_s", ("num", 0.0, None)),
     "lisflood_rate": ("lisflood_rate", ("num", 0.0, None)),
+    # 3.208.0: match distance for user vs inventory culverts (help already named this key)
+    "culvert_match_m": ("culvert_match_m", ("num", 1.0, None)),
 }
 SECTIONS = {
     "dem": {"path": ("path",), "z_units": ("enum", gdal_io.Z_CHOICES), "crs": ("str",),
@@ -629,7 +633,9 @@ TEMPLATE = {
                  "breakline_dem / breakline_dem_z / breakline_width_m: the crest raster of "
                  "layers.breaklines (null = the DEM; a 1 m lidar raster is better), its "
                  "elevation unit, and the transect across each line (m, default 8); Boann ACC, "
-                 "FV1 and quadtree engines only.",
+                 "FV1 and quadtree engines only. culvert_match_m: metres; a user culvert within "
+                 "this of an inventory culvert replaces it (default 75, the same as the QGIS "
+                 "CULVERT_MATCH_M).",
         "tier": "lisflood", "cell_size_m": workflow.DEFAULT_CELL_M, "arrival_depth_ft": 0.1,
         "edge_tolerance_ft": 1.0, "outflow_extend_pct": workflow.OUTFLOW_WARN_PCT,
         "initial_length_mi": 4.0, "half_width_mi": 1.0,
@@ -646,7 +652,8 @@ TEMPLATE = {
         "breakline_dem": None, "breakline_dem_z": "auto", "breakline_width_m": None,
         "grid_check_cell_m": workflow.GRID_CHECK_CELL_M, "dam_point_check": workflow.dpc.DEFAULT_MODE,
         "breach_site": "main", "dam_line_ridge_snap_m": workflow.crest_snap.SEARCH_M,
-        "max_wall_s": 0.0, "max_total_wall_s": 0.0, "lisflood_rate": None},
+        "max_wall_s": 0.0, "max_total_wall_s": 0.0, "lisflood_rate": None,
+        "culvert_match_m": 75.0},
     "output": {
         "_help": "Each dam goes to <folder>/<Dam ID>/, as in the QGIS tools.",
         "folder": "dams", "keep_model_files": True, "products": True, "resume": False},
@@ -2244,6 +2251,12 @@ def cmd_culvert_prep(args):
     return cp.main(args.rest)
 
 
+def cmd_hecras_qa(args):
+    """3.214.0: read-only HEC-RAS QA of a finished plan HDF."""
+    qa = importlib.import_module(PKG + ".core.hecras_qa")
+    return qa.main(args.rest)
+
+
 def cmd_hecras_reexport(args):
     """3.10.79: the HEC-RAS rasters of a finished run again from its plan HDF and terrain."""
     eng = importlib.import_module(PKG + ".core.hecras_engine")
@@ -2912,6 +2925,12 @@ def build_parser():
     p.add_argument("rest", nargs=argparse.REMAINDER, help="options of core/culvert_prep.py "
                    "(--help lists them)")
     p.set_defaults(func=cmd_culvert_prep)
+    p = sub.add_parser("hecras-qa", help="read-only HEC-RAS QA of a finished plan HDF "
+                       "(size jumps, connected-cell inverts, compute-message warnings, "
+                       "steep channel faces, run health)", add_help=False)
+    p.add_argument("rest", nargs=argparse.REMAINDER, help="options of core/hecras_qa.py "
+                   "(--help lists them)")
+    p.set_defaults(func=cmd_hecras_qa)
     p = sub.add_parser("hecras-reexport", help="HEC-RAS rasters again from a finished run's "
                        ".p01.hdf: depth = WSE minus the terrain (default) or the "
                        "cell minimum (no model run)")
@@ -2981,6 +3000,8 @@ def main(argv=None):
         return int(cmd_culvert_precheck(argparse.Namespace(rest=argv[1:])) or 0)
     if argv and argv[0] == "culvert-prep":
         return int(cmd_culvert_prep(argparse.Namespace(rest=argv[1:])) or 0)
+    if argv and argv[0] == "hecras-qa":
+        return int(cmd_hecras_qa(argparse.Namespace(rest=argv[1:])) or 0)
     args = ap.parse_args(argv)
     old = _install_sigint() if args.command in ("run", "batch", "estimate") else None
     try:

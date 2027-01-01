@@ -311,7 +311,7 @@ Labels below are from main (checked at 18ae1f5). These are advanced Runner param
 Defaults below are for Runner 3.191.0 and later.
 - **`CULVERT_INVENTORY`:** "Culvert guesses: inventory GeoPackages that size them, separated by ;; (NDDOT bridge inventory, NDDOT Center Line Pipes, NTAD NBI; NBI item 43B = 19 is a culvert)". To use Center Line Pipes, download the FileGDB and convert it first (`ogr2ogr -f GPKG clp.gpkg centerlinepipes.gdb`). Left blank, the QGIS run tools load the offline pack's `NBI_bridges` and any NDDOT centerline pipe and bridge inventories in the pack (Runner 3.191.0). Before 3.191.0 a blank field loaded none of these.
 - **`USER_CULVERTS`** (Runner 3.204.0, #847; default **empty / off**): an optional point or line layer of culverts you supply, merged with the inventory. A placed user culvert within `CULVERT_MATCH_M` of an inventory culvert replaces it (user wins); a user culvert within that distance of a `STRUCTURES` line is skipped. Size is required. Command line: `layers.user_culverts`. See [user culverts](#user-culverts-runner-32040-847) for the fields and steps.
-- **`CULVERT_MATCH_M`** (default **75 m**): a guessed road-crossing culvert takes the size of the nearest inventory culvert within this distance:
+- **`CULVERT_MATCH_M`** (default **75 m**; CLI `model.culvert_match_m` from Runner 3.208.0): a guessed road-crossing culvert takes the size of the nearest inventory culvert within this distance:
   - span → width, rise → height, plus barrels and shape (an arch becomes a box)
   - a user culvert (`USER_CULVERTS`) wins over inventory; NDDOT wins over NBI
   - bridges never size a guess
@@ -386,6 +386,7 @@ Some records in the dam inventory aren't dams to breach. The plugins carry a sho
 - An inflow point on the wrong side of the dam isn't used. `auto` stops with a "likely dam-point / downstream-side problem" error instead of switching to a breach model.
 - The report, polygons and EAP preview come from the HEC-RAS rasters. The LISFLOOD-FP figures are kept in a "Screening pass (LISFLOOD-FP)" section.
 - **The run health card grades the HEC-RAS run (Runner 3.173.0).** Mass balance is HEC-RAS's own volume accounting error from the plan HDF (fail over 1 %, warn over 0.5 %), with the share of the inflow that left through the outflow lines and the screening pass's figure beside it. Edge depth adds "HEC-RAS closed walls": the deepest water in a cell on the 2D area's perimeter more than two cells from a boundary-condition or connection line, against the edge tolerance (1 ft by default). Deep water there means the flood is held by the edge of the 2D area: widen it. The figures, and the largest cell water-surface error, are in the log ("HEC-RAS volume accounting: ..."), in `_hecras/hecras_stage.json` `quality` and in `run_report.json` `hecras_quality`. Before 3.173.0 the card graded the screening pass only; a HEC-RAS run over 1 % (Absaraka's 168 h run had 1.69 %) now reads FAIL.
+- **HEC-RAS QA of a finished plan (Runner 3.214.0).** After a HEC-RAS run, and on any existing `.p##.hdf` via `ndbreach_cli.py hecras-qa PLAN.p01.hdf [--out DIR]`, the Runner writes `_hecras/hecras_qa.json`, `.md` and a GeoJSON of flagged cells and structures. It is **read-only** (the original model is never written). The checks: neighbour cell-size jumps (4x, priority near BC and breaklines); culvert inverts against the cells on HEC-RAS's own barrel tables (not the nearest computation point); compute-message invert-below-cell, weir-raised and iteration-cap warnings; steep channel faces only when they sit on a channel breakline and a high WSE error or iteration cap; max cell WSE error (warn above 0.1 ft, fail above 1 ft); storage left at the end (warn above 20 % of inflow, or if outflow is still rising). `--propose-fixes` copies the `.g01` and applies accepted guessed/terrain invert reseats only (surveyed inverts stay flagged; fill the change-log `accept` column and pass `--accept`). Mesh changes are proposed in the report, not applied.
 
 ## Run-report metrics and the water-body mask (#92, Runner 3.10.27)
 Reporting only: the model, the rasters and the flood polygons don't change. Field list: [Run_report_metrics.md](Run_report_metrics.md).
@@ -1136,10 +1137,18 @@ Every long job of the Hazard window now runs in the background, the way Classify
 - **"Storm on the model grid: CSV of hour, mm/h (or a .rain file; Boann engines only)"** (`STORM_RAIN`; command line `model.storm_rain`).
 - **"Storm losses (the ground soaks up part of the rain)"** (`STORM_LOSSES`; `model.storm_losses`): *None (all of it runs off)*, *SCS curve number* or *Green-Ampt (soil texture)*.
 - **"Storm losses: curve number (SCS)"** (`STORM_CN`, 75 by default) and **"Green-Ampt soil texture (Rawls et al. 1983)"** (`STORM_TEXTURE`).
+- **"Storm losses: from the pack's USDA soils layers"** (`STORM_SOILS`, off; Runner 3.210.0; command line `"soils": true` in `model.storm_losses`). See *Losses from the soils layers* below.
 - **"Storm losses (Green-Ampt): ponded water soaks in too"** (`STORM_RUNON`, off).
 - **"Storm losses: share of the soaked-in water that comes back (return flow, 0 = none)"** (`STORM_RETURN`, 0) and **"Storm losses: return flow time constant (hours)"** (`STORM_RETURN_HOURS`, 12).
 
 **Which engines.** Rain runs only on Boann engines; LISFLOOD-FP, ANUGA and HEC-RAS stop with a message rather than drop the storm. Losses run on Boann ACC, FV1, FV2, DG2, NIT and the quadtree FV1 and ACC (3.152.0); ponded-water soak-in (`STORM_RUNON`) is refused on the quadtree. Sub-grid FV refuses rain. Rain on a deep reservoir or lake is kept by every one of them (FV1, FV2, DG2 and quadtree FV1 from Boann 16.0.0; before that they could lose or gain it, so run such a storm again). On NIT the Runner also sets Boann's `nitfloor 1` (NIT's depth floor for thin rain sheets). FV2 and DG2 losses need Runner 3.160.0 with Boann 14.10.0 / 14.8.0 or later.
+
+**Losses from the soils layers (Runner 3.210.0).** Without this option one curve number or texture holds for the whole model. With it every cell has its own.
+- **What it needs.** An offline pack with the soils layers. Run Build offline pack again with DamSafety Data 1.13.0 or newer; it keeps the layers you have. Without them the run stops at its start and says so.
+- **Curve number.** Read from the cell's land cover (NLCD 2021) and hydrologic soil group with the TR-55 table that `boann losses table` prints. The table is our choice of TR-55 cover types for the NLCD classes, for average moisture and good cover, so check it against the site. Soils in a dual group (A/D, B/D, C/D) count as D, the undrained condition.
+- **Green-Ampt.** Read from the surface texture (Rawls et al. 1983). Nothing soaks in on open water. Roofs and pavement are not known to it, so use the curve number in a town. The HEC-RAS 2D manual's Table 2-5 lists about twice these conductivities for most textures, four times for loam and the same for silt loam, so expect less loss here than with that table.
+- **The single value** still counts: it fills cells that have no soils value. The log gives the curve number's range and mean, or the main textures, and the share of cells filled.
+- **Your own layers.** On the command line `soils` can be a table: `{"hsg": raster, "landcover": raster}` or `{"texture": raster, "landcover": raster}`, with the codes of the pack's layers (groups 1 to 4 are A to D and 5 to 7 are A/D, B/D, C/D; textures 1 to 11 run from sand to clay; 0 is none).
 
 **Reading the result.** Boann's run statistics give the gross rain (`rain_gross_m3`), the volume the ground took (`loss_m3`) and the rain that reached the grid (`rain_m3`, also the `.mass` rain column); the new output `<resroot>.infil` is the lost depth in metres. The Boann README (*Rainfall losses*) gives the curve-number and Green-Ampt method references.
 
@@ -1192,6 +1201,19 @@ Boann's own command line and case files (DamSafety Core) gained a lot between 13
 - **Parallel FV1 culverts, 14.7.0:** the culvert planning runs in parallel with no change to a result.
 - **Standalone kit, 14.11.1:** the CPU build picks its compiler by compiling and linking a tiny program (`$CXX`, then `g++`, `clang++`, `c++`), so a `c++` on the path that is a clang without the C++ standard headers no longer makes `boann check` report ready while every CPU solver fails.
 - **Culvert seating, 14.11.2 and 14.11.3.** The on-axis strip is still tried first, so a culvert it already places is unchanged. When that strip is road fill above the barrel top, Boann 14.11.2 looks off the barrel axis, within the same 3 cells, for the nearest cell whose bed is below the soffit (the channel beside the fill). Boann 14.11.3 reads the level from the cells on the barrel axis one cell past the end; when that whole layer is above the soffit, the levels come from the inlet cell. A side pit in that window is not the gauge, so the road is cut when the on-axis layer says it should be. A culvert with no cell below the soffit in that reach still raises the same error, and the Runner cuts it into the DEM. A culvert whose outward layer already had a cell below the soffit is unchanged by 14.11.3. The Runner half of the Absaraka fix is in *A fallback culvert cut and the road breakline*.
+
+## Boann 17.0.11 to 17.1.4: what moves and what to run again
+
+DamSafety Core went from Boann 17.0.11 to 17.1.4. What it means for a run:
+- **No flood moves.** ACC, FV1, FV2, DG2, NIT, sub-grid FV and Screening floods are as they were. CPU builds of those engines run faster, and sub-grid FV uses less memory.
+- **New, off unless asked: automatic crests** (`autocrest` on Boann's command line, `[sources] autocrest` in a TOML case). A road or bank narrower than a cell is read from a finer DEM onto each face. The Runner and Screening do not write the word. NIT, quadtree ACC and quadtree FV1 stop if a deck names it.
+- **A dam started under Boann 17.0.11 starts over** instead of resuming, and Screening step 7 warns when it reuses a flood made by it.
+
+## Boann 17.0.10 to 17.0.11: what moves and what to run again
+
+DamSafety Core went from Boann 17.0.10 to 17.0.11. What it means for a run:
+- **No flood moves.** ACC, FV1, FV2, DG2, NIT, sub-grid FV and Screening floods are as they were.
+- **A dam started under Boann 17.0.10 starts over** instead of resuming, and Screening step 7 warns when it reuses a flood made by it.
 
 ## Boann 17.0.6 to 17.0.10: what moves and what to run again
 
@@ -1454,7 +1476,7 @@ Enter inverts in the same vertical datum as the DEM. The Runner converts the uni
 
 ### How user culverts combine with the inventory
 
-The Runner first places each of your culverts, then measures distances from that placed location. The matching distance is `CULVERT_MATCH_M`, **75 m** (about 246 ft) by default.
+The Runner first places each of your culverts, then measures distances from that placed location. The matching distance is `CULVERT_MATCH_M`, **75 m** (about 246 ft) by default. On the command line it is `model.culvert_match_m`, from Runner 3.208.0.
 
 1. A user culvert outside the model area is skipped.
 2. **`STRUCTURES` wins over your culvert.** If the placed culvert is within the matching distance of a line in `STRUCTURES` (`layers.structures` on the command line), your culvert is skipped because that opening is already modelled.
@@ -1470,7 +1492,7 @@ Keep `CULVERT_BURN_MATCHED` ("Culvert inventory: cut matched NBI / NDDOT into th
 
 The setup log lists the rows that were left out and why, how many user culverts were placed or skipped, and which inventory culverts were removed. `run_report.json` records the counts in `user_culverts` (`loaded`, `placed`, `inventory_dropped`). Placed user culverts are listed in `culvert_candidates.csv` with the note "user-supplied culvert" and a name starting with `user`.
 
-The **Preview the DEM conditioning around a dam** tool shows the `USER_CULVERTS` input but does not add these culverts to its preview. Check `culvert_candidates.csv` and the run report instead.
+From Runner 3.208.0 the **Preview the DEM conditioning around a dam** tool places and cuts these culverts the same way a run does. Before 3.208.0 it showed the `USER_CULVERTS` input but left the culverts out of its preview.
 
 Adding or changing user culverts can change the flood. Compare the flood extent, depths and hazard classification with a run without them, and note which layer each run used. The checkpoint records your culverts' locations, sizes, barrel counts, shapes and inverts, so a change to these is a different run.
 
@@ -1514,6 +1536,8 @@ Offline runs now use `offline_packs_20261029_full`. The older `offline_packs_202
 
 ## Not verified in this guide
 
+- The Boann 17.0.11 to 17.1.4 update (*Boann 17.0.11 to 17.1.4: what moves and what to run again*) was written from Boann's source at commit 70a336e5 and its version notes. No flood was run old against new, and no QGIS window was opened for it.
+- The Boann 17.0.10 to 17.0.11 update (*Boann 17.0.10 to 17.0.11: what moves and what to run again*) was written from Boann's source at commit 1ecc594c and its FREE-edge reference test. No flood was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.6 to 17.0.10 update (*Boann 17.0.6 to 17.0.10: what moves and what to run again*) was written from Boann's source at commit b7be8d1e, its tests and old-against-new runs of small test valleys on the CPU. No real dam was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.5 to 17.0.6 update (*Boann 17.0.5 to 17.0.6: what moves and what to run again*) was written from Boann's source at commit 52fb19f9 and its CLI test. No flood was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.4 to 17.0.5 update (*Boann 17.0.4 to 17.0.5: what moves and what to run again*) was written from Boann's source at commit 47dba376, its tests and old-against-new runs of a small test valley on the CPU, with a few on an Intel Arc. No real dam was run old against new, no Mac was used, and no QGIS window was opened for it.
