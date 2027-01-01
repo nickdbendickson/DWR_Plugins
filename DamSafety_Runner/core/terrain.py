@@ -9,9 +9,10 @@ import numpy as np
 _NB = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
 
 
-# How often a long priority-flood / trace polls cancel (Absaraka 10×9 mi planning DEM
-# is ~2.4 M cells; without this, QGIS Cancel sits on "tracing the flow path").
-_CANCEL_EVERY = 8192
+# How often a long priority-flood polls cancel (Absaraka 10×9 mi planning DEM
+# is ~2.4 M cells). 256 pops is a cell batch: Cancel lands in well under a
+# second even when the heap is huge. The walk after the fill polls every step.
+_CANCEL_EVERY = 256
 
 
 def _raise_if_cancelled(cancel):
@@ -19,6 +20,13 @@ def _raise_if_cancelled(cancel):
     if cancel is not None and cancel():
         from .lisflood import Cancelled
         raise Cancelled("cancelled")
+
+
+def _reraise_cancelled(ex):
+    """Cancelled is a RuntimeError: a broad except Exception must not swallow it."""
+    from .lisflood import Cancelled
+    if isinstance(ex, Cancelled):
+        raise
 
 
 def priority_flood(dem, cancel=None):
@@ -75,11 +83,8 @@ def trace_downstream(grid, start_xy, max_length_m, cancel=None):
     length = 0.0
     visited = {(r, c)}
     ny, nx = filled.shape
-    steps = 0
     while length < max_length_m:
-        if cancel is not None and (steps % _CANCEL_EVERY) == 0:
-            _raise_if_cancelled(cancel)
-        steps += 1
+        _raise_if_cancelled(cancel)
         best, best_slope = None, 0.0
         for dr, dc in _NB:
             rr, cc = r + dr, c + dc
@@ -264,6 +269,7 @@ def downstream_direction(pool_grid, dam_xy, dam_height_m, crest_line=None, crest
         od, ohow, ocode = _old_side(pool_grid, dam_xy, dam_height_m, crest_line, crest_xy,
                                     near_m, top_m, pool)
     except Exception as e:                          # noqa: BLE001
+        _reraise_cancelled(e)
         if water is None and tentative is None:
             raise
         od, ohow, ocode = None, "the pool rule failed: {}".format(e), SIDE_NONE
@@ -284,8 +290,8 @@ def downstream_direction(pool_grid, dam_xy, dam_height_m, crest_line=None, crest
                     try:
                         warea = max(warea, water_extent(water_read, water_grid.dx, wline,
                                                         -up_side(wd, wline), wb["level"]))
-                    except Exception:               # noqa: BLE001 - the window's area then
-                        pass
+                    except Exception as e:          # noqa: BLE001 - the window's area then
+                        _reraise_cancelled(e)
                 basin["water_area_ac"] = warea
                 big = pond_sized(warea, basin, surface_ac)
             if big:
@@ -371,7 +377,8 @@ def _old_side(pool_grid, dam_xy, dam_height_m, crest_line, crest_xy, near_m, top
             return None
         try:
             path, _l = trace_downstream(pool_grid, start, 300.0)
-        except Exception:                           # noqa: BLE001
+        except Exception as e:                      # noqa: BLE001
+            _reraise_cancelled(e)
             return None
         return unit(flow_direction(path)) if len(path) >= 2 else None
 

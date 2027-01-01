@@ -3045,7 +3045,7 @@ def _run_dam_claimed(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy
     then, when the setting is on and the ACC fast-flow check flags it, the same dam on Boann FV1
     (_steep_fv1_rerun, 3.112.0)."""
     log = log or (lambda m: None)
-    stormmod.prepare(st)                  # 3.206.0: the storm's soils layers, before any key
+    stormmod.prepare(st)                  # 3.209.0: the storm's soils layers, before any key
     if not steep_fv1_wanted(st):
         return _run_dam_refined(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy,
                                 progress, log, cancel)
@@ -3986,13 +3986,18 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         plen = plan.get("trace_length_m", 0.0)
     else:
         half = L + W + 2 * st.planning_cell_m
-        if cancel():
-            raise lfmod.Cancelled("cancelled")
-        pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
-                               inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
-        if cancel():
-            raise lfmod.Cancelled("cancelled")
-        path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
+        from . import gdal_io as gio
+        gio.apply_cancel(terrain_src, cancel)
+        try:
+            if cancel():
+                raise lfmod.Cancelled("cancelled")
+            pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
+                                   inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
+            if cancel():
+                raise lfmod.Cancelled("cancelled")
+            path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
+        finally:
+            gio.apply_cancel(terrain_src, None)
         direction = terrain.flow_direction(path)
         bounds = terrain.path_bounds(path + [dam_xy], W, snap=cs)
         if _first and _first.get("length_from") == "estimate":
@@ -6258,11 +6263,16 @@ def preview(dam, dam_xy, st, terrain_src, inflow_xy=None, out_folder=None, cance
     L = st.initial_length_mi * MILE
     W = st.half_width_mi * MILE
     half = L + W + 2 * st.planning_cell_m
-    pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
-                           inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
-    if cancel():
-        raise lfmod.Cancelled("cancelled")
-    path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
+    from . import gdal_io as gio
+    gio.apply_cancel(terrain_src, cancel)
+    try:
+        pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
+                               inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
+        if cancel():
+            raise lfmod.Cancelled("cancelled")
+        path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
+    finally:
+        gio.apply_cancel(terrain_src, None)
     bounds = terrain.path_bounds(path + [dam_xy], W, snap=cs)
     duration_s = max(hy.duration_s, hy_nb.duration_s if hy_nb is not None else 0.0)
     if st.ambient_cfs and st.ambient_cfs > 0:
@@ -6808,6 +6818,8 @@ def _inflow_water_check(terrain_src, toe_line, direction, how, xy, why, h_m, top
     try:
         g = wgrid if _covers(wgrid, xy) else _water_window(terrain_src, toe_line, cover_xy=xy)
         hit = terrain.inflow_water_hit(g, toe_line, direction, h_m, top_m, xy)
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                       # noqa: BLE001
         rec = {"ok": None, "why": "not checked: {}: {}".format(type(e).__name__, e)}
         hit = None
@@ -6841,6 +6853,8 @@ def _inflow_water_check(terrain_src, toe_line, direction, how, xy, why, h_m, top
         xy2, why2 = _toe_inflow(terrain_src, toe_line, flip, h_m, top_m,
                                 terrain.pool_downstream_off(pool, toe_line, flip), dam_xy,
                                 band_m, cell_m, max_from_dam_m)
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                       # noqa: BLE001
         xy2, why2 = None, "{}: {}".format(type(e).__name__, e)
     if xy2 is None:
@@ -6851,6 +6865,8 @@ def _inflow_water_check(terrain_src, toe_line, direction, how, xy, why, h_m, top
             hit2 = terrain.inflow_water_hit(g2, toe_line, flip, h_m, top_m, xy2)
             r, c = g2.rc(xy2[0], xy2[1])
             z2 = float(g2.data[r, c]) if g2.inside(r, c) and g2.valid()[r, c] else float("nan")
+        except lfmod.Cancelled:
+            raise
         except Exception as e:                   # noqa: BLE001
             hit2, z2 = None, float("nan")
             reason = "not read: {}: {}".format(type(e).__name__, e)

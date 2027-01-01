@@ -232,12 +232,14 @@ def _valley(fill=4.0):
 
 def _tif(path, a, gt, epsg, unit=None):
     from osgeo import gdal, osr
-    t = gdal.GetDriverByName("GTiff").Create(path, a.shape[1], a.shape[0], 1, gdal.GDT_Float32)
+    from nd_breach_runner.core import geotiff_crs as GCRS
+    t = gdal.GetDriverByName("GTiff").Create(path, a.shape[1], a.shape[0], 1, gdal.GDT_Float32,
+                                            options=GCRS.create_options())
     t.SetGeoTransform(gt)
     if epsg:
         s = osr.SpatialReference()
         s.SetFromUserInput(epsg if isinstance(epsg, str) else "EPSG:{}".format(epsg))
-        t.SetProjection(s.ExportToWkt())
+        GCRS.set_srs(t, s)
     b = t.GetRasterBand(1)
     b.SetNoDataValue(-9999.0)
     if unit:
@@ -914,29 +916,38 @@ def boann_prep_crest_converts_the_lidars_heights_once():
 _GEOID = """
 import json, os, struct, sys
 import numpy as np
+os.environ["GDAL_PAM_ENABLED"] = "NO"
 sys.path.insert(0, sys.argv[1])
 d = sys.argv[2]
 with open(os.path.join(d, "egm96_15.gtx"), "wb") as f:                # a geoid 25 m below the ellipsoid
     n, south = (8, 46.9526 - 7) if sys.argv[3] == "part" else (181, -90)      # "part": it ends on the DEM
     f.write(struct.pack(">4d2i", south, -180, 1, 1, n, 360) + np.full((n, 360), -25.0, ">f4").tobytes())
 from osgeo import gdal, osr
+gdal.SetConfigOption("GDAL_PAM_ENABLED", "NO")
 if sys.argv[3] != "none":
     osr.SetPROJSearchPaths([d] + list(osr.GetPROJSearchPaths() or []))
+from nd_breach_runner.core import geotiff_crs as GCRS
 from nd_breach_runner.core.metalterrain import prep
+GCRS.install_boann_geotiff11()
 def tif(name, a, gt, epsg):
     s = osr.SpatialReference()
     s.SetFromUserInput(epsg.replace(" 3D", ""))
     if "3D" in epsg:
         s.PromoteTo3D()
-    t = gdal.GetDriverByName("GTiff").Create(os.path.join(d, name), a.shape[1], a.shape[0], 1, gdal.GDT_Float32)
+    t = gdal.GetDriverByName("GTiff").Create(os.path.join(d, name), a.shape[1], a.shape[0], 1,
+                                             gdal.GDT_Float32, options=GCRS.create_options())
     t.SetGeoTransform(gt)
-    t.SetProjection(s.ExportToWkt(["FORMAT=WKT2_2019"]) if "3D" in epsg else s.ExportToWkt())
+    GCRS.set_srs(t, s.ExportToWkt(["FORMAT=WKT2_2019"]) if "3D" in epsg else s)
     t.GetRasterBand(1).WriteArray(a)
+    t.FlushCache()
+    t = None
     return os.path.join(d, name)
 def lidar(name, a, gt, epsg, unit):
     path = tif(name, a, gt, epsg)
     t = gdal.Open(path, gdal.GA_Update)
     t.GetRasterBand(1).SetUnitType(unit)
+    t.FlushCache()
+    t = None
     return path
 dem = tif("dem.tif", np.full((20, 20), 300.0), (500000, 10, 0, 5200000, 0, -10), "EPSG:26914+5773")
 fine = tif("fine.tif", np.full((60, 60), 302.0 - 25.0), (-99.001, 1e-4, 0, 46.957, 0, -1e-4), "EPSG:4979")
@@ -948,6 +959,11 @@ def crest(name, dem, fine, k, *more):
                       "--fine", fine, *more], say=said.append) == 0
     up = float(gdal.Open(os.path.join(d, "o.tif")).ReadAsArray()[10, 10]) * k - 300.0
     print(name, round(up, 2) + 0.0, any("no shift between the two" in t for t in said))
+def noaux():
+    aux = []
+    for root, _dirs, files in os.walk(d):
+        aux.extend(f for f in files if f.endswith(".aux.xml"))
+    print("NOAUX", 0 if aux else 1)
 if sys.argv[3] == "part":
     for use in (gdal.DontUseExceptions, osr.DontUseExceptions, gdal.UseExceptions, osr.UseExceptions):
         use()
@@ -955,6 +971,7 @@ if sys.argv[3] == "part":
             crest("PART", dem, fine, 1.0)
             up = gdal.Open(os.path.join(d, "o.tif")).ReadAsArray()[:, 10] - 300.0
             print("CELLS", int((abs(up - 2.0) < 0.01).sum()), int((up == 0.0).sum()))
+    noaux()
     sys.exit()
 crest("RAISE", dem, fine, 1.0)
 # the band says feet and the option metres: GDAL would convert by the band
@@ -983,10 +1000,13 @@ crest("FEET3D", dem, tif("ft3.tif", np.full((100, 100), (302.0 - 25.0) / 0.3048)
                          "EPSG:2265 3D"), 1.0, "--fine-z-unit", "ft")
 # ... unless its height axis says metre, or a vertical system in metres that has no name
 def named(name, wkt):
-    t = gdal.GetDriverByName("GTiff").Create(os.path.join(d, name), 100, 100, 1, gdal.GDT_Float32)
+    t = gdal.GetDriverByName("GTiff").Create(os.path.join(d, name), 100, 100, 1, gdal.GDT_Float32,
+                                             options=GCRS.create_options())
     t.SetGeoTransform((u - 500, 10, 0, v + 500, 0, -10))
-    t.SetProjection(wkt)
+    GCRS.set_srs(t, wkt)
     t.GetRasterBand(1).WriteArray(np.full((100, 100), 302.0 - 25.0))
+    t.FlushCache()
+    t = None
     return os.path.join(d, name)
 b.PromoteTo3D()
 w = b.ExportToWkt(["FORMAT=WKT2_2019"])
@@ -1002,6 +1022,7 @@ print("UNNAMED", C._height_unit(a), C._height_unit(b))
 if hasattr(osr.CoordinateTransformation, "GetInverse"):             # some GDAL has none
     del osr.CoordinateTransformation.GetInverse
 crest("NOINVERSE", dem, fine, 1.0)
+noaux()
 """
 
 
@@ -1019,7 +1040,9 @@ def boann_prep_crest_takes_ellipsoidal_lidar_to_the_dems_datum():
                                 "FRAMES 2.0 False", "SAME 2.0 False", "FEET3D 0.0 True"))):
         with _folder() as p:
             r = subprocess.run([sys.executable, "-W", "ignore", "-c", _GEOID, root, os.path.dirname(p("x")), how],
-                               capture_output=True, text=True, env=dict(os.environ, PROJ_NETWORK="OFF"))
+                               capture_output=True, text=True,
+                               env=dict(os.environ, PROJ_NETWORK="OFF", GDAL_PAM_ENABLED="NO"))
+            assert "NOAUX 1" in r.stdout, (how, r.stdout[-300:], r.stderr[-400:])
             if how == "none" and "RAISE" in r.stdout and "RAISE 0.0 True" not in r.stdout and not r.returncode:
                 continue                                    # this machine's PROJ has a geoid grid of its own
             assert all(w in r.stdout for w in want), (how, r.stdout[-500:], r.stderr[-800:])

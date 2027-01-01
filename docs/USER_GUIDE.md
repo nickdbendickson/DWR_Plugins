@@ -1136,13 +1136,13 @@ Every long job of the Hazard window now runs in the background, the way Classify
 - **"Storm on the model grid: CSV of hour, mm/h (or a .rain file; Boann engines only)"** (`STORM_RAIN`; command line `model.storm_rain`).
 - **"Storm losses (the ground soaks up part of the rain)"** (`STORM_LOSSES`; `model.storm_losses`): *None (all of it runs off)*, *SCS curve number* or *Green-Ampt (soil texture)*.
 - **"Storm losses: curve number (SCS)"** (`STORM_CN`, 75 by default) and **"Green-Ampt soil texture (Rawls et al. 1983)"** (`STORM_TEXTURE`).
-- **"Storm losses: from the pack's USDA soils layers"** (`STORM_SOILS`, off; Runner 3.206.0; command line `"soils": true` in `model.storm_losses`). See *Losses from the soils layers* below.
+- **"Storm losses: from the pack's USDA soils layers"** (`STORM_SOILS`, off; Runner 3.209.0; command line `"soils": true` in `model.storm_losses`). See *Losses from the soils layers* below.
 - **"Storm losses (Green-Ampt): ponded water soaks in too"** (`STORM_RUNON`, off).
 - **"Storm losses: share of the soaked-in water that comes back (return flow, 0 = none)"** (`STORM_RETURN`, 0) and **"Storm losses: return flow time constant (hours)"** (`STORM_RETURN_HOURS`, 12).
 
 **Which engines.** Rain runs only on Boann engines; LISFLOOD-FP, ANUGA and HEC-RAS stop with a message rather than drop the storm. Losses run on Boann ACC, FV1, FV2, DG2, NIT and the quadtree FV1 and ACC (3.152.0); ponded-water soak-in (`STORM_RUNON`) is refused on the quadtree. Sub-grid FV refuses rain. Rain on a deep reservoir or lake is kept by every one of them (FV1, FV2, DG2 and quadtree FV1 from Boann 16.0.0; before that they could lose or gain it, so run such a storm again). On NIT the Runner also sets Boann's `nitfloor 1` (NIT's depth floor for thin rain sheets). FV2 and DG2 losses need Runner 3.160.0 with Boann 14.10.0 / 14.8.0 or later.
 
-**Losses from the soils layers (Runner 3.206.0).** Without this option one curve number or texture holds for the whole model. With it every cell has its own.
+**Losses from the soils layers (Runner 3.209.0).** Without this option one curve number or texture holds for the whole model. With it every cell has its own.
 - **What it needs.** An offline pack with the soils layers. Run Build offline pack again with DamSafety Data 1.13.0 or newer; it keeps the layers you have. Without them the run stops at its start and says so.
 - **Curve number.** Read from the cell's land cover (NLCD 2021) and hydrologic soil group with the TR-55 table that `boann losses table` prints. The table is our choice of TR-55 cover types for the NLCD classes, for average moisture and good cover, so check it against the site. Soils in a dual group (A/D, B/D, C/D) count as D, the undrained condition.
 - **Green-Ampt.** Read from the surface texture (Rawls et al. 1983). Nothing soaks in on open water. Roofs and pavement are not known to it, so use the curve number in a town. The HEC-RAS 2D manual's Table 2-5 lists about twice these conductivities for most textures, four times for loam and the same for silt loam, so expect less loss here than with that table.
@@ -1200,6 +1200,12 @@ Boann's own command line and case files (DamSafety Core) gained a lot between 13
 - **Parallel FV1 culverts, 14.7.0:** the culvert planning runs in parallel with no change to a result.
 - **Standalone kit, 14.11.1:** the CPU build picks its compiler by compiling and linking a tiny program (`$CXX`, then `g++`, `clang++`, `c++`), so a `c++` on the path that is a clang without the C++ standard headers no longer makes `boann check` report ready while every CPU solver fails.
 - **Culvert seating, 14.11.2 and 14.11.3.** The on-axis strip is still tried first, so a culvert it already places is unchanged. When that strip is road fill above the barrel top, Boann 14.11.2 looks off the barrel axis, within the same 3 cells, for the nearest cell whose bed is below the soffit (the channel beside the fill). Boann 14.11.3 reads the level from the cells on the barrel axis one cell past the end; when that whole layer is above the soffit, the levels come from the inlet cell. A side pit in that window is not the gauge, so the road is cut when the on-axis layer says it should be. A culvert with no cell below the soffit in that reach still raises the same error, and the Runner cuts it into the DEM. A culvert whose outward layer already had a cell below the soffit is unchanged by 14.11.3. The Runner half of the Absaraka fix is in *A fallback culvert cut and the road breakline*.
+
+## Boann 17.0.10 to 17.0.11: what moves and what to run again
+
+DamSafety Core went from Boann 17.0.10 to 17.0.11. What it means for a run:
+- **No flood moves.** ACC, FV1, FV2, DG2, NIT, sub-grid FV and Screening floods are as they were.
+- **A dam started under Boann 17.0.10 starts over** instead of resuming, and Screening step 7 warns when it reuses a flood made by it.
 
 ## Boann 17.0.6 to 17.0.10: what moves and what to run again
 
@@ -1447,6 +1453,7 @@ Offline runs now use `offline_packs_20261029_full`. The older `offline_packs_202
 
 ## Not verified in this guide
 
+- The Boann 17.0.10 to 17.0.11 update (*Boann 17.0.10 to 17.0.11: what moves and what to run again*) was written from Boann's source at commit 1ecc594c and its FREE-edge reference test. No flood was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.6 to 17.0.10 update (*Boann 17.0.6 to 17.0.10: what moves and what to run again*) was written from Boann's source at commit b7be8d1e, its tests and old-against-new runs of small test valleys on the CPU. No real dam was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.5 to 17.0.6 update (*Boann 17.0.5 to 17.0.6: what moves and what to run again*) was written from Boann's source at commit 52fb19f9 and its CLI test. No flood was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.4 to 17.0.5 update (*Boann 17.0.4 to 17.0.5: what moves and what to run again*) was written from Boann's source at commit 47dba376, its tests and old-against-new runs of a small test valley on the CPU, with a few on an Intel Arc. No real dam was run old against new, no Mac was used, and no QGIS window was opened for it.

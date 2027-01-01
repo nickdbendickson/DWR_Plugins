@@ -1270,7 +1270,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                   "(return flow, 0 = none)", 0.0, minimum=0.0, maximum=1.0, advanced=True)
         self._num("STORM_RETURN_HOURS", "Storm losses: return flow time constant (hours)", 12.0,
                   minimum=0.01, advanced=True)
-        # 3.206.0: the losses of every cell from the offline pack's soils and land cover
+        # 3.209.0: the losses of every cell from the offline pack's soils and land cover
         self._bool("STORM_SOILS", "Storm losses: from the pack's USDA soils layers",
                    False, advanced=True, help=(
                        "Each cell gets its own curve number (land cover and soil group) or "
@@ -1525,7 +1525,7 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                     "runon": self.parameterAsBool(parameters, "STORM_RUNON", context)}
                 if self.parameterDefinition("STORM_SOILS") is not None and k in (1, 2) and \
                         self.parameterAsBool(parameters, "STORM_SOILS", context):
-                    st.storm_losses["soils"] = True             # 3.206.0
+                    st.storm_losses["soils"] = True             # 3.209.0
                 if self.parameterDefinition("STORM_RETURN") is not None:
                     b = self.parameterAsDouble(parameters, "STORM_RETURN", context)
                     if b > 0.0:
