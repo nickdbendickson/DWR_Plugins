@@ -5,11 +5,12 @@ qgisMaximumVersion=4.99
 supportsQt6=True
 hasProcessingProvider=yes
 description=Popup window (Run tab, settings grid, preflight check, run one dam, review) and Processing tools for batch screening of North Dakota dams and of ponds and dugouts found in a water-body layer with LiDAR: inventory prep, terrain caching (3DEP / local LiDAR), storage estimation, breach direction and hydrographs, quick triage, 2D flood simulation (LISFLOOD-FP or built-in engine, reservoir-in-grid option, parallel), hazard classification under ND Dam Safety Standards Sec. 5.2/5.3 with the ACER TM 11 depth-velocity charts (same rules module as ND Dam Breach Runner), hand-off of chosen dams to ND Dam Breach Runner for detailed runs, sensitivity and reports.
-version=0.91.1
+version=0.92.0
 plugin_dependencies=DamSafety Core
 icon=damit.svg
 category=Plugins
-changelog=0.91.1 - (2026-12-31) DamSafety Core 1.34.1 (Boann 17.0.11). No Screening code changes and no step 7 flood moves. Step 7 warns when it reuses a flood made by Boann 17.0.10, because the recorded version is not this run's.
+changelog=0.92.0 - (2026-12-31) DamSafety Core 1.35.0 (Boann 17.1.4). No Screening code changes and no result moves. Step 7 warns when it reuses a flood made with Boann 17.0.11, because both record Boann's version.
+    0.91.1 - (2026-12-31) DamSafety Core 1.34.1 (Boann 17.0.11). No Screening code changes and no step 7 flood moves. Step 7 warns when it reuses a flood made by Boann 17.0.10, because the recorded version is not this run's.
     0.91.0 - (2026-12-31) DamSafety Core 1.34.0 (Boann 17.0.10). No Screening code changes. Step 7 floods run on ACC: their depths, extents and arrival times do not move, but false peak speeds where water thinned within a few steps are gone, so a depth x velocity test that such a speed passed can now fail and the class drop. Step 7 warns when it reuses a flood made by an older Boann, because the recorded version is not this run's.
     0.90.1 - (2026-12-31) DamSafety Core 1.33.2 (Boann 17.0.6). No Screening code changes and no step 7 flood moves. Step 7 warns when it reuses a flood made by Boann 17.0.5, because the recorded version is not this run's.
     0.90.0 - (2026-12-30) DamSafety Core 1.33.0 (Boann 17.0.5). No Screening code changes and no step 7 flood moves: they run on ACC, which Boann 17.0.5 does not change. Step 7 warns when it reuses a flood made by Boann 17.0.4, because the recorded version is not this run's.

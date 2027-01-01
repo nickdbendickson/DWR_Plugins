@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Core 1.35.0 / Boann 17.1.4 / Runner 3.211.0 / Screening 0.92.0: the vendored engine moves from 17.0.11 to 17.1.4 (no result moves; faster).** Boann commit 70a336e5.
+  - Speed: FV1, fv2h, FV2 and DG2 leave dry ground inside marked tiles alone (17.1.2); the CPU build shares a flood's rows evenly between its cores (17.1.3); ACC's CPU build leaves out cells with nothing to do (17.1.4). Boann's own timings of a 1.1-million-cell valley flood (`hydro/version.py`, 17.1.2), result files the same: on an Apple M2 Pro FV1 1.19 times as fast, fv2h 1.39, FV2 1.07, DG2 1.13, and little or no change on a mostly wet plain; on an Intel Arc 140T one part of the change alone, tried on 17.0.9, took FV1 from 13.2 s to 8.2 s and fv2h from 28.9 s to 18.7 s. Not timed again in DWR_Plugins.
+  - Memory: sub-grid FV on a large fine grid takes about 60 % less (17.1.1).
+  - New in Boann, not used by the plugins: automatic crests, `autocrest` (17.1.0).
+  - A Runner dam or Monte Carlo study begun under Boann 17.0.11 starts over once, and Screening step 7 warns when it reuses a 17.0.11 flood, because both record Boann's version.
+  - Tests: the Runner's copies of six new Boann test files (`test_boann_acc9_idle`, `_autocrest`, `_autocrest_valley`, `_cpu_rows`, `_dry_exit`, `_subfv_memory`) and of the changes to `test_boann_pcores` and `test_boann_cli`.
 - **Runner 3.210.0: culverts in the ground a growing domain adds (results move only for a flood that left its first domain and reached an inventory or user culvert beyond it).** `culvert_guess.inventory_crossings` (3.193.0) and `user_crossings` (3.204.0) were called once, with the first domain's bounds. A culvert in the ground a later pass added was left out of every pass and, with the pack breaklines on, its road stood as a wall.
   - `core/workflow.py`: the placement moved, unchanged, from `_run_dam_once` to `_place_culverts`; `_DomainCulverts` runs it again from the run's own inputs each time the domain grows, so a pass has the culverts a first domain of that size would have had. The report, `structures.json`, `culvert_candidates.csv`, `culverts.geojson` and the warnings are those of the last domain.
   - Resume: the checkpoint names the domain its culverts were placed for (`culvert_bounds`). A flood stopped between passes goes on with the larger domain's culverts. A flood finished before 3.210.0 keeps, and reports, the culverts it ran with.
