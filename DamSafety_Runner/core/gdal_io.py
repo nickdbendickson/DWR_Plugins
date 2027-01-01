@@ -394,6 +394,187 @@ def resolve_resample(explicit=None, environ=None):
 
 
 DEM_CACHE_ENTRIES = 3      # audit P3: warped DEM windows kept per GdalTerrain
+# Output cells per cancel-checked warp tile. A 1 m VRT onto a 30 m planning
+# grid is a small output (Absaraka ~540 cells) from a huge source; GDAL then
+# reports progress only at 0 % and 100 %, so Cancel is ignored for the whole
+# read. 64 cells at 30 m is ~1.9 km of 1 m source (~3.7e6 pixels) and can sit
+# inside one gdal.Warp while QGIS's map canvas holds the same VRT (Job Q: ~96 s
+# from Cancel to Cancelled on a first session after sudo purge; CLI of the same
+# window is ~4 s). Cap also by source pixels (one USGS 3DEP COG 512-cell block)
+# so the in-flight Warp is a few hundred metres of 1 m LiDAR, not 2 km.
+WARP_TILE_CELLS = 64
+WARP_TILE_SRC_PX = 512
+
+
+def warp_tile_cells(out_cell, src_cell, max_out=WARP_TILE_CELLS, max_src_px=WARP_TILE_SRC_PX):
+    """Output cells per live-Cancel warp tile: never more than `max_out`, and
+    never more than `max_src_px` source pixels on a side (Job R / 3.210.0)."""
+    out_cell = float(out_cell)
+    src_cell = float(src_cell) if src_cell and src_cell > 0 else out_cell
+    by_src = max(1, int(max_src_px * src_cell / out_cell))
+    return max(1, min(int(max_out), by_src))
+
+
+def pump_gui_events():
+    """Let QGIS see a Cancel click when the algorithm is on the GUI thread.
+
+    QgsProcessingFeedback.isCanceled() is only updated when Qt runs the event
+    loop. A blocking gdal.Warp on the main thread (QGIS 3.34 Processing dialog
+    on macOS) queues the click until Warp returns, which is the Job Q 96 s
+    freeze. Worker-thread runs must not call processEvents. Missing PyQt is a
+    no-op (CLI, stub suite)."""
+    try:
+        from qgis.PyQt.QtCore import QCoreApplication, QThread
+    except Exception:
+        try:
+            from PyQt5.QtCore import QCoreApplication, QThread
+        except Exception:
+            try:
+                from PyQt6.QtCore import QCoreApplication, QThread
+            except Exception:
+                return
+    app = QCoreApplication.instance()
+    if app is None:
+        return
+    try:
+        if QThread.currentThread() is not app.thread():
+            return
+        app.processEvents()
+    except Exception:
+        return
+
+
+def _gdal_cancel_config(gdal, src_path=None):
+    """Live-Cancel Warp: PAM off so a MEM warp writes no sidecars.
+
+    `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` is only for a VRT / /vsimem/
+    source (Job R). A GeoTIFF whose CRS lives in .aux.xml must still be
+    probed (Bugbot on #862). Restores the previous GDAL options."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _ctx():
+        keys = ["GDAL_PAM_ENABLED"]
+        src = (src_path or "").replace("\\", "/").lower()
+        readdir = src.startswith("/vsimem/") or src.endswith(".vrt")
+        if readdir:
+            keys.append("GDAL_DISABLE_READDIR_ON_OPEN")
+        old = {k: gdal.GetConfigOption(k) for k in keys}
+        gdal.SetConfigOption("GDAL_PAM_ENABLED", "NO")
+        if readdir:
+            gdal.SetConfigOption("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
+        try:
+            yield
+        finally:
+            for k, v in old.items():
+                gdal.SetConfigOption(k, v)
+    return _ctx()
+
+
+def _unshared_raster(path, tag):
+    """A raster GDAL Warp can Open without sharing QGIS's handle of `path`.
+
+    `gdal.Open` is shared: Warp of the project 1 m VRT contends with the map
+    canvas (Job Q first QGIS after purge). A VRT is copied to /vsimem/ with
+    absolute source paths so the mosaic grid, mixed-resolution sources and
+    resampling neighbours stay those of the project VRT. A GeoTIFF is used
+    as-is (the canvas holds the mosaic, not the COGs). Returns (path, owned)."""
+    path = _file(path)
+    gdal, _ = _gdal()
+    try:
+        ds = GS.open_raster(path)
+    except Exception:
+        return path, False
+    drv = ds.GetDriver()
+    short = drv.ShortName if drv is not None else ""
+    ds = None
+    if short != "VRT":
+        return path, False
+    xml_bytes = _vrt_xml_absolute_sources(path)
+    if not xml_bytes:
+        return path, False
+    vpath = "/vsimem/dwr_plan_{}_{}.vrt".format(os.getpid(), tag)
+    try:
+        gdal.FileFromMemBuffer(vpath, xml_bytes)
+    except Exception:
+        return path, False
+    return vpath, True
+
+
+def _gdal_virtual_source(fname):
+    """True for a GDAL virtual / URL source that must not go through os.path."""
+    f = (fname or "").strip().replace("\\", "/")
+    return f.startswith("/vsi") or f.startswith("http://") or f.startswith("https://") \
+        or f.startswith("ftp://")
+
+
+def _vrt_abs_source(fname, dirname, relative_to_vrt):
+    """Resolve a VRT source for a /vsimem/ copy the way GDAL would on disk.
+
+    relativeToVRT 1/true: path is beside the VRT file. relativeToVRT 0/false
+    or omitted: an absolute path is kept; a relative path is CWD-relative and
+    must not be joined to the VRT directory (Bugbot on #862)."""
+    fname = (fname or "").strip()
+    if not fname or _gdal_virtual_source(fname):
+        return fname
+    rel = str(relative_to_vrt or "0").lower() in ("1", "true")
+    if rel:
+        return os.path.abspath(os.path.normpath(os.path.join(dirname, fname)))
+    if os.path.isabs(fname):
+        return os.path.abspath(fname)
+    return fname
+
+
+def _vrt_xml_absolute_sources(path):
+    """Project VRT XML with source paths rewritten to absolute paths.
+
+    A /vsimem/ copy cannot use relativeToVRT. Rewrites SourceFilename and
+    SourceDataset (warped VRTs). Leaves /vsicurl/ and other virtual sources
+    unchanged. The mosaic definition is otherwise unchanged."""
+    import xml.etree.ElementTree as ET
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return None
+    xml_text = None
+    for enc in ("utf-8", "utf-8-sig", "latin-1"):
+        try:
+            xml_text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if xml_text is None:
+        return None
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+    dirname = os.path.dirname(os.path.abspath(path))
+    for el in root.iter():
+        tag = el.tag.split("}")[-1]
+        if tag not in ("SourceFilename", "SourceDataset"):
+            continue
+        fname = (el.text or "").strip()
+        if not fname:
+            continue
+        el.text = _vrt_abs_source(fname, dirname, el.attrib.get("relativeToVRT", "0"))
+        if "relativeToVRT" in el.attrib:
+            el.set("relativeToVRT", "0")
+    try:
+        return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    except TypeError:
+        return ET.tostring(root, encoding="utf-8")
+
+
+def _unlink_vsimem(path):
+    if not path:
+        return
+    try:
+        gdal, _ = _gdal()
+        gdal.Unlink(path)
+    except Exception:
+        pass
 
 
 class WarpCache:
@@ -530,6 +711,124 @@ def apply_cancel(src, cancel):
                     queue.append(d[key])
 
 
+def _pixel_window(gt, bounds):
+    """(col0, row0, col1, row1) of `bounds` (xmin, ymin, xmax, ymax) on geotransform `gt`."""
+    xmin, ymin, xmax, ymax = bounds
+    to_c = lambda x: (x - gt[0]) / gt[1] if gt[1] else 0.0
+    to_r = lambda y: (y - gt[3]) / gt[5] if gt[5] else 0.0
+    c0, c1 = sorted((to_c(xmin), to_c(xmax)))
+    r0, r1 = sorted((to_r(ymin), to_r(ymax)))
+    return c0, r0, c1, r1
+
+
+def _vrt_source_paths(ds, path):
+    """GeoTIFF (and other) files a VRT names, excluding the VRT itself."""
+    files = [f for f in (ds.GetFileList() or []) if os.path.abspath(f) != os.path.abspath(path)]
+    return files or [path]
+
+
+def _bounds_in_raster_crs(ds, bounds, src_srs):
+    """`bounds` (xmin, ymin, xmax, ymax) in `src_srs` mapped into the raster CRS, or
+    None when the mapping cannot be trusted (caller then opens every VRT source so
+    Cancel still polls). Same-CRS bounds are returned as given."""
+    wkt = GCRS.projection_wkt(ds)
+    if not wkt or src_srs is None:
+        return None
+    _, osr = _gdal()
+    src = osr.SpatialReference()
+    dst = osr.SpatialReference()
+    try:
+        if src.SetFromUserInput(str(src_srs)) != 0 or dst.ImportFromWkt(wkt) != 0:
+            return None
+        if hasattr(src, "SetAxisMappingStrategy"):
+            src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            dst.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        if src.IsSame(dst):
+            return bounds
+        ct = osr.CoordinateTransformation(src, dst)
+        xmin, ymin, xmax, ymax = (float(v) for v in bounds)
+        xs, ys = [], []
+        for x, y in ((xmin, ymin), (xmin, ymax), (xmax, ymin), (xmax, ymax)):
+            p = ct.TransformPoint(x, y)
+            xs.append(p[0])
+            ys.append(p[1])
+        return (min(xs), min(ys), max(xs), max(ys))
+    except Exception:                                    # noqa - open every source instead
+        return None
+
+
+def vrt_sources_overlapping(path, bounds, src_srs=None):
+    """Source files of a VRT that overlap `bounds`. `bounds` are in `src_srs` when
+    that is given (the work CRS of a GdalTerrain warp); otherwise they are in the
+    VRT's CRS. A non-VRT is `[path]`. Used so Cancel can land between GeoTIFF
+    opens on a cold 1 m mosaic (DWR-2801). When the CRS cannot be mapped, every
+    VRT source is returned so Cancel still polls."""
+    import xml.etree.ElementTree as ET
+    gdal, _ = _gdal()
+    ds = GS.open_raster(path)
+    drv = ds.GetDriver()
+    short = drv.ShortName if drv is not None else ""
+    if short != "VRT":
+        return [path]
+    if src_srs is not None:
+        mapped = _bounds_in_raster_crs(ds, bounds, src_srs)
+        if mapped is None:
+            return _vrt_source_paths(ds, path)
+        bounds = mapped
+    gt = ds.GetGeoTransform()
+    c0, r0, c1, r1 = _pixel_window(gt, bounds)
+    xml_text = None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            xml_text = fh.read()
+    except OSError:
+        xml_text = None
+    if not xml_text:
+        return _vrt_source_paths(ds, path)
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return _vrt_source_paths(ds, path)
+    dirname = os.path.dirname(os.path.abspath(path))
+    out, seen = [], set()
+    for src in root.iter():
+        tag = src.tag.split("}")[-1]
+        if tag not in ("SimpleSource", "ComplexSource", "AveragedSource"):
+            continue
+        fname, dst, rel = "", None, "0"
+        for child in src:
+            ctag = child.tag.split("}")[-1]
+            if ctag == "DstRect":
+                dst = child.attrib
+            elif ctag == "SourceFilename":
+                fname = (child.text or "").strip()
+                rel = child.attrib.get("relativeToVRT", "0")
+        if not fname:
+            continue
+        if dst:
+            xoff = float(dst.get("xOff", 0))
+            yoff = float(dst.get("yOff", 0))
+            xsz = float(dst.get("xSize", 0))
+            ysz = float(dst.get("ySize", 0))
+            if xoff + xsz < c0 or xoff > c1 or yoff + ysz < r0 or yoff > r1:
+                continue
+        if rel not in ("0", "false", "False") and not os.path.isabs(fname):
+            full = os.path.normpath(os.path.join(dirname, fname))
+        else:
+            full = fname if os.path.isabs(fname) else os.path.normpath(os.path.join(dirname, fname))
+        key = os.path.abspath(full)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(full)
+    return out or [path]
+
+
+def _raise_cancelled():
+    from .lisflood import Cancelled
+    raise Cancelled("cancelled")
+
+
 class GdalTerrain:
     """terrain_src for workflow.run_dam."""
 
@@ -566,18 +865,105 @@ class GdalTerrain:
         c = getattr(self, "_cancel", None)
         return bool(c and c())
 
+    def _src_cell_m(self):
+        cached = getattr(self, "_src_cell_m_cached", None)
+        if cached is not None:
+            return cached
+        try:
+            cached = float(self.native_cell_m())
+        except Exception:
+            cached = 0.0
+        self._src_cell_m_cached = cached
+        return cached
+
+    def _open_sources(self, path, bounds):
+        """Overlapping VRT GeoTIFFs for `bounds`, polling Cancel between names.
+
+        Does not Open the files (Job R: those Opens are milliseconds; the stall
+        is gdal.Warp of the project VRT on the GUI thread). Returns [] when the
+        mosaic cannot be parsed; Warp then uses `path` as before."""
+        if self._cancelled():
+            _raise_cancelled()
+        try:
+            files = vrt_sources_overlapping(path, bounds, src_srs=self.work_srs)
+        except Exception:                                # noqa - Warp still opens them
+            return []
+        out = []
+        for f in files:
+            pump_gui_events()
+            if self._cancelled():
+                _raise_cancelled()
+            out.append(f)
+        return out
+
     def _warp(self, path, bounds, cell, alg, src_nodata=None):
-        gdal, _ = _gdal()
         xmin, ymin, xmax, ymax = bounds
         nx = int(round((xmax - xmin) / cell))
         ny = int(round((ymax - ymin) / cell))
         xmax, ymin = xmin + nx * cell, ymax - ny * cell
+        snapped = (xmin, ymin, xmax, ymax)
+        pump_gui_events()
+        if self._cancelled():
+            _raise_cancelled()
+        src, owned = path, False
+        if getattr(self, "_cancel", None):
+            self._open_sources(path, snapped)
+            src, owned = _unshared_raster(
+                path, "{}_{}".format(id(self) & 0xFFFFFFFF, os.getpid()))
+        tile = warp_tile_cells(cell, self._src_cell_m())
+        try:
+            if getattr(self, "_cancel", None) and (nx > tile or ny > tile):
+                return self._warp_tiles(src, snapped, cell, alg, src_nodata, nx, ny, tile)
+            return self._warp_window(src, snapped, cell, alg, src_nodata, nx, ny)
+        finally:
+            if owned:
+                _unlink_vsimem(src)
+
+    def _warp_tiles(self, path, bounds, cell, alg, src_nodata, nx, ny, step=None):
+        """Warp `bounds` as output tiles so Cancel is polled between them.
+
+        A 30 m planning grid of a 10 mi window is ~500 cells: GDAL treats that as
+        one chunk, so its Warp callback fires only at 0 % and 100 % while it
+        reads the 1 m VRT (DWR-2801: ~100 s cold, 0.2 s from WarpCache). Tiles
+        are sized by source pixels (3.210.0) so a 1 m→30 m tile is ~17 cells,
+        not 64 (~2 km of 1 m source). Live Cancel Warps a private copy of the
+        project VRT (same mosaic, not a subset of GeoTIFFs) so mixed-resolution
+        sources and resampling neighbours at tile seams stay as a single Warp
+        of that VRT. Qt events are pumped so a GUI-thread Cancel click lands."""
+        xmin, ymin, xmax, ymax = bounds
+        a = np.full((ny, nx), np.nan)
+        wkt = None
+        if step is None:
+            step = warp_tile_cells(cell, self._src_cell_m())
+        for i0 in range(0, ny, step):
+            for j0 in range(0, nx, step):
+                pump_gui_events()
+                if self._cancelled():
+                    _raise_cancelled()
+                i1 = min(i0 + step, ny)
+                j1 = min(j0 + step, nx)
+                tile_bounds = (xmin + j0 * cell, ymax - i1 * cell,
+                               xmin + j1 * cell, ymax - i0 * cell)
+                g = self._warp_window(path, tile_bounds, cell, alg, src_nodata,
+                                      j1 - j0, i1 - i0)
+                a[i0:i1, j0:j1] = g.data
+                wkt = g.crs_wkt
+        return Grid(a, xmin, ymax, cell, crs_wkt=wkt)
+
+    def _warp_window(self, path, bounds, cell, alg, src_nodata, nx, ny):
+        gdal, _ = _gdal()
+        xmin, ymin, xmax, ymax = bounds
         # 3.10.43: from the full-resolution data, never the source's overviews (core/warp_opts).
         # 3.10.89: the values as stored (no vertical shift): read() applies z_to_m once - GDAL's
         # default shift turned a feet compound-CRS DEM into metres when the work CRS is 2D, and
         # z_to_m then converted it again (1300 ftUS read as 120.8 m, not 396.2 m)
         # 3.206.0: Warp callback returns 0 when Cancel is down so a 1 m VRT of a large
         # planning window (DWR-2801) stops in about a second, not after the whole warp.
+        # 3.209.0: the callback still does not fire during source opens or a one-chunk
+        # resample of a small output; `_open_sources` and `_warp_tiles` cover those.
+        # 3.211.0: live Cancel Warps a /vsimem/ copy of the project VRT (same
+        # mosaic, not shared with the canvas), tiles by source pixels, pumps Qt
+        # events between tiles, and sets GDAL_DISABLE_READDIR_ON_OPEN / PAM off.
         kw = dict(
             format="MEM", dstSRS=self.work_srs, outputBounds=(xmin, ymin, xmax, ymax),
             width=nx, height=ny, resampleAlg=alg, dstNodata=NODATA,
@@ -598,30 +984,32 @@ class GdalTerrain:
             kw["callback"] = cb
         opts = gdal.WarpOptions(**no_vshift(gdal, no_overviews(gdal, kw)))
         try:
-            if cb is not None:
-                try:
-                    out = gdal.Warp("", path, options=opts, callback=cb)
-                except TypeError:
+            import contextlib
+            cfg = _gdal_cancel_config(gdal, path) if cb is not None else contextlib.nullcontext()
+            with cfg:
+                if cb is not None:
+                    try:
+                        out = gdal.Warp("", path, options=opts, callback=cb)
+                    except TypeError:
+                        out = gdal.Warp("", path, options=opts)
+                else:
                     out = gdal.Warp("", path, options=opts)
-            else:
-                out = gdal.Warp("", path, options=opts)
         except RuntimeError as e:
             if self._cancelled():
                 import warnings
                 warnings.warn("GdalTerrain._warp: GDAL error at Cancel: {}".format(e),
                               RuntimeWarning, stacklevel=2)
-                from .lisflood import Cancelled
-                raise Cancelled("cancelled") from None
+                _raise_cancelled()
             raise
         if out is None:
             if self._cancelled():
-                from .lisflood import Cancelled
-                raise Cancelled("cancelled")
+                _raise_cancelled()
             out = GS.checked(out, "warping {}".format(path))
         if self._cancelled():
-            from .lisflood import Cancelled
-            raise Cancelled("cancelled")
+            _raise_cancelled()
         a = out.GetRasterBand(1).ReadAsArray().astype(np.float64)
+        if self._cancelled():
+            _raise_cancelled()
         a[a == NODATA] = np.nan
         return Grid(a, xmin, ymax, cell, crs_wkt=out.GetProjection())
 

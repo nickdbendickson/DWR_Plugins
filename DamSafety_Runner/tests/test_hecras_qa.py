@@ -1,4 +1,4 @@
-"""Runner 3.209.0: read-only HEC-RAS QA (core/hecras_qa.py).
+"""Runner 3.212.0: read-only HEC-RAS QA (core/hecras_qa.py).
 
 Array-level checks and the compute-message parser need no HDF. A small FakeH5 stand-in of
 tests/test_hecras's 6 x 6 mesh covers assess() without h5py; when h5py is installed the same
@@ -323,7 +323,7 @@ def hecras_qa_storage_remaining_warns_above_20_percent_or_rising_outflow():
 
 @test
 def hecras_qa_run_health_grades_wse_storage_and_iteration_caps():
-    """3.209.0: the health card grades HEC-RAS WSE error, storage remaining and iteration caps
+    """3.212.0: the health card grades HEC-RAS WSE error, storage remaining and iteration caps
     from hecras_quality; a clean LISFLOOD-FP report is unchanged."""
     from nd_breach_runner.tests.test_run_health import _rep
     clean = run_health.assess(_rep())
@@ -492,7 +492,7 @@ def hecras_qa_writes_json_markdown_and_geojson_only_in_out_dir():
     try:
         xy = _grid_xy()
         report = {
-            "tool": "qa", "runner_version": "3.209.0", "date": "2027-01-01",
+            "tool": "qa", "runner_version": "3.212.0", "date": "2027-01-01",
             "status": "warn", "hdf": "x.p01.hdf", "area": "Downstream", "n_cells": 36,
             "checks": [{"name": "size jump", "status": "warn", "text": "6.7x"}],
             "features": [{"kind": "cell", "check": "size jump", "cell": 0,

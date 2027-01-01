@@ -2598,7 +2598,7 @@ def run_stage(dam_folder, final_paths, writer, st, log=None, env=None, d=None,
                           near=WALL_NEAR_CELLS * cell if cell > 0 else None, units_fallback=hu)
     for ln in quality_log_lines(quality):
         log(ln)
-    # 3.209.0: read-only HEC-RAS QA of the finished plan HDF (size jumps, connected-cell
+    # 3.212.0: read-only HEC-RAS QA of the finished plan HDF (size jumps, connected-cell
     # inverts, compute-message invert/weir/iteration records, steep channel faces, storage).
     # Failures here never stop a run that already computed; they go into quality and _hecras/.
     try:

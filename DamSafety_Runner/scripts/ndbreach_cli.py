@@ -2252,7 +2252,7 @@ def cmd_culvert_prep(args):
 
 
 def cmd_hecras_qa(args):
-    """3.209.0: read-only HEC-RAS QA of a finished plan HDF."""
+    """3.212.0: read-only HEC-RAS QA of a finished plan HDF."""
     qa = importlib.import_module(PKG + ".core.hecras_qa")
     return qa.main(args.rest)
 
