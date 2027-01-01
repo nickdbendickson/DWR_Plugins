@@ -2016,6 +2016,8 @@ def place_midcrest(dam, st, dam_xy, read, cell_m=1.0):
                 rec["site_fallback"] = ("breach_site 'highest' needs a newer DamSafety Core "
                                         "(damsuite.midcrest.highest_site); the breach stays at "
                                         "mid-crest")
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                                   # noqa - never stop a run for this
         base["warning"] = "mid-crest not read ({}: {}): the dam point is used as given".format(
             type(e).__name__, e)
@@ -2050,6 +2052,8 @@ def snap_dam_line(dam, st, read, cell_m, report, warnings, log):
         z = np.where(g.valid(), g.data, np.nan)
         zfn = mcmod.bilinear(z, (g.x0, g.dx, 0.0, g.y0, 0.0, -g.dx))
         new, rec = crest_snap.snap_to_ridge(pts, zfn, search_m=snap_m)
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                                   # noqa - never stop a run for this
         new, rec = None, {"error": "{}: {}".format(type(e).__name__, e), "search_m": snap_m}
     rec["cell_m"] = float(cell_m)
@@ -2082,6 +2086,8 @@ def _toe_breach_site(dam, st, dam_xy, inflow_xy, raw_terrain, cs, report, warnin
         zz = np.where(g.valid(), g.data, np.nan)
         ts = mcmod.toe_site(pts, mcmod.bilinear(zz, (g.x0, g.dx, 0.0, g.y0, 0.0, -g.dx)),
                             inflow_xy, original_xy=dam_xy)
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                                   # noqa - never stop a run for this
         warnings.append("Breach site 'toe' not used ({}: {}); the breach stays at mid-crest."
                         .format(type(e).__name__, e))
@@ -2410,6 +2416,8 @@ def _dam_point_check(dam, st, dam_xy, inflow_xy, terrain_src, cs, report, warnin
                 repr(getattr(st, "dam_point_others", None)),
                 repr(getattr(st, "dam_point_lines", None))))
             rec = dpc.cache_get(key)
+        except lfmod.Cancelled:
+            raise
         except Exception as e:                           # noqa: BLE001 - no cache, no stop
             log("Dam point check: no cache ({}: {})".format(type(e).__name__, e))
             key = rec = None
@@ -2423,6 +2431,8 @@ def _dam_point_check(dam, st, dam_xy, inflow_xy, terrain_src, cs, report, warnin
                                    npool=npool)
                 if rec.get("outcome") != "error":
                     dpc.cache_put(key, copy.deepcopy(rec))
+            except lfmod.Cancelled:
+                raise
             except Exception as e:                       # noqa: BLE001 - never stop the run
                 rec = dpc.record("error", mode, dam_xy,
                                  error="{}: {}".format(type(e).__name__, e))
@@ -3337,6 +3347,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             warnings.append(_tg_warn)
             log(_tg_warn)
     except lfmod.Cancelled:
+        gio.apply_cancel(terrain_src, None)
         raise
     except Exception as _tg_err:
         report["terrain_grid"] = {"kind": griddef.KIND_UNKNOWN, "error": str(_tg_err)}
@@ -3574,6 +3585,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         try:
             inv_notes = structmod.reconcile_inverts(st.structures, terrain_src.read,
                                                     getattr(st, "invert_tol_m", 3.0 * FT), min(cs, 3.0))
+        except lfmod.Cancelled:
+            raise
         except Exception as e:                                   # noqa - never stop the run for this
             inv_notes = ["inventory inverts not checked: {}".format(e)]
         for n in inv_notes:
@@ -3991,6 +4004,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     if plan is not None:
         path, direction, bounds = plan["path"], plan["direction"], tuple(plan["bounds"])
         plen = plan.get("trace_length_m", 0.0)
+        gio.apply_cancel(terrain_src, None)
     else:
         half = L + W + 2 * st.planning_cell_m
         gio.apply_cancel(terrain_src, cancel)

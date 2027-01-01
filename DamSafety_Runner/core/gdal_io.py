@@ -545,9 +545,48 @@ def _pixel_window(gt, bounds):
     return c0, r0, c1, r1
 
 
-def vrt_sources_overlapping(path, bounds):
-    """Source files of a VRT that overlap `bounds` in the VRT's CRS. A non-VRT is `[path]`.
-    Used so Cancel can land between GeoTIFF opens on a cold 1 m mosaic (DWR-2801)."""
+def _vrt_source_paths(ds, path):
+    """GeoTIFF (and other) files a VRT names, excluding the VRT itself."""
+    files = [f for f in (ds.GetFileList() or []) if os.path.abspath(f) != os.path.abspath(path)]
+    return files or [path]
+
+
+def _bounds_in_raster_crs(ds, bounds, src_srs):
+    """`bounds` (xmin, ymin, xmax, ymax) in `src_srs` mapped into the raster CRS, or
+    None when the mapping cannot be trusted (caller then opens every VRT source so
+    Cancel still polls). Same-CRS bounds are returned as given."""
+    wkt = GCRS.projection_wkt(ds)
+    if not wkt or src_srs is None:
+        return None
+    _, osr = _gdal()
+    src = osr.SpatialReference()
+    dst = osr.SpatialReference()
+    try:
+        if src.SetFromUserInput(str(src_srs)) != 0 or dst.ImportFromWkt(wkt) != 0:
+            return None
+        if hasattr(src, "SetAxisMappingStrategy"):
+            src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            dst.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        if src.IsSame(dst):
+            return bounds
+        ct = osr.CoordinateTransformation(src, dst)
+        xmin, ymin, xmax, ymax = (float(v) for v in bounds)
+        xs, ys = [], []
+        for x, y in ((xmin, ymin), (xmin, ymax), (xmax, ymin), (xmax, ymax)):
+            p = ct.TransformPoint(x, y)
+            xs.append(p[0])
+            ys.append(p[1])
+        return (min(xs), min(ys), max(xs), max(ys))
+    except Exception:                                    # noqa - open every source instead
+        return None
+
+
+def vrt_sources_overlapping(path, bounds, src_srs=None):
+    """Source files of a VRT that overlap `bounds`. `bounds` are in `src_srs` when
+    that is given (the work CRS of a GdalTerrain warp); otherwise they are in the
+    VRT's CRS. A non-VRT is `[path]`. Used so Cancel can land between GeoTIFF
+    opens on a cold 1 m mosaic (DWR-2801). When the CRS cannot be mapped, every
+    VRT source is returned so Cancel still polls."""
     import xml.etree.ElementTree as ET
     gdal, _ = _gdal()
     ds = GS.open_raster(path)
@@ -555,6 +594,11 @@ def vrt_sources_overlapping(path, bounds):
     short = drv.ShortName if drv is not None else ""
     if short != "VRT":
         return [path]
+    if src_srs is not None:
+        mapped = _bounds_in_raster_crs(ds, bounds, src_srs)
+        if mapped is None:
+            return _vrt_source_paths(ds, path)
+        bounds = mapped
     gt = ds.GetGeoTransform()
     c0, r0, c1, r1 = _pixel_window(gt, bounds)
     xml_text = None
@@ -564,13 +608,11 @@ def vrt_sources_overlapping(path, bounds):
     except OSError:
         xml_text = None
     if not xml_text:
-        files = [f for f in (ds.GetFileList() or []) if os.path.abspath(f) != os.path.abspath(path)]
-        return files or [path]
+        return _vrt_source_paths(ds, path)
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError:
-        files = [f for f in (ds.GetFileList() or []) if os.path.abspath(f) != os.path.abspath(path)]
-        return files or [path]
+        return _vrt_source_paths(ds, path)
     dirname = os.path.dirname(os.path.abspath(path))
     out, seen = [], set()
     for src in root.iter():
@@ -657,7 +699,7 @@ class GdalTerrain:
         if self._cancelled():
             _raise_cancelled()
         try:
-            files = vrt_sources_overlapping(path, bounds)
+            files = vrt_sources_overlapping(path, bounds, src_srs=self.work_srs)
         except Exception:                                # noqa - Warp still opens them
             return
         gdal, _ = _gdal()

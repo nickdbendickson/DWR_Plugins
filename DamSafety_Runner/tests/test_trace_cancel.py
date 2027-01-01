@@ -336,6 +336,25 @@ def tracing_progress_names_the_dem_read_then_the_walk():
     tg = inspect.getsource(workflow._run_dam_once)
     block = tg[tg.index("from_terrain"):tg.index("crest-burn terrain prep")]
     assert "except lfmod.Cancelled" in block, block
+    # a supplied plan skips the planning warp; Cancel armed at classify must still clear
+    plan = src[src.index('path, direction, bounds = plan["path"]'):
+               src.index("reading the planning DEM")]
+    assert "apply_cancel(terrain_src, None)" in plan, plan
+
+
+@register
+def setup_dem_reads_do_not_swallow_cancel():
+    """Cancel stays armed from classify through the planning read, so the setup
+    DEM checks that catch Exception must re-raise Cancelled (Bugbot on #858)."""
+    for fn in (workflow.place_midcrest, workflow.snap_dam_line, workflow._toe_breach_site,
+               workflow._dam_point_check):
+        src = inspect.getsource(fn)
+        assert "except lfmod.Cancelled" in src, fn.__name__
+        assert src.index("except lfmod.Cancelled") < src.index("except Exception"), fn.__name__
+    once = inspect.getsource(workflow._run_dam_once)
+    inv = once[once.index("reconcile_inverts"):once.index("struct_local")]
+    assert "except lfmod.Cancelled" in inv, inv
+    assert inv.index("except lfmod.Cancelled") < inv.index("except Exception"), inv
 
 
 @register
@@ -505,5 +524,46 @@ def gdal_terrain_vrt_sources_overlapping_drops_tiles_outside_the_window():
             vrt, (500000.0, 5200000.0 - 400.0, 500000.0 + 400.0, 5200000.0))
         names = [os.path.basename(p) for p in got]
         assert "t0.tif" in names and "t2.tif" not in names, names
+        assert "src_srs=self.work_srs" in inspect.getsource(gdal_io.GdalTerrain._open_sources)
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_vrt_sources_overlapping_maps_work_crs_bounds():
+    """_warp passes bounds in the work CRS; overlap must not treat those as VRT
+    pixels when the DEM CRS differs (Bugbot on #858)."""
+    need_osgeo()
+    from osgeo import gdal, osr
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="vrt_crs_")
+    try:
+        tiles = [_write_dem(os.path.join(d, "t{}.tif".format(i)), 40, 40,
+                            x0=500000.0 + i * 400.0) for i in range(3)]
+        vrt = os.path.join(d, "m.vrt")
+        _v = gdal.BuildVRT(vrt, tiles)
+        _v = None
+        utm = osr.SpatialReference()
+        utm.ImportFromEPSG(26914)
+        utm.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        ll = osr.SpatialReference()
+        ll.ImportFromEPSG(4326)
+        ll.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        to_ll = osr.CoordinateTransformation(utm, ll)
+        xmin, ymin, xmax, ymax = 500000.0, 5200000.0 - 400.0, 500000.0 + 400.0, 5200000.0
+        xs, ys = [], []
+        for x, y in ((xmin, ymin), (xmin, ymax), (xmax, ymin), (xmax, ymax)):
+            p = to_ll.TransformPoint(x, y)
+            xs.append(p[0])
+            ys.append(p[1])
+        ll_bounds = (min(xs), min(ys), max(xs), max(ys))
+        got = gdal_io.vrt_sources_overlapping(vrt, ll_bounds, src_srs="EPSG:4326")
+        names = [os.path.basename(p) for p in got]
+        assert "t0.tif" in names and "t2.tif" not in names, names
+        # lon/lat treated as metres in the VRT CRS cannot pick tile 0
+        raw = gdal_io.vrt_sources_overlapping(vrt, ll_bounds)
+        raw_names = [os.path.basename(p) for p in raw]
+        assert "t0.tif" not in raw_names, raw_names
     finally:
         shutil.rmtree(d, True)
