@@ -3055,6 +3055,7 @@ def _run_dam_claimed(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy
     then, when the setting is on and the ACC fast-flow check flags it, the same dam on Boann FV1
     (_steep_fv1_rerun, 3.112.0)."""
     log = log or (lambda m: None)
+    stormmod.prepare(st)                  # 3.210.0: the storm's soils layers, before any key
     if not steep_fv1_wanted(st):
         return _run_dam_refined(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy,
                                 progress, log, cancel)
@@ -4613,7 +4614,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 sgc=chans,
                 terrain_breach=tb_spec,
                 culverts=cv_links,
-                storm=stormmod.settings_storm(st),
+                storm=stormmod.settings_storm(st, log),
                 breaklines=opened_breaklines(dem),
                 **stable_kw())
         lst = settings()
