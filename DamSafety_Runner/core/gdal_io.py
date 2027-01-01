@@ -485,6 +485,51 @@ def file_stamp(path):
         return (path, None, None)
 
 
+def _live_cancel(cancel):
+    """True when `cancel` can actually become True (QGIS Cancel). False for None and
+    for `lambda: False`, the stand-in run_dam / preview use when no callback is given.
+    A dummy is not a live cancel: planning-window warps then stay multithreaded."""
+    if cancel is None:
+        return False
+    code = getattr(cancel, "__code__", None)
+    if code is None:
+        return True
+    if (code.co_argcount == 0 and not code.co_freevars and not code.co_cellvars
+            and code.co_names == ()
+            and code.co_consts in ((False,), (None, False))):
+        return False
+    return True
+
+
+def apply_cancel(src, cancel):
+    """Set the cooperative-cancel callback on this terrain and every wrapped inner
+    source (CrestBurnTerrain.base, ConditionedTerrain.base, PatchedTerrain.inner
+    and .patch, CarvedTerrain.inner). GdalTerrain._warp reads `_cancel` from the
+    Warp progress callback. Pass cancel=None to clear it. A `lambda: False` dummy
+    is stored as None so CLI/batch warps stay multithreaded. 3.206.0.
+
+    Only follows `base` / `inner` / `patch` on the instance __dict__: a MagicMock
+    would otherwise grow an infinite .base.base... chain."""
+    if not _live_cancel(cancel):
+        cancel = None
+    seen = set()
+    queue = [src]
+    while queue:
+        cur = queue.pop()
+        if cur is None or id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        try:
+            cur._cancel = cancel
+        except Exception:                                # noqa - a mock without __dict__
+            pass
+        d = getattr(cur, "__dict__", None)
+        if isinstance(d, dict):
+            for key in ("base", "inner", "patch"):
+                if key in d and d[key] is not None:
+                    queue.append(d[key])
+
+
 class GdalTerrain:
     """terrain_src for workflow.run_dam."""
 
@@ -517,6 +562,10 @@ class GdalTerrain:
         n = DEM_CACHE_ENTRIES if cache_entries is None else cache_entries
         self.cache = WarpCache(self._warp_dem, n, stamp=lambda: file_stamp(self.dem_path))
 
+    def _cancelled(self):
+        c = getattr(self, "_cancel", None)
+        return bool(c and c())
+
     def _warp(self, path, bounds, cell, alg, src_nodata=None):
         gdal, _ = _gdal()
         xmin, ymin, xmax, ymax = bounds
@@ -527,11 +576,51 @@ class GdalTerrain:
         # 3.10.89: the values as stored (no vertical shift): read() applies z_to_m once - GDAL's
         # default shift turned a feet compound-CRS DEM into metres when the work CRS is 2D, and
         # z_to_m then converted it again (1300 ftUS read as 120.8 m, not 396.2 m)
-        opts = gdal.WarpOptions(**no_vshift(gdal, no_overviews(gdal, dict(
+        # 3.206.0: Warp callback returns 0 when Cancel is down so a 1 m VRT of a large
+        # planning window (DWR-2801) stops in about a second, not after the whole warp.
+        kw = dict(
             format="MEM", dstSRS=self.work_srs, outputBounds=(xmin, ymin, xmax, ymax),
             width=nx, height=ny, resampleAlg=alg, dstNodata=NODATA,
-            outputType=gdal.GDT_Float32, srcNodata=src_nodata, multithread=True))))
-        out = GS.checked(gdal.Warp("", path, options=opts), "warping {}".format(path))
+            outputType=gdal.GDT_Float32, srcNodata=src_nodata, multithread=True)
+        cb = None
+        if getattr(self, "_cancel", None):
+            # A progress callback on a multithreaded Warp can ignore the abort (or
+            # deadlock) until workers finish; a live Cancel has to run on one thread.
+            # Dummy `lambda: False` never sets `_cancel` (apply_cancel), so CLI/batch
+            # keep multithread=True. QGIS isCanceled is live, so the planning warp
+            # stays single-threaded — the DWR-2801 hang. Multithreaded abort was not
+            # confirmed on macOS from Linux CI.
+            # Pass callback both on WarpOptions and on gdal.Warp: QGIS 3.34's SWIG
+            # WarpOptions has dropped the progress pointer, so Cancel sat until the
+            # whole 1 m VRT warp finished (~108 s).
+            kw["multithread"] = False
+            cb = lambda complete, message, data: 0 if self._cancelled() else 1
+            kw["callback"] = cb
+        opts = gdal.WarpOptions(**no_vshift(gdal, no_overviews(gdal, kw)))
+        try:
+            if cb is not None:
+                try:
+                    out = gdal.Warp("", path, options=opts, callback=cb)
+                except TypeError:
+                    out = gdal.Warp("", path, options=opts)
+            else:
+                out = gdal.Warp("", path, options=opts)
+        except RuntimeError as e:
+            if self._cancelled():
+                import warnings
+                warnings.warn("GdalTerrain._warp: GDAL error at Cancel: {}".format(e),
+                              RuntimeWarning, stacklevel=2)
+                from .lisflood import Cancelled
+                raise Cancelled("cancelled") from None
+            raise
+        if out is None:
+            if self._cancelled():
+                from .lisflood import Cancelled
+                raise Cancelled("cancelled")
+            out = GS.checked(out, "warping {}".format(path))
+        if self._cancelled():
+            from .lisflood import Cancelled
+            raise Cancelled("cancelled")
         a = out.GetRasterBand(1).ReadAsArray().astype(np.float64)
         a[a == NODATA] = np.nan
         return Grid(a, xmin, ymax, cell, crs_wkt=out.GetProjection())

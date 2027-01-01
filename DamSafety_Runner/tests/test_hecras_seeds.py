@@ -91,9 +91,14 @@ def hecras_seeds_fallback_to_the_grid_without_gmsh():
         p0._run(d)
         grid = hm.build_model(d, out_folder=os.path.join(d, "g"))
         with _NoGmsh():
-            r = hm.build_model(d, out_folder=os.path.join(d, "m"),
-                               options={"mesh_seeds": "gmsh",
-                                        "gmsh_python": os.path.join(d, "no_such_python")})
+            # make_seeds(env=None) reads os.environ: a Mac with NDBREACH_ANUGA_PYTHON
+            # set to a Python that has gmsh would succeed and skip the grid fallback.
+            from unittest.mock import patch
+            with patch.dict(os.environ, {hs.ENV_ANUGA_PYTHON: "", hs.ENV_PYTHON: ""},
+                            clear=False):
+                r = hm.build_model(d, out_folder=os.path.join(d, "m"),
+                                   options={"mesh_seeds": "gmsh",
+                                            "gmsh_python": os.path.join(d, "no_such_python")})
         si = r["info"]["mesh_seeds"]
         assert si["asked"] == "gmsh" and si["used"] == "grid", si
         assert "not installed in this Python" in si["why"] and "no_such_python" in si["why"], si
