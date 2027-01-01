@@ -1735,6 +1735,8 @@ def run_on_plan(path, out_dir=None, g01=None, messages_text=None, propose_fixes=
     out_dir = os.path.abspath(out_dir or os.path.dirname(hdf))
     report = assess(hdf, messages_text=messages_text, g01=g01,
                     units_fallback=units_fallback)
+    # Read-only QA reports first so a later invert-copy refusal cannot drop them.
+    write_reports(report, out_dir, crs=crs)
     extra_files = {}
     if propose_fixes:
         if not g01:
@@ -1743,17 +1745,25 @@ def run_on_plan(path, out_dir=None, g01=None, messages_text=None, propose_fixes=
         else:
             dest = os.path.join(out_dir, os.path.splitext(os.path.basename(g01))[0] +
                                 "_qa_copy.g01")
-            accept = read_accept(accept_path) if accept_path else {}
-            log = propose_invert_copy(g01, report, dest, accept=accept, overwrite=overwrite)
-            write_change_log(log, out_dir)
-            report["invert_copy"] = {k: log[k] for k in
-                                     ("output", "output_sha256", "counts", "fields_rewritten")
-                                     if k in log}
-            extra_files["changes_csv"] = os.path.join(out_dir, QA_CHANGES_CSV)
-            extra_files["invert_g01"] = dest
-    write_reports(report, out_dir, crs=crs)
-    if extra_files:
-        report["files"] = dict(report.get("files") or {}, **extra_files)
+            try:
+                accept = read_accept(accept_path) if accept_path else {}
+                log = propose_invert_copy(g01, report, dest, accept=accept,
+                                          overwrite=overwrite)
+                write_change_log(log, out_dir)
+                report["invert_copy"] = {k: log[k] for k in
+                                         ("output", "output_sha256", "counts",
+                                          "fields_rewritten")
+                                         if k in log}
+                extra_files["changes_csv"] = os.path.join(out_dir, QA_CHANGES_CSV)
+                extra_files["invert_g01"] = dest
+            except (ValueError, OSError) as e:
+                report.setdefault("notes", []).append(
+                    "Invert copy not written: {}".format(e))
+                write_reports(report, out_dir, crs=crs)
+                raise
+        write_reports(report, out_dir, crs=crs)
+        if extra_files:
+            report["files"] = dict(report.get("files") or {}, **extra_files)
     # drop the private xy array before returning (reports already used it)
     report.pop("_xy", None)
     return report

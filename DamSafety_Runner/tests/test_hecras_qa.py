@@ -789,6 +789,23 @@ def hecras_qa_propose_fixes_without_g01_notes_in_written_reports():
         md = open(os.path.join(out, qa.QA_MD), encoding="utf-8").read()
         assert any("g01" in n.lower() for n in js.get("notes") or [])
         assert "g01" in md.lower()
+        # a refused invert copy must still leave (and refresh) the QA reports
+        g01 = os.path.join(d, "hyd48.g01")
+        with open(g01, "w", encoding="latin-1") as f:
+            f.write(G01)
+        dest = os.path.join(out, "hyd48_qa_copy.g01")
+        with open(dest, "w", encoding="latin-1") as f:
+            f.write("existing copy")
+        try:
+            qa.run_on_plan(p, out_dir=out, g01=g01, propose_fixes=True, overwrite=False)
+            assert False, "expected refusal to replace the existing copy"
+        except ValueError as e:
+            assert "refusing to replace" in str(e)
+        assert os.path.isfile(os.path.join(out, qa.QA_JSON))
+        assert os.path.isfile(os.path.join(out, qa.QA_MD))
+        js2 = json.load(open(os.path.join(out, qa.QA_JSON), encoding="utf-8"))
+        assert any("invert copy not written" in n.lower() for n in js2.get("notes") or []), \
+            js2.get("notes")
     finally:
         shutil.rmtree(d, ignore_errors=True)
         shutil.rmtree(out, ignore_errors=True)
