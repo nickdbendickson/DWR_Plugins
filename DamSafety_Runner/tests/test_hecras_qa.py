@@ -196,6 +196,13 @@ def hecras_qa_identical_barrels_share_a_culvert_group():
     assert qa.culvert_group_indexes(4, names, us, ds) == [0, 0, 0, 1]
     # a different connection name starts its own Culv index at 0
     assert qa.culvert_group_indexes(2, ["a", "b"], [1.0, 1.0], [2.0, 2.0]) == [0, 0]
+    # same inverts, different length: two Culvert Groups, not one
+    assert qa.culvert_group_indexes(
+        2, ["GUESS stream cro", "GUESS stream cro"],
+        [2044.0, 2044.0], [2038.75, 2038.75],
+        extras=[[105.0, 80.0]]) == [0, 1]
+    # Number of Barrels on Culvert Groups partitions barrel rows
+    assert qa._indexes_from_group_counts(4, ["GUESS stream cro"], [3, 1]) == [0, 0, 0, 1]
 
 
 @test
@@ -412,9 +419,10 @@ def hecras_qa_invert_copy_applies_only_accepted_guesses_and_never_the_input():
         z_t = np.array([0.0] * 13 + [2042.09, 2050.00])
         report_t = {"inverts": qa.invert_vs_connected_cells(
             [{"connection": "GUESS stream cro", "end": "ds", "invert_ft": 2038.75,
-              "cells": [13], "origin": "guess", "culvert_i": 0},
+              "cells": [13], "origin": "guess", "culvert_i": 0, "length": 105.0},
              {"connection": "GUESS stream cro", "end": "ds", "invert_ft": 2038.75,
-              "cells": [14], "origin": "guess", "culvert_i": 1}], z_t), "to_ft": 1.0}
+              "cells": [14], "origin": "guess", "culvert_i": 1, "length": 80.0}], z_t),
+            "to_ft": 1.0}
         items_t = qa.invert_change_items(report_t)
         second = next(i for i in items_t if i["culvert_i"] == 1)
         acc_t = os.path.join(d, "accept_t.csv")

@@ -403,6 +403,8 @@ def invert_vs_connected_cells(barrels, cell_min, margin_ft=FIT_MARGIN_FT):
                 "connection": b.get("connection") or "",
                 "culvert": b.get("culvert") or "",
                 "culvert_i": culvert_i,
+                "length": _num(b.get("length")),
+                "rise": _num(b.get("rise")),
                 "end": b.get("end") or "",
                 "origin": origin,
                 "invert_ft": _round(inv, 3),
@@ -652,6 +654,24 @@ def _inv_at(arr, i):
     return _num(a[i])
 
 
+def _sig_atom(arr, i):
+    """Stable per-row token for grouping: a number to 4 dp, else a lowercased string."""
+    if arr is None:
+        return None
+    v = _inv_at(arr, i)
+    if v is not None:
+        return round(float(v), 4)
+    a = np.atleast_1d(arr)
+    if i >= len(a):
+        return None
+    try:
+        t = hecras._text(a[i])
+    except Exception:
+        t = str(a[i])
+    t = (t or "").strip().lower()
+    return t or None
+
+
 def _same_num(a, b, tol=0.02):
     if a is None and b is None:
         return True
@@ -660,25 +680,54 @@ def _same_num(a, b, tol=0.02):
     return abs(float(a) - float(b)) <= tol
 
 
-def culvert_group_indexes(n, names, inv_us, inv_ds):
+def _indexes_from_group_counts(n, names, counts):
+    """Map barrel rows onto Culvert Groups when Number of Barrels partitions n."""
+    if counts is None:
+        return None
+    try:
+        c = [max(1, int(x)) for x in np.atleast_1d(counts)]
+    except (TypeError, ValueError):
+        return None
+    if not c or sum(c) != int(n or 0):
+        return None
+    out = []
+    nxt = {}
+    for gi, nb in enumerate(c):
+        if gi < len(names):
+            name = names[gi]
+        elif names:
+            name = names[-1]
+        else:
+            name = "barrel {}".format(gi + 1)
+        idx = nxt.get(name, 0)
+        nxt[name] = idx + 1
+        out.extend([idx] * nb)
+    return out
+
+
+def culvert_group_indexes(n, names, inv_us, inv_ds, extras=None):
     """Per HDF barrel row, the Connection Culv= index under that connection.
 
-    Identical consecutive barrels (same name and both inverts) are one culvert group —
-    one `Connection Culv=` line with barrel count > 1. A later invert pair is the next
-    group. Counting every barrel row as its own group would shift later Culv lines."""
+    Consecutive barrels are one culvert group when the connection name, both inverts, and
+    the optional group extras (length, rise, span, n, shape) all match — one
+    `Connection Culv=` line with barrel count > 1. Two groups can share inverts and still
+    differ in size or losses; extras keep those as separate Culv indexes."""
+    extras = list(extras or [])
     last = {}
     nxt = {}
     out = []
     for i in range(int(n or 0)):
         name = names[i] if i < len(names) else "barrel {}".format(i + 1)
         u, d = _inv_at(inv_us, i), _inv_at(inv_ds, i)
+        extra = tuple(_sig_atom(a, i) for a in extras)
         prev = last.get(name)
-        if prev is not None and _same_num(prev[0], u) and _same_num(prev[1], d):
-            gi = prev[2]
+        if (prev is not None and _same_num(prev[0], u) and _same_num(prev[1], d)
+                and prev[2] == extra):
+            gi = prev[3]
         else:
             gi = nxt.get(name, 0)
             nxt[name] = gi + 1
-        last[name] = (u, d, gi)
+        last[name] = (u, d, extra, gi)
         out.append(gi)
     return out
 
@@ -705,6 +754,12 @@ def _barrels_from_hdf(cat, f):
         inv_us = _field(grp_a, "us invert", "upstream invert", "invert us")
     if inv_ds is None:
         inv_ds = _field(grp_a, "ds invert", "downstream invert", "invert ds")
+    length = _field(att_a, "length", "culvert length") or _field(grp_a, "length", "culvert length")
+    rise = _field(att_a, "rise", "height", "diameter") or _field(grp_a, "rise", "height", "diameter")
+    span = _field(att_a, "span", "width") or _field(grp_a, "span", "width")
+    mann = _field(att_a, "mannings n", "n value", "roughness") or _field(grp_a, "mannings n", "n value")
+    shape = _field(att_a, "shape") or _field(grp_a, "shape")
+    counts = _field(grp_a, "barrels", "number of barrels", "num barrels", "n barrels")
     # how many barrels?
     n = 0
     for a in (us_a, ds_a, inv_us, inv_ds, names):
@@ -728,7 +783,11 @@ def _barrels_from_hdf(cat, f):
                 out.append(c)
         return out
 
-    group_i = culvert_group_indexes(n, names, inv_us, inv_ds)
+    grp_names = _names_from_table(grp_a) or names
+    group_i = _indexes_from_group_counts(n, grp_names, counts)
+    if group_i is None:
+        group_i = culvert_group_indexes(
+            n, names, inv_us, inv_ds, extras=[length, rise, span, mann, shape])
     barrels = []
     for i in range(n):
         name = names[i] if i < len(names) else "barrel {}".format(i + 1)
@@ -743,6 +802,8 @@ def _barrels_from_hdf(cat, f):
                 "connection": name,
                 "culvert": "",
                 "culvert_i": culvert_i,
+                "length": _inv_at(length, i),
+                "rise": _inv_at(rise, i),
                 "end": end,
                 "invert_ft": inv,
                 "cells": cells,
@@ -1331,6 +1392,8 @@ def invert_change_items(report):
             "status": ST_SURVEYED if not apply else ST_FLAGGED,
             "connection": r["connection"],
             "culvert_i": int(r.get("culvert_i") or 0),
+            "length": r.get("length"),
+            "rise": r.get("rise"),
             "end": r["end"],
             "origin": r["origin"],
             "hdf_cells": " ".join(str(c) for c in r.get("cells_1") or []),
@@ -1348,37 +1411,59 @@ def invert_change_items(report):
 
 def _rewrite_g01_inverts(text, applied):
     """Replace Connection Culv invert fields for accepted items. `applied` is
-    {(connection_lower, culvert_i, end): (old_native_2dp, new_native)} so two Culv
-    groups on the same connection (even with the same invert) stay distinct.
-    Values are in the .g01's own units. The old invert must still match."""
+    {(connection_lower, culvert_i, end): (old, new, length, rise)}. Each rec is
+    consumed once, matching the Culv line on old invert and, when known, length and
+    rise, so two groups that share an invert are not rewritten together.
+    Values are in the .g01's own units."""
     if not applied:
         return text, 0
+    pending = []
+    for key, rec in applied.items():
+        conn, _i, end = key[0], key[1], key[2]
+        pending.append({
+            "conn": conn, "end": end, "old": rec[0], "new": rec[1],
+            "length": rec[2] if len(rec) > 2 else None,
+            "rise": rec[3] if len(rec) > 3 else None,
+            "used": False,
+        })
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines()
     conn = None
-    culv_i = {}
     n = 0
     out = []
+
+    def pick(key_conn, end, have, have_len, have_rise):
+        for rec in pending:
+            if rec["used"] or rec["conn"] != key_conn or rec["end"] != end:
+                continue
+            if rec["old"] is not None and have is not None and abs(have - rec["old"]) > 0.02:
+                continue
+            if rec["length"] is not None and have_len is not None and \
+                    abs(have_len - rec["length"]) > 0.05:
+                continue
+            if rec["rise"] is not None and have_rise is not None and \
+                    abs(have_rise - rec["rise"]) > 0.05:
+                continue
+            return rec
+        return None
+
     for ln in lines:
         if ln.startswith("Connection="):
             conn = ln.split("=", 1)[1].split(",")[0].strip()
         if conn and ln.startswith("Connection Culv="):
             key_conn = conn.lower()
-            i = culv_i.get(key_conn, 0)
-            culv_i[key_conn] = i + 1
             parts = ln.split("=")[1].split(",")
             # shape, rise, span, length, n, Ke, exit, chart, scale, inv_up, inv_dn, ...
             if len(parts) >= 11:
                 changed = False
+                have_len = _num(parts[3]) if len(parts) > 3 else None
+                have_rise = _num(parts[1]) if len(parts) > 1 else None
                 for end, idx in (("us", 9), ("ds", 10)):
-                    rec = applied.get((key_conn, i, end))
+                    rec = pick(key_conn, end, _num(parts[idx]), have_len, have_rise)
                     if not rec:
                         continue
-                    old_want, new_native = rec
-                    have = _num(parts[idx])
-                    if old_want is not None and have is not None and abs(have - old_want) > 0.02:
-                        continue
-                    parts[idx] = "{:.2f}".format(new_native)
+                    parts[idx] = "{:.2f}".format(rec["new"])
+                    rec["used"] = True
                     n += 1
                     changed = True
                 if changed:
@@ -1418,13 +1503,18 @@ def propose_invert_copy(g01, report, dest, accept=None, overwrite=False):
         new_native = None if it["proposed_ft"] is None else it["proposed_ft"] / to_ft
         key = (it["connection"].lower(), int(it.get("culvert_i") or 0), it["end"])
         old_r, new_r = _round(old_native, 2), new_native
+        length_r, rise_r = _num(it.get("length")), _num(it.get("rise"))
+        rec = (old_r, new_r, length_r, rise_r)
         prev = applied_map.get(key)
         if prev is None:
-            applied_map[key] = (old_r, new_r)
+            applied_map[key] = rec
         else:
-            prev_old, prev_new = prev
+            prev_new = prev[1]
             if new_r is not None and (prev_new is None or new_r > prev_new):
-                applied_map[key] = (prev_old if prev_old is not None else old_r, new_r)
+                applied_map[key] = (
+                    prev[0] if prev[0] is not None else old_r, new_r,
+                    prev[2] if len(prev) > 2 and prev[2] is not None else length_r,
+                    prev[3] if len(prev) > 3 and prev[3] is not None else rise_r)
     with open(g01, encoding="latin-1", newline="") as f:
         text = f.read()
     new, n_fields = _rewrite_g01_inverts(text, applied_map)
