@@ -402,8 +402,13 @@ DEM_CACHE_ENTRIES = 3      # audit P3: warped DEM windows kept per GdalTerrain
 # from Cancel to Cancelled on a first session after sudo purge; CLI of the same
 # window is ~4 s). Cap also by source pixels (one USGS 3DEP COG 512-cell block)
 # so the in-flight Warp is a few hundred metres of 1 m LiDAR, not 2 km.
+# 3.213.1: a 46.8 km planning window at 30 m is ~1,560 cells; 17-cell tiles
+# would be ~8,400 Warps. Cap the tile count so a GUI run of a huge window
+# is not thousands of Warps, but keep 17-cell tiles on a default first-domain
+# read (~540 cells at 30 m → 32×32 = 1,024 Warps, the Job Q/R Cancel budget).
 WARP_TILE_CELLS = 64
 WARP_TILE_SRC_PX = 512
+WARP_MAX_TILES = 1024
 
 
 def warp_tile_cells(out_cell, src_cell, max_out=WARP_TILE_CELLS, max_src_px=WARP_TILE_SRC_PX):
@@ -413,6 +418,25 @@ def warp_tile_cells(out_cell, src_cell, max_out=WARP_TILE_CELLS, max_src_px=WARP
     src_cell = float(src_cell) if src_cell and src_cell > 0 else out_cell
     by_src = max(1, int(max_src_px * src_cell / out_cell))
     return max(1, min(int(max_out), by_src))
+
+
+def warp_tile_step(nx, ny, out_cell, src_cell, max_out=WARP_TILE_CELLS,
+                   max_src_px=WARP_TILE_SRC_PX, max_tiles=WARP_MAX_TILES):
+    """Output cells per side for a live-Cancel tiled warp.
+
+    Starts from `warp_tile_cells` (Cancel within about 2 s on a 1 m VRT) and
+    grows the tile only when that would exceed `max_tiles` Warps. A default
+    ~540-cell first-domain window stays 17-cell tiles; a 46.8 km window grows
+    instead of ~8,400 Warps. Headless runs never tile: they stay one Warp."""
+    base = warp_tile_cells(out_cell, src_cell, max_out=max_out, max_src_px=max_src_px)
+    nx = max(1, int(nx))
+    ny = max(1, int(ny))
+    max_tiles = max(1, int(max_tiles))
+    n = ((nx + base - 1) // base) * ((ny + base - 1) // base)
+    if n <= max_tiles:
+        return base
+    side = max(1, int(math.ceil(math.sqrt(max_tiles))))
+    return max(base, int(math.ceil(nx / float(side))), int(math.ceil(ny / float(side))))
 
 
 def pump_gui_events():
@@ -682,6 +706,34 @@ def _live_cancel(cancel):
     return True
 
 
+def _interactive_qgis():
+    """True in an interactive QGIS session (`iface` set): a dialog Cancel can land.
+
+    qgis_process, processing.run from a script with no GUI, the CLI and batch
+    leave iface unset. Missing qgis is a no-op (CLI, stub suite). 3.213.1."""
+    try:
+        import qgis.utils as qu
+    except Exception:
+        return False
+    return getattr(qu, "iface", None) is not None
+
+
+def _tile_for_cancel(cancel):
+    """True when a live Cancel should warp in tiles (GUI dialog, or a test lambda).
+
+    `_Feedback.cancel` and CLI `Progress.cancel` are bound methods wrapping
+    `isCanceled()` / a flag. In headless processing.run, qgis_process, CLI and
+    batch they stay False, but `_live_cancel` still treats them as live — that
+    was the 3.211.0 Absaraka hang (thousands of 17-cell single-thread Warps).
+    Bound methods tile only in interactive QGIS. Explicit zero-arg callbacks
+    (tests, a lambda that can trip) still tile. 3.213.1."""
+    if not _live_cancel(cancel):
+        return False
+    if getattr(cancel, "__self__", None) is not None:
+        return bool(_interactive_qgis())
+    return True
+
+
 def apply_cancel(src, cancel):
     """Set the cooperative-cancel callback on this terrain and every wrapped inner
     source (CrestBurnTerrain.base, ConditionedTerrain.base, PatchedTerrain.inner
@@ -689,10 +741,18 @@ def apply_cancel(src, cancel):
     Warp progress callback. Pass cancel=None to clear it. A `lambda: False` dummy
     is stored as None so CLI/batch warps stay multithreaded. 3.206.0.
 
+    `_cancel_tiles` is set only when a Cancel can really arrive from a GUI
+    dialog (or an explicit test lambda). Headless `_Feedback.cancel` still
+    arms `_cancel` so a click is seen between steps, but the planning DEM is
+    one multithreaded Warp. 3.213.1.
+
     Only follows `base` / `inner` / `patch` on the instance __dict__: a MagicMock
     would otherwise grow an infinite .base.base... chain."""
+    tiles = False
     if not _live_cancel(cancel):
         cancel = None
+    else:
+        tiles = _tile_for_cancel(cancel)
     seen = set()
     queue = [src]
     while queue:
@@ -702,6 +762,7 @@ def apply_cancel(src, cancel):
         seen.add(id(cur))
         try:
             cur._cancel = cancel
+            cur._cancel_tiles = bool(tiles and cancel)
         except Exception:                                # noqa - a mock without __dict__
             pass
         d = getattr(cur, "__dict__", None)
@@ -906,13 +967,18 @@ class GdalTerrain:
         if self._cancelled():
             _raise_cancelled()
         src, owned = path, False
-        if getattr(self, "_cancel", None):
+        # 3.213.1: tile / vsimem / single-thread only when a GUI Cancel can land
+        # (`_cancel_tiles`). Headless `_Feedback.cancel` is live for polling but
+        # must stay one multithreaded Warp of the original path (Absaraka DWR-2801:
+        # 17-cell tiles of a 46.8 km window were ~8,400 Warps / ~1.5 h).
+        tile_cancel = bool(getattr(self, "_cancel_tiles", False))
+        if tile_cancel:
             self._open_sources(path, snapped)
             src, owned = _unshared_raster(
                 path, "{}_{}".format(id(self) & 0xFFFFFFFF, os.getpid()))
-        tile = warp_tile_cells(cell, self._src_cell_m())
+        tile = warp_tile_step(nx, ny, cell, self._src_cell_m())
         try:
-            if getattr(self, "_cancel", None) and (nx > tile or ny > tile):
+            if tile_cancel and (nx > tile or ny > tile):
                 return self._warp_tiles(src, snapped, cell, alg, src_nodata, nx, ny, tile)
             return self._warp_window(src, snapped, cell, alg, src_nodata, nx, ny)
         finally:
@@ -934,7 +1000,7 @@ class GdalTerrain:
         a = np.full((ny, nx), np.nan)
         wkt = None
         if step is None:
-            step = warp_tile_cells(cell, self._src_cell_m())
+            step = warp_tile_step(nx, ny, cell, self._src_cell_m())
         for i0 in range(0, ny, step):
             for j0 in range(0, nx, step):
                 pump_gui_events()
@@ -969,13 +1035,14 @@ class GdalTerrain:
             width=nx, height=ny, resampleAlg=alg, dstNodata=NODATA,
             outputType=gdal.GDT_Float32, srcNodata=src_nodata, multithread=True)
         cb = None
-        if getattr(self, "_cancel", None):
+        if getattr(self, "_cancel_tiles", False):
             # A progress callback on a multithreaded Warp can ignore the abort (or
-            # deadlock) until workers finish; a live Cancel has to run on one thread.
-            # Dummy `lambda: False` never sets `_cancel` (apply_cancel), so CLI/batch
-            # keep multithread=True. QGIS isCanceled is live, so the planning warp
-            # stays single-threaded — the DWR-2801 hang. Multithreaded abort was not
-            # confirmed on macOS from Linux CI.
+            # deadlock) until workers finish; a GUI Cancel has to run on one thread.
+            # Dummy `lambda: False` never sets `_cancel` (apply_cancel). Headless
+            # `_Feedback.cancel` sets `_cancel` but not `_cancel_tiles`, so CLI /
+            # qgis_process / processing.run keep multithread=True and one Warp.
+            # Interactive QGIS (iface) tiles and stays single-threaded — the
+            # DWR-2801 hang. Multithreaded abort was not confirmed on macOS.
             # Pass callback both on WarpOptions and on gdal.Warp: QGIS 3.34's SWIG
             # WarpOptions has dropped the progress pointer, so Cancel sat until the
             # whole 1 m VRT warp finished (~108 s).
