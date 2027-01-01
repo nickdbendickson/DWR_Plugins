@@ -493,16 +493,44 @@ def _unshared_raster(path, tag):
     return vpath, True
 
 
-def _vrt_xml_absolute_sources(path):
-    """Project VRT XML with SourceFilename rewritten to absolute paths.
+def _gdal_virtual_source(fname):
+    """True for a GDAL virtual / URL source that must not go through os.path."""
+    f = (fname or "").strip().replace("\\", "/")
+    return f.startswith("/vsi") or f.startswith("http://") or f.startswith("https://") \
+        or f.startswith("ftp://")
 
-    A /vsimem/ copy cannot use relativeToVRT. The mosaic definition (grid,
-    ComplexSource windows, mixed resolutions) is otherwise unchanged."""
+
+def _vrt_abs_source(fname, dirname, relative_to_vrt):
+    """Absolute path for a VRT source, or the original GDAL virtual / URL path."""
+    fname = (fname or "").strip()
+    if not fname or _gdal_virtual_source(fname):
+        return fname
+    rel = relative_to_vrt not in ("0", "false", "False")
+    if not rel and os.path.isabs(fname):
+        return os.path.abspath(fname)
+    return os.path.abspath(os.path.normpath(os.path.join(dirname, fname)))
+
+
+def _vrt_xml_absolute_sources(path):
+    """Project VRT XML with source paths rewritten to absolute paths.
+
+    A /vsimem/ copy cannot use relativeToVRT. Rewrites SourceFilename and
+    SourceDataset (warped VRTs). Leaves /vsicurl/ and other virtual sources
+    unchanged. The mosaic definition is otherwise unchanged."""
     import xml.etree.ElementTree as ET
     try:
-        with open(path, encoding="utf-8") as fh:
-            xml_text = fh.read()
+        with open(path, "rb") as fh:
+            raw = fh.read()
     except OSError:
+        return None
+    xml_text = None
+    for enc in ("utf-8", "utf-8-sig", "latin-1"):
+        try:
+            xml_text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if xml_text is None:
         return None
     try:
         root = ET.fromstring(xml_text)
@@ -510,19 +538,15 @@ def _vrt_xml_absolute_sources(path):
         return None
     dirname = os.path.dirname(os.path.abspath(path))
     for el in root.iter():
-        if el.tag.split("}")[-1] != "SourceFilename":
+        tag = el.tag.split("}")[-1]
+        if tag not in ("SourceFilename", "SourceDataset"):
             continue
         fname = (el.text or "").strip()
         if not fname:
             continue
-        rel = el.attrib.get("relativeToVRT", "0")
-        if rel not in ("0", "false", "False") and not os.path.isabs(fname):
-            full = os.path.normpath(os.path.join(dirname, fname))
-        else:
-            full = fname if os.path.isabs(fname) else os.path.normpath(
-                os.path.join(dirname, fname))
-        el.text = os.path.abspath(full)
-        el.set("relativeToVRT", "0")
+        el.text = _vrt_abs_source(fname, dirname, el.attrib.get("relativeToVRT", "0"))
+        if "relativeToVRT" in el.attrib:
+            el.set("relativeToVRT", "0")
     try:
         return ET.tostring(root, encoding="utf-8", xml_declaration=True)
     except TypeError:

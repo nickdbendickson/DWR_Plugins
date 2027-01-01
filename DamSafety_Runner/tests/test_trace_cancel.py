@@ -698,3 +698,48 @@ def gdal_terrain_vrt_tiled_bilinear_matches_a_single_warp():
         assert np.allclose(g1.data, g2.data, equal_nan=True, atol=1e-4, rtol=0)
     finally:
         shutil.rmtree(d, True)
+
+
+@register
+def vrt_abs_source_keeps_virtual_paths_and_sourcedataset():
+    """Bugbot on #862: /vsicurl/ must not go through os.path.abspath; warped
+    VRTs use SourceDataset; a non-UTF-8 VRT must not raise out of _warp."""
+    from nd_breach_runner.core import gdal_io
+    d = "/tmp/vrt_dir"
+    assert gdal_io._gdal_virtual_source("/vsicurl/http://example/a.tif")
+    assert gdal_io._vrt_abs_source("/vsicurl/http://example/a.tif", d, "1") == \
+        "/vsicurl/http://example/a.tif"
+    assert gdal_io._vrt_abs_source("https://example/a.tif", d, "0") == \
+        "https://example/a.tif"
+    tmp = tempfile.mkdtemp(prefix="vrt_xml_")
+    try:
+        tif = os.path.join(tmp, "dem.tif")
+        vrt = os.path.join(tmp, "w.vrt")
+        xml = (
+            '<?xml version="1.0"?>\n'
+            '<VRTDataset rasterXSize="2" rasterYSize="2">\n'
+            '  <VRTRasterBand dataType="Float32" band="1">\n'
+            '    <SimpleSource>\n'
+            '      <SourceDataset relativeToVRT="1">dem.tif</SourceDataset>\n'
+            '    </SimpleSource>\n'
+            '  </VRTRasterBand>\n'
+            '</VRTDataset>\n'
+        )
+        with open(vrt, "w", encoding="utf-8") as fh:
+            fh.write(xml)
+        out = gdal_io._vrt_xml_absolute_sources(vrt)
+        assert out is not None
+        text = out.decode("utf-8") if isinstance(out, bytes) else out
+        assert "SourceDataset" in text
+        assert os.path.abspath(tif) in text.replace("\\", "/") or \
+            os.path.abspath(tif) in text
+        assert 'relativeToVRT="0"' in text or "relativeToVRT='0'" in text
+        latin = xml.replace("<?xml version=\"1.0\"?>",
+                            "<?xml version=\"1.0\"?>\n<!-- café -->".replace("é", "\xe9"))
+        latin_path = os.path.join(tmp, "latin.vrt")
+        with open(latin_path, "wb") as fh:
+            fh.write(latin.encode("latin-1"))
+        out2 = gdal_io._vrt_xml_absolute_sources(latin_path)
+        assert out2 is not None
+    finally:
+        shutil.rmtree(tmp, True)
