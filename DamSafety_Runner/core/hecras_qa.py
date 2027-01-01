@@ -584,13 +584,7 @@ def storage_remaining(volume, outflow_series=None):
     if vin is None or vin <= 0 or end is None:
         return None
     frac = (end - start) / vin
-    rising = None
-    if outflow_series is not None:
-        s = _series_vs_time(outflow_series)
-        if s is not None:
-            s = s[np.isfinite(s)]
-            if len(s) >= 2:
-                rising = bool(s[-1] > s[-2] + abs(s[-2]) * 1e-6 + 1e-9)
+    rising = _outflow_rising(outflow_series) if outflow_series is not None else None
     rec = {
         "storage_frac": _round(frac, 4),
         "start": start,
@@ -1073,25 +1067,49 @@ def _is_outflow_dataset(path):
     return "outflow" in base or bool(_OUTFLOW_BASE_RE.search(base))
 
 
-def _series_vs_time(a):
-    """One value per time step. 1-D is already vs time. 2-D is (times, faces/columns):
-    sum the faces. Do not flatten: that treats adjacent columns as consecutive times."""
+def _nansum_keep_empty(a, axis):
+    """Sum along `axis`. An all-missing slice stays NaN (numpy nansum would make it 0)."""
     a = np.asarray(a, float)
+    tot = np.asarray(np.nansum(a, axis=axis), float)
+    tot[~np.any(np.isfinite(a), axis=axis)] = np.nan
+    return tot
+
+
+def _series_vs_time(a):
+    """One value per time step. 1-D is already vs time. 2-D is always (times, faces):
+    sum the faces. Do not flatten, and do not treat two time rows as a summary table.
+    RAS sentinels (<= -9998) become NaN. An all-missing time step stays NaN, not 0."""
+    a = hecras._clean(np.asarray(a, float))
     a = np.squeeze(a)
     if a.ndim == 0:
         return None
     if a.ndim == 1:
         return a
     if a.ndim == 2:
-        if a.shape[0] <= 2 and a.shape[1] > a.shape[0]:
-            return a[0]
-        return np.nansum(a, axis=1)
-    return np.nansum(a, axis=tuple(range(1, a.ndim)))
+        return _nansum_keep_empty(a, axis=1)
+    return _nansum_keep_empty(a, axis=tuple(range(1, a.ndim)))
+
+
+def _outflow_rising(series):
+    """True when the last two *consecutive* finite samples rise. Trailing missing
+    samples are dropped. A hole before the last sample is unknown, not a rise from 0."""
+    s = _series_vs_time(series)
+    if s is None:
+        return None
+    s = np.asarray(s, float)
+    i = len(s)
+    while i > 0 and not np.isfinite(s[i - 1]):
+        i -= 1
+    s = s[:i]
+    if len(s) < 2 or not np.isfinite(s[-2]):
+        return None
+    return bool(s[-1] > s[-2] + abs(s[-2]) * 1e-6 + 1e-9)
 
 
 def _outflow_series(cat):
     """Total outflow vs time: every matching Boundary Flux dataset of the same length,
-    summed. A 2-D series is summed across faces, not flattened."""
+    summed. A 2-D series is summed across faces, not flattened. Missing samples stay
+    missing (not zero)."""
     parts = []
     for p, o in cat.find(("boundary", "flux"), under="time series"):
         if not _is_outflow_dataset(p):
@@ -1105,12 +1123,12 @@ def _outflow_series(cat):
     if not parts:
         return None
     n = max(len(s) for s in parts)
-    tot = np.zeros(n, float)
-    for s in parts:
-        if len(s) != n:
-            continue
-        tot += np.where(np.isfinite(s), s, 0.0)
-    return tot
+    same = [s for s in parts if len(s) == n]
+    if not same:
+        return None
+    if len(same) == 1:
+        return same[0]
+    return _nansum_keep_empty(np.vstack(same), axis=0)
 
 
 def _messages_from_cat(cat):

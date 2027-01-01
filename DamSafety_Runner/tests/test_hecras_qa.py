@@ -403,6 +403,23 @@ def hecras_qa_outflow_rising_uses_time_not_flattened_columns():
     st = qa.storage_remaining(vol, outflow_series=faces)
     assert st["outflow_rising"] is False and st["warn"] is False, st
     assert qa.storage_remaining(vol, outflow_series=[1.0, 2.0, 5.0])["outflow_rising"] is True
+    # two time rows, more faces than steps: first-row last two rise (1 vs 10); totals fall
+    short = np.array([[100.0, 1.0, 1.0, 1.0, 10.0],
+                      [50.0, 10.0, 10.0, 10.0, 10.0]])
+    short_st = qa.storage_remaining(vol, outflow_series=short)
+    assert short_st["outflow_rising"] is False, short_st
+    assert abs(float(qa._series_vs_time(short)[-1]) - 90.0) < 1e-9
+    # a missing last sample is not a drop to zero; a hole before the last is unknown
+    assert qa._outflow_rising([10.0, 5.0, np.nan]) is False
+    assert qa._outflow_rising([10.0, np.nan, 20.0]) is None
+    miss = np.array([[100.0, 1.0], [np.nan, np.nan]])
+    assert not np.isfinite(qa._series_vs_time(miss)[-1])
+    assert qa._outflow_rising(miss) is None           # trailing missing dropped; one finite step
+    # RAS sentinel -9999 is not real flow (would make the first step hugely negative)
+    sent = np.array([[100.0, -9999.0], [50.0, 2.0]])
+    sent_s = qa._series_vs_time(sent)
+    assert abs(float(sent_s[0]) - 100.0) < 1e-9 and abs(float(sent_s[1]) - 52.0) < 1e-9
+    assert qa._outflow_rising(sent) is False
     # two Boundary Flux datasets: a short rising outlet must not beat the hydrograph
     layout, root = th._mesh_layout(ghost=False, min_elev=True, time_series=False)
     layout[th.TS + "Boundary Flux Out 1"] = (np.array([1.0, 2.0, 10.0]), {})
@@ -414,6 +431,15 @@ def hecras_qa_outflow_rising_uses_time_not_flattened_columns():
     s2 = qa._outflow_series(hecras.Catalog(th._FakeH5(two_d, {})))
     assert s2 is not None and abs(float(s2[-1]) - 30.0) < 1e-9, s2
     assert float(s2[-1]) < float(s2[-2])
+    # a missing last sample on one outlet is not filled with zero
+    layout_m, root_m = th._mesh_layout(ghost=False, min_elev=True, time_series=False)
+    layout_m[th.TS + "Boundary Flux Out 1"] = (np.array([1.0, 2.0, np.nan]), {})
+    layout_m[th.TS + "Boundary Flux Out"] = (np.array([100.0, 80.0, 10.0]), {})
+    sm = qa._outflow_series(hecras.Catalog(th._FakeH5(layout_m, root_m)))
+    assert sm is not None and abs(float(sm[-1]) - 10.0) < 1e-9, sm
+    layout_m[th.TS + "Boundary Flux Out"] = (np.array([100.0, 80.0, np.nan]), {})
+    sm2 = qa._outflow_series(hecras.Catalog(th._FakeH5(layout_m, root_m)))
+    assert sm2 is not None and not np.isfinite(sm2[-1]), sm2
 
 
 @test
