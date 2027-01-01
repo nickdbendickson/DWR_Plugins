@@ -1201,6 +1201,13 @@ Boann's own command line and case files (DamSafety Core) gained a lot between 13
 - **Standalone kit, 14.11.1:** the CPU build picks its compiler by compiling and linking a tiny program (`$CXX`, then `g++`, `clang++`, `c++`), so a `c++` on the path that is a clang without the C++ standard headers no longer makes `boann check` report ready while every CPU solver fails.
 - **Culvert seating, 14.11.2 and 14.11.3.** The on-axis strip is still tried first, so a culvert it already places is unchanged. When that strip is road fill above the barrel top, Boann 14.11.2 looks off the barrel axis, within the same 3 cells, for the nearest cell whose bed is below the soffit (the channel beside the fill). Boann 14.11.3 reads the level from the cells on the barrel axis one cell past the end; when that whole layer is above the soffit, the levels come from the inlet cell. A side pit in that window is not the gauge, so the road is cut when the on-axis layer says it should be. A culvert with no cell below the soffit in that reach still raises the same error, and the Runner cuts it into the DEM. A culvert whose outward layer already had a cell below the soffit is unchanged by 14.11.3. The Runner half of the Absaraka fix is in *A fallback culvert cut and the road breakline*.
 
+## Boann 17.0.11 to 17.1.4: what moves and what to run again
+
+DamSafety Core went from Boann 17.0.11 to 17.1.4. What it means for a run:
+- **No flood moves.** ACC, FV1, FV2, DG2, NIT, sub-grid FV and Screening floods are as they were. CPU builds of those engines run faster, and sub-grid FV uses less memory.
+- **New, off unless asked: automatic crests** (`autocrest` on Boann's command line, `[sources] autocrest` in a TOML case). A road or bank narrower than a cell is read from a finer DEM onto each face. The Runner and Screening do not write the word. NIT, quadtree ACC and quadtree FV1 stop if a deck names it.
+- **A dam started under Boann 17.0.11 starts over** instead of resuming, and Screening step 7 warns when it reuses a flood made by it.
+
 ## Boann 17.0.10 to 17.0.11: what moves and what to run again
 
 DamSafety Core went from Boann 17.0.10 to 17.0.11. What it means for a run:
@@ -1453,6 +1460,7 @@ Offline runs now use `offline_packs_20261029_full`. The older `offline_packs_202
 
 ## Not verified in this guide
 
+- The Boann 17.0.11 to 17.1.4 update (*Boann 17.0.11 to 17.1.4: what moves and what to run again*) was written from Boann's source at commit 70a336e5 and its version notes. No flood was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.10 to 17.0.11 update (*Boann 17.0.10 to 17.0.11: what moves and what to run again*) was written from Boann's source at commit 1ecc594c and its FREE-edge reference test. No flood was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.6 to 17.0.10 update (*Boann 17.0.6 to 17.0.10: what moves and what to run again*) was written from Boann's source at commit b7be8d1e, its tests and old-against-new runs of small test valleys on the CPU. No real dam was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.5 to 17.0.6 update (*Boann 17.0.5 to 17.0.6: what moves and what to run again*) was written from Boann's source at commit 52fb19f9 and its CLI test. No flood was run old against new, and no QGIS window was opened for it.
