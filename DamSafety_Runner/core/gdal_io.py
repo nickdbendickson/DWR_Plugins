@@ -403,11 +403,12 @@ DEM_CACHE_ENTRIES = 3      # audit P3: warped DEM windows kept per GdalTerrain
 # window is ~4 s). Cap also by source pixels (one USGS 3DEP COG 512-cell block)
 # so the in-flight Warp is a few hundred metres of 1 m LiDAR, not 2 km.
 # 3.213.0: a 46.8 km planning window at 30 m is ~1,560 cells; 17-cell tiles
-# would be ~8,400 Warps. Cap the tile count so a GUI run of a big window
-# stays tens of Warps, not thousands.
+# would be ~8,400 Warps. Cap the tile count so a GUI run of a huge window
+# is not thousands of Warps, but keep 17-cell tiles on a default first-domain
+# read (~540 cells at 30 m → 32×32 = 1,024 Warps, the Job Q/R Cancel budget).
 WARP_TILE_CELLS = 64
 WARP_TILE_SRC_PX = 512
-WARP_MAX_TILES = 64
+WARP_MAX_TILES = 1024
 
 
 def warp_tile_cells(out_cell, src_cell, max_out=WARP_TILE_CELLS, max_src_px=WARP_TILE_SRC_PX):
@@ -424,8 +425,9 @@ def warp_tile_step(nx, ny, out_cell, src_cell, max_out=WARP_TILE_CELLS,
     """Output cells per side for a live-Cancel tiled warp.
 
     Starts from `warp_tile_cells` (Cancel within about 2 s on a 1 m VRT) and
-    grows the tile so the window is at most `max_tiles` Warps. Headless runs
-    never call this: they stay one multithreaded Warp."""
+    grows the tile only when that would exceed `max_tiles` Warps. A default
+    ~540-cell first-domain window stays 17-cell tiles; a 46.8 km window grows
+    instead of ~8,400 Warps. Headless runs never tile: they stay one Warp."""
     base = warp_tile_cells(out_cell, src_cell, max_out=max_out, max_src_px=max_src_px)
     nx = max(1, int(nx))
     ny = max(1, int(ny))

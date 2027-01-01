@@ -700,12 +700,16 @@ def warp_tile_cells_caps_by_source_pixels():
     assert gdal_io.warp_tile_cells(30.0, 30.0) == 64
     assert gdal_io.warp_tile_cells(30.0, 0.0) == 64
     assert gdal_io.WARP_TILE_SRC_PX == 512
-    assert gdal_io.WARP_MAX_TILES == 64
+    assert gdal_io.WARP_MAX_TILES == 1024
+    # Default first-domain window (~16 km / 540 cells at 30 m from 1 m): keep
+    # the 17-cell Cancel tile (32×32 = 1,024 Warps, at the cap).
+    assert gdal_io.warp_tile_step(540, 540, 30.0, 1.0) == 17
     # Absaraka-scale planning window: 46.8 km at 30 m from 1 m (~1,560 cells)
     step = gdal_io.warp_tile_step(1560, 1560, 30.0, 1.0)
     n = ((1560 + step - 1) // step) ** 2
     assert n <= gdal_io.WARP_MAX_TILES, (step, n)
     assert step >= gdal_io.warp_tile_cells(30.0, 1.0)
+    assert step < 1560  # still tiled, just larger than 17
     src = inspect.getsource(gdal_io.GdalTerrain._warp)
     assert "warp_tile_step" in src
     assert "_cancel_tiles" in src
