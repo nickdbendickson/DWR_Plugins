@@ -307,10 +307,19 @@ def barrel_index_base(n, messages=None, cell_min=None, barrels=None):
     """0 if HDF barrel cell ids are 0-based (Faces Cell Indexes convention), 1 if they are
     the 1-based numbers HEC-RAS prints.
 
-    Compute-message 'Cell N cell elev: Z' is 1-based. When that elevation matches
-    cell_min[N-1] and not cell_min[N], the barrel table that stores N is 1-based (Raleigh:
-    both the message and Barrels/Downstream Cells said 92513, whose bed is cell_min[92512]).
-    A stored 0 is always 0-based; a stored n with no 0 is 1-based."""
+    A stored 0 cannot be 1-based; a stored n cannot be 0-based. Those beat elevation
+    matching. Compute-message 'Cell N cell elev: Z' is 1-based: when that elevation matches
+    cell_min[N-1] and not cell_min[N], a table that stores N is 1-based (Raleigh: both the
+    message and Barrels/Downstream Cells said 92513, whose bed is cell_min[92512]). A flat
+    bed matches both neighbours, so a tie falls through to 0-based rather than shifting
+    every barrel by one."""
+    ids = []
+    for b in barrels or ():
+        ids.extend(int(c) for c in (b.get("cells") or ()) if c is not None)
+    if ids and min(ids) == 0:
+        return 0
+    if ids and n in ids:
+        return 1
     votes_0 = votes_1 = 0
     z = None if cell_min is None else np.asarray(cell_min, float).reshape(-1)
     for m in (messages or {}).get("inverts_below_cell") or []:
@@ -321,15 +330,7 @@ def barrel_index_base(n, messages=None, cell_min=None, barrels=None):
             votes_0 += 1
         if 1 <= c1 <= n and np.isfinite(z[c1 - 1]) and abs(float(z[c1 - 1]) - elev) < 0.02:
             votes_1 += 1
-    # Messages are 1-based. A flat bed matches both neighbours: prefer 1-based.
-    if votes_1 > 0 and votes_1 >= votes_0:
-        return 1
-    if votes_0 > votes_1:
-        return 0
-    ids = []
-    for b in barrels or ():
-        ids.extend(int(c) for c in (b.get("cells") or ()) if c is not None)
-    if ids and min(ids) >= 1 and n in ids:
+    if votes_1 > votes_0:
         return 1
     return 0
 
@@ -394,9 +395,14 @@ def invert_vs_connected_cells(barrels, cell_min, margin_ft=FIT_MARGIN_FT):
         origin = (b.get("origin") or ("guess" if is_guessed_name(b.get("connection"))
                                       else "surveyed"))
         if below_any:
+            try:
+                culvert_i = int(b.get("culvert_i") if b.get("culvert_i") is not None else 0)
+            except (TypeError, ValueError):
+                culvert_i = 0
             out.append({
                 "connection": b.get("connection") or "",
                 "culvert": b.get("culvert") or "",
+                "culvert_i": culvert_i,
                 "end": b.get("end") or "",
                 "origin": origin,
                 "invert_ft": _round(inv, 3),
@@ -683,9 +689,12 @@ def _barrels_from_hdf(cat, f):
         return out
 
     barrels = []
+    seen_name = {}
     for i in range(n):
         name = names[i] if i < len(names) else "barrel {}".format(i + 1)
         origin = "guess" if is_guessed_name(name) else "surveyed"
+        culvert_i = seen_name.get(name, 0)
+        seen_name[name] = culvert_i + 1
         for end, cells, invs in (("us", row_cells(us_a, i), inv_us),
                                  ("ds", row_cells(ds_a, i), inv_ds)):
             inv = None
@@ -694,6 +703,7 @@ def _barrels_from_hdf(cat, f):
             barrels.append({
                 "connection": name,
                 "culvert": "",
+                "culvert_i": culvert_i,
                 "end": end,
                 "invert_ft": inv,
                 "cells": cells,
@@ -1281,6 +1291,7 @@ def invert_change_items(report):
             "accept": "",
             "status": ST_SURVEYED if not apply else ST_FLAGGED,
             "connection": r["connection"],
+            "culvert_i": int(r.get("culvert_i") or 0),
             "end": r["end"],
             "origin": r["origin"],
             "hdf_cells": " ".join(str(c) for c in r.get("cells_1") or []),
@@ -1298,32 +1309,37 @@ def invert_change_items(report):
 
 def _rewrite_g01_inverts(text, applied):
     """Replace Connection Culv invert fields for accepted items. `applied` is
-    {(connection_lower, end, old_invert_2dp): new_native} so a second barrel on the
-    same connection is left alone. Values are in the .g01's own units."""
+    {(connection_lower, culvert_i, end): (old_native_2dp, new_native)} so two Culv
+    groups on the same connection (even with the same invert) stay distinct.
+    Values are in the .g01's own units. The old invert must still match."""
     if not applied:
         return text, 0
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines()
     conn = None
+    culv_i = {}
     n = 0
     out = []
     for ln in lines:
         if ln.startswith("Connection="):
             conn = ln.split("=", 1)[1].split(",")[0].strip()
         if conn and ln.startswith("Connection Culv="):
+            key_conn = conn.lower()
+            i = culv_i.get(key_conn, 0)
+            culv_i[key_conn] = i + 1
             parts = ln.split("=")[1].split(",")
             # shape, rise, span, length, n, Ke, exit, chart, scale, inv_up, inv_dn, ...
             if len(parts) >= 11:
                 changed = False
-                old_us, old_dn = _num(parts[9]), _num(parts[10])
-                key_up = (conn.lower(), "us", _round(old_us, 2))
-                key_dn = (conn.lower(), "ds", _round(old_dn, 2))
-                if key_up in applied:
-                    parts[9] = "{:.2f}".format(applied[key_up])
-                    n += 1
-                    changed = True
-                if key_dn in applied:
-                    parts[10] = "{:.2f}".format(applied[key_dn])
+                for end, idx in (("us", 9), ("ds", 10)):
+                    rec = applied.get((key_conn, i, end))
+                    if not rec:
+                        continue
+                    old_want, new_native = rec
+                    have = _num(parts[idx])
+                    if old_want is not None and have is not None and abs(have - old_want) > 0.02:
+                        continue
+                    parts[idx] = "{:.2f}".format(new_native)
                     n += 1
                     changed = True
                 if changed:
@@ -1361,7 +1377,8 @@ def propose_invert_copy(g01, report, dest, accept=None, overwrite=False):
         it["accept"] = "yes"
         old_native = None if it["invert_ft"] is None else it["invert_ft"] / to_ft
         new_native = None if it["proposed_ft"] is None else it["proposed_ft"] / to_ft
-        applied_map[(it["connection"].lower(), it["end"], _round(old_native, 2))] = new_native
+        applied_map[(it["connection"].lower(), int(it.get("culvert_i") or 0), it["end"])] = (
+            _round(old_native, 2), new_native)
     with open(g01, encoding="latin-1", newline="") as f:
         text = f.read()
     new, n_fields = _rewrite_g01_inverts(text, applied_map)

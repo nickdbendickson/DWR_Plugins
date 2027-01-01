@@ -162,6 +162,31 @@ def hecras_qa_hdf_barrel_cells_follow_compute_message_numbering():
 
 
 @test
+def hecras_qa_flat_bed_tie_keeps_zero_based_barrel_ids():
+    """A flat bed matches both neighbours of the message cell. Prefer stored 0, then
+    stored n, then 0-based — not a 1-based shift of every barrel."""
+    n = 20
+    z = np.full(n, 2042.09)
+    msg = qa.parse_compute_messages(
+        "guess_ x Culvert #1 Elev DS: 2038.75 Cell 5 cell elev: 2042.09")
+    # 0-based table storing 5; 0 is not present, n is not present; elevation is a tie
+    zero = qa.align_barrel_cells(
+        [{"connection": "guess_ x", "end": "ds", "invert_ft": 2038.75, "cells": [5]}],
+        n, messages=msg, cell_min=z)
+    assert zero[0]["hdf_cell_base"] == 0 and zero[0]["cells"] == [5], zero
+    # stored 0 wins even if the message would also match cell_min[N-1]
+    with_zero = qa.align_barrel_cells(
+        [{"connection": "guess_ x", "end": "ds", "invert_ft": 2038.75, "cells": [0, 5]}],
+        n, messages=msg, cell_min=z)
+    assert with_zero[0]["hdf_cell_base"] == 0 and with_zero[0]["cells"] == [0, 5], with_zero
+    # stored n (last cell, 1-based) wins over a flat-bed tie
+    one = qa.align_barrel_cells(
+        [{"connection": "guess_ x", "end": "ds", "invert_ft": 2038.75, "cells": [n]}],
+        n, messages=msg, cell_min=z)
+    assert one[0]["hdf_cell_base"] == 1 and one[0]["cells"] == [n - 1], one
+
+
+@test
 def hecras_qa_zero_area_neighbour_does_not_skip_size_jumps():
     """A zero-area neighbour is inf, not a skip of the finite 10x jump."""
     n = N
@@ -362,6 +387,33 @@ def hecras_qa_invert_copy_applies_only_accepted_guesses_and_never_the_input():
         qa.propose_invert_copy(src_m, report_m, dest_m, accept=qa.read_accept(acc_m))
         text_m = open(dest_m, encoding="latin-1").read()
         assert "2040.00" in text_m and "2038.75" not in text_m
+        # two Culv groups, same DS invert: accept only the second
+        twins = (
+            "Connection=GUESS stream cro,1.0,2.0\r\n"
+            "Connection Culv=1,3.000,,105.00,0.0130,0.500,1.000,1,1,2044.00,2038.75, 1 ,Culvert #1  , 0 ,\r\n"
+            "Connection Culv=1,3.000,,80.00,0.0130,0.500,1.000,1,1,2044.00,2038.75, 1 ,Culvert #2  , 0 ,\r\n"
+        )
+        src_t = os.path.join(d, "twins.g01")
+        dest_t = os.path.join(d, "twins_copy.g01")
+        with open(src_t, "w", encoding="latin-1", newline="") as f:
+            f.write(twins)
+        z_t = np.array([0.0] * 13 + [2042.09, 2050.00])
+        report_t = {"inverts": qa.invert_vs_connected_cells(
+            [{"connection": "GUESS stream cro", "end": "ds", "invert_ft": 2038.75,
+              "cells": [13], "origin": "guess", "culvert_i": 0},
+             {"connection": "GUESS stream cro", "end": "ds", "invert_ft": 2038.75,
+              "cells": [14], "origin": "guess", "culvert_i": 1}], z_t), "to_ft": 1.0}
+        items_t = qa.invert_change_items(report_t)
+        second = next(i for i in items_t if i["culvert_i"] == 1)
+        acc_t = os.path.join(d, "accept_t.csv")
+        with open(acc_t, "w", encoding="utf-8") as f:
+            f.write("item_id,accept,proposed_ft\n{},yes,{}\n".format(
+                second["item_id"], second["proposed_ft"]))
+        qa.propose_invert_copy(src_t, report_t, dest_t, accept=qa.read_accept(acc_t))
+        text_t = open(dest_t, encoding="latin-1").read()
+        lines_t = [ln for ln in text_t.splitlines() if ln.startswith("Connection Culv=")]
+        assert "2038.75" in lines_t[0] and "{:.2f}".format(second["proposed_ft"]) in lines_t[1]
+        assert "{:.2f}".format(second["proposed_ft"]) not in lines_t[0]
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
