@@ -57,6 +57,7 @@ ST_ACCEPTED = "applied_accepted"
 ST_NOT_ACCEPTED = "not_applied"
 ST_SURVEYED = "surveyed_flag_only"
 ST_STALE = "accept_stale"
+ST_NO_MATCH = "not_applied_no_match"
 LOG_COLUMNS = ("item_id", "accept", "status", "connection", "end", "origin",
                "hdf_cells", "invert_ft", "lowest_cell_min_ft", "highest_cell_min_ft",
                "proposed_ft", "change_ft", "reason")
@@ -361,17 +362,20 @@ def align_barrel_cells(barrels, n, messages=None, cell_min=None):
     return out
 
 
-def invert_vs_connected_cells(barrels, cell_min, margin_ft=FIT_MARGIN_FT):
+def invert_vs_connected_cells(barrels, cell_min, margin_ft=FIT_MARGIN_FT, stats=None):
     """Each barrel end against the cell(s) HEC-RAS listed on that end.
 
     Flag when the invert is below any connected cell minimum + `margin_ft` (the same seat
     `hecras_structures.fit_to_cells` uses). Proposed reseat is the highest connected cell
     min + margin (what silences HEC-RAS's warning). Surveyed vs guessed is the caller's
     `origin` on each barrel. `barrels`: iterable of dicts with connection, end ('us'/'ds'),
-    invert_ft, cells [int, 0-based], origin ('guess'|'terrain'|'surveyed'|None)."""
+    invert_ft, cells [int, 0-based], origin ('guess'|'terrain'|'surveyed'|None). When
+    `stats` is a dict it is filled with n_checked / n_unread (ends that had no invert,
+    connected cell, or finite cell-min together)."""
     z = np.asarray(cell_min, float).reshape(-1)
     n = len(z)
     out = []
+    n_checked = n_unread = 0
     for b in barrels:
         cells = []
         for c in b.get("cells") or ():
@@ -381,14 +385,18 @@ def invert_vs_connected_cells(barrels, cell_min, margin_ft=FIT_MARGIN_FT):
             elif 1 <= c <= n:
                 cells.append(c - 1)
         if not cells:
+            n_unread += 1
             continue
         mins = [float(z[c]) for c in cells if np.isfinite(z[c])]
         if not mins:
+            n_unread += 1
             continue
         lo, hi = min(mins), max(mins)
         inv = _num(b.get("invert_ft"))
         if inv is None:
+            n_unread += 1
             continue
+        n_checked += 1
         below_any = inv < hi + margin_ft - 1e-9
         below_lo = inv < lo + margin_ft - 1e-9
         proposed = _round(hi + margin_ft, 2)
@@ -418,6 +426,9 @@ def invert_vs_connected_cells(barrels, cell_min, margin_ft=FIT_MARGIN_FT):
                 "change_ft": _round(proposed - inv, 3),
                 "apply": origin in ("guess", "terrain"),
             })
+    if stats is not None:
+        stats["n_checked"] = n_checked
+        stats["n_unread"] = n_unread
     return out
 
 
@@ -912,14 +923,47 @@ def _unit_to_ft(cat, path, fallback="us"):
     return 1.0 if u != "si" else 1.0 / 0.3048
 
 
+def _root_wkt(cat):
+    """Projected CRS WKT from the file-root Projection / CRS attribute, or None."""
+    for k, v in (cat.group_attrs.get("") or {}).items():
+        kn = str(k).strip().lower().replace(" ", "")
+        if kn in ("projection", "projectionwkt", "crs"):
+            t = hecras._text(v)
+            if t:
+                return t
+    return None
+
+
+def _plan_units_fallback(cat, given=None):
+    """'us' or 'si' for elevations that have no HDF Units tag, plus an optional note.
+
+    Prefer an explicit caller argument, then the projected CRS linear unit. Does not
+    assume US customary silently when a metre CRS is on the file."""
+    if given in ("us", "si"):
+        return given, None
+    wkt = _root_wkt(cat)
+    u = hecras.project_units(wkt) if wkt else None
+    if u in ("us", "si"):
+        return u, "No units attribute; using the projected CRS ({}).".format(
+            "SI" if u == "si" else "US customary")
+    return "us", (
+        "No units attribute or projected CRS with a foot/metre unit; "
+        "treating elevations as feet."
+    )
+
+
 # --- report ------------------------------------------------------------------------------
 def _status_of(checks):
-    rank = {"pass": 0, "warn": 1, "fail": 2, "skip": -1}
-    st = "pass"
+    """Worst of fail > warn > pass. All-skip (or no checks) is skip, not pass."""
+    rank = {"pass": 0, "warn": 1, "fail": 2}
+    st = None
     for c in checks:
-        if rank.get(c.get("status"), 0) > rank[st]:
-            st = c["status"]
-    return st
+        s = c.get("status")
+        if s not in rank:
+            continue
+        if st is None or rank[s] > rank[st]:
+            st = s
+    return st or "skip"
 
 
 def _add(checks, name, status, text, extra=None):
@@ -1008,6 +1052,7 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
             _add(checks, "hdf", "skip", str(e))
             return report
         area_name = lay["area"]
+        notes.extend(lay.get("notes") or [])
         xy = np.asarray(hecras._read(lay["centers"][1]), dtype=np.float64)
         z = hecras._clean(np.asarray(hecras._read(lay["min_elev"][1]), float).reshape(-1))
         n_xy = len(xy) if xy.ndim == 2 else 0
@@ -1015,9 +1060,17 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
         n = min(n, len(z), n_xy) if n_xy else min(n, len(z))
         xy = xy[:n, :2] if n_xy else np.zeros((n, 2))
         z = z[:n]
-        to_ft = _unit_to_ft(cat, lay["min_elev"][0], units_fallback or "us")
+        u_file = cat.units_of(lay["min_elev"][0])
+        if u_file in ("us", "si"):
+            u_fb, u_note = u_file, None
+        else:
+            u_fb, u_note = _plan_units_fallback(cat, units_fallback)
+        if u_note:
+            notes.append(u_note)
+        to_ft = _unit_to_ft(cat, lay["min_elev"][0], u_fb)
         report["to_ft"] = to_ft
         report["units"] = "si" if to_ft != 1.0 else "us"
+        report["crs_wkt"] = _root_wkt(cat)
         z_ft = z * to_ft
         faces = _arr(lay["face_cells"]) if lay.get("face_cells") else None
         area_hit = cat.find("cells surface area", area=area_name)
@@ -1076,6 +1129,11 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
                 if cm.get("source"):
                     report["messages_source"] = cm["source"]
         msg = scale_messages_to_ft(parse_compute_messages(text), to_ft)
+        if not text:
+            # Empty / missing compute messages is not "zero iteration caps".
+            msg["iteration_cap_count"] = None
+            msg["iteration_cap_cells"] = None
+            msg["iteration_cap_cell_ids"] = None
         report["messages"] = {k: v for k, v in msg.items() if k != "iteration_caps"}
         report["messages"]["iteration_caps_head"] = (msg.get("iteration_by_cell") or [])[:WORST_N]
 
@@ -1088,11 +1146,17 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
         barrels = align_barrel_cells(raw_barrels, n, messages=msg, cell_min=z_ft)
         report["barrels_read"] = len(barrels)
         report["hdf_cell_base"] = (barrels[0].get("hdf_cell_base") if barrels else 0)
-        inverts = invert_vs_connected_cells(barrels, z_ft)
+        inv_stats = {}
+        inverts = invert_vs_connected_cells(barrels, z_ft, stats=inv_stats)
         report["inverts"] = inverts
+        report["barrels_checked"] = inv_stats.get("n_checked", 0)
         if not barrels:
             _add(checks, "culvert invert", "skip",
                  "no Culvert Groups / Barrels cell tables in the geometry")
+        elif not inv_stats.get("n_checked"):
+            _add(checks, "culvert invert", "skip",
+                 "{} barrel end(s) present but none had a readable invert, connected cell, "
+                 "and cell-min elevation together".format(len(barrels)))
         elif not inverts:
             _add(checks, "culvert invert", "pass",
                  "{} barrel ends, none below the cells HEC-RAS connected".format(len(barrels)))
@@ -1234,7 +1298,8 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
 
         report["area"] = area_name
         report["n_cells"] = n
-        report["crs_wkt"] = hecras._text((cat.group_attrs.get("") or {}).get("Projection"))
+        if not report.get("crs_wkt"):
+            report["crs_wkt"] = _root_wkt(cat)
         report["breaklines"] = [b["name"] for b in breaks]
         report["bc_lines"] = [b["name"] for b in bcs]
         report["channel_breaklines"] = [b["name"] for b in channel]
@@ -1472,12 +1537,13 @@ def _rewrite_g01_inverts(text, applied):
     still match (skip the line rather than write the wrong group). Values are in
     the .g01's own units."""
     if not applied:
-        return text, 0
+        return text, 0, set()
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines()
     conn = None
     culv_i = {}
     n = 0
+    rewritten = set()
     out = []
     for ln in lines:
         if ln.startswith("Connection="):
@@ -1511,10 +1577,11 @@ def _rewrite_g01_inverts(text, applied):
                     parts[idx] = "{:.2f}".format(new_native)
                     n += 1
                     changed = True
+                    rewritten.add((key_conn, i, end))
                 if changed:
                     ln = "Connection Culv=" + ",".join(parts)
         out.append(ln)
-    return nl.join(out) + (nl if text.endswith(("\n", "\r")) else ""), n
+    return nl.join(out) + (nl if text.endswith(("\n", "\r")) else ""), n, rewritten
 
 
 def propose_invert_copy(g01, report, dest, accept=None, overwrite=False):
@@ -1562,13 +1629,24 @@ def propose_invert_copy(g01, report, dest, accept=None, overwrite=False):
                     prev[3] if len(prev) > 3 and prev[3] is not None else rise_r)
     with open(g01, encoding="latin-1", newline="") as f:
         text = f.read()
-    new, n_fields = _rewrite_g01_inverts(text, applied_map)
+    new, n_fields, rewritten = _rewrite_g01_inverts(text, applied_map)
     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
     tmp = dest + ".qa_tmp"
     with open(tmp, "w", encoding="latin-1", newline="") as f:
         f.write(new)
     os.replace(tmp, dest)
     sha_out = _sha256(dest)
+    for it in items:
+        if it["status"] != ST_ACCEPTED:
+            continue
+        key = (it["connection"].lower(), int(it.get("culvert_i") or 0), it["end"])
+        if key in rewritten:
+            continue
+        it["status"] = ST_NO_MATCH
+        it["reason"] = (
+            "Accepted, but no Connection Culv= line matched this invert, length, rise "
+            "and Culv-line index; the copy was not rewritten for this item."
+        )
     count = {}
     for it in items:
         count[it["status"]] = count.get(it["status"], 0) + 1
@@ -1657,7 +1735,7 @@ def run_on_plan(path, out_dir=None, g01=None, messages_text=None, propose_fixes=
     out_dir = os.path.abspath(out_dir or os.path.dirname(hdf))
     report = assess(hdf, messages_text=messages_text, g01=g01,
                     units_fallback=units_fallback)
-    write_reports(report, out_dir, crs=crs)
+    extra_files = {}
     if propose_fixes:
         if not g01:
             report.setdefault("notes", []).append(
@@ -1671,8 +1749,11 @@ def run_on_plan(path, out_dir=None, g01=None, messages_text=None, propose_fixes=
             report["invert_copy"] = {k: log[k] for k in
                                      ("output", "output_sha256", "counts", "fields_rewritten")
                                      if k in log}
-            report["files"] = dict(report.get("files") or {}, changes_csv=os.path.join(
-                out_dir, QA_CHANGES_CSV), invert_g01=dest)
+            extra_files["changes_csv"] = os.path.join(out_dir, QA_CHANGES_CSV)
+            extra_files["invert_g01"] = dest
+    write_reports(report, out_dir, crs=crs)
+    if extra_files:
+        report["files"] = dict(report.get("files") or {}, **extra_files)
     # drop the private xy array before returning (reports already used it)
     report.pop("_xy", None)
     return report

@@ -4,6 +4,7 @@ Array-level checks and the compute-message parser need no HDF. A small FakeH5 st
 tests/test_hecras's 6 x 6 mesh covers assess() without h5py; when h5py is installed the same
 layout is also written to a real file. No large binaries."""
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -344,6 +345,11 @@ def hecras_qa_run_health_grades_wse_storage_and_iteration_caps():
     assert _st(h, "storage remaining") == "warn" and "storage remaining" in h["flags"]
     assert _st(h, "iteration caps") == "warn"
     assert "iteration-cap" in _txt(h, "iteration caps") and "iteration caps" not in h["flags"]
+    # missing compute messages: do not grade as "no iteration caps"
+    h = run_health.assess(_rep(hecras_quality={"iteration_cap_count": None}))
+    assert _st(h, "iteration caps") is None
+    h = run_health.assess(_rep(hecras_quality={"max_ws_error_ft": 0.05}))
+    assert _st(h, "iteration caps") is None
 
 
 # --- g01 invert copy ---------------------------------------------------------------------
@@ -480,6 +486,24 @@ def hecras_qa_invert_copy_applies_only_accepted_guesses_and_never_the_input():
         want = max(it["proposed_ft"] for it in items_g)
         assert "{:.2f}".format(want) in lines_g[0] and "2040.00" in lines_g[1]
         assert "2038.75" not in lines_g[0]
+        # accepted, but .g01 length does not match: not marked applied_accepted
+        src_l = os.path.join(d, "len.g01")
+        dest_l = os.path.join(d, "len_copy.g01")
+        with open(src_l, "w", encoding="latin-1", newline="") as f:
+            f.write(G01)
+        report_l = {"inverts": qa.invert_vs_connected_cells(
+            [{"connection": "GUESS stream cro", "end": "ds", "invert_ft": 2038.75,
+              "cells": [13], "origin": "guess", "culvert_i": 0, "length": 999.0}],
+            np.array([0.0] * 13 + [2042.09])), "to_ft": 1.0}
+        items_l = qa.invert_change_items(report_l)
+        acc_l = os.path.join(d, "accept_l.csv")
+        with open(acc_l, "w", encoding="utf-8") as f:
+            f.write("item_id,accept,proposed_ft\n{},yes,{}\n".format(
+                items_l[0]["item_id"], items_l[0]["proposed_ft"]))
+        log_l = qa.propose_invert_copy(src_l, report_l, dest_l, accept=qa.read_accept(acc_l))
+        assert log_l["fields_rewritten"] == 0, log_l
+        assert any(i["status"] == qa.ST_NO_MATCH for i in log_l["items"]), log_l
+        assert "2038.75" in open(dest_l, encoding="latin-1").read()
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -672,3 +696,99 @@ def hecras_qa_run_stage_calls_the_module_after_run_quality():
     assert "units_fallback=hu" in src[j:j + 160]
     rh = open(run_health.__file__, encoding="utf-8").read()
     assert "WSE error" in rh and "storage remaining" in rh and "iteration caps" in rh
+
+
+@test
+def hecras_qa_all_skipped_checks_are_skip_not_pass():
+    assert qa._status_of([{"status": "skip"}, {"status": "skip"}]) == "skip"
+    assert qa._status_of([]) == "skip"
+    assert qa._status_of([{"status": "skip"}, {"status": "pass"}]) == "pass"
+    assert qa._status_of([{"status": "skip"}, {"status": "warn"}]) == "warn"
+    assert qa._status_of([{"status": "pass"}, {"status": "fail"}]) == "fail"
+
+
+@test
+def hecras_qa_unread_barrel_inverts_are_skip_not_pass():
+    """Barrels with no readable invert must not be reported as a passing invert check."""
+    layout, root, _z = _qa_layout()
+    dt = np.dtype([("Name", "S32")])
+    layout["Geometry/Structures/Culvert Groups/Barrels/Attributes"] = (
+        np.array([(b"GUESS stream cro",)], dtype=dt), {})
+    report = qa.assess(th._FakeH5(layout, root))
+    assert report["barrels_read"] >= 1 and report.get("barrels_checked") == 0, report
+    assert _st(report, "culvert invert") == "skip", report
+
+
+@test
+def hecras_qa_missing_compute_messages_do_not_pass_iteration_caps():
+    layout, root, _z = _qa_layout()
+    del layout["Results/Summary/Compute Messages (text)"]
+    report = qa.assess(th._FakeH5(layout, root))
+    assert _st(report, "iteration caps") == "skip", report
+    assert report["messages"].get("iteration_cap_count") is None
+    patch = qa.health_patch(report)
+    h = run_health.assess({"hecras_quality": dict(patch, volume=None)})
+    assert _st(h, "iteration caps") is None
+
+
+@test
+def hecras_qa_assess_notes_other_2d_areas():
+    layout, root, _z = _qa_layout()
+    g2 = GEO.format("Perimeter 2")
+    layout[g2 + "Cells Center Coordinate"] = (np.zeros((4, 2)), {})
+    layout[g2 + "Cells Minimum Elevation"] = (
+        np.zeros(4), {"Units": np.bytes_(b"ft")})
+    report = qa.assess(th._FakeH5(layout, root))
+    assert report["area"] == "Perimeter 1"
+    assert any("2D flow areas" in n for n in report["notes"]), report["notes"]
+
+
+@test
+def hecras_qa_units_fallback_from_metre_projection():
+    """Untagged SI plans must not default to feet when the CRS is metres."""
+    wkt = 'PROJCS["fake_m",GEOGCS["x"],UNIT["metre",1]]'
+
+    class Cat(object):
+        group_attrs = {"": {"Projection": wkt}}
+    u, note = qa._plan_units_fallback(Cat(), "us")
+    assert u == "us" and note is None
+    orig = qa.hecras.project_units
+    qa.hecras.project_units = lambda w, _orig=orig: "si" if w else None
+    try:
+        u, note = qa._plan_units_fallback(Cat(), None)
+        assert u == "si" and note and "SI" in note
+        layout, root, _z = _qa_layout()
+        root = dict(root)
+        root.pop("Units System", None)
+        root["Projection"] = np.bytes_(wkt.encode())
+        stripped = {}
+        for p, (arr, at) in layout.items():
+            at = {k: v for k, v in at.items()
+                  if str(k).lower().replace(" ", "") not in ("units", "unitssystem")}
+            stripped[p] = (arr, at)
+        report = qa.assess(th._FakeH5(stripped, root))
+        assert report["units"] == "si" and report["to_ft"] != 1.0, report
+        assert any("projected CRS" in n for n in report["notes"]), report["notes"]
+    finally:
+        qa.hecras.project_units = orig
+
+
+@test
+def hecras_qa_propose_fixes_without_g01_notes_in_written_reports():
+    """--propose-fixes with no .g01 must land the missing-geometry note in json/md."""
+    _need_h5py()
+    layout, root, _z = _qa_layout()
+    d = tempfile.mkdtemp()
+    out = tempfile.mkdtemp()
+    try:
+        p = os.path.join(d, "hyd48.p01.hdf")
+        th._write_h5(p, layout, root)
+        report = qa.run_on_plan(p, out_dir=out, propose_fixes=True)
+        assert any("g01" in n.lower() for n in report["notes"]), report["notes"]
+        js = json.load(open(os.path.join(out, qa.QA_JSON), encoding="utf-8"))
+        md = open(os.path.join(out, qa.QA_MD), encoding="utf-8").read()
+        assert any("g01" in n.lower() for n in js.get("notes") or [])
+        assert "g01" in md.lower()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(out, ignore_errors=True)
