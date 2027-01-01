@@ -394,6 +394,11 @@ def resolve_resample(explicit=None, environ=None):
 
 
 DEM_CACHE_ENTRIES = 3      # audit P3: warped DEM windows kept per GdalTerrain
+# Output cells per cancel-checked warp tile. A 1 m VRT onto a 30 m planning
+# grid is a small output (Absaraka ~540 cells) from a huge source; GDAL then
+# reports progress only at 0 % and 100 %, so Cancel is ignored for the whole
+# read. 64 cells at 30 m is ~1.9 km: a few LiDAR tiles, Cancel between them.
+WARP_TILE_CELLS = 64
 
 
 class WarpCache:
@@ -530,6 +535,82 @@ def apply_cancel(src, cancel):
                     queue.append(d[key])
 
 
+def _pixel_window(gt, bounds):
+    """(col0, row0, col1, row1) of `bounds` (xmin, ymin, xmax, ymax) on geotransform `gt`."""
+    xmin, ymin, xmax, ymax = bounds
+    to_c = lambda x: (x - gt[0]) / gt[1] if gt[1] else 0.0
+    to_r = lambda y: (y - gt[3]) / gt[5] if gt[5] else 0.0
+    c0, c1 = sorted((to_c(xmin), to_c(xmax)))
+    r0, r1 = sorted((to_r(ymin), to_r(ymax)))
+    return c0, r0, c1, r1
+
+
+def vrt_sources_overlapping(path, bounds):
+    """Source files of a VRT that overlap `bounds` in the VRT's CRS. A non-VRT is `[path]`.
+    Used so Cancel can land between GeoTIFF opens on a cold 1 m mosaic (DWR-2801)."""
+    import xml.etree.ElementTree as ET
+    gdal, _ = _gdal()
+    ds = GS.open_raster(path)
+    drv = ds.GetDriver()
+    short = drv.ShortName if drv is not None else ""
+    if short != "VRT":
+        return [path]
+    gt = ds.GetGeoTransform()
+    c0, r0, c1, r1 = _pixel_window(gt, bounds)
+    xml_text = None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            xml_text = fh.read()
+    except OSError:
+        xml_text = None
+    if not xml_text:
+        files = [f for f in (ds.GetFileList() or []) if os.path.abspath(f) != os.path.abspath(path)]
+        return files or [path]
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        files = [f for f in (ds.GetFileList() or []) if os.path.abspath(f) != os.path.abspath(path)]
+        return files or [path]
+    dirname = os.path.dirname(os.path.abspath(path))
+    out, seen = [], set()
+    for src in root.iter():
+        tag = src.tag.split("}")[-1]
+        if tag not in ("SimpleSource", "ComplexSource", "AveragedSource"):
+            continue
+        fname, dst, rel = "", None, "0"
+        for child in src:
+            ctag = child.tag.split("}")[-1]
+            if ctag == "DstRect":
+                dst = child.attrib
+            elif ctag == "SourceFilename":
+                fname = (child.text or "").strip()
+                rel = child.attrib.get("relativeToVRT", "0")
+        if not fname:
+            continue
+        if dst:
+            xoff = float(dst.get("xOff", 0))
+            yoff = float(dst.get("yOff", 0))
+            xsz = float(dst.get("xSize", 0))
+            ysz = float(dst.get("ySize", 0))
+            if xoff + xsz < c0 or xoff > c1 or yoff + ysz < r0 or yoff > r1:
+                continue
+        if rel not in ("0", "false", "False") and not os.path.isabs(fname):
+            full = os.path.normpath(os.path.join(dirname, fname))
+        else:
+            full = fname if os.path.isabs(fname) else os.path.normpath(os.path.join(dirname, fname))
+        key = os.path.abspath(full)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(full)
+    return out or [path]
+
+
+def _raise_cancelled():
+    from .lisflood import Cancelled
+    raise Cancelled("cancelled")
+
+
 class GdalTerrain:
     """terrain_src for workflow.run_dam."""
 
@@ -566,18 +647,79 @@ class GdalTerrain:
         c = getattr(self, "_cancel", None)
         return bool(c and c())
 
-    def _warp(self, path, bounds, cell, alg, src_nodata=None):
+    def _open_sources(self, path, bounds):
+        """Open VRT source GeoTIFFs that overlap `bounds`, polling Cancel between
+        files. The cold first read of a statewide 1 m LiDAR VRT spends most of its
+        time here (header parse + OS cache); GDAL Warp does not call its progress
+        callback until those opens finish."""
+        if not getattr(self, "_cancel", None):
+            return
+        if self._cancelled():
+            _raise_cancelled()
+        try:
+            files = vrt_sources_overlapping(path, bounds)
+        except Exception:                                # noqa - Warp still opens them
+            return
         gdal, _ = _gdal()
+        for f in files:
+            if self._cancelled():
+                _raise_cancelled()
+            try:
+                ds = GS.open_raster(f)
+            except Exception:                            # noqa - Warp reports a missing tile
+                continue
+            ds = None
+
+    def _warp(self, path, bounds, cell, alg, src_nodata=None):
         xmin, ymin, xmax, ymax = bounds
         nx = int(round((xmax - xmin) / cell))
         ny = int(round((ymax - ymin) / cell))
         xmax, ymin = xmin + nx * cell, ymax - ny * cell
+        snapped = (xmin, ymin, xmax, ymax)
+        if self._cancelled():
+            _raise_cancelled()
+        self._open_sources(path, snapped)
+        tile = WARP_TILE_CELLS
+        if getattr(self, "_cancel", None) and (nx > tile or ny > tile):
+            return self._warp_tiles(path, snapped, cell, alg, src_nodata, nx, ny)
+        return self._warp_window(path, snapped, cell, alg, src_nodata, nx, ny)
+
+    def _warp_tiles(self, path, bounds, cell, alg, src_nodata, nx, ny):
+        """Warp `bounds` as output tiles so Cancel is polled between them.
+
+        A 30 m planning grid of a 10 mi window is ~500 cells: GDAL treats that as
+        one chunk, so its Warp callback fires only at 0 % and 100 % while it
+        reads the 1 m VRT (DWR-2801: ~100 s cold, 0.2 s from WarpCache). Tiles
+        of WARP_TILE_CELLS keep each source window to a few LiDAR tiles."""
+        xmin, ymin, xmax, ymax = bounds
+        a = np.full((ny, nx), np.nan)
+        wkt = None
+        step = WARP_TILE_CELLS
+        for i0 in range(0, ny, step):
+            for j0 in range(0, nx, step):
+                if self._cancelled():
+                    _raise_cancelled()
+                i1 = min(i0 + step, ny)
+                j1 = min(j0 + step, nx)
+                tile_bounds = (xmin + j0 * cell, ymax - i1 * cell,
+                               xmin + j1 * cell, ymax - i0 * cell)
+                g = self._warp_window(path, tile_bounds, cell, alg, src_nodata,
+                                      j1 - j0, i1 - i0)
+                a[i0:i1, j0:j1] = g.data
+                wkt = g.crs_wkt
+        return Grid(a, xmin, ymax, cell, crs_wkt=wkt)
+
+    def _warp_window(self, path, bounds, cell, alg, src_nodata, nx, ny):
+        gdal, _ = _gdal()
+        xmin, ymin, xmax, ymax = bounds
         # 3.10.43: from the full-resolution data, never the source's overviews (core/warp_opts).
         # 3.10.89: the values as stored (no vertical shift): read() applies z_to_m once - GDAL's
         # default shift turned a feet compound-CRS DEM into metres when the work CRS is 2D, and
         # z_to_m then converted it again (1300 ftUS read as 120.8 m, not 396.2 m)
         # 3.206.0: Warp callback returns 0 when Cancel is down so a 1 m VRT of a large
         # planning window (DWR-2801) stops in about a second, not after the whole warp.
+        # 3.209.0: the callback still does not fire during source opens or a one-chunk
+        # resample of a small output; `_open_sources` and `_warp_tiles` cover those.
         kw = dict(
             format="MEM", dstSRS=self.work_srs, outputBounds=(xmin, ymin, xmax, ymax),
             width=nx, height=ny, resampleAlg=alg, dstNodata=NODATA,
@@ -610,18 +752,17 @@ class GdalTerrain:
                 import warnings
                 warnings.warn("GdalTerrain._warp: GDAL error at Cancel: {}".format(e),
                               RuntimeWarning, stacklevel=2)
-                from .lisflood import Cancelled
-                raise Cancelled("cancelled") from None
+                _raise_cancelled()
             raise
         if out is None:
             if self._cancelled():
-                from .lisflood import Cancelled
-                raise Cancelled("cancelled")
+                _raise_cancelled()
             out = GS.checked(out, "warping {}".format(path))
         if self._cancelled():
-            from .lisflood import Cancelled
-            raise Cancelled("cancelled")
+            _raise_cancelled()
         a = out.GetRasterBand(1).ReadAsArray().astype(np.float64)
+        if self._cancelled():
+            _raise_cancelled()
         a[a == NODATA] = np.nan
         return Grid(a, xmin, ymax, cell, crs_wkt=out.GetProjection())
 

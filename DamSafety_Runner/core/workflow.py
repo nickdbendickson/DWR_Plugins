@@ -3324,6 +3324,11 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     # 3.14.7: terrain-aware grid default on flat section-road plains (DWR-2801 / PierreD).
     # Classify a coarse DEM window around the dam; record report["terrain_grid"]; warn when
     # the cell is coarser than 10 m on a flat plain. Does not change the run's cell.
+    # 3.209.0: this is the first DEM warp (4 km of a 1 m VRT). Arm Cancel so a click
+    # at Run is not ignored until the classify finishes, and name the step.
+    from . import gdal_io as gio
+    gio.apply_cancel(terrain_src, cancel)
+    progress(0, "classifying the terrain")
     try:
         _tg = griddef.from_terrain(terrain_src, dam_xy)
         report["terrain_grid"] = griddef.report_entry(_tg, cs)
@@ -3331,6 +3336,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         if _tg_warn:
             warnings.append(_tg_warn)
             log(_tg_warn)
+    except lfmod.Cancelled:
+        raise
     except Exception as _tg_err:
         report["terrain_grid"] = {"kind": griddef.KIND_UNKNOWN, "error": str(_tg_err)}
 
@@ -3668,6 +3675,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         for w in st.vertical_datum.get("warnings") or []:
             if w not in warnings:
                 warnings.append(w)
+    except lfmod.Cancelled:
+        raise
     except Exception as e:                                   # noqa - never stop the run for this
         warnings.append("Elevation datum not checked: {}: {}".format(type(e).__name__, e))
 
@@ -3968,7 +3977,6 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         downstream=qa_ctx.get("downstream"), crs_wkt=report.get("work_crs"))
 
     # --- initial domain from a flow trace --------------------------------------
-    progress(3, "tracing the flow path")
     # 3.167.0: a first domain the user did not size comes from the breach volume
     _len_mi, _hw_mi, _first = dsz.resolve_first_domain(st, hy.volume_m3) if plan is None else (
         st.initial_length_mi, st.half_width_mi, None)
@@ -3985,15 +3993,19 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         plen = plan.get("trace_length_m", 0.0)
     else:
         half = L + W + 2 * st.planning_cell_m
-        from . import gdal_io as gio
         gio.apply_cancel(terrain_src, cancel)
         try:
             if cancel():
                 raise lfmod.Cancelled("cancelled")
+            # 3.209.0: the planning-window warp of a 1 m VRT is the long cold step
+            # (DWR-2801: ~100 s first time, 0.2 s from WarpCache). Name it; the
+            # steepest-descent walk is "tracing" only after the DEM is in memory.
+            progress(3, "reading the planning DEM")
             pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
                                    inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
             if cancel():
                 raise lfmod.Cancelled("cancelled")
+            progress(3, "tracing the flow path")
             path, plen = terrain.trace_downstream(pl, inflow_xy, L, cancel=cancel)
         finally:
             gio.apply_cancel(terrain_src, None)
@@ -6265,6 +6277,8 @@ def preview(dam, dam_xy, st, terrain_src, inflow_xy=None, out_folder=None, cance
     from . import gdal_io as gio
     gio.apply_cancel(terrain_src, cancel)
     try:
+        if cancel():
+            raise lfmod.Cancelled("cancelled")
         pl = terrain_src.read((inflow_xy[0] - half, inflow_xy[1] - half,
                                inflow_xy[0] + half, inflow_xy[1] + half), st.planning_cell_m)
         if cancel():
