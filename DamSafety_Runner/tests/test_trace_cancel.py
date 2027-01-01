@@ -578,13 +578,14 @@ def warp_tile_cells_caps_by_source_pixels():
     assert gdal_io.WARP_TILE_SRC_PX == 512
     src = inspect.getsource(gdal_io.GdalTerrain._warp)
     assert "warp_tile_cells" in src
+    assert "_unshared_raster" in src
     tiles = inspect.getsource(gdal_io.GdalTerrain._warp_tiles)
     assert "pump_gui_events" in tiles
-    assert "_tile_source" in tiles
     body = inspect.getsource(gdal_io)
     assert "GDAL_DISABLE_READDIR_ON_OPEN" in body
     assert "EMPTY_DIR" in body
     assert "/vsimem/dwr_plan_" in body
+    assert "FileFromMemBuffer" in body
     assert "GDAL_PAM_ENABLED" in inspect.getsource(gdal_io._gdal_cancel_config)
     assert "processEvents" in inspect.getsource(gdal_io.pump_gui_events)
 
@@ -592,8 +593,8 @@ def warp_tile_cells_caps_by_source_pixels():
 @register
 def gdal_terrain_live_cancel_warps_a_private_source():
     """A live Cancel must not Warp the mosaic VRT path QGIS's canvas already
-    opened (gdal.Open is shared). Each tile uses one overlapping GeoTIFF or a
-    /vsimem/ VRT of those files."""
+    opened (gdal.Open is shared). The private source is a /vsimem/ copy of
+    that VRT (same mosaic grid), not a subset of GeoTIFFs (Bugbot on #862)."""
     need_osgeo()
     from osgeo import gdal
     from nd_breach_runner.core import gdal_io
@@ -623,10 +624,9 @@ def gdal_terrain_live_cancel_warps_a_private_source():
         vrt_abs = os.path.abspath(vrt)
         assert seen, "Warp was not called"
         for s in seen:
-            p = os.path.abspath(str(s)) if s and not str(s).startswith("/vsimem/") else str(s)
-            assert p != vrt_abs, seen
             sl = str(s).replace("\\", "/")
-            assert sl.endswith(".tif") or sl.startswith("/vsimem/"), seen
+            assert sl != vrt_abs and sl != vrt, seen
+            assert sl.startswith("/vsimem/dwr_plan_"), seen
         sidecars = [f for f in os.listdir(d) if f.endswith(".aux.xml")]
         assert sidecars == [], sidecars
     finally:
@@ -660,5 +660,41 @@ def gdal_terrain_source_pixel_tiles_match_a_single_warp():
         assert np.allclose(g1.data, g2.data, equal_nan=True, atol=1e-4, rtol=0)
         sidecars = [f for f in os.listdir(d) if f.endswith(".aux.xml")]
         assert sidecars == [], sidecars
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_vrt_tiled_bilinear_matches_a_single_warp():
+    """Live-Cancel tiles of a VRT mosaic must match one Warp of that VRT,
+    including bilinear samples on a seam (Bugbot: subset GeoTIFFs dropped
+    resampling neighbours)."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="vrt_seam_")
+    try:
+        tiles = []
+        for i in range(3):
+            ramp = (300.0 + 0.5 * (np.arange(80) + i * 80)[None, :]
+                    + 0.25 * np.arange(80)[:, None]).astype(np.float32)
+            tiles.append(_write_dem(os.path.join(d, "t{}.tif".format(i)), 80, 80,
+                                    x0=500000.0 + i * 800.0, data=ramp))
+        vrt = os.path.join(d, "mosaic.vrt")
+        _v = gdal.BuildVRT(vrt, tiles)
+        _v = None
+        a = gdal_io.GdalTerrain(vrt, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                cache_entries=0, resample="bilinear")
+        b = gdal_io.GdalTerrain(vrt, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                cache_entries=0, resample="bilinear")
+        box = (500000.0, 5200000.0 - 800.0, 500000.0 + 2400.0, 5200000.0)
+        g1 = a.read(box, 10.0)
+        def never():
+            return 1 == 0
+        gdal_io.apply_cancel(b, never)
+        g2 = b.read(box, 10.0)
+        assert g1.data.shape == g2.data.shape == (80, 240)
+        assert np.allclose(g1.data, g2.data, equal_nan=True, atol=1e-4, rtol=0)
     finally:
         shutil.rmtree(d, True)

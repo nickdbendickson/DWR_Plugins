@@ -463,28 +463,70 @@ def _gdal_cancel_config(gdal):
     return _ctx()
 
 
-def _private_warp_source(files, fallback, tag):
-    """A raster GDAL Warp can open without sharing QGIS's handle of `fallback`.
+def _unshared_raster(path, tag):
+    """A raster GDAL Warp can Open without sharing QGIS's handle of `path`.
 
-    `gdal.Open` is shared: the Processing warp and the map canvas that opened
-    the same 1 m VRT contend for one dataset (Job Q first QGIS after purge).
-    One overlapping GeoTIFF is used as-is; several become a /vsimem/ VRT.
-    Returns (path, owned) — owned paths must be Unlink'd."""
-    files = [f for f in (files or []) if f]
-    if not files:
-        return fallback, False
-    if len(files) == 1:
-        return files[0], False
+    `gdal.Open` is shared: Warp of the project 1 m VRT contends with the map
+    canvas (Job Q first QGIS after purge). A VRT is copied to /vsimem/ with
+    absolute source paths so the mosaic grid, mixed-resolution sources and
+    resampling neighbours stay those of the project VRT. A GeoTIFF is used
+    as-is (the canvas holds the mosaic, not the COGs). Returns (path, owned)."""
+    path = _file(path)
     gdal, _ = _gdal()
+    try:
+        ds = GS.open_raster(path)
+    except Exception:
+        return path, False
+    drv = ds.GetDriver()
+    short = drv.ShortName if drv is not None else ""
+    ds = None
+    if short != "VRT":
+        return path, False
+    xml_bytes = _vrt_xml_absolute_sources(path)
+    if not xml_bytes:
+        return path, False
     vpath = "/vsimem/dwr_plan_{}_{}.vrt".format(os.getpid(), tag)
     try:
-        ds = gdal.BuildVRT(vpath, files)
+        gdal.FileFromMemBuffer(vpath, xml_bytes)
     except Exception:
-        return fallback, False
-    if ds is None:
-        return fallback, False
-    ds = None
+        return path, False
     return vpath, True
+
+
+def _vrt_xml_absolute_sources(path):
+    """Project VRT XML with SourceFilename rewritten to absolute paths.
+
+    A /vsimem/ copy cannot use relativeToVRT. The mosaic definition (grid,
+    ComplexSource windows, mixed resolutions) is otherwise unchanged."""
+    import xml.etree.ElementTree as ET
+    try:
+        with open(path, encoding="utf-8") as fh:
+            xml_text = fh.read()
+    except OSError:
+        return None
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+    dirname = os.path.dirname(os.path.abspath(path))
+    for el in root.iter():
+        if el.tag.split("}")[-1] != "SourceFilename":
+            continue
+        fname = (el.text or "").strip()
+        if not fname:
+            continue
+        rel = el.attrib.get("relativeToVRT", "0")
+        if rel not in ("0", "false", "False") and not os.path.isabs(fname):
+            full = os.path.normpath(os.path.join(dirname, fname))
+        else:
+            full = fname if os.path.isabs(fname) else os.path.normpath(
+                os.path.join(dirname, fname))
+        el.text = os.path.abspath(full)
+        el.set("relativeToVRT", "0")
+    try:
+        return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    except TypeError:
+        return ET.tostring(root, encoding="utf-8")
 
 
 def _unlink_vsimem(path):
@@ -816,16 +858,6 @@ class GdalTerrain:
             out.append(f)
         return out
 
-    def _tile_source(self, path, bounds, tag):
-        """Raster Warp should open for this tile: a private VRT or one GeoTIFF.
-
-        Live Cancel must not Warp the same path QGIS's canvas already holds
-        (gdal.Open is shared). CLI/batch (`_cancel` unset) keep the original."""
-        if not getattr(self, "_cancel", None):
-            return path, False
-        files = self._open_sources(path, bounds)
-        return _private_warp_source(files, path, "{}_{}".format(id(self) & 0xFFFFFFFF, tag))
-
     def _warp(self, path, bounds, cell, alg, src_nodata=None):
         xmin, ymin, xmax, ymax = bounds
         nx = int(round((xmax - xmin) / cell))
@@ -835,11 +867,15 @@ class GdalTerrain:
         pump_gui_events()
         if self._cancelled():
             _raise_cancelled()
+        src, owned = path, False
+        if getattr(self, "_cancel", None):
+            self._open_sources(path, snapped)
+            src, owned = _unshared_raster(
+                path, "{}_{}".format(id(self) & 0xFFFFFFFF, os.getpid()))
         tile = warp_tile_cells(cell, self._src_cell_m())
-        if getattr(self, "_cancel", None) and (nx > tile or ny > tile):
-            return self._warp_tiles(path, snapped, cell, alg, src_nodata, nx, ny, tile)
-        src, owned = self._tile_source(path, snapped, 0)
         try:
+            if getattr(self, "_cancel", None) and (nx > tile or ny > tile):
+                return self._warp_tiles(src, snapped, cell, alg, src_nodata, nx, ny, tile)
             return self._warp_window(src, snapped, cell, alg, src_nodata, nx, ny)
         finally:
             if owned:
@@ -852,14 +888,15 @@ class GdalTerrain:
         one chunk, so its Warp callback fires only at 0 % and 100 % while it
         reads the 1 m VRT (DWR-2801: ~100 s cold, 0.2 s from WarpCache). Tiles
         are sized by source pixels (3.210.0) so a 1 m→30 m tile is ~17 cells,
-        not 64 (~2 km of 1 m source). Each tile Warps a private overlapping
-        source, and Qt events are pumped so a GUI-thread Cancel click lands."""
+        not 64 (~2 km of 1 m source). Live Cancel Warps a private copy of the
+        project VRT (same mosaic, not a subset of GeoTIFFs) so mixed-resolution
+        sources and resampling neighbours at tile seams stay as a single Warp
+        of that VRT. Qt events are pumped so a GUI-thread Cancel click lands."""
         xmin, ymin, xmax, ymax = bounds
         a = np.full((ny, nx), np.nan)
         wkt = None
         if step is None:
             step = warp_tile_cells(cell, self._src_cell_m())
-        n = 0
         for i0 in range(0, ny, step):
             for j0 in range(0, nx, step):
                 pump_gui_events()
@@ -869,14 +906,8 @@ class GdalTerrain:
                 j1 = min(j0 + step, nx)
                 tile_bounds = (xmin + j0 * cell, ymax - i1 * cell,
                                xmin + j1 * cell, ymax - i0 * cell)
-                src, owned = self._tile_source(path, tile_bounds, n)
-                n += 1
-                try:
-                    g = self._warp_window(src, tile_bounds, cell, alg, src_nodata,
-                                          j1 - j0, i1 - i0)
-                finally:
-                    if owned:
-                        _unlink_vsimem(src)
+                g = self._warp_window(path, tile_bounds, cell, alg, src_nodata,
+                                      j1 - j0, i1 - i0)
                 a[i0:i1, j0:j1] = g.data
                 wkt = g.crs_wkt
         return Grid(a, xmin, ymax, cell, crs_wkt=wkt)
@@ -892,9 +923,9 @@ class GdalTerrain:
         # planning window (DWR-2801) stops in about a second, not after the whole warp.
         # 3.209.0: the callback still does not fire during source opens or a one-chunk
         # resample of a small output; `_open_sources` and `_warp_tiles` cover those.
-        # 3.210.0: live Cancel Warps a private overlapping source (not the project
-        # VRT QGIS already opened), tiles by source pixels, pumps Qt events between
-        # tiles, and sets GDAL_DISABLE_READDIR_ON_OPEN / PAM off around the Warp.
+        # 3.210.0: live Cancel Warps a /vsimem/ copy of the project VRT (same
+        # mosaic, not shared with the canvas), tiles by source pixels, pumps Qt
+        # events between tiles, and sets GDAL_DISABLE_READDIR_ON_OPEN / PAM off.
         kw = dict(
             format="MEM", dstSRS=self.work_srs, outputBounds=(xmin, ymin, xmax, ymax),
             width=nx, height=ny, resampleAlg=alg, dstNodata=NODATA,
