@@ -806,6 +806,25 @@ def hecras_qa_propose_fixes_without_g01_notes_in_written_reports():
         js2 = json.load(open(os.path.join(out, qa.QA_JSON), encoding="utf-8"))
         assert any("invert copy not written" in n.lower() for n in js2.get("notes") or []), \
             js2.get("notes")
+        # a change-log write failure after the .g01 is replaced must not say "not written"
+        orig_log = qa.write_change_log
+
+        def _boom(log, out_dir):
+            raise OSError("change log disk full")
+
+        qa.write_change_log = _boom
+        try:
+            qa.run_on_plan(p, out_dir=out, g01=g01, propose_fixes=True, overwrite=True)
+            assert False, "expected change-log OSError"
+        except OSError as e:
+            assert "change log" in str(e)
+        finally:
+            qa.write_change_log = orig_log
+        assert os.path.isfile(dest) and open(dest, encoding="latin-1").read() != "existing copy"
+        js3 = json.load(open(os.path.join(out, qa.QA_JSON), encoding="utf-8"))
+        notes3 = [n.lower() for n in js3.get("notes") or []]
+        assert any("change log was not" in n for n in notes3), notes3
+        assert not any(n.startswith("invert copy not written") for n in notes3), notes3
     finally:
         shutil.rmtree(d, ignore_errors=True)
         shutil.rmtree(out, ignore_errors=True)

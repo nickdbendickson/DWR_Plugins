@@ -1635,7 +1635,10 @@ def propose_invert_copy(g01, report, dest, accept=None, overwrite=False):
     with open(tmp, "w", encoding="latin-1", newline="") as f:
         f.write(new)
     os.replace(tmp, dest)
-    sha_out = _sha256(dest)
+    try:
+        sha_out = _sha256(dest)
+    except OSError:
+        sha_out = None
     for it in items:
         if it["status"] != ST_ACCEPTED:
             continue
@@ -1749,18 +1752,26 @@ def run_on_plan(path, out_dir=None, g01=None, messages_text=None, propose_fixes=
                 accept = read_accept(accept_path) if accept_path else {}
                 log = propose_invert_copy(g01, report, dest, accept=accept,
                                           overwrite=overwrite)
-                write_change_log(log, out_dir)
-                report["invert_copy"] = {k: log[k] for k in
-                                         ("output", "output_sha256", "counts",
-                                          "fields_rewritten")
-                                         if k in log}
-                extra_files["changes_csv"] = os.path.join(out_dir, QA_CHANGES_CSV)
-                extra_files["invert_g01"] = dest
             except (ValueError, OSError) as e:
                 report.setdefault("notes", []).append(
                     "Invert copy not written: {}".format(e))
                 write_reports(report, out_dir, crs=crs)
                 raise
+            extra_files["invert_g01"] = dest
+            report["invert_copy"] = {k: log[k] for k in
+                                     ("output", "output_sha256", "counts",
+                                      "fields_rewritten")
+                                     if k in log}
+            try:
+                write_change_log(log, out_dir)
+            except (ValueError, OSError) as e:
+                report.setdefault("notes", []).append(
+                    "Invert copy written to {}, but the change log was not: {}".format(
+                        dest, e))
+                write_reports(report, out_dir, crs=crs)
+                report["files"] = dict(report.get("files") or {}, invert_g01=dest)
+                raise
+            extra_files["changes_csv"] = os.path.join(out_dir, QA_CHANGES_CSV)
         write_reports(report, out_dir, crs=crs)
         if extra_files:
             report["files"] = dict(report.get("files") or {}, **extra_files)
