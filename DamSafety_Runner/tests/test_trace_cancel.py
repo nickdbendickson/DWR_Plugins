@@ -1,4 +1,4 @@
-"""3.191.1–3.210.0: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
+"""3.191.1–3.213.1: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
 import inspect
 import os
 import shutil
@@ -254,8 +254,10 @@ def apply_cancel_walks_wrapped_terrain():
     gdal_io.apply_cancel(outer, fn)
     assert outer._cancel is fn and mid._cancel is fn and inner._cancel is fn
     assert patch._cancel is fn
+    assert outer._cancel_tiles and inner._cancel_tiles and patch._cancel_tiles
     gdal_io.apply_cancel(outer, None)
     assert outer._cancel is None and inner._cancel is None and patch._cancel is None
+    assert not outer._cancel_tiles and not inner._cancel_tiles
 
 
 @register
@@ -265,11 +267,37 @@ def apply_cancel_ignores_lambda_false():
     from nd_breach_runner.core import gdal_io
     gdal_io.apply_cancel(inner, lambda: False)
     assert getattr(inner, "_cancel", None) is None
+    assert not getattr(inner, "_cancel_tiles", False)
     fn = lambda: True
     gdal_io.apply_cancel(inner, fn)
     assert inner._cancel is fn
+    assert inner._cancel_tiles is True
     src = inspect.getsource(gdal_io.GdalTerrain._warp_window)
     assert "GDAL error at Cancel" in src, src
+
+
+@register
+def apply_cancel_headless_feedback_does_not_tile():
+    """Processing `_Feedback.cancel` and CLI `Progress.cancel` are live bound
+    methods. Without iface they must not tile: that was the 3.211.0 headless
+    hang (thousands of 17-cell Warps of the planning window)."""
+    inner = type("T", (), {})()
+    from nd_breach_runner.core import gdal_io
+
+    class Fb(object):
+        def cancel(self):
+            return False
+
+    with patch.object(gdal_io, "_interactive_qgis", return_value=False):
+        gdal_io.apply_cancel(inner, Fb().cancel)
+    assert inner._cancel is not None
+    assert inner._cancel_tiles is False
+    with patch.object(gdal_io, "_interactive_qgis", return_value=True):
+        gdal_io.apply_cancel(inner, Fb().cancel)
+    assert inner._cancel_tiles is True
+    # an explicit lambda still tiles with no GUI (the Cancel tests)
+    gdal_io.apply_cancel(inner, lambda: True)
+    assert inner._cancel_tiles is True
 
 
 @register
@@ -388,6 +416,102 @@ def gdal_terrain_tiled_warp_honours_cancel_between_tiles():
                 raise AssertionError("tiled warp did not raise Cancelled")
         assert warps["n"] == 1, warps["n"]          # first tile only
         assert warps["n"] < 4                       # 160 cells / 64 is 9 tiles
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_headless_feedback_is_one_untiled_warp():
+    """Headless `_Feedback.cancel` on a window that would tile must be one
+    multithreaded Warp of the original path (the Absaraka 3.211.0 hang)."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="warp_headless_")
+    try:
+        path = _write_dem(os.path.join(d, "dem.tif"), 160, 160)
+        src = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                  cache_entries=0)
+        warps = {"n": 0, "multi": [], "src": []}
+        real = gdal.Warp
+
+        def counting(*a, **k):
+            warps["n"] += 1
+            opts = k.get("options")
+            warps["multi"].append(getattr(opts, "multithread", None) if opts is not None
+                                  else k.get("multithread"))
+            warps["src"].append(a[1] if len(a) > 1 else k.get("srcDSOrSrcDSTab"))
+            return real(*a, **k)
+
+        class Fb(object):
+            def cancel(self):
+                return False
+
+        with patch.object(gdal_io, "_interactive_qgis", return_value=False):
+            gdal_io.apply_cancel(src, Fb().cancel)
+            with patch.object(gdal, "Warp", side_effect=counting):
+                g = src.read((500000.0, 5200000.0 - 1600.0, 500000.0 + 1600.0, 5200000.0),
+                             10.0)
+        assert g.data.shape == (160, 160)
+        assert warps["n"] == 1, warps["n"]
+        assert src._cancel_tiles is False
+        for s in warps["src"]:
+            sl = str(s).replace("\\", "/")
+            assert "/vsimem/" not in sl, warps["src"]
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_gui_feedback_tiles_and_stays_bounded():
+    """Interactive QGIS (`iface`) still tiles a bound-method Cancel, but the
+    tile count is capped so a big window is not thousands of Warps."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="warp_gui_cap_")
+    try:
+        path = _write_dem(os.path.join(d, "dem.tif"), 40, 40)
+        src = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                  cache_entries=0)
+        warps = {"n": 0}
+        real = gdal.Warp
+
+        def counting(*a, **k):
+            warps["n"] += 1
+            return real(*a, **k)
+
+        class Fb(object):
+            def cancel(self):
+                return False
+
+        def never():
+            return 1 == 0
+
+        # Force 1-cell tiles so 40×40 would be 1,600 Warps without the cap.
+        with patch.object(gdal_io, "warp_tile_cells", return_value=1), \
+                patch.object(gdal_io, "_interactive_qgis", return_value=True):
+            gdal_io.apply_cancel(src, Fb().cancel)
+            with patch.object(gdal, "Warp", side_effect=counting):
+                g = src.read((500000.0, 5200000.0 - 400.0, 500000.0 + 400.0, 5200000.0),
+                             10.0)
+        assert g.data.shape == (40, 40)
+        assert 1 < warps["n"] <= gdal_io.WARP_MAX_TILES, warps["n"]
+        # explicit lambda, same cap, no iface
+        src2 = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                   cache_entries=0)
+        warps["n"] = 0
+        with patch.object(gdal_io, "warp_tile_cells", return_value=1), \
+                patch.object(gdal_io, "_interactive_qgis", return_value=False):
+            gdal_io.apply_cancel(src2, never)
+            with patch.object(gdal, "Warp", side_effect=counting):
+                g2 = src2.read((500000.0, 5200000.0 - 400.0, 500000.0 + 400.0, 5200000.0),
+                               10.0)
+        assert g2.data.shape == (40, 40)
+        assert 1 < warps["n"] <= gdal_io.WARP_MAX_TILES, warps["n"]
+        assert np.allclose(g.data, g2.data, equal_nan=True, atol=1e-5, rtol=0)
     finally:
         shutil.rmtree(d, True)
 
@@ -576,8 +700,19 @@ def warp_tile_cells_caps_by_source_pixels():
     assert gdal_io.warp_tile_cells(30.0, 30.0) == 64
     assert gdal_io.warp_tile_cells(30.0, 0.0) == 64
     assert gdal_io.WARP_TILE_SRC_PX == 512
+    assert gdal_io.WARP_MAX_TILES == 1024
+    # Default first-domain window (~16 km / 540 cells at 30 m from 1 m): keep
+    # the 17-cell Cancel tile (32×32 = 1,024 Warps, at the cap).
+    assert gdal_io.warp_tile_step(540, 540, 30.0, 1.0) == 17
+    # Absaraka-scale planning window: 46.8 km at 30 m from 1 m (~1,560 cells)
+    step = gdal_io.warp_tile_step(1560, 1560, 30.0, 1.0)
+    n = ((1560 + step - 1) // step) ** 2
+    assert n <= gdal_io.WARP_MAX_TILES, (step, n)
+    assert step >= gdal_io.warp_tile_cells(30.0, 1.0)
+    assert step < 1560  # still tiled, just larger than 17
     src = inspect.getsource(gdal_io.GdalTerrain._warp)
-    assert "warp_tile_cells" in src
+    assert "warp_tile_step" in src
+    assert "_cancel_tiles" in src
     assert "_unshared_raster" in src
     tiles = inspect.getsource(gdal_io.GdalTerrain._warp_tiles)
     assert "pump_gui_events" in tiles
@@ -591,6 +726,7 @@ def warp_tile_cells_caps_by_source_pixels():
     assert "/vsimem/" in cfg and ".vrt" in cfg
     window = inspect.getsource(gdal_io.GdalTerrain._warp_window)
     assert "if cb is not None else contextlib.nullcontext()" in window
+    assert "_cancel_tiles" in window
     assert "processEvents" in inspect.getsource(gdal_io.pump_gui_events)
 
 
@@ -664,6 +800,60 @@ def gdal_terrain_source_pixel_tiles_match_a_single_warp():
         assert np.allclose(g1.data, g2.data, equal_nan=True, atol=1e-4, rtol=0)
         sidecars = [f for f in os.listdir(d) if f.endswith(".aux.xml")]
         assert sidecars == [], sidecars
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_headless_and_tiled_gui_match_a_single_warp():
+    """3.213.1 regression: headless bound-method Cancel (one Warp) and GUI
+    tiled Cancel must match a single untiled Warp numerically, including a
+    1 m → 30 m bilinear-style ramp."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="warp_id_")
+    try:
+        nx = ny = 600
+        ramp = (300.0 + 0.01 * np.arange(nx, dtype=np.float32)[None, :]
+                + 0.02 * np.arange(ny, dtype=np.float32)[:, None])
+        path = _write_dem(os.path.join(d, "dem.tif"), nx, ny, dx=1.0, data=ramp)
+        box = (500000.0, 5200000.0 - 600.0, 500000.0 + 600.0, 5200000.0)
+        plain = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                    cache_entries=0)
+        g0 = plain.read(box, 30.0)
+
+        class Fb(object):
+            def cancel(self):
+                return False
+
+        headless = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                       cache_entries=0)
+        warps = {"n": 0}
+        real = gdal.Warp
+
+        def counting(*a, **k):
+            warps["n"] += 1
+            return real(*a, **k)
+
+        with patch.object(gdal_io, "_interactive_qgis", return_value=False):
+            gdal_io.apply_cancel(headless, Fb().cancel)
+            with patch.object(gdal, "Warp", side_effect=counting):
+                g1 = headless.read(box, 30.0)
+        assert warps["n"] == 1, warps["n"]
+
+        tiled = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                    cache_entries=0)
+        warps["n"] = 0
+        with patch.object(gdal_io, "_interactive_qgis", return_value=True):
+            gdal_io.apply_cancel(tiled, Fb().cancel)
+            with patch.object(gdal, "Warp", side_effect=counting):
+                g2 = tiled.read(box, 30.0)
+        assert warps["n"] >= 1
+        assert g0.data.shape == g1.data.shape == g2.data.shape == (20, 20)
+        assert np.allclose(g0.data, g1.data, equal_nan=True, atol=1e-4, rtol=0)
+        assert np.allclose(g0.data, g2.data, equal_nan=True, atol=1e-4, rtol=0)
     finally:
         shutil.rmtree(d, True)
 
