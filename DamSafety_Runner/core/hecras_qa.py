@@ -535,15 +535,25 @@ def _arr(item):
     return np.asarray(hecras._read(item[1]))
 
 
-def _names_from_table(arr, prefer=None):
-    """Name-like field of a compound HDF table as a list of str."""
+def _field_key(s):
+    return re.sub(r"[^a-z0-9]+", " ", hecras._norm(s)).strip()
+
+
+def _names_from_table(arr, prefer=None, fallback=True):
+    """Name-like field of a compound HDF table as a list of str.
+
+    `prefer` is tried first (punctuation-insensitive). A trailing 'name' fallback is
+    off when `fallback=False`, so a Culvert Groups `Name` is not treated as the
+    SA/2D connection."""
     if arr is None or not getattr(arr.dtype, "names", None):
         return []
     prefer = prefer or ("name", "connection", "sa 2d connection", "conn name")
-    low = {hecras._norm(n): n for n in arr.dtype.names}
-    key = next((low[p] for p in prefer if p in low), None)
+    low = {_field_key(n): n for n in arr.dtype.names}
+    key = next((low[p] for p in (_field_key(p) for p in prefer) if p in low), None)
     if key is None:
-        key = next((n for n in arr.dtype.names if "name" in hecras._norm(n)), None)
+        key = next((n for n in arr.dtype.names if "connection" in _field_key(n)), None)
+    if key is None and fallback:
+        key = next((n for n in arr.dtype.names if "name" in _field_key(n)), None)
     if key is None:
         return []
     return [hecras._text(v).strip() for v in arr[key]]
@@ -707,11 +717,19 @@ def _expand_by_counts(arr, counts, n):
 def _indexes_from_group_counts(n, names, counts):
     """Map barrel rows onto Culvert Groups when Number of Barrels partitions n.
 
-    `names` are per-group **connection** names (Connection= in the .g01), so two groups
-    on one connection become culvert_i 0 and 1 even when their group labels differ."""
+    `names` may be per-group or per-barrel connection names (Connection= in the .g01).
+    Per-barrel names are sampled at the first barrel of each group so a later group is
+    not given the previous group's barrel name."""
     c = _count_list(counts)
     if not c or sum(c) != int(n or 0):
         return None
+    names = list(names or [])
+    if len(names) == int(n or 0) and len(names) != len(c):
+        sampled, k = [], 0
+        for nb in c:
+            sampled.append(names[k] if k < len(names) else (names[-1] if names else ""))
+            k += nb
+        names = sampled
     out = []
     nxt = {}
     for gi, nb in enumerate(c):
@@ -773,7 +791,7 @@ def _barrels_from_hdf(cat, f):
     names = (_names_from_table(att_a, prefer=conn_prefer)
              or _names_from_table(grp_a, prefer=conn_prefer)
              or _names_from_table(att_a) or _names_from_table(grp_a))
-    grp_conn = _names_from_table(grp_a, prefer=conn_prefer)
+    grp_conn = _names_from_table(grp_a, prefer=conn_prefer, fallback=False)
     inv_us = _field(att_a, "us invert", "upstream invert", "invert us", "inlet invert")
     inv_ds = _field(att_a, "ds invert", "downstream invert", "invert ds", "outlet invert")
     if inv_us is None:

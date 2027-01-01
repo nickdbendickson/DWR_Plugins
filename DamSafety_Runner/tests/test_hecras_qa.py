@@ -206,6 +206,15 @@ def hecras_qa_identical_barrels_share_a_culvert_group():
     # two groups, same connection name (not Culvert #1 / #2 labels)
     assert qa._indexes_from_group_counts(
         4, ["GUESS stream cro", "GUESS stream cro"], [3, 1]) == [0, 0, 0, 1]
+    # per-barrel names: do not read names[group] as if it were per-group
+    assert qa._indexes_from_group_counts(
+        4, ["A", "A", "A", "B"], [3, 1]) == [0, 0, 0, 0]
+    att = np.array([("Culvert #1", "GUESS stream cro")],
+                   dtype=[("Name", "U20"), ("SA/2D Connection", "U40")])
+    assert qa._names_from_table(att, prefer=("sa 2d connection", "connection"),
+                                fallback=False) == ["GUESS stream cro"]
+    assert qa._names_from_table(att, prefer=("sa 2d connection", "connection"),
+                                fallback=False) != ["Culvert #1"]
     # group-level length/rise must be repeated across that group's barrels
     assert qa._expand_by_counts([105.0, 80.0], [3, 1], 4) == [105.0, 105.0, 105.0, 80.0]
     assert qa.culvert_group_indexes(
