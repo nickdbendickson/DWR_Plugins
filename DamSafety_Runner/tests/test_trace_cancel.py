@@ -1,4 +1,4 @@
-"""3.191.1–3.206.0: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
+"""3.191.1–3.210.0: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
 import inspect
 import os
 import shutil
@@ -424,9 +424,9 @@ def gdal_terrain_tiled_warp_matches_a_single_warp():
 
 @register
 def gdal_terrain_vrt_source_opens_honour_cancel():
-    """Cold first read of a VRT opens each overlapping GeoTIFF before Warp
-    reports progress. Cancel between those opens must stop without opening the
-    rest (clear the Python warp cache to simulate a fresh QGIS session)."""
+    """Cold first read of a VRT must Cancel between tiles without warping the
+    rest. 3.210.0 resolves overlapping sources without Open; Warp uses a
+    private source per tile, so Cancel is the tile boundary (Job R)."""
     need_osgeo()
     from osgeo import gdal
     from nd_breach_runner.core import gdal_io
@@ -442,25 +442,22 @@ def gdal_terrain_vrt_source_opens_honour_cancel():
         _v = None
         src = gdal_io.GdalTerrain(vrt, "EPSG:26914", z_choice=gdal_io.Z_METERS,
                                   cache_entries=0)
-        opened = []
-        real = gdal_io.GS.open_raster
+        warps = {"n": 0}
+        real = gdal.Warp
 
-        def spy(path, *a, **k):
-            p = os.path.abspath(path)
-            if p.lower().endswith(".tif"):
-                opened.append(p)
-            return real(path, *a, **k)
+        def counting(*a, **k):
+            warps["n"] += 1
+            return real(*a, **k)
 
-        gdal_io.apply_cancel(src, lambda: len(opened) >= 1)
-        with patch.object(gdal_io.GS, "open_raster", side_effect=spy):
+        gdal_io.apply_cancel(src, lambda: warps["n"] >= 1)
+        with patch.object(gdal, "Warp", side_effect=counting):
             try:
                 src.read((500000.0, 5200000.0 - 800.0, 500000.0 + 2400.0, 5200000.0), 10.0)
             except Cancelled:
                 pass
             else:
-                raise AssertionError("VRT source open did not raise Cancelled")
-        tif_opens = [p for p in opened if p.endswith(".tif")]
-        assert 1 <= len(tif_opens) < 3, tif_opens
+                raise AssertionError("VRT tiled warp did not raise Cancelled")
+        assert warps["n"] == 1, warps["n"]
     finally:
         shutil.rmtree(d, True)
 
@@ -567,3 +564,200 @@ def gdal_terrain_vrt_sources_overlapping_maps_work_crs_bounds():
         assert "t0.tif" not in raw_names, raw_names
     finally:
         shutil.rmtree(d, True)
+
+
+@register
+def warp_tile_cells_caps_by_source_pixels():
+    """64 output cells at 30 m is ~1.9 km of 1 m source; Job R caps that at
+    one USGS 3DEP 512-pixel block (~17 cells). Same-resolution warps keep 64."""
+    from nd_breach_runner.core import gdal_io
+    assert gdal_io.warp_tile_cells(30.0, 1.0) == 17
+    assert gdal_io.warp_tile_cells(10.0, 10.0) == 64
+    assert gdal_io.warp_tile_cells(30.0, 30.0) == 64
+    assert gdal_io.warp_tile_cells(30.0, 0.0) == 64
+    assert gdal_io.WARP_TILE_SRC_PX == 512
+    src = inspect.getsource(gdal_io.GdalTerrain._warp)
+    assert "warp_tile_cells" in src
+    assert "_unshared_raster" in src
+    tiles = inspect.getsource(gdal_io.GdalTerrain._warp_tiles)
+    assert "pump_gui_events" in tiles
+    body = inspect.getsource(gdal_io)
+    assert "GDAL_DISABLE_READDIR_ON_OPEN" in body
+    assert "EMPTY_DIR" in body
+    assert "/vsimem/dwr_plan_" in body
+    assert "FileFromMemBuffer" in body
+    assert "GDAL_PAM_ENABLED" in inspect.getsource(gdal_io._gdal_cancel_config)
+    cfg = inspect.getsource(gdal_io._gdal_cancel_config)
+    assert "/vsimem/" in cfg and ".vrt" in cfg
+    window = inspect.getsource(gdal_io.GdalTerrain._warp_window)
+    assert "if cb is not None else contextlib.nullcontext()" in window
+    assert "processEvents" in inspect.getsource(gdal_io.pump_gui_events)
+
+
+@register
+def gdal_terrain_live_cancel_warps_a_private_source():
+    """A live Cancel must not Warp the mosaic VRT path QGIS's canvas already
+    opened (gdal.Open is shared). The private source is a /vsimem/ copy of
+    that VRT (same mosaic grid), not a subset of GeoTIFFs (Bugbot on #862)."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="vrt_priv_")
+    try:
+        tiles = [_write_dem(os.path.join(d, "t{}.tif".format(i)), 80, 80,
+                            x0=500000.0 + i * 800.0) for i in range(3)]
+        vrt = os.path.join(d, "mosaic.vrt")
+        _v = gdal.BuildVRT(vrt, tiles)
+        _v = None
+        src = gdal_io.GdalTerrain(vrt, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                  cache_entries=0)
+        seen = []
+        real = gdal.Warp
+
+        def spy(*a, **k):
+            seen.append(a[1] if len(a) > 1 else k.get("srcDSOrSrcDSTab"))
+            return real(*a, **k)
+
+        def never():
+            return 1 == 0
+        gdal_io.apply_cancel(src, never)
+        with patch.object(gdal, "Warp", side_effect=spy):
+            g = src.read((500000.0, 5200000.0 - 800.0, 500000.0 + 2400.0, 5200000.0), 10.0)
+        assert g.data.shape == (80, 240)
+        vrt_abs = os.path.abspath(vrt)
+        assert seen, "Warp was not called"
+        for s in seen:
+            sl = str(s).replace("\\", "/")
+            assert sl != vrt_abs and sl != vrt, seen
+            assert sl.startswith("/vsimem/dwr_plan_"), seen
+        sidecars = [f for f in os.listdir(d) if f.endswith(".aux.xml")]
+        assert sidecars == [], sidecars
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_source_pixel_tiles_match_a_single_warp():
+    """1 m source onto 30 m output tiles at 17 cells; values must match a
+    single Warp (no live Cancel)."""
+    need_osgeo()
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="warp_1m_")
+    try:
+        nx = ny = 600
+        ramp = (300.0 + 0.01 * np.arange(nx, dtype=np.float32)[None, :]
+                + 0.02 * np.arange(ny, dtype=np.float32)[:, None])
+        path = _write_dem(os.path.join(d, "dem.tif"), nx, ny, dx=1.0, data=ramp)
+        a = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                cache_entries=0)
+        b = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                cache_entries=0)
+        box = (500000.0, 5200000.0 - 600.0, 500000.0 + 600.0, 5200000.0)
+        g1 = a.read(box, 30.0)
+        def never():
+            return 1 == 0
+        gdal_io.apply_cancel(b, never)
+        g2 = b.read(box, 30.0)
+        assert g1.data.shape == g2.data.shape == (20, 20)
+        assert np.allclose(g1.data, g2.data, equal_nan=True, atol=1e-4, rtol=0)
+        sidecars = [f for f in os.listdir(d) if f.endswith(".aux.xml")]
+        assert sidecars == [], sidecars
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_vrt_tiled_bilinear_matches_a_single_warp():
+    """Live-Cancel tiles of a VRT mosaic must match one Warp of that VRT,
+    including bilinear samples on a seam (Bugbot: subset GeoTIFFs dropped
+    resampling neighbours)."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="vrt_seam_")
+    try:
+        tiles = []
+        for i in range(3):
+            ramp = (300.0 + 0.5 * (np.arange(80) + i * 80)[None, :]
+                    + 0.25 * np.arange(80)[:, None]).astype(np.float32)
+            tiles.append(_write_dem(os.path.join(d, "t{}.tif".format(i)), 80, 80,
+                                    x0=500000.0 + i * 800.0, data=ramp))
+        vrt = os.path.join(d, "mosaic.vrt")
+        _v = gdal.BuildVRT(vrt, tiles)
+        _v = None
+        a = gdal_io.GdalTerrain(vrt, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                cache_entries=0, resample="bilinear")
+        b = gdal_io.GdalTerrain(vrt, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                cache_entries=0, resample="bilinear")
+        box = (500000.0, 5200000.0 - 800.0, 500000.0 + 2400.0, 5200000.0)
+        g1 = a.read(box, 10.0)
+        def never():
+            return 1 == 0
+        gdal_io.apply_cancel(b, never)
+        g2 = b.read(box, 10.0)
+        assert g1.data.shape == g2.data.shape == (80, 240)
+        assert np.allclose(g1.data, g2.data, equal_nan=True, atol=1e-4, rtol=0)
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def vrt_abs_source_keeps_virtual_paths_and_sourcedataset():
+    """Bugbot on #862: /vsicurl/ must not go through os.path.abspath; warped
+    VRTs use SourceDataset; a non-UTF-8 VRT must not raise out of _warp."""
+    from nd_breach_runner.core import gdal_io
+    d = "/tmp/vrt_dir"
+    assert gdal_io._gdal_virtual_source("/vsicurl/http://example/a.tif")
+    assert gdal_io._vrt_abs_source("/vsicurl/http://example/a.tif", d, "1") == \
+        "/vsicurl/http://example/a.tif"
+    assert gdal_io._vrt_abs_source("https://example/a.tif", d, "0") == \
+        "https://example/a.tif"
+    # relativeToVRT 0 / omitted is CWD-relative, not VRT-directory (Bugbot #862).
+    assert gdal_io._vrt_abs_source("other.tif", d, "0") == "other.tif"
+    assert gdal_io._vrt_abs_source("other.tif", d, None) == "other.tif"
+    assert gdal_io._vrt_abs_source("other.tif", d, "1") == \
+        os.path.abspath(os.path.normpath(os.path.join(d, "other.tif")))
+    tmp = tempfile.mkdtemp(prefix="vrt_xml_")
+    try:
+        tif = os.path.join(tmp, "dem.tif")
+        vrt = os.path.join(tmp, "w.vrt")
+        xml = (
+            '<?xml version="1.0"?>\n'
+            '<VRTDataset rasterXSize="2" rasterYSize="2">\n'
+            '  <VRTRasterBand dataType="Float32" band="1">\n'
+            '    <SimpleSource>\n'
+            '      <SourceDataset relativeToVRT="1">dem.tif</SourceDataset>\n'
+            '    </SimpleSource>\n'
+            '  </VRTRasterBand>\n'
+            '</VRTDataset>\n'
+        )
+        with open(vrt, "w", encoding="utf-8") as fh:
+            fh.write(xml)
+        out = gdal_io._vrt_xml_absolute_sources(vrt)
+        assert out is not None
+        text = out.decode("utf-8") if isinstance(out, bytes) else out
+        assert "SourceDataset" in text
+        assert os.path.abspath(tif) in text.replace("\\", "/") or \
+            os.path.abspath(tif) in text
+        assert 'relativeToVRT="0"' in text or "relativeToVRT='0'" in text
+        latin = xml.replace("<?xml version=\"1.0\"?>",
+                            "<?xml version=\"1.0\"?>\n<!-- café -->".replace("é", "\xe9"))
+        latin_path = os.path.join(tmp, "latin.vrt")
+        with open(latin_path, "wb") as fh:
+            fh.write(latin.encode("latin-1"))
+        out2 = gdal_io._vrt_xml_absolute_sources(latin_path)
+        assert out2 is not None
+        cwd_xml = xml.replace('relativeToVRT="1">dem.tif',
+                              'relativeToVRT="0">cwd.tif')
+        cwd_path = os.path.join(tmp, "cwd.vrt")
+        with open(cwd_path, "w", encoding="utf-8") as fh:
+            fh.write(cwd_xml)
+        out3 = gdal_io._vrt_xml_absolute_sources(cwd_path)
+        text3 = out3.decode("utf-8") if isinstance(out3, bytes) else out3
+        assert ">cwd.tif<" in text3.replace(" ", "")
+        assert os.path.abspath(os.path.join(tmp, "cwd.tif")) not in text3
+    finally:
+        shutil.rmtree(tmp, True)
