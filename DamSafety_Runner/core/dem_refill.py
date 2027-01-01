@@ -121,11 +121,12 @@ def fetch_3dep(bounds, cell_m, out_path, crs=TARGET_EPSG, timeout=120, retries=R
 
 def check_tile(path):
     """Raise IOError unless the refill tile holds ground: at least one cell above -1000 m that is not
-    its no-data value, and not one flat value everywhere. 3.20.14: a tile asked for in the wrong CRS
-    (an ASCII-grid DEM carries none, so the box went out in EPSG:5070) came back all 0 m and was
-    filled in as a pit at 0 m, and the domain stopped growing below it (Edenville-Sanford 2020
-    storm runs). Without GDAL there is nothing to check. Opens through damsuite.gdalsafe: the
-    GDAL exception mode is QGIS's, never switched here (v341)."""
+    its no-data value, and not one flat value over those valid cells. 3.20.14: a tile asked for in the
+    wrong CRS (an ASCII-grid DEM carries none, so the box went out in EPSG:5070) came back all 0 m and
+    was filled in as a pit at 0 m, and the domain stopped growing below it (Edenville-Sanford 2020
+    storm runs). 3.212.0: the flat-value guard looks at valid cells only, so a no-data / invalid collar
+    cannot hide an otherwise flat tile (#789). Without GDAL there is nothing to check. Opens through
+    damsuite.gdalsafe: the GDAL exception mode is QGIS's, never switched here (v341)."""
     try:
         from osgeo import gdal  # noqa: F401  (only to know GDAL is there)
         import numpy as np
@@ -145,7 +146,9 @@ def check_tile(path):
     if not good.any():
         raise IOError("3DEP refill holds no ground (outside 3DEP coverage, or asked in the wrong CRS)")
     v = arr[good]
-    if good.all() and float(v.max()) == float(v.min()):
+    # 3.212.0 (#789): compare valid cells only. Gating on good.all() skipped this when even one
+    # cell was no-data / <= -1000, so a 0 m pit with a -9999 collar was filled in as ground.
+    if float(v.max()) == float(v.min()):
         raise IOError("3DEP refill is one flat value ({:g} m) everywhere: not ground".format(float(v.min())))
 
 
