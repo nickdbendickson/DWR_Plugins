@@ -485,3 +485,68 @@ def user_culverts_replace_an_inventory_culvert_that_had_sized_a_channel_crossing
     inv, _n = cg.merge_user_inventory(st.culvert_inventory, st.user_culverts, 75.0)
     rows, _n = cg.match_inventory(rows, inv, 75.0)
     assert [r["source"] for r in rows if r.get("match_m") is not None] == ["user U1"], rows
+
+
+@register
+def user_culverts_cli_accepts_model_culvert_match_m():
+    """3.208.0: help named model.culvert_match_m; the CLI now accepts it (default 75 m)."""
+    from nd_breach_runner.tests.test_cli import cli, base_config, dump, fc, pt, Tmp
+    c = cli()
+    assert c.MODEL_KEYS["culvert_match_m"] == ("culvert_match_m", ("num", 1.0, None))
+    assert c.TEMPLATE["model"]["culvert_match_m"] == 75.0
+    assert "culvert_match_m" in c.TEMPLATE["model"]["_help"]
+    with Tmp() as d:
+        p, cfg = base_config(d)
+        dump(os.path.join(d, "user.geojson"), fc([pt(900, 0, span_ft=8, rise_ft=4, name="Hand1")]))
+        cfg["layers"] = {"user_culverts": "user.geojson"}
+        cfg.setdefault("model", {})["culvert_match_m"] = 50.0
+        dump(p, cfg)
+        import sys
+        opts = c.build_parser().parse_args(["run", p, "--lisflood", sys.executable])
+        prep = c.prepare(c.load_config(p), opts)
+        assert abs(prep.st.culvert_match_m - 50.0) < 1e-9
+        cfg["model"]["culvert_match_m"] = 75.0
+        dump(p, cfg)
+        prep = c.prepare(c.load_config(p), opts)
+        assert abs(prep.st.culvert_match_m - 75.0) < 1e-9
+
+
+@register
+def user_culverts_preview_dem_cuts_placed_barrels():
+    """3.208.0: Preview the DEM conditioning cuts USER_CULVERTS when CULVERT_BURN_MATCHED is on."""
+    import importlib
+    import shutil
+    from nd_breach_runner.tests.run_tests import _patched_algs
+    from nd_breach_runner.tests.test_v320 import _FakeRaster
+    algs, fq = _patched_algs()
+    from nd_breach_runner import algorithms_tools as at
+    importlib.reload(at)
+    old_gdal = at._ToolBase._need_gdal
+    at._ToolBase._need_gdal = lambda self: None
+    d = tempfile.mkdtemp()
+    try:
+        src = fq.FakeSource([fq.FakeFeature(
+            fq.FakeGeometry("line", [[(100.0, -8.0), (100.0, 8.0)]]),
+            span_ft=8, rise_ft=4, name="U1")], names=["span_ft", "rise_ft", "name"])
+        a = at.ConditionDemAlgorithm()
+        a.initAlgorithm()
+        assert a.parameterDefinition("USER_CULVERTS") is not None
+        out = os.path.join(d, "cond.tif")
+        fb = fq.QgsProcessingFeedback()
+        r = a.processAlgorithm({"DEM": _FakeRaster(), "DAM_POINT": fq.QgsPointXY(0, 0),
+                                "RADIUS_MI": 0.6, "CELL": 20.0, "USER_CULVERTS": src,
+                                "CULVERT_BURN_MATCHED": True, "OUTPUT": out},
+                               fq.QgsProcessingContext(), fb)
+        assert "user U1" in r["RESULT"] and "notches:" in r["RESULT"], r["RESULT"]
+        assert "2 cells" in r["RESULT"] or "cells" in r["RESULT"]
+        fb2 = fq.QgsProcessingFeedback()
+        r2 = a.processAlgorithm({"DEM": _FakeRaster(), "DAM_POINT": fq.QgsPointXY(0, 0),
+                                 "RADIUS_MI": 0.6, "CELL": 20.0, "USER_CULVERTS": src,
+                                 "CULVERT_BURN_MATCHED": False, "OUTPUT": out},
+                                fq.QgsProcessingContext(), fb2)
+        told = " ".join(fb2.info) + " " + r2["RESULT"]
+        assert "not cut" in told.lower() or "CULVERT_BURN_MATCHED is off" in told, told
+        assert "user U1" not in r2["RESULT"]
+    finally:
+        at._ToolBase._need_gdal = old_gdal
+        shutil.rmtree(d, ignore_errors=True)
