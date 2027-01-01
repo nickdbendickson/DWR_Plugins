@@ -162,6 +162,52 @@ def hecras_qa_hdf_barrel_cells_follow_compute_message_numbering():
 
 
 @test
+def hecras_qa_zero_area_neighbour_does_not_skip_size_jumps():
+    """A zero-area neighbour is inf, not a skip of the finite 10x jump."""
+    n = N
+    area = np.full(n * n, 100.0)
+    area[0] = 10.0
+    area[1] = 0.0
+    xy = _grid_xy()
+    faces = _grid_faces()
+    got = qa.size_jumps(area, faces, xy, [], n=n * n)
+    assert got["max_ratio"] == 10.0 and got["n_faces_over"] >= 1, got
+    assert got.get("n_zero_area", 0) >= 1, got
+
+
+@test
+def hecras_qa_si_messages_and_steep_near_convert_to_feet():
+    """SI plan elevations are metres; the invert check and weir flag run in feet."""
+    to_ft = 1.0 / 0.3048
+    msg = qa.parse_compute_messages(
+        "GUESS stream cro Culvert #1 Elev DS: 621.411 Cell 9 cell elev: 622.429\n"
+        "The weir was raised a maximum of 0.451 at station 89.4")
+    qa.scale_messages_to_ft(msg, to_ft)
+    ds = msg["inverts_below_cell"][0]
+    assert abs(ds["invert_ft"] - 621.411 * to_ft) < 0.02, ds
+    assert abs(ds["cell_elev_ft"] - 622.429 * to_ft) < 0.02, ds
+    w = msg["weir_raised"][0]
+    assert abs(w["raise_ft"] - 0.451 * to_ft) < 0.02 and w["flag"] is True, w
+    assert abs(qa.STEEP_NEAR_FT / to_ft - 30.48) < 0.01
+    z_ft = np.array([0.0] * 8 + [622.429 * to_ft])
+    barrels = [{"connection": "GUESS stream cro", "end": "ds",
+                "invert_ft": 621.411 * to_ft, "cells": [8], "origin": "guess"}]
+    hit = qa.invert_vs_connected_cells(barrels, z_ft)
+    assert hit and abs(hit[0]["deficit_ft"] - (622.429 - 621.411) * to_ft) < 0.05, hit
+
+
+@test
+def hecras_qa_outflow_path_ignores_the_output_folder():
+    assert qa._is_outflow_dataset(
+        "Results/Unsteady/Output/.../Boundary Flux Out") is True
+    assert qa._is_outflow_dataset(
+        "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series/Boundary Flux In"
+        ) is False
+    assert qa._is_outflow_dataset(
+        "Results/Unsteady/Output/Output Blocks/Base Output/Unsteady Time Series/Inflow") is False
+
+
+@test
 def hecras_qa_guessed_name_detects_runner_guess_prefix():
     assert qa.is_guessed_name("GUESS stream cro")
     assert qa.is_guessed_name("guess_ road 2049")
@@ -294,6 +340,28 @@ def hecras_qa_invert_copy_applies_only_accepted_guesses_and_never_the_input():
         assert open(src, encoding="latin-1", newline="").read() == G01
         files = qa.write_change_log(log, d)
         assert os.path.isfile(files["csv"]) and "item_id" in open(files["csv"]).read()
+        # a second barrel on the same connection keeps its own invert
+        multi = (
+            "Connection=GUESS stream cro,1.0,2.0\r\n"
+            "Connection Culv=1,3.000,,105.00,0.0130,0.500,1.000,1,1,2044.00,2038.75, 1 ,Culvert #1  , 0 ,\r\n"
+            "Connection Culv=1,3.000,,105.00,0.0130,0.500,1.000,1,1,2044.00,2040.00, 1 ,Culvert #2  , 0 ,\r\n"
+        )
+        src_m = os.path.join(d, "multi.g01")
+        dest_m = os.path.join(d, "multi_copy.g01")
+        with open(src_m, "w", encoding="latin-1", newline="") as f:
+            f.write(multi)
+        z = np.array([0.0] * 13 + [2042.09])
+        report_m = {"inverts": qa.invert_vs_connected_cells(
+            [{"connection": "GUESS stream cro", "end": "ds", "invert_ft": 2038.75,
+              "cells": [13], "origin": "guess"}], z), "to_ft": 1.0}
+        items_m = qa.invert_change_items(report_m)
+        acc_m = os.path.join(d, "accept_m.csv")
+        with open(acc_m, "w", encoding="utf-8") as f:
+            f.write("item_id,accept,proposed_ft\n{},yes,{}\n".format(
+                items_m[0]["item_id"], items_m[0]["proposed_ft"]))
+        qa.propose_invert_copy(src_m, report_m, dest_m, accept=qa.read_accept(acc_m))
+        text_m = open(dest_m, encoding="latin-1").read()
+        assert "2040.00" in text_m and "2038.75" not in text_m
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -483,5 +551,6 @@ def hecras_qa_run_stage_calls_the_module_after_run_quality():
     j = src.index("hecras_qa.run_on_plan(", i)
     k = src.index('"quality": quality', j)
     assert i < j < k
+    assert "units_fallback=hu" in src[j:j + 160]
     rh = open(run_health.__file__, encoding="utf-8").read()
     assert "WSE error" in rh and "storage remaining" in rh and "iteration caps" in rh

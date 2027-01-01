@@ -2605,7 +2605,7 @@ def run_stage(dam_folder, final_paths, writer, st, log=None, env=None, d=None,
         from . import hecras_qa
         g01 = next((os.path.join(proj, n) for n in os.listdir(proj)
                     if n.lower().endswith(".g01")), None) if os.path.isdir(proj) else None
-        qa = hecras_qa.run_on_plan(hdf, out_dir=keep, g01=g01)
+        qa = hecras_qa.run_on_plan(hdf, out_dir=keep, g01=g01, units_fallback=hu)
         quality.update(hecras_qa.health_patch(qa))
         quality["qa"] = {k: qa.get(k) for k in ("status", "checks", "files", "area", "n_cells")
                          if k in qa}

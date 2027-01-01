@@ -192,9 +192,29 @@ def parse_compute_messages(text):
         "iteration_caps": caps,
         "iteration_cap_count": len(caps),
         "iteration_cap_cells": len(cap_by_cell),
+        "iteration_cap_cell_ids": list(cap_by_cell),
         "iteration_by_cell": by_cell[:50],
         "lower_than_cell_lines": sum(1 for ln in text.splitlines() if _LOWER_LINE_RE.search(ln)),
     }
+
+
+def scale_messages_to_ft(msg, to_ft):
+    """Compute-message elevations are in the plan's units. Convert to feet in place.
+
+    Weir 'flag' is recomputed against WEIR_RAISE_FT after the scale."""
+    if not msg or to_ft is None or abs(float(to_ft) - 1.0) < 1e-12:
+        return msg
+    k = float(to_ft)
+    for r in msg.get("inverts_below_cell") or []:
+        if r.get("invert_ft") is not None:
+            r["invert_ft"] = _round(r["invert_ft"] * k, 3)
+        if r.get("cell_elev_ft") is not None:
+            r["cell_elev_ft"] = _round(r["cell_elev_ft"] * k, 3)
+    for w in msg.get("weir_raised") or []:
+        if w.get("raise_ft") is not None:
+            w["raise_ft"] = _round(w["raise_ft"] * k, 3)
+            w["flag"] = bool(w["raise_ft"] is not None and w["raise_ft"] >= WEIR_RAISE_FT - 1e-9)
+    return msg
 
 
 # --- array-level checks (no HDF) ---------------------------------------------------------
@@ -256,10 +276,11 @@ def size_jumps(area, faces, xy, lines=(), n=None, ratio_warn=SIZE_JUMP_RATIO,
             "near_bc_or_breakline": pri,
         })
     pri_cells = sorted({c for r in rows if r["priority"] for c in r["cells"]})
+    finite = ratio[np.isfinite(ratio)]
     return {
-        "max_ratio": _round(float(np.nanmax(ratio)), 2) if len(ratio) and np.isfinite(ratio).any()
-        else None,
+        "max_ratio": _round(float(np.max(finite)), 2) if len(finite) else None,
         "n_faces_over": int(big.sum()),
+        "n_zero_area": int(np.isinf(ratio).sum()) if len(ratio) else 0,
         "n_priority": int(sum(1 for r in rows if r["priority"])),
         "typical_cell_ft": _round(typ, 2),
         "jumps": rows[:200],
@@ -300,7 +321,8 @@ def barrel_index_base(n, messages=None, cell_min=None, barrels=None):
             votes_0 += 1
         if 1 <= c1 <= n and np.isfinite(z[c1 - 1]) and abs(float(z[c1 - 1]) - elev) < 0.02:
             votes_1 += 1
-    if votes_1 > votes_0:
+    # Messages are 1-based. A flat bed matches both neighbours: prefer 1-based.
+    if votes_1 > 0 and votes_1 >= votes_0:
         return 1
     if votes_0 > votes_1:
         return 0
@@ -594,14 +616,12 @@ def _break_and_bc_lines(cat, area):
     for under, bucket in (("break line", breaks), ("breakline", breaks),
                           ("boundary condition", bcs), ("bc line", bcs)):
         try:
-            bucket.extend(_polylines(cat, under=under, area=area if "break" in under else None))
+            hits = _polylines(cat, under=under, area=area)
+            if not hits:
+                hits = _polylines(cat, under=under)
+            bucket.extend(hits)
         except Exception:                                # noqa - optional tables
             pass
-        if "break" not in under:
-            try:
-                bucket.extend(_polylines(cat, under=under))
-            except Exception:                            # noqa
-                pass
     # de-dupe by name + first point
     def uniq(rows):
         seen, out = set(), []
@@ -691,10 +711,21 @@ def _ws_error(cat, area, n):
     return v[:n]
 
 
+_OUTFLOW_BASE_RE = re.compile(r"(?:^|[^\w])out(?:flow)?(?:$|[^\w])")
+
+
+def _is_outflow_dataset(path):
+    """True when the dataset *name* (not an 'Output' folder) looks like an outflow series."""
+    base = hecras._norm((path or "").rsplit("/", 1)[-1])
+    if "inflow" in base:
+        return False
+    return "outflow" in base or bool(_OUTFLOW_BASE_RE.search(base))
+
+
 def _outflow_series(cat):
     hits = cat.find(("boundary", "flux"), under="time series")
     for p, o in hits:
-        if "out" not in hecras._norm(p):
+        if not _is_outflow_dataset(p):
             continue
         a = np.asarray(hecras._read(o), float).reshape(-1)
         if len(a) >= 2:
@@ -739,7 +770,7 @@ def health_patch(report):
     st = report.get("storage") or {}
     it = report.get("messages") or {}
     err = report.get("ws_error") or {}
-    return {
+    out = {
         "storage_frac": st.get("storage_frac"),
         "outflow_rising": st.get("outflow_rising"),
         "iteration_cap_count": it.get("iteration_cap_count"),
@@ -747,8 +778,11 @@ def health_patch(report):
         "qa_status": report.get("status"),
         "qa_n_inverts": len(report.get("inverts") or []),
         "qa_n_size_jumps_priority": (report.get("size_jumps") or {}).get("n_priority"),
-        "max_ws_error_ft": err.get("max_ft", report.get("max_ws_error_ft")),
     }
+    mx = err.get("max_ft", report.get("max_ws_error_ft"))
+    if mx is not None:
+        out["max_ws_error_ft"] = mx
+    return out
 
 
 def log_lines(report):
@@ -816,6 +850,8 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
         xy = xy[:n, :2] if n_xy else np.zeros((n, 2))
         z = z[:n]
         to_ft = _unit_to_ft(cat, lay["min_elev"][0], units_fallback or "us")
+        report["to_ft"] = to_ft
+        report["units"] = "si" if to_ft != 1.0 else "us"
         z_ft = z * to_ft
         faces = _arr(lay["face_cells"]) if lay.get("face_cells") else None
         area_hit = cat.find("cells surface area", area=area_name)
@@ -873,12 +909,17 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
                 text = cm.get("text") or ""
                 if cm.get("source"):
                     report["messages_source"] = cm["source"]
-        msg = parse_compute_messages(text)
+        msg = scale_messages_to_ft(parse_compute_messages(text), to_ft)
         report["messages"] = {k: v for k, v in msg.items() if k != "iteration_caps"}
         report["messages"]["iteration_caps_head"] = (msg.get("iteration_by_cell") or [])[:WORST_N]
 
         # 2. culvert inverts vs HEC-RAS connected cells
-        barrels = align_barrel_cells(_barrels_from_hdf(cat, f), n, messages=msg, cell_min=z_ft)
+        raw_barrels = _barrels_from_hdf(cat, f)
+        if to_ft != 1.0:
+            for b in raw_barrels:
+                if b.get("invert_ft") is not None:
+                    b["invert_ft"] = b["invert_ft"] * to_ft
+        barrels = align_barrel_cells(raw_barrels, n, messages=msg, cell_min=z_ft)
         report["barrels_read"] = len(barrels)
         report["hdf_cell_base"] = (barrels[0].get("hdf_cell_base") if barrels else 0)
         inverts = invert_vs_connected_cells(barrels, z_ft)
@@ -958,12 +999,14 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
                 "n_over_0p1ft": int(np.sum(err_ft >= WS_ERROR_WARN_FT)),
             }
             report["max_ws_error_ft"] = report["ws_error"]["max_ft"]
-        cap_cells_1 = [h["cell_1"] for h in msg["iteration_by_cell"] if h.get("cell_1")]
+        cap_cells_1 = msg.get("iteration_cap_cell_ids") or [
+            h["cell_1"] for h in msg["iteration_by_cell"] if h.get("cell_1")]
         cap_cells_0 = cells_1_to_0(cap_cells_1, n)
+        near_model = STEEP_NEAR_FT / to_ft if to_ft else STEEP_NEAR_FT
         if faces is not None:
             steep = steep_channel_faces(z_ft, faces, xy, chan_lines, error_ft=err_ft
                                         if err is not None else None,
-                                        cap_cells=cap_cells_0, n=n)
+                                        cap_cells=cap_cells_0, n=n, near_ft=near_model)
             report["steep_faces"] = {k: v for k, v in steep.items() if k != "all"}
             if not chan_lines:
                 _add(checks, "steep channel faces", "skip",
@@ -1255,7 +1298,8 @@ def invert_change_items(report):
 
 def _rewrite_g01_inverts(text, applied):
     """Replace Connection Culv invert fields for accepted items. `applied` is
-    {(connection_lower, end): new_ft}."""
+    {(connection_lower, end, old_invert_2dp): new_native} so a second barrel on the
+    same connection is left alone. Values are in the .g01's own units."""
     if not applied:
         return text, 0
     nl = "\r\n" if "\r\n" in text else "\n"
@@ -1270,9 +1314,10 @@ def _rewrite_g01_inverts(text, applied):
             parts = ln.split("=")[1].split(",")
             # shape, rise, span, length, n, Ke, exit, chart, scale, inv_up, inv_dn, ...
             if len(parts) >= 11:
-                key_up = (conn.lower(), "us")
-                key_dn = (conn.lower(), "ds")
                 changed = False
+                old_us, old_dn = _num(parts[9]), _num(parts[10])
+                key_up = (conn.lower(), "us", _round(old_us, 2))
+                key_dn = (conn.lower(), "ds", _round(old_dn, 2))
                 if key_up in applied:
                     parts[9] = "{:.2f}".format(applied[key_up])
                     n += 1
@@ -1300,6 +1345,7 @@ def propose_invert_copy(g01, report, dest, accept=None, overwrite=False):
     items = invert_change_items(report)
     accept = dict(accept or {})
     applied_map = {}
+    to_ft = _num((report or {}).get("to_ft")) or 1.0
     for it in items:
         if it["status"] == ST_SURVEYED:
             continue
@@ -1313,7 +1359,9 @@ def propose_invert_copy(g01, report, dest, accept=None, overwrite=False):
             continue
         it["status"] = ST_ACCEPTED
         it["accept"] = "yes"
-        applied_map[(it["connection"].lower(), it["end"])] = it["proposed_ft"]
+        old_native = None if it["invert_ft"] is None else it["invert_ft"] / to_ft
+        new_native = None if it["proposed_ft"] is None else it["proposed_ft"] / to_ft
+        applied_map[(it["connection"].lower(), it["end"], _round(old_native, 2))] = new_native
     with open(g01, encoding="latin-1", newline="") as f:
         text = f.read()
     new, n_fields = _rewrite_g01_inverts(text, applied_map)
@@ -1404,12 +1452,13 @@ def find_g01(hdf, given=None):
 
 
 def run_on_plan(path, out_dir=None, g01=None, messages_text=None, propose_fixes=False,
-                accept_path=None, overwrite=False, crs=None):
+                accept_path=None, overwrite=False, crs=None, units_fallback=None):
     """Assess a plan HDF (or a folder that holds one), write reports, optionally a .g01 copy."""
     hdf = find_plan_hdf(path)
     g01 = find_g01(hdf, g01)
     out_dir = os.path.abspath(out_dir or os.path.dirname(hdf))
-    report = assess(hdf, messages_text=messages_text, g01=g01)
+    report = assess(hdf, messages_text=messages_text, g01=g01,
+                    units_fallback=units_fallback)
     write_reports(report, out_dir, crs=crs)
     if propose_fixes:
         if not g01:
