@@ -2598,6 +2598,22 @@ def run_stage(dam_folder, final_paths, writer, st, log=None, env=None, d=None,
                           near=WALL_NEAR_CELLS * cell if cell > 0 else None, units_fallback=hu)
     for ln in quality_log_lines(quality):
         log(ln)
+    # 3.212.0: read-only HEC-RAS QA of the finished plan HDF (size jumps, connected-cell
+    # inverts, compute-message invert/weir/iteration records, steep channel faces, storage).
+    # Failures here never stop a run that already computed; they go into quality and _hecras/.
+    try:
+        from . import hecras_qa
+        g01 = next((os.path.join(proj, n) for n in os.listdir(proj)
+                    if n.lower().endswith(".g01")), None) if os.path.isdir(proj) else None
+        qa = hecras_qa.run_on_plan(hdf, out_dir=keep, g01=g01, units_fallback=hu)
+        quality.update(hecras_qa.health_patch(qa))
+        quality["qa"] = {k: qa.get(k) for k in ("status", "checks", "files", "area", "n_cells")
+                         if k in qa}
+        for ln in hecras_qa.log_lines(qa):
+            log(ln)
+    except Exception as e:                               # noqa - a report, not a gate
+        quality.setdefault("notes", []).append(
+            "HEC-RAS QA: {}: {}".format(type(e).__name__, e))
     rep = {"engine": "hecras", "hecras_version": "6.6", "platform": d["platform"],
            "quality": quality,
            "project": proj, "results_hdf": os.path.join(keep, os.path.basename(hdf)),

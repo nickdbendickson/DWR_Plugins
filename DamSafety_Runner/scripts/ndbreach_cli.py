@@ -17,6 +17,8 @@
     python3 ndbreach_cli.py hecras-reexport DAM_FOLDER [--out DIR]
                                                        HEC-RAS rasters again from the .p01.hdf
                                                        and the terrain (no model run)
+    python3 ndbreach_cli.py hecras-qa PLAN.p01.hdf [--out DIR]
+                                                       read-only HEC-RAS QA of a finished plan
 
 Run it with any Python that has numpy. GeoTIFF and other GDAL-readable DEMs need GDAL's Python
 bindings (`osgeo`), which QGIS's own Python has:
@@ -2249,6 +2251,12 @@ def cmd_culvert_prep(args):
     return cp.main(args.rest)
 
 
+def cmd_hecras_qa(args):
+    """3.212.0: read-only HEC-RAS QA of a finished plan HDF."""
+    qa = importlib.import_module(PKG + ".core.hecras_qa")
+    return qa.main(args.rest)
+
+
 def cmd_hecras_reexport(args):
     """3.10.79: the HEC-RAS rasters of a finished run again from its plan HDF and terrain."""
     eng = importlib.import_module(PKG + ".core.hecras_engine")
@@ -2917,6 +2925,12 @@ def build_parser():
     p.add_argument("rest", nargs=argparse.REMAINDER, help="options of core/culvert_prep.py "
                    "(--help lists them)")
     p.set_defaults(func=cmd_culvert_prep)
+    p = sub.add_parser("hecras-qa", help="read-only HEC-RAS QA of a finished plan HDF "
+                       "(size jumps, connected-cell inverts, compute-message warnings, "
+                       "steep channel faces, run health)", add_help=False)
+    p.add_argument("rest", nargs=argparse.REMAINDER, help="options of core/hecras_qa.py "
+                   "(--help lists them)")
+    p.set_defaults(func=cmd_hecras_qa)
     p = sub.add_parser("hecras-reexport", help="HEC-RAS rasters again from a finished run's "
                        ".p01.hdf: depth = WSE minus the terrain (default) or the "
                        "cell minimum (no model run)")
@@ -2986,6 +3000,8 @@ def main(argv=None):
         return int(cmd_culvert_precheck(argparse.Namespace(rest=argv[1:])) or 0)
     if argv and argv[0] == "culvert-prep":
         return int(cmd_culvert_prep(argparse.Namespace(rest=argv[1:])) or 0)
+    if argv and argv[0] == "hecras-qa":
+        return int(cmd_hecras_qa(argparse.Namespace(rest=argv[1:])) or 0)
     args = ap.parse_args(argv)
     old = _install_sigint() if args.command in ("run", "batch", "estimate") else None
     try:
