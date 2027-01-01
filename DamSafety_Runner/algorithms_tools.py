@@ -224,12 +224,13 @@ class ConditionDemAlgorithm(_ToolBase):
         cell = self.parameterAsDouble(parameters, "CELL", context)
         bounds = (xy.x() - r, xy.y() - r, xy.x() + r, xy.y() + r)
         # 3.208.0: a run places USER_CULVERTS in workflow after the flow path; Preview has
-        # no path, so place them here and cut them the same way CULVERT_BURN_MATCHED would.
+        # no path, so place them here and cut them the same way a run would.
         user_rows = getattr(st, "user_culverts", None) or []
         if user_rows:
             from .core import culvert_guess as cgmod
-            roads = list(getattr(st, "road_lines", None) or []) + list(
-                getattr(st, "rail_lines", None) or [])
+            roads = [xy for _n, xy in (getattr(st, "boann_breaklines", None) or [])] + \
+                list(getattr(st, "road_lines", None) or []) + list(
+                    getattr(st, "rail_lines", None) or [])
             match_m = float(getattr(st, "culvert_match_m", 75.0) or 75.0)
             _cands, unotes = cgmod.user_crossings(
                 [], user_rows, roads, bounds, match_m,
@@ -238,6 +239,14 @@ class ConditionDemAlgorithm(_ToolBase):
                 feedback.pushInfo(n)
             if bool(getattr(st, "culvert_burn_matched", True)):
                 extra = cgmod.matched_structures(_cands)
+                for b in extra:
+                    b.no_cut = not bool(getattr(st, "culvert_cut", True))
+                try:
+                    for n in cgmod.lidar_inverts(extra, src.read, min(cell, 1.0)):
+                        feedback.pushInfo(n)
+                except Exception as e:                           # noqa - never stop the preview
+                    feedback.pushInfo("matched culvert inverts not read from the LiDAR: "
+                                      "{}".format(e))
                 st.structures = list(st.structures or []) + extra
             elif _cands:
                 feedback.pushInfo(

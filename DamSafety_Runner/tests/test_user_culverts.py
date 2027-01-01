@@ -539,6 +539,9 @@ def user_culverts_preview_dem_cuts_placed_barrels():
                                fq.QgsProcessingContext(), fb)
         assert "user U1" in r["RESULT"] and "notches:" in r["RESULT"], r["RESULT"]
         assert "2 cells" in r["RESULT"] or "cells" in r["RESULT"]
+        assert any("inverts" in m.lower() or "LiDAR" in m for m in fb.info), fb.info
+        body = inspect.getsource(at.ConditionDemAlgorithm.processAlgorithm)
+        assert "boann_breaklines" in body and "lidar_inverts" in body and "no_cut" in body
         fb2 = fq.QgsProcessingFeedback()
         r2 = a.processAlgorithm({"DEM": _FakeRaster(), "DAM_POINT": fq.QgsPointXY(0, 0),
                                  "RADIUS_MI": 0.6, "CELL": 20.0, "USER_CULVERTS": src,
@@ -547,6 +550,12 @@ def user_culverts_preview_dem_cuts_placed_barrels():
         told = " ".join(fb2.info) + " " + r2["RESULT"]
         assert "not cut" in told.lower() or "CULVERT_BURN_MATCHED is off" in told, told
         assert "user U1" not in r2["RESULT"]
+        fb3 = fq.QgsProcessingFeedback()
+        r3 = a.processAlgorithm({"DEM": _FakeRaster(), "DAM_POINT": fq.QgsPointXY(0, 0),
+                                 "RADIUS_MI": 0.6, "CELL": 20.0, "USER_CULVERTS": src,
+                                 "CULVERT_BURN_MATCHED": True, "CULVERT_CUT": False,
+                                 "OUTPUT": out}, fq.QgsProcessingContext(), fb3)
+        assert "user U1" not in r3["RESULT"], r3["RESULT"]
     finally:
         at._ToolBase._need_gdal = old_gdal
         shutil.rmtree(d, ignore_errors=True)
