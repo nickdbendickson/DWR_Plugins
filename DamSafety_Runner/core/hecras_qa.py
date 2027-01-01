@@ -130,60 +130,129 @@ _INVERT_RE = re.compile(
     r"(?P<end>US|DS|Up|Dn|Upstream|Downstream)\s*:\s*(?P<inv>[-+]?\d+(?:\.\d+)?)\s+"
     r"Cell\s+(?P<cell>\d+)\s+cell\s*elev\s*:\s*(?P<elev>[-+]?\d+(?:\.\d+)?)",
     re.I)
-_WEIR_RE = re.compile(
-    r"weir was raised a maximum of\s+(?P<ft>[-+]?\d+(?:\.\d+)?)\s*"
-    r"(?:ft|feet)?\s+at station\s+(?P<sta>[-+]?\d+(?:\.\d+)?)",
+# RAS 6.6 writes the connection on the line above, then "  Culvert #1    Elev DS:  ..."
+_INVERT_CULV_RE = re.compile(
+    r"Culvert\s+#?(?P<culv>\S+)\s+Elev\s+"
+    r"(?P<end>US|DS|Up|Dn|Upstream|Downstream)\s*:\s*(?P<inv>[-+]?\d+(?:\.\d+)?)\s+"
+    r"Cell\s+(?P<cell>\d+)\s+cell\s*elev\s*:\s*(?P<elev>[-+]?\d+(?:\.\d+)?)",
     re.I)
-_ITER_CELL_RE = re.compile(r"\bcells?\s+(\d+)\b", re.I)
+_CONN_AT_RE = re.compile(
+    r"SA\s*2D\s*Connection\s+at\s+(?P<name>.+?)(?:\s+(?:Downstream|Upstream)\s*)?$",
+    re.I)
+_WEIR_RE = re.compile(
+    r"weir was raised a maximum of:?\s+(?P<ft>[-+]?\d+(?:\.\d+)?)\s*"
+    r"(?:ft|feet)?\s+at station:?\s+(?P<sta>[-+]?\d+(?:\.\d+)?)",
+    re.I)
+_ITER_CELL_RE = re.compile(r"\bcells?\s+#?\s*(\d+)\b", re.I)
+_ITER_TABLE_CELL_RE = re.compile(r"Cell\s*#\s*(\d+)", re.I)
+_ITER_HEADER_RE = re.compile(r"maximum iteration location", re.I)
 _ITER_LINE_RE = re.compile(
     r"maximum iteration|max(?:imum)? iterations|iteration(?:s)? (?:limit|cap)|"
     r"2d iteration", re.I)
 _LOWER_LINE_RE = re.compile(r"lower than the cell|invert elevation is lower", re.I)
 
 
+def _plain_compute_text(text):
+    """HDF `Compute Messages (rtf)` stores RTF. Turn \\par / \\tab into text so the
+    invert / weir / iteration regexes still run if the (text) dataset is missing."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if "\\par" not in text and "{\\rtf" not in text[:80].lower():
+        return text
+    t = text.replace("\\par", "\n").replace("\\tab", "\t")
+    t = re.sub(r"\\'[0-9a-fA-F]{2}", " ", t)
+    t = re.sub(r"\\[a-zA-Z]+\d* ?", "", t)
+    t = t.replace("{", "").replace("}", "")
+    return t
+
+
+def _invert_end(end):
+    end = (end or "").lower()
+    if end in ("up", "upstream"):
+        return "us"
+    if end in ("dn", "downstream"):
+        return "ds"
+    return end
+
+
 def parse_compute_messages(text):
     """Invert-below-cell, weir-raised and iteration-cap records from HEC-RAS compute text.
 
-    Cell numbers in the messages are HEC-RAS's 1-based cell ids. Iteration records are grouped
-    by that 1-based id. Does not require an HDF."""
-    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    RAS 6.6 prints the 0-based mesh index (Raleigh: Cell 92513 / Cell # 46815 are
+    cell_min[92513] / [46815]). Same-line `name Culvert #1 Elev DS:` still parses; the
+    RAS 6.6 layout (connection on the previous line, colons after `of` / `station`,
+    iteration table `Cell #`) is accepted too. Does not require an HDF."""
+    text = _plain_compute_text(text)
     inverts, weirs, caps = [], [], []
     cap_by_cell = {}
+    last_conn = ""
+    in_iter_table = False
+
+    def add_cap(c, ln):
+        caps.append({"cell_1": c, "line": ln})
+        if c is not None:
+            cap_by_cell[c] = cap_by_cell.get(c, 0) + 1
+
+    def add_invert(name, culv, end, inv, cell, elev, ln):
+        inverts.append({
+            "connection": (name or "").strip(" :-"),
+            "culvert": culv,
+            "end": _invert_end(end),
+            "invert_ft": _round(inv, 3),
+            "cell_1": int(cell),
+            "cell_elev_ft": _round(elev, 3),
+            "line": ln,
+        })
+
     for raw in text.splitlines():
         ln = raw.strip()
         if not ln:
             continue
+        cm = _CONN_AT_RE.search(ln)
+        if cm:
+            last_conn = cm.group("name").strip()
+        if _ITER_HEADER_RE.search(ln):
+            in_iter_table = True
+            cells = [int(x) for x in _ITER_TABLE_CELL_RE.findall(ln)] or \
+                [int(x) for x in _ITER_CELL_RE.findall(ln)]
+            if cells:
+                for c in cells:
+                    add_cap(c, ln)
+            continue
+        table_cells = [int(x) for x in _ITER_TABLE_CELL_RE.findall(ln)]
+        if in_iter_table:
+            if table_cells:
+                for c in table_cells:
+                    add_cap(c, ln)
+                continue
+            in_iter_table = False
         for m in _INVERT_RE.finditer(ln):
-            end = m.group("end").lower()
-            if end in ("up", "upstream"):
-                end = "us"
-            elif end in ("dn", "downstream"):
-                end = "ds"
-            inverts.append({
-                "connection": m.group("name").strip(" :-"),
-                "culvert": m.group("culv"),
-                "end": end,
-                "invert_ft": _round(m.group("inv"), 3),
-                "cell_1": int(m.group("cell")),
-                "cell_elev_ft": _round(m.group("elev"), 3),
-                "line": ln,
-            })
+            add_invert(m.group("name"), m.group("culv"), m.group("end"),
+                       m.group("inv"), m.group("cell"), m.group("elev"), ln)
+            break
+        else:
+            m = _INVERT_CULV_RE.search(ln)
+            if m:
+                add_invert(last_conn, m.group("culv"), m.group("end"),
+                           m.group("inv"), m.group("cell"), m.group("elev"), ln)
         for m in _WEIR_RE.finditer(ln):
             ft = _round(m.group("ft"), 3)
             weirs.append({
+                "connection": last_conn,
                 "raise_ft": ft,
                 "station": _round(m.group("sta"), 3),
                 "flag": bool(ft is not None and ft >= WEIR_RAISE_FT - 1e-9),
                 "line": ln,
             })
+        if table_cells:
+            for c in table_cells:
+                add_cap(c, ln)
+            continue
         if _ITER_LINE_RE.search(ln):
             cells = [int(x) for x in _ITER_CELL_RE.findall(ln)]
             if not cells:
-                caps.append({"cell_1": None, "line": ln})
                 continue
             for c in cells:
-                caps.append({"cell_1": c, "line": ln})
-                cap_by_cell[c] = cap_by_cell.get(c, 0) + 1
+                add_cap(c, ln)
     by_cell = [{"cell_1": c, "count": n} for c, n in sorted(cap_by_cell.items(),
                                                             key=lambda kv: (-kv[1], kv[0]))]
     return {
@@ -291,7 +360,7 @@ def size_jumps(area, faces, xy, lines=(), n=None, ratio_warn=SIZE_JUMP_RATIO,
 
 
 def cells_1_to_0(cells, n):
-    """HEC-RAS compute-message / UI cell numbers are 1-based; mesh arrays are 0-based."""
+    """Explicit 1-based ids (1..n) onto 0-based mesh indexes."""
     out = []
     for c in cells or ():
         try:
@@ -303,16 +372,34 @@ def cells_1_to_0(cells, n):
     return out
 
 
+def mesh_cells_from_messages(cells, n):
+    """Printed compute-message cell numbers onto 0-based mesh indexes.
+
+    HEC-RAS 6.6 tables print the 0-based mesh index (Raleigh: Cell # 46815 is
+    cell_min[46815]). A printed n cannot be 0-based, so it is treated as 1-based."""
+    out = []
+    for c in cells or ():
+        try:
+            c = int(c)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= c < n:
+            out.append(c)
+        elif 1 <= c <= n:
+            out.append(c - 1)
+    return out
+
+
 def barrel_index_base(n, messages=None, cell_min=None, barrels=None):
     """0 if HDF barrel cell ids are 0-based (Faces Cell Indexes convention), 1 if they are
-    the 1-based numbers HEC-RAS prints.
+    1-based.
 
     A stored 0 cannot be 1-based; a stored n cannot be 0-based. Those beat elevation
-    matching. Compute-message 'Cell N cell elev: Z' is 1-based: when that elevation matches
-    cell_min[N-1] and not cell_min[N], a table that stores N is 1-based (Raleigh: both the
-    message and Barrels/Downstream Cells said 92513, whose bed is cell_min[92512]). A flat
-    bed matches both neighbours, so a tie falls through to 0-based rather than shifting
-    every barrel by one."""
+    matching. Compute-message 'Cell N cell elev: Z' on Raleigh matches cell_min[N]
+    (0-based: both the message and Barrels/Downstream Cells said 92513, whose bed is
+    cell_min[92513] = 2042.09). When that elevation matches cell_min[N-1] and not
+    cell_min[N], a table that stores N is 1-based. A flat bed matches both neighbours,
+    so a tie falls through to 0-based rather than shifting every barrel by one."""
     ids = []
     for b in barrels or ():
         ids.extend(int(c) for c in (b.get("cells") or ()) if c is not None)
@@ -586,6 +673,45 @@ def _int_cells(arr):
     return a
 
 
+def _barrel_cell_map(arr):
+    """Map barrel-row index -> [cell ids] from Barrels Upstream/Downstream Cells.
+
+    RAS 6.6 writes a compound table (Structure ID, Culv Group ID, Barrel ID, Cell
+    Index) with one row per connected cell, so row i is not barrel i. Barrel ID is
+    the 0-based index in Barrels/Attributes. A 1-d / 2-d int array (tests) has no
+    map and the caller indexes by barrel row."""
+    if arr is None or not getattr(arr.dtype, "names", None):
+        return None
+    cell = _field(arr, "cell index", "cell", "cells", "cell indexes")
+    bid = _field(arr, "barrel id", "barrel")
+    if cell is None or bid is None:
+        return None
+    from collections import defaultdict
+    out = defaultdict(list)
+    for i in range(len(np.atleast_1d(cell))):
+        try:
+            b, c = int(np.atleast_1d(bid)[i]), int(np.atleast_1d(cell)[i])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if c >= 0:
+            out[b].append(c)
+    return dict(out)
+
+
+def _structures_connection_names(cat):
+    """Geometry/Structures/Attributes Connection names, indexed by Structure ID."""
+    hits = cat.find("attributes", exact=True, under="structures")
+    for p, o in hits:
+        pl = p.replace("\\", "/").lower()
+        if "culvert" in pl or "barrel" in pl or "bridge" in pl:
+            continue
+        names = _names_from_table(_arr((p, o)), prefer=("connection", "sa 2d connection",
+                                                         "node name", "groupname"))
+        if names:
+            return names
+    return []
+
+
 def _polylines(cat, under=None, area=None):
     """HEC-RAS polyline tables: Attributes.Name + Polyline Info (start, count) + Points.
 
@@ -785,28 +911,54 @@ def _barrels_from_hdf(cat, f):
         _ds(cat, "attributes", exact=True, under="culvert groups")
     grp = _ds(cat, "attributes", exact=True, under="culvert groups")
     us_a, ds_a = _int_cells(_arr(us)), _int_cells(_arr(ds))
+    us_map, ds_map = _barrel_cell_map(_arr(us)), _barrel_cell_map(_arr(ds))
     att_a = _arr(att)
     grp_a = _arr(grp)
+    struct_names = _structures_connection_names(cat)
+    sid_col = _field(att_a, "structure id")
+    gid_col = _field(att_a, "culvert group id", "culv group id", "group id")
     conn_prefer = ("sa 2d connection", "connection", "conn name")
     names = (_names_from_table(att_a, prefer=conn_prefer)
              or _names_from_table(grp_a, prefer=conn_prefer)
              or _names_from_table(att_a) or _names_from_table(grp_a))
+    if struct_names and sid_col is not None:
+        sid_names = []
+        for i, sid in enumerate(np.atleast_1d(sid_col)):
+            try:
+                s = int(sid)
+            except (TypeError, ValueError):
+                s = -1
+            if 0 <= s < len(struct_names) and struct_names[s]:
+                sid_names.append(struct_names[s])
+            elif i < len(names):
+                sid_names.append(names[i])
+            else:
+                sid_names.append("")
+        if any(sid_names):
+            names = sid_names
     grp_conn = _names_from_table(grp_a, prefer=conn_prefer, fallback=False)
     inv_us = _field(att_a, "us invert", "upstream invert", "invert us", "inlet invert")
     inv_ds = _field(att_a, "ds invert", "downstream invert", "invert ds", "outlet invert")
-    if inv_us is None:
-        inv_us = _field(grp_a, "us invert", "upstream invert", "invert us")
-    if inv_ds is None:
-        inv_ds = _field(grp_a, "ds invert", "downstream invert", "invert ds")
+    # Culvert Groups inverts are per group. Join them by Culvert Group ID when that
+    # column exists; otherwise they are expanded by barrel counts below.
+    if gid_col is None:
+        if inv_us is None:
+            inv_us = _field(grp_a, "us invert", "upstream invert", "invert us")
+        if inv_ds is None:
+            inv_ds = _field(grp_a, "ds invert", "downstream invert", "invert ds")
     length = _field(att_a, "length", "culvert length") or _field(grp_a, "length", "culvert length")
     rise = _field(att_a, "rise", "height", "diameter") or _field(grp_a, "rise", "height", "diameter")
     span = _field(att_a, "span", "width") or _field(grp_a, "span", "width")
     mann = _field(att_a, "mannings n", "n value", "roughness") or _field(grp_a, "mannings n", "n value")
     shape = _field(att_a, "shape") or _field(grp_a, "shape")
     counts = _field(grp_a, "barrels", "number of barrels", "num barrels", "n barrels")
-    # how many barrels?
+    # how many barrels? RAS 6.6 US/DS Cells tables have one row per connected cell, not
+    # per barrel — count Barrels/Attributes (or inverts/names) when a Barrel ID map exists.
     n = 0
-    for a in (us_a, ds_a, inv_us, inv_ds, names):
+    sized = [inv_us, inv_ds, names, att_a]
+    if not (us_map or ds_map):
+        sized.extend([us_a, ds_a])
+    for a in sized:
         if a is None:
             continue
         n = max(n, len(a) if not isinstance(a, list) else len(a))
@@ -825,7 +977,9 @@ def _barrels_from_hdf(cat, f):
         mann = _expand_by_counts(mann, counts, n)
         shape = _expand_by_counts(shape, counts, n)
 
-    def row_cells(arr, i):
+    def row_cells(arr, mapped, i):
+        if mapped is not None:
+            return list(mapped.get(i) or [])
         if arr is None or i >= (arr.shape[0] if hasattr(arr, "shape") else len(arr)):
             return []
         row = np.atleast_1d(arr[i])
@@ -839,6 +993,35 @@ def _barrels_from_hdf(cat, f):
                 out.append(c)
         return out
 
+    if gid_col is not None and grp_a is not None:
+        # Barrels/Attributes Culvert Group ID is the Culvert Groups row. Pull that
+        # group's inverts when the barrel table itself has none.
+        for i, gid in enumerate(np.atleast_1d(gid_col)):
+            try:
+                g = int(gid)
+            except (TypeError, ValueError):
+                continue
+            if inv_us is None or (i < len(np.atleast_1d(inv_us)) and _inv_at(inv_us, i) is None):
+                got = _inv_at(_field(grp_a, "us invert", "upstream invert", "invert us"), g)
+                if got is not None:
+                    if inv_us is None:
+                        inv_us = [None] * n
+                    elif not isinstance(inv_us, list):
+                        inv_us = list(np.atleast_1d(inv_us))
+                    while len(inv_us) < n:
+                        inv_us.append(None)
+                    inv_us[i] = got
+            if inv_ds is None or (i < len(np.atleast_1d(inv_ds)) and _inv_at(inv_ds, i) is None):
+                got = _inv_at(_field(grp_a, "ds invert", "downstream invert", "invert ds"), g)
+                if got is not None:
+                    if inv_ds is None:
+                        inv_ds = [None] * n
+                    elif not isinstance(inv_ds, list):
+                        inv_ds = list(np.atleast_1d(inv_ds))
+                    while len(inv_ds) < n:
+                        inv_ds.append(None)
+                    inv_ds[i] = got
+
     group_names = grp_conn if (c and grp_conn and len(grp_conn) == len(c)) else names
     group_i = _indexes_from_group_counts(n, group_names, counts)
     if group_i is None:
@@ -849,8 +1032,8 @@ def _barrels_from_hdf(cat, f):
         name = names[i] if i < len(names) else "barrel {}".format(i + 1)
         origin = "guess" if is_guessed_name(name) else "surveyed"
         culvert_i = group_i[i]
-        for end, cells, invs in (("us", row_cells(us_a, i), inv_us),
-                                 ("ds", row_cells(ds_a, i), inv_ds)):
+        for end, cells, invs in (("us", row_cells(us_a, us_map, i), inv_us),
+                                 ("ds", row_cells(ds_a, ds_map, i), inv_ds)):
             inv = None
             if invs is not None and i < len(np.atleast_1d(invs)):
                 inv = _num(np.atleast_1d(invs)[i])
@@ -903,7 +1086,17 @@ def _messages_from_cat(cat):
     hits = cat.find("compute messages")
     if not hits:
         return ""
-    return he._h5_text(hecras._read(hits[0][1]))
+
+    def _rank(path):
+        p = (path or "").lower()
+        if "(text)" in p or p.endswith("text"):
+            return 0
+        if "(rtf)" in p or "rtf" in p.rsplit("/", 1)[-1]:
+            return 2
+        return 1
+
+    hits = sorted(hits, key=lambda h: (_rank(h[0]), len(h[0])))
+    return _plain_compute_text(he._h5_text(hecras._read(hits[0][1])))
 
 
 def _unit_to_ft(cat, path, fallback="us"):
@@ -1041,7 +1234,7 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
                      "largest neighbour area ratio {}x ({} faces over {}x, {} of them within "
                      "{:g} cells of a BC or breakline); worst cells {} / {} at {:.1f}x".format(
                          mx, jumps["n_faces_over"], SIZE_JUMP_RATIO, jumps["n_priority"],
-                         SIZE_JUMP_NEAR_CELLS, w["cells_1"][0], w["cells_1"][1], w["ratio"]))
+                         SIZE_JUMP_NEAR_CELLS, w["cells"][0], w["cells"][1], w["ratio"]))
             elif jumps["n_faces_over"]:
                 _add(checks, "size jump", "warn",
                      "largest neighbour area ratio {}x ({} faces over {}x); none next to a "
@@ -1102,7 +1295,7 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
                  "{} barrel end(s) below the connected 2D cell (worst {} {} {} ft below cell(s) "
                  "{}; HEC-RAS cell min {:.2f} to {:.2f} ft)".format(
                      len(inverts), worst["connection"], worst["end"], worst["deficit_ft"],
-                     ", ".join(str(c) for c in worst["cells_1"]),
+                     ", ".join(str(c) for c in worst["cells"]),
                      worst["lowest_cell_min_ft"], worst["highest_cell_min_ft"]))
             for r in inverts:
                 report["features"].append({
@@ -1115,7 +1308,7 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
 
         # 3. compute messages (parsed above so barrel cell numbering can use them)
         # merge message inverts that the barrel table missed
-        seen = {(r["connection"].lower(), r["end"], r.get("cells_1", [None])[0]) for r in inverts}
+        seen = {(r["connection"].lower(), r["end"], (r.get("cells") or [None])[0]) for r in inverts}
         extra = 0
         for mrec in msg["inverts_below_cell"]:
             key = (mrec["connection"].lower(), mrec["end"], mrec["cell_1"])
@@ -1166,8 +1359,8 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
             }
             report["max_ws_error_ft"] = report["ws_error"]["max_ft"]
         cap_cells_1 = msg.get("iteration_cap_cell_ids") or [
-            h["cell_1"] for h in msg["iteration_by_cell"] if h.get("cell_1")]
-        cap_cells_0 = cells_1_to_0(cap_cells_1, n)
+            h["cell_1"] for h in msg["iteration_by_cell"] if h.get("cell_1") is not None]
+        cap_cells_0 = mesh_cells_from_messages(cap_cells_1, n)
         near_model = STEEP_NEAR_FT / to_ft if to_ft else STEEP_NEAR_FT
         if faces is not None:
             steep = steep_channel_faces(z_ft, faces, xy, chan_lines, error_ft=err_ft
@@ -1185,7 +1378,7 @@ def assess(hdf, messages_text=None, g01=None, area=None, units_fallback=None):
                 _add(checks, "steep channel faces", "warn",
                      "{} channel cell(s) with a steep neighbour bed and a high WSE error or "
                      "iteration cap (worst cell {} drop {} ft, WSE error {} ft)".format(
-                         steep["n_flagged"], w["cell_1"], w["bed_drop_ft"], w["ws_error_ft"]))
+                         steep["n_flagged"], w["cell"], w["bed_drop_ft"], w["ws_error_ft"]))
                 for r in steep["cells"]:
                     report["features"].append({
                         "kind": "cell", "check": "steep channel face",
@@ -1334,7 +1527,7 @@ def markdown_report(report):
               "| Cells | Ratio | Areas | Near BC / breakline |", "|---|---|---|---|"]
         for r in jumps["worst"]:
             L.append("| {} | {}x | {} | {} |".format(
-                " / ".join(str(c) for c in r["cells_1"]), r["ratio"],
+                " / ".join(str(c) for c in r["cells"]), r["ratio"],
                 ", ".join(str(a) for a in r["areas"]),
                 "yes" if r["priority"] else ""))
         L.append("")
@@ -1350,7 +1543,7 @@ def markdown_report(report):
         for r in inv:
             L.append("| {} | {} | {} | {} | {} | {} / {} | {} |".format(
                 r["connection"], r["end"], r["origin"], r["invert_ft"],
-                ", ".join(str(c) for c in r["cells_1"]),
+                ", ".join(str(c) for c in r["cells"]),
                 r["lowest_cell_min_ft"], r["highest_cell_min_ft"],
                 r["proposed_ft"] if r.get("apply") else "flag only"))
         L.append("")
@@ -1358,9 +1551,10 @@ def markdown_report(report):
     weirs = [w for w in (msg.get("weir_raised") or []) if w.get("flag")]
     if weirs:
         L += ["## Weir raised (compute messages)", "",
-              "| Station | Raise (ft) |", "|---|---|"]
+              "| Connection | Station | Raise (ft) |", "|---|---|---|"]
         for w in weirs[:50]:
-            L.append("| {} | {} |".format(w["station"], w["raise_ft"]))
+            L.append("| {} | {} | {} |".format(w.get("connection") or "",
+                                               w["station"], w["raise_ft"]))
         L.append("")
     head = msg.get("iteration_caps_head") or msg.get("iteration_by_cell") or []
     if head:
@@ -1375,7 +1569,7 @@ def markdown_report(report):
               "| Cell | Bed drop (ft) | WSE error (ft) | Iteration cap |", "|---|---|---|---|"]
         for r in steep:
             L.append("| {} | {} | {} | {} |".format(
-                r["cell_1"], r["bed_drop_ft"], r["ws_error_ft"],
+                r["cell"], r["bed_drop_ft"], r["ws_error_ft"],
                 "yes" if r.get("iteration_cap") else ""))
         L.append("")
     if report.get("notes"):

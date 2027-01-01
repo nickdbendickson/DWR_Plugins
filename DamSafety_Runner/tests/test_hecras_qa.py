@@ -70,6 +70,61 @@ def hecras_qa_parses_invert_weir_and_iteration_messages():
     assert empty["iteration_cap_count"] == 0 and empty["inverts_below_cell"] == []
 
 
+RALEIGH_TEXT_MSGS = """
+The SA 2D Connection at  GUESS stream cro  Downstream
+has a culvert lower than the cell it is connected to.
+  Culvert #1    Elev DS:  2038.75  Cell            92513  cell elev:   2042.09
+
+The SA 2D Connection at  guess_ SARP cr 2  Downstream
+  Culvert #1    Elev DS:  2120.40  Cell            68335  cell elev:   2121.13
+
+The SA 2D Connection at  NBI 000000030155  Downstream
+
+  The weir was raised a maximum of:     1.48 at station:   293.23
+
+  The weir was raised a maximum of:     0.05 at station:   336.91
+
+Maximum iteration location\t\tCell\t WSEL\tERROR\tITERATIONS
+
+01JAN2000 00:00:12  Downstream\tCell #\t     83617\t 2149.66\t   0.010\t20
+01JAN2000 00:00:14  Downstream\tCell #\t     46815\t 1770.00\t   8.440\t20
+01JAN2000 00:00:16  Downstream\tCell #\t     46815\t 1770.10\t   8.400\t20
+"""
+
+RALEIGH_RTF_MSGS = (
+    r"{\rtf1\ansi" "\n"
+    r"\par The SA 2D Connection at  GUESS stream cro  Downstream" "\n"
+    r"\par   Culvert #1    Elev DS:  2038.75  Cell            92513  cell elev:   2042.09" "\n"
+    r"\par   The weir was raised a maximum of:     1.48 at station:   293.23" "\n"
+    r"\par Maximum iteration location" "\n"
+    r"\par 01JAN2000 00:00:12  Downstream\tab Cell #\tab      46815\tab  1770.00\tab    8.440\tab 20" "\n"
+    r"}"
+)
+
+
+@test
+def hecras_qa_parses_ras66_text_layout_and_rtf():
+    """RAS 6.6: connection on the previous line, colons after of/station, Cell # table."""
+    m = qa.parse_compute_messages(RALEIGH_TEXT_MSGS)
+    ds = next(r for r in m["inverts_below_cell"] if r["cell_1"] == 92513)
+    assert ds["connection"] == "GUESS stream cro" and abs(ds["invert_ft"] - 2038.75) < 1e-9, ds
+    sarp = next(r for r in m["inverts_below_cell"] if r["cell_1"] == 68335)
+    assert sarp["connection"] == "guess_ SARP cr 2", sarp
+    weir = next(w for w in m["weir_raised"] if abs(w["raise_ft"] - 1.48) < 1e-9)
+    assert weir["flag"] is True and weir["station"] == 293.23, weir
+    assert weir["connection"] == "NBI 000000030155", weir
+    small = next(w for w in m["weir_raised"] if abs(w["raise_ft"] - 0.05) < 1e-9)
+    assert small["flag"] is False, small
+    by = {h["cell_1"]: h["count"] for h in m["iteration_by_cell"]}
+    assert by[46815] == 2 and by[83617] == 1, by
+    assert m["iteration_cap_count"] == 3 and None not in m["iteration_cap_cell_ids"], m
+    rtf = qa.parse_compute_messages(RALEIGH_RTF_MSGS)
+    assert any(r["cell_1"] == 92513 and r["connection"] == "GUESS stream cro"
+               for r in rtf["inverts_below_cell"]), rtf["inverts_below_cell"]
+    assert any(abs(w["raise_ft"] - 1.48) < 1e-9 for w in rtf["weir_raised"]), rtf["weir_raised"]
+    assert 46815 in rtf["iteration_cap_cell_ids"], rtf
+
+
 # --- size jumps --------------------------------------------------------------------------
 def _grid_faces(n=N):
     faces = []
@@ -140,21 +195,28 @@ def hecras_qa_invert_uses_hecras_connected_cells_not_a_predicted_cell():
 
 @test
 def hecras_qa_hdf_barrel_cells_follow_compute_message_numbering():
-    """Raleigh: the message and Barrels/Downstream Cells both said 92513; that is 1-based
-    (cell_min[92512] = 2042.09). Without the message, a stored 0 is 0-based."""
+    """Raleigh DWR-2710 stores 0-based cell ids (message Cell 92513 matches
+    cell_min[92513] = 2042.09). A 1-based table is still detected when the message
+    elevation matches cell_min[N-1] and not cell_min[N]. Stored 0 is 0-based."""
     n = 94716
     z = np.zeros(n)
-    z[92512] = 2042.09
-    z[92513] = 2038.70
+    z[92513] = 2042.09
+    z[92512] = 2038.70
     barrels = [{"connection": "GUESS stream cro", "end": "ds", "invert_ft": 2038.75,
                 "cells": [92513], "origin": "guess"}]
     msg = qa.parse_compute_messages(
         "GUESS stream cro Culvert #1 Elev DS: 2038.75 Cell 92513 cell elev: 2042.09")
     aligned = qa.align_barrel_cells(barrels, n, messages=msg, cell_min=z)
-    assert aligned[0]["cells"] == [92512] and aligned[0]["hdf_cell_base"] == 1, aligned
+    assert aligned[0]["cells"] == [92513] and aligned[0]["hdf_cell_base"] == 0, aligned
     hit = qa.invert_vs_connected_cells(aligned, z)
-    assert hit and hit[0]["cells"] == [92512], hit
+    assert hit and hit[0]["cells"] == [92513], hit
     assert abs(hit[0]["deficit_ft"] - (2042.09 - 2038.75)) < 1e-6, hit
+    # synthetic 1-based: message elev matches cell_min[N-1]
+    z1 = np.zeros(n)
+    z1[92512] = 2042.09
+    z1[92513] = 2038.70
+    one = qa.align_barrel_cells(barrels, n, messages=msg, cell_min=z1)
+    assert one[0]["cells"] == [92512] and one[0]["hdf_cell_base"] == 1, one
     # no message, stored 0 => 0-based
     raw = qa.align_barrel_cells(
         [{"connection": "x", "end": "us", "invert_ft": 0.0, "cells": [0, 8]}], 36)
@@ -221,6 +283,68 @@ def hecras_qa_identical_barrels_share_a_culvert_group():
         4, ["GUESS stream cro"] * 4,
         [2044.0] * 4, [2038.75] * 4,
         extras=[qa._expand_by_counts([105.0, 80.0], [3, 1], 4)]) == [0, 0, 0, 1]
+
+
+@test
+def hecras_qa_barrel_cells_group_by_barrel_id_not_row_index():
+    """RAS 6.6 Upstream/Downstream Cells have one row per connected cell. Row 10 is
+    not barrel 10; Barrel ID 18 holds cell 92513 for GUESS stream cro (Structure ID 19)."""
+    dt = np.dtype([("Structure ID", "<i4"), ("Culv Group ID", "<i4"),
+                   ("Barrel ID", "<i4"), ("Cell Index", "<i4")])
+    # extra rows so a row-index join would attach cell 100 / 92831 to barrel 0
+    ds = np.array([(1, 0, 99, 100), (8, 7, 98, 92831), (19, 18, 0, 92513),
+                   (23, 22, 1, 68335)], dtype=dt)
+    us = np.array([(19, 18, 0, 92521)], dtype=dt)
+    mapped = qa._barrel_cell_map(ds)
+    assert mapped[0] == [92513] and mapped[1] == [68335], mapped
+    assert 99 in mapped and mapped[99] == [100]
+    assert qa._barrel_cell_map(us)[0] == [92521]
+    st = np.array([(b"Dam",), (b"GUESS stream 10",)] + [(b"",)] * 17
+                  + [(b"GUESS stream cro",)] + [(b"",)] * 3 + [(b"guess_ SARP cr 2",)],
+                  dtype=[("Connection", "S32")])
+    assert len(st) == 24
+    ba = np.array([(19, 18, b"Barrel #1"), (23, 22, b"Barrel #1")],
+                  dtype=[("Structure ID", "<i4"), ("Culvert Group ID", "<i4"),
+                         ("Name", "S16")])
+    ga = np.zeros(23, dtype=[("Structure ID", "<i4"), ("Name", "S12"),
+                             ("US Invert", "<f4"), ("DS Invert", "<f4"), ("Barrels", "<i4")])
+    ga[18] = (19, b"Culvert #1", 2040.52, 2038.75, 1)
+    ga[22] = (23, b"Culvert #1", 2120.20, 2120.40, 1)
+    layout, root = th._mesh_layout(ghost=False, min_elev=True)
+    g = GEO.format("Perimeter 1")
+    z = np.zeros(N * N)
+    layout[g + "Cells Minimum Elevation"] = (z, {"Units": np.bytes_(b"ft")})
+    layout["Geometry/Structures/Attributes"] = (st, {})
+    layout["Geometry/Structures/Culvert Groups/Attributes"] = (ga, {})
+    layout["Geometry/Structures/Culvert Groups/Barrels/Attributes"] = (ba, {})
+    layout["Geometry/Structures/Culvert Groups/Barrels/Downstream Cells"] = (ds, {})
+    layout["Geometry/Structures/Culvert Groups/Barrels/Upstream Cells"] = (us, {})
+    src = th._FakeH5(layout, root)
+    cat = th.hecras.Catalog(src) if hasattr(th, "hecras") else None
+    from nd_breach_runner.core import hecras as hecras_mod
+    cat = hecras_mod.Catalog(src)
+    barrels = qa._barrels_from_hdf(cat, src)
+    by = {(b["connection"], b["end"]): b for b in barrels}
+    assert by[("GUESS stream cro", "ds")]["cells"] == [92513], barrels
+    assert by[("GUESS stream cro", "ds")]["invert_ft"] == 2038.75, barrels
+    assert by[("guess_ SARP cr 2", "ds")]["cells"] == [68335], barrels
+    assert by[("GUESS stream cro", "us")]["cells"] == [92521], barrels
+    assert by[("GUESS stream cro", "ds")]["origin"] == "guess"
+
+
+@test
+def hecras_qa_prefers_compute_messages_text_over_rtf():
+    layout, root = th._mesh_layout(ghost=False, min_elev=True)
+    layout["Results/Summary/Compute Messages (rtf)"] = (
+        np.array([b"{\\rtf1 this is rtf only}"]), {})
+    layout["Results/Summary/Compute Messages (text)"] = (
+        np.array([RALEIGH_TEXT_MSGS.encode()]), {})
+    src = th._FakeH5(layout, root)
+    from nd_breach_runner.core import hecras as hecras_mod
+    cat = hecras_mod.Catalog(src)
+    text = qa._messages_from_cat(cat)
+    assert "GUESS stream cro" in text and "\\rtf" not in text[:40], text[:80]
+    assert "Cell #" in text and "46815" in text
 
 
 @test
@@ -300,9 +424,10 @@ def hecras_qa_steep_faces_need_channel_and_error_or_cap():
     hit = qa.steep_channel_faces(z, faces, xy, chan, error_ft=err, n=n)
     assert hit["n_flagged"] >= 1 and hit["cells"][0]["cell"] == 7, hit
     cap = qa.steep_channel_faces(z, faces, xy, chan, error_ft=np.zeros(n),
-                                 cap_cells=[7], n=n)          # 0-based; messages use cells_1_to_0
+                                 cap_cells=[7], n=n)          # 0-based mesh index
     assert cap["n_flagged"] >= 1, cap
     assert qa.cells_1_to_0([8, 1, 0, 36], n=n) == [7, 0, 35]
+    assert qa.mesh_cells_from_messages([8, 1, 0, 36], n=n) == [8, 1, 0, 35]
 
 
 # --- storage / health --------------------------------------------------------------------
