@@ -332,7 +332,9 @@ def boann_condition_limits_are_metres_on_a_dem_in_feet():
     25 ft, so a sound carve was refused and one through a house lot was not."""
     from nd_breach_runner.core.metalterrain import condition as C
     fgt = (FX0, DX / FT, 0.0, FY0, 0.0, -DX / FT)
-    house = ((ROAD + 0.5) * DX, (NY // 2 + 0.5) * DX + 15.0)         # m east and south of the corner
+    # m east and south of the corner. 1 m off the middle of a cell: from the middle, the 25 m margin
+    # ends exactly on a cell edge, and rounding (not the same on a Mac) picks the cells it touches
+    house = ((ROAD + 0.5) * DX + 1.0, (NY // 2 + 0.5) * DX + 15.0)
     with _folder() as p:
         layers = (_points(p("e911_m.geojson"), (X0 + house[0], Y0 - house[1]), 26914),
                   _points(p("e911_ft.geojson"), (FX0 + house[0] / FT, FY0 - house[1] / FT), 2265))

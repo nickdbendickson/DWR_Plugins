@@ -42,6 +42,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 
 import numpy as np
@@ -3055,6 +3056,7 @@ def _run_dam_claimed(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy
     then, when the setting is on and the ACC fast-flow check flags it, the same dam on Boann FV1
     (_steep_fv1_rerun, 3.112.0)."""
     log = log or (lambda m: None)
+    stormmod.prepare(st)                  # 3.210.0: the storm's soils layers, before any key
     if not steep_fv1_wanted(st):
         return _run_dam_refined(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy,
                                 progress, log, cancel)
@@ -3289,7 +3291,7 @@ def _place_culverts(st, dam, path, bounds, terrain_src, cs, model_dir, report, w
     """The culverts of a model domain: the guesses where the flow path meets a road, the SARP /
     USGS crossing points, the inventory's culverts and the user's, sized, listed in
     culvert_candidates.csv and added to st.structures (moved out of _run_dam_once unchanged in
-    3.210.0, so that a domain that grows can be given its culverts again)."""
+    3.211.0, so that a domain that grows can be given its culverts again)."""
     candidates = list(getattr(st, "culvert_candidates", None) or [])
     if not candidates:
         roads = getattr(st, "road_lines", None) or []
@@ -3521,13 +3523,14 @@ CULVERT_REPORT_KEYS = ("user_culverts", "culvert_crossing_points", "culvert_inve
 
 
 class _DomainCulverts:
-    """3.210.0: the culverts of a domain that may grow. They were placed once, inside the first
+    """3.211.0: the culverts of a domain that may grow. They were placed once, inside the first
     domain, so an inventory or user culvert in the ground a later pass added was left out and its
     road stood as a wall. place(bounds) starts from what the run was given each time, so a pass
     has the culverts a first domain of that size would have had."""
 
-    def __init__(self, st, warnings, report, place):
+    def __init__(self, st, warnings, report, place, model_dir):
         self.st, self.warnings, self.report, self._place = st, warnings, report, place
+        self.model_dir, self.placed = model_dir, False
         self.structures = list(st.structures or [])
         self.inventory = list(getattr(st, "culvert_inventory", None) or [])
         self.said = []
@@ -3536,14 +3539,25 @@ class _DomainCulverts:
         """Place the culverts of `bounds`; returns how many structures were added."""
         self.st.structures = list(self.structures)
         self.st.culvert_inventory = list(self.inventory)
-        for k in CULVERT_REPORT_KEYS:
+        for k in CULVERT_REPORT_KEYS + ("structures", "structures_used"):
             self.report.pop(k, None)
+        if self.placed:                  # files written only when a domain has something to list
+            for name in ("culverts.geojson", "culvert_candidates.csv", "structures.json"):
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(os.path.join(self.model_dir, name))
+        self.placed = True
         # the smaller domain's counts are out of date
         self.warnings[:] = [w for w in self.warnings if w not in self.said]
         before = list(self.warnings)
         self._place(bounds)
         self.said = [w for w in self.warnings if w not in before]
         return len(self.st.structures) - len(self.structures)
+
+    def outdated(self, warning):
+        """Is this checkpoint warning one of place()'s, but with a smaller domain's numbers?"""
+        def text(w):
+            return re.sub(r"\d+", "#", w)
+        return warning not in self.said and text(warning) in {text(w) for w in self.said}
 
 
 def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=None,
@@ -4353,11 +4367,11 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                        plan is not None, warnings, log)
     np.savetxt(os.path.join(model_dir, "flow_trace.csv"), np.asarray(path), delimiter=",",
                header="x,y", comments="", fmt="%.2f")
-    # 3.210.0: placed for the domain the next pass runs on. A resumed run has that domain in its
-    # checkpoint; a finished flood from before 3.210.0 ran with the first domain's culverts only,
+    # 3.211.0: placed for the domain the next pass runs on. A resumed run has that domain in its
+    # checkpoint; a finished flood from before 3.211.0 ran with the first domain's culverts only,
     # and keeps them.
     culverts = _DomainCulverts(st, warnings, report, lambda b: _place_culverts(
-        st, dam, path, b, terrain_src, cs, model_dir, report, warnings, log))
+        st, dam, path, b, terrain_src, cs, model_dir, report, warnings, log), model_dir)
     culvert_bounds = bounds
     if state.resumed and plan is None:
         culvert_bounds = tuple(state.get("culvert_bounds") or (
@@ -4666,7 +4680,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 sgc=chans,
                 terrain_breach=tb_spec,
                 culverts=cv_links,
-                storm=stormmod.settings_storm(st),
+                storm=stormmod.settings_storm(st, log),
                 breaklines=opened_breaklines(dem),
                 **stable_kw())
         lst = settings()
@@ -4966,7 +4980,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     if state.resumed and saved_warn:
         # what the crest burn did is written once, at the end (_crest_burn_report)
         warnings += [w for w in saved_warn if w not in warnings
-                     and not w.startswith("Crest burn")]
+                     and not w.startswith("Crest burn") and not culverts.outdated(w)]
     if state.resumed and iterations:
         bounds = tuple(state.get("next_bounds", bounds))
         sim_time = state.get("next_sim_time", sim_time)
@@ -5343,7 +5357,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                             if rec.get("edge_volume_pct", {}).get(e) else "")
                     for e, v in sorted(rec["growth_mi"].items()))))
             bounds = new_bounds
-            # 3.210.0: the added ground has culverts too
+            # 3.211.0: the added ground has culverts too
             culvert_bounds = bounds
             _n = culverts.place(bounds)
             if _n != n_culverts:

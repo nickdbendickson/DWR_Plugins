@@ -191,5 +191,5 @@ assert r["N"] == 1 and os.path.exists(os.path.join(work, "b4", "DWR-1", bm.SUMMA
 alg = CompareReference(); alg.initAlgorithm()
 assert "ft" in alg._params["THRESH_FT"].description and alg._params["THRESH_FT"].defaultValue == 1.0
 print("OK (tool 11 against the test doubles)")
-shutil.rmtree(work)
+shutil.rmtree(work, ignore_errors=True)        # Windows can hold a file just read for a moment longer
 print("OK")

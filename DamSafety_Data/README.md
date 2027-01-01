@@ -102,7 +102,7 @@ writes it twice from the same download, into a folder you pick:
 
 | Folder | Format | What reads it |
 |---|---|---|
-| `ND_Dam_Suite_Pack/` | 2: one GeoPackage per layer (structures, roads, railroads, lifelines, hydro, dwr, hifld, barriers, boundaries, landcover), `manifest.json`, `LAYERS.txt` | Setup, Hazard, Runner, Screening |
+| `ND_Dam_Suite_Pack/` | 2: one GeoPackage per layer (structures, roads, railroads, lifelines, hydro, dwr, hifld, barriers, boundaries, landcover, soils), `manifest.json`, `LAYERS.txt` | Setup, Hazard, Runner, Screening |
 | `nd_offline_pack/nd_offline_pack.sqlite` + `manifest.json` | 1: every vector layer in one file (no raster; the manifest's `rasters_not_included` says so) | older plugin versions |
 | `ND_Dam_Suite_Pack_build/` | the work file and downloads | resume only; delete after the build if you like |
 
@@ -166,6 +166,13 @@ writes it twice from the same download, into a folder you pick:
   `provenance.json` keeps them for resumed builds.
 - NLCD 2021 comes from the MRLC WCS; when that is down, from the Esri Annual NLCD image
   service (year 2021, same class codes); the manifest names the source used.
+- USDA soils (1.13.0): `soils/SSURGO_hydrologic_group.gpkg` (1 to 4 = A to D; 5 to 7 = A/D, B/D,
+  C/D; 0 = none) and `soils/SSURGO_soil_texture.gpkg` (1 sand, 2 loamy sand, 3 sandy loam, 4 loam,
+  5 silt loam, 6 sandy clay loam, 7 clay loam, 8 silty clay loam, 9 sandy clay, 10 silty clay,
+  11 clay; 0 = none), 30 m on the land cover's grid. Map units: gNATSGO (SSURGO, with STATSGO2 in
+  its gaps) from the SoilWeb service; attributes: USDA Soil Data Access. One value per map unit:
+  its dominant-condition group, and the uppermost mineral horizon of its largest major soil. Used
+  by the Runner's storm losses (`STORM_SOILS`).
 - Command line: `python3 -m DamSafety_Data.pack_build --out <folder> [--bbox w,s,e,n]
   [--only NAME,...] [--hifld-folder DIR] [--list] [--verify]`.
 
