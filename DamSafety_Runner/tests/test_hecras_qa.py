@@ -187,6 +187,18 @@ def hecras_qa_flat_bed_tie_keeps_zero_based_barrel_ids():
 
 
 @test
+def hecras_qa_identical_barrels_share_a_culvert_group():
+    """HDF barrel rows are not Connection Culv= lines. Three identical barrels are group 0;
+    a later invert pair is group 1."""
+    names = ["GUESS stream cro"] * 4
+    us = [2044.00, 2044.00, 2044.00, 2044.00]
+    ds = [2038.75, 2038.75, 2038.75, 2040.00]
+    assert qa.culvert_group_indexes(4, names, us, ds) == [0, 0, 0, 1]
+    # a different connection name starts its own Culv index at 0
+    assert qa.culvert_group_indexes(2, ["a", "b"], [1.0, 1.0], [2.0, 2.0]) == [0, 0]
+
+
+@test
 def hecras_qa_zero_area_neighbour_does_not_skip_size_jumps():
     """A zero-area neighbour is inf, not a skip of the finite 10x jump."""
     n = N
@@ -414,6 +426,34 @@ def hecras_qa_invert_copy_applies_only_accepted_guesses_and_never_the_input():
         lines_t = [ln for ln in text_t.splitlines() if ln.startswith("Connection Culv=")]
         assert "2038.75" in lines_t[0] and "{:.2f}".format(second["proposed_ft"]) in lines_t[1]
         assert "{:.2f}".format(second["proposed_ft"]) not in lines_t[0]
+        # three identical barrels of one Culv group: one line, highest accepted reseat
+        triple = (
+            "Connection=GUESS stream cro,1.0,2.0\r\n"
+            "Connection Culv=1,3.000,,105.00,0.0130,0.500,1.000,1,1,2044.00,2038.75, 3 ,Culvert #1  , 0 ,\r\n"
+            "Connection Culv=1,3.000,,80.00,0.0130,0.500,1.000,1,1,2044.00,2040.00, 1 ,Culvert #2  , 0 ,\r\n"
+        )
+        src_g = os.path.join(d, "triple.g01")
+        dest_g = os.path.join(d, "triple_copy.g01")
+        with open(src_g, "w", encoding="latin-1", newline="") as f:
+            f.write(triple)
+        z_g = np.array([0.0] * 13 + [2042.09, 2050.00])
+        report_g = {"inverts": qa.invert_vs_connected_cells(
+            [{"connection": "GUESS stream cro", "end": "ds", "invert_ft": 2038.75,
+              "cells": [13], "origin": "guess", "culvert_i": 0},
+             {"connection": "GUESS stream cro", "end": "ds", "invert_ft": 2038.75,
+              "cells": [14], "origin": "guess", "culvert_i": 0}], z_g), "to_ft": 1.0}
+        items_g = qa.invert_change_items(report_g)
+        acc_g = os.path.join(d, "accept_g.csv")
+        with open(acc_g, "w", encoding="utf-8") as f:
+            f.write("item_id,accept,proposed_ft\n")
+            for it in items_g:
+                f.write("{},yes,{}\n".format(it["item_id"], it["proposed_ft"]))
+        qa.propose_invert_copy(src_g, report_g, dest_g, accept=qa.read_accept(acc_g))
+        text_g = open(dest_g, encoding="latin-1").read()
+        lines_g = [ln for ln in text_g.splitlines() if ln.startswith("Connection Culv=")]
+        want = max(it["proposed_ft"] for it in items_g)
+        assert "{:.2f}".format(want) in lines_g[0] and "2040.00" in lines_g[1]
+        assert "2038.75" not in lines_g[0]
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

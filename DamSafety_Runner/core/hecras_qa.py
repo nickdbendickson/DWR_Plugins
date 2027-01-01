@@ -643,6 +643,46 @@ def _break_and_bc_lines(cat, area):
     return breaks, bcs, channel
 
 
+def _inv_at(arr, i):
+    if arr is None:
+        return None
+    a = np.atleast_1d(arr)
+    if i >= len(a):
+        return None
+    return _num(a[i])
+
+
+def _same_num(a, b, tol=0.02):
+    if a is None and b is None:
+        return True
+    if a is None or b is None:
+        return False
+    return abs(float(a) - float(b)) <= tol
+
+
+def culvert_group_indexes(n, names, inv_us, inv_ds):
+    """Per HDF barrel row, the Connection Culv= index under that connection.
+
+    Identical consecutive barrels (same name and both inverts) are one culvert group —
+    one `Connection Culv=` line with barrel count > 1. A later invert pair is the next
+    group. Counting every barrel row as its own group would shift later Culv lines."""
+    last = {}
+    nxt = {}
+    out = []
+    for i in range(int(n or 0)):
+        name = names[i] if i < len(names) else "barrel {}".format(i + 1)
+        u, d = _inv_at(inv_us, i), _inv_at(inv_ds, i)
+        prev = last.get(name)
+        if prev is not None and _same_num(prev[0], u) and _same_num(prev[1], d):
+            gi = prev[2]
+        else:
+            gi = nxt.get(name, 0)
+            nxt[name] = gi + 1
+        last[name] = (u, d, gi)
+        out.append(gi)
+    return out
+
+
 def _barrels_from_hdf(cat, f):
     """Barrel ends and the cells HEC-RAS connected them to, from Geometry/Structures."""
     us = _ds(cat, ("upstream", "cells"), under="culvert") or \
@@ -688,13 +728,12 @@ def _barrels_from_hdf(cat, f):
                 out.append(c)
         return out
 
+    group_i = culvert_group_indexes(n, names, inv_us, inv_ds)
     barrels = []
-    seen_name = {}
     for i in range(n):
         name = names[i] if i < len(names) else "barrel {}".format(i + 1)
         origin = "guess" if is_guessed_name(name) else "surveyed"
-        culvert_i = seen_name.get(name, 0)
-        seen_name[name] = culvert_i + 1
+        culvert_i = group_i[i]
         for end, cells, invs in (("us", row_cells(us_a, i), inv_us),
                                  ("ds", row_cells(ds_a, i), inv_ds)):
             inv = None
@@ -1377,8 +1416,15 @@ def propose_invert_copy(g01, report, dest, accept=None, overwrite=False):
         it["accept"] = "yes"
         old_native = None if it["invert_ft"] is None else it["invert_ft"] / to_ft
         new_native = None if it["proposed_ft"] is None else it["proposed_ft"] / to_ft
-        applied_map[(it["connection"].lower(), int(it.get("culvert_i") or 0), it["end"])] = (
-            _round(old_native, 2), new_native)
+        key = (it["connection"].lower(), int(it.get("culvert_i") or 0), it["end"])
+        old_r, new_r = _round(old_native, 2), new_native
+        prev = applied_map.get(key)
+        if prev is None:
+            applied_map[key] = (old_r, new_r)
+        else:
+            prev_old, prev_new = prev
+            if new_r is not None and (prev_new is None or new_r > prev_new):
+                applied_map[key] = (prev_old if prev_old is not None else old_r, new_r)
     with open(g01, encoding="latin-1", newline="") as f:
         text = f.read()
     new, n_fields = _rewrite_g01_inverts(text, applied_map)
