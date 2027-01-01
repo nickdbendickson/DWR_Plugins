@@ -211,7 +211,10 @@ def from_terrain(terrain_src, dam_xy, half_m=SAMPLE_HALF_M, cell_m=SAMPLE_CELL_M
         g = terrain_src.read((x - half, y - half, x + half, y + half), cell)
         z = getattr(g, "data", g)
         return from_array(z, cell)
-    except Exception:
+    except Exception as e:
+        from .lisflood import Cancelled
+        if isinstance(e, Cancelled):
+            raise
         return stub
 
 

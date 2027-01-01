@@ -98,7 +98,7 @@ def gdal_terrain_warp_passes_callback_to_gdal_warp():
     """QGIS 3.34 SWIG WarpOptions can drop the progress pointer. The live-cancel
     path must pass callback= into gdal.Warp itself so Cancel lands in 1-2 s."""
     from nd_breach_runner.core import gdal_io
-    src = inspect.getsource(gdal_io.GdalTerrain._warp)
+    src = inspect.getsource(gdal_io.GdalTerrain._warp_window)
     assert "callback=cb" in src, src
 
 
@@ -211,8 +211,8 @@ def gdal_terrain_warp_abort_is_cancelled_not_execution_failed():
                 pass
             else:
                 raise AssertionError("cancelled Warp did not raise Cancelled")
-        src_txt = inspect.getsource(gdal_io.GdalTerrain._warp)
-        assert "callback" in src_txt and "Cancelled" in src_txt, src_txt
+        src_txt = inspect.getsource(gdal_io.GdalTerrain._warp_window)
+        assert "callback" in src_txt and "_raise_cancelled" in src_txt, src_txt
         # a Warp callback that is asked to stop returns 0
         seen = []
         def warp_calls_cb(dest, src_path, options=None):
@@ -268,7 +268,7 @@ def apply_cancel_ignores_lambda_false():
     fn = lambda: True
     gdal_io.apply_cancel(inner, fn)
     assert inner._cancel is fn
-    src = inspect.getsource(gdal_io.GdalTerrain._warp)
+    src = inspect.getsource(gdal_io.GdalTerrain._warp_window)
     assert "GDAL error at Cancel" in src, src
 
 
@@ -290,3 +290,280 @@ def patched_terrain_read_does_not_swallow_cancel():
     except Cancelled:
         return
     raise AssertionError("PatchedTerrain.read swallowed Cancelled")
+
+
+def _pam_off():
+    """GDAL_PAM_ENABLED=NO: tests never write .aux.xml sidecars."""
+    from osgeo import gdal
+    os.environ["GDAL_PAM_ENABLED"] = "NO"
+    gdal.SetConfigOption("GDAL_PAM_ENABLED", "NO")
+
+
+def _write_dem(path, nx, ny, x0=500000.0, y0=5200000.0, dx=10.0, z=300.0, epsg=26914,
+               data=None):
+    from osgeo import gdal, osr
+    _pam_off()
+    s = osr.SpatialReference()
+    s.ImportFromEPSG(epsg)
+    ds = gdal.GetDriverByName("GTiff").Create(path, nx, ny, 1, gdal.GDT_Float32)
+    ds.SetGeoTransform((x0, dx, 0.0, y0, 0.0, -dx))
+    ds.SetProjection(s.ExportToWkt())
+    if data is None:
+        arr = np.full((ny, nx), z, np.float32)
+    else:
+        arr = np.asarray(data, np.float32)
+        if arr.shape != (ny, nx):
+            raise ValueError("data shape {} is not ({}, {})".format(arr.shape, ny, nx))
+    ds.GetRasterBand(1).WriteArray(arr)
+    ds = None
+    return path
+
+
+@register
+def tracing_progress_names_the_dem_read_then_the_walk():
+    """The planning-window warp used to sit under 'tracing the flow path', so a
+    cold 1 m VRT read looked like the walk. The text must name the step that is
+    actually running."""
+    src = inspect.getsource(workflow._run_dam_once)
+    i_class = src.index("classifying the terrain")
+    i_read = src.index("reading the planning DEM")
+    i_trace = src.rindex("tracing the flow path")
+    assert i_class < i_read < i_trace, (i_class, i_read, i_trace)
+    i_pl = src.index("pl = terrain_src.read")
+    assert i_read < i_pl < i_trace, (i_read, i_pl, i_trace)
+    assert "apply_cancel(terrain_src, cancel)" in src
+    # from_terrain's classify warp must not swallow Cancelled
+    tg = inspect.getsource(workflow._run_dam_once)
+    block = tg[tg.index("from_terrain"):tg.index("crest-burn terrain prep")]
+    assert "except lfmod.Cancelled" in block, block
+    # a supplied plan skips the planning warp; Cancel armed at classify must still clear
+    plan = src[src.index('path, direction, bounds = plan["path"]'):
+               src.index("reading the planning DEM")]
+    assert "apply_cancel(terrain_src, None)" in plan, plan
+
+
+@register
+def setup_dem_reads_do_not_swallow_cancel():
+    """Cancel stays armed from classify through the planning read, so the setup
+    DEM checks that catch Exception must re-raise Cancelled (Bugbot on #858)."""
+    for fn in (workflow.place_midcrest, workflow.snap_dam_line, workflow._toe_breach_site,
+               workflow._dam_point_check):
+        src = inspect.getsource(fn)
+        assert "except lfmod.Cancelled" in src, fn.__name__
+        assert src.index("except lfmod.Cancelled") < src.index("except Exception"), fn.__name__
+    once = inspect.getsource(workflow._run_dam_once)
+    inv = once[once.index("reconcile_inverts"):once.index("struct_local")]
+    assert "except lfmod.Cancelled" in inv, inv
+    assert inv.index("except lfmod.Cancelled") < inv.index("except Exception"), inv
+
+
+@register
+def gdal_terrain_tiled_warp_honours_cancel_between_tiles():
+    """A live Cancel on an output larger than WARP_TILE_CELLS must abort after
+    the current tile, not after the whole window. That is the DWR-2801 cold
+    path: one GDAL chunk of a 1 m VRT onto ~500 planning cells, ~100 s."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="warp_tiles_")
+    try:
+        path = _write_dem(os.path.join(d, "dem.tif"), 160, 160)
+        src = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                  cache_entries=0)
+        warps = {"n": 0}
+        real = gdal.Warp
+
+        def counting(*a, **k):
+            warps["n"] += 1
+            return real(*a, **k)
+
+        gdal_io.apply_cancel(src, lambda: warps["n"] >= 1)
+        with patch.object(gdal, "Warp", side_effect=counting):
+            try:
+                src.read((500000.0, 5200000.0 - 1600.0, 500000.0 + 1600.0, 5200000.0), 10.0)
+            except Cancelled:
+                pass
+            else:
+                raise AssertionError("tiled warp did not raise Cancelled")
+        assert warps["n"] == 1, warps["n"]          # first tile only
+        assert warps["n"] < 4                       # 160 cells / 64 is 9 tiles
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_tiled_warp_matches_a_single_warp():
+    """Tiling is cancel-only; a live always-false Cancel must not move the DEM.
+    A ramp (not a constant) would show a bilinear tile-edge drift if one existed."""
+    need_osgeo()
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="warp_same_")
+    try:
+        ramp = (300.0 + np.arange(128, dtype=np.float32)[None, :]
+                + 0.25 * np.arange(128, dtype=np.float32)[:, None])
+        path = _write_dem(os.path.join(d, "dem.tif"), 128, 128, data=ramp)
+        a = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                cache_entries=0)
+        b = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                cache_entries=0)
+        box = (500000.0, 5200000.0 - 1280.0, 500000.0 + 1280.0, 5200000.0)
+        g1 = a.read(box, 10.0)                       # no cancel: one Warp
+        def never():
+            return 1 == 0
+        gdal_io.apply_cancel(b, never)               # live, tiles, never trips
+        g2 = b.read(box, 10.0)
+        assert g1.data.shape == g2.data.shape == (128, 128)
+        assert np.allclose(g1.data, g2.data, equal_nan=True, atol=1e-5, rtol=0)
+        assert abs(float(g1.data[0, 0]) - 300.0) < 1e-3
+        assert abs(float(g1.data[-1, -1]) - float(ramp[-1, -1])) < 1e-3
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_vrt_source_opens_honour_cancel():
+    """Cold first read of a VRT opens each overlapping GeoTIFF before Warp
+    reports progress. Cancel between those opens must stop without opening the
+    rest (clear the Python warp cache to simulate a fresh QGIS session)."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="vrt_cancel_")
+    try:
+        tiles = []
+        for i in range(3):
+            tiles.append(_write_dem(os.path.join(d, "t{}.tif".format(i)), 80, 80,
+                                    x0=500000.0 + i * 800.0, y0=5200000.0))
+        vrt = os.path.join(d, "mosaic.vrt")
+        _v = gdal.BuildVRT(vrt, tiles)
+        _v = None
+        src = gdal_io.GdalTerrain(vrt, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                  cache_entries=0)
+        opened = []
+        real = gdal_io.GS.open_raster
+
+        def spy(path, *a, **k):
+            p = os.path.abspath(path)
+            if p.lower().endswith(".tif"):
+                opened.append(p)
+            return real(path, *a, **k)
+
+        gdal_io.apply_cancel(src, lambda: len(opened) >= 1)
+        with patch.object(gdal_io.GS, "open_raster", side_effect=spy):
+            try:
+                src.read((500000.0, 5200000.0 - 800.0, 500000.0 + 2400.0, 5200000.0), 10.0)
+            except Cancelled:
+                pass
+            else:
+                raise AssertionError("VRT source open did not raise Cancelled")
+        tif_opens = [p for p in opened if p.endswith(".tif")]
+        assert 1 <= len(tif_opens) < 3, tif_opens
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_warm_cache_cancels_before_a_second_warp():
+    """Warm repeats hit WarpCache; Cancel then returns without another Warp.
+    Clearing the cache restores the cold miss that has to poll again."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="warp_warm_")
+    try:
+        path = _write_dem(os.path.join(d, "dem.tif"), 40, 40)
+        src = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS)
+        box = (500000.0, 5200000.0 - 400.0, 500000.0 + 400.0, 5200000.0)
+        g1 = src.read(box, 10.0)
+        assert g1.data.shape == (40, 40)
+        warps = {"n": 0}
+        real = gdal.Warp
+
+        def counting(*a, **k):
+            warps["n"] += 1
+            return real(*a, **k)
+
+        gdal_io.apply_cancel(src, lambda: True)
+        with patch.object(gdal, "Warp", side_effect=counting):
+            try:
+                src.read(box, 10.0)                  # cache hit: no Warp, then
+            except Cancelled:                        # workflow would poll next
+                raise AssertionError("cache hit raised Cancelled")
+        assert warps["n"] == 0, warps["n"]
+        src.cache.clear()                            # simulate a fresh session
+        with patch.object(gdal, "Warp", side_effect=counting):
+            try:
+                src.read(box, 10.0)
+            except Cancelled:
+                pass
+            else:
+                raise AssertionError("cleared cache ignored Cancel")
+        assert warps["n"] == 0                       # _open_sources / _cancelled first
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_vrt_sources_overlapping_drops_tiles_outside_the_window():
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="vrt_ov_")
+    try:
+        tiles = [_write_dem(os.path.join(d, "t{}.tif".format(i)), 40, 40,
+                            x0=500000.0 + i * 400.0) for i in range(3)]
+        vrt = os.path.join(d, "m.vrt")
+        _v = gdal.BuildVRT(vrt, tiles)
+        _v = None
+        got = gdal_io.vrt_sources_overlapping(
+            vrt, (500000.0, 5200000.0 - 400.0, 500000.0 + 400.0, 5200000.0))
+        names = [os.path.basename(p) for p in got]
+        assert "t0.tif" in names and "t2.tif" not in names, names
+        assert "src_srs=self.work_srs" in inspect.getsource(gdal_io.GdalTerrain._open_sources)
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_vrt_sources_overlapping_maps_work_crs_bounds():
+    """_warp passes bounds in the work CRS; overlap must not treat those as VRT
+    pixels when the DEM CRS differs (Bugbot on #858)."""
+    need_osgeo()
+    from osgeo import gdal, osr
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="vrt_crs_")
+    try:
+        tiles = [_write_dem(os.path.join(d, "t{}.tif".format(i)), 40, 40,
+                            x0=500000.0 + i * 400.0) for i in range(3)]
+        vrt = os.path.join(d, "m.vrt")
+        _v = gdal.BuildVRT(vrt, tiles)
+        _v = None
+        utm = osr.SpatialReference()
+        utm.ImportFromEPSG(26914)
+        utm.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        ll = osr.SpatialReference()
+        ll.ImportFromEPSG(4326)
+        ll.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        to_ll = osr.CoordinateTransformation(utm, ll)
+        xmin, ymin, xmax, ymax = 500000.0, 5200000.0 - 400.0, 500000.0 + 400.0, 5200000.0
+        xs, ys = [], []
+        for x, y in ((xmin, ymin), (xmin, ymax), (xmax, ymin), (xmax, ymax)):
+            p = to_ll.TransformPoint(x, y)
+            xs.append(p[0])
+            ys.append(p[1])
+        ll_bounds = (min(xs), min(ys), max(xs), max(ys))
+        got = gdal_io.vrt_sources_overlapping(vrt, ll_bounds, src_srs="EPSG:4326")
+        names = [os.path.basename(p) for p in got]
+        assert "t0.tif" in names and "t2.tif" not in names, names
+        # lon/lat treated as metres in the VRT CRS cannot pick tile 0
+        raw = gdal_io.vrt_sources_overlapping(vrt, ll_bounds)
+        raw_names = [os.path.basename(p) for p in raw]
+        assert "t0.tif" not in raw_names, raw_names
+    finally:
+        shutil.rmtree(d, True)
