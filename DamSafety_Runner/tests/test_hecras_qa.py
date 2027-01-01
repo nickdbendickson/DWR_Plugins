@@ -203,6 +203,15 @@ def hecras_qa_identical_barrels_share_a_culvert_group():
         extras=[[105.0, 80.0]]) == [0, 1]
     # Number of Barrels on Culvert Groups partitions barrel rows
     assert qa._indexes_from_group_counts(4, ["GUESS stream cro"], [3, 1]) == [0, 0, 0, 1]
+    # two groups, same connection name (not Culvert #1 / #2 labels)
+    assert qa._indexes_from_group_counts(
+        4, ["GUESS stream cro", "GUESS stream cro"], [3, 1]) == [0, 0, 0, 1]
+    # group-level length/rise must be repeated across that group's barrels
+    assert qa._expand_by_counts([105.0, 80.0], [3, 1], 4) == [105.0, 105.0, 105.0, 80.0]
+    assert qa.culvert_group_indexes(
+        4, ["GUESS stream cro"] * 4,
+        [2044.0] * 4, [2038.75] * 4,
+        extras=[qa._expand_by_counts([105.0, 80.0], [3, 1], 4)]) == [0, 0, 0, 1]
 
 
 @test

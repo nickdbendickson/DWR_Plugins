@@ -535,13 +535,13 @@ def _arr(item):
     return np.asarray(hecras._read(item[1]))
 
 
-def _names_from_table(arr):
+def _names_from_table(arr, prefer=None):
     """Name-like field of a compound HDF table as a list of str."""
     if arr is None or not getattr(arr.dtype, "names", None):
         return []
-    key = next((n for n in arr.dtype.names if hecras._norm(n) in ("name", "connection",
-                                                                  "sa 2d connection",
-                                                                  "conn name")), None)
+    prefer = prefer or ("name", "connection", "sa 2d connection", "conn name")
+    low = {hecras._norm(n): n for n in arr.dtype.names}
+    key = next((low[p] for p in prefer if p in low), None)
     if key is None:
         key = next((n for n in arr.dtype.names if "name" in hecras._norm(n)), None)
     if key is None:
@@ -680,14 +680,36 @@ def _same_num(a, b, tol=0.02):
     return abs(float(a) - float(b)) <= tol
 
 
-def _indexes_from_group_counts(n, names, counts):
-    """Map barrel rows onto Culvert Groups when Number of Barrels partitions n."""
+def _count_list(counts):
     if counts is None:
         return None
     try:
         c = [max(1, int(x)) for x in np.atleast_1d(counts)]
     except (TypeError, ValueError):
         return None
+    return c or None
+
+
+def _expand_by_counts(arr, counts, n):
+    """Repeat per-group values across each group's barrels. Leave per-barrel arrays alone."""
+    c = _count_list(counts)
+    if arr is None or not c or sum(c) != int(n or 0):
+        return arr
+    a = list(arr) if isinstance(arr, list) else np.atleast_1d(arr).tolist()
+    if len(a) != len(c):
+        return arr
+    out = []
+    for gi, nb in enumerate(c):
+        out.extend([a[gi]] * nb)
+    return out
+
+
+def _indexes_from_group_counts(n, names, counts):
+    """Map barrel rows onto Culvert Groups when Number of Barrels partitions n.
+
+    `names` are per-group **connection** names (Connection= in the .g01), so two groups
+    on one connection become culvert_i 0 and 1 even when their group labels differ."""
+    c = _count_list(counts)
     if not c or sum(c) != int(n or 0):
         return None
     out = []
@@ -698,7 +720,7 @@ def _indexes_from_group_counts(n, names, counts):
         elif names:
             name = names[-1]
         else:
-            name = "barrel {}".format(gi + 1)
+            name = ""
         idx = nxt.get(name, 0)
         nxt[name] = idx + 1
         out.extend([idx] * nb)
@@ -747,7 +769,11 @@ def _barrels_from_hdf(cat, f):
     us_a, ds_a = _int_cells(_arr(us)), _int_cells(_arr(ds))
     att_a = _arr(att)
     grp_a = _arr(grp)
-    names = _names_from_table(att_a) or _names_from_table(grp_a)
+    conn_prefer = ("sa 2d connection", "connection", "conn name")
+    names = (_names_from_table(att_a, prefer=conn_prefer)
+             or _names_from_table(grp_a, prefer=conn_prefer)
+             or _names_from_table(att_a) or _names_from_table(grp_a))
+    grp_conn = _names_from_table(grp_a, prefer=conn_prefer)
     inv_us = _field(att_a, "us invert", "upstream invert", "invert us", "inlet invert")
     inv_ds = _field(att_a, "ds invert", "downstream invert", "invert ds", "outlet invert")
     if inv_us is None:
@@ -768,6 +794,18 @@ def _barrels_from_hdf(cat, f):
         n = max(n, len(a) if not isinstance(a, list) else len(a))
     if n == 0:
         return []
+    c = _count_list(counts)
+    if c and sum(c) == n:
+        if grp_conn and len(grp_conn) == len(c):
+            names = _expand_by_counts(grp_conn, counts, n) or names
+        names = _expand_by_counts(names, counts, n) or names
+        inv_us = _expand_by_counts(inv_us, counts, n)
+        inv_ds = _expand_by_counts(inv_ds, counts, n)
+        length = _expand_by_counts(length, counts, n)
+        rise = _expand_by_counts(rise, counts, n)
+        span = _expand_by_counts(span, counts, n)
+        mann = _expand_by_counts(mann, counts, n)
+        shape = _expand_by_counts(shape, counts, n)
 
     def row_cells(arr, i):
         if arr is None or i >= (arr.shape[0] if hasattr(arr, "shape") else len(arr)):
@@ -783,8 +821,8 @@ def _barrels_from_hdf(cat, f):
                 out.append(c)
         return out
 
-    grp_names = _names_from_table(grp_a) or names
-    group_i = _indexes_from_group_counts(n, grp_names, counts)
+    group_names = grp_conn if (c and grp_conn and len(grp_conn) == len(c)) else names
+    group_i = _indexes_from_group_counts(n, group_names, counts)
     if group_i is None:
         group_i = culvert_group_indexes(
             n, names, inv_us, inv_ds, extras=[length, rise, span, mann, shape])
@@ -1411,47 +1449,25 @@ def invert_change_items(report):
 
 def _rewrite_g01_inverts(text, applied):
     """Replace Connection Culv invert fields for accepted items. `applied` is
-    {(connection_lower, culvert_i, end): (old, new, length, rise)}. Each rec is
-    consumed once, matching the Culv line on old invert and, when known, length and
-    rise, so two groups that share an invert are not rewritten together.
-    Values are in the .g01's own units."""
+    {(connection_lower, culvert_i, end): (old, new, length, rise)}. `culvert_i` is
+    the Culv-line index under that Connection=. Length and rise, when known, must
+    still match (skip the line rather than write the wrong group). Values are in
+    the .g01's own units."""
     if not applied:
         return text, 0
-    pending = []
-    for key, rec in applied.items():
-        conn, _i, end = key[0], key[1], key[2]
-        pending.append({
-            "conn": conn, "end": end, "old": rec[0], "new": rec[1],
-            "length": rec[2] if len(rec) > 2 else None,
-            "rise": rec[3] if len(rec) > 3 else None,
-            "used": False,
-        })
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines()
     conn = None
+    culv_i = {}
     n = 0
     out = []
-
-    def pick(key_conn, end, have, have_len, have_rise):
-        for rec in pending:
-            if rec["used"] or rec["conn"] != key_conn or rec["end"] != end:
-                continue
-            if rec["old"] is not None and have is not None and abs(have - rec["old"]) > 0.02:
-                continue
-            if rec["length"] is not None and have_len is not None and \
-                    abs(have_len - rec["length"]) > 0.05:
-                continue
-            if rec["rise"] is not None and have_rise is not None and \
-                    abs(have_rise - rec["rise"]) > 0.05:
-                continue
-            return rec
-        return None
-
     for ln in lines:
         if ln.startswith("Connection="):
             conn = ln.split("=", 1)[1].split(",")[0].strip()
         if conn and ln.startswith("Connection Culv="):
             key_conn = conn.lower()
+            i = culv_i.get(key_conn, 0)
+            culv_i[key_conn] = i + 1
             parts = ln.split("=")[1].split(",")
             # shape, rise, span, length, n, Ke, exit, chart, scale, inv_up, inv_dn, ...
             if len(parts) >= 11:
@@ -1459,11 +1475,22 @@ def _rewrite_g01_inverts(text, applied):
                 have_len = _num(parts[3]) if len(parts) > 3 else None
                 have_rise = _num(parts[1]) if len(parts) > 1 else None
                 for end, idx in (("us", 9), ("ds", 10)):
-                    rec = pick(key_conn, end, _num(parts[idx]), have_len, have_rise)
+                    rec = applied.get((key_conn, i, end))
                     if not rec:
                         continue
-                    parts[idx] = "{:.2f}".format(rec["new"])
-                    rec["used"] = True
+                    old_want, new_native = rec[0], rec[1]
+                    have = _num(parts[idx])
+                    if old_want is not None and have is not None and abs(have - old_want) > 0.02:
+                        continue
+                    length_want = rec[2] if len(rec) > 2 else None
+                    rise_want = rec[3] if len(rec) > 3 else None
+                    if length_want is not None and have_len is not None and \
+                            abs(have_len - length_want) > 0.05:
+                        continue
+                    if rise_want is not None and have_rise is not None and \
+                            abs(have_rise - rise_want) > 0.05:
+                        continue
+                    parts[idx] = "{:.2f}".format(new_native)
                     n += 1
                     changed = True
                 if changed:
