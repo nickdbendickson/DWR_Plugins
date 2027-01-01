@@ -241,8 +241,16 @@ class ConditionDemAlgorithm(_ToolBase):
                 extra = cgmod.matched_structures(_cands)
                 for b in extra:
                     b.no_cut = not bool(getattr(st, "culvert_cut", True))
+                # A run wraps channels/ponds/buildings as ConditionedTerrain, then
+                # lidar_inverts; it does not run reconcile_inverts on these matched
+                # user records (that pass is only the STRUCTURES layer, earlier).
+                invert_src = src
+                ed = st.edits
+                if ed is not None and not ed.empty():
+                    invert_src = condmod.ConditionedTerrain(
+                        src, ed, default_n=getattr(st, "manning_n", 0.05))
                 try:
-                    for n in cgmod.lidar_inverts(extra, src.read, min(cell, 1.0)):
+                    for n in cgmod.lidar_inverts(extra, invert_src.read, min(cell, 1.0)):
                         feedback.pushInfo(n)
                 except Exception as e:                           # noqa - never stop the preview
                     feedback.pushInfo("matched culvert inverts not read from the LiDAR: "

@@ -542,6 +542,8 @@ def user_culverts_preview_dem_cuts_placed_barrels():
         assert any("inverts" in m.lower() or "LiDAR" in m for m in fb.info), fb.info
         body = inspect.getsource(at.ConditionDemAlgorithm.processAlgorithm)
         assert "boann_breaklines" in body and "lidar_inverts" in body and "no_cut" in body
+        assert "ConditionedTerrain" in body
+        assert "reconcile_inverts(" not in body
         fb2 = fq.QgsProcessingFeedback()
         r2 = a.processAlgorithm({"DEM": _FakeRaster(), "DAM_POINT": fq.QgsPointXY(0, 0),
                                  "RADIUS_MI": 0.6, "CELL": 20.0, "USER_CULVERTS": src,
