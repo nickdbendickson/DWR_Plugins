@@ -57,6 +57,7 @@ ST_ACCEPTED = "applied_accepted"
 ST_NOT_ACCEPTED = "not_applied"
 ST_SURVEYED = "surveyed_flag_only"
 ST_STALE = "accept_stale"
+ST_ACCEPT_SKIPPED = "accepted_not_rewritten"
 LOG_COLUMNS = ("item_id", "accept", "status", "connection", "end", "origin",
                "hdf_cells", "invert_ft", "lowest_cell_min_ft", "highest_cell_min_ft",
                "proposed_ft", "change_ft", "reason")
@@ -585,10 +586,11 @@ def storage_remaining(volume, outflow_series=None):
     frac = (end - start) / vin
     rising = None
     if outflow_series is not None:
-        s = np.asarray(outflow_series, float).reshape(-1)
-        s = s[np.isfinite(s)]
-        if len(s) >= 2:
-            rising = bool(s[-1] > s[-2] + abs(s[-2]) * 1e-6 + 1e-9)
+        s = _series_vs_time(outflow_series)
+        if s is not None:
+            s = s[np.isfinite(s)]
+            if len(s) >= 2:
+                rising = bool(s[-1] > s[-2] + abs(s[-2]) * 1e-6 + 1e-9)
     rec = {
         "storage_frac": _round(frac, 4),
         "start": start,
@@ -1071,15 +1073,44 @@ def _is_outflow_dataset(path):
     return "outflow" in base or bool(_OUTFLOW_BASE_RE.search(base))
 
 
+def _series_vs_time(a):
+    """One value per time step. 1-D is already vs time. 2-D is (times, faces/columns):
+    sum the faces. Do not flatten: that treats adjacent columns as consecutive times."""
+    a = np.asarray(a, float)
+    a = np.squeeze(a)
+    if a.ndim == 0:
+        return None
+    if a.ndim == 1:
+        return a
+    if a.ndim == 2:
+        if a.shape[0] <= 2 and a.shape[1] > a.shape[0]:
+            return a[0]
+        return np.nansum(a, axis=1)
+    return np.nansum(a, axis=tuple(range(1, a.ndim)))
+
+
 def _outflow_series(cat):
-    hits = cat.find(("boundary", "flux"), under="time series")
-    for p, o in hits:
+    """Total outflow vs time: every matching Boundary Flux dataset of the same length,
+    summed. A 2-D series is summed across faces, not flattened."""
+    parts = []
+    for p, o in cat.find(("boundary", "flux"), under="time series"):
         if not _is_outflow_dataset(p):
             continue
-        a = np.asarray(hecras._read(o), float).reshape(-1)
-        if len(a) >= 2:
-            return a
-    return None
+        s = _series_vs_time(hecras._read(o))
+        if s is None:
+            continue
+        s = np.asarray(s, float)
+        if len(s) >= 2:
+            parts.append(s)
+    if not parts:
+        return None
+    n = max(len(s) for s in parts)
+    tot = np.zeros(n, float)
+    for s in parts:
+        if len(s) != n:
+            continue
+        tot += np.where(np.isfinite(s), s, 0.0)
+    return tot
 
 
 def _messages_from_cat(cat):
@@ -1664,14 +1695,15 @@ def _rewrite_g01_inverts(text, applied):
     {(connection_lower, culvert_i, end): (old, new, length, rise)}. `culvert_i` is
     the Culv-line index under that Connection=. Length and rise, when known, must
     still match (skip the line rather than write the wrong group). Values are in
-    the .g01's own units."""
+    the .g01's own units. Returns (text, n_fields, written_keys)."""
     if not applied:
-        return text, 0
+        return text, 0, set()
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines()
     conn = None
     culv_i = {}
     n = 0
+    written = set()
     out = []
     for ln in lines:
         if ln.startswith("Connection="):
@@ -1705,10 +1737,11 @@ def _rewrite_g01_inverts(text, applied):
                     parts[idx] = "{:.2f}".format(new_native)
                     n += 1
                     changed = True
+                    written.add((key_conn, i, end))
                 if changed:
                     ln = "Connection Culv=" + ",".join(parts)
         out.append(ln)
-    return nl.join(out) + (nl if text.endswith(("\n", "\r")) else ""), n
+    return nl.join(out) + (nl if text.endswith(("\n", "\r")) else ""), n, written
 
 
 def propose_invert_copy(g01, report, dest, accept=None, overwrite=False):
@@ -1756,7 +1789,15 @@ def propose_invert_copy(g01, report, dest, accept=None, overwrite=False):
                     prev[3] if len(prev) > 3 and prev[3] is not None else rise_r)
     with open(g01, encoding="latin-1", newline="") as f:
         text = f.read()
-    new, n_fields = _rewrite_g01_inverts(text, applied_map)
+    new, n_fields, written = _rewrite_g01_inverts(text, applied_map)
+    for it in items:
+        if it["status"] != ST_ACCEPTED:
+            continue
+        key = (it["connection"].lower(), int(it.get("culvert_i") or 0), it["end"])
+        if key not in written:
+            it["status"] = ST_ACCEPT_SKIPPED
+            it["reason"] = ("accepted, but the .g01 Culv line did not match "
+                            "(connection, index, invert, length or rise)")
     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
     tmp = dest + ".qa_tmp"
     with open(tmp, "w", encoding="latin-1", newline="") as f:

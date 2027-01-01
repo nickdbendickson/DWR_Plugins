@@ -10,6 +10,7 @@ import tempfile
 
 import numpy as np
 
+from nd_breach_runner.core import hecras
 from nd_breach_runner.core import hecras_qa as qa
 from nd_breach_runner.core import run_health
 from nd_breach_runner.tests import test_hecras as th
@@ -394,6 +395,28 @@ def hecras_qa_outflow_path_ignores_the_output_folder():
 
 
 @test
+def hecras_qa_outflow_rising_uses_time_not_flattened_columns():
+    """A (times, faces) series and a small first outlet must not drive outflow_rising."""
+    vol = {"inflow": 100.0, "start": 0.0, "end": 10.0}
+    # flatten C-order last two are 10 vs 20 (rising); sum vs time is 101, 52, 30 (falling)
+    faces = np.array([[100.0, 1.0], [50.0, 2.0], [10.0, 20.0]])
+    st = qa.storage_remaining(vol, outflow_series=faces)
+    assert st["outflow_rising"] is False and st["warn"] is False, st
+    assert qa.storage_remaining(vol, outflow_series=[1.0, 2.0, 5.0])["outflow_rising"] is True
+    # two Boundary Flux datasets: a short rising outlet must not beat the hydrograph
+    layout, root = th._mesh_layout(ghost=False, min_elev=True, time_series=False)
+    layout[th.TS + "Boundary Flux Out 1"] = (np.array([1.0, 2.0, 10.0]), {})
+    layout[th.TS + "Boundary Flux Out"] = (np.array([100.0, 80.0, 10.0]), {})
+    s = qa._outflow_series(hecras.Catalog(th._FakeH5(layout, root)))
+    assert s is not None and len(s) == 3, s
+    assert abs(float(s[-1]) - 20.0) < 1e-9 and float(s[-1]) < float(s[-2]), s
+    two_d = {th.TS + "Boundary Flux Out": (faces, {})}
+    s2 = qa._outflow_series(hecras.Catalog(th._FakeH5(two_d, {})))
+    assert s2 is not None and abs(float(s2[-1]) - 30.0) < 1e-9, s2
+    assert float(s2[-1]) < float(s2[-2])
+
+
+@test
 def hecras_qa_guessed_name_detects_runner_guess_prefix():
     assert qa.is_guessed_name("GUESS stream cro")
     assert qa.is_guessed_name("guess_ road 2049")
@@ -605,6 +628,31 @@ def hecras_qa_invert_copy_applies_only_accepted_guesses_and_never_the_input():
         want = max(it["proposed_ft"] for it in items_g)
         assert "{:.2f}".format(want) in lines_g[0] and "2040.00" in lines_g[1]
         assert "2038.75" not in lines_g[0]
+        # accepted, but the Culv invert / length do not match: not applied_accepted
+        skip_g01 = (
+            "Connection=GUESS stream cro,1.0,2.0\r\n"
+            "Connection Culv=1,3.000,,105.00,0.0130,0.500,1.000,1,1,2044.00,2000.00, 1 ,Culvert #1  , 0 ,\r\n"
+        )
+        src_s = os.path.join(d, "skip.g01")
+        dest_s = os.path.join(d, "skip_copy.g01")
+        with open(src_s, "w", encoding="latin-1", newline="") as f:
+            f.write(skip_g01)
+        report_s = {"inverts": qa.invert_vs_connected_cells(
+            [{"connection": "GUESS stream cro", "end": "ds", "invert_ft": 2038.75,
+              "cells": [13], "origin": "guess", "culvert_i": 0, "length": 105.0}],
+            np.array([0.0] * 13 + [2042.09])), "to_ft": 1.0}
+        items_s = qa.invert_change_items(report_s)
+        acc_s = os.path.join(d, "accept_s.csv")
+        with open(acc_s, "w", encoding="utf-8") as f:
+            f.write("item_id,accept,proposed_ft\n{},yes,{}\n".format(
+                items_s[0]["item_id"], items_s[0]["proposed_ft"]))
+        log_s = qa.propose_invert_copy(src_s, report_s, dest_s, accept=qa.read_accept(acc_s))
+        assert log_s["fields_rewritten"] == 0, log_s
+        skipped = [i for i in log_s["items"] if i["status"] == qa.ST_ACCEPT_SKIPPED]
+        assert len(skipped) == 1 and skipped[0]["connection"].startswith("GUESS"), log_s
+        assert not any(i["status"] == qa.ST_ACCEPTED for i in log_s["items"]), log_s
+        assert "2000.00" in open(dest_s, encoding="latin-1").read()
+        assert "2038.75" not in open(dest_s, encoding="latin-1").read()
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
