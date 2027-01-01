@@ -587,6 +587,10 @@ def warp_tile_cells_caps_by_source_pixels():
     assert "/vsimem/dwr_plan_" in body
     assert "FileFromMemBuffer" in body
     assert "GDAL_PAM_ENABLED" in inspect.getsource(gdal_io._gdal_cancel_config)
+    cfg = inspect.getsource(gdal_io._gdal_cancel_config)
+    assert "/vsimem/" in cfg and ".vrt" in cfg
+    window = inspect.getsource(gdal_io.GdalTerrain._warp_window)
+    assert "if cb is not None else contextlib.nullcontext()" in window
     assert "processEvents" in inspect.getsource(gdal_io.pump_gui_events)
 
 
@@ -711,6 +715,11 @@ def vrt_abs_source_keeps_virtual_paths_and_sourcedataset():
         "/vsicurl/http://example/a.tif"
     assert gdal_io._vrt_abs_source("https://example/a.tif", d, "0") == \
         "https://example/a.tif"
+    # relativeToVRT 0 / omitted is CWD-relative, not VRT-directory (Bugbot #862).
+    assert gdal_io._vrt_abs_source("other.tif", d, "0") == "other.tif"
+    assert gdal_io._vrt_abs_source("other.tif", d, None) == "other.tif"
+    assert gdal_io._vrt_abs_source("other.tif", d, "1") == \
+        os.path.abspath(os.path.normpath(os.path.join(d, "other.tif")))
     tmp = tempfile.mkdtemp(prefix="vrt_xml_")
     try:
         tif = os.path.join(tmp, "dem.tif")
@@ -741,5 +750,14 @@ def vrt_abs_source_keeps_virtual_paths_and_sourcedataset():
             fh.write(latin.encode("latin-1"))
         out2 = gdal_io._vrt_xml_absolute_sources(latin_path)
         assert out2 is not None
+        cwd_xml = xml.replace('relativeToVRT="1">dem.tif',
+                              'relativeToVRT="0">cwd.tif')
+        cwd_path = os.path.join(tmp, "cwd.vrt")
+        with open(cwd_path, "w", encoding="utf-8") as fh:
+            fh.write(cwd_xml)
+        out3 = gdal_io._vrt_xml_absolute_sources(cwd_path)
+        text3 = out3.decode("utf-8") if isinstance(out3, bytes) else out3
+        assert ">cwd.tif<" in text3.replace(" ", "")
+        assert os.path.abspath(os.path.join(tmp, "cwd.tif")) not in text3
     finally:
         shutil.rmtree(tmp, True)

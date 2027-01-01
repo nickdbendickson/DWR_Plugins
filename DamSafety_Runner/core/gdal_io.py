@@ -444,17 +444,25 @@ def pump_gui_events():
         return
 
 
-def _gdal_cancel_config(gdal):
-    """Context manager: no directory scan for .aux.xml / .ovr on each Open, and
-    PAM off so a warp writes no sidecars. Restores the previous GDAL options."""
+def _gdal_cancel_config(gdal, src_path=None):
+    """Live-Cancel Warp: PAM off so a MEM warp writes no sidecars.
+
+    `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` is only for a VRT / /vsimem/
+    source (Job R). A GeoTIFF whose CRS lives in .aux.xml must still be
+    probed (Bugbot on #862). Restores the previous GDAL options."""
     import contextlib
 
     @contextlib.contextmanager
     def _ctx():
-        keys = ("GDAL_DISABLE_READDIR_ON_OPEN", "GDAL_PAM_ENABLED")
+        keys = ["GDAL_PAM_ENABLED"]
+        src = (src_path or "").replace("\\", "/").lower()
+        readdir = src.startswith("/vsimem/") or src.endswith(".vrt")
+        if readdir:
+            keys.append("GDAL_DISABLE_READDIR_ON_OPEN")
         old = {k: gdal.GetConfigOption(k) for k in keys}
-        gdal.SetConfigOption("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
         gdal.SetConfigOption("GDAL_PAM_ENABLED", "NO")
+        if readdir:
+            gdal.SetConfigOption("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
         try:
             yield
         finally:
@@ -501,14 +509,20 @@ def _gdal_virtual_source(fname):
 
 
 def _vrt_abs_source(fname, dirname, relative_to_vrt):
-    """Absolute path for a VRT source, or the original GDAL virtual / URL path."""
+    """Resolve a VRT source for a /vsimem/ copy the way GDAL would on disk.
+
+    relativeToVRT 1/true: path is beside the VRT file. relativeToVRT 0/false
+    or omitted: an absolute path is kept; a relative path is CWD-relative and
+    must not be joined to the VRT directory (Bugbot on #862)."""
     fname = (fname or "").strip()
     if not fname or _gdal_virtual_source(fname):
         return fname
-    rel = relative_to_vrt not in ("0", "false", "False")
-    if not rel and os.path.isabs(fname):
+    rel = str(relative_to_vrt or "0").lower() in ("1", "true")
+    if rel:
+        return os.path.abspath(os.path.normpath(os.path.join(dirname, fname)))
+    if os.path.isabs(fname):
         return os.path.abspath(fname)
-    return os.path.abspath(os.path.normpath(os.path.join(dirname, fname)))
+    return fname
 
 
 def _vrt_xml_absolute_sources(path):
@@ -947,7 +961,7 @@ class GdalTerrain:
         # planning window (DWR-2801) stops in about a second, not after the whole warp.
         # 3.209.0: the callback still does not fire during source opens or a one-chunk
         # resample of a small output; `_open_sources` and `_warp_tiles` cover those.
-        # 3.210.0: live Cancel Warps a /vsimem/ copy of the project VRT (same
+        # 3.211.0: live Cancel Warps a /vsimem/ copy of the project VRT (same
         # mosaic, not shared with the canvas), tiles by source pixels, pumps Qt
         # events between tiles, and sets GDAL_DISABLE_READDIR_ON_OPEN / PAM off.
         kw = dict(
@@ -970,7 +984,9 @@ class GdalTerrain:
             kw["callback"] = cb
         opts = gdal.WarpOptions(**no_vshift(gdal, no_overviews(gdal, kw)))
         try:
-            with _gdal_cancel_config(gdal):
+            import contextlib
+            cfg = _gdal_cancel_config(gdal, path) if cb is not None else contextlib.nullcontext()
+            with cfg:
                 if cb is not None:
                     try:
                         out = gdal.Warp("", path, options=opts, callback=cb)
