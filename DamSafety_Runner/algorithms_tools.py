@@ -188,8 +188,9 @@ class ConditionDemAlgorithm(_ToolBase):
         return ("Writes the DEM as the models will see it after the channels are burned, "
                 "ponds lowered and culverts, bridges and notches cut, around a dam, so it can "
                 "be checked before a long run (compare it with the original). Also writes the "
-                "ponds' initial water depth. The source DEM is never changed; the breach tools "
-                "apply the same edits on the fly.")
+                "ponds' initial water depth. User culverts (USER_CULVERTS) are placed and cut "
+                "the same way a run would, when CULVERT_BURN_MATCHED is on (the default). The "
+                "source DEM is never changed; the breach tools apply the same edits on the fly.")
 
     def initAlgorithm(self, config=None):
         self.addParameter(QgsProcessingParameterRasterLayer("DEM", "DEM"))
@@ -222,6 +223,43 @@ class ConditionDemAlgorithm(_ToolBase):
         r = self.parameterAsDouble(parameters, "RADIUS_MI", context) * MILE
         cell = self.parameterAsDouble(parameters, "CELL", context)
         bounds = (xy.x() - r, xy.y() - r, xy.x() + r, xy.y() + r)
+        # 3.208.0: a run places USER_CULVERTS in workflow after the flow path; Preview has
+        # no path, so place them here and cut them the same way a run would.
+        user_rows = getattr(st, "user_culverts", None) or []
+        if user_rows:
+            from .core import culvert_guess as cgmod
+            roads = [xy for _n, xy in (getattr(st, "boann_breaklines", None) or [])] + \
+                list(getattr(st, "road_lines", None) or []) + list(
+                    getattr(st, "rail_lines", None) or [])
+            match_m = float(getattr(st, "culvert_match_m", 75.0) or 75.0)
+            _cands, unotes = cgmod.user_crossings(
+                [], user_rows, roads, bounds, match_m,
+                structures=getattr(st, "structures", None))
+            for n in unotes:
+                feedback.pushInfo(n)
+            if bool(getattr(st, "culvert_burn_matched", True)):
+                extra = cgmod.matched_structures(_cands)
+                for b in extra:
+                    b.no_cut = not bool(getattr(st, "culvert_cut", True))
+                # A run wraps channels/ponds/buildings as ConditionedTerrain, then
+                # lidar_inverts; it does not run reconcile_inverts on these matched
+                # user records (that pass is only the STRUCTURES layer, earlier).
+                invert_src = src
+                ed = st.edits
+                if ed is not None and not ed.empty():
+                    invert_src = condmod.ConditionedTerrain(
+                        src, ed, default_n=getattr(st, "manning_n", 0.05))
+                try:
+                    for n in cgmod.lidar_inverts(extra, invert_src.read, min(cell, 1.0)):
+                        feedback.pushInfo(n)
+                except Exception as e:                           # noqa - never stop the preview
+                    feedback.pushInfo("matched culvert inverts not read from the LiDAR: "
+                                      "{}".format(e))
+                st.structures = list(st.structures or []) + extra
+            elif _cands:
+                feedback.pushInfo(
+                    "{} user culvert(s) listed but not cut: CULVERT_BURN_MATCHED is off"
+                    .format(len(_cands)))
         edits = st.edits if st.edits is not None else condmod.Edits()
         g = src.read(bounds, cell)
         cuts = structmod.structure_edits(st.structures, cell, "lisflood")

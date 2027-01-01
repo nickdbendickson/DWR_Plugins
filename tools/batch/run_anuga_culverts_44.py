@@ -15,6 +15,7 @@ Settings passed to the Runner (ndbreach.batch.*):
   CULVERT_BURN_GUESSES=true   cut unmatched road crossings in as 1.2 x 0.9 m boxes (UNVERIFIED)
   CULVERT_BURN_MATCHED=true   cut inventory-matched culverts in at their inventory size
   CULVERT_INVENTORY=...       the GeoPackages given with --culvert-inventory (or --get-clp)
+  USER_CULVERTS=...           optional user culvert layer from --user-culverts (empty = off)
   DEM units meters (the statewide 1 m VRT is NAVD88 metres)
 
 ANUGA is much slower than LISFLOOD-FP: plan on hours per dam. It needs the 'ndanuga' conda env
@@ -69,6 +70,8 @@ def run_group(n, ids, args, py, tool, inventory):
     params = list(RUNNER_PARAMS)
     if inventory:
         params.append("CULVERT_INVENTORY=" + ";;".join(inventory))
+    if getattr(args, "user_culverts", ""):
+        params.append("USER_CULVERTS=" + args.user_culverts)
     for p in params:
         cmd += ["--runner-param", p]
     if args.redo:
@@ -96,6 +99,10 @@ def main():
     ap.add_argument("--culvert-inventory", action="append", default=[],
                     help="inventory GeoPackage that sizes culverts (repeatable): NDDOT bridge inventory, "
                          "NDDOT Center Line Pipes, NTAD NBI")
+    ap.add_argument("--user-culverts", default="",
+                    help="optional user culvert layer (points or lines; GeoJSON, CSV or GeoPackage). "
+                         "Merged with inventory; a user culvert within 75 m of an inventory culvert "
+                         "replaces it (USER_CULVERTS). Empty = off.")
     ap.add_argument("--get-clp", action="store_true",
                     help="download NDDOT Center Line Pipes into <suite data>/culverts/ and use it")
     ap.add_argument("--only", default="", help="comma separated dam ids")
@@ -118,6 +125,7 @@ def main():
     if args.dem:
         say("DEM: %s (keep the external SSD mounted if the VRT points to it)" % args.dem)
     inventory = [os.path.abspath(os.path.expanduser(p)) for p in args.culvert_inventory]
+    args.user_culverts = os.path.abspath(os.path.expanduser(args.user_culverts)) if args.user_culverts else ""
     clp = os.path.join(data, "culverts", "nddot_clp.gpkg")
     if args.get_clp:
         inventory.append(get_clp(os.path.join(data, "culverts")))

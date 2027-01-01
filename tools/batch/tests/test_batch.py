@@ -210,11 +210,22 @@ class Anuga44Test(Scratch):
                                      "GRID_CHECK_CELL=0", "REFINE_NEAR=false", "CULVERT_BURN_GUESSES=true",
                                      "CULVERT_BURN_MATCHED=true"])
             self.assertEqual(p[8], "CULVERT_INVENTORY=/x/a.gpkg;;/x/b.gpkg")
+            self.assertNotIn("USER_CULVERTS=", "".join(p))
             for flag in ("--no-screen", "--anuga"):
                 self.assertIn(flag, r)
             self.assertEqual(opt(r, "--stop-after"), ["runner"])
             self.assertEqual(opt(r, "--dem-units"), ["meters"])
         self.assertEqual(sorted(os.path.basename(opt(r, "--out")[0]) for r in runs), ["part1", "part2"])
+
+    def test_user_culverts_are_passed_to_the_runner(self):
+        d = self.gpkg()
+        layer = os.path.join(d, "hand.geojson")
+        open(layer, "w").close()
+        code, out = self.run_script("run_anuga_culverts_44.py", "--only", "DWR-2801",
+                                    "--user-culverts", layer, BATCH_DATA_DIR=d)
+        self.assertEqual(code, 0, out)
+        p = opt(self.calls()[0], "--runner-param")
+        self.assertIn("USER_CULVERTS=" + layer, p)
 
     def test_a_dry_run_prints_the_command_and_creates_nothing(self):
         d = self.gpkg()
@@ -293,11 +304,21 @@ class CountyTest(Scratch):
         self.assertEqual(opt(runs[0], "--dams"), [os.path.join(self.data, "nd_dams_dugouts.gpkg") + "|layername=dams"])
         self.assertEqual(opt(runs[1], "--dams"), [os.path.join(self.data, "nd_dams_dugouts.gpkg") + "|layername=dugouts"])
         self.assertIn("CULVERT_BURN_GUESSES=true", opt(runs[0], "--runner-param"))
+        self.assertFalse(any(x.startswith("USER_CULVERTS=") for x in opt(runs[0], "--runner-param")))
         with open(opt(runs[0], "--ids-csv")[0], encoding="utf-8") as fh:
             self.assertEqual(fh.read().split(), ["dam_id", "DWR-1"], "DWR-2 has no height or storage")
         with open(os.path.join(self.home, "ND_County_Runs", "Cass", "dams_ANUGA",
                                "skipped_no_height_storage.csv"), newline="") as fh:
             self.assertEqual([r["dam_id"] for r in csv.DictReader(fh)], ["DWR-2"])
+
+    def test_anuga_mode_passes_user_culverts(self):
+        layer = os.path.join(self.data, "hand.geojson")
+        open(layer, "w").close()
+        code, out = self.run_script("run_county.py", "--county", "Cass", "--kind", "dams",
+                                    "--mode", "anuga", "--user-culverts", layer)
+        self.assertEqual(code, 0, out)
+        p = opt(self.calls()[0], "--runner-param")
+        self.assertIn("USER_CULVERTS=" + layer, p)
 
     def test_a_dry_run_creates_nothing_in_either_mode(self):
         for mode in ("lisflood", "anuga"):
