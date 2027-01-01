@@ -3285,6 +3285,267 @@ def tailwater_breach_warning(dam_xy, dam, edits):
     return None
 
 
+def _place_culverts(st, dam, path, bounds, terrain_src, cs, model_dir, report, warnings, log):
+    """The culverts of a model domain: the guesses where the flow path meets a road, the SARP /
+    USGS crossing points, the inventory's culverts and the user's, sized, listed in
+    culvert_candidates.csv and added to st.structures (moved out of _run_dam_once unchanged in
+    3.210.0, so that a domain that grows can be given its culverts again)."""
+    candidates = list(getattr(st, "culvert_candidates", None) or [])
+    if not candidates:
+        roads = getattr(st, "road_lines", None) or []
+        if roads and len(path) >= 2:
+            from .culvert_guess import guess_crossings
+            candidates = guess_crossings(
+                [[(float(p[0]), float(p[1])) for p in np.asarray(ln)] for ln in roads],
+                [[(float(p[0]), float(p[1])) for p in path]])
+    # 3.138.0: SARP / USGS crossing points place crossings (a road the roads layer lacks) and
+    # type them (bridge / ford / culvert); they never size one (culvert_guess.apply_crossings)
+    not_culverts = []
+    from . import culvert_guess as _cg0
+    _inv_all = list(getattr(st, "culvert_inventory", None) or [])
+    _user = list(getattr(st, "user_culverts", None) or [])
+    _match_m = float(getattr(st, "culvert_match_m", _cg0.MATCH_M) or _cg0.MATCH_M)
+    # 3.204.0: user culverts are placed after STRUCTURES filtering, then merged (user wins).
+    # Merge waits until after placement so a user culvert skipped on a STRUCTURES line does
+    # not stay in the inventory and size a leftover guess.
+    if _user:
+        n_user = sum(1 for r in _user if r.get("kind") == "culvert")
+        report["user_culverts"] = {"loaded": n_user}
+    _xpts = _cg0.split_crossings(_inv_all)[1]
+    if _xpts and len(path) >= 2:
+        _xlines = [[(float(p[0]), float(p[1])) for p in path]] + [
+            [(float(p[0]), float(p[1])) for p in np.asarray(ln)]
+            for ln in (getattr(st, "culvert_channel_lines", None) or [])]
+        candidates, _xnotes = _cg0.apply_crossings(
+            candidates, _xpts, _xlines, _match_m,
+            tag=bool(getattr(st, "culvert_xing_tag", True)),
+            add=bool(getattr(st, "culvert_xing_add", True)),
+            minor_tag=bool(getattr(st, "culvert_xing_minor_tag", True)),
+            minor_add=bool(getattr(st, "culvert_xing_minor_add", False)))
+        for n in _xnotes:
+            log(n)
+        report["culvert_crossing_points"] = {
+            "points": len(_xpts),
+            "tagged": sum(1 for c in candidates if c.get("crossing_source") and
+                          not c.get("from_crossing")),
+            "added": sum(1 for c in candidates if c.get("from_crossing")),
+            "sources": sorted({c.get("source") for c in _xpts})}
+    _inv_culv = [r for r in _cg0.split_crossings(_inv_all)[0]
+                 if (r.get("source") or "") != _cg0.USER_SOURCE
+                 and not str(r.get("source") or "").startswith(_cg0.USER_SOURCE + " ")]
+    _road_like = [xy for _n, xy in (getattr(st, "boann_breaklines", None) or [])] + \
+        list(getattr(st, "road_lines", None) or []) + list(getattr(st, "rail_lines", None) or [])
+    if _inv_culv and getattr(st, "culvert_inventory_all", True):
+        if _road_like:
+            _n0 = len(candidates)
+            candidates, _inotes = _cg0.inventory_crossings(
+                candidates, _inv_culv, _road_like, bounds, _match_m)
+            for n in _inotes:
+                log(n)
+            report["culvert_inventory_off_path"] = {"added": len(candidates) - _n0}
+    if candidates:
+        from . import culvert_guess as cgmod
+        match_m = float(getattr(st, "culvert_match_m", cgmod.MATCH_M) or cgmod.MATCH_M)
+        # guesses and STRUCTURES together: a guess near an inventory structure is dropped
+        if st.structures:
+            candidates, dropped = cgmod.drop_near_structures(candidates, st.structures, match_m)
+            if dropped:
+                log("{} culvert guess(es) within {:.0f} m of a STRUCTURES line dropped".format(
+                    len(dropped), match_m))
+    if _user:
+        from . import culvert_guess as cgmod
+        candidates, _pnotes = cgmod.user_crossings(
+            candidates, _user, _road_like, bounds, _match_m,
+            structures=getattr(st, "structures", None))
+        for n in _pnotes:
+            log(n)
+        placed_user = [r for r in _user if r.get("placed")]
+        _n_inv = len(_inv_all)
+        _inv_all, _unotes = cgmod.merge_user_inventory(_inv_all, placed_user, _match_m)
+        for n in _unotes:
+            log(n)
+        st.culvert_inventory = _inv_all
+        if report.get("user_culverts") is not None:
+            report["user_culverts"]["placed"] = sum(
+                1 for c in candidates if c.get("from_user"))
+            report["user_culverts"]["inventory_dropped"] = _n_inv + len(placed_user) - len(_inv_all)
+    if candidates:
+        from . import culvert_guess as cgmod
+        match_m = float(getattr(st, "culvert_match_m", cgmod.MATCH_M) or cgmod.MATCH_M)
+        inv = cgmod.split_crossings(getattr(st, "culvert_inventory", None) or [])[0]
+        if inv and candidates:
+            candidates, mnotes = cgmod.match_inventory(candidates, inv, match_m)
+            for n in mnotes:
+                log(n)
+                warnings.append(n)
+        if candidates and _xpts:
+            candidates, not_culverts, dnotes = cgmod.drop_not_culverts(candidates)
+            for n in dnotes:
+                log(n)
+                warnings.append(n)
+            if not_culverts:
+                report["culvert_crossings_not_culverts"] = [
+                    {"name": c.get("name"), "kind": c.get("kind"),
+                     "crossing_source": c.get("crossing_source"),
+                     "crossing_m": c.get("crossing_m")} for c in not_culverts]
+    if candidates:
+        from . import culvert_guess as cgmod
+        n_match = sum(1 for c in candidates if c.get("match_m") is not None)
+        n_inv_match = sum(1 for c in candidates if c.get("match_m") is not None
+                          and not c.get("from_user"))
+        burn = bool(getattr(st, "culvert_burn_matched", False))
+        # H6-1: flag guessed cuts that cross the dam embankment (DWR dam line, not the point);
+        # mark/report only - on_dam goes to the CSV and the report table, nothing is cut.
+        n_on_dam = cgmod.mark_on_dam(candidates, getattr(dam, "crest_line_xy", None))
+        csv_path = cgmod.write_candidates_csv(
+            os.path.join(model_dir, "culvert_candidates.csv"), candidates + not_culverts)
+        if n_on_dam:
+            warnings.append(
+                "{} guessed culvert cut(s) cross a DWR dam embankment line (marked on_dam in "
+                "{}). A cut across a dam crest can lower it; review before using them.".format(
+                    n_on_dam, os.path.basename(csv_path)))
+            log(warnings[-1])
+        if n_match:
+            if burn:
+                burned = cgmod.matched_structures(candidates)
+                for b in burned:                     # 3.138.0
+                    b.no_cut = not bool(getattr(st, "culvert_cut", True))
+                try:
+                    for n in cgmod.lidar_inverts(burned, terrain_src.read, min(cs, 1.0)):
+                        log(n)
+                except Exception as e:                           # noqa - never stop the run
+                    log("matched culvert inverts not read from the LiDAR: {}".format(e))
+                for m, b in zip([c for c in candidates if c.get("match_m") is not None],
+                                burned):
+                    m["invert_up_m"], m["invert_dn_m"] = b.invert_up_m, b.invert_dn_m
+                st.structures = list(st.structures) + burned
+            report["culvert_matches"] = cgmod.report_entries(candidates, burn)
+            n_user_match = n_match - n_inv_match
+            if n_user_match and not burn:
+                warnings.append(
+                    "{} user culvert(s) are listed in {} but NOT modelled: culvert_burn_matched / "
+                    "CULVERT_BURN_MATCHED is off. Turn it on to use them.".format(
+                        n_user_match, os.path.basename(csv_path)))
+                log(warnings[-1])
+            if n_inv_match:
+                warnings.append(
+                    "{} culvert guess(es) took their size from an inventory record within "
+                    "{:.0f} m ({}); listed in {}.".format(
+                        n_inv_match, float(getattr(st, "culvert_match_m", 75.0)),
+                        "cut into the DEM" if burn else "not cut into the DEM; set "
+                        "culvert_burn_matched to cut them", os.path.basename(csv_path)))
+                log(warnings[-1])
+        if len(candidates) > n_match:
+            n_guess = len(candidates) - n_match
+            if bool(getattr(st, "culvert_burn_guesses", False)):
+                unmatched = [c for c in candidates if c.get("match_m") is None]
+                if not bool(getattr(st, "culvert_xing_model", True)):
+                    # 3.138.0: crossings placed by a SARP / USGS point are listed, not modelled
+                    for c in unmatched:
+                        if c.get("from_crossing"):
+                            c["note"] = ("listed only: placed by a SARP / USGS crossing point; "
+                                         "culvert_xing_model is off")
+                    unmatched = [c for c in unmatched if not c.get("from_crossing")]
+                gss = cgmod.guess_structures(unmatched)
+                for g_ in gss:                       # 3.138.0
+                    g_.no_cut = not bool(getattr(st, "culvert_cut", True))
+                try:
+                    for n in cgmod.lidar_inverts(gss, terrain_src.read, min(cs, 1.0)):
+                        log(n)
+                except Exception as e:                           # noqa - never stop the run
+                    log("guessed culvert inverts not read from the LiDAR: {}".format(e))
+                for c, g in zip(unmatched, gss):
+                    c["invert_up_m"], c["invert_dn_m"] = g.invert_up_m, g.invert_dn_m
+                    c["note"] = cgmod.GUESS_NOTE
+                    c["burned"] = True
+                st.structures = list(st.structures) + gss
+                cgmod.write_candidates_csv(csv_path, candidates + not_culverts)
+                report["culvert_guesses_cut"] = [
+                    {"name": g.name, "width_m": g.width_m, "height_m": g.height_m,
+                     "barrels": g.barrels, "shape": g.shape, "source": "guess",
+                     "surveyed": False, "invert_up_m": g.invert_up_m,
+                     "invert_dn_m": g.invert_dn_m, "on_dam": bool(c.get("on_dam"))}
+                    for c, g in zip(unmatched, gss)]
+                warnings.append(
+                    "{} culvert candidate(s) where a road crosses a channel or the flow path "
+                    "were cut into the DEM as GUESSED, UNVERIFIED culverts (one 1.2 x 0.9 m "
+                    "box each, inverts from the LiDAR; size not surveyed). They are listed in "
+                    "{}; the name starts with 'guess:'. Set culvert_burn_guesses "
+                    "(CULVERT_BURN_GUESSES) off to list them only.".format(
+                        n_guess, os.path.basename(csv_path)))
+                if boann_links_on(st):           # 3.133.0
+                    warnings[-1] += (" Boann's ACC engine models them as culvert links "
+                                     "(HDS-5), not as cuts.")
+            else:
+                warnings.append(
+                    "{} culvert candidate(s) where a road crosses a channel or the flow path. "
+                    "They are listed in {} and are not cut into the DEM "
+                    "(culvert_burn_guesses is off). "
+                    "The name starts with 'guess:'. They were not surveyed.".format(
+                        n_guess, os.path.basename(csv_path)))
+            log(warnings[-1])
+    if candidates and not bool(getattr(st, "culvert_cut", True)):
+        warnings.append(
+            "culvert_cut is off (CULVERT_CUT): guessed and inventory-matched culverts are not cut "
+            "into the DEM. Boann's ACC engine (culvert links) and ANUGA still model them; an "
+            "engine that can only cut (LISFLOOD-FP, Boann without culvert links) leaves them out.")
+        log(warnings[-1])
+    if candidates:
+        # 3.138.0: the culverts this run models, as Boann's shared culvert file (boann prep)
+        from . import culvert_guess as cgmod
+        try:
+            _cf, _nf = cgmod.write_shared_file(os.path.join(model_dir, cgmod.SHARED_FILE),
+                                               candidates, report.get("work_crs"))
+            if _cf:
+                report["culvert_file"] = {"path": os.path.basename(_cf), "culverts": _nf}
+                log("{} culvert(s) written to {} (Boann's shared culvert file)".format(
+                    _nf, os.path.basename(_cf)))
+        except Exception as e:                                   # noqa - never stop the run
+            log("shared culvert file not written: {}".format(e))
+
+
+def _record_structures(st, report, model_dir):
+    """The structures the run uses, in the report and in structures.json."""
+    if st.structures:
+        report["structures"] = structmod.describe(st.structures, boann_links_on(st))
+        # v3.10.16: the structures as the run used them (inverts after the LiDAR check, matched
+        # culverts added), for the HEC-RAS model builder
+        report["structures_used"] = [s.to_dict() for s in st.structures]
+        json.dump([s.to_dict() for s in st.structures],
+                  open(os.path.join(model_dir, "structures.json"), "w", encoding="utf-8"), indent=2)
+
+
+CULVERT_REPORT_KEYS = ("user_culverts", "culvert_crossing_points", "culvert_inventory_off_path",
+                       "culvert_crossings_not_culverts", "culvert_matches", "culvert_guesses_cut",
+                       "culvert_file")
+
+
+class _DomainCulverts:
+    """3.210.0: the culverts of a domain that may grow. They were placed once, inside the first
+    domain, so an inventory or user culvert in the ground a later pass added was left out and its
+    road stood as a wall. place(bounds) starts from what the run was given each time, so a pass
+    has the culverts a first domain of that size would have had."""
+
+    def __init__(self, st, warnings, report, place):
+        self.st, self.warnings, self.report, self._place = st, warnings, report, place
+        self.structures = list(st.structures or [])
+        self.inventory = list(getattr(st, "culvert_inventory", None) or [])
+        self.said = []
+
+    def place(self, bounds):
+        """Place the culverts of `bounds`; returns how many structures were added."""
+        self.st.structures = list(self.structures)
+        self.st.culvert_inventory = list(self.inventory)
+        for k in CULVERT_REPORT_KEYS:
+            self.report.pop(k, None)
+        # the smaller domain's counts are out of date
+        self.warnings[:] = [w for w in self.warnings if w not in self.said]
+        before = list(self.warnings)
+        self._place(bounds)
+        self.said = [w for w in self.warnings if w not in before]
+        return len(self.st.structures) - len(self.structures)
+
+
 def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=None,
             progress=None, log=None, cancel=None):
     """dam: breach.DamData; dam_xy / inflow_xy in the working (metric) CRS.
@@ -4092,218 +4353,16 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                        plan is not None, warnings, log)
     np.savetxt(os.path.join(model_dir, "flow_trace.csv"), np.asarray(path), delimiter=",",
                header="x,y", comments="", fmt="%.2f")
-    candidates = list(getattr(st, "culvert_candidates", None) or [])
-    if not candidates:
-        roads = getattr(st, "road_lines", None) or []
-        if roads and len(path) >= 2:
-            from .culvert_guess import guess_crossings
-            candidates = guess_crossings(
-                [[(float(p[0]), float(p[1])) for p in np.asarray(ln)] for ln in roads],
-                [[(float(p[0]), float(p[1])) for p in path]])
-    # 3.138.0: SARP / USGS crossing points place crossings (a road the roads layer lacks) and
-    # type them (bridge / ford / culvert); they never size one (culvert_guess.apply_crossings)
-    not_culverts = []
-    from . import culvert_guess as _cg0
-    _inv_all = list(getattr(st, "culvert_inventory", None) or [])
-    _user = list(getattr(st, "user_culverts", None) or [])
-    _match_m = float(getattr(st, "culvert_match_m", _cg0.MATCH_M) or _cg0.MATCH_M)
-    # 3.204.0: user culverts are placed after STRUCTURES filtering, then merged (user wins).
-    # Merge waits until after placement so a user culvert skipped on a STRUCTURES line does
-    # not stay in the inventory and size a leftover guess.
-    if _user:
-        n_user = sum(1 for r in _user if r.get("kind") == "culvert")
-        report["user_culverts"] = {"loaded": n_user}
-    _xpts = _cg0.split_crossings(_inv_all)[1]
-    if _xpts and len(path) >= 2:
-        _xlines = [[(float(p[0]), float(p[1])) for p in path]] + [
-            [(float(p[0]), float(p[1])) for p in np.asarray(ln)]
-            for ln in (getattr(st, "culvert_channel_lines", None) or [])]
-        candidates, _xnotes = _cg0.apply_crossings(
-            candidates, _xpts, _xlines, _match_m,
-            tag=bool(getattr(st, "culvert_xing_tag", True)),
-            add=bool(getattr(st, "culvert_xing_add", True)),
-            minor_tag=bool(getattr(st, "culvert_xing_minor_tag", True)),
-            minor_add=bool(getattr(st, "culvert_xing_minor_add", False)))
-        for n in _xnotes:
-            log(n)
-        report["culvert_crossing_points"] = {
-            "points": len(_xpts),
-            "tagged": sum(1 for c in candidates if c.get("crossing_source") and
-                          not c.get("from_crossing")),
-            "added": sum(1 for c in candidates if c.get("from_crossing")),
-            "sources": sorted({c.get("source") for c in _xpts})}
-    _inv_culv = [r for r in _cg0.split_crossings(_inv_all)[0]
-                 if (r.get("source") or "") != _cg0.USER_SOURCE
-                 and not str(r.get("source") or "").startswith(_cg0.USER_SOURCE + " ")]
-    _road_like = [xy for _n, xy in (getattr(st, "boann_breaklines", None) or [])] + \
-        list(getattr(st, "road_lines", None) or []) + list(getattr(st, "rail_lines", None) or [])
-    if _inv_culv and getattr(st, "culvert_inventory_all", True):
-        if _road_like:
-            _n0 = len(candidates)
-            candidates, _inotes = _cg0.inventory_crossings(
-                candidates, _inv_culv, _road_like, bounds, _match_m)
-            for n in _inotes:
-                log(n)
-            report["culvert_inventory_off_path"] = {"added": len(candidates) - _n0}
-    if candidates:
-        from . import culvert_guess as cgmod
-        match_m = float(getattr(st, "culvert_match_m", cgmod.MATCH_M) or cgmod.MATCH_M)
-        # guesses and STRUCTURES together: a guess near an inventory structure is dropped
-        if st.structures:
-            candidates, dropped = cgmod.drop_near_structures(candidates, st.structures, match_m)
-            if dropped:
-                log("{} culvert guess(es) within {:.0f} m of a STRUCTURES line dropped".format(
-                    len(dropped), match_m))
-    if _user:
-        from . import culvert_guess as cgmod
-        candidates, _pnotes = cgmod.user_crossings(
-            candidates, _user, _road_like, bounds, _match_m,
-            structures=getattr(st, "structures", None))
-        for n in _pnotes:
-            log(n)
-        placed_user = [r for r in _user if r.get("placed")]
-        _n_inv = len(_inv_all)
-        _inv_all, _unotes = cgmod.merge_user_inventory(_inv_all, placed_user, _match_m)
-        for n in _unotes:
-            log(n)
-        st.culvert_inventory = _inv_all
-        if report.get("user_culverts") is not None:
-            report["user_culverts"]["placed"] = sum(
-                1 for c in candidates if c.get("from_user"))
-            report["user_culverts"]["inventory_dropped"] = _n_inv + len(placed_user) - len(_inv_all)
-    if candidates:
-        from . import culvert_guess as cgmod
-        match_m = float(getattr(st, "culvert_match_m", cgmod.MATCH_M) or cgmod.MATCH_M)
-        inv = cgmod.split_crossings(getattr(st, "culvert_inventory", None) or [])[0]
-        if inv and candidates:
-            candidates, mnotes = cgmod.match_inventory(candidates, inv, match_m)
-            for n in mnotes:
-                log(n)
-                warnings.append(n)
-        if candidates and _xpts:
-            candidates, not_culverts, dnotes = cgmod.drop_not_culverts(candidates)
-            for n in dnotes:
-                log(n)
-                warnings.append(n)
-            if not_culverts:
-                report["culvert_crossings_not_culverts"] = [
-                    {"name": c.get("name"), "kind": c.get("kind"),
-                     "crossing_source": c.get("crossing_source"),
-                     "crossing_m": c.get("crossing_m")} for c in not_culverts]
-    if candidates:
-        from . import culvert_guess as cgmod
-        n_match = sum(1 for c in candidates if c.get("match_m") is not None)
-        n_inv_match = sum(1 for c in candidates if c.get("match_m") is not None
-                          and not c.get("from_user"))
-        burn = bool(getattr(st, "culvert_burn_matched", False))
-        # H6-1: flag guessed cuts that cross the dam embankment (DWR dam line, not the point);
-        # mark/report only - on_dam goes to the CSV and the report table, nothing is cut.
-        n_on_dam = cgmod.mark_on_dam(candidates, getattr(dam, "crest_line_xy", None))
-        csv_path = cgmod.write_candidates_csv(
-            os.path.join(model_dir, "culvert_candidates.csv"), candidates + not_culverts)
-        if n_on_dam:
-            warnings.append(
-                "{} guessed culvert cut(s) cross a DWR dam embankment line (marked on_dam in "
-                "{}). A cut across a dam crest can lower it; review before using them.".format(
-                    n_on_dam, os.path.basename(csv_path)))
-            log(warnings[-1])
-        if n_match:
-            if burn:
-                burned = cgmod.matched_structures(candidates)
-                for b in burned:                     # 3.138.0
-                    b.no_cut = not bool(getattr(st, "culvert_cut", True))
-                try:
-                    for n in cgmod.lidar_inverts(burned, terrain_src.read, min(cs, 1.0)):
-                        log(n)
-                except Exception as e:                           # noqa - never stop the run
-                    log("matched culvert inverts not read from the LiDAR: {}".format(e))
-                for m, b in zip([c for c in candidates if c.get("match_m") is not None],
-                                burned):
-                    m["invert_up_m"], m["invert_dn_m"] = b.invert_up_m, b.invert_dn_m
-                st.structures = list(st.structures) + burned
-            report["culvert_matches"] = cgmod.report_entries(candidates, burn)
-            n_user_match = n_match - n_inv_match
-            if n_user_match and not burn:
-                warnings.append(
-                    "{} user culvert(s) are listed in {} but NOT modelled: culvert_burn_matched / "
-                    "CULVERT_BURN_MATCHED is off. Turn it on to use them.".format(
-                        n_user_match, os.path.basename(csv_path)))
-                log(warnings[-1])
-            if n_inv_match:
-                warnings.append(
-                    "{} culvert guess(es) took their size from an inventory record within "
-                    "{:.0f} m ({}); listed in {}.".format(
-                        n_inv_match, float(getattr(st, "culvert_match_m", 75.0)),
-                        "cut into the DEM" if burn else "not cut into the DEM; set "
-                        "culvert_burn_matched to cut them", os.path.basename(csv_path)))
-                log(warnings[-1])
-        if len(candidates) > n_match:
-            n_guess = len(candidates) - n_match
-            if bool(getattr(st, "culvert_burn_guesses", False)):
-                unmatched = [c for c in candidates if c.get("match_m") is None]
-                if not bool(getattr(st, "culvert_xing_model", True)):
-                    # 3.138.0: crossings placed by a SARP / USGS point are listed, not modelled
-                    for c in unmatched:
-                        if c.get("from_crossing"):
-                            c["note"] = ("listed only: placed by a SARP / USGS crossing point; "
-                                         "culvert_xing_model is off")
-                    unmatched = [c for c in unmatched if not c.get("from_crossing")]
-                gss = cgmod.guess_structures(unmatched)
-                for g_ in gss:                       # 3.138.0
-                    g_.no_cut = not bool(getattr(st, "culvert_cut", True))
-                try:
-                    for n in cgmod.lidar_inverts(gss, terrain_src.read, min(cs, 1.0)):
-                        log(n)
-                except Exception as e:                           # noqa - never stop the run
-                    log("guessed culvert inverts not read from the LiDAR: {}".format(e))
-                for c, g in zip(unmatched, gss):
-                    c["invert_up_m"], c["invert_dn_m"] = g.invert_up_m, g.invert_dn_m
-                    c["note"] = cgmod.GUESS_NOTE
-                    c["burned"] = True
-                st.structures = list(st.structures) + gss
-                cgmod.write_candidates_csv(csv_path, candidates + not_culverts)
-                report["culvert_guesses_cut"] = [
-                    {"name": g.name, "width_m": g.width_m, "height_m": g.height_m,
-                     "barrels": g.barrels, "shape": g.shape, "source": "guess",
-                     "surveyed": False, "invert_up_m": g.invert_up_m,
-                     "invert_dn_m": g.invert_dn_m, "on_dam": bool(c.get("on_dam"))}
-                    for c, g in zip(unmatched, gss)]
-                warnings.append(
-                    "{} culvert candidate(s) where a road crosses a channel or the flow path "
-                    "were cut into the DEM as GUESSED, UNVERIFIED culverts (one 1.2 x 0.9 m "
-                    "box each, inverts from the LiDAR; size not surveyed). They are listed in "
-                    "{}; the name starts with 'guess:'. Set culvert_burn_guesses "
-                    "(CULVERT_BURN_GUESSES) off to list them only.".format(
-                        n_guess, os.path.basename(csv_path)))
-                if boann_links_on(st):           # 3.133.0
-                    warnings[-1] += (" Boann's ACC engine models them as culvert links "
-                                     "(HDS-5), not as cuts.")
-            else:
-                warnings.append(
-                    "{} culvert candidate(s) where a road crosses a channel or the flow path. "
-                    "They are listed in {} and are not cut into the DEM "
-                    "(culvert_burn_guesses is off). "
-                    "The name starts with 'guess:'. They were not surveyed.".format(
-                        n_guess, os.path.basename(csv_path)))
-            log(warnings[-1])
-    if candidates and not bool(getattr(st, "culvert_cut", True)):
-        warnings.append(
-            "culvert_cut is off (CULVERT_CUT): guessed and inventory-matched culverts are not cut "
-            "into the DEM. Boann's ACC engine (culvert links) and ANUGA still model them; an "
-            "engine that can only cut (LISFLOOD-FP, Boann without culvert links) leaves them out.")
-        log(warnings[-1])
-    if candidates:
-        # 3.138.0: the culverts this run models, as Boann's shared culvert file (boann prep)
-        from . import culvert_guess as cgmod
-        try:
-            _cf, _nf = cgmod.write_shared_file(os.path.join(model_dir, cgmod.SHARED_FILE),
-                                               candidates, report.get("work_crs"))
-            if _cf:
-                report["culvert_file"] = {"path": os.path.basename(_cf), "culverts": _nf}
-                log("{} culvert(s) written to {} (Boann's shared culvert file)".format(
-                    _nf, os.path.basename(_cf)))
-        except Exception as e:                                   # noqa - never stop the run
-            log("shared culvert file not written: {}".format(e))
+    # 3.210.0: placed for the domain the next pass runs on. A resumed run has that domain in its
+    # checkpoint; a finished flood from before 3.210.0 ran with the first domain's culverts only,
+    # and keeps them.
+    culverts = _DomainCulverts(st, warnings, report, lambda b: _place_culverts(
+        st, dam, path, b, terrain_src, cs, model_dir, report, warnings, log))
+    culvert_bounds = bounds
+    if state.resumed and plan is None:
+        culvert_bounds = tuple(state.get("culvert_bounds") or (
+            bounds if state.get("lisflood_done") else state.get("next_bounds")) or bounds)
+    n_culverts = culverts.place(culvert_bounds)
     max_extent = st.max_extent_mi * MILE
     step = st.expand_step_mi * MILE
     duration_s = max(hy.duration_s, hy_nb.duration_s if hy_nb is not None else 0.0)
@@ -4332,13 +4391,7 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                             "hydrograph ({:.1f} h); the rest of the breach volume never enters the "
                             "model. Leave the duration automatic or lengthen it.".format(
                                 st.sim_time_hr, duration_s / 3600.0))
-    if st.structures:
-        report["structures"] = structmod.describe(st.structures, boann_links_on(st))
-        # v3.10.16: the structures as the run used them (inverts after the LiDAR check, matched
-        # culverts added), for the HEC-RAS model builder
-        report["structures_used"] = [s.to_dict() for s in st.structures]
-        json.dump([s.to_dict() for s in st.structures],
-                  open(os.path.join(model_dir, "structures.json"), "w", encoding="utf-8"), indent=2)
+    _record_structures(st, report, model_dir)
     # 3.162.0: the inventory's bridges (NBI / NDDOT, work CRS), for the HEC-RAS export's bridge
     # openings at guessed culverts (hecras_bridges; Absaraka D2). Report only: the run key and
     # the flood are unchanged
@@ -5290,6 +5343,13 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                                             if rec.get("edge_volume_pct", {}).get(e) else "")
                     for e, v in sorted(rec["growth_mi"].items()))))
             bounds = new_bounds
+            # 3.210.0: the added ground has culverts too
+            culvert_bounds = bounds
+            _n = culverts.place(bounds)
+            if _n != n_culverts:
+                log("Culverts placed for the larger domain: {} (was {}).".format(_n, n_culverts))
+            n_culverts = _n
+            _record_structures(st, report, model_dir)
         new_sim = sim_time
         cap_s = MAX_SIM_S if not st.sim_max_hr else min(MAX_SIM_S, float(st.sim_max_hr) * 3600.0)
         if not st.sim_time_hr:
@@ -5318,7 +5378,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             continue
         it += 1
         state.save(iterations=iterations, next_bounds=list(bounds), next_sim_time=sim_time,
-                   warnings=warnings, lisflood_done=False, next_it=it)
+                   warnings=warnings, lisflood_done=False, next_it=it,
+                   culvert_bounds=list(culvert_bounds))
         continue
     if lf_env is None:
         # H09: the while body never ran, so no result was produced - a desynced checkpoint
@@ -5329,7 +5390,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
             "the checkpoint in {} is out of step with the run plan; delete {} "
             "and run again".format(model_dir, STATE_FILE))
     state.save(iterations=iterations, lisflood_done=True, final_bounds=list(bounds),
-               final_sim_time=sim_time, warnings=warnings)
+               final_sim_time=sim_time, warnings=warnings,
+               culvert_bounds=list(culvert_bounds))
     report["lisflood_runs"] = iterations
     report["spread_rule"] = {"late_window": SPREAD_LATE_WINDOW,       # v3.20.9
                              "late_fraction": SPREAD_LATE_FRACTION,
