@@ -365,12 +365,31 @@ def fast_flow_warning(info):
     """The report line for a flagged fast-flow check."""
     return ("ACC fast-flow check: {:.0f} % of the main flow path peaks at a Froude number of {:g} "
             "or more (median {:.2f}). ACC (local inertial) leaves out momentum advection, so in "
-            "fast, steep, winding reaches it holds too little water in the channel and the flood "
-            "arrives early downstream (Soukup Dam: 17 % less water held in the ravine, 1-4 h early "
-            "on the plain). Depth class is usually close; for arrival times (EAP) rerun with Boann "
+            "fast, steep, winding reaches under 10 m deep it holds too little water in the channel "
+            "and the flood arrives early downstream (Soukup Dam: 17 % less water held in the ravine, "
+            "1-4 h early on the plain). Depth class is usually close where the water is under 10 m "
+            "(33 ft) deep, not where it is deeper; for arrival times (EAP) rerun with Boann "
             "FV1 (gpu-fv) on a {:g} m cell, or with DG2. The steep_fv1 setting makes that FV1 run "
             "automatically.".format(100.0 * info["share"], FAST_FLOW_FROUDE,
                                     info["median_froude"], STEEP_FV1_CELL_M))
+
+
+DEEP_ACC_M = 10.0          # as in Boann's outputs.manifest_warnings
+
+
+def deep_acc_warning(depth_m, exe):
+    """The report line for a Boann ACC, quadtree ACC or NIT run with water over DEEP_ACC_M deep,
+    else None. Boann puts its own only into its command line's run.json. LISFLOOD-FP and the
+    built-in engine keep the 10 m limit on the flow that Boann 18.0.0 dropped."""
+    deep = float(np.nanmax(depth_m, initial=0.0))
+    if not (deep > DEEP_ACC_M and (is_gpu(exe) or is_gpu_accq(exe) or is_gpu_subli(exe))):
+        return None
+    return ("Deep water check: the water is {:.0f} ft ({:.1f} m) deep at its deepest. Boann ACC and "
+            "NIT can pile a fast front up far too deep (2 to 6 times FV1's depth in tests): in "
+            "valleys that fall about 1 in 100 or more, all the way down from a dam that fails at "
+            "once, and where a level edge rises quickly. Run it again with Boann FV1 (gpu-fv) before "
+            "using these depths, or a class from them. A pool at rest is not affected.".format(
+                deep / 0.3048, deep))
 
 
 # 3.112.0: where a flagged run is sent. Soukup Dam (DWR-2653), whole domain, 24 h, real 3DEP
@@ -664,7 +683,8 @@ GPU_ACCQ_WORDS = ("gpu-accq", "metal-accq", "accq", "acc-quadtree", "quadtree ac
 
 # 3.44.0: "Recommended (auto)": the engine is picked for this computer, by an explicit choice only
 # (never as a silent fallback for a named engine). A Mac with an Apple GPU runs Boann's ACC scheme
-# (the same scheme as LISFLOOD-FP 8.3, matched within millimetres, many times faster there); any
+# (the same scheme as LISFLOOD-FP 8.3, matched within millimetres under 10 m deep, many times faster
+# there); any
 # other computer runs LISFLOOD-FP when one is installed, else Boann ACC (on an Intel Arc on Windows,
 # else its CPU build). The run report names the engine that ran, so the choice is always on the
 # record.

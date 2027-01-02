@@ -157,6 +157,18 @@ try:
     assert "metres too high" in w and "<dam_id>_td_depth.tif in /out" in w and "Run again from this step" in w
     assert "metres too high" not in rbs.cached_floods_warning(["D1"], 0, "/out", "td")
 
+    # water over 10 m deep: ACC's false front piles (any version), and the 10 m limit ACC had before 18.0.0
+    d12, d9 = {"depth": np.array([[0.0, 12.0]])}, {"depth": np.array([[0.0, 9.0]])}
+    n = rbs.deep_acc_note(dict(same, **d12))
+    assert n.startswith(rbs.DEEP_NOTE) and n.startswith(rbs._TOOL_NOTES) and "FV1" in n and "; " not in n, n
+    assert rbs.deep_acc_note(dict(same, **d9)) == rbs.deep_acc_note(dict(d12, sim_engine="builtin")) == ""
+    lim = [rbs.maybe_limited_acc(dict(same, boann_version=v, **d)) for v, d in (
+        ("17.1.4", d12), ("15.0.0", d12), ("18.0.0", d12), ("17.1.4", d9), ("14.15.1", d12), (None, d12))]
+    assert lim == [True, True, False, False, False, False], lim           # the last two: maybe_old_acc's
+    w = rbs.cached_floods_warning(["D1", "D2"], 0, "/out", "td", 2)
+    assert "2 of them are from Boann ACC before 18.0.0" in w and "too shallow and late" in w, w
+    assert "18.0.0" not in rbs.cached_floods_warning(["D1"], 1, "/out", "td")
+
     # the earlier layer: an 'ok' row names the engine that made its raster, a 'cached' row may not
     gp = os.path.join(base, "7_simulations.gpkg")
     cols = [(c, "TEXT") for c in ("dam_id", "scenario", "sim_status", "sim_engine", "depth_tif", "sim_notes")]
@@ -258,6 +270,20 @@ try:
             assert "engine not recorded" in t["DWR-2"]["sim_notes"] and not t["DWR-2"]["sim_engine"], t["DWR-2"]
             assert rbs.CACHED_NOTE not in t["DWR-3"]["sim_notes"] and extra["floods"]["DWR-2"]["sim_engine"] is None
         assert before == {d: os.stat(t[d]["depth_tif"]).st_mtime_ns for d in ids}                 # nothing was run
+
+        # DWR-3's stored flood made 12 m deep, by 17.1.4: its note and the warning say so, once, on each re-run
+        assert not any(rbs.DEEP_NOTE in r["sim_notes"] for r in t.values()), t
+        now = rbs.read_sim_meta(side("DWR-3"))["boann_version"]
+        edit("DWR-3", boann_version="17.1.4")
+        shallow, gt = rbs.cm.read_tif(t["DWR-3"]["depth_tif"])
+        pile = shallow.copy(); pile[np.unravel_index(shallow.argmax(), shallow.shape)] = 12.0
+        rbs.cm.write_tif(t["DWR-3"]["depth_tif"], pile, gt)
+        for _ in range(2):
+            t, warned, _x = run()
+            assert t["DWR-3"]["sim_status"] == "cached" and t["DWR-3"]["sim_notes"].count(rbs.DEEP_NOTE) == 1, t["DWR-3"]
+            assert sum("1 of them are from Boann ACC before 18.0.0" in m for m in warned) == 1, warned
+        edit("DWR-3", boann_version=now)
+        rbs.cm.write_tif(t["DWR-3"]["depth_tif"], shallow, gt)
 
         # the built-in engine chosen now: the stored engine is shown, not the present one
         t, warned, extra = run(engine=2)

@@ -1066,6 +1066,7 @@ def run_probabilistic(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_x
                             workflow._span(progress, 0, 15), log, cancel)
     base_wall = time.time() - t0
     out.base = base
+    out.warnings += ["base run: " + w for w in base.warnings if w.startswith("Deep water check")]
     if base.plan is None or base.grid is None:
         out.warnings.append("The dam does not fail in the base scenario; no probabilistic runs.")
         return out

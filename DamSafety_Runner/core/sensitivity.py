@@ -341,6 +341,7 @@ def run_sensitivity(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=
     base = workflow.run_dam(dam, dam_xy, base_st, terrain_src, writer, out_folder, inflow_xy,
                             workflow._span(progress, 0, 40), log, cancel)
     out.base = base
+    out.warnings += ["base run: " + w for w in base.warnings if w.startswith("Deep water check")]
     if base.plan is None or base.final_si is None:
         out.warnings.append("The dam does not fail in the base scenario; no sensitivity runs.")
         return out
