@@ -135,7 +135,7 @@ DEM at their inventory size; unmatched ones as **guessed, unverified** 1.2 x 0.9
 named `guess:` in the report. This script turns both culvert settings on itself. From Runner
 3.191.0 the Runner's own default lists unmatched guesses without cutting them.
 `--user-culverts FILE` (Runner 3.208.0) passes an optional point or line layer of culverts you
-supply (`USER_CULVERTS`; GeoJSON, CSV or GeoPackage). Empty by default. A user culvert within
+supply (`USER_CULVERTS`; GeoJSON, CSV or GeoPackage; [user guide](../../docs/USER_GUIDE.md#user-culverts-runner-32040-847)). Empty by default. A user culvert within
 75 m of an inventory culvert replaces it. The same flag is on `run_county.py` in `--mode anuga`.
 Screening, Hazard and HEC-RAS are skipped. ANUGA needs the
 `ndanuga` env and takes hours per dam; `--parallel N` runs N groups, each in its own `partN`
