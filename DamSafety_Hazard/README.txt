@@ -967,7 +967,8 @@ NEW IN 1.3.0 - HAZARD CLASSIFICATION TAB
   A line matches a mapped bridge when it passes within 50 ft of the
   bridge point. Roads use mapped bridges only; an unmapped road dip is
   still read as the road. With no WSE or 1 m DEM, a mapped bridge is
-  marked dry deck with a note to verify it. See docs/USER_GUIDE.md,
+  marked dry deck with a note to verify it, and so is one with a value
+  missing inside the flood and no water seen over the deck. See docs/USER_GUIDE.md,
   "How-to: check roads and railroads at bridges".
 - 2.18.66: build_nd_pack --dwr-folder PATH adds the ND DWR GeoPackages
   of that folder to the offline pack (DWR_dams, DWR_dam_lines,

@@ -1224,7 +1224,10 @@ def settle_dwellings(structs, copies=False, total=False):
 def _has_own_911(rec, merge_dist):
     """An ND GIS Hub address point sits on this structure: inside its
     outline, moved onto it from at most STRUCTURE_MERGE_DIST_FT, or (no
-    outline) merged with its point."""
+    outline) merged with its point. Not the address point alone: it is no
+    building, and made its house 100-150 ft away an outbuilding."""
+    if not rec["footprint"] and rec["families"] == {"NDGISHUB"}:
+        return False
     for s in rec["sources"]:
         if s.get("family") == "NDGISHUB" and s.get("nena") and s.get("address"):
             d = s.get("snapped")

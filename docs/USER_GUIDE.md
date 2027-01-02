@@ -1534,13 +1534,15 @@ Bare-earth LiDAR often leaves out a bridge deck, so the ground under a road or r
 
 **How a bridge is found.**
 
-- **Hazard:** the road or rail feature itself is tagged as a bridge (for example OSM `bridge=yes`, including NARN rail segments marked as bridges), or the line passes a mapped bridge in the crossing data (OSM crossings, NBI). A road or rail feature that is itself tagged needs no separate mapped bridge.
+- **Hazard:** the road or rail feature itself is tagged as a bridge (for example OSM `bridge=yes`, including NARN rail segments marked as bridges), or the line passes a mapped bridge in the crossing data (OSM crossings, NBI). A road or rail feature that is itself tagged needs no separate mapped bridge. Its deck is then found from the opening in the 1 m DEM. If the DEM shows no opening on that feature (for example a short bridge segment that ends at the abutments), the ground may be the channel bottom: where the stretch also reaches ground with no water level, it is not counted and its note asks you to verify the deck.
 - **Hazard Lite:** the optional `NBI_bridges.gpkg` and `OSM_crossings.gpkg`, found beside the road or rail layer, in a `roads` folder there, or in the `roads` folder one level up. Lite does not read a bridge tag from the road or rail feature itself. If those files are missing, Lite still checks railroad openings in the terrain.
 - **Both, railroads only:** an opening in the 1 m DEM where the bare earth drops well below the track on both sides is treated as a bridge even if no map names it. Lite requires the drop to be at least 1.5 m within 40 m on both sides, with a steep side. An unmapped dip in a road is still read as the road.
 
 **The 50 ft rule.** A road or railroad is matched to a mapped bridge only if the line passes within **50 ft** (on the ground) of the bridge point, and the bridge carries the same kind of line (road or rail). This keeps a parallel road or track from taking a neighbouring bridge. Once the line matches, wet samples up to 200 ft from the bridge point, or half the structure length plus 30 ft if that is more, are treated as on the bridge.
 
 **What counts.** The deck is estimated from the approaches. The stretch counts only when the maximum water surface is **above** the deck or approach crown. Culverts and fords in the crossing data are not treated as bridges: over a culvert the DEM is the road.
+
+**Missing water levels (Hazard).** The dry ground at the edge of the flood has no water level, and it counts as dry. Where a value is missing inside the flood, the stretch still counts if the water is above the deck anywhere else on it. Otherwise it is not counted, and its note asks you to verify the deck. A gap counts as missing values when the water starts again within 200 ft along the line, or when the line ends in the gap within about one cell of the water; any other gap is read as dry ground. On a railroad opening that no map names, such a stretch is counted with the grid depth instead.
 
 On Absaraka DWR-2801, 0.52 ft of water under the BNSF KO bridge had made the dam ND High; the approaches are about 12.4 ft above that water. With this rule that stretch is under the bridge with a dry deck. Re-classify existing flood results to apply the new rule; the flood itself does not need to be run again. A class can go down.
 

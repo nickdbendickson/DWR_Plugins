@@ -69,15 +69,24 @@ def _dem():
     return z
 
 
-def make_run(folder, wse_m, wse_file=True, report=True):
+def make_run(folder, wse_m, wse_file=True, report=True, wet=(0.0, 200.0), no_wse=None,
+             hole=None):
+    """wet: x range of the flood, no value in any raster outside it (as the Runner writes dry
+    cells); hole: x range with no value inside it; no_wse: x range where only the WSE is missing."""
     os.makedirs(os.path.join(folder, "_breach_model"), exist_ok=True)
     n = 20
     coarse = 300.5
     wse = np.full((n, n), float(wse_m))
+    xc = np.tile((np.arange(n) + 0.5) * 10.0, (n, 1))
+    wse[(xc < wet[0]) | (xc > wet[1])] = np.nan
+    if hole:
+        wse[(xc > hole[0]) & (xc < hole[1])] = np.nan
     d = (wse - coarse) / FT
     _tif(os.path.join(folder, "Depth (Max).tif"), d, 10.0)
-    _tif(os.path.join(folder, "Velocity (Max).tif"), np.full((n, n), 0.23), 10.0)
-    _tif(os.path.join(folder, "Arrival Time.tif"), np.full((n, n), 1.5), 10.0)
+    _tif(os.path.join(folder, "Velocity (Max).tif"), np.where(np.isfinite(d), 0.23, np.nan), 10.0)
+    _tif(os.path.join(folder, "Arrival Time.tif"), np.where(np.isfinite(d), 1.5, np.nan), 10.0)
+    if no_wse:
+        wse[(xc > no_wse[0]) & (xc < no_wse[1])] = np.nan
     if wse_file:
         _tif(os.path.join(folder, "WSE (Max).tif"), wse / FT, 10.0)
     dem = os.path.join(folder, "dem_1m.tif")
@@ -103,13 +112,13 @@ def rail_layer(bridge=False):
     return lyr
 
 
-def road_layer(bridge=False):
+def road_layer(bridge=False, x=(20.0, 180.0)):
     fields = "LineString?crs=EPSG:5070&field=FULL_NAME:string"
     if bridge:
         fields += "&field=bridge:string"
     lyr = QgsVectorLayer(fields, "road", "memory")
     f = QgsFeature(lyr.fields())
-    f.setGeometry(QgsGeometry.fromPolylineXY([QgsPointXY(20.0, 0.0), QgsPointXY(180.0, 0.0)]))
+    f.setGeometry(QgsGeometry.fromPolylineXY([QgsPointXY(x[0], 0.0), QgsPointXY(x[1], 0.0)]))
     f.setAttributes(["County Road 1"] + (["yes"] if bridge else []))
     lyr.dataProvider().addFeatures([f])
     return lyr
@@ -150,10 +159,10 @@ def run_rail(folder, crown=True, bridges=None, feature_bridge=False):
     return res, checked
 
 
-def run_road(folder, crown=True, bridges=None, feature_bridge=False):
+def run_road(folder, crown=True, bridges=None, feature_bridge=False, x=(20.0, 180.0)):
     s, acrs = samplers_for(folder, crown, bridges)
     checked = []
-    res = LN.analyze_roads(road_layer(feature_bridge), s, acrs,
+    res = LN.analyze_roads(road_layer(feature_bridge, x), s, acrs,
                            QgsProject.instance().transformContext(),
                            s["depth"].layer.extent(), checked=checked)
     if s.get("crown") is not None:
@@ -221,6 +230,50 @@ def main():
         fold = make_run(os.path.join(tmp, "road_over"), 303.0)
         res, chk = run_road(fold, bridges=nbi_road_bridge())
         check("NBI road bridge: WSE above the deck counts", len(res) == 1, len(res))
+
+        # a flood that ends on the line: no WSE in the dry cells the stretch reaches into
+        edge = (50.0, 150.0)
+        for what, run, kw in (("NBI road bridge", run_road, {"bridges": nbi_road_bridge()}),
+                              ("OSM rail bridge", run_rail, {"bridges": osm_rail_bridge()}),
+                              ("unmapped rail opening", run_rail, {}),
+                              ("bridge=yes on the road only", run_road, {"feature_bridge": True}),
+                              ("bridge=yes on the rail only", run_rail, {"feature_bridge": True})):
+            tag = what.replace(" ", "_").replace("=", "_")
+            res, chk = run(make_run(os.path.join(tmp, tag + "_over"), 303.0, wet=edge), **kw)
+            check(what + ", flood edge: 1 m of water over the deck counts",
+                  len(res) == 1 and abs(res[0]["max_depth"] - 1.0 / FT) < 0.01,
+                  [c["line_check"] for c in chk])
+            res, chk = run(make_run(os.path.join(tmp, tag + "_dry"), 301.0, wet=edge), **kw)
+            lc = chk[0]["line_check"] if chk else {}
+            check(what + ", flood edge: deck 1 m above the water is a dry deck, compared",
+                  res == [] and lc.get("decision") == CR.DECISION_UNDER_BRIDGE
+                  and lc.get("basis") == CR.BASIS_CROWN and "verify" not in lc["note"], lc)
+
+        # a tagged way that lies inside the opening has no approach: its DEM is the channel bed
+        fold = make_run(os.path.join(tmp, "bed"), 301.0, wet=(50.0, 100.0))
+        res, chk = run_road(fold, feature_bridge=True, x=(96.0, 104.0))
+        check("bridge=yes, no deck to compare with: not counted, and to verify",
+              res == [] and len(chk) == 1
+              and chk[0]["line_check"]["note"] == CR.NOTE_UNDER_BRIDGE_NO_CROWN,
+              [c["line_check"] for c in chk])
+
+        # no value INSIDE the flood: counted where the rest is over the deck, else to verify
+        for tag, kw, n in (("no WSE in a cell", {"no_wse": (90.0, 100.0)}, 1),
+                           ("a hole in every raster", {"hole": (90.0, 100.0)}, 2),
+                           ("a hole of 3 cells", {"hole": (80.0, 110.0)}, 2),
+                           ("a hole to the end of the line",
+                            {"hole": (170.0, 190.0), "wet": (50.0, 200.0)}, 1)):
+            kw = dict({"wet": edge}, **kw)
+            fold = make_run(os.path.join(tmp, tag.replace(" ", "_") + "_over"), 303.0, **kw)
+            res, chk = run_road(fold, bridges=nbi_road_bridge())
+            check("bridge, {}: water over the deck counts".format(tag), len(res) == n,
+                  [c["line_check"] for c in chk])
+            fold = make_run(os.path.join(tmp, tag.replace(" ", "_") + "_dry"), 301.0, **kw)
+            res, chk = run_road(fold, bridges=nbi_road_bridge())
+            check("bridge, {}: not counted, and to verify".format(tag),
+                  res == [] and len(chk) == n and all(
+                      c["line_check"]["note"] == CR.NOTE_UNDER_BRIDGE_NO_CROWN for c in chk),
+                  [c["line_check"] for c in chk])
 
         # unmapped road opening: still the road (coulee sag rule)
         fold = make_run(os.path.join(tmp, "road_open"), 301.0)

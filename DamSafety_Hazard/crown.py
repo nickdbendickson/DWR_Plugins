@@ -503,7 +503,7 @@ def bridges_from_records(records, unit_m=1.0):
 
 
 def check_stretch(src, pts, i0, i1, depth_ft=None, extend_m=EXTEND_M, extra_cuts=(),
-                  rail=False, on_bridge=False):
+                  rail=False, on_bridge=False, hole_beside=False):
     """Centreline crown check of the wet run pts[i0..i1] of the densified line part `pts`
     (analysis CRS). Returns a dict: basis, overtop_ft (>= 0), freeboard_ft (crown - WSE at the
     least-freeboard point; negative when overtopped), crown_ft / wse_ft there, x, y, n_cut,
@@ -511,7 +511,14 @@ def check_stretch(src, pts, i0, i1, depth_ft=None, extend_m=EXTEND_M, extra_cuts
 
     2.31.0: `extra_cuts` are mapped OSM / NBI / NARN bridges; on a railroad, bare-earth
     openings are read on the approach crown as well. On a mapped bridge the depth raster
-    is not used (it is the channel under the deck)."""
+    is not used (it is the channel under the deck): the stretch is overtopped where any point
+    shows it, and dry only when every wet point has a crown and a WSE and no NoData hole may
+    lie next to the stretch (`hole_beside`). The half steps past the wet samples lie in dry
+    cells (no WSE) and are left out, except beside such a hole.
+
+    `on_bridge` with no mapped bridge (the feature itself is tagged): the deck is read over the
+    bare-earth openings. With none found the DEM may be the channel bed, so every point of the
+    stretch, half steps included, must have a WSE before water over it counts."""
     pts = np.asarray(pts, dtype=float).reshape(-1, 2)
     s = _along(pts)
     u = src.unit_m
@@ -528,24 +535,38 @@ def check_stretch(src, pts, i0, i1, depth_ft=None, extend_m=EXTEND_M, extra_cuts
     def wet(xy):
         _d, al = RP.cond.polyline_distance(xy[:, 0], xy[:, 1], seg)
         al = al + base
-        return (al >= lo - 1e-9) & (al <= hi + 1e-9)
+        inside = (al >= lo - 1e-9) & (al <= hi + 1e-9)
+        if deck_like and not hole_beside and not no_deck:
+            inside &= ((al >= s[i0]) & (al <= s[i1])) | np.isfinite(src.wse_ft(xy))
+        return inside
 
     cuts = list(src.cuts or []) + list(extra_cuts or [])
-    opening_cuts = rail_opening_cuts(src, seg) if rail else []
+
+    def no_cut():
+        return not (cuts and np.any(RP.corridor_gap(pts[i0:i1 + 1], cuts) <= 0.0))
+
+    opening_cuts = rail_opening_cuts(src, seg) if rail or (on_bridge and no_cut()) else []
     cuts.extend(opening_cuts)
+    no_deck = on_bridge and no_cut()
     # Channel water under a deck must not be taken from the depth raster.
     deck_like = bool(on_bridge or opening_cuts)
     try:
         res = RP.road_crown_depth([seg], src.wse_ft, src.dem, wet=wet, cuts=cuts,
-                                  depth_ft=None if deck_like else depth_ft, unit_m=u)
+                                  depth_ft=(lambda xy: np.zeros(len(xy))) if deck_like
+                                  else depth_ft, unit_m=u)
     except Exception as ex:                                     # noqa - reported
         return {"basis": BASIS_GRID, "note": "crown check failed ({})".format(ex)}
-    if res is None or res.get("freeboard_ft") is None:
+    unread = (on_bridge and hole_beside) or (
+        res and res["n_nowse"] + res["n_nodem"] + res["n_no_approach"])
+    if res is None or res.get("freeboard_ft") is None or (
+            deck_like and unread and (no_deck or not res["depth_ft"] > 0.0)):
         return {"basis": BASIS_GRID,
                 "note": "no wet centreline point with both a 1 m crown and a WSE"}
     out = {"overtop_ft": float(res["depth_ft"]), "freeboard_ft": float(res["freeboard_ft"]),
            "x": res["x"], "y": res["y"], "n_cut": res["n_cut"], "n_opening": res["n_opening"],
-           "n_opening_unmatched": res["n_opening_unmatched"], "how": res["how"],
+           "n_opening_unmatched": res["n_opening_unmatched"],
+           "how": res["how"].replace("from the depth raster", "left out") if deck_like
+           else res["how"],
            "crown_ft": None, "wse_ft": None}
     rp = res.get("raster_points_ft")
     # the depth raster governs only where it gives water over the line that the crown does not
@@ -586,7 +607,7 @@ def line_check(st, arrival_ok, src=None, pts=None, i0=0, i1=0, depth_ft=None,
                                            "under_bridge": True}
         return DECISION_COUNTED, None
     c = check_stretch(src, pts, i0, i1, depth_ft, extra_cuts=extra_cuts, rail=rail,
-                      on_bridge=on_bridge)
+                      on_bridge=on_bridge, hole_beside=bool(st.get("hole_beside")))
     dry_deck = bool(on_bridge or c.get("under_bridge") or c.get("rail_opening"))
     if c.get("basis") in (BASIS_CROWN, BASIS_RASTER) and not c.get("overtop_ft", 0.0) > 0.0:
         if dry_deck:

@@ -395,6 +395,21 @@ def _flag_runs(flags, flag):
     return runs
 
 
+def _hole_beside(pts, fl, d, i0, i1, reach):
+    """True when the NoData samples next to the wet run i0..i1 may be a hole in the flood, not
+    its dry edge: water again within `reach` (CRS units), or the line ends there with every
+    sample beside a wet cell (dry-review)."""
+    for first, step in ((i0 - 1, -1), (i1 + 1, 1)):
+        k = first
+        while 0 <= k < len(d) and np.isnan(d[k]) and \
+                math.hypot(*(pts[k] - pts[first])) <= reach:
+            k += step
+        if k != first and (d[k] > 0.0 if 0 <= k < len(d) else
+                           all(fl[j] == ND.FLAG_DRY_REVIEW for j in range(first, k, step))):
+            return True
+    return False
+
+
 def _isolated_hole_row(pts, h0, h1, dist, samplers):
     """The Line_Crown_Check record of a run of nodata_dry_review samples (h0..h1) that no wet
     run comes within NODATA_FLAG_NEIGHBOUR_SAMPLES of (#791). The samples scored dry (depth
@@ -564,6 +579,8 @@ def _stretches(pending, samplers, to_v, to_r, dist, checked=None, label="line",
         carries = "rail" if str(label).startswith("rail") else "road"
         bridges = samplers.get("bridges") or []
         unit_m = float(getattr(src, "unit_m", None) or samplers.get("unit_m") or 1.0)
+        st["hole_beside"] = _hole_beside(pts, fl, d, i0, i1,
+                                         CR.BRIDGE_MATCH_FT * CR.FT / unit_m)
         scales = samplers.get("ground_scales")
         feat_bridge = bool(feat_bridge_of.get(feat.id()))
         on_bridge = feat_bridge or CR.stretch_on_bridge(

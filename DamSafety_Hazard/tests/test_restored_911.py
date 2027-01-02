@@ -307,6 +307,59 @@ def test_911_point_of_a_mobile_home_is_judged_as_one():
     assert CL.classify_nd(structs, [], [])["cls"] == "High"
 
 
+def _parcel(buildings, points, nsi=(), sheds=()):
+    """FEMA outlines (feet east of X0, width in m), 911 points, NSI homes and FEMA sheds (feet
+    east) of one parcel, 1 FARM RD; every 911 point dry, every outline 4 ft deep in the high danger zone."""
+    fema = _layer(WKB_POLYGON, "FEMA_Structures", FEMA,
+                  [_house(X0 + ft * FT, Y0, "1 FARM RD", n=i + 1, w=w)
+                   for i, (ft, w) in enumerate(buildings)]
+                  + [_house(X0 + 5000, Y0, "9 OTHER RD", n=99)]
+                  + [((X0 + ft * FT, Y0, X0 + ft * FT + 3, Y0 + 3),
+                      (50, "Utility and Misc", "Shed", "1 FARM RD", "58000")) for ft in sheds])
+    homes = _layer(WKB_POINT, "NSI_points", NSI, [
+        ((X0 + ft * FT + 3, Y0 + 3), (i + 1, "RES1-1SNB", "W")) for i, ft in enumerate(nsi)])
+    pts = _layer(WKB_POINT, "NDGISHUB_address_points", NENA, [
+        ((X0 + ft * FT, Y0 + 3), ("P{}".format(i), 1, "FARM", "RD", "", "Parcel", "Unknown", ""))
+        for i, ft in enumerate(points)])
+    structs = ST.build_inventory(fema, [("NSI", homes), ("NDGISHUB", pts)], CRS, CTX)
+    for r in structs:
+        wet = r["footprint"] and r["geom"].boundingBox().xMinimum() < X0 + 4000
+        _flood(r, 4.0 if wet else None, ST.CLASS_HIGH if wet else None)
+    ST.settle_dwellings(structs)
+    return structs
+
+
+def test_lone_911_point_is_not_the_main_building_of_its_parcel():
+    # the house floods 4 ft deep, its 911 point in the driveway stays dry. 100-150 ft away
+    # the point joined the parcel, became its main building and the house an outbuilding
+    w = 12.0 / FT
+    for ft in (90, 99, 101, 120, 149, 151, 160):
+        structs = _parcel([(0, 12.0)], [w + ft], nsi=[0])
+        house = structs[0]
+        assert not house.get("site_anchor") and house["habitable"] == "Yes", (ft, house)
+        tm = CL.classify_tm11(structs, [])
+        assert CL.classify_nd(structs, [], [])["cls"] == "High" and tm["lij"] == 3, (ft, tm)
+    # a shed (no point is moved onto it) between the two: the point is within 100 ft of it
+    structs = _parcel([(0, 12.0)], [w + 130], nsi=[0], sheds=[w + 60])
+    p = _by_nguid(structs, "P0")
+    assert not p["footprint"] and not p.get("lone_address"), p
+    assert structs[0]["habitable"] == "Yes" and structs[2]["habitable"] != "Yes", structs
+    # two homes on the parcel: both stay homes
+    structs = _parcel([(0, 12.0), (200, 12.0)], [200 + w + 120], nsi=[0, 200])
+    assert [r["habitable"] for r in structs[:2]] == ["Yes", "Yes"], structs[:2]
+    # ... and one of them with its own 911 address is still the main building
+    structs = _parcel([(0, 12.0), (200, 12.0)], [10, 200 + w + 120], nsi=[0, 200])
+    assert structs[0]["habitable"] == "Yes", structs[0]
+    assert (structs[1].get("site_anchor") or {}).get("ids") == [1], structs[1]
+    # a garage no source calls a home: the point is the home that counts
+    structs = _parcel([(0, 7.0)], [7.0 / FT + 120])
+    p = _by_nguid(structs, "P0")
+    assert structs[0]["habitable"] != "Yes" and p["habitable"] == "Yes" and p["persons"] == 3
+    # a parcel whose only record is the point
+    p = _by_nguid(_parcel([], [0]), "P0")
+    assert p.get("lone_address") and p["habitable"] == "Yes" and p["persons"] == 3, p
+
+
 def test_class_resting_on_lone_points_is_a_judgment_item():
     fema = _layer(WKB_POLYGON, "FEMA_Structures", FEMA, [_house(X0, Y0, "1 FAR RD")])
     pts = _layer(WKB_POINT, "NDGISHUB_address_points", NENA, [
