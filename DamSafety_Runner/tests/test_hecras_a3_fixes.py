@@ -110,6 +110,10 @@ def hecras_bridges_match_guesses_nearest_one_to_one_and_skip_modelled_bridges():
     assert not hbr.is_guess_culvert(run_br)
     # no inventory: nothing matched (the default build is unchanged)
     assert hbr.match(structs, _ident, [], units, 75.0)[0] == {}
+    # the NDDOT record of a matched NBI bridge (10 ft off) is not given to the next guess
+    twin = dict(_bridge(100.0, 0.0, span=None, bid="A2"), source="NDDOT")
+    out, info = hbr.match(structs, _ident, [_bridge(90.0, 0.0, bid="A"), twin], units, 75.0)
+    assert list(out) == [1] and len(info["matched"]) == 1, info
 
 
 def _deck_terrain(path):

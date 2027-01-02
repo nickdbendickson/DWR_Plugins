@@ -14,8 +14,8 @@ same join for the Runner's classification tool, from the same GeoPackages:
     route, a line its whole segment), then the one covering most of the road, then the newest
     year, then the highest AADT (the conservative pick on a tie).
 
-AADT fields are found by name (aadt, aadt_<year>, adt ...); the year by aadt_yr / aadt_year /
-data_year. A zero or negative count is 'not counted'. Pure Python; the caller supplies the
+AADT fields are found by name (aadt, aadt_<year>, adt ...); the year by YEAR_NAMES.
+A zero or negative count is 'not counted'. Pure Python; the caller supplies the
 coordinate transform and the search box (like culvert_guess.read_inventory_gpkg).
 """
 import math
@@ -25,7 +25,8 @@ import sqlite3
 
 AADT_NAMES = ("aadt", "aadt_total", "adt", "aadt_vn", "annualaveragedailytrafficcount",
               "trafficvol", "traffic")
-YEAR_NAMES = ("aadt_yr", "aadt_year", "data_year", "year", "count_year")
+# FHWA's HPMS files: data_year (2024), datayear (2023), year_record (2020, 2022)
+YEAR_NAMES = ("aadt_yr", "aadt_year", "data_year", "datayear", "year_record", "year", "count_year")
 _RE_YEAR_COL = re.compile(r"^aadt_?(\d{4})$")
 NAME_NAMES = ("routename", "name", "st_name", "fs_rd_name", "station_id", "routenumber")
 DEFAULT_MAX_M = 30.0
@@ -210,19 +211,26 @@ def _length(parts):
     return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for ln in parts for a, b in zip(ln[:-1], ln[1:]))
 
 
+def nearness(d, t):
+    """Sort key of traffic line t at distance d from a sample: the nearest first; lines equally near
+    (to a hundredth: the same line in two yearly files) by the newer year, then the higher AADT."""
+    return round(d, 2), -(t.get("year") or 0), -t["aadt"]
+
+
 def match(road_parts, traffic, max_m=DEFAULT_MAX_M, max_angle_deg=MAX_ANGLE_DEG, is_wet=None):
     """The traffic feature that gives this road its AADT, or None. road_parts: [[(x, y)...]].
 
     The road is sampled every max(5 m, max_m / 2); is_wet(x, y) (optional) keeps only the
     overtopped samples, so a long segment takes the AADT where the water crosses it. Each
     sample takes the NEAREST traffic line within max_m that runs the same way (bearing within
-    max_angle_deg: a crossing road is never taken). Lines are grouped by their value (HPMS and
-    county files are cut into many short pieces), and a value is accepted when it covers
-    MIN_SHARE of the samples or MIN_LEN_M of road. Order: a traffic LINE before a count
+    max_angle_deg: a crossing road is never taken); equally near lines go by nearness(). Lines are
+    grouped by their value (HPMS and county files are cut into many short pieces), and a value is
+    accepted when it covers MIN_SHARE of the samples or MIN_LEN_M of road. Order: a traffic LINE before a count
     station, then the larger share, then the newest year, then the higher AADT. A short road
     (<= SHORT_M; an intersection jog or a curved connector) that no line follows takes the
     traffic lines it touches (within max_m), the highest AADT on a tie (conservative). Count
-    stations count when within max_m of the (overtopped part of the) road."""
+    stations count when within max_m of the road (road_aadt.Join first drops those away from its
+    overtopped part)."""
     if not road_parts or not traffic:
         return None
     step = max(5.0, max_m / 2.0)
@@ -251,7 +259,7 @@ def match(road_parts, traffic, max_m=DEFAULT_MAX_M, max_angle_deg=MAX_ANGLE_DEG,
             L = math.hypot(*v) or 1.0
             if abs(ux * v[0] / L + uy * v[1] / L) < cos_max:
                 continue
-            if best is None or d < best[0]:
+            if best is None or nearness(d, t) < nearness(*best):
                 best = (d, t)
         if best:
             g = groups.setdefault(vkey(best[1]), [0, best[1]])
@@ -328,29 +336,14 @@ def hazard_module_class(dam_folder):
     return None
 
 
-def apply(roads, parts_by_id, traffic, max_m=DEFAULT_MAX_M, is_wet=None):
-    """Set .aadt on each road (aadt None) from its best traffic match; parts_by_id maps
-    id(road) to its line parts. Returns the log [{road, aadt, year, source}]."""
-    log = []
-    for r in roads:
-        if r.aadt is not None or id(r) not in parts_by_id:
-            continue
-        m = match(parts_by_id[id(r)], traffic, max_m=max_m, is_wet=is_wet)
-        if m:
-            r.aadt = m["aadt"]
-            log.append({"road": r.id, "aadt": m["aadt"], "year": m["year"],
-                        "source": m["source"]})
-    return log
-
-
 def markdown_lines(road_check):
     """The '## Road / AADT check' report section."""
     rc = road_check or {}
     out = ["", "## Road / AADT check (ND 5.2.1.2)", "",
            "- Status: {}".format(rc.get("hazard_class_status", STATUS_COMPLETE))]
     for j in rc.get("aadt_joined") or []:
-        out.append("- AADT joined: {}: {:g} ({}) from {}".format(
-            j["road"], j["aadt"], j.get("year") or "year n/a", j["source"]))
+        out.append("- AADT joined: {}: {:g} ({}) from {}{}".format(
+            j["road"], j["aadt"], j.get("year") or "year n/a", j["source"], j.get("note") or ""))
     if rc.get("flagged_structure"):
         out.append("- Flagged structure: {}. The hazard of record ({}) stands; the class above "
                    "is for information only.".format(rc["flagged_structure"],

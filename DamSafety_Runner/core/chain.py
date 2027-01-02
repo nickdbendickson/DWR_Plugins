@@ -896,28 +896,74 @@ def write_summary(path, rows):
 
 
 def merge_batch_row(path, row):
-    """Put one dam's Runner summary row into a batch summary CSV (Batch_Breach_Runs.csv):
-    the dam's earlier row is replaced, every other dam's row is kept, a column the file
-    does not have yet is added at the end. Written through a temp file. 3.58.1 (batch 44,
-    2026-11-23): the chain ran the Runner one dam at a time into the batch folder, so each
-    dam overwrote the file and only the last dam was left in it."""
+    """Put one dam's Runner summary row into a batch summary CSV (Batch_Breach_Runs.csv).
+    3.58.1 (batch 44, 2026-11-23): the chain ran the Runner one dam at a time into the batch
+    folder, so each dam overwrote the file and only the last dam was left in it."""
     if not row or not norm_id(row.get("Dam")):
         return path
-    fields, rows = list(row.keys()), []
+    return merge_batch_rows(path, [row], list(row.keys()))
+
+
+def merge_batch_rows(path, new, fields):
+    """Put `new` rows (columns `fields`) into a batch summary CSV: the earlier rows of their
+    dams are replaced, every other dam's row is kept, a column the file does not have yet is
+    added at the end. Written through a temp file. Raises OSError for a file that is open in
+    another program, ValueError / csv.Error for one that is not such a table."""
+    rows = []
     if os.path.isfile(path):
-        with open(path, newline="", encoding="utf-8") as f:
+        with open(path, newline="", encoding="utf-8-sig") as f:       # Excel saves a BOM
             rd = csv.DictReader(f)
             old = list(rd.fieldnames or [])
-            rows = [r for r in rd if norm_id(r.get("Dam")) != norm_id(row.get("Dam"))]
-        fields = old + [k for k in row.keys() if k not in old]
-    rows.append(row)
+            if old and "Dam" not in old:
+                raise ValueError("it has no Dam column")
+            ids = {norm_id(r.get("Dam")) for r in new}
+            rows = [r for r in rd if norm_id(r.get("Dam")) not in ids]
+        fields = old + [k for k in fields if k not in old]
     tmp = path + ".tmp"
     with open(tmp, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore", restval="")
         w.writeheader()
-        w.writerows(rows)
+        w.writerows(rows + list(new))
     os.replace(tmp, path)
     return path
+
+
+def batch_numbers(s, warnings):
+    """The columns of a batch summary row that come from a run's summary (run_report.json)."""
+    def g(k):
+        return "" if s.get(k) is None else s[k]
+    return {"Final_Model": g("final_model"), "Peak_Breach_cfs": g("peak_breach_cfs"),
+            "Storage_At_Failure_acft": g("storage_at_failure_acft"),
+            "Flooded_ac": g("flooded_acres"), "Max_Depth_ft": g("max_depth_ft"),
+            "Max_Velocity_fps": g("max_velocity_fps"),
+            "Latest_Arrival_hr": g("latest_arrival_hr"),
+            "Receptors_Flooded": g("receptors_flooded"), "Runs": g("lisflood_runs"),
+            "Domain_mi": "{} x {}".format(*s["domain_mi"]) if s.get("domain_mi") else "",
+            "Warnings": " | ".join(warnings or []),
+            # v3.10.27 (#91)
+            "Flooded_ge_0_1ft_ac": g("flooded_acres_ge_0_1ft"),
+            "Flooded_ge_1ft_ac": g("flooded_acres_ge_1ft"),
+            "Flooded_ge_2ft_ac": g("flooded_acres_ge_2ft"),
+            "Velocity_P95_fps": g("velocity_p95_fps"), "Velocity_P99_fps": g("velocity_p99_fps"),
+            "Max_Velocity_Depth_ft": g("max_velocity_depth_ft"),
+            "Flooded_Masked_ac": g("flooded_acres_masked"),
+            "Flooded_ge_1ft_Masked_ac": g("flooded_acres_ge_1ft_masked")}
+
+
+def finished_numbers(folder):
+    """batch_numbers of a finished dam, from its own run report: what a batch that skips the
+    dam lists, so the table follows the maps in the folder (a later single run too)."""
+    with open(os.path.join(folder, RUN_REPORT_REL), encoding="utf-8") as f:
+        rep = json.load(f)
+    s = rep.get("summary") or {}
+    return dict(batch_numbers(s, rep.get("warnings")), Scenario=rep.get("scenario") or "",
+                Dam_Point_Check=s.get("dam_point_check", ""), Dam_Line=s.get("dam_line", ""))
+
+
+BATCH_NOT_WRITTEN = ("{} was not updated ({}). Close it if it is open in another program (or "
+                     "move it away if it is not the batch table), then run the batch again with "
+                     "finished dams skipped: the table gets their numbers from each dam's run "
+                     "report.")
 
 
 RUNNER_ROW_NAME = "runner_summary.csv"          # 3.58.1: the Runner's row for this dam, in _chain

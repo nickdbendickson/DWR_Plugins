@@ -7,7 +7,7 @@ therefore tested twice, and the copy with no count was rated by the 'unknown AAD
 US / State highway with more than 2,000 a day was Medium instead of High (DWR-3271 on US 85,
 DWR-2847 on ND 23). core/aadt_join.py, a byte-identical copy of the Runner's, matches a road to
 the traffic line it runs along (HPMS, ND county roads) or the NDDOT count station on it. This
-module is what the two Processing tools need around it:
+module is what the two Processing tools, and the Runner's ND hazard tool, need around it:
 
   * sources()   the GeoPackages to read: AADT_LAYERS, else the ones next to the roads layer
                 (aadt_join.siblings: HPMS_ND_<year>, NDDOT_traffic_counts, ND_county_roads and
@@ -377,7 +377,8 @@ class Join:
         near = None
         for ln in lines:
             d, v = AJ._near_line(x, y, ln)
-            if d <= self.max_m and v is not None and (near is None or d < near[0]):
+            if d <= self.max_m and v is not None and (
+                    near is None or AJ.nearness(d, ln) < AJ.nearness(near[0], near[2])):
                 near = (d, v, ln)
         if near is None:
             return True
@@ -400,7 +401,7 @@ class Join:
         key = lambda t: (t["aadt"], t.get("year") or 0, t["source"], t.get("name") or "")
         same = {id(t) for t in lines if same_name(name, t.get("name"))}
         for x, y, (ux, uy) in wet:
-            best = None
+            near = []
             for t in lines:
                 d, v = AJ._near_line(x, y, t)
                 if d > self.max_m or v is None:
@@ -408,15 +409,15 @@ class Join:
                 L = math.hypot(*v) or 1.0
                 if abs(ux * v[0] / L + uy * v[1] / L) < cos_max:
                     continue
-                if best is None or d < best[0]:
-                    best = (d, t)
-                if id(t) in same:
-                    named.setdefault(key(t), [set(), t])[0].add((x, y))
-            if best:
-                t = best[1]
+                near.append((AJ.nearness(d, t), t))
+            if near:
+                top, t = min(near, key=lambda o: o[0])
                 own.add(id(t))
                 g = groups.setdefault(key(t), [0, t])
                 g[0] += 1
+                for k, o in near:          # equally near but older: the same line, its count superseded
+                    if id(o) in same and (k == top or k[0] != top[0]):
+                        named.setdefault(key(o), [set(), o])[0].add((x, y))
         for k, (pts, t) in named.items():
             if k not in groups or groups[k][0] < len(pts):
                 groups[k] = [len(pts), t]

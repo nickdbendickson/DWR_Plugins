@@ -166,6 +166,16 @@ def test_find_rasters_never_enters_other_dam_folders():
     assert any("other dam folder" in n for n in found["notes"]), found["notes"]
 
 
+def test_find_rasters_never_takes_a_sensitivity_trial():
+    d28 = os.path.join(_dams(), "2801")
+    for name in RASTERS:
+        os.remove(os.path.join(d28, name))
+    for case in ("Base", "Width_x0_7"):
+        os.makedirs(os.path.join(d28, "Sensitivity", case))
+        _raster(os.path.join(d28, "Sensitivity", case, "Depth (Max).tif"), 9.0)
+    assert not find_rasters(d28)["depth"]
+
+
 # ---------------------------------------------------------------- the dialog (repro)
 
 def test_h1_switch_2801_to_9999_replaces_rasters():

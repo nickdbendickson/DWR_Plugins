@@ -353,7 +353,7 @@ def probabilistic_writes_each_runs_rasters_for_the_class_probability():
             # the baseline is referenced, not copied
             assert not os.path.exists(os.path.join(f, "Baseline Depth (Max).tif"))
             ref = meta["baseline"]["depth"]
-            assert ref == "../../../Baseline Depth (Max).tif", ref
+            assert ref == "../../Base/Baseline Depth (Max).tif", ref
             assert os.path.exists(os.path.normpath(os.path.join(f, ref)))
         # resumable: a lost raster is written again, no model runs
         os.remove(os.path.join(runs, "run_002", "Velocity (Max).tif"))

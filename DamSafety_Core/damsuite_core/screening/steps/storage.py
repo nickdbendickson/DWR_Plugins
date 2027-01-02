@@ -222,10 +222,14 @@ def run(dam, work, reach):
                 if not candidates:
                     raise LookupError("no waterbody within search distance")
                 candidates.sort(key=lambda item: (round(item[0]), item[1]))
-                mask = cm.rasterize_water(dataset, [candidates[0][2].asWkb()])
+                height = _optional_float(feature, names, "height_m")
+                mask, wb_note = st.pick_water_body(
+                    array, (cm.rasterize_water(dataset, [c[2].asWkb()]) for c in candidates),
+                    cell, (row, col), height)
+                if wb_note:
+                    log.pushWarning("dam {}: {}".format(dam_id, wb_note))
             finally:
                 dataset = None
-            height = _optional_float(feature, names, "height_m")
             mc = mc_note = None
             if lines is not None:
                 verts, how = _line_vertices(
@@ -244,6 +248,8 @@ def run(dam, work, reach):
             result = st.estimate_storage(
                 array, mask, cell, (row, col), known_height_m=height, shape_factor=shape,
                 crest_z_m=mc["_z_m"] if mc else None)
+            if wb_note:
+                result.notes.append(wb_note)
             if mc_note:
                 result.notes.append(mc_note)
             note = "; ".join(result.notes)
@@ -261,7 +267,7 @@ def run(dam, work, reach):
             alt = None
             if "no waterbody" in note:
                 alt = _inventory_curve(
-                    feature, names, array, row, col, choice, "no waterbody polygon")
+                    feature, names, array, row, col, choice, str(exc))
             if alt is not None:
                 result, note = alt, alt.notes[0]
                 assumed = True

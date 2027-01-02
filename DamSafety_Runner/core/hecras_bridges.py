@@ -209,9 +209,10 @@ def is_guess_culvert(s):
 def match(structs, to_model, bridges, units, match_m):
     """{structure index: bridge record + 'width' (model units)} for the guessed culverts within
     match_m metres of an inventory bridge (each bridge to its nearest guess, each guess its
-    nearest bridge); bridges within match_m of a run bridge structure are left out. Returns
-    (matches, info)."""
+    nearest bridge); bridges within match_m of a run bridge structure are left out, and so is
+    the other inventory's record of a matched bridge. Returns (matches, info)."""
     from . import structures as structmod
+    from .culvert_guess import CROSSING_MERGE_M
     info = {"bridges": len(bridges or []), "matched": [], "modelled": [], "no_size": []}
     if not bridges or to_model is None:
         return {}, info
@@ -250,6 +251,9 @@ def match(structs, to_model, bridges, units, match_m):
             info["no_size"].append(b.get("id"))
             continue
         used_s.add(i)
+        used_b.update(j for j, c in enumerate(bridges) if c.get("source") != b.get("source") and
+                      math.hypot(float(c["x"]) - float(b["x"]), float(c["y"]) - float(b["y"]))
+                      <= units.length(CROSSING_MERGE_M))
         W, nsp, each = op
         d_m = d * float(units.L)                       # model units -> metres
         out[i] = dict(b, width=units.from_ft(W), spans=nsp, each_ft=round(each, 2),

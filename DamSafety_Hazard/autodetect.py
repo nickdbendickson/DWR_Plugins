@@ -39,7 +39,8 @@ _SKIP_DIRS = {OUTPUT_FOLDER_NAME.lower(), "_downloads", "_reprojected", ".git", 
               "backup", "backups", "old", "archive",
               # v2.10: ND Dam Breach Runner ensemble runs (<dam>/Probabilistic/Runs/run_NNN)
               # are classified by the class-probability tool, never taken for the dam's rasters
-              "probabilistic"}
+              # (nor is a trial of its sensitivity tool, <dam>/Sensitivity/<case>)
+              "probabilistic", "sensitivity"}
 # Match only at the START of a path component so that compound names like
 # "Breach_No_Breach_Compare" do not produce a false positive.
 _BASELINE_PART_RE = re.compile(

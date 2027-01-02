@@ -259,13 +259,15 @@ CANCELLED, TIMED_OUT, NOT_STARTED = "cancelled", "timed out", "not started"
 
 
 def run_children(jobs, workers, log=None, progress=None, cancelled=None, timeout_s=0,
-                 env=None, popen=None, sleep=time.sleep, clock=time.time, poll_s=POLL_S):
+                 env=None, popen=None, sleep=time.sleep, clock=time.time, poll_s=POLL_S,
+                 ended=None):
     """Run `jobs` as child processes, at most `workers` at a time, and wait for them.
 
     A job is {"key", "name", "cmd", "log" (a file path for its output)[, "stdin" (bytes)]}.
     Returns {key: (code, text)}: the child's exit code, or CANCELLED / TIMED_OUT /
     NOT_STARTED with the reason. A job never started because the batch was cancelled is not
-    in the result. Every child still running is ended before this returns or raises."""
+    in the result. Every child still running is ended before this returns or raises.
+    `ended(key, (code, text))` is called as each job ends."""
     popen = popen or subprocess.Popen
     workers = max(1, int(workers))
     pending, running, results = list(jobs), [], {}
@@ -291,6 +293,8 @@ def run_children(jobs, workers, log=None, progress=None, cancelled=None, timeout
                 "finished" if code == 0 else text or "ended with code {}".format(code), mins))
         if progress:
             progress(100.0 * len(results) / max(1, total))
+        if ended:
+            ended(job["key"], results[job["key"]])
 
     try:
         while pending or running:

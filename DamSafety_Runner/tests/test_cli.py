@@ -591,17 +591,36 @@ def cli_batch_plumbing():
                 for k in ("depth", "velocity", "arrival"):
                     open(os.path.join(folder, c.workflow.FINAL_NAMES[k]), "w").write("x")
                 with open(os.path.join(folder, c.workflow.RUN_REPORT_REL), "w") as fh:
-                    json.dump({"run_finished": "2026-11-08T00:00:00"}, fh)
+                    json.dump({"run_finished": "2026-11-08T00:00:00", "scenario": "sunny",
+                               "summary": dict(_FakeResult(a).summary, flooded_acres=99.5),
+                               "warnings": ["check the crest"]}, fh)
             del calls[:]
             code, out, err = run_cli("batch", table, p, "--lisflood", fake_exe)
             assert code == 3 and calls == [], (code, [x[0].dam_id for x in calls])
             with open(csvp) as fh:
                 rows = {r["Dam"]: r for r in csv.DictReader(fh)}
             assert rows["A1"]["Status"] == "skipped" and rows["A3"]["Status"] == "failed"
-            # --limit
+            # a skipped dam keeps its numbers: those of its own run report
+            assert rows["A1"]["Flooded_ac"] == "99.5" and rows["A1"]["Domain_mi"] == "1.0 x 0.5"
+            assert rows["A1"]["Warnings"] == "check the crest" and rows["A1"]["Scenario"] == "sunny"
+            # --limit: the dams left out stay in the table
             code, out, err = run_cli("batch", table, p, "--lisflood", fake_exe, "--limit", "1")
             with open(csvp) as fh:
-                assert len(list(csv.DictReader(fh))) == 1
+                assert sorted(r["Dam"] for r in csv.DictReader(fh)) == ["A1", "A2", "A3", "A4", "A5"]
+            # a dam run again replaces its row, a failed rerun too
+            cfg["batch"]["skip_done"] = False
+            dump(p, cfg)
+            c.workflow.run_dam = lambda *a, **k: 1 / 0
+            code, out, err = run_cli("batch", table, p, "--lisflood", fake_exe, "--limit", "1")
+            with open(csvp) as fh:
+                rows = [r for r in csv.DictReader(fh) if r["Dam"] == "A1"]
+            assert [(r["Status"], r["Flooded_ac"]) for r in rows] == [("failed", "")], rows
+            # a table that cannot be replaced is reported, the run is not lost
+            c.workflow.run_dam = fake_run_dam
+            os.remove(csvp)
+            os.makedirs(csvp)
+            code, out, err = run_cli("batch", table, p, "--lisflood", fake_exe, "--limit", "1")
+            assert code == 3 and "was not updated" in err and "1 run, 0 failed" in out, (code, err)
         finally:
             c.workflow.run_dam = keep
 

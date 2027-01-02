@@ -32,8 +32,8 @@ finished run also gets `Probabilistic/Runs/run_NNN/` with `Depth (Max).tif` (ft)
 `Velocity (Max).tif` (ft/s) and `Arrival Time.tif` (hours after breach initiation), written
 from the run's _work arrays with the same writer (grid and CRS) as the percentile rasters,
 and `run.json` (the sample, its equal weight, the run key, units, and a reference to the base
-run's `Baseline ...` rasters in the dam folder when the scenario has a baseline - they are
-not copied). `Probabilistic/Runs/index.json` lists the finished runs. ND Dam Hazard's class
+run's `Baseline ...` rasters in `Probabilistic/Base` when the scenario has a baseline - they
+are not copied). `Probabilistic/Runs/index.json` lists the finished runs. ND Dam Hazard's class
 probability tool classifies these folders. A run whose rasters exist for the same key is not
 written again; folders of runs that failed or are no longer part of the study lose their
 run.json and rasters.
@@ -931,7 +931,7 @@ def _run_meta(out, dam, st, smp, row, key, weight, base_refs, grid):
             "rasters": {k: workflow.FINAL_NAMES[k] for k in RUN_KINDS}, "units": RUN_UNITS,
             "arrival_depth_ft": st.arrival_depth_ft, "scenario": st.scenario,
             "baseline": base_refs,
-            "baseline_note": ("the base run's no-breach rasters in the dam folder (paths "
+            "baseline_note": ("the base run's no-breach rasters in Probabilistic/Base (paths "
                               "relative to this folder); not copied" if base_refs else
                               "no baseline: the scenario has no no-breach run"),
             "grid": {"x0": grid.x0, "y0": grid.y0, "cell": grid.dx, "nx": grid.nx,
@@ -1050,7 +1050,11 @@ def run_probabilistic(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_x
 
     # --- the base run: its plan (domain, inflow point, duration) is every run's -----------
     workflow.require_breach(st, "The probabilistic analysis")          # 3.19.0
+    # in its own folder: the dam folder's results are the run of record. Without dam.json
+    # there, a proposed embankment is attached here
+    workflow.attach_proposed(st, out_folder, dam, out.warnings, log)
     base_st = copy.copy(st)
+    base_st.dam_record = None            # its folder is not a dam folder (no dam.json)
     base_st.grid_refine = False          # 3.15.0: every run of this tool keeps its own cell
     base_st.steep_fv1 = False            # 3.112.0: and its own engine
     base_st.keep_arrays = False
@@ -1062,7 +1066,8 @@ def run_probabilistic(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_x
         base_st.resume = True         # a finished base run with identical settings is reused
     progress(0, "base run")
     t0 = time.time()
-    base = workflow.run_dam(dam, dam_xy, base_st, terrain_src, writer, out_folder, inflow_xy,
+    base = workflow.run_dam(dam, dam_xy, base_st, terrain_src, writer,
+                            os.path.join(out.folder, sensmod.BASE_FOLDER), inflow_xy,
                             workflow._span(progress, 0, 15), log, cancel)
     base_wall = time.time() - t0
     out.base = base
@@ -1632,7 +1637,9 @@ def _write_report(out, st, dam, grid, thresholds_ft, plan, srows):
     title = "Probabilistic breach runs: {}".format(dam.dam_id)
     md = ["# " + title, "",
           "{} Monte Carlo runs (Latin hypercube, seed {}), {} finished and counted{}. Every run "
-          "uses the base run's inflow point, domain and simulation time; LISFLOOD-FP only."
+          "uses the base run's inflow point, domain and simulation time; LISFLOOD-FP only. The "
+          "base run's rasters and report are in Probabilistic/Base; the dam folder's own "
+          "results are not changed."
           .format(out.n, out.seed, len(ok), "; {} reused from an earlier, interrupted study"
                   .format(out.resumed) if out.resumed else ""), ""]
     if plan:

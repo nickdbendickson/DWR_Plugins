@@ -26,7 +26,9 @@ Details: [user culverts](../docs/USER_GUIDE.md#user-culverts-runner-32040-847).
 - **Crest burn** (`CREST_BURN`), which keeps road and rail embankments, is **on by default** in
   the wizard, the Runner window, the Processing tools and the command line. On the command line,
   `model.crest_burn` in the JSON configuration is on when `true`, left out or `null`; set it to
-  `false` to turn it off. 3.198.0 gives all of these one shared default.
+  `false` to turn it off. 3.198.0 gives all of these one shared default. Bridges stay open: those
+  in `STRUCTURES`, the culvert inventory's (NBI / NDDOT) and the SARP / USGS points typed bridge.
+  The command line reads no inventory: there only the bridges in `layers.structures` stay open.
 - **3.198.0:** **Cancel** stops promptly while a Boann run prepares breaklines and writes its
   input files.
 - **3.197.0:** inventory culverts inside the model area and within 30 m of a road or railway are
@@ -332,7 +334,7 @@ HEC-RAS 6.6 and later can stop a 2D outer iteration that has stalled, instead of
 ## HEC-RAS export: bridge openings, corner cells and a wider closed domain (3.162.0)
 The fixes made by hand for the Absaraka HEC-RAS comparison (A3 and the 78 h run, December 2026) are part of the export. Each is a build option of `build_model` (the option wins over the environment variable).
 
-- **Bridge openings** (`bridge_openings`, `NDBREACH_HECRAS_BRIDGE_OPENINGS`, default on). A guessed culvert (`guess:` in its name, or a guess the run sized) within `bridge_match_m` (`NDBREACH_HECRAS_BRIDGE_MATCH_M`, default 75 m) of an inventory bridge keeps its guessed box; the bridge opening W = spans x min(max span, structure length / spans) (NBI items 45, 48, 49) is cut into the road weir, centred on the lowest ground beside the road near the crossing, down to the ground 20-45 ft outside the deck and never below the channel bed. Bridges come from `bridge_inventory` (`NDBREACH_HECRAS_BRIDGE_INVENTORY`: GeoPackage, GeoJSON or shapefile paths separated by `;;`) or, without it, from `run_report.json` `inventory_bridges` (written by runs from 3.162.0). Without either, nothing changes. A bridge that is already a run bridge structure is left alone. The cuts are in `info["structures"]["bridge_openings"]` and in the build notes.
+- **Bridge openings** (`bridge_openings`, `NDBREACH_HECRAS_BRIDGE_OPENINGS`, default on). A guessed culvert (`guess:` in its name, or a guess the run sized) within `bridge_match_m` (`NDBREACH_HECRAS_BRIDGE_MATCH_M`, default 75 m) of an inventory bridge keeps its guessed box; the bridge opening W = spans x min(max span, structure length / spans) (NBI items 45, 48, 49; an NDDOT bridge's `LENGTH_ENG`) is cut into the road weir, centred on the lowest ground beside the road near the crossing, down to the ground 20-45 ft outside the deck and never below the channel bed. Bridges come from `bridge_inventory` (`NDBREACH_HECRAS_BRIDGE_INVENTORY`: GeoPackage, GeoJSON or shapefile paths separated by `;;`) or, without it, from `run_report.json` `inventory_bridges` (written by runs from 3.162.0). Without either, nothing changes. A bridge that is already a run bridge structure is left alone. The cuts are in `info["structures"]["bridge_openings"]` and in the build notes.
 - **Corner cells** (`corner_cells`: `merge` (default), `check` or `off`, `NDBREACH_HECRAS_CORNER_CELLS`; `corner_pit_ft`, `NDBREACH_HECRAS_CORNER_PIT_FT`, default 1 ft). Where two banded lines (roads, embankments) meet, the cell inside the corner is checked: when its 10th-percentile ground is more than `corner_pit_ft` above its minimum (a pit cell that holds the iteration), its corner block is removed so the cell merges with it, if that makes the pit shallower and no cell near it goes over 8 faces (a corner whose neighbourhood cannot be checked is left as it is). Points near a structure connection, the dam or breach lines or the perimeter, and protected points (dam row, breach cells, breakline points), never go. `check` only reports (`info["corner_cells"]`).
 - **A wider domain** (`domain_extent`, `NDBREACH_HECRAS_DOMAIN_EXTENT`: `xmin,ymin,xmax,ymax`; `domain_extent_crs`, `NDBREACH_HECRAS_DOMAIN_EXTENT_CRS`, default the model CRS, for example `EPSG:2266`). The 2D area (the buffered flood outline) is united with the box at the same cell size; a box that does not overlap the part of the 2D area with the dam by more than a cell (a shared corner or edge counts as not touching), or that does not end up in one polygon with it, or is thinner than half a cell, is refused. Off when unset.
 - **A closed perimeter** (`"solver": {"outflow": "none"}`, `NDBREACH_HECRAS_OUTFLOW=none`). No downstream normal-depth line is written: the water stays in the 2D area (the 78 h build). Use it with a domain wide enough to hold the flood. For a longer run, `sim_hours` already extends the hydrograph with zero flow.
@@ -370,7 +372,8 @@ Runner* menu.
   downstream, results merged on the coarse grid.
 - *Sensitivity of the breach model*: low/high breach width, formation time and roughness,
   and the other parameter methods, on one shared domain, with low/median/high depth
-  envelope rasters and a "does the spread change the answer" flag.
+  envelope rasters and a "does the spread change the answer" flag. The dam folder's own flood
+  results are not changed.
 - *Probabilistic (Monte Carlo) run*: Latin-hypercube draws of width, time, Manning's n and
   method; percentile and probability-of-flooding rasters; resumable; optionally each run's
   rasters for ND Dam Hazard's class probability; EAP uncertainty bands (P10 / P50 / P90
@@ -749,8 +752,8 @@ by unit tests on synthetic grids and by runs of the workflow with the LISFLOOD-F
   (ft/s) and `Arrival Time.tif` (hours after breach initiation), written from the run's
   arrays in the dam's grid and CRS like the percentile rasters, and `run.json` (the sample,
   its weight - equal, 1 / the number of finished runs -, the run key, units, and a reference
-  to the base run's `Baseline ...` rasters in the dam folder when the scenario has a baseline;
-  they are not copied). `Probabilistic/Runs/index.json` lists the runs. **ND Dam Hazard's
+  to the base run's `Baseline ...` rasters in `Probabilistic/Base` when the scenario has a
+  baseline; they are not copied). `Probabilistic/Runs/index.json` lists the runs. **ND Dam Hazard's
   class probability tool classifies these folders.** The log estimates the disk space (three
   float32 rasters per run before compression). An interrupted study continues: rasters that
   exist for the same run are not written again; a run that failed or is no longer in the study
@@ -906,7 +909,16 @@ above 1 to run that many dams side by side, each in its own `qgis_process` worke
 equal share of the cores; the rows are the same as one dam after another. The layers must be
 files, and when workers cannot be used the log says why and the dams run one after another.
 Worker logs are kept in `<Dams folder>/_batch_workers/`. Without QGIS:
-`ndbreach_cli.py batch DAMS.csv CONFIG.json --workers N`. For the flood scenario put each dam's inputs in
+`ndbreach_cli.py batch DAMS.csv CONFIG.json --workers N`. `Batch_Breach_Runs.csv` is written after
+each dam and keeps the rows of earlier batches: a dam run again replaces its row, whatever the
+outcome, and a finished dam that is skipped is listed with the numbers of its own run report. A dam
+whose flood run (or HEC-RAS stage, where the models include it) failed or was stopped is not skipped:
+it is run again. One that failed before its flood run started (a missing height, for example) keeps
+its earlier finished results and is skipped; turn the skip option off to run it again. Give every dam
+an ID: one without is known by its row number, so its old row and folder are wrong once rows are
+added or moved.
+When the file is open in another program the batch says so and goes on; close it and run the
+batch again to bring it up to date. For the flood scenario put each dam's inputs in
 `<Dams folder>/<Dam ID>/inputs/`:
 
 | File | What |
@@ -951,7 +963,9 @@ Runs the base case and low/high variations (breach width x0.7 and x1.4, formatio
 and x2, Manning's n x0.75 and x1.3; change them in the parameters) and, optionally, the other
 parameter methods, all LISFLOOD-FP on the base run's domain. Writes
 `Sensitivity/Sensitivity Depth (Low|Median|High).tif`, the fastest water, the earliest arrival,
-a table per case and a report. With receptors it says when some cases flood a structure and
+a table per case and a report. The base run's rasters and report are in `Sensitivity/Base` (the
+Monte Carlo tool's in `Probabilistic/Base`): the results in the dam folder itself, which the
+hazard classification reads, stay those of the last *Run breach model* run. With receptors it says when some cases flood a structure and
 others none; with the classification plugin it says when the hazard class changes.
 
 ### Benchmark against HEC-RAS
@@ -987,6 +1001,13 @@ does (the same module, byte for byte, as the ND dam screening plugin):
   **Lifeline facilities** (5.2.2) inundated -> Medium (their access roads are not traced).
   **Downstream dams** (5.3 cascading): a dam whose point the flood reaches passes on its class
   (NID H / S / L codes are read); the dam itself is left out when it is in the layer.
+- **Traffic counts**: a road with no AADT of its own takes one from the traffic GeoPackages
+  (AADT_LAYERS, else HPMS, NDDOT counts and county roads next to the roads file, plus ROADS_MORE) by
+  the Screening's join (`road_aadt.Join` in DamSafety Core), so both plugins take the same count: the
+  line the road runs along where it is overtopped, or a count station there; of two lines equally
+  near, the newer year, then the higher count; a lower count never wins over one in a higher AADT
+  band on the same road. The log and the report list every count taken, with its year and source, and the
+  lower count on the same road that it replaced (the higher one can be years older).
 - **"Any depth"** is the wet depth, 0.1 ft by default and at least 0.01 ft (a dry cell reads 0).
 - **Private roads** are only those an explicit field marks private; ownership or access codes
   are not read as private. Interstates are recognised from "Interstate", "I-94", "I 94", "I94"

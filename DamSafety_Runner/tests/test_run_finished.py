@@ -42,6 +42,48 @@ def run_finished_rejects_a_truncated_report():
 
 
 @test
+def a_rerun_that_did_not_end_well_is_not_finished():
+    """The good run's report is still there, but the rasters are the rerun's first pass: a batch
+    that skips finished dams listed them with the old run's numbers."""
+    from nd_breach_runner.core import lisflood as lf
+    from nd_breach_runner.core import runlock
+    from nd_breach_runner.tests.test_v320 import _run, _settings, fake_models
+    folder = tempfile.mkdtemp()
+    _run(folder, _settings())
+    assert workflow.run_finished(folder) is True
+    lock = runlock.lock_path(folder)
+    with open(lock, "w", encoding="utf-8") as fh:
+        fh.write("{}")                                     # a worker killed in its run
+    assert workflow.run_finished(folder) is False
+    os.remove(lock)
+    for error in (lf.ModelError("pass 2"), lf.Cancelled("pass 2")):
+        calls = []
+        with fake_models(depth_m=3.0):
+            ok = lf.run
+
+            def second_fails(*a, **k):
+                calls.append(1)
+                if len(calls) == 2:
+                    raise error
+                return ok(*a, **k)
+            lf.run = second_fails
+            try:
+                workflow.run_dam(*_args(folder, _settings()))
+                raise AssertionError("the rerun did not fail")
+            except type(error):
+                pass
+        assert workflow.run_finished(folder) is False, error
+        _run(folder, _settings())
+        assert workflow.run_finished(folder) is True
+
+
+def _args(folder, st):
+    from nd_breach_runner.tests.synthetic import SyntheticTerrain, npy_writer
+    from nd_breach_runner.tests.test_v320 import _dam
+    return _dam(), (0.0, 0.0), st, SyntheticTerrain(), npy_writer, folder
+
+
+@test
 def write_json_replaces_the_report_only_when_complete():
     folder = tempfile.mkdtemp()
     path = os.path.join(folder, "run_report.json")

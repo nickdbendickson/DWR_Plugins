@@ -229,7 +229,7 @@ class QgisOps(object):
             try:
                 CH.merge_batch_row(os.path.join(os.path.dirname(dam.folder),
                                                 "Batch_Breach_Runs.csv"), row)
-            except (OSError, csv.Error) as e:
+            except (OSError, ValueError, csv.Error) as e:
                 self.log("{}: Batch_Breach_Runs.csv not updated ({})".format(dam.dam_id, e))
         depth = os.path.join(dam.folder, CH.FINAL_RASTERS["depth"])
         status = (row or {}).get("Status", "")

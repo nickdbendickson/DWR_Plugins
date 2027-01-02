@@ -200,12 +200,22 @@ assert wf.defaults("3", W, {"storage_choice": 2})["STORAGE_CHOICE"] == 2
 # ------------------------------------------------ 3. results text
 assert wf.summary_counts(W) is None and "No report yet" in wf.counts_text(None)
 os.makedirs(os.path.join(W, "10_reports"), exist_ok=True)
-with open(os.path.join(W, "10_reports", "summary.csv"), "w", newline="") as fh:
-    fh.write("dam_id,name,hz_class,review\nA,a,High,1\nB,b,Low,\nC,c,High,yes\nD,d,,0\n")
+from nd_dam_screening.core import report as rp, review as rv  # noqa: E402
+# the report tool 10 writes: reasons as text in the review column (read back by both tabs)
+rp.summary([{"dam_id": "A", "name": "a", "hz_class": "High", "hz_vs_existing": "higher than existing"},
+            {"dam_id": "B", "name": "b", "hz_class": "Low", "hz_conf": "medium"},
+            {"dam_id": "C", "name": "c", "hz_class": "High", "hz_conf": "review", "edge_flag": "YES"},
+            {"dam_id": "D", "name": "d", "hz_class": "NoData", "status_sim": "FAILED"}, {"dam_id": "E"}],
+           os.path.join(W, "10_reports"))
 c = wf.summary_counts(W)
-assert c["dams"] == 4 and c["High"] == 2 and c["Low"] == 1 and c["(none)"] == 1 and c["review"] == 2
+assert c["dams"] == 5 and c["High"] == 2 and c["Low"] == 1 and c["NoData"] == 1 and c["(none)"] == 1 and c["review"] == 3, c
 t = wf.counts_text(c)
-assert t.startswith("4 dam(s): 2 High, 1 Low, 1 (none)") and "2 flagged" in t and "Department decides" in t
+assert t.startswith("5 dam(s): 2 High, 1 Low, 1 (none), 1 NoData") and "3 flagged" in t and "Department decides" in t
+q = {i["dam_id"]: i for i in rv.queue(W, lambda ref, fields: [], decided={})}
+assert set(q) == {"A", "C", "D"} and all(i["source"] == "report" for i in q.values()), q
+assert q["C"]["why"] == "confidence review; flood truncated at terrain edge" and "simulation failed" in q["D"]["why"], q
+assert [wf.review_text({"review": v}) for v in ("", None, "0", "No", "false")] == [""] * 5
+assert wf.review_text({"review": "yes"}) == "in the report's review queue"
 assert "no dams folder" in wf.dam_record_text(os.path.join(work, "none"))
 df = os.path.join(W, "Dams")
 assert "no dam folder with a record" in wf.dam_record_text(df)
@@ -341,7 +351,7 @@ QtGui.OPENED_URLS.clear()
 dlg2.work_edit.setText(W)
 dlg2.dams_folder.setText("")                     # -> <work>/Dams
 dlg2.refresh()
-assert dlg2.report_btn.isEnabled() and "4 dam(s)" in dlg2.counts_label.text()
+assert dlg2.report_btn.isEnabled() and "5 dam(s)" in dlg2.counts_label.text()
 assert dlg2.record_label.text().startswith("dam.json: 2 dam(s)")
 dlg2._open_report()
 dlg2._open_work_folder()

@@ -5,7 +5,7 @@ Flagged dams come from the work folder's own outputs:
   * ponds (16) with pond_conf = low, or a dugout / depression written to the dam layer
   * the hazard layer (8) with hz_border = yes or hz_conf = low  -> "borderline class"
   * the hazard layer (8) with hz_aadt_review (0.58.0)       -> "class rests on matched traffic counts"
-  * the report's review queue (10, summary.csv review = yes)
+  * the report's review queue (10, the reasons in summary.csv's review column)
 Decisions are appended to <work>/review_decisions.csv (dam_id, action, value, reviewer, when, note)
 and written into the layers: rev_decision / rev_by / rev_date fields on the dam layer (and the
 pond layer); a moved breach point moves the point's geometry and marks dir_conf = reviewed. Tools
@@ -94,8 +94,9 @@ def queue(work, read_rows, decided=None):
         try:
             with open(summary, newline="", encoding="utf-8-sig") as fh:
                 for row in csv.DictReader(fh):
-                    if str(row.get("review") or "").strip().lower() in ("1", "true", "yes", "y"):
-                        add(row.get("dam_id"), "in the report's review queue", "report", "", row.get("name"))
+                    why = wf.review_text(row)
+                    if why:
+                        add(row.get("dam_id"), why, "report", "", row.get("name"))
         except (OSError, csv.Error):
             pass
     out = []

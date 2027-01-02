@@ -11,7 +11,7 @@ NODATA = -9999.0
 
 
 def xy_to_rc(gt, x, y):
-    return int((y - gt[3]) / gt[5]), int((x - gt[0]) / gt[1])
+    return int(math.floor((y - gt[3]) / gt[5])), int(math.floor((x - gt[0]) / gt[1]))
 
 
 def rc_to_xy(gt, r, c):

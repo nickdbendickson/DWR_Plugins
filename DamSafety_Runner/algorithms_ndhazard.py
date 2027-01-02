@@ -790,8 +790,8 @@ class NDHazardAlgorithm(_ToolBase):
                    "separated by ;; (HPMS, NDDOT traffic counts, county roads; empty = those found "
                    "next to the roads file, as the Hazard plugin uses)", advanced=True)
         self._num("AADT_JOIN_FT", "AADT join: a traffic line or count station within (ft) of "
-                  "the road (the starting value 100 ft is about the Hazard plugin's 30 m; a "
-                  "screening value you choose)", 100.0, minimum=3.0, advanced=True)
+                  "the road (the starting value is 30 m, as in the Hazard and Screening plugins; "
+                  "a screening value you choose)", 98.43, minimum=3.0, advanced=True)
         self._text("LIFELINES_MORE", "More lifeline GeoPackages, separated by ;; "
                    "(nursing, care, assisted living, and any other individual file)",
                    advanced=True)
@@ -975,7 +975,7 @@ class NDHazardAlgorithm(_ToolBase):
                     us_state=is_us_state(_txt(_attr(f, fld["R_CLASS"])), name, fld["R_CLASS"]),
                     private=is_private(_attr(f, fld["R_PRIVATE"])),
                     sole_access=bool(_yesno(_attr(f, fld["R_SOLE"]))), x=s["x"], y=s["y"]))
-                self._keep_parts(rec["roads"][-1], f.geometry(), to_r)
+                self._keep_parts(rec["roads"][-1], f.geometry(), to_r, name)
             outside["roads"] = out_n
         # railroads
         got = self._source(parameters, context, "RAIL", RAIL_SYNONYMS, grid, crs, feedback,
@@ -1122,7 +1122,7 @@ class NDHazardAlgorithm(_ToolBase):
                             us_state=is_us_state(_txt(_attr(f, fld["R_CLASS"])), name, fld["R_CLASS"]),
                             private=is_private(_attr(f, fld["R_PRIVATE"])),
                             sole_access=bool(_yesno(_attr(f, fld["R_SOLE"]))), x=s["x"], y=s["y"]))
-                        self._keep_parts(rec["roads"][-1], f.geometry(), to_r)
+                        self._keep_parts(rec["roads"][-1], f.geometry(), to_r, name)
                 else:
                     for f in feats:
                         s = self._sample(sampler, f.geometry(), to_r)
@@ -1431,15 +1431,16 @@ class NDHazardAlgorithm(_ToolBase):
         feedback.pushInfo("Road overtopping depth: " + info["text"])
         return info
 
-    def _keep_parts(self, road, geom, to_r):
+    def _keep_parts(self, road, geom, to_r, name=""):
         try:
             kind, parts, _c = _parts(geom, to_r)
         except Exception:
             return
         if kind == "line" and parts:
             self.__dict__.setdefault("_road_parts", {})[id(road)] = parts
+            self.__dict__.setdefault("_road_names", {})[id(road)] = name
 
-    def _join_aadt(self, parameters, context, grid, crs, roads, feedback):
+    def _join_aadt(self, parameters, context, grid, crs, roads, feedback, wet_ft=nh.MIN_WET_FT):
         """DWR-3161: give roads without an AADT field value the AADT of the traffic layers the
         Hazard plugin uses (HPMS, NDDOT counts, county roads), so 5.2.1.2 is the same check."""
         self._aadt_log = []
@@ -1457,44 +1458,55 @@ class NDHazardAlgorithm(_ToolBase):
             feedback.reportError("Check: no AADT layer given or found next to the roads file; "
                                  "{} road(s) have no AADT.".format(len(need)), fatalError=False)
             return
-        from qgis.core import QgsCoordinateReferenceSystem, QgsPointXY
+        from qgis.core import QgsCoordinateReferenceSystem, QgsPointXY, QgsRectangle
+        # the Screening's join (same counts, same answer); here, not at the top: it loads the whole chain
+        from DamSafety_Core.damsuite_core.screening.science import road_aadt
         tc = context.transformContext()
+        # rasters with no CRS: everything is taken as it is, in the rasters' own coordinates
+        work = QgsCoordinateReferenceSystem("EPSG:5070") if crs.isValid() else crs
 
-        def make_transform(srs):
-            t = QgsCoordinateTransform(QgsCoordinateReferenceSystem("EPSG:{}".format(srs)), crs, tc)
+        def mover(src, dst):
+            t = QgsCoordinateTransform(src, dst, tc)
             return lambda x, y: (lambda q: (q.x(), q.y()))(t.transform(QgsPointXY(x, y)))
 
-        def make_bbox(srs):
-            t = QgsCoordinateTransform(crs, QgsCoordinateReferenceSystem("EPSG:{}".format(srs)), tc)
-            xmin, ymin, xmax, ymax = grid.bounds
-            pts = [t.transform(QgsPointXY(x, y)) for x in (xmin, xmax) for y in (ymin, ymax)]
-            return (min(p.x() for p in pts), min(p.y() for p in pts),
-                    max(p.x() for p in pts), max(p.y() for p in pts))
-        try:
-            traffic = aadt_join.read_layers(paths, make_transform, make_bbox)
-        except Exception as ex:
-            feedback.reportError("Check: could not read the AADT layers ({}).".format(ex),
-                                 fatalError=False)
-            return
+        def layer_crs(srs):
+            c = QgsCoordinateReferenceSystem("EPSG:{}".format(srs))
+            if crs.isValid() and not c.isValid():
+                raise ValueError("unknown CRS (srs_id {})".format(srs))
+            return c
+
+        def to_layer_box(srs, box):
+            r = QgsCoordinateTransform(work, layer_crs(srs), tc).transformBoundingBox(
+                QgsRectangle(*box))
+            return r.xMinimum(), r.yMinimum(), r.xMaximum(), r.yMaximum()
+        # M13: the join measures in metres (EPSG:5070), so the roads go there and the radius is
+        # metres whatever the grid's unit; only the wet test goes back to the grid
         ft = self.parameterAsDouble(parameters, "AADT_JOIN_FT", context)
-        max_m = ft * 0.3048 if ft else aadt_join.DEFAULT_MAX_M
-        # M13: aadt_join.match/apply measure distances in the grid's own coordinate units, while
-        # max_m is metres. On a feet CRS those units are feet, so the metre radius must be
-        # expressed in grid units (metres / metres-per-unit) or the ~30 m search radius collapses
-        # to ~9 m and overtopped roads stop matching their traffic layer. (metres-per-unit idiom
-        # shared with algorithms_tools / products / algorithms_hecras: linear_unit_m or 1.0.)
-        from .core import gdal_io
-        try:
-            unit_m = gdal_io.linear_unit_m(grid.crs_wkt) or 1.0
-        except Exception:
-            unit_m = 1.0            # GDAL unavailable / CRS not projected: assume metre units
-        max_units = max_m / unit_m
-        self._aadt_log = aadt_join.apply(need, parts, traffic, max_units,
-                                         is_wet=getattr(self, "_is_wet", None))
+        join = road_aadt.Join(paths, lambda srs: mover(layer_crs(srs), work), to_layer_box,
+                              max_m=ft * 0.3048 if ft else road_aadt.MAX_M)
+        to_work, to_grid = mover(crs, work), mover(work, crs)
+        in_grid = getattr(self, "_is_wet", None)
+        is_wet = (lambda x, y: in_grid(*to_grid(x, y))) if in_grid else None
+        names = getattr(self, "_road_names", {})
+        for r in need:
+            over = r.x is not None and (r.max_depth_ft or 0.0) >= wet_ft
+            m = join.match([[to_work(x, y) for x, y in ln] for ln in parts[id(r)]], is_wet,
+                           name=names.get(id(r), ""), at=to_work(r.x, r.y) if over else None)
+            if m:
+                r.aadt = m["aadt"]
+                self._aadt_log.append({"road": r.id, "aadt": m["aadt"], "year": m["year"],
+                                       "source": m["source"]})
+                if m.get("over"):
+                    self._aadt_log[-1]["note"] = (
+                        " (the higher count on the same road, not {:g} ({}) from {})".format(
+                            m["over"]["aadt"], m["over"]["year"] or "year n/a", m["over"]["source"]))
+        for e in join.errors:
+            feedback.reportError("Check: could not read the AADT layers ({}).".format(e),
+                                 fatalError=False)
         for j in self._aadt_log:
-            feedback.pushInfo("AADT joined: {road} = {aadt:g} ({year}) from {source}".format(**j))
-        feedback.pushInfo("AADT join: {} of {} road(s) without AADT matched in {}".format(
-            len(self._aadt_log), len(need), ", ".join(os.path.basename(p) for p in paths)))
+            feedback.pushInfo("AADT joined: {road} = {aadt:g} ({year}) from {source}".format(**j) +
+                              j.get("note", ""))
+        feedback.pushInfo("AADT join: " + join.summary())
 
     def processAlgorithm(self, parameters, context, feedback):
         folder = self.parameterAsFile(parameters, "DAM_FOLDER", context)
@@ -1531,7 +1543,7 @@ class NDHazardAlgorithm(_ToolBase):
         except Exception:
             unit_m = 1.0
         sampler = Sampler(grid, with_f["depth"], vel, st.wet_ft, unit_m=unit_m)
-        self._road_parts = {}
+        self._road_parts, self._road_names = {}, {}
         self._is_wet = sampler.is_wet
         rec, extra, dam_xy, inputs, fields = self._read_all(
             parameters, context, grid, crs, sampler, feedback, dam_id)
@@ -1540,7 +1552,7 @@ class NDHazardAlgorithm(_ToolBase):
                                  "out Low.", fatalError=False)
         road_info = self._road_crown(parameters, context, folder, grid, sampler.d,
                                      rec["roads"], extra, feedback, st.wet_ft)
-        self._join_aadt(parameters, context, grid, crs, rec["roads"], feedback)
+        self._join_aadt(parameters, context, grid, crs, rec["roads"], feedback, st.wet_ft)
         try:
             c = nh.classify(rec["structures"], rec["roads"], rec["railroads"], rec["lifelines"],
                             rec["dams"], settings=st, charts=charts)

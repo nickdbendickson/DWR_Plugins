@@ -391,7 +391,9 @@ Nothing downloads when QGIS or the window opens.
    USGS 3DEP and `offline_pack_terrain = false` turns the pack default off. The window's own terrain
    setting is unchanged. When the local DEM has no ground at a dam (outside the pack, or a hole such as
    Fort Berthold), tool 2 downloads that dam's clip from USGS 3DEP and warns.
-3. Estimate reservoir storage - NHD HR waterbody + DEM; calibrated to inventory storage.
+3. Estimate reservoir storage - NHD HR waterbody + DEM; calibrated to inventory storage. A pond at the
+   foot of the dam, or one too narrow to cover a terrain cell, is passed over for the reservoir behind
+   the dam (warning in the log; "check the reservoir" when the tool cannot tell).
 4. Breach point and flow direction - DWR dam line, joined by structure ID.
 5. Breach parameters and hydrograph - Froehlich 2008 (default), Froehlich 1995, Von Thun &
    Gillette (erodible / resistant); top-of-dam piping per ND 5.1.1.
@@ -484,11 +486,12 @@ converts the screening's metres and m/s to feet and ft/s.
   Low. A missing, zero, negative or NaN AADT is unknown, never Low, and a road is not
   promoted by its name (the old 'state/US highway = Medium' heuristic is not in the policy):
   it gets the 'unknown AADT' class you choose (default Medium) and is listed in `hz_gaps`.
-- Traffic counts (0.58.0, as the Runner): a road with no AADT (the offline pack's NG911 roads
-  have none) first takes the count of the traffic line it runs along where the water crosses
+- Traffic counts (0.58.0; the Runner's ND hazard tool uses the same join): a road with no AADT
+  (the offline pack's NG911 roads have none) first takes the count of the traffic line it runs along where the water crosses
   it (HPMS, ND county roads: within 30 m and 30 degrees over at least 30% or 150 m of it), else
   of an NDDOT count station on it (within 30 m); the Runner's `core/aadt_join.py`, copied byte
-  for byte. AADT_JOIN (on) and AADT_LAYERS (empty = HPMS_ND_<year>, NDDOT_traffic_counts and
+  for byte. Of two lines equally near (one line in two yearly files) the newer year counts, then the
+  higher count. AADT_JOIN (on) and AADT_LAYERS (empty = HPMS_ND_<year>, NDDOT_traffic_counts and
   ND_county_roads next to the roads file, per-dam `pack_*` clips too, plus every ROADS_MORE
   file with an AADT field). The layers are read once per run, a 2 km tile at a time through
   their R-trees, only where a road needs a count. A road's own AADT is kept; an interstate is

@@ -3,7 +3,7 @@ import os
 
 import numpy as np
 from osgeo import gdal, ogr, osr
-from qgis.core import (QgsProcessingParameterFeatureSource,
+from qgis.core import (QgsProcessingException, QgsProcessingParameterFeatureSource,
                        QgsProcessingParameterFolderDestination, QgsProcessingParameterFile,
                        QgsProcessingParameterNumber, QgsProcessingParameterFeatureSink,
                        QgsProcessingParameterEnum, QgsProcessingParameterField,
@@ -54,8 +54,9 @@ class EstimateStorage(UnitAlgorithm):
     def createInstance(self): return EstimateStorage()
 
     def shortHelpString(self):
-        return ("For each dam, finds the nearest NHD HR waterbody, reads the pool elevation "
-                "from the hydro-flattened DEM, measures storage between pool and crest "
+        return ("For each dam, finds the nearest NHD HR waterbody (a pond at the foot of the dam, or "
+                "one too narrow to cover a terrain cell, is passed over for the reservoir behind the "
+                "dam, with a warning), reads the pool elevation from the hydro-flattened DEM, measures storage between pool and crest "
                 "directly from the DEM, and ESTIMATES storage below pool by projecting the "
                 "shoreline slope inward (capped by dam height). The below-pool part is the "
                 "uncertain one: on a synthetic rounded pond it overestimated by ~40%. If the "
@@ -171,6 +172,9 @@ class EstimateStorage(UnitAlgorithm):
                                      "inventory", curve, [note])
 
     def processAlgorithm(self, params, context, feedback):
+        if not hasattr(storage, "pick_water_body"):
+            raise QgsProcessingException("Tool 3 needs DamSafety Core 1.37.0 or newer. Update "
+                                         "DamSafety Core, then restart QGIS.")
         dams = self.parameterAsSource(params, self.DAMS, context)
         wbs = self.parameterAsSource(params, self.WB, context)
         demdir = self.parameterAsString(params, self.DEMDIR, context)
@@ -241,10 +245,12 @@ class EstimateStorage(UnitAlgorithm):
                     if dist <= search: cands.append((dist, -wg.area(), wg))
                 if not cands: raise LookupError("no waterbody within search distance")
                 cands.sort(key=lambda c: (round(c[0]), c[1]))
-                mask = self._rasterize([cands[0][2].asWkb()], ds)
-
                 h = f["height_m"] if "height_m" in names else None
                 h = float(h) if h not in (None, "") else None
+                mask, wb_note = storage.pick_water_body(
+                    arr, (self._rasterize([c[2].asWkb()], ds) for c in cands), cell, (row, col), h)
+                if wb_note:
+                    feedback.pushWarning("dam {}: {}".format(dam_id, wb_note))
                 mc = mc_note = None
                 if lines is not None:
                     verts, how = cm.dam_line_verts(lines, by_id, dam_id, g, l2a, a2l, search)
@@ -262,6 +268,8 @@ class EstimateStorage(UnitAlgorithm):
                 res = storage.estimate_storage(arr, mask, cell, (row, col),
                                                known_height_m=h, shape_factor=shape,
                                                crest_z_m=mc["_z_m"] if mc else None)
+                if wb_note:
+                    res.notes.append(wb_note)
                 if mc_note:
                     res.notes.append(mc_note)
                 note = "; ".join(res.notes)
@@ -286,7 +294,7 @@ class EstimateStorage(UnitAlgorithm):
                 alt = None
                 if "no waterbody" in note:
                     alt = self._inventory_curve(f, names, arr, row, col, params, context,
-                                                "no waterbody polygon")
+                                                str(e))
                 if alt is not None:
                     res, note = alt, alt.notes[0]
                     assumed = True

@@ -312,6 +312,7 @@ def _fake_children(algs, fields, status=None):
             st = (status or {}).get(p["ONLY_IDS"], "done")
             if st == "crash":
                 out[job["key"]] = (1, "ended with code 1: boom")
+                kw["ended"](job["key"], out[job["key"]])
                 continue
             with open(p["SUMMARY_FILE"], "w", newline="", encoding="utf-8") as f:
                 w = csv.DictWriter(f, fieldnames=fields)
@@ -319,6 +320,10 @@ def _fake_children(algs, fields, status=None):
                 w.writerow(dict(dict.fromkeys(fields, ""), Dam=p["ONLY_IDS"], Status=st,
                                 Peak_Breach_cfs="1000.0", Folder="child"))
             out[job["key"]] = (0, "")
+            kw["ended"](job["key"], out[job["key"]])
+            seen = [r["Dam"] for r in _rows(os.path.join(p["DAMS_FOLDER"],
+                                                         "Batch_Breach_Runs.csv"))]
+            assert p["ONLY_IDS"] in seen, seen               # in the table as soon as it ended
         return out
     saved = (algs.bworkers.find_qgis_process, algs.bworkers.probe, algs.bworkers.run_children)
     algs.bworkers.find_qgis_process = lambda *a, **k: ("/usr/bin/qgis_process", "")
@@ -423,6 +428,44 @@ def batch_tool_as_a_worker_runs_only_its_dam_and_writes_its_own_summary():
         shutil.rmtree(d, ignore_errors=True)
 
 
+@test
+@without_dem_and_smoke_checks
+def batch_tool_keeps_every_finished_dam_in_the_table():
+    from nd_breach_runner.core import workflow
+    algs, fq, a, params, d = _batch_setup()
+    calls, restore = _fake_children(algs, algs.BATCH_FIELDS)
+    try:
+        path = os.path.join(d, "Batch_Breach_Runs.csv")
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:     # as Excel saves it
+            w = csv.DictWriter(f, fieldnames=("Dam", "Status", "Peak_Breach_cfs", "My note"))
+            w.writeheader()
+            w.writerow({"Dam": "OLD", "Status": "done", "Peak_Breach_cfs": "7", "My note": "n"})
+            w.writerow({"Dam": "A3", "Status": "done", "Peak_Breach_cfs": "8"})
+        folder = os.path.join(d, "A2")                       # finished earlier, its row lost
+        os.makedirs(os.path.join(folder, workflow.MODEL_FOLDER))
+        for k in ("depth", "velocity", "arrival"):
+            open(os.path.join(folder, workflow.FINAL_NAMES[k]), "w").close()
+        with open(os.path.join(folder, workflow.RUN_REPORT_REL), "w") as f:
+            json.dump({"run_finished": "2026-12-31T00:00:00", "scenario": "sunny",
+                       "summary": {"peak_breach_cfs": 321.0}, "warnings": []}, f)
+        r = a.processAlgorithm(params, fq.QgsProcessingContext(), fq.QgsProcessingFeedback())
+        rows = _rows(r["SUMMARY"])
+        assert [(x["Dam"], x["Status"], x["Peak_Breach_cfs"]) for x in rows] == [
+            ("OLD", "done", "7"), ("A1", "done", "1000.0"), ("A2", "skipped", "321.0"),
+            ("A2", "skipped", ""), ("A3", "done", "1000.0")], rows
+        assert rows[0]["My note"] == "n" and "same dam ID" in rows[3]["Message"]
+        # a file that cannot be used: reported, the batch ends normally, the file stays
+        with open(path, "w") as f:
+            f.write("not;this\n1;2\n")
+        fb = fq.QgsProcessingFeedback()
+        r = a.processAlgorithm(dict(params, WORKERS=1), fq.QgsProcessingContext(), fb)
+        assert any("was not updated (it has no Dam column)" in m for m in fb.errors), fb.errors
+        assert "skipped" in r["COUNTS"] and open(path).read().startswith("not;this")
+    finally:
+        restore()
+        shutil.rmtree(d, ignore_errors=True)
+
+
 # ------------------------------------------------------------------- the command line
 def _cli_table(d):
     from nd_breach_runner.tests.test_cli import base_config, dump
@@ -458,6 +501,7 @@ def cli_batch_workers_start_one_child_per_dam_and_merge_the_rows():
                 path = cmd[cmd.index("--summary-file") + 1]
                 if row == 3:
                     out[job["key"]] = (bw.TIMED_OUT, "stopped after 2 min (the worker time limit)")
+                    kw["ended"](job["key"], out[job["key"]])
                     continue
                 with open(path, "w", newline="", encoding="utf-8") as f:
                     w = csv.DictWriter(f, fieldnames=c.BATCH_FIELDS)
@@ -465,6 +509,7 @@ def cli_batch_workers_start_one_child_per_dam_and_merge_the_rows():
                     w.writerow(dict(dict.fromkeys(c.BATCH_FIELDS, ""), Dam=job["name"],
                                     Status="done", Flooded_ac="12.5"))
                 out[job["key"]] = (0, "")
+                kw["ended"](job["key"], out[job["key"]])
             return out
         keep = c.bworkers.run_children
         c.bworkers.run_children = run_children

@@ -280,6 +280,18 @@ class QgsRectangle:
     def intersects(self, o):
         return not (o.x0 > self.x1 or o.x1 < self.x0 or o.y0 > self.y1 or o.y1 < self.y0)
 
+    def xMinimum(self):
+        return self.x0
+
+    def yMinimum(self):
+        return self.y0
+
+    def xMaximum(self):
+        return self.x1
+
+    def yMaximum(self):
+        return self.y1
+
 
 class QgsFeatureRequest:
     def __init__(self):

@@ -51,6 +51,10 @@ def hecras_stage_shared_helper_adopts_the_final_engine():
         assert res.summary == {"final_model": "HEC-RAS 2D"} and seen == [(d, "HEC-RAS 2D")]
         assert res.warnings == ["Final rasters are from HEC-RAS 2D"]
         res = _res()
+        os.makedirs(os.path.join(d, "_hecras"))
+        with open(os.path.join(d, "_hecras", "hecras_stage.json"), "w") as f:
+            json.dump({"engine": "hecras", "results_hdf": "x.p01.hdf"}, f)
+        assert workflow.hecras_done(d)                         # of an earlier, good stage
         try:
             workflow.run_hecras_stage(d, res, None, workflow.RunSettings(), (0, 0), None,
                                       engine=_FakeEngine(fail=True))
@@ -59,6 +63,7 @@ def hecras_stage_shared_helper_adopts_the_final_engine():
             assert "LISFLOOD-FP results are in the dam folder" in str(e)
             assert "Ras.exe exited 1" in str(e)
         assert res.summary["final_model"] == "LISFLOOD-FP"      # untouched on failure
+        assert not workflow.hecras_done(d)                     # so a batch runs the dam again
     finally:
         workflow.adopt_final_engine = old
         shutil.rmtree(d, ignore_errors=True)

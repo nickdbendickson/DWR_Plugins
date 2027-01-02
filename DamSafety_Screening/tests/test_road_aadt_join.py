@@ -543,7 +543,7 @@ def test_join_rules():
                           [([(-50, 2.7), (450, 2.7)], 311.0, None, "")])
         st = _named_stations(os.path.join(d, "NDDOT_traffic_counts.gpkg"),
                              [((200.0, 1.0), "ASH COULEE DR", 2265.0, 2025)])
-        assert AJ.match(road, RA.Join([cty, st]).features((-100, -100, 500, 100)))["aadt"] == 311.0   # the Runner's pick
+        assert AJ.match(road, RA.Join([cty, st]).features((-100, -100, 500, 100)))["aadt"] == 311.0   # aadt_join alone
         m = RA.Join([cty, st]).match(road, name="ASH COULEE DR")
         assert m["aadt"] == 2265.0 and m["over"]["aadt"] == 311.0, m
         assert m["text"] == ("AADT 2,265 (2025) from an NDDOT count station (NDDOT_traffic_counts.gpkg, ASH COULEE DR) "
