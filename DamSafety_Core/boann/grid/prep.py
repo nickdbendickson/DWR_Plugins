@@ -214,7 +214,8 @@ def cmd_crest(a, say):
 
 def cmd_culverts(a, say):
     z, x0, y0, dx, wkt = _read_dem(a.dem)
-    h = _crs_unit_m(wkt)                    # metres per CRS unit: ground distances scale by it
+    # metres per CRS unit: ground distances scale by it (stops on degrees, as condition does)
+    h = CD._crs_unit_m(wkt, "the DEM {}".format(a.dem))
     asfx, af = UNIT[a.units][2:]
     roads = _lines(a.roads)
     area_m2 = (a.min_area * af if a.min_area is not None else
@@ -227,10 +228,15 @@ def cmd_culverts(a, say):
                                                                  asfx))
     else:
         raise ValueError("give --channels or --min-area")
-    rows = X.guess_crossings(roads, chans, length_m=X.GUESS_LENGTH_M / h)
-    rows, merged = X.merge_close(rows, max(3.0 * dx, X.GUESS_LENGTH_M / h))
+    met = []
+    rows = X.guess_crossings(roads, chans, length_m=X.GUESS_LENGTH_M / h, met=met)
+    near = max(3.0 * dx, X.GUESS_LENGTH_M / h)
+    rows, merged = X.merge_close(rows, near)
+    left = X.merge_close(rows + met, near)[0][len(rows):]
     known = X.read_geojson(a.known) if a.known else []
-    rows, dropped = X.drop_near(rows, [r["line"] for r in known], X.MATCH_M / h)
+    lines = [r["line"] for r in known]
+    rows, dropped = X.drop_near(rows, lines, X.MATCH_M / h)
+    left = X.drop_near(left, lines, X.MATCH_M / h)[0]
     if a.fine:
         fz, fx0, fy0, fdx, fwkt = _read_dem(a.fine)
         fz = fz * _heights(a.fine, fwkt, a.fine_z_unit, say, "--fine-z-unit")[0]
@@ -263,6 +269,16 @@ def cmd_culverts(a, say):
     say("{:,} road / drainage crossings guessed ({:,} merged as the same crossing, {:,} dropped "
         "near a known culvert); {:,} known culverts kept".format(len(rows), len(merged),
                                                                   len(dropped), len(known)))
+    if left:
+        pairs = {}
+        for q in left:
+            pairs.setdefault(q["name"], []).append(q["xy"])
+        say("WARNING: {:,} more places where a road meets a channel again got no guess, because the "
+            "channel stays close to the road there, as a roadside ditch does. Where one is a real "
+            "crossing the road is a dam in the model: add a culvert to the file by hand. {}{}".format(
+                len(left), "; ".join("{}: {:,}, the first at {:.0f}, {:.0f}".format(
+                    n, len(at), *at[0]) for n, at in list(pairs.items())[:10]),
+                "; and {:,} more pairs".format(len(pairs) - 10) if len(pairs) > 10 else ""))
     size = "{} x {}".format(_len(X.GUESS_SPAN_M, a.units), _len(X.GUESS_RISE_M, a.units))
     say("every guess is a {} box named 'guess: ...' with surveyed false: size them before "
         "relying on them".format(size))
@@ -307,7 +323,8 @@ def cmd_check(a, say):
     from ..hydro import culvert as CV
     z, x0, y0, dx, wkt = _read_dem(a.dem)
     z = z * _heights(a.dem, wkt, a.z_unit, say)[0]      # checked in metres, as the engine runs
-    h = _crs_unit_m(wkt)                    # a foot CRS: the grid and the culverts in metres
+    # a foot CRS: the grid and the culverts in metres (stops on degrees, as condition does)
+    h = CD._crs_unit_m(wkt, "the DEM {}".format(a.dem))
     ny, nx = z.shape
     ox, oy = a.origin
     valid = np.isfinite(z)
