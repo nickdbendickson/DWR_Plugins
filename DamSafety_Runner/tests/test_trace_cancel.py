@@ -1,8 +1,10 @@
-"""3.191.1–3.213.1: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
+"""3.191.1–3.215.0: Cancel during priority_flood / trace_downstream, DEM warp, remaining hot paths."""
 import inspect
 import os
 import shutil
 import tempfile
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -714,6 +716,8 @@ def warp_tile_cells_caps_by_source_pixels():
     assert "warp_tile_step" in src
     assert "_cancel_tiles" in src
     assert "_unshared_raster" in src
+    assert "run_off_gui_thread" in src
+    assert "_offload_gui_warp" in src
     tiles = inspect.getsource(gdal_io.GdalTerrain._warp_tiles)
     assert "pump_gui_events" in tiles
     body = inspect.getsource(gdal_io)
@@ -951,3 +955,273 @@ def vrt_abs_source_keeps_virtual_paths_and_sourcedataset():
         assert os.path.abspath(os.path.join(tmp, "cwd.tif")) not in text3
     finally:
         shutil.rmtree(tmp, True)
+
+
+@register
+def off_gui_warp_cancel_returns_within_two_seconds():
+    """A Warp that ignores Cancel (cold first VRT Open: no GDAL callback) must
+    not pin the caller for the whole Warp. 3.215.0 runs it off the GUI thread
+    and abandons the worker."""
+    from nd_breach_runner.core import gdal_io
+    started = time.monotonic()
+
+    def slow():
+        time.sleep(5.0)
+        return "done"
+
+    def cancel():
+        return time.monotonic() - started > 0.05
+
+    t0 = time.monotonic()
+    try:
+        gdal_io.run_off_gui_thread(slow, cancel, join_s=0.2, poll_s=0.02)
+    except Cancelled:
+        dt = time.monotonic() - t0
+        assert dt < 2.0, "Cancel took {:.3f} s; worker was not abandoned".format(dt)
+        assert dt >= 0.05
+        return
+    raise AssertionError("slow warp was not abandoned on Cancel")
+
+
+@register
+def off_gui_warp_cleanup_runs_when_the_worker_is_abandoned():
+    """Cancel must unlink the worker's temp /vsimem (or temp file) instead of
+    leaving it for process exit."""
+    from nd_breach_runner.core import gdal_io
+    d = tempfile.mkdtemp(prefix="warp_offload_clean_")
+    path = os.path.join(d, "owned.bin")
+    try:
+        with open(path, "wb") as fh:
+            fh.write(b"x")
+        cleaned = []
+
+        def slow():
+            time.sleep(5.0)
+
+        def cleanup():
+            cleaned.append(path)
+            if os.path.exists(path):
+                os.remove(path)
+
+        try:
+            gdal_io.run_off_gui_thread(slow, lambda: True, cleanup=cleanup,
+                                       join_s=0.15, poll_s=0.02)
+        except Cancelled:
+            pass
+        else:
+            raise AssertionError("abandoned warp did not raise Cancelled")
+        assert cleaned, "cleanup was not called"
+        assert not os.path.exists(path)
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_offload_cancel_with_a_slow_fake_warp():
+    """GdalTerrain.read with a Warp that sleeps (no callback) must Cancel in
+    under 2 s when the GUI offload path is on. That is the remaining Job Q/R
+    stall: first cold VRT Warp on the GUI thread."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="warp_slow_")
+    try:
+        path = _write_dem(os.path.join(d, "dem.tif"), 32, 32)
+        src = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                  cache_entries=0)
+        real = gdal.Warp
+        started = {"t": None}
+
+        def slow(*a, **k):
+            time.sleep(4.0)
+            return real(*a, **k)
+
+        def cancel():
+            return started["t"] is not None and time.monotonic() - started["t"] > 0.08
+
+        gdal_io.apply_cancel(src, cancel)
+        started["t"] = time.monotonic()
+        with patch.object(gdal_io, "_FORCE_WARP_OFFLOAD", True), \
+                patch.object(gdal, "Warp", side_effect=slow):
+            try:
+                src.read((500000.0, 5200000.0 - 320.0, 500000.0 + 320.0, 5200000.0),
+                         10.0)
+            except Cancelled:
+                dt = time.monotonic() - started["t"]
+                assert dt < 2.0, "Cancel took {:.3f} s on a 4 s fake Warp".format(dt)
+                return
+            raise AssertionError("slow fake Warp was not cancelled")
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_offload_matches_in_process_warp():
+    """Worker-thread Warp of a live-Cancel terrain must match the in-process
+    Warp of the same window (current tiled path and the no-Cancel Warp)."""
+    need_osgeo()
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="warp_offload_id_")
+    try:
+        nx = ny = 80
+        ramp = (300.0 + 0.01 * np.arange(nx, dtype=np.float32)[None, :]
+                + 0.02 * np.arange(ny, dtype=np.float32)[:, None])
+        path = _write_dem(os.path.join(d, "dem.tif"), nx, ny, dx=1.0, data=ramp)
+        box = (500000.0, 5200000.0 - 80.0, 500000.0 + 80.0, 5200000.0)
+        plain = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                    cache_entries=0)
+        g0 = plain.read(box, 4.0)
+        tiled = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                    cache_entries=0)
+        off = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                  cache_entries=0)
+
+        def never():
+            return 1 == 0
+
+        gdal_io.apply_cancel(tiled, never)
+        g_tiled = tiled.read(box, 4.0)
+        gdal_io.apply_cancel(off, never)
+        with patch.object(gdal_io, "_FORCE_WARP_OFFLOAD", True):
+            g1 = off.read(box, 4.0)
+        assert g0.data.shape == g_tiled.data.shape == g1.data.shape
+        assert np.allclose(g0.data, g1.data, equal_nan=True, atol=1e-4, rtol=0)
+        assert np.array_equal(
+            np.nan_to_num(g_tiled.data, nan=-9999.0),
+            np.nan_to_num(g1.data, nan=-9999.0))
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_terrain_headless_does_not_offload_the_warp():
+    """Headless `_Feedback.cancel` must stay one in-process multithreaded Warp
+    (3.213.1 / #868). The GUI worker is not started."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="warp_no_offload_")
+    try:
+        path = _write_dem(os.path.join(d, "dem.tif"), 80, 80)
+        src = gdal_io.GdalTerrain(path, "EPSG:26914", z_choice=gdal_io.Z_METERS,
+                                  cache_entries=0)
+        warps = {"n": 0}
+        real = gdal.Warp
+        offloads = {"n": 0}
+
+        def counting(*a, **k):
+            warps["n"] += 1
+            return real(*a, **k)
+
+        def spy_offload(*a, **k):
+            offloads["n"] += 1
+            return gdal_io.run_off_gui_thread(*a, **k)
+
+        class Fb(object):
+            def cancel(self):
+                return False
+
+        with patch.object(gdal_io, "_interactive_qgis", return_value=False), \
+                patch.object(gdal_io, "_FORCE_WARP_OFFLOAD", False), \
+                patch.object(gdal_io, "run_off_gui_thread", side_effect=spy_offload), \
+                patch.object(gdal, "Warp", side_effect=counting):
+            gdal_io.apply_cancel(src, Fb().cancel)
+            g = src.read((500000.0, 5200000.0 - 800.0, 500000.0 + 800.0, 5200000.0),
+                         10.0)
+        assert g.data.shape == (80, 80)
+        assert warps["n"] == 1, warps["n"]
+        assert offloads["n"] == 0, offloads["n"]
+        assert gdal_io._offload_gui_warp(False) is False
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def off_gui_warp_stop_survives_cleared_cancel():
+    """workflow finally apply_cancel(..., None) must not let an abandoned
+    worker resume tiles (Bugbot on 3.215.0). The stop Event is closed over."""
+    from nd_breach_runner.core import gdal_io
+    seen = []
+    stop = threading.Event()
+
+    def body():
+        for _ in range(80):
+            if stop.is_set():
+                seen.append("stop")
+                return
+            time.sleep(0.02)
+        seen.append("ran_out")
+
+    started = time.monotonic()
+    cancel_fn = {"fn": lambda: False}
+
+    def cancelled():
+        if time.monotonic() - started > 0.05:
+            cancel_fn["fn"] = lambda: False
+            return True
+        return cancel_fn["fn"]()
+
+    try:
+        gdal_io.run_off_gui_thread(body, cancelled, stop=stop, join_s=0.4,
+                                   poll_s=0.02)
+    except Cancelled:
+        pass
+    else:
+        raise AssertionError("did not raise Cancelled")
+    deadline = time.monotonic() + 1.0
+    while "stop" not in seen and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert "stop" in seen, seen
+    assert "ran_out" not in seen, seen
+
+
+@register
+def unshared_vrt_paths_are_unique_across_calls():
+    """An abandoned /vsimem/ copy must not reuse the next Warp's name
+    (Bugbot: id(self)+pid collided on rerun)."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="vrt_uniq_")
+    try:
+        tif = _write_dem(os.path.join(d, "t0.tif"), 16, 16)
+        vrt = os.path.join(d, "m.vrt")
+        _v = gdal.BuildVRT(vrt, [tif])
+        _v = None
+        a, oa = gdal_io._unshared_raster(vrt, "same")
+        b, ob = gdal_io._unshared_raster(vrt, "same")
+        assert oa and ob, (oa, ob)
+        assert a != b, (a, b)
+        assert a.startswith("/vsimem/dwr_plan_") and b.startswith("/vsimem/dwr_plan_")
+        gdal_io._unlink_vsimem(a)
+        gdal_io._unlink_vsimem(b)
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_cancel_config_off_gui_does_not_change_process_options():
+    """A worker Warp must not set process-wide GDAL_PAM_ENABLED (Bugbot:
+    canvas opens while the GUI pumps events)."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    old = gdal.GetConfigOption("GDAL_PAM_ENABLED")
+    box = {"main": None}
+
+    def work():
+        with gdal_io._gdal_cancel_config(gdal, "/vsimem/x.vrt"):
+            time.sleep(0.25)
+
+    t = threading.Thread(target=work)
+    t.start()
+    time.sleep(0.05)
+    box["main"] = gdal.GetConfigOption("GDAL_PAM_ENABLED")
+    t.join()
+    assert box["main"] == old, (box["main"], old)
+    setter = inspect.getsource(gdal_io._gdal_config_fns)
+    assert "SetThreadLocalConfigOption" in setter
