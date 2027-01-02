@@ -2,6 +2,7 @@
 GeoTIFFs. Works offline on local files, VRT mosaics included."""
 import math
 import os
+import threading
 
 import numpy as np
 
@@ -409,6 +410,13 @@ DEM_CACHE_ENTRIES = 3      # audit P3: warped DEM windows kept per GdalTerrain
 WARP_TILE_CELLS = 64
 WARP_TILE_SRC_PX = 512
 WARP_MAX_TILES = 1024
+# 3.215.0: how often the GUI thread pumps Qt while a live-Cancel Warp runs on a
+# worker, and how long Cancel waits for a cooperative GDAL abort before the
+# worker is abandoned (the cold first VRT Open never calls the Warp callback).
+WARP_OFFLOAD_POLL_S = 0.05
+WARP_CANCEL_JOIN_S = 0.25
+# Tests force the worker-thread path without a QGIS iface / GUI thread.
+_FORCE_WARP_OFFLOAD = False
 
 
 def warp_tile_cells(out_cell, src_cell, max_out=WARP_TILE_CELLS, max_src_px=WARP_TILE_SRC_PX):
@@ -439,6 +447,37 @@ def warp_tile_step(nx, ny, out_cell, src_cell, max_out=WARP_TILE_CELLS,
     return max(base, int(math.ceil(nx / float(side))), int(math.ceil(ny / float(side))))
 
 
+def _qt_core():
+    """(QCoreApplication, QThread) or (None, None). Qt5 and Qt6 (QGIS 4)."""
+    try:
+        from qgis.PyQt.QtCore import QCoreApplication, QThread
+        return QCoreApplication, QThread
+    except Exception:
+        try:
+            from PyQt5.QtCore import QCoreApplication, QThread
+            return QCoreApplication, QThread
+        except Exception:
+            try:
+                from PyQt6.QtCore import QCoreApplication, QThread
+                return QCoreApplication, QThread
+            except Exception:
+                return None, None
+
+
+def _on_gui_thread():
+    """True when this is the QApplication thread. False in CLI, tests, workers."""
+    QCoreApplication, QThread = _qt_core()
+    if QCoreApplication is None:
+        return False
+    app = QCoreApplication.instance()
+    if app is None:
+        return False
+    try:
+        return QThread.currentThread() is app.thread()
+    except Exception:
+        return False
+
+
 def pump_gui_events():
     """Let QGIS see a Cancel click when the algorithm is on the GUI thread.
 
@@ -447,25 +486,72 @@ def pump_gui_events():
     on macOS) queues the click until Warp returns, which is the Job Q 96 s
     freeze. Worker-thread runs must not call processEvents. Missing PyQt is a
     no-op (CLI, stub suite)."""
-    try:
-        from qgis.PyQt.QtCore import QCoreApplication, QThread
-    except Exception:
-        try:
-            from PyQt5.QtCore import QCoreApplication, QThread
-        except Exception:
-            try:
-                from PyQt6.QtCore import QCoreApplication, QThread
-            except Exception:
-                return
+    if not _on_gui_thread():
+        return
+    QCoreApplication, _ = _qt_core()
     app = QCoreApplication.instance()
     if app is None:
         return
     try:
-        if QThread.currentThread() is not app.thread():
-            return
         app.processEvents()
     except Exception:
         return
+
+
+def _offload_gui_warp(cancel_tiles):
+    """True when a live-Cancel Warp must not run on the QGIS GUI thread.
+
+    3.215.0: tiled Cancel (#853–#868) still left the first cold gdal.Warp of
+    the project VRT on the GUI thread, so Cancel sat ~105 s (Job Q/R, macOS
+    QGIS 3.34). Headless bound-method Cancel (`_cancel_tiles` False) stays
+    one multithreaded Warp in-process. A worker thread, not a subprocess:
+    QGIS's sys.executable on macOS is the app binary, and the same GDAL
+    Warp keeps the tiled / untiled arrays identical. Tests set
+    `_FORCE_WARP_OFFLOAD`."""
+    if not cancel_tiles:
+        return False
+    if _FORCE_WARP_OFFLOAD:
+        return True
+    return bool(_interactive_qgis() and _on_gui_thread())
+
+
+def run_off_gui_thread(fn, cancelled, cleanup=None, poll_s=WARP_OFFLOAD_POLL_S,
+                       join_s=WARP_CANCEL_JOIN_S):
+    """Run `fn()` on a daemon worker; pump Qt on this thread until it finishes.
+
+    On Cancel: wait up to `join_s` for a cooperative abort (GDAL callback, or
+    the tile loop), then abandon the worker, call `cleanup` (unlink /vsimem),
+    and raise Cancelled so the dialog returns in about a second even when the
+    first VRT Open never calls the Warp callback. Headless callers never use
+    this: they stay on `_warp_window` with one multithreaded Warp."""
+    box = {"val": None, "err": None}
+
+    def work():
+        try:
+            box["val"] = fn()
+        except Exception as e:
+            box["err"] = e
+
+    t = threading.Thread(target=work, name="dwr-plan-warp", daemon=True)
+    t.start()
+    while t.is_alive():
+        pump_gui_events()
+        if cancelled is not None and cancelled():
+            t.join(join_s)
+            if t.is_alive():
+                if cleanup is not None:
+                    try:
+                        cleanup()
+                    except Exception:
+                        pass
+                _raise_cancelled()
+            break
+        t.join(poll_s)
+    if box["err"] is not None:
+        raise box["err"]
+    if cancelled is not None and cancelled():
+        _raise_cancelled()
+    return box["val"]
 
 
 def _gdal_cancel_config(gdal, src_path=None):
@@ -966,24 +1052,39 @@ class GdalTerrain:
         pump_gui_events()
         if self._cancelled():
             _raise_cancelled()
-        src, owned = path, False
         # 3.213.1: tile / vsimem / single-thread only when a GUI Cancel can land
         # (`_cancel_tiles`). Headless `_Feedback.cancel` is live for polling but
         # must stay one multithreaded Warp of the original path (Absaraka DWR-2801:
         # 17-cell tiles of a 46.8 km window were ~8,400 Warps / ~1.5 h).
+        # 3.215.0: that tiled Warp still ran on the GUI thread, so the first cold
+        # tile of a 1 m VRT queued Cancel for ~105 s. Interactive QGIS offloads
+        # the same tiled path to a worker and abandons it on Cancel.
         tile_cancel = bool(getattr(self, "_cancel_tiles", False))
+        src, is_owned = path, False
         if tile_cancel:
             self._open_sources(path, snapped)
-            src, owned = _unshared_raster(
+            src, is_owned = _unshared_raster(
                 path, "{}_{}".format(id(self) & 0xFFFFFFFF, os.getpid()))
         tile = warp_tile_step(nx, ny, cell, self._src_cell_m())
-        try:
+        owned = [src if is_owned else None]
+
+        def body():
             if tile_cancel and (nx > tile or ny > tile):
                 return self._warp_tiles(src, snapped, cell, alg, src_nodata, nx, ny, tile)
             return self._warp_window(src, snapped, cell, alg, src_nodata, nx, ny)
+
+        def cleanup():
+            p = owned[0]
+            owned[0] = None
+            if p:
+                _unlink_vsimem(p)
+
+        try:
+            if _offload_gui_warp(tile_cancel):
+                return run_off_gui_thread(body, self._cancelled, cleanup=cleanup)
+            return body()
         finally:
-            if owned:
-                _unlink_vsimem(src)
+            cleanup()
 
     def _warp_tiles(self, path, bounds, cell, alg, src_nodata, nx, ny, step=None):
         """Warp `bounds` as output tiles so Cancel is polled between them.
@@ -1030,6 +1131,8 @@ class GdalTerrain:
         # 3.211.0: live Cancel Warps a /vsimem/ copy of the project VRT (same
         # mosaic, not shared with the canvas), tiles by source pixels, pumps Qt
         # events between tiles, and sets GDAL_DISABLE_READDIR_ON_OPEN / PAM off.
+        # 3.215.0: `_warp` runs this on a worker when a GUI Cancel can land, so
+        # the first cold VRT Open does not pin the Qt thread.
         kw = dict(
             format="MEM", dstSRS=self.work_srs, outputBounds=(xmin, ymin, xmax, ymax),
             width=nx, height=ny, resampleAlg=alg, dstNodata=NODATA,
