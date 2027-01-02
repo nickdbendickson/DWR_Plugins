@@ -3,7 +3,7 @@ import os
 
 import numpy as np
 from osgeo import gdal, ogr, osr
-from qgis.core import (QgsProcessingParameterFeatureSource,
+from qgis.core import (QgsProcessingException, QgsProcessingParameterFeatureSource,
                        QgsProcessingParameterFolderDestination, QgsProcessingParameterFile,
                        QgsProcessingParameterNumber, QgsProcessingParameterFeatureSink,
                        QgsProcessingParameterEnum, QgsProcessingParameterField,
@@ -172,6 +172,9 @@ class EstimateStorage(UnitAlgorithm):
                                      "inventory", curve, [note])
 
     def processAlgorithm(self, params, context, feedback):
+        if not hasattr(storage, "pick_water_body"):
+            raise QgsProcessingException("Tool 3 needs DamSafety Core 1.37.0 or newer. Update "
+                                         "DamSafety Core, then restart QGIS.")
         dams = self.parameterAsSource(params, self.DAMS, context)
         wbs = self.parameterAsSource(params, self.WB, context)
         demdir = self.parameterAsString(params, self.DEMDIR, context)

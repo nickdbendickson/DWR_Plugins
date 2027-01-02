@@ -124,6 +124,19 @@ def crest_burn_a_flood_that_closed_the_bridges_is_not_resumed(out):
 
 
 @test
+@_folder
+def a_run_leaves_the_users_culvert_where_the_user_gave_it(out):
+    """Placing moves it onto the road. The bridge test of the next run with these settings (a
+    sensitivity case, a Monte Carlo sample) measures from the given point, as this run's did."""
+    given = (525.0, 347.0)                                   # 53 m from the bridge; 47 m once placed
+    rec, err = cg.user_record({"span_ft": 6, "rise_ft": 4, "name": "new box"}, given)
+    assert not err, err
+    r = _run(out, _Fine(), culvert_inventory=[_nbi(*AT)], user_culverts=[rec])
+    assert r.rep["user_culverts"]["placed"] == 1, r.rep["user_culverts"]
+    assert (rec["x"], rec["y"]) == given, rec
+
+
+@test
 def only_a_run_that_uses_the_inventory_bridges_has_them_in_its_key():
     def key(inventory, **k):
         st = wf.RunSettings(**k)

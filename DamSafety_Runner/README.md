@@ -912,8 +912,11 @@ Worker logs are kept in `<Dams folder>/_batch_workers/`. Without QGIS:
 `ndbreach_cli.py batch DAMS.csv CONFIG.json --workers N`. `Batch_Breach_Runs.csv` is written after
 each dam and keeps the rows of earlier batches: a dam run again replaces its row, whatever the
 outcome, and a finished dam that is skipped is listed with the numbers of its own run report. A dam
-whose last run failed or was stopped is not skipped: it is run again. Give every dam an ID: one
-without is known by its row number, so its old row and folder are wrong once rows are added or moved.
+whose flood run (or HEC-RAS stage, where the models include it) failed or was stopped is not skipped:
+it is run again. One that failed before its flood run started (a missing height, for example) keeps
+its earlier finished results and is skipped; turn the skip option off to run it again. Give every dam
+an ID: one without is known by its row number, so its old row and folder are wrong once rows are
+added or moved.
 When the file is open in another program the batch says so and goes on; close it and run the
 batch again to bring it up to date. For the flood scenario put each dam's inputs in
 `<Dams folder>/<Dam ID>/inputs/`:

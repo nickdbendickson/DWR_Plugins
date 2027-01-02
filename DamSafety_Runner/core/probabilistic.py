@@ -1054,6 +1054,7 @@ def run_probabilistic(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_x
     # there, a proposed embankment is attached here
     workflow.attach_proposed(st, out_folder, dam, out.warnings, log)
     base_st = copy.copy(st)
+    base_st.dam_record = None            # its folder is not a dam folder (no dam.json)
     base_st.grid_refine = False          # 3.15.0: every run of this tool keeps its own cell
     base_st.steep_fv1 = False            # 3.112.0: and its own engine
     base_st.keep_arrays = False

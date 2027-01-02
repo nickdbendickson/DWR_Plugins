@@ -114,16 +114,20 @@ def sensitivity_and_monte_carlo_leave_the_dam_folders_run_alone():
         seen.append((os.path.relpath(folder, d).replace(os.sep, "/"),
                      len(st.edits.embankments) if st.edits else 0, PHRASE in r.warnings))
         return r
+    def settings():
+        st = _settings(max_iterations=1, products=False)
+        st.dam_record = {}                       # as the tools set it: run_dam writes dam.json
+        return st
     workflow.run_dam = watched
     try:
-        for _again in range(2):                  # the second time Base has its own dam.json
+        for _again in range(2):
             with fake_models():
                 out = sens.run_sensitivity(
-                    _dam(), (0.0, 0.0), _settings(max_iterations=1, products=False),
+                    _dam(), (0.0, 0.0), settings(),
                     SyntheticTerrain(), npy_writer, d, cell_check=False,
                     cases=[sens.Case("Width x0.7", sens.GROUP_WIDTH, width_factor=0.7)])
                 pm.run_probabilistic(
-                    _dam(), (0.0, 0.0), _settings(max_iterations=1, products=False),
+                    _dam(), (0.0, 0.0), settings(),
                     SyntheticTerrain(), npy_writer, d, spec=pm.ProbSpec(), n=pm.MIN_RUNS, seed=7)
     finally:
         workflow.run_dam = run_dam
@@ -140,6 +144,8 @@ def sensitivity_and_monte_carlo_leave_the_dam_folders_run_alone():
         assert f.read() == record
     assert sorted(os.listdir(d)) == ["Arrival Time.tif", "Depth (Max).tif", "Probabilistic",
                                      "Sensitivity", "_breach_model", "dam.json"]
+    for sub in ("Sensitivity", "Probabilistic"):
+        assert not os.path.exists(os.path.join(d, sub, "Base", "dam.json")), sub
 
 
 @test

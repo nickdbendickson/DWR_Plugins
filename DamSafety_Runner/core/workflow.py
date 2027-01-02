@@ -4156,7 +4156,8 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
     not_culverts = []
     from . import culvert_guess as _cg0
     _inv_all = list(getattr(st, "culvert_inventory", None) or [])
-    _user = list(getattr(st, "user_culverts", None) or [])
+    # copies: placing moves x, y onto the road, and the bridge test measures from the given point
+    _user = [dict(r) for r in getattr(st, "user_culverts", None) or []]
     _match_m = float(getattr(st, "culvert_match_m", _cg0.MATCH_M) or _cg0.MATCH_M)
     # 3.204.0: user culverts are placed after STRUCTURES filtering, then merged (user wins).
     # Merge waits until after placement so a user culvert skipped on a STRUCTURES line does
@@ -7942,6 +7943,10 @@ def run_hecras_stage(folder, res, writer, st, dam_xy, log, engine=None, unattend
     if engine is None:
         from . import hecras_engine as engine
     t0, started = time.time(), datetime.datetime.now().isoformat(timespec="seconds")
+    # the record of an earlier stage: kept in place, a stage that fails now still counts as done
+    stage = os.path.join(folder, "_hecras", "hecras_stage.json")
+    if os.path.isfile(stage):
+        os.replace(stage, stage[:-len(".json")] + ".previous.json")
     try:
         hr = _run_hecras_stage(folder, res, writer, st, dam_xy, log, engine, unattended, cancel)
     except BaseException as e:
