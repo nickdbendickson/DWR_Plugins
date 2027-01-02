@@ -85,7 +85,8 @@ def _dwr_record(uri, dam_id):
     return rec
 
 
-def _waterbody_mask(wb_uri, ds, x, y, search_m):
+def _waterbody_masks(wb_uri, ds, x, y, search_m):
+    """The masks of the water bodies within search_m, nearest first (as tool 3 orders them)."""
     vds, lyr = _open_vector(wb_uri)
     src = lyr.GetSpatialRef()
     src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -110,16 +111,18 @@ def _waterbody_mask(wb_uri, ds, x, y, search_m):
         if d <= search_m:
             cands.append((round(d), -g.GetArea(), g.ExportToWkb()))
     vds = None
-    if not cands:
-        return None
     cands.sort(key=lambda c: (c[0], c[1]))
+    return [_burn(c[2], ds) for c in cands]
+
+
+def _burn(wkb, ds):
     mem = gdal.GetDriverByName("MEM").Create("", ds.RasterXSize, ds.RasterYSize, 1, gdal.GDT_Byte)
     mem.SetGeoTransform(ds.GetGeoTransform())
     mem.SetProjection(ds.GetProjection())
     mds = ogr.GetDriverByName("MEM" if ogr.GetDriverByName("MEM") else "Memory").CreateDataSource("wb")
     ml = mds.CreateLayer("wb", _srs(5070), ogr.wkbPolygon)
     ft = ogr.Feature(ml.GetLayerDefn())
-    ft.SetGeometry(ogr.CreateGeometryFromWkb(bytes(cands[0][2])))
+    ft.SetGeometry(ogr.CreateGeometryFromWkb(bytes(wkb)))
     ml.CreateFeature(ft)
     gdal.RasterizeLayer(mem, [1], ml, burn_values=[1])
     return mem.ReadAsArray().astype(bool)
@@ -144,11 +147,17 @@ def recompute(work, wb, dwr_uri, dam_id, row, search_m=500 * FT, shape=1.0, extr
     cell = abs(gt[1])
     col = int((row["x"] - gt[0]) / gt[1])
     rr = int((row["y"] - gt[3]) / gt[5])
-    mask = _waterbody_mask(wb, ds, row["x"], row["y"], search_m)
-    if mask is None:
+    masks = _waterbody_masks(wb, ds, row["x"], row["y"], search_m)
+    if not masks:
         return {"dam_id": dam_id, "error": "no waterbody within the search distance"}
     h = float(row["height_m"]) if row["height_m"] not in (None, "") else None
+    try:
+        mask, wb_note = S.pick_water_body(arr, masks, cell, (rr, col), h)
+    except LookupError as e:
+        return {"dam_id": dam_id, "error": str(e)}
     res = S.estimate_storage(arr, mask, cell, (rr, col), known_height_m=h, shape_factor=shape)
+    if wb_note:
+        res.notes.append(wb_note)
     w_norm = float(row["inv_norm_m3"] or 0.0)
     w_max = float(row["inv_max_m3"] or 0.0)
     pick = S.resolve_storage_choice(w_norm, w_max, S.STORAGE_MAX)

@@ -1533,6 +1533,15 @@ def result_layers(work):
     return rows
 
 
+def review_text(row):
+    """Why the report flags this summary.csv row for review ("" when it does not). Tool 10 writes
+    the reasons as text; a bare yes / 1 (a hand-made file) counts too."""
+    text = str(row.get("review") or "").strip()
+    if text.lower() in ("", "0", "no", "n", "false"):
+        return ""
+    return "in the report's review queue" if text.lower() in ("1", "yes", "y", "true") else text
+
+
 def summary_counts(work):
     """{'dams': n, 'High': n, ..., 'review': n} from <work>/10_reports/summary.csv; None when
     the report has not been written. Class names as the file has them."""
@@ -1546,7 +1555,7 @@ def summary_counts(work):
                 counts["dams"] += 1
                 c = (row.get("hz_class") or "").strip() or "(none)"
                 counts[c] = counts.get(c, 0) + 1
-                if str(row.get("review") or "").strip().lower() in ("1", "true", "yes", "y"):
+                if review_text(row):
                     counts["review"] += 1
     except (OSError, csv.Error):
         return None

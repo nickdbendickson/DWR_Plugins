@@ -257,6 +257,96 @@ def estimate_storage(dem, water_mask, cell, dam_xy_idx=None, crest_radius_m=50.0
                          dmax, slope, conf, curve, notes)
 
 
+WB_FOOT = 0.25      # a pool lower than this share of the dam height above the foot is "at the foot"
+
+
+def pick_water_body(dem, masks, cell, dam_rc, height_m=None):
+    """(mask, note) of the water body to take as the dam's reservoir.
+
+    masks: the water bodies' cells on the DEM grid, nearest to the dam point first (any iterable;
+    the later ones are only read when needed). It is the nearest one, except:
+      * one that covers no terrain cell (narrower than a cell) is passed over;
+      * a pool at the foot of the dam (a pond below it) is passed over for a higher one behind the
+        dam, only when water half the dam height deep runs from it off the terrain (it is not held,
+        so this is not a low or dry reservoir), that water covers ALL the low ground near the dam (a
+        dry dam has low ground on its other side too), AND the higher one is held above its pool:
+        its water comes near the dam and does not run down to the low ground.
+    When that is not certain, or the height is unknown, the nearest one stays and the note says so.
+    `note` is "" or one line for stor_notes and the log. LookupError "no waterbody ..." (the
+    caller then uses the inventory curve) when none covers a cell. Another LookupError when the
+    nearest that does has only no-data under it: it may be the reservoir, so neither the next one nor
+    the inventory curve (which needs the ground at the dam, often in the same hole) is used for it.
+    """
+    dem = np.asarray(dem, float)
+    ground = np.where(np.isfinite(dem) & (dem > -9998.0), dem, np.inf)
+    masks = (np.asarray(m, bool) for m in masks)
+    missed = 0
+    for mask in masks:
+        if mask.any():
+            break
+        missed += 1
+    else:
+        raise LookupError("no waterbody covers a cell of the terrain")
+    notes = []
+    if missed:
+        notes.append("passed over {} nearer water bod{} that cover{} no terrain cell".format(
+            missed, "y" if missed == 1 else "ies", "s" if missed == 1 else ""))
+
+    def level(m):
+        vals = ground[m & np.isfinite(ground)]
+        return float(np.median(vals)) if vals.size else None
+
+    pool = level(mask)
+    if pool is None:
+        raise LookupError("the terrain under the nearest water body is no-data")
+    if not height_m or not height_m > 0.5:
+        if next(masks, None) is not None:
+            notes.append("no dam height, so the nearest water body was used without checking it "
+                         "against the others")
+        return mask, "; ".join(notes)
+    r, c = dam_rc
+
+    def window(radius_m):
+        n = int(round(radius_m / cell))
+        return (slice(max(r - n, 0), max(r + n + 1, 0)), slice(max(c - n, 0), max(c + n + 1, 0)))
+
+    near = window(50.0 + 4.0 * height_m)                # a dam point 50 m off, side slopes up to 4:1
+    bare = np.where(mask, np.inf, ground)               # an excavated pond is lower than the foot
+    vals = bare[near][np.isfinite(bare[near])]
+    if ndi is None or not vals.size:
+        return mask, "; ".join(notes)
+    foot = float(np.percentile(vals, 2))
+    low = foot + WB_FOOT * height_m
+    if pool >= low:
+        return mask, "; ".join(notes)
+
+    top = foot + height_m
+    crest = ground[window(50.0)]                        # on a steep valley the foot is far below the toe
+    crest = crest[np.isfinite(crest)]
+    if crest.size:
+        top = max(top, float(np.percentile(crest, 98)))
+    filled = _pool_cells(ground, mask, foot + 0.5 * height_m)
+    runs_off = _touches_edge(filled)
+    below_dam = runs_off and bool(filled[near][bare[near] < low].all())
+    others = []
+    for other in masks:
+        z = level(other)
+        others.append(z)
+        if not below_dam or z is None or not low < z < top:
+            continue
+        held = _pool_cells(ground, other, z + 0.25 * (top - z))
+        if held[near].any() and ground[held].min() >= low:
+            notes.append("passed over a nearer water body at the foot of the dam (pool {:.1f} ft); used "
+                         "the one behind the dam (pool {:.1f} ft)".format(pool / FT_M, z / FT_M))
+            return other, "; ".join(notes)
+    if runs_off or any(z is None or z > low for z in others):
+        notes.append("check the reservoir: the water body used (pool {:.1f} ft) is at the foot of the dam "
+                     "and may be below it; {}".format(pool / FT_M, "others near the dam: " + ", ".join(
+                         "no terrain level" if z is None else "pool {:.1f} ft".format(z / FT_M)
+                         for z in others) if others else "it is the only one found"))
+    return mask, "; ".join(notes)
+
+
 def calibrate_below_pool(curve, below_est_m3, inv_normal_m3, lo=0.1, hi=10.0):
     """Use inventory NORMAL-pool storage to correct the estimated below-pool volume.
 

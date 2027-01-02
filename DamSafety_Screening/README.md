@@ -391,7 +391,9 @@ Nothing downloads when QGIS or the window opens.
    USGS 3DEP and `offline_pack_terrain = false` turns the pack default off. The window's own terrain
    setting is unchanged. When the local DEM has no ground at a dam (outside the pack, or a hole such as
    Fort Berthold), tool 2 downloads that dam's clip from USGS 3DEP and warns.
-3. Estimate reservoir storage - NHD HR waterbody + DEM; calibrated to inventory storage.
+3. Estimate reservoir storage - NHD HR waterbody + DEM; calibrated to inventory storage. A pond at the
+   foot of the dam, or one too narrow to cover a terrain cell, is passed over for the reservoir behind
+   the dam (warning in the log; "check the reservoir" when the tool cannot tell).
 4. Breach point and flow direction - DWR dam line, joined by structure ID.
 5. Breach parameters and hydrograph - Froehlich 2008 (default), Froehlich 1995, Von Thun &
    Gillette (erodible / resistant); top-of-dam piping per ND 5.1.1.
