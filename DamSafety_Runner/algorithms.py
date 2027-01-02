@@ -2908,6 +2908,9 @@ class SensitivityAlgorithm(RunDamAlgorithm):
                 "the fastest water and the earliest arrival over all cases, a per-case table, "
                 "and says whether the spread changes what is flooded (with receptor layers) or "
                 "the hazard class (with the ND hazard classification plugin installed).\n\n"
+                "Everything is written to <Dam folder>/Sensitivity/, the base run's rasters and "
+                "report to Sensitivity/Base. The flood results in the dam folder itself are not "
+                "changed; to make those, use 'Run breach model for one dam'.\n\n"
                 "It takes as many runs as there are cases, so use a coarser cell size for a "
                 "first look.\n\n"
                 "Cell-size convergence check (v3.4.0, on by default): the base case runs again "
@@ -3005,16 +3008,6 @@ BATCH_FIELDS = ("Dam", "Folder", "Status", "Scenario", "Final_Model", "Peak_Brea
                 "Dam_Line")
 
 
-def _batch_metrics(s):
-    """v3.10.27 (#91): the appended batch columns from a run summary ("" when absent)."""
-    keys = (("Flooded_ge_0_1ft_ac", "flooded_acres_ge_0_1ft"),
-            ("Flooded_ge_1ft_ac", "flooded_acres_ge_1ft"),
-            ("Flooded_ge_2ft_ac", "flooded_acres_ge_2ft"),
-            ("Velocity_P95_fps", "velocity_p95_fps"), ("Velocity_P99_fps", "velocity_p99_fps"),
-            ("Max_Velocity_Depth_ft", "max_velocity_depth_ft"),
-            ("Flooded_Masked_ac", "flooded_acres_masked"),
-            ("Flooded_ge_1ft_Masked_ac", "flooded_acres_ge_1ft_masked"))
-    return {col: ("" if s.get(k) is None else s.get(k)) for col, k in keys}
 BATCH_SCENARIOS = [SCENARIOS[0][1], SCENARIOS[1][1],
                    "Per dam: flood if its folder has inputs/pmf_inflow.csv, else sunny day",
                    SCENARIOS[2][1]]            # 3.19.0, appended (indices 0-2 unchanged)
@@ -3165,7 +3158,11 @@ class BatchAlgorithm(_Base):
                 "are matched by name (NID / ND inventory names such as NIDID, DAM_HEIGHT, "
                 "MAX_STORAGE); the log lists what was matched. Each dam gets "
                 "<Dams folder>/<Dam ID>/ with the rasters the ND hazard classification's batch "
-                "tool looks for, and Batch_Breach_Runs.csv lists every dam.\n\n"
+                "tool looks for, and Batch_Breach_Runs.csv lists every dam. The table is "
+                "written after each dam and keeps the rows of earlier batches: a dam run again "
+                "replaces its row, and a dam skipped as already run is listed with the numbers "
+                "of its run report. When the table is open in another program the log says so "
+                "and the batch goes on.\n\n"
                 "For the flood scenario put each dam's inputs in <Dams folder>/<Dam ID>/inputs/: "
                 "pmf_inflow.csv, spillway_rating.csv (optional), baseline_outflow.csv and "
                 "breach_hydrograph.csv (own-hydrograph method only). A dam that fails is "
@@ -3319,7 +3316,7 @@ class BatchAlgorithm(_Base):
         out.update({"WORKERS": 1, "CLASSIFY": False})
         return out
 
-    def run_queue(self, parameters, context, feedback, parent, queue, workers, run_one):
+    def run_queue(self, parameters, context, feedback, parent, queue, workers, run_one, save):
         """Run the queued dams in worker processes; returns the text that says how they were
         run. When workers cannot be used the reason is logged and the dams run here, one
         after another, exactly as with WORKERS = 1."""
@@ -3370,17 +3367,19 @@ class BatchAlgorithm(_Base):
                                                            SUMMARY_FILE=out_csv))})
         limit = self.parameterAsDouble(parameters, "WORKER_TIMEOUT_MIN", context) \
             if parameters.get("WORKER_TIMEOUT_MIN") not in (None, "") else 0
-        results = bworkers.run_children(
-            jobs, used, log=feedback.pushInfo, progress=feedback.setProgress,
-            cancelled=feedback.isCanceled, timeout_s=60.0 * (limit or 0), env=env)
-        for i, _feat, dam_id, _folder, row, _fb in queue:
-            if i not in results:
-                continue                                  # cancelled before its turn
-            bworkers.fill_row(row, BATCH_FIELDS, results[i], *files[i])
+        dams = {i: (dam_id, row) for i, _feat, dam_id, _folder, row, _fb in queue}
+
+        def ended(i, result):
+            dam_id, row = dams[i]
+            bworkers.fill_row(row, BATCH_FIELDS, result, *files[i])
             if row["Status"] == "failed":
                 feedback.reportError("{}: {}".format(dam_id, row["Message"]), fatalError=False)
             for w in [x for x in str(row.get("Warnings") or "").split(" | ") if x]:
                 feedback.reportError("{}: {}".format(dam_id, w), fatalError=False)
+            save()
+        bworkers.run_children(
+            jobs, used, log=feedback.pushInfo, progress=feedback.setProgress,
+            cancelled=feedback.isCanceled, timeout_s=60.0 * (limit or 0), env=env, ended=ended)
         return "in worker processes, " + text
 
     def _dwr_line_sources(self, parameters, context, feedback):
@@ -3529,6 +3528,20 @@ class BatchAlgorithm(_Base):
             self.parameterAsInt(parameters, "WORKERS", context)
             if parameters.get("WORKERS") not in (None, "") else 1)
         queue, seen = [], set()
+        own = self._str(parameters, "SUMMARY_FILE", context)
+        path = own or os.path.join(parent, "Batch_Breach_Runs.csv")
+        if own and os.path.isfile(own):
+            os.remove(own)               # a worker's or the chain's file: this run's rows only
+
+        def save():
+            """The rows so far into the table, after each dam that ran: a stop loses none and
+            the rows of other dams stay. True when it was written."""
+            try:
+                _chain.merge_batch_rows(path, [r for r in rows if r["Status"]], BATCH_FIELDS)
+                return True
+            except (OSError, ValueError, csv.Error) as e:
+                feedback.reportError(_chain.BATCH_NOT_WRITTEN.format(path, e), fatalError=False)
+                return False
 
         def val(feat, key):
             name = fld.get(key)
@@ -3655,18 +3668,7 @@ class BatchAlgorithm(_Base):
                     row.update({"Status": "no breach", "Message": "the dam does not fail in "
                                                                   "this flood"})
                 else:
-                    row.update({"Status": "done", "Final_Model": s["final_model"],
-                                "Peak_Breach_cfs": s["peak_breach_cfs"],
-                                "Storage_At_Failure_acft": s["storage_at_failure_acft"],
-                                "Flooded_ac": s["flooded_acres"],
-                                "Max_Depth_ft": s["max_depth_ft"],
-                                "Max_Velocity_fps": s["max_velocity_fps"],
-                                **_batch_metrics(s),
-                                "Latest_Arrival_hr": s["latest_arrival_hr"],
-                                "Receptors_Flooded": s.get("receptors_flooded", ""),
-                                "Runs": s["lisflood_runs"],
-                                "Domain_mi": "{} x {}".format(*s["domain_mi"]),
-                                "Warnings": " | ".join(res.warnings)})
+                    row.update(_chain.batch_numbers(s, res.warnings), Status="done")
                     if s.get("no_breach_scenario"):          # 3.19.0
                         row["Message"] = ("no breach modelled: the flood is the routed PMF "
                                           "outflow; Peak_Breach_cfs is its peak")
@@ -3683,6 +3685,7 @@ class BatchAlgorithm(_Base):
                 feedback.reportError("{}: {}".format(dam_id, traceback.format_exc()),
                                      fatalError=False)
             row["Minutes"] = round((time.time() - t0) / 60.0, 1)
+            save()
             return False
 
         for i, feat in enumerate(feats):
@@ -3710,14 +3713,17 @@ class BatchAlgorithm(_Base):
                 row.update({"Structure_Flag": sflags.note(flag) + " (run allowed)",
                             "Hazard_Of_Record": "{} ({})".format(flag.get("hazard"),
                                                                  flag.get("hazard_source"))})
-            if skip and workflow.run_finished(folder) \
-                    and (base_st.tier != workflow.TIER_HECRAS or hecras_done(folder)):
-                row.update({"Status": "skipped", "Message": "already run (finished)" + (
-                    " and _hecras/hecras_stage.json" if base_st.tier == workflow.TIER_HECRAS
-                    else "")})
+            done = skip and workflow.run_finished(folder) \
+                and (base_st.tier != workflow.TIER_HECRAS or hecras_done(folder))
+            if done and folder not in seen:
+                row.update(_chain.finished_numbers(folder), Status="skipped",
+                           Message="already run (finished)" + (
+                               " and _hecras/hecras_stage.json"
+                               if base_st.tier == workflow.TIER_HECRAS else ""))
+                seen.add(folder)
                 rows.append(row)
                 continue
-            if workers > 1 and folder in seen:           # 3.20.0: two workers, one folder
+            if (done or workers > 1) and folder in seen:   # 3.20.0: two workers, one folder
                 row.update({"Status": "skipped", "Message": "the same dam ID as an earlier "
                                                             "row of the layer"})
                 rows.append(row)
@@ -3731,15 +3737,10 @@ class BatchAlgorithm(_Base):
         mode = "one dam after another in this session"
         if queue:
             mode = self.run_queue(parameters, context, feedback, parent, queue, workers,
-                                  run_one)
+                                  run_one, save)
         rows = [r for r in rows if r["Status"]]          # cancelled before its turn: no row
         feedback.pushInfo("Dams were run: " + mode)
-        path = self._str(parameters, "SUMMARY_FILE", context) or \
-            os.path.join(parent, "Batch_Breach_Runs.csv")
-        with open(path, "w", newline="", encoding="utf-8") as f:
-            w = csv.DictWriter(f, fieldnames=BATCH_FIELDS)
-            w.writeheader()
-            w.writerows(rows)
+        saved = save()
         counts = {k: sum(1 for r in rows if r["Status"] == k)
                   for k in ("done", "failed", "skipped", "cancelled", "no breach", "flagged")}
         msg = "{done} run, {failed} failed, {skipped} skipped, {no breach} with no breach".format(
@@ -3755,7 +3756,13 @@ class BatchAlgorithm(_Base):
                     handoff.load_mapping(self._str(parameters, "CLASS_MAP", context)), feedback)
                 csvs = [v for v in r["outputs"].values() if isinstance(v, str)
                         and v.lower().endswith(".csv") and os.path.exists(v)]
-                if csvs:
+                if csvs and not saved:
+                    feedback.reportError(
+                        "The classification is in {}; it was not merged, because {} is not up "
+                        "to date. Run the batch again, then 'Hand the results to the ND hazard "
+                        "classification' on the dams folder.".format(csvs[0], path),
+                        fatalError=False)
+                elif csvs:
                     out = os.path.join(parent, "Batch_Breach_Runs_Classified.csv")
                     handoff.merge_csv(path, csvs[0], out)
                     feedback.pushInfo("Classification merged into " + out)

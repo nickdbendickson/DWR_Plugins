@@ -904,7 +904,9 @@ was used.
 
 One dam gains little from more model threads, so the way to shorten a long batch is to run dams side by side.
 
-**In QGIS.** Open *Run breach models for a layer of dams (batch)* and set **Dams run at the same time** above 1. Each dam then runs in its own background worker, and the cores are shared equally between the workers. Four cores and two workers gives each dam two threads. Set **Threads** yourself if you want a fixed count for each dam. The results are the same as running one dam after another, and `Batch_Breach_Runs.csv` lists the dams in the layer's order.
+**In QGIS.** Open *Run breach models for a layer of dams (batch)* and set **Dams run at the same time** above 1. Each dam then runs in its own background worker, and the cores are shared equally between the workers. Four cores and two workers gives each dam two threads. Set **Threads** yourself if you want a fixed count for each dam. The results are the same as running one dam after another, and `Batch_Breach_Runs.csv` lists the dams in the layer's order, after the rows kept from earlier batches.
+
+**The batch table.** `Batch_Breach_Runs.csv` is written after each dam. It keeps the rows of earlier batches in the same dams folder. A dam that runs again replaces its row, also when the new run fails. A dam skipped as already run has Status `skipped` and the numbers of its own run report (Minutes stays empty). A second row of the layer with the same dam ID is then listed without numbers. A dam whose last run failed or was stopped is not skipped: it is run again. Give every dam an ID: one without is known by its row number, so its old row and folder are wrong once rows are added or moved. If the table is open in Excel, the log says it was not updated and the batch goes on. Close it and run the batch again with the skip option on to bring the table up to date.
 
 **Without QGIS.** `ndbreach_cli.py batch DAMS.csv CONFIG.json --workers 3`.
 

@@ -129,6 +129,7 @@ try:
     grid_mod = importlib.import_module(PKG + ".core.grid")
     units = importlib.import_module(PKG + ".core.units")
     bworkers = importlib.import_module(PKG + ".core.batch_workers")      # 3.20.0
+    chainmod = importlib.import_module(PKG + ".core.chain")
     dwr_lines = importlib.import_module(PKG + ".core.dwr_lines")         # 3.20.13
     sflags = importlib.import_module(PKG + ".damsuite.structure_flags")
 except Exception as _e:              # pragma: no cover
@@ -152,16 +153,6 @@ BATCH_FIELDS = ("Dam", "Folder", "Status", "Scenario", "Final_Model", "Peak_Brea
                 "Dam_Line")
 
 
-def _batch_metrics(s):
-    """v3.10.27 (#91): the appended batch columns from a run summary ("" when absent)."""
-    keys = (("Flooded_ge_0_1ft_ac", "flooded_acres_ge_0_1ft"),
-            ("Flooded_ge_1ft_ac", "flooded_acres_ge_1ft"),
-            ("Flooded_ge_2ft_ac", "flooded_acres_ge_2ft"),
-            ("Velocity_P95_fps", "velocity_p95_fps"), ("Velocity_P99_fps", "velocity_p99_fps"),
-            ("Max_Velocity_Depth_ft", "max_velocity_depth_ft"),
-            ("Flooded_Masked_ac", "flooded_acres_masked"),
-            ("Flooded_ge_1ft_Masked_ac", "flooded_acres_ge_1ft_masked"))
-    return {col: ("" if s.get(k) is None else s.get(k)) for col, k in keys}
 # columns of the dams table -> what the batch tool calls them (algorithms.BATCH_FIELD_KEYS)
 BATCH_FIELD_KEYS = ("F_ID", "F_NAME", "F_HEIGHT", "F_STORAGE", "F_TOP", "F_AREA", "F_PMF",
                     "F_BOTTOM", "F_CREST", "F_US", "F_DS", "F_LENGTH", "F_POOL", "F_DATUM")
@@ -2449,6 +2440,20 @@ def cmd_batch(args):
         hj = num(r_.get(fld["F_HEIGHT"])) if fld.get("F_HEIGHT") else None
         all_points.append((j, idj or "row{}".format(j + 1), xj, yj, hj))
 
+    path = args.summary_file or os.path.join(out_root, "Batch_Breach_Runs.csv")
+    if args.summary_file and os.path.isfile(path):
+        os.remove(path)                  # a worker's file: this run's rows only
+
+    def save():
+        """The rows so far into the table, after each dam that ran: a stop loses none and the
+        rows of other dams stay. True when it was written."""
+        try:
+            chainmod.merge_batch_rows(path, [r for r in results if r["Status"]], BATCH_FIELDS)
+            return True
+        except (OSError, ValueError, csv.Error) as e:
+            sys.stderr.write("ndbreach: {}\n".format(chainmod.BATCH_NOT_WRITTEN.format(path, e)))
+            return False
+
     def run_one(i, row, dam_id, vals, folder, out, pr):
         """One dam in this process; True when the run was cancelled. 3.20.0: the body of the
         loop, so the dams a worker run could not take are run here afterwards."""
@@ -2493,17 +2498,7 @@ def cmd_batch(args):
                 out.update({"Status": "no breach",
                             "Message": "the dam does not fail in this flood"})
             else:
-                out.update({"Status": "done", "Final_Model": s["final_model"],
-                            "Peak_Breach_cfs": s["peak_breach_cfs"],
-                            "Storage_At_Failure_acft": s["storage_at_failure_acft"],
-                            "Flooded_ac": s["flooded_acres"], "Max_Depth_ft": s["max_depth_ft"],
-                            "Max_Velocity_fps": s["max_velocity_fps"],
-                            **_batch_metrics(s),
-                            "Latest_Arrival_hr": s["latest_arrival_hr"],
-                            "Receptors_Flooded": s.get("receptors_flooded", ""),
-                            "Runs": s["lisflood_runs"],
-                            "Domain_mi": "{} x {}".format(*s["domain_mi"]),
-                            "Warnings": " | ".join(res.warnings)})
+                out.update(chainmod.batch_numbers(s, res.warnings), Status="done")
             for w in res.warnings:
                 say("Check ({}): {}".format(dam_id, w))
         except lfmod.Cancelled:
@@ -2518,6 +2513,7 @@ def cmd_batch(args):
             sys.stderr.write("ndbreach: {}: {}\n".format(dam_id, traceback.format_exc()
                                                          if args.verbose else e))
         out["Minutes"] = round((time.time() - t0) / 60.0, 1)
+        save()
         return False
 
     for i, row in enumerate(rows):
@@ -2559,13 +2555,16 @@ def cmd_batch(args):
                 results.append(out)
                 continue
             out["Structure_Flag"] += " (run allowed)"
-        if skip_done and workflow.run_finished(folder) \
-                and (cfg.get("model", "tier", workflow.TIER_LISFLOOD) != workflow.TIER_HECRAS
-                     or workflow.hecras_done(folder)):
-            out.update({"Status": "skipped", "Message": "already run (finished)"})
+        done = skip_done and workflow.run_finished(folder) \
+            and (cfg.get("model", "tier", workflow.TIER_LISFLOOD) != workflow.TIER_HECRAS
+                 or workflow.hecras_done(folder))
+        if done and folder not in seen:
+            out.update(chainmod.finished_numbers(folder), Status="skipped",
+                       Message="already run (finished)")
+            seen.add(folder)
             results.append(out)
             continue
-        if workers > 1 and folder in seen:                   # two workers, one folder
+        if (done or workers > 1) and folder in seen:         # two workers, one folder
             out.update({"Status": "skipped",
                         "Message": "the same dam ID as an earlier row of the table"})
             results.append(out)
@@ -2579,29 +2578,26 @@ def cmd_batch(args):
         elif run_one(i, row, dam_id, vals, folder, out, pr):
             break
     if queue:
-        _batch_queue(args, cfg, out_root, queue, workers, run_one)
+        _batch_queue(args, cfg, out_root, queue, workers, run_one, save)
     results = [r for r in results if r["Status"]]            # cancelled before its turn
-    path = getattr(args, "summary_file", "") or os.path.join(out_root, "Batch_Breach_Runs.csv")
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=BATCH_FIELDS)
-        w.writeheader()
-        w.writerows(results)
+    saved = save()
     counts = dict((k, sum(1 for r in results if r["Status"] == k))
                   for k in ("done", "failed", "skipped", "cancelled", "no breach", "flagged"))
     say("{done} run, {failed} failed, {skipped} skipped, {no breach} with no breach".format(
         **counts) + (", {} flagged structure(s) not run".format(counts["flagged"])
                      if counts["flagged"] else ""))
-    say("Summary: " + path)
+    if saved:
+        say("Summary: " + path)
     if counts["cancelled"] or CANCEL["flag"]:
         return 130
-    return 3 if counts["failed"] else 0
+    return 3 if counts["failed"] or not saved else 0
 
 
-def _batch_queue(args, cfg, out_root, queue, workers, run_one):
+def _batch_queue(args, cfg, out_root, queue, workers, run_one, save):
     """3.20.0: run the queued dams as child processes of this same command, `workers` at a
     time (core/batch_workers.py). Each child is `batch ... --only-row N` and writes a one-row
-    summary; its rows are filled in here. With one dam, or when the first child cannot be
-    started, the dams run here one after another."""
+    summary; its row is filled in here as it ends. With one dam, or when the first child cannot
+    be started, the dams run here one after another."""
     if len(queue) < 2:
         for job in queue:
             if CANCEL["flag"] or run_one(*job):
@@ -2632,15 +2628,17 @@ def _batch_queue(args, cfg, out_root, queue, workers, run_one):
                      "cmd": base + ["--only-row", str(i + 1), "--summary-file", out_csv]})
     env = dict(os.environ)
     env.setdefault("PYTHONUNBUFFERED", "1")
-    results = bworkers.run_children(jobs, used, log=say, cancelled=lambda: CANCEL["flag"],
-                                    timeout_s=60.0 * float(getattr(args, "worker_timeout_min",
-                                                                   0) or 0), env=env)
-    for i, _row, dam_id, _vals, _folder, out, _pr in queue:
-        if i not in results:
-            continue
-        bworkers.fill_row(out, BATCH_FIELDS, results[i], *files[i])
+    dams = {i: (dam_id, out) for i, _row, dam_id, _vals, _folder, out, _pr in queue}
+
+    def ended(i, result):
+        dam_id, out = dams[i]
+        bworkers.fill_row(out, BATCH_FIELDS, result, *files[i])
         if out["Status"] == "failed":
             sys.stderr.write("ndbreach: {}: {}\n".format(dam_id, out["Message"]))
+        save()
+    bworkers.run_children(jobs, used, log=say, cancelled=lambda: CANCEL["flag"],
+                          timeout_s=60.0 * float(getattr(args, "worker_timeout_min", 0) or 0),
+                          env=env, ended=ended)
 
 
 def _is_geojson(path):

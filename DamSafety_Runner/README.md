@@ -370,7 +370,8 @@ Runner* menu.
   downstream, results merged on the coarse grid.
 - *Sensitivity of the breach model*: low/high breach width, formation time and roughness,
   and the other parameter methods, on one shared domain, with low/median/high depth
-  envelope rasters and a "does the spread change the answer" flag.
+  envelope rasters and a "does the spread change the answer" flag. The dam folder's own flood
+  results are not changed.
 - *Probabilistic (Monte Carlo) run*: Latin-hypercube draws of width, time, Manning's n and
   method; percentile and probability-of-flooding rasters; resumable; optionally each run's
   rasters for ND Dam Hazard's class probability; EAP uncertainty bands (P10 / P50 / P90
@@ -749,8 +750,8 @@ by unit tests on synthetic grids and by runs of the workflow with the LISFLOOD-F
   (ft/s) and `Arrival Time.tif` (hours after breach initiation), written from the run's
   arrays in the dam's grid and CRS like the percentile rasters, and `run.json` (the sample,
   its weight - equal, 1 / the number of finished runs -, the run key, units, and a reference
-  to the base run's `Baseline ...` rasters in the dam folder when the scenario has a baseline;
-  they are not copied). `Probabilistic/Runs/index.json` lists the runs. **ND Dam Hazard's
+  to the base run's `Baseline ...` rasters in `Probabilistic/Base` when the scenario has a
+  baseline; they are not copied). `Probabilistic/Runs/index.json` lists the runs. **ND Dam Hazard's
   class probability tool classifies these folders.** The log estimates the disk space (three
   float32 rasters per run before compression). An interrupted study continues: rasters that
   exist for the same run are not written again; a run that failed or is no longer in the study
@@ -906,7 +907,13 @@ above 1 to run that many dams side by side, each in its own `qgis_process` worke
 equal share of the cores; the rows are the same as one dam after another. The layers must be
 files, and when workers cannot be used the log says why and the dams run one after another.
 Worker logs are kept in `<Dams folder>/_batch_workers/`. Without QGIS:
-`ndbreach_cli.py batch DAMS.csv CONFIG.json --workers N`. For the flood scenario put each dam's inputs in
+`ndbreach_cli.py batch DAMS.csv CONFIG.json --workers N`. `Batch_Breach_Runs.csv` is written after
+each dam and keeps the rows of earlier batches: a dam run again replaces its row, whatever the
+outcome, and a finished dam that is skipped is listed with the numbers of its own run report. A dam
+whose last run failed or was stopped is not skipped: it is run again. Give every dam an ID: one
+without is known by its row number, so its old row and folder are wrong once rows are added or moved.
+When the file is open in another program the batch says so and goes on; close it and run the
+batch again to bring it up to date. For the flood scenario put each dam's inputs in
 `<Dams folder>/<Dam ID>/inputs/`:
 
 | File | What |
@@ -951,7 +958,9 @@ Runs the base case and low/high variations (breach width x0.7 and x1.4, formatio
 and x2, Manning's n x0.75 and x1.3; change them in the parameters) and, optionally, the other
 parameter methods, all LISFLOOD-FP on the base run's domain. Writes
 `Sensitivity/Sensitivity Depth (Low|Median|High).tif`, the fastest water, the earliest arrival,
-a table per case and a report. With receptors it says when some cases flood a structure and
+a table per case and a report. The base run's rasters and report are in `Sensitivity/Base` (the
+Monte Carlo tool's in `Probabilistic/Base`): the results in the dam folder itself, which the
+hazard classification reads, stay those of the last *Run breach model* run. With receptors it says when some cases flood a structure and
 others none; with the classification plugin it says when the hazard class changes.
 
 ### Benchmark against HEC-RAS

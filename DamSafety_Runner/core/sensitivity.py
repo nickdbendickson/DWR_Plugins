@@ -4,7 +4,9 @@ The breach parameters (width, formation time) and the roughness are the
 least certain inputs and the regression equations disagree with one another
 by a factor of two or more. ND REG_05.2026 asks for a defensible breach, not
 a single number, so this runs the base case plus low/high variations and
-alternative parameter methods on the *same* domain, and reports:
+alternative parameter methods on the *same* domain, each in its own folder under
+Sensitivity/ (the base case in Sensitivity/Base: the dam folder's own results are the
+run of record and stay as they are), and reports:
 
 * per-case peak outflow, flooded area, deepest and fastest water and, with
   receptor layers, what each case reaches;
@@ -43,6 +45,7 @@ GROUP_WIDTH, GROUP_TIME, GROUP_N, GROUP_METHOD, GROUP_BASE = (
     "breach width", "formation time", "roughness", "method", "base")
 GROUP_WEIR = "breach weir coefficient"   # 3.148.0 (HEC TD-39 Table 2: 2.6 / 3.2)
 GROUP_GRID = "grid"                       # v3.4.0: the cell-size check
+BASE_FOLDER = "Base"                      # the base run's folder (also probabilistic.py's)
 DEFAULT_MAX_CELLS = 4000000               # the engineer's cell budget for the finer run
 GRID_FACTORS = (0.5, 0.6, 0.7, 0.8)       # half first, then the next coarser that fits
 
@@ -332,13 +335,16 @@ def run_sensitivity(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=
     os.makedirs(out.folder, exist_ok=True)
 
     workflow.require_breach(st, "The sensitivity analysis")          # 3.19.0
+    # every run has its own folder, without the dam.json a proposed embankment comes from
+    workflow.attach_proposed(st, out_folder, dam, out.warnings, log)
     # the base run: the same domain everywhere else comes from it
     base_st = copy.copy(st)
     base_st.grid_refine = False          # 3.15.0: every run of this tool keeps its own cell
     base_st.steep_fv1 = False            # 3.112.0: and its own engine
     base_st.keep_arrays = True
     progress(0, "base run")
-    base = workflow.run_dam(dam, dam_xy, base_st, terrain_src, writer, out_folder, inflow_xy,
+    base = workflow.run_dam(dam, dam_xy, base_st, terrain_src, writer,
+                            os.path.join(out.folder, BASE_FOLDER), inflow_xy,
                             workflow._span(progress, 0, 40), log, cancel)
     out.base = base
     out.warnings += ["base run: " + w for w in base.warnings if w.startswith("Deep water check")]
@@ -527,7 +533,9 @@ def write_outputs(out, st):
         w.writerows(out.rows)
     head = [f for f in CSV_FIELDS if any(r.get(f) not in (None, "") for r in out.rows)]
     md = ["# Sensitivity of the breach model", "",
-          "Every case uses the base run's inflow point and domain; LISFLOOD-FP only.", ""]
+          "Every case uses the base run's inflow point and domain; LISFLOOD-FP only. The base "
+          "run's rasters and report are in Sensitivity/Base; the dam folder's own results are "
+          "not changed.", ""]
     md += ["## What the spread means", ""] + ["- " + x for x in out.flags] + [""]
     if out.warnings:
         md += ["## Check these", ""] + ["- " + x for x in out.warnings] + [""]

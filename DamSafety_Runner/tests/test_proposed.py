@@ -82,3 +82,107 @@ def proposed_record_sets_the_edit_and_the_crest_length():
     os_cleanup = d
     import shutil
     shutil.rmtree(os_cleanup)
+
+
+@test
+def sensitivity_and_monte_carlo_leave_the_dam_folders_run_alone():
+    """Their base runs go to Sensitivity/Base and Probabilistic/Base, and every run still has
+    the proposed embankment that only the dam folder's dam.json names."""
+    from nd_breach_runner.core import probabilistic as pm
+    from nd_breach_runner.core import sensitivity as sens
+    from nd_breach_runner.damsuite import dam_record as dr
+    from nd_breach_runner.tests.synthetic import SyntheticTerrain, npy_writer
+    from nd_breach_runner.tests.test_v320 import _dam, _settings, fake_models
+    d = tempfile.mkdtemp(prefix="propdam_")
+    rec = dr.DamRecord(d)
+    rec.extra["proposed_embankment"] = dict(
+        _spec(), line_xy=[[0.0, -150.0], [0.0, 150.0]],
+        crest_m=1850.0 * FT, crest_width_m=60.0)       # wider than the fake run's 50 m cells
+    rec.save()
+    keep = {"Depth (Max).tif": "the run of record", "Arrival Time.tif": "the run of record",
+            os.path.join("_breach_model", "run_report.json"): "{}"}
+    os.makedirs(os.path.join(d, "_breach_model"))
+    for name, text in keep.items():
+        with open(os.path.join(d, name), "w") as f:
+            f.write(text)
+    with open(os.path.join(d, "dam.json"), "rb") as f:
+        record = f.read()
+    seen, run_dam = [], workflow.run_dam
+
+    def watched(dam, xy, st, terrain_src, writer, folder, *a, **k):
+        r = run_dam(dam, xy, st, terrain_src, writer, folder, *a, **k)
+        seen.append((os.path.relpath(folder, d).replace(os.sep, "/"),
+                     len(st.edits.embankments) if st.edits else 0, PHRASE in r.warnings))
+        return r
+    workflow.run_dam = watched
+    try:
+        for _again in range(2):                  # the second time Base has its own dam.json
+            with fake_models():
+                out = sens.run_sensitivity(
+                    _dam(), (0.0, 0.0), _settings(max_iterations=1, products=False),
+                    SyntheticTerrain(), npy_writer, d, cell_check=False,
+                    cases=[sens.Case("Width x0.7", sens.GROUP_WIDTH, width_factor=0.7)])
+                pm.run_probabilistic(
+                    _dam(), (0.0, 0.0), _settings(max_iterations=1, products=False),
+                    SyntheticTerrain(), npy_writer, d, spec=pm.ProbSpec(), n=pm.MIN_RUNS, seed=7)
+    finally:
+        workflow.run_dam = run_dam
+    runs = ["Probabilistic/Runs/run_001", "Probabilistic/Runs/run_002"]      # reused the 2nd time
+    base = ["Sensitivity/Base", "Sensitivity/Width_x0.7", "Probabilistic/Base"]
+    assert pm.MIN_RUNS == 2 and [x[0] for x in seen] == base + runs + base, seen
+    assert all(n == 1 and phrase for _f, n, phrase in seen), seen
+    assert out.base.final["depth"].startswith(os.path.join(d, "Sensitivity", "Base"))
+    assert PHRASE in out.warnings
+    for name, text in keep.items():
+        with open(os.path.join(d, name)) as f:
+            assert f.read() == text, name
+    with open(os.path.join(d, "dam.json"), "rb") as f:
+        assert f.read() == record
+    assert sorted(os.listdir(d)) == ["Arrival Time.tif", "Depth (Max).tif", "Probabilistic",
+                                     "Sensitivity", "_breach_model", "dam.json"]
+
+
+@test
+def nested_near_dam_run_has_the_proposed_embankment():
+    """Its runs go to Nested/, without the dam.json that names the embankment; the stand-in dam
+    of the downstream run is not the proposed one (no design crest to check there)."""
+    from nd_breach_runner.core import nested
+    from nd_breach_runner.damsuite import dam_record as dr
+    from nd_breach_runner.tests.synthetic import SyntheticTerrain, npy_writer
+    from nd_breach_runner.tests.test_v320 import _dam, _settings
+    d = tempfile.mkdtemp(prefix="propdam_")
+    rec = dr.DamRecord(d)
+    rec.extra["proposed_embankment"] = dict(
+        _spec(), line_xy=[[0.0, -150.0], [0.0, 150.0]], crest_m=1850.0 * FT, crest_width_m=60.0)
+    rec.save()
+    wet = np.full((40, 150), 2.0)
+    t = np.array([0.0, 1800.0, 7200.0])
+
+    class Fine(object):
+        plan, grid, base_si = object(), Grid(wet, -100.0, 200.0, 10.0, np.nan, ""), None
+        final_si = {"depth": wet}
+        gauges, gauges_base = {"interface": (t, np.array([0.0, 200.0, 0.0]))}, {}
+        warnings, final, summary, t_ref_hr = [], {}, {}, 0.0
+
+    class Stop(Exception):
+        pass
+    seen, run_dam = [], workflow.run_dam
+
+    def watched(dam, xy, st, *a, **k):
+        seen.append(st)
+        if len(seen) == 2:
+            raise Stop()
+        return Fine
+    workflow.run_dam = watched
+    st = _settings()
+    try:
+        nested.run_nested(_dam(), (0.0, 0.0), st, SyntheticTerrain(), npy_writer, d,
+                          fine_cell_m=10.0, reach_mi=0.8)
+        raise AssertionError("no downstream run")
+    except Stop:
+        pass
+    finally:
+        workflow.run_dam = run_dam
+    near, down = seen
+    assert near.proposed["phrase"] == PHRASE and len(near.edits.embankments) == 1
+    assert down.proposed is None

@@ -187,6 +187,8 @@ def run_nested(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=None,
     os.makedirs(out.folder, exist_ok=True)
     reach_m = reach_mi * MILE
 
+    # the runs' own folders have no dam.json to take a proposed embankment from
+    workflow.attach_proposed(st, out_folder, dam, out.warnings, log)
     base = copy.copy(st)
     base.grid_refine = False          # 3.15.0: every run of this tool keeps its own cell
     base.steep_fv1 = False            # 3.112.0: and its own engine
@@ -303,6 +305,7 @@ def run_nested(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=None,
     coarse.breach_xy = None
     # 3.190.0: nothing is a dam at the interface: no crest to raise, no notch to cut. The crest
     # raise lifted the whole valley floor below the interface level to it.
+    coarse.proposed = None
     coarse.raise_crest = False
     coarse.breach_in_terrain = False
     coarse.gauges = list(base.gauges)

@@ -1333,9 +1333,11 @@ def attach_proposed(st, out_folder, dam, warnings, log):
     from . import damjson
     from . import proposed as prop
     rec, problem = damjson.load(out_folder)
-    if problem or rec is None:
+    if problem:
         return
-    spec = (rec.extra or {}).get("proposed_embankment")
+    # a sub-run's own folder does not name it: the block its tool attached from the dam folder
+    spec = (((rec.extra or {}).get("proposed_embankment") if rec is not None else None)
+            or getattr(st, "proposed", None))
     if not isinstance(spec, dict) or spec.get("phrase") != prop.PHRASE:
         return
     if not spec.get("line_xy") or spec.get("crest_m") in (None, ""):
@@ -8066,9 +8068,20 @@ def run_finished(folder):
     names so a cancel does not lose work, but only a run that reaches the end writes the run
     report. The queue's skip test and the window's results-ready test used to look at the depth
     raster alone, so a dam cancelled in its second pass was reported "already run" and skipped,
-    with its first-pass rasters left as the result. Requiring the run report fixes that."""
-    if not folder:
+    with its first-pass rasters left as the result. Requiring the run report fixes that. A rerun
+    that did not end well leaves the old report beside its own first-pass rasters: its manifest
+    says so, or its claim is still there when the process was stopped from outside."""
+    from . import provenance, runlock
+    if not folder or os.path.exists(runlock.lock_path(folder)):
         return False
+    try:
+        with open(os.path.join(folder, MODEL_FOLDER, provenance.MANIFEST_NAME),
+                  encoding="utf-8") as fh:
+            if (json.load(fh).get("run") or {}).get("status") in (
+                    provenance.RUN_FAILED, provenance.RUN_CANCELLED):
+                return False
+    except Exception:                      # no manifest, or not readable: the report decides
+        pass
     for k in ("depth", "velocity", "arrival"):
         if not os.path.isfile(os.path.join(folder, FINAL_NAMES[k])):
             return False
