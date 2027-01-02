@@ -490,9 +490,9 @@ def breach_trigger_is_met_when_a_deep_pool_really_overtops():
 @test
 def breach_trigger_is_met_however_often_it_is_checked():
     """15.0.0: a 5.4 km reservoir, 10 m deep, whose water swings 0.4 m as the inflow lifts it: the crest
-    is overtopped after 42 minutes. The breach starts then with a check every 1, 2 or 60 s. A held step
-    whose half-way step came round again at each check damped the swing away, and the dam was never
-    breached with a check every 1 or 2 s."""
+    is overtopped after 33 minutes (42 up to 17.1.7, whose waves ran as on 10 m of water). The breach
+    starts then with a check every 1, 2 or 60 s. A held step whose half-way step came round again at each
+    check damped the swing away, and the dam was never breached with a check every 1 or 2 s."""
     _need_cpu_build()
     from nd_breach_runner.core.metalflood import engine_accq as eaq
     from nd_breach_runner.core.metalflood import qtmesh
@@ -527,7 +527,7 @@ def breach_trigger_is_met_however_often_it_is_checked():
         finally:
             shutil.rmtree(d, ignore_errors=True)
     for (kind, every, extra), t in got.items():
-        assert t is not None and abs(t - 2538.0) <= 10.0 + (every if every > 2.0 else 0.0), got
+        assert t is not None and abs(t - 1968.0) <= 10.0 + (every if every > 2.0 else 0.0), got
 
 def _reservoir_rain(backend):
     """12.5 mm/h on a closed reservoir 90 m deep: a trigger 0.02 m above it is met after 96 minutes."""
