@@ -3,7 +3,8 @@
 The Runner read AADT only from the roads layer's own field; the NG911 roads carry none, so every
 overtopped road was 'AADT unknown (assumed Low)' and the Runner said LOW while Hazard
 (which joins HPMS / NDDOT counts / county roads) said HIGH (39TH ST NW 10,113; HIGHWAY 23 8,501).
-core/aadt_join.py joins those layers; without AADT the class is labelled preliminary and the
+core/aadt_join.py reads those layers and the Screening's road_aadt.Join joins them (the same count in
+both plugins); without AADT the class is labelled preliminary and the
 Hazard plugin's class (when its results exist) is the one to use."""
 import json
 import os
@@ -19,12 +20,12 @@ from nd_breach_runner.damsuite import suitegpkg as G  # noqa: E402
 from nd_breach_runner.tests.registry import test  # noqa: E402
 
 
-def _hpms(folder, lines=(), points=(), name="HPMS_ND_2024.gpkg"):
+def _hpms(folder, lines=(), points=(), name="HPMS_ND_2024.gpkg", srs=5070):
     """A small HPMS-like (lines, AADT) and/or NDDOT-like (points, aadt + aadt_year) file."""
     p = os.path.join(folder, name)
     w = G.GpkgWriter(p)
     if lines:
-        lyr = w.layer("hpms", "LINESTRING", [("RouteName", "text"), ("AADT", "real")], 5070)
+        lyr = w.layer("hpms", "LINESTRING", [("RouteName", "text"), ("AADT", "real")], srs)
         for pts, aadt in lines:
             lyr.add({"type": "LineString", "coordinates": [list(q) for q in pts]},
                     {"RouteName": "", "AADT": aadt})
@@ -48,9 +49,9 @@ def aadt_dwr3161_joined_aadt_over_2000_gives_high():
                             ([(200, -300), (200, 300)], 20000.0)])    # crossing road: not it
         tr = AJ.read_layers([p])
         assert len(tr) == 2 and all(t["kind"] == "line" for t in tr)
-        r = nh.Road("39TH ST NW", 0.8)
-        log = AJ.apply([r], {id(r): road}, tr)
-        assert r.aadt == 10113.0 and log[0]["source"].startswith("HPMS_ND_2024.gpkg"), log
+        m = AJ.match(road, tr)
+        assert m["aadt"] == 10113.0 and m["source"].startswith("HPMS_ND_2024.gpkg"), m
+        r = nh.Road("39TH ST NW", 0.8, aadt=m["aadt"])
         c = nh.classify([], [r], [], [], [])
         assert c.hazard_class == "High", c.hazard_class
         assert AJ.class_status(c.hazard_class, c.data_gaps) == AJ.STATUS_COMPLETE
@@ -140,6 +141,84 @@ def aadt_ndhazard_tool_dwr3161_end_to_end():
         assert any("Use the Hazard plugin's class" in e for e in fb.errors)
     finally:
         h.close()
+
+
+def _tool_aadt(road, files, **kw):
+    """(class, aadt_joined rows, log) of the tool for one NG911 road (no AADT) on the harness flood:
+    wet only at x 20-30, y 50-60 in the row of cells the road runs along."""
+    from nd_breach_runner.tests.test_ndhazard_tool import _Harness, _load_tool, _run
+    an, fq, _ = _load_tool()
+    h = _Harness()
+    try:
+        roads = fq.FakeSource([fq.FakeFeature(fq.FakeGeometry("line", [road]),
+                                              FULL_NAME="ASH COULEE DR")],
+                              source_name="ND_roads_NG911")
+        p = ";;".join(_hpms(h.root, name=n, **f) for n, f in files)
+        res, _ctx, fb = _run(an, fq, dict({
+            "DAM_FOLDER": h.folder, "ROADS": roads, "AADT_LAYERS": p,
+            "LETHALITY": nh.LETHALITY_METHODS.index(nh.LETHALITY_1D)}, **kw))
+        fb.report = open(res["REPORT"], encoding="utf-8").read()
+        return res["CLASS"], json.load(open(res["JSON"]))["aadt_joined"], fb
+    finally:
+        h.close()
+
+
+@test
+def aadt_tool_takes_the_higher_count_on_the_same_road_as_screening():
+    """ASH COULEE DR: a county line with a modelled 311 on the road and a 2025 NDDOT station with 2,265.
+    The Runner took the line (Low); the Screening and Hazard plugins take the station (High)."""
+    road = [(-50, 55), (200, 55)]
+    cls, rows, fb = _tool_aadt(road, [
+        ("ND_county_roads.gpkg", {"lines": [([(-60, 57.7), (210, 57.7)], 311.0)]}),
+        ("NDDOT_traffic_counts.gpkg", {"points": [((25, 56), 2265.0, 2025)]})])
+    assert cls == "High" and [(j["road"], j["aadt"], j["year"]) for j in rows] == [
+        ("ASH COULEE DR", 2265.0, 2025)], (cls, rows)
+    assert rows[0]["source"].startswith("NDDOT_traffic_counts.gpkg")
+    assert any(m.startswith("AADT join: 1 of 1 road(s) without AADT matched in") and
+               "1 took a higher count on the same road" in m for m in fb.info), fb.info
+    # the count that was passed over is named for the road, in the log and in the report
+    passed = "(the higher count on the same road, not 311 (year n/a) from ND_county_roads.gpkg (AADT))"
+    assert any(m.startswith("AADT joined: ASH COULEE DR = 2265 (2025)") and passed in m for m in fb.info), fb.info
+    assert [ln for ln in fb.report.splitlines() if "AADT joined: ASH COULEE DR: 2265 (2025)" in ln and passed in ln]
+
+
+@test
+def aadt_tool_leaves_out_a_station_at_the_dry_end_of_the_road():
+    """A 1,600 m road, wet at x 20-30: a station 1,270 m away says nothing about the traffic there."""
+    road = [(-50, 55), (1550, 55)]
+    far = [("NDDOT_traffic_counts.gpkg", {"points": [((1295, 65), 4000.0, 2023)]})]
+    cls, rows, _fb = _tool_aadt(road, far)
+    assert cls == "Low" and rows == [], (cls, rows)
+    near = [("NDDOT_traffic_counts.gpkg", {"points": [((35, 65), 4000.0, 2023)]})]
+    cls, rows, _fb = _tool_aadt(road, near)
+    assert cls == "High" and rows[0]["aadt"] == 4000.0, (cls, rows)
+
+
+@test
+def aadt_two_yearly_files_of_one_line_take_the_newer_year():
+    """HPMS_ND_2023 and HPMS_ND_2024 hold the same line: every sample kept the first file read (2023)."""
+    road = [[(0.0, 0.0), (400.0, 0.0)]]
+    old, new = ({"kind": "line", "parts": [[(-50.0, 3.0), (450.0, 3.0)]], "aadt": a, "year": y,
+                 "name": "", "source": "HPMS_ND_{}.gpkg (AADT)".format(y)}
+                for a, y in ((1900.0, 2023), (2100.0, 2024)))
+    for tr in ([old, new], [new, old]):
+        m = AJ.match(road, tr)
+        assert m["aadt"] == 2100.0 and m["year"] == 2024, m
+
+
+@test
+def aadt_tool_says_which_traffic_file_it_could_not_read_and_uses_the_others():
+    d = tempfile.mkdtemp()
+    try:
+        bad = os.path.join(d, "HPMS_ND_2024.gpkg")
+        with open(bad, "w") as f:
+            f.write("not a GeoPackage")
+        good = _hpms(d, lines=[([(-60, 57), (210, 57)], 3000.0)], name="ND_county_roads.gpkg")
+        cls, rows, fb = _tool_aadt([(-50, 55), (200, 55)], [], AADT_LAYERS=bad + ";;" + good)
+        assert cls == "High" and rows[0]["aadt"] == 3000.0, (cls, rows)
+        assert any("could not read the AADT layers (HPMS_ND_2024.gpkg" in e for e in fb.errors), fb.errors
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------------------

@@ -998,6 +998,13 @@ does (the same module, byte for byte, as the ND dam screening plugin):
   **Lifeline facilities** (5.2.2) inundated -> Medium (their access roads are not traced).
   **Downstream dams** (5.3 cascading): a dam whose point the flood reaches passes on its class
   (NID H / S / L codes are read); the dam itself is left out when it is in the layer.
+- **Traffic counts**: a road with no AADT of its own takes one from the traffic GeoPackages
+  (AADT_LAYERS, else HPMS, NDDOT counts and county roads next to the roads file, plus ROADS_MORE) by
+  the Screening's join (`road_aadt.Join` in DamSafety Core), so both plugins take the same count: the
+  line the road runs along where it is overtopped, or a count station there; of two lines equally
+  near, the newer year, then the higher count; a lower count never wins over one in a higher AADT
+  band on the same road. The log and the report list every count taken, with its year and source, and the
+  lower count on the same road that it replaced (the higher one can be years older).
 - **"Any depth"** is the wet depth, 0.1 ft by default and at least 0.01 ft (a dry cell reads 0).
 - **Private roads** are only those an explicit field marks private; ownership or access codes
   are not read as private. Interstates are recognised from "Interstate", "I-94", "I 94", "I94"
