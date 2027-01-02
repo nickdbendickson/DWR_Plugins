@@ -381,7 +381,7 @@ def deep_acc_warning(depth_m, exe):
     """The report line for a Boann ACC, quadtree ACC or NIT run with water over DEEP_ACC_M deep,
     else None. Boann puts its own only into its command line's run.json. LISFLOOD-FP and the
     built-in engine keep the 10 m limit on the flow that Boann 18.0.0 dropped."""
-    deep = float(np.nanmax(depth_m, initial=0.0))
+    deep = float(np.max(np.nan_to_num(depth_m), initial=0.0))   # nanmax: no initial before numpy 1.22
     if not (deep > DEEP_ACC_M and (is_gpu(exe) or is_gpu_accq(exe) or is_gpu_subli(exe))):
         return None
     return ("Deep water check: the water is {:.0f} ft ({:.1f} m) deep at its deepest. Boann ACC and "
