@@ -93,8 +93,8 @@ The Runner's **Flood engine** list (`FLOOD_ENGINE`; `model.lisflood_exe` on the 
 | Job | Engine | Cell | Why |
 |---|---|---|---|
 | **EAP map, a contested or final class** | Boann, shock-capturing (FV1) | 2 m; 4 m in a steep winding valley | Full shallow-water equations: fronts, hydraulic jumps and steep reaches are right. The reference for every other choice (Soukup: 4 m matches the 2 m run in a fifteenth of the time). |
-| **Everyday dam-break screen** | Boann, sub-grid local inertial (NIT) | 8-30 m coarse cells over a 2 m DEM | Keeps the fine terrain inside each coarse cell; close to a plain 2 m run at a fraction of the time. |
-| **Quick look, flat valleys** | Boann, fast (ACC) | 4-10 m | Fastest. Local inertial: it leaves out part of the momentum, so it arrives early in steep narrow ravines and overshoots on very fast flow. Screening only; confirm with FV1 before a class rests on it. |
+| **Everyday dam-break screen** | Boann, sub-grid local inertial (NIT) | 8-30 m coarse cells over a 2 m DEM | Keeps the fine terrain inside each coarse cell; close to a plain 2 m run at a fraction of the time. Like ACC, it can read several times too deep where the water is over 10 m deep in a steep valley. |
+| **Quick look, flat valleys** | Boann, fast (ACC) | 4-10 m | Fastest. Local inertial: it leaves out part of the momentum, so it arrives early in steep narrow ravines and overshoots on very fast flow; water over 10 m deep in a steep valley, or from a sudden failure, can read several times too deep. Screening only; confirm with FV1 before a class rests on it. |
 | **Sharpest fronts, research** | Advanced: discontinuous Galerkin (DG2) | 2-4 m | Best front timing in the lab benchmarks (Toce peak depths within 1-3 cm at all 9 gauges). Slower than FV1. |
 | **Rain on the grid (storm, PMP on the basin)** | Boann, fast (ACC) to screen; FV1 to confirm | as above | ACC, NIT, FV1, FV2 (Boann 14.10.0) and DG2 (14.8.0) take rain; sub-grid FV refuses it. Rainfall losses run on all of those and on the two quadtree engines, but ponded-water soak-in (run-on) not on the quadtree. Every one of them keeps rain that falls on a deep reservoir or lake (FV1, FV2, DG2 and quadtree FV1 from Boann 16.0.0). See *A storm on the model grid, with losses*. |
 | **Matching an existing LISFLOOD-FP model** | LISFLOOD-FP | as that model | Same program and deck. Needs the patched `lisflood` executable. FV2 and MWDG2 in that solver list need a CUDA build (Runner 3.165.0); see *LISFLOOD-FP FV2 and MWDG2 need a CUDA build*. |
@@ -1202,6 +1202,20 @@ Boann's own command line and case files (DamSafety Core) gained a lot between 13
 - **Standalone kit, 14.11.1:** the CPU build picks its compiler by compiling and linking a tiny program (`$CXX`, then `g++`, `clang++`, `c++`), so a `c++` on the path that is a clang without the C++ standard headers no longer makes `boann check` report ready while every CPU solver fails.
 - **Culvert seating, 14.11.2 and 14.11.3.** The on-axis strip is still tried first, so a culvert it already places is unchanged. When that strip is road fill above the barrel top, Boann 14.11.2 looks off the barrel axis, within the same 3 cells, for the nearest cell whose bed is below the soffit (the channel beside the fill). Boann 14.11.3 reads the level from the cells on the barrel axis one cell past the end; when that whole layer is above the soffit, the levels come from the inlet cell. A side pit in that window is not the gauge, so the road is cut when the on-axis layer says it should be. A culvert with no cell below the soffit in that reach still raises the same error, and the Runner cuts it into the DEM. A culvert whose outward layer already had a cell below the soffit is unchanged by 14.11.3. The Runner half of the Absaraka fix is in *A fallback culvert cut and the road breakline*.
 
+## Boann 17.1.4 to 18.0.0: what moves and what to run again
+
+DamSafety Core went from Boann 17.1.4 to 18.0.0. What it means for a run:
+- **Boann ACC (the default) and quadtree ACC, water over 10 m deep: run again.** ACC used to move such water as if it were 10 m deep. The old flood was too deep near the dam, and late and too shallow further down.
+- **Steep valleys and sudden failures: check with Boann FV1.** Where the valley falls about 1 in 100 or more, or a dam or pool lets go at once, ACC and NIT can read a fast front several times too deep, and ACC is now further off there than before. A 30 m dam on a made-up 2 % valley gave 87 ft 4 km down on ACC (57 ft before) and 39 ft on FV1. The Runner's report and log, and the notes of Screening step 7, now say so when the water is over 10 m deep; a sensitivity or probabilistic report repeats it from its base run.
+- **Screening step 7** still reuses a stored flood. Its warning counts the stored floods over 10 m deep that an older Boann made. Their `sim_notes` say both "water over 10 m deep" and "made with Boann" and the old version: run those again from this step.
+- **LISFLOOD-FP and the built-in engine still have the 10 m limit,** so Boann ACC no longer agrees with them in deeper water.
+- **Culverts can appear or move.** A road that meets the same channel more than once gets a culvert guess at each crossing, named `(crossing 2)` and so on, and an inventory culvert goes to the nearest one. Look at `culvert_candidates.csv`. With `CULVERT_BURN_GUESSES` on and a `CHANNEL_LINES` line that wanders from one side of a road to the other, every change of side more than about 12 m from the road is a guess: check the list before you use the flood.
+- **Sub-grid FV (research engine): run again at r 3 to 8 if a narrow channel runs along the line between two coarse cells.** The old flood there was too deep (about 0.1 m at r 4, up to 0.8 m at r 6 to 8) and several times too fast at r 6 to 8. Elsewhere it barely moves. Runs at r 6 to 8 can take longer.
+- **Other floods from the Runner, and Screening floods under 10 m deep, do not move.** Bridges do not change either: the Runner cuts them into the DEM.
+- **Floods on the CPU run faster**, most of all on Windows.
+- **A `.rain` or `.melt` file with more rows than its count stops the run** and names the line. CSV storms are not affected.
+- **A dam started under an older Boann starts over** instead of resuming.
+
 ## Boann 17.0.11 to 17.1.4: what moves and what to run again
 
 DamSafety Core went from Boann 17.0.11 to 17.1.4. What it means for a run:
@@ -1536,6 +1550,7 @@ Offline runs now use `offline_packs_20261029_full`. The older `offline_packs_202
 
 ## Not verified in this guide
 
+- The Boann 17.1.4 to 18.0.0 update (*Boann 17.1.4 to 18.0.0: what moves and what to run again*) was written from Boann's version notes at commit 5279dab8 and from old-against-new runs of made-up valleys on the CPU, through the Runner's command line and Screening's step 7 code. No real dam was run old against new, nothing was run on a graphics card, and no QGIS window was opened for it.
 - The Boann 17.0.11 to 17.1.4 update (*Boann 17.0.11 to 17.1.4: what moves and what to run again*) was written from Boann's source at commit 70a336e5 and its version notes. No flood was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.10 to 17.0.11 update (*Boann 17.0.10 to 17.0.11: what moves and what to run again*) was written from Boann's source at commit 1ecc594c and its FREE-edge reference test. No flood was run old against new, and no QGIS window was opened for it.
 - The Boann 17.0.6 to 17.0.10 update (*Boann 17.0.6 to 17.0.10: what moves and what to run again*) was written from Boann's source at commit b7be8d1e, its tests and old-against-new runs of small test valleys on the CPU. No real dam was run old against new, and no QGIS window was opened for it.
