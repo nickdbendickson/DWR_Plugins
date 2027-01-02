@@ -218,7 +218,8 @@ def metalflood_deckio_reads_as_builtin_engine():
                             ("gaugefile", bl.read_gauges, deckio.read_gauges)):
             a, b = ra(os.path.join(folder, pa[key])), rb(os.path.join(folder, pa[key]))
             assert repr(a) == repr(b), key
-        for k in ("G", "ALPHA", "DRY_M", "MAX_HFLOW", "VEL_MIN_DEPTH_M", "NODATA"):
+        # not MAX_HFLOW: from 18.0.0 Boann moves deep water at its full depth; LISFLOOD-FP stops at 10 m
+        for k in ("G", "ALPHA", "DRY_M", "VEL_MIN_DEPTH_M", "NODATA"):
             assert getattr(bl, k) == getattr(deckio, k), k
     finally:
         shutil.rmtree(d, True)

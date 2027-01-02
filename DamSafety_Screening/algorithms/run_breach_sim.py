@@ -142,9 +142,10 @@ SIM_META_KEYS = ("edge_flag", "cascade", "sim_s", "run_s", "radius_m", "attempts
                  "inputs")                                           # flood_inputs of the run that made the rasters
 BOANN_NOTE = "flood by Boann"                                  # sim_notes: the version and device of a Boann flood
 CACHED_NOTE = "stored flood, not run again"                     # sim_notes: see cached_flood_note
+DEEP_NOTE = "water over 10 m deep"                              # sim_notes: see deep_acc_note
 DEVICE_SEP = ", then "                  # between the devices of a dam whose runs did not all use the same one
 _TOOL_NOTES = ("US rasters", "US raster write failed", "polygon write failed",
-               BOANN_NOTE, CACHED_NOTE)                         # written again by each run
+               BOANN_NOTE, CACHED_NOTE, DEEP_NOTE)              # written again by each run
 
 
 def _sim_meta_path(outdir, dam_id, scen):
@@ -364,6 +365,21 @@ def maybe_old_acc(r):
         return True                              # not recorded
 
 
+def deep_acc_note(r):
+    """The sim_notes entry of a Boann ACC flood over 10 m deep, else "" (Boann puts its own warning only into its
+    command line's run.json)."""
+    if r.get("sim_engine") != "gpu" or not np.max(r["depth"]) > 10.0:
+        return ""
+    return (DEEP_NOTE + ": Boann ACC can pile a fast front up far too deep (valleys that fall about 1 in 100 or more, "
+            "or a sudden failure), check with Boann FV1 in the Runner before using the depths or a class from them")
+
+
+def maybe_limited_acc(r):
+    """True when a stored flood is a Boann ACC run from 15.0.0 up to 18.0.0 with water over 10 m deep, which those
+    versions moved as if it were 10 m deep (maybe_old_acc has the older ones)."""
+    return bool(deep_acc_note(r)) and not maybe_old_acc(r) and int(str(r["boann_version"]).split(".")[0]) < 18
+
+
 def cached_flood_note(r, engine, version=None, kind=None):
     """What a cached dam's stored engine, Boann version and device (`r`) lack or have different from this run's
     (`engine`; for Boann its `version` and device_kind `kind`), as one sim_notes entry; "" when all match."""
@@ -386,13 +402,17 @@ def cached_flood_note(r, engine, version=None, kind=None):
     return "{} ({})".format(CACHED_NOTE, ", ".join(diff)) if diff else ""
 
 
-def cached_floods_warning(ids, n_old, outdir, scen):
-    """The one warning for the cached dams `ids` that have a cached_flood_note, `n_old` of them maybe_old_acc."""
+def cached_floods_warning(ids, n_old, outdir, scen, n_limited=0):
+    """The one warning for the cached dams `ids` that have a cached_flood_note, `n_old` of them maybe_old_acc and
+    `n_limited` maybe_limited_acc."""
     text = ("{} dam(s) kept their stored flood, and its engine, Boann version or device is not this run's or was not "
             "recorded (see sim_notes): {}{}.".format(len(ids), ", ".join(ids[:12]), " ..." if len(ids) > 12 else ""))
     if n_old:
         text += (" {} of them may be from Boann ACC before 15.0.0, whose depths on fine grids (seen at 8 and 10 m "
                  "cells) can be metres too high: run those again.".format(n_old))
+    if n_limited:
+        text += (" {} of them are from Boann ACC before 18.0.0 and over 10 m deep: they can be too deep near the dam, "
+                 "and too shallow and late further down: run those again.".format(n_limited))
     return text + (" Nothing is run again for that alone. To run a dam again, delete its <dam_id>_{}_depth.tif in {} and run "
                    "step 7 again. To run every dam again, choose step 7 under 'Run again from this step' in the "
                    "Screening window, or give a new output folder.".format(scen, outdir))
@@ -1149,7 +1169,7 @@ class RunBreachSim(UnitAlgorithm):
                 done_n, live, cap = prog["done"], dict(prog["live"]), prog["cap"] or 1.0
             feedback.setProgress(_bar(done_n, live, cap))
 
-        stale = []                              # (dam id, maybe_old_acc) of the cached dams with a cached_flood_note
+        stale = []          # (dam id, maybe_old_acc, maybe_limited_acc) of the cached dams with a cached_flood_note
         floods = {}                             # for the run manifest: what made each dam's flood
 
         def on_done(rec, r):
@@ -1176,10 +1196,13 @@ class RunBreachSim(UnitAlgorithm):
                 if r.get("boann_version"):
                     notes.append("{} {} (ACC) on {}".format(
                         BOANN_NOTE, r["boann_version"], r.get("boann_device") or "a device not recorded"))
+                deep = deep_acc_note(r)
+                if deep:
+                    notes.append(deep)
             old = cached_flood_note(r, engine, boann_version, boann_kind) if st == "cached" else ""
             if old:
                 notes.append(old)
-                stale.append((rec["dam_id"], maybe_old_acc(r)))
+                stale.append((rec["dam_id"], maybe_old_acc(r), maybe_limited_acc(r)))
             put(a, "sim_notes", "; ".join(notes))
             if st in ("ok", "cached"):
                 pth = paths(rec["dam_id"])
@@ -1241,7 +1264,8 @@ class RunBreachSim(UnitAlgorithm):
         rn.run_batch(cases, worker, workers=workers, cancel=feedback.isCanceled, on_done=on_done,
                      tick=tick)
         if stale:
-            feedback.pushWarning(cached_floods_warning([d for d, _ in stale], sum(o for _, o in stale), outdir, scen))
+            feedback.pushWarning(cached_floods_warning([s[0] for s in stale], sum(s[1] for s in stale), outdir, scen,
+                                                       sum(s[2] for s in stale)))
         self.manifest_extra = {"boann_version": boann_version, "floods": dict(sorted(floods.items()))}
         feedback.pushInfo("simulations: " + ", ".join(f"{k} {v}" for k, v in counts.items() if v))
         return {"OUT": dest}

@@ -4859,7 +4859,9 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
         # and the final run for a result you sign is Boann FV1 (Runner 3.136.0), not LISFLOOD-FP
         gmsg = ("This run uses Boann, fast (ACC: the local-inertial scheme of Bates et al. 2010, "
                 "on {}), not LISFLOOD-FP itself. It matches LISFLOOD-FP 8.3 within millimetres "
-                "across the test cases (DWR-2801 at 30 m, Lake Delhi 2010). ACC is for "
+                "across the test cases (DWR-2801 at 30 m, Lake Delhi 2010) where the water is "
+                "under 10 m (33 ft) deep; LISFLOOD-FP limits the flow of deeper water and Boann does "
+                "not, so there the two differ. ACC is for "
                 "screening and everyday runs: for an EAP map or a class you sign, run it again "
                 "with 'Final run (EAP): Boann FV1 on 4 m cells' ticked.".format(boann_on))
         if gmsg not in warnings:
@@ -5630,6 +5632,11 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 if fmsg not in warnings:
                     warnings.append(fmsg)
                     log(fmsg)
+    deep = (lfmod.deep_acc_warning(getattr(final_env.depth, "data", final_env.depth),
+                                   st.lisflood_exe) if final_env is lf_env else None)
+    if deep and deep not in warnings:
+        warnings.append(deep)
+        log(deep)
     if getattr(st, "refine_near", False):
         from . import refine as refmod
         decision = refmod.decide(st, final_model, st.receptors, st.structures, dam_xy)
