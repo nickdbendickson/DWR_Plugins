@@ -1,5 +1,6 @@
 """GDAL side: read the (statewide) DEM into the model's metric CRS and write
 GeoTIFFs. Works offline on local files, VRT mosaics included."""
+import itertools
 import math
 import os
 import threading
@@ -417,6 +418,9 @@ WARP_OFFLOAD_POLL_S = 0.05
 WARP_CANCEL_JOIN_S = 0.25
 # Tests force the worker-thread path without a QGIS iface / GUI thread.
 _FORCE_WARP_OFFLOAD = False
+# Unique /vsimem/ names so an abandoned worker cannot collide with a rerun
+# of the same GdalTerrain (id(self) + pid was not unique). 3.215.0 Bugbot.
+_vsimem_seq = itertools.count(1)
 
 
 def warp_tile_cells(out_cell, src_cell, max_out=WARP_TILE_CELLS, max_src_px=WARP_TILE_SRC_PX):
@@ -515,15 +519,17 @@ def _offload_gui_warp(cancel_tiles):
     return bool(_interactive_qgis() and _on_gui_thread())
 
 
-def run_off_gui_thread(fn, cancelled, cleanup=None, poll_s=WARP_OFFLOAD_POLL_S,
-                       join_s=WARP_CANCEL_JOIN_S):
+def run_off_gui_thread(fn, cancelled, cleanup=None, stop=None,
+                       poll_s=WARP_OFFLOAD_POLL_S, join_s=WARP_CANCEL_JOIN_S):
     """Run `fn()` on a daemon worker; pump Qt on this thread until it finishes.
 
-    On Cancel: wait up to `join_s` for a cooperative abort (GDAL callback, or
-    the tile loop), then abandon the worker, call `cleanup` (unlink /vsimem),
-    and raise Cancelled so the dialog returns in about a second even when the
-    first VRT Open never calls the Warp callback. Headless callers never use
-    this: they stay on `_warp_window` with one multithreaded Warp."""
+    On Cancel: set `stop` (a threading.Event the worker closes over, so
+    workflow's later apply_cancel(..., None) cannot un-cancel the in-flight
+    Warp), wait up to `join_s` for a cooperative abort, then abandon the
+    worker, call `cleanup` (unlink /vsimem), and raise Cancelled. Headless
+    callers never use this: they stay on `_warp_window` with one multithreaded
+    Warp. The worker is daemon so QGIS Cancel is not a 105 s quit wait; the
+    stop Event plus Unlink is the abort. A subprocess would SIGKILL instead."""
     box = {"val": None, "err": None}
 
     def work():
@@ -537,6 +543,8 @@ def run_off_gui_thread(fn, cancelled, cleanup=None, poll_s=WARP_OFFLOAD_POLL_S,
     while t.is_alive():
         pump_gui_events()
         if cancelled is not None and cancelled():
+            if stop is not None:
+                stop.set()
             t.join(join_s)
             if t.is_alive():
                 if cleanup is not None:
@@ -550,8 +558,25 @@ def run_off_gui_thread(fn, cancelled, cleanup=None, poll_s=WARP_OFFLOAD_POLL_S,
     if box["err"] is not None:
         raise box["err"]
     if cancelled is not None and cancelled():
+        if stop is not None:
+            stop.set()
         _raise_cancelled()
     return box["val"]
+
+
+def _gdal_config_fns(gdal):
+    """(setter, getter) for GDAL config. Off the GUI thread, thread-local so a
+    worker Warp cannot leak PAM / readdir into the canvas (3.215.0 Bugbot).
+    Missing thread-local bindings: no-op off the GUI thread (do not touch
+    process-wide options from a worker). On the GUI thread, process-wide as
+    in 3.211.0 (the in-process live-Cancel path)."""
+    if not _on_gui_thread():
+        setter = getattr(gdal, "SetThreadLocalConfigOption", None)
+        getter = getattr(gdal, "GetThreadLocalConfigOption", None)
+        if setter and getter:
+            return setter, getter
+        return None, None
+    return gdal.SetConfigOption, gdal.GetConfigOption
 
 
 def _gdal_cancel_config(gdal, src_path=None):
@@ -559,25 +584,30 @@ def _gdal_cancel_config(gdal, src_path=None):
 
     `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` is only for a VRT / /vsimem/
     source (Job R). A GeoTIFF whose CRS lives in .aux.xml must still be
-    probed (Bugbot on #862). Restores the previous GDAL options."""
+    probed (Bugbot on #862). Restores the previous GDAL options. Off the GUI
+    thread this is thread-local (3.215.0)."""
     import contextlib
 
     @contextlib.contextmanager
     def _ctx():
+        setter, getter = _gdal_config_fns(gdal)
+        if setter is None:
+            yield
+            return
         keys = ["GDAL_PAM_ENABLED"]
         src = (src_path or "").replace("\\", "/").lower()
         readdir = src.startswith("/vsimem/") or src.endswith(".vrt")
         if readdir:
             keys.append("GDAL_DISABLE_READDIR_ON_OPEN")
-        old = {k: gdal.GetConfigOption(k) for k in keys}
-        gdal.SetConfigOption("GDAL_PAM_ENABLED", "NO")
+        old = {k: getter(k) for k in keys}
+        setter("GDAL_PAM_ENABLED", "NO")
         if readdir:
-            gdal.SetConfigOption("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
+            setter("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
         try:
             yield
         finally:
             for k, v in old.items():
-                gdal.SetConfigOption(k, v)
+                setter(k, v)
     return _ctx()
 
 
@@ -603,7 +633,8 @@ def _unshared_raster(path, tag):
     xml_bytes = _vrt_xml_absolute_sources(path)
     if not xml_bytes:
         return path, False
-    vpath = "/vsimem/dwr_plan_{}_{}.vrt".format(os.getpid(), tag)
+    vpath = "/vsimem/dwr_plan_{}_{}_{}.vrt".format(
+        os.getpid(), tag, next(_vsimem_seq))
     try:
         gdal.FileFromMemBuffer(vpath, xml_bytes)
     except Exception:
@@ -1008,7 +1039,9 @@ class GdalTerrain:
         n = DEM_CACHE_ENTRIES if cache_entries is None else cache_entries
         self.cache = WarpCache(self._warp_dem, n, stamp=lambda: file_stamp(self.dem_path))
 
-    def _cancelled(self):
+    def _cancelled(self, stop=None):
+        if stop is not None and stop.is_set():
+            return True
         c = getattr(self, "_cancel", None)
         return bool(c and c())
 
@@ -1067,11 +1100,14 @@ class GdalTerrain:
                 path, "{}_{}".format(id(self) & 0xFFFFFFFF, os.getpid()))
         tile = warp_tile_step(nx, ny, cell, self._src_cell_m())
         owned = [src if is_owned else None]
+        stop = threading.Event()
 
         def body():
             if tile_cancel and (nx > tile or ny > tile):
-                return self._warp_tiles(src, snapped, cell, alg, src_nodata, nx, ny, tile)
-            return self._warp_window(src, snapped, cell, alg, src_nodata, nx, ny)
+                return self._warp_tiles(src, snapped, cell, alg, src_nodata, nx, ny,
+                                        tile, stop)
+            return self._warp_window(src, snapped, cell, alg, src_nodata, nx, ny,
+                                     stop)
 
         def cleanup():
             p = owned[0]
@@ -1081,12 +1117,14 @@ class GdalTerrain:
 
         try:
             if _offload_gui_warp(tile_cancel):
-                return run_off_gui_thread(body, self._cancelled, cleanup=cleanup)
+                return run_off_gui_thread(body, self._cancelled, cleanup=cleanup,
+                                          stop=stop)
             return body()
         finally:
             cleanup()
 
-    def _warp_tiles(self, path, bounds, cell, alg, src_nodata, nx, ny, step=None):
+    def _warp_tiles(self, path, bounds, cell, alg, src_nodata, nx, ny, step=None,
+                    stop=None):
         """Warp `bounds` as output tiles so Cancel is polled between them.
 
         A 30 m planning grid of a 10 mi window is ~500 cells: GDAL treats that as
@@ -1105,19 +1143,19 @@ class GdalTerrain:
         for i0 in range(0, ny, step):
             for j0 in range(0, nx, step):
                 pump_gui_events()
-                if self._cancelled():
+                if self._cancelled(stop):
                     _raise_cancelled()
                 i1 = min(i0 + step, ny)
                 j1 = min(j0 + step, nx)
                 tile_bounds = (xmin + j0 * cell, ymax - i1 * cell,
                                xmin + j1 * cell, ymax - i0 * cell)
                 g = self._warp_window(path, tile_bounds, cell, alg, src_nodata,
-                                      j1 - j0, i1 - i0)
+                                      j1 - j0, i1 - i0, stop)
                 a[i0:i1, j0:j1] = g.data
                 wkt = g.crs_wkt
         return Grid(a, xmin, ymax, cell, crs_wkt=wkt)
 
-    def _warp_window(self, path, bounds, cell, alg, src_nodata, nx, ny):
+    def _warp_window(self, path, bounds, cell, alg, src_nodata, nx, ny, stop=None):
         gdal, _ = _gdal()
         xmin, ymin, xmax, ymax = bounds
         # 3.10.43: from the full-resolution data, never the source's overviews (core/warp_opts).
@@ -1150,7 +1188,7 @@ class GdalTerrain:
             # WarpOptions has dropped the progress pointer, so Cancel sat until the
             # whole 1 m VRT warp finished (~108 s).
             kw["multithread"] = False
-            cb = lambda complete, message, data: 0 if self._cancelled() else 1
+            cb = lambda complete, message, data: 0 if self._cancelled(stop) else 1
             kw["callback"] = cb
         opts = gdal.WarpOptions(**no_vshift(gdal, no_overviews(gdal, kw)))
         try:
@@ -1165,20 +1203,20 @@ class GdalTerrain:
                 else:
                     out = gdal.Warp("", path, options=opts)
         except RuntimeError as e:
-            if self._cancelled():
+            if self._cancelled(stop):
                 import warnings
                 warnings.warn("GdalTerrain._warp: GDAL error at Cancel: {}".format(e),
                               RuntimeWarning, stacklevel=2)
                 _raise_cancelled()
             raise
         if out is None:
-            if self._cancelled():
+            if self._cancelled(stop):
                 _raise_cancelled()
             out = GS.checked(out, "warping {}".format(path))
-        if self._cancelled():
+        if self._cancelled(stop):
             _raise_cancelled()
         a = out.GetRasterBand(1).ReadAsArray().astype(np.float64)
-        if self._cancelled():
+        if self._cancelled(stop):
             _raise_cancelled()
         a[a == NODATA] = np.nan
         return Grid(a, xmin, ymax, cell, crs_wkt=out.GetProjection())

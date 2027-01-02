@@ -3,6 +3,7 @@ import inspect
 import os
 import shutil
 import tempfile
+import threading
 import time
 from unittest.mock import MagicMock, patch
 
@@ -1136,3 +1137,91 @@ def gdal_terrain_headless_does_not_offload_the_warp():
         assert gdal_io._offload_gui_warp(False) is False
     finally:
         shutil.rmtree(d, True)
+
+
+@register
+def off_gui_warp_stop_survives_cleared_cancel():
+    """workflow finally apply_cancel(..., None) must not let an abandoned
+    worker resume tiles (Bugbot on 3.215.0). The stop Event is closed over."""
+    from nd_breach_runner.core import gdal_io
+    seen = []
+    stop = threading.Event()
+
+    def body():
+        for _ in range(80):
+            if stop.is_set():
+                seen.append("stop")
+                return
+            time.sleep(0.02)
+        seen.append("ran_out")
+
+    started = time.monotonic()
+    cancel_fn = {"fn": lambda: False}
+
+    def cancelled():
+        if time.monotonic() - started > 0.05:
+            cancel_fn["fn"] = lambda: False
+            return True
+        return cancel_fn["fn"]()
+
+    try:
+        gdal_io.run_off_gui_thread(body, cancelled, stop=stop, join_s=0.4,
+                                   poll_s=0.02)
+    except Cancelled:
+        pass
+    else:
+        raise AssertionError("did not raise Cancelled")
+    deadline = time.monotonic() + 1.0
+    while "stop" not in seen and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert "stop" in seen, seen
+    assert "ran_out" not in seen, seen
+
+
+@register
+def unshared_vrt_paths_are_unique_across_calls():
+    """An abandoned /vsimem/ copy must not reuse the next Warp's name
+    (Bugbot: id(self)+pid collided on rerun)."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    _pam_off()
+    d = tempfile.mkdtemp(prefix="vrt_uniq_")
+    try:
+        tif = _write_dem(os.path.join(d, "t0.tif"), 16, 16)
+        vrt = os.path.join(d, "m.vrt")
+        _v = gdal.BuildVRT(vrt, [tif])
+        _v = None
+        a, oa = gdal_io._unshared_raster(vrt, "same")
+        b, ob = gdal_io._unshared_raster(vrt, "same")
+        assert oa and ob, (oa, ob)
+        assert a != b, (a, b)
+        assert a.startswith("/vsimem/dwr_plan_") and b.startswith("/vsimem/dwr_plan_")
+        gdal_io._unlink_vsimem(a)
+        gdal_io._unlink_vsimem(b)
+    finally:
+        shutil.rmtree(d, True)
+
+
+@register
+def gdal_cancel_config_off_gui_does_not_change_process_options():
+    """A worker Warp must not set process-wide GDAL_PAM_ENABLED (Bugbot:
+    canvas opens while the GUI pumps events)."""
+    need_osgeo()
+    from osgeo import gdal
+    from nd_breach_runner.core import gdal_io
+    old = gdal.GetConfigOption("GDAL_PAM_ENABLED")
+    box = {"main": None}
+
+    def work():
+        with gdal_io._gdal_cancel_config(gdal, "/vsimem/x.vrt"):
+            time.sleep(0.25)
+
+    t = threading.Thread(target=work)
+    t.start()
+    time.sleep(0.05)
+    box["main"] = gdal.GetConfigOption("GDAL_PAM_ENABLED")
+    t.join()
+    assert box["main"] == old, (box["main"], old)
+    setter = inspect.getsource(gdal_io._gdal_config_fns)
+    assert "SetThreadLocalConfigOption" in setter
