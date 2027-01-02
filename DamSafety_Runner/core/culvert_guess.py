@@ -115,10 +115,10 @@ def nbi_is_culvert(design_43b):
 def inventory_record(props, xy):
     """One inventory point as {"x", "y", "id", "source", "kind", "span_ft", "rise_ft",
     "barrels", "shape", "notes"} from NDDOT bridge inventory fields (BRIDGE_ID,
-    DESIGNMAINDESC, CULVERT, TOTAL_SPANS) or NBI fields (STRUCTURE_NUMBER_008,
-    STRUCTURE_TYPE_043B, MAIN_UNIT_SPANS_045, MAX_SPAN_LEN_MT_048); a SARP (sarpid) or USGS
-    (stream_crossing_id) crossing point is a crossing_record (kind "crossing", no size);
-    None for anything else."""
+    DESIGNMAINDESC, CULVERT, TOTAL_SPANS, LENGTH_ENG) or NBI fields (STRUCTURE_NUMBER_008,
+    STRUCTURE_TYPE_043B, MAIN_UNIT_SPANS_045, MAX_SPAN_LEN_MT_048, SERVICE_UND_042B); a SARP
+    (sarpid) or USGS (stream_crossing_id) crossing point is a crossing_record (kind "crossing",
+    no size); None for anything else."""
     p = _low(props)
     if "sarpid" in p or "stream_crossing_id" in p:
         return crossing_record(props, xy)               # 3.138.0: SARP / USGS crossing points
@@ -140,6 +140,8 @@ def inventory_record(props, xy):
             if not rec["barrels"]:
                 n = _nt._pos(p.get("total_spans"))
                 rec["barrels"] = int(round(n)) if n else None
+        else:
+            rec["length_ft"] = _nt._pos(p.get("length_eng"))      # ft, as NBI item 49
         return rec
     if "structure_number_008" in p or "structure_type_043b" in p:
         no = _nt._txt(p.get("structure_number_008"))
@@ -154,6 +156,8 @@ def inventory_record(props, xy):
         # hecras_bridges.opening_ft); not used for matching or sizing
         slen = _nt._pos(p.get("structure_len_mt_049"))
         rec["length_ft"] = round(slen / FT, 2) if slen else None
+        # item 42B 1-4: only a road, railway or path under it, no water (9 = relief for waterway)
+        rec["over_land"] = _nt._num(p.get("service_und_042b")) in (1, 2, 3, 4)
         return rec
     return None
 

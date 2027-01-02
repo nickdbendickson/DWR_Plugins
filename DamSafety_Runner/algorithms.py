@@ -1008,7 +1008,8 @@ class _Base(_UnitParams, QgsProcessingAlgorithm):
                        "Raise each model cell a road or railway crosses (the Roads / Railways "
                        "layers) to the highest 1 m ground inside it, so embankments the cell "
                        "average flattens still hold water back. Never lowers a cell; the traced "
-                       "main channel, bridges and raises over 5 m are left alone."))
+                       "main channel, bridges (STRUCTURES, the culvert inventory's and the "
+                       "SARP / USGS points') and raises over 5 m are left alone."))
         self._file("CREST_BURN_DEM", "Crest burn: 1 m DEM or VRT (optional)", advanced=True)
         _set_help(self.parameterDefinition("CREST_BURN_DEM"), (
                 "Empty = the provider setting, else the run's DEM when 2 m or finer, else the "

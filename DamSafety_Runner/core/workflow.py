@@ -42,6 +42,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 
 import numpy as np
@@ -920,6 +921,13 @@ def key_settings(st):
     if not getattr(st, "crest_burn", False):
         for k in ("crest_burn", "crest_burn_dem", "crest_burn_lines"):
             d.pop(k, None)
+    # the inventory's bridges (_bridge_points) change the burn and the breaklines; a flood made
+    # before they did may have them closed, so a dam that has some starts over
+    if (getattr(st, "crest_burn", False) and (st.crest_burn_lines or st.road_lines or
+                                              st.rail_lines)) or st.boann_breaklines:
+        brs = crestburn.bridge_points(_inventory_bridges(st))
+        if brs:
+            d["inventory_bridges"] = [[round(v, 1) for v in b] for b in brs]
     ed = d.get("edits")
     if isinstance(ed, dict) and not ed.get("buildings"):
         d["edits"] = {k: v for k, v in ed.items() if k != "buildings"}
@@ -2591,10 +2599,45 @@ def hecras_dam_xy(res, given_xy):
     return (float(m[0]), float(m[1])) if m is not None else given_xy
 
 
+def _inventory_bridges(st):
+    """The NBI / NDDOT bridges of the culvert inventory as crestburn.bridge_points dicts, the span
+    the whole opening: the structure length, else spans x span (none recorded: no span). Left out:
+    one over a road or railway only (the bank under it is solid); one that a structure of the run
+    is named for (Hazard's "NBI <number> (...)": the user's line says where it is, and the road at
+    the inventory's place is solid), with the other inventory's record of it; and one with a
+    modelled user culvert at it (half its opening + INVENTORY_SNAP_M): the user's culvert wins."""
+    from . import culvert_guess as _cg
+    from . import hecras_bridges as _hbr
+    names = [str(getattr(s, "name", "") or "") for s in getattr(st, "structures", None) or []]
+    users = [u for u in getattr(st, "user_culverts", None) or []
+             if u.get("kind") == "culvert" and u.get("span_ft")] if getattr(
+                 st, "culvert_burn_matched", False) else []
+
+    def near(a, b, m):
+        return math.hypot(float(a["x"]) - b["x"], float(a["y"]) - b["y"]) <= m
+
+    def named(b):
+        rx = r"{} 0*{}( \(|$)".format(re.escape(b["source"]), re.escape(b["id"]))
+        return b["id"] and any(re.match(rx, n) for n in names)
+
+    brs = _hbr.report_records(r for r in getattr(st, "culvert_inventory", None) or []
+                              if not r.get("over_land"))
+    gone = [b for b in brs if named(b)]
+    out = []
+    for b in brs:
+        span = b["length_ft"] or (_hbr.opening_ft(b) or (None,))[0]
+        if b in gone or any(g["source"] != b["source"] and near(g, b, _cg.CROSSING_MERGE_M)
+                            for g in gone) or any(
+                near(u, b, 0.5 * FT * (span or 0.0) + _cg.INVENTORY_SNAP_M) for u in users):
+            continue
+        out.append({"kind": "bridge", "x": b["x"], "y": b["y"], "span_ft": span})
+    return out
+
+
 def _bridge_points(st):
     """(x, y, half span m) of the bridges the crest burn leaves open: the run's bridge
-    structures (the middle of each line) and any inventory crossings of kind bridge."""
-    pts = crestburn.bridge_points(getattr(st, "crossings", None))
+    structures (the middle of each line) and the inventory's bridges."""
+    pts = crestburn.bridge_points(_inventory_bridges(st))
     # 3.138.0: SARP / USGS crossing points typed bridge stay open too
     from . import culvert_guess as _cg
     pts += crestburn.bridge_points(_cg.bridge_crossings(
@@ -3907,6 +3950,11 @@ def _run_dam_once(dam, dam_xy, st, terrain_src, writer, out_folder, inflow_xy=No
                 "CFL and Boann version in its key ({}); it may have run at the old default CFL "
                 "0.7, so it is not reused: starting over.".format(
                     model_dir, ", ".join("{} {}".format(k, v) for k, v in _parts[5].items())))
+        elif _old is not None and _old == _hash(*_parts[:2], {
+                k: v for k, v in _parts[2].items() if k != "inventory_bridges"}, *_parts[3:]):
+            log("The checkpoint in {} was made before the run left the bridges of the culvert "
+                "inventory open; its flood may have them closed, so it is not reused: starting "
+                "over.".format(model_dir))
         else:
             log("No matching checkpoint (nothing saved, or the settings{} changed): starting "
                 "over.".format(", Boann's version or its device" if lfmod.is_gpu_any(
